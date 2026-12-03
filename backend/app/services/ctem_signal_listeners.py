@@ -1226,11 +1226,25 @@ async def rename_dependabot_signals(db: Any, organization_id: Any, *, dry_run: b
     already named so is left alone, and a second run renames nothing. *dry_run* writes nothing
     and answers what it would rename. The caller commits. Answers the counts and a sample.
     """
-    from sqlalchemy import select, update
+    from sqlalchemy import cast, func, select, update
+    from sqlalchemy.dialects.postgresql import JSON, JSONB
 
+    from app.core.json_sql import when_json_parseable
     from app.models.ctem_signal import CtemSignal
 
     event = CtemSignal.evidence["event"].astext
+    # The flag is merged into the stored evidence in SQL, never written from this page's
+    # snapshot: a webhook sighting committed meanwhile keeps its newer facts.
+    # The column is json: merged as jsonb, written back as json; a row PostgreSQL cannot
+    # parse as jsonb keeps its evidence as it is (the label is still renamed).
+    flagged = func.coalesce(
+        when_json_parseable(
+            CtemSignal.evidence,
+            cast(cast(CtemSignal.evidence, JSONB).op("||")(func.jsonb_build_object(DISPLAY_LABEL, True)), JSON),
+            otherwise=None,
+        ),
+        CtemSignal.evidence,
+    )
     renamed = 0
     seen = 0
     sample: list[dict[str, str]] = []
@@ -1271,7 +1285,7 @@ async def rename_dependabot_signals(db: Any, organization_id: Any, *, dry_run: b
                     # updated_at named as itself: the column's onupdate would otherwise move it.
                     .values(
                         subject_label=name,
-                        evidence={**facts, DISPLAY_LABEL: True},
+                        evidence=flagged,
                         updated_at=CtemSignal.updated_at,
                     )
                 )

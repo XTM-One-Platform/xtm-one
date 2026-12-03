@@ -124,3 +124,43 @@ async def test_the_rename_changes_only_the_label_and_a_second_run_changes_nothin
     assert after[elsewhere.id].subject_label == "tar"
     for signal_id, row in after.items():
         assert (row.subject_ref, row.dedupe_key, row.state, row.case_id, row.updated_at) == before[signal_id]
+
+
+async def test_the_rename_keeps_evidence_a_sighting_wrote_after_the_read() -> None:
+    """A webhook sighting committed between the page read and the update keeps its newer facts."""
+    async with _database() as sessions:
+        async with sessions() as session:
+            org = await _org(session, "A")
+            signal = await _record(session, org, "991:1", _dependabot("tar", cve_id="CVE-2026-1234"))
+            await session.commit()
+
+        async def sighting() -> None:
+            async with sessions() as other:
+                row = await other.get(CtemSignal, signal.id)
+                assert row is not None
+                row.evidence = {**row.evidence, "severity": "critical"}
+                await other.commit()
+
+        async with sessions() as session:
+            execute = session.execute
+            reads: list[int] = []
+
+            async def execute_then_sight(statement: Any, *args: Any, **kwargs: Any) -> Any:
+                result = await execute(statement, *args, **kwargs)
+                if not reads:  # the first page read: a sighting commits before the update
+                    reads.append(1)
+                    await sighting()
+                return result
+
+            session.execute = execute_then_sight  # type: ignore[method-assign]
+            renamed = await listeners.rename_dependabot_signals(session, org, dry_run=False)
+            await session.commit()
+        async with sessions() as session:
+            row = await session.get(CtemSignal, signal.id)
+
+    assert reads and renamed["renamed"] == 1
+    assert row is not None
+    assert row.subject_label == "CVE-2026-1234: tar in xtm-one"
+    assert row.evidence["severity"] == "critical"
+    assert row.evidence[listeners.DISPLAY_LABEL] is True
+    assert row.evidence["cve_id"] == "CVE-2026-1234"
