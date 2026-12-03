@@ -113,22 +113,45 @@ def test_a_pass_keeping_the_templates_finds_the_same_places():
     assert logos.MarkTemplates(0).get("colour", _logo(), (10, 10), (8, 8), lambda: (np.ones(4),)) is not None
 
 
-def test_a_sample_is_read_in_well_under_a_second():
-    """Per-sample time bound (#3451 reopened, about 1.5 s a sample on build 8bdeef1): a 1280x720 frame with two logos
-    is read in under 0.5 s a sample once the pass's templates are kept; the target is under 2 min for the 261 samples
-    of a 41,000-frame draft."""
-    import time
+def test_a_sample_costs_a_bounded_number_of_transforms(monkeypatch):
+    """Per-sample work bound (#3451 reopened, about 1.5 s a sample on build 8bdeef1), counted in FFTs rather than timed
+    so a busy test worker cannot fail it: once the pass's templates are kept, a 1280x720 frame with two logos costs
+    under half the forward transforms of a frame read without them (the marks are not transformed again), the same
+    inverse transforms, and at most 160 forward transforms. That work is about 0.25 s a sample on one core, under
+    2 min for the 261 samples of a 41,000-frame draft."""
+    from scipy import fft
 
+    counts = {"rfft2": 0, "irfft2": 0}
+    forward, inverse = fft.rfft2, fft.irfft2
+
+    def counted_forward(*args, **kwargs):
+        counts["rfft2"] += 1
+        return forward(*args, **kwargs)
+
+    def counted_inverse(*args, **kwargs):
+        counts["irfft2"] += 1
+        return inverse(*args, **kwargs)
+
+    monkeypatch.setattr(fft, "rfft2", counted_forward)
+    monkeypatch.setattr(fft, "irfft2", counted_inverse)
     mark = Image.new("RGBA", (150, 150), (0, 0, 0, 0))
     ImageDraw.Draw(mark).ellipse((0, 0, 149, 149), fill=(15, 188, 255, 255))
     marks = {"logo": _logo(), "logo_mark": mark}
     frames = [_frame(20 + seed, [(300, 100, 100), (200, 800, 500)]) for seed in range(4)]
     templates = logos.MarkTemplates()
     logos.brand_marks_on(frames[0], marks, templates=templates)
-    began = time.perf_counter()
-    for frame in frames:
+    kept = []
+    for frame in frames[1:]:
+        counts.update(rfft2=0, irfft2=0)
         assert len(logos.brand_marks_on(frame, marks, templates=templates)) == 2
-    assert (time.perf_counter() - began) / len(frames) < 0.5
+        kept.append(dict(counts))
+    counts.update(rfft2=0, irfft2=0)
+    assert len(logos.brand_marks_on(frames[1], marks)) == 2
+    alone = dict(counts)
+    for sample in kept:
+        assert sample["rfft2"] <= 160
+        assert sample["rfft2"] < alone["rfft2"] / 2
+        assert sample["irfft2"] == alone["irfft2"]
 
 
 def test_samples_are_read_together_only_while_it_pays():
