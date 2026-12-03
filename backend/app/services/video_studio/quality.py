@@ -1172,12 +1172,47 @@ def _footage_known(scene, facts: ContentFacts) -> bool:
     return shot is not None and shot.status not in _SHOT_GONE and shot.status not in _SHOT_MAKING
 
 
+def _overrun_where(scene: Any, planned: dict[str, Any], facts: ContentFacts) -> str:
+    """Where a recording's narration outlasts its footage, for a retake scripted step by step (issue #3533, H7):
+    the first narration cue still said once the footage's last frame holds, by how many seconds the voice runs past
+    it, and the last step the take shows; empty when the scene is not said in placed cues."""
+    cued = list(facts.cued.get(scene.id or "") or ())
+    if not cued or not planned.get("time_map"):
+        return ""
+    # The footage's last frame starts holding there, seconds of the video (the flat end of its time map).
+    footage_end = float(planned.get("start") or 0.0) + float(planned["time_map"][-1][0]) - held_seconds(planned)
+    over = [cue for cue in cued if float(cue.end) - float(cue.tail or 0.0) > footage_end + 0.05]
+    if not over:
+        return ""
+    first = over[0]
+    # The seconds the named cue itself runs past the footage, not the latest overrunning cue's.
+    past = float(first.end) - float(first.tail or 0.0) - footage_end
+    text = str(first.text or "")
+    said = text if len(text) <= 60 else text[:57] + "..."
+    tied = f", tied to step {first.step}" if first.step is not None else ""
+    windows = sorted(facts.steps.get(scene.id or "") or (), key=lambda window: (window.start, window.step))
+    if windows:
+        last = windows[-1]
+        named = f' ("{last.label}")' if last.label else ""
+        after = f"its last step, step {last.step}{named}"
+        fix = f"record a step after step {last.step} for the rest of it to show, or end that cue sooner"
+    else:
+        after = "its last step"
+        fix = "record a step after its last one for the rest of it to show, or end that cue sooner"
+    return (
+        f'. Where: narration cue {first.index + 1} ("{said}"{tied}) is still said {past:.1f} s after the footage '
+        f"ends on {after}: {fix}"
+    )
+
+
 def _held_frame(scene, planned: dict, facts: ContentFacts, held: float) -> str | None:
-    """The ``held_frame`` words for *scene*, or ``None`` while its footage's length is only estimated."""
+    """The ``held_frame`` words for *scene*, or ``None`` while its footage's length is only estimated. A recording
+    said in narration cues also gets where its narration overruns (:func:`_overrun_where`)."""
     slower = _speed_fix(scene, planned, facts)
     if scene.type == "recording":
         if scene.take_id not in facts.ready_takes:
             return None
+        where = _overrun_where(scene, planned, facts)
         if scene.fit == "auto":
             # The save slowed it as far as a fit plays it: what is left is the footage's or the narration's.
             from app.services.video_studio.recording_fit import SLOWEST_FIT_SPEED
@@ -1187,17 +1222,17 @@ def _held_frame(scene, planned: dict, facts: ContentFacts, held: float) -> str |
                     f"its recording ends about {held:.1f} s before its narration does (its narration is longer, as "
                     "spoken, than when the video was saved): the video's next save slows it to fit (fit: auto), or "
                     "record more of the flow, or shorten the narration"
-                )
+                ) + where
             return (
                 f"its recording ends about {held:.1f} s before its narration does, even with its pauses played slower "
                 f"and at speed {scene.speed:g} (fit: auto slows it to {SLOWEST_FIT_SPEED:g} at most): its last frame "
                 "holds, drifting in - record more of the flow, or shorten the narration"
-            )
+            ) + where
         return (
             f"its recording ends about {held:.1f} s before its narration does, even with its pauses played slower: "
             "its last frame holds, drifting in - record more of the flow, slow it "
             f"({slower or 'speed'}), or shorten the narration"
-        )
+        ) + where
     # An upload is probed at render: its length is not known here.
     shot = facts.shots.get(scene.clip_id or "") if scene.type == "clip" else None
     if shot is None or shot.status in _SHOT_GONE or shot.status in _SHOT_MAKING:
