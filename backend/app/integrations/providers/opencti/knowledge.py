@@ -377,8 +377,8 @@ def _container_full_description(file_download_offered: bool) -> str:
         "Returns the container header (name, description, content, author, "
         f"published date), {files}, then two sections: "
         "Entities (ID, type, representative name, description) and "
-        "Relationships (ID, relationship type, description, from/to with "
-        "ID, type and name). Use this to understand the full context of "
+        "Relationships (ID, relationship type, description, start and stop "
+        "time, from/to with ID, type and name). Use this to understand the full context of "
         "a report, case, or grouping."
     )
 
@@ -3359,7 +3359,7 @@ def register_knowledge(
             "... on Software { sco_name: name } "
             "... on Mutex { sco_name: name } "
             "... on StixCoreRelationship { "
-            "relationship_type description "
+            "relationship_type description start_time stop_time "
             "from { " + ft + " } "
             "to { " + ft + " } "
             "}"
@@ -3568,6 +3568,10 @@ def register_knowledge(
             )
             line += f"\n    From: [{fr.get('entity_type', '?')}] {fn} (ID: {fr.get('id', 'N/A')})"
             line += f"\n    To: [{to.get('entity_type', '?')}] {tn} (ID: {to.get('id', 'N/A')})"
+            if rel.get("start_time"):
+                line += f"\n    Start: {rel['start_time']}"
+            if rel.get("stop_time"):
+                line += f"\n    Stop: {rel['stop_time']}"
             if rel.get("description") and not compact:
                 rd = clip_text(
                     rel["description"],
