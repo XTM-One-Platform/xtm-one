@@ -371,8 +371,12 @@ class _MatchedURL:
     suffix: str  # original "?query#fragment" (preserved on rewrites)
     prefix: str = "dashboard"  # root segment: "dashboard" (OpenCTI) | "admin" (OpenAEV)
     # The URL's host is a subdomain of the platform host (a doubled label such
-    # as ``ctem.ctem.example``): the link is rebuilt on the platform base.
+    # as ``ctem.ctem.example``) or a sibling of it (``ctem.ono.example`` for
+    # ``ctem.octi.example``, #3813): the link is rebuilt on the platform base.
     host_repaired: bool = False
+    # A mangled platform host that no single platform base explains (#3813):
+    # the link cannot be rebuilt, so it is dropped or demoted, never shown.
+    unsalvageable: bool = False
 
     @property
     def supports_salvage(self) -> bool:
@@ -383,7 +387,7 @@ class _MatchedURL:
         OpenAEV has neither, so an unfixable OpenAEV link must degrade to text
         rather than be pointed at a route that does not exist.
         """
-        return self.prefix == "dashboard"
+        return self.prefix == "dashboard" and not self.unsalvageable
 
 
 # ---------------------------------------------------------------------------
@@ -643,7 +647,53 @@ def _match_platform_url(url: str, ctx: _GuardContext) -> _MatchedURL | None:
         # ``https://host/opencti``). If none does, the URL is left
         # untouched.
         continue
-    return None
+    return _match_sibling_host(parsed.path or "/", netloc, suffix, ctx)
+
+
+def _match_sibling_host(path: str, netloc: str, suffix: str, ctx: _GuardContext) -> _MatchedURL | None:
+    """A guarded route on a host one label away from a platform host (#3813).
+
+    A model that rewrites a platform link sometimes changes one label of its
+    host (``ctem.ono.example.io`` for ``ctem.octi.example.io``): a host that
+    does not exist. With a ``/dashboard`` or ``/admin`` route under the same
+    registrable domain it is a mangled platform link, never an external site:
+    rebuilt on the one base it can be (``host_repaired``), or flagged
+    ``unsalvageable`` when several bases are one label away. A host on another
+    domain returns ``None`` and is never touched.
+    """
+    if any(b[1] == netloc for b in ctx.base_urls):
+        return None  # a registered platform host is never a mangled one
+    candidates: list[tuple[str, str, str]] = []
+    for base_url, base_netloc, base_path in ctx.base_urls:
+        if not _is_sibling_host(netloc, base_netloc):
+            continue
+        if base_path:
+            if not path.startswith(base_path + "/"):
+                continue
+            route_path = path[len(base_path) :]
+        else:
+            route_path = path
+        if _route_prefix(route_path) is not None:
+            candidates.append((base_url, route_path, base_netloc))
+    if not candidates:
+        return None
+    base_url, route_path, _ = candidates[0]
+    prefix = _route_prefix(route_path) or "dashboard"
+    if len({c[2] for c in candidates}) > 1:
+        return _MatchedURL(base_url="", route_path=route_path, suffix=suffix, prefix=prefix, unsalvageable=True)
+    return _MatchedURL(base_url=base_url, route_path=route_path, suffix=suffix, prefix=prefix, host_repaired=True)
+
+
+def _is_sibling_host(netloc: str, base_netloc: str) -> bool:
+    """True when *netloc* is *base_netloc* with exactly one label changed, the
+    registrable domain (its last two labels, port included) left as is."""
+    labels = netloc.split(".")
+    base_labels = base_netloc.split(".")
+    if len(labels) != len(base_labels) or len(labels) < 3:
+        return False
+    if labels[-2:] != base_labels[-2:]:
+        return False
+    return sum(a != b for a, b in zip(labels, base_labels, strict=True)) == 1
 
 
 def _is_doubled_host(netloc: str, base_netloc: str) -> bool:
@@ -771,6 +821,11 @@ def _process_platform_url(
     logger.debug(
         "url.detected", extra=ctx.log_extra(url=url, event="url.detected")
     )
+
+    if matched.unsalvageable:
+        ctx.stats.removed += 1
+        logger.info("url.removed", extra=ctx.log_extra(url=url, event="url.removed", strategy="mangled_host"))
+        return None
 
     if _is_valid_route(matched.route_path, ctx, matched.prefix):
         if matched.host_repaired:
