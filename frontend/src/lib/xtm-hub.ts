@@ -195,11 +195,11 @@ export function isXtmHubPlatformToken(value: string): boolean {
 }
 
 /**
- * A message from the Hub's registration popup, or `null` for anything else.
+ * A message from the Hub's registration tab, or `null` for anything else.
  *
- * Only the popup this page opened (`source`), only from the Hub's exact
+ * Only the tab this page opened (`source`), only from the Hub's exact
  * origin, only with the `state` this page generated (a stale document in the
- * reused popup cannot answer for a new request; a Hub that echoes no state
+ * reused tab cannot answer for a new request; a Hub that echoes no state
  * leaves the paste fallback), only the three actions the Hub sends, and a
  * register only with a platform token.
  */
@@ -318,6 +318,9 @@ export function startXtmHubHandshake(options: XtmHubHandshakeOptions): {
   abort: () => void;
 } {
   const { action, window: win, timers = GLOBAL_TIMERS } = options;
+  // The registration rule, stricter than the `registrationHub` guard that
+  // `xtmHubOrigin` and `xtmHubRegistrationPageUrl` apply again below, on purpose,
+  // for a caller that skipped validation.
   const hubUrl = xtmHubRegistrationUrl(options.params.hubUrl);
   if (!hubUrl) throw new Error("Not an XTM Hub URL");
   const state = (options.newState ?? randomId)();

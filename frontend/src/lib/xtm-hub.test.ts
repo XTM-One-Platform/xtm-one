@@ -376,7 +376,7 @@ test("every handshake gets its own random state", () => {
 
 test("a Hub URL the registration refuses throws before any tab is opened", () => {
   // The registration rule: https, or http on this machine only.
-  for (const hubUrl of ["javascript:alert(1)", "http://hub.example.com", "http://10.0.0.5:3002", "https://user:pw@hub.example.com", ""]) {
+  for (const hubUrl of ["javascript:alert(1)", "http://hub.example.com", "http://10.0.0.5:3002", "https://user:pw@hub.example.com", "https://hub.example.com/?x=1", "https://hub.example.com/#f", ""]) {
     const env = fakeHandshakeEnv();
     assert.throws(
       () =>
