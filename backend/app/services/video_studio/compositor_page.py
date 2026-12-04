@@ -449,11 +449,16 @@ const AHEAD_SCENES = 2;
 const LOADING_AT_ONCE = 2;
 const PRIME_S = 5;
 // A take built ahead waits paused, often for longer than the browser keeps an idle player's decoder (it suspends it):
-// it is sent to its first frame again WAKE_S before its scene, so it starts on time (#3507: repeated frames and an
-// empty incoming layer at the take start). Never inside the last WAKE_AFTER_S, where a seek would be seen.
+// WAKE_S before its scene it plays muted until it presents one frame, then pauses, so its decoder runs again when it
+// comes on screen (#3507: repeated frames and an empty incoming layer at the take start). It is never seeked for
+// that (a seek ahead of a boundary was itself a write the eye could catch, 58f0990e), and never inside the last
+// WAKE_AFTER_S, so the frame it presents is a second or more before the take's own. WAKE_MAX_MS bounds the play
+// when no frame comes (a hidden layer may present none): the take is then at most that far past its first frame,
+// which `prime` and `drive` leave as it is.
 const WAKE_S = 1.5;
-const WAKE_AFTER_S = 0.4;
+const WAKE_AFTER_S = 1.05;
 const WAKE_EVERY_MS = 10000;
+const WAKE_MAX_MS = 250;
 const READY_EVENTS = ['loadeddata', 'seeked', 'canplay', 'playing'];
 
 const mediaId = (key) => key + '\n' + (S.ids[key] || S.media[key]);
@@ -732,7 +737,11 @@ function previewSource(parent, sc) {
 function readAhead(source, first) {
   const video = source.video;
   source.first = first;
-  source.prime = () => { if (!source.active && video.paused && Math.abs(video.currentTime - first) > 0.02) video.currentTime = first; };
+  // A take a warm-up (`wake`) moved a frame or two past `first` is left there: no seek just before its scene.
+  source.prime = () => {
+    const off = video.currentTime - first;
+    if (!source.active && !source.warming && video.paused && (off < -0.02 || off > 0.25)) video.currentTime = first;
+  };
   source.want = (turn) => {
     if (source.active || buffers(video, first, first + PRIME_S)) return false;
     if (!turn) return false;
@@ -742,11 +751,27 @@ function readAhead(source, first) {
   };
   source.rest = () => { if (!source.active && video.paused && video.readyState < 2 && video.preload === 'auto') video.preload = 'metadata'; };
   source.wakeAt = -Infinity;
+  source.warming = false;
   source.wake = () => {
     const now = performance.now();
-    if (source.active || !video.paused || video.seeking || video.readyState < 1 || now - source.wakeAt < WAKE_EVERY_MS) return;
+    if (source.active || source.warming || !video.paused || video.seeking || video.readyState < 2) return;
+    if (now - source.wakeAt < WAKE_EVERY_MS) return;
     source.wakeAt = now;
-    video.currentTime = first;
+    source.warming = true;
+    let done = false;
+    const settle = () => {
+      if (done) return;
+      done = true;
+      source.warming = false;
+      // On screen meanwhile: `drive` owns it.
+      if (!source.active && !video.paused) video.pause();
+    };
+    video.muted = true;
+    video.play().then(() => {
+      if (typeof video.requestVideoFrameCallback === 'function') video.requestVideoFrameCallback(settle);
+      else settle();
+    }).catch(settle);
+    setTimeout(settle, WAKE_MAX_MS);
   };
   return source;
 }
@@ -3254,7 +3279,8 @@ async function renderFrame(index) {
     S.drop = [];
   }
   // A scene off screen is silent: its video stops where it is.
-  for (const s of S.sources) if (!s.active) for (const video of videosOf(s)) if (!video.paused) video.pause();
+  // A take warming up before its scene (`wake`) pauses itself once it has presented a frame.
+  for (const s of S.sources) if (!s.active && !s.warming) for (const video of videosOf(s)) if (!video.paused) video.pause();
   const pending = S.loads; S.loads = [];
   // Playing, the preview never waits on a load: the clock runs, and what loads shows as soon as it can.
   if (S.media && S.playing) return true;

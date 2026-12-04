@@ -57,9 +57,15 @@ def test_the_compositor_plays_media_in_preview_and_frames_in_a_render():
     for hook in (
         "setPlaying(playing)",
         "setMuted(muted)",
-        "for (const s of S.sources) if (!s.active) for (const video of videosOf(s)) if (!video.paused) video.pause();",
+        "for (const s of S.sources) if (!s.active && !s.warming) for (const video of videosOf(s)) if (!video.paused) video.pause();",
     ):
         assert hook in js
+    # A take built ahead is woken before its scene by playing it muted to one frame, never by a seek (#3507: the
+    # currentTime wake of 58f0990e was itself a write at the boundary and raised the repeated frames).
+    start = js.index("source.wake = () => {")
+    wake = js[start : js.index("return source;", start)]
+    assert "video.play()" in wake and "requestVideoFrameCallback(settle)" in wake
+    assert "currentTime" not in wake
     # A new document leaves no layer of the previous one: a render drops them at once, the preview once the
     # new frame is drawn (the browser tests of test_video_studio_preview_continuity.py).
     assert "if (media) S.retired.push(b.layer);" in js and "else b.layer.remove();" in js
