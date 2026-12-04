@@ -225,8 +225,9 @@ async def load_mcp_tools(
     never another person's).
 
     Returns the :class:`MCPManager` instance (caller **must** call
-    ``await cleanup_mcp_manager(manager)`` when done) or *None* if no MCP
-    servers could be loaded.
+    ``await cleanup_mcp_manager(manager)`` when done), an empty one when no
+    requested server is enabled (nothing failed: no unavailability to
+    report), or *None* when none were requested or the loader itself failed.
     """
     if not mcp_ids:
         return None
@@ -256,7 +257,7 @@ async def load_mcp_tools(
                 not_server_ids[:5],
             )
         if not mcp_uuids:
-            return None
+            return MCPManager(artifact_scope=artifact_scope)
         result = await db.execute(
             select(MCPServer).where(
                 MCPServer.id.in_(mcp_uuids),
@@ -265,7 +266,7 @@ async def load_mcp_tools(
         )
         mcp_servers = {str(srv.id): srv for srv in result.scalars().all()}
         if not mcp_servers:
-            return None
+            return MCPManager(artifact_scope=artifact_scope)
 
         from app.services.mcp_user_credentials import is_per_user, user_credentials_by_server
 

@@ -1527,6 +1527,9 @@ class MCPConnection:
         self._exit_stack = AsyncExitStack()
         self._tools: list[ToolDefinition] = cached_tools or []
         self._connected: bool = False
+        #: A connect attempt of this run failed, or was skipped by an open
+        #: circuit: the server's tools answered errors.
+        self.connect_failed: bool = False
         self._stderr_capture: _StderrCapture | None = None
         self._has_open_contexts: bool = False
         # Redis key for cross-run persistent failure tracking (stable DB
@@ -1690,6 +1693,7 @@ class MCPConnection:
         # next call is allowed through ("half-open").  ``force=True``
         # bypasses this so an explicit test/refresh always reaches the wire.
         if not force and await _is_mcp_circuit_open(self._failure_key):
+            self.connect_failed = True
             logger.debug(
                 "MCP server '%s' circuit breaker open — skipping connection "
                 "attempt (cooling down after repeated failures)",
@@ -1863,6 +1867,7 @@ class MCPConnection:
         transport did not follow; otherwise returns and the caller re-raises
         *exc*.
         """
+        self.connect_failed = True
         # A 401 is not "the server is broken" — it is the server telling us
         # to go and get a token. Surface it as its own error carrying the
         # RFC 9728 pointer, so the caller can say "authorize this server"
@@ -2440,6 +2445,16 @@ class MCPManager(ToolExecutor):
     def failed_servers(self) -> list[str]:
         """Names of MCP servers that failed to connect during this run."""
         return list(self._failed_servers)
+
+    @property
+    def lazily_failed_servers(self) -> list[str]:
+        """Servers registered from their cached tools whose connect on first use
+        failed during this run (never recorded in :attr:`failed_servers`)."""
+        return [
+            conn.config.name
+            for conn in self._connections
+            if conn.connect_failed and conn.config.name not in self._failed_servers
+        ]
 
     @property
     def failed_server_durations(self) -> dict[str, int]:
