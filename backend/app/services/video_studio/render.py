@@ -4803,7 +4803,13 @@ async def _run_render(
                 resumed_said = True
                 from app.services.video_studio.render_process import record_resumed_from
 
-                await record_resumed_from(render_id, tracker.kept, total=tracker.total, fps=float(fps or 0))
+                # Where the attempt's time to its first frame went: each stage it ran again, and the rest
+                # (plans, segments restored, digest) as one figure, so a slow relaunch reads by stage (#3452).
+                before = dict(timings)
+                before["other"] = max(0.0, time.monotonic() - began - sum(before.values()))
+                await record_resumed_from(
+                    render_id, tracker.kept, total=tracker.total, fps=float(fps or 0), stages=before
+                )
             stage = tracker.status(percent)
             if watch is not None:
                 await watch.observe(tracker)

@@ -1996,9 +1996,14 @@ def relaunch_totals(rows: Iterable[object]) -> dict[tuple[str, str], tuple[int, 
     return totals
 
 
-async def record_resumed_from(render_id: str, frame: int, *, total: int = 0, fps: float = 0.0) -> bool:
+async def record_resumed_from(
+    render_id: str, frame: int, *, total: int = 0, fps: float = 0.0, stages: dict[str, float] | None = None
+) -> bool:
     """Say on the render's newest relaunch the frame its drawing resumed from: the frames kept from the
     attempts before, on this worker's disk or from the store. Once per relaunch; whether it was written.
+
+    *stages*: the seconds each stage before the drawing took on this attempt (media, figures, inserts), kept on the
+    relaunch as ``stages_before_drawing`` so its time to drawing again reads by stage in ``get_video_jobs`` (#3452).
 
     With the render's *total* frames, also the frames its drawing had reached (:func:`frames_reached`) and those the
     relaunch drew again (``frames_lost``, ``video_seconds_lost`` at *fps*). The row is the record ``/metrics`` reads
@@ -2030,18 +2035,30 @@ async def record_resumed_from(render_id: str, frame: int, *, total: int = 0, fps
         if (took := _seconds_since(relaunches[-1].get("at"))) is not None:
             # How long the relaunch took to draw again: what a rollout faster than this costs the render.
             relaunches[-1]["drawing_after_seconds"] = took
-            if took > RESUME_TO_DRAWING_BOUND_SECONDS:
-                logger.warning(
-                    "Video render %s: drawing again %d s after its relaunch, past the %d s bound",
-                    render_id,
-                    took,
-                    RESUME_TO_DRAWING_BOUND_SECONDS,
-                    extra={"render_id": render_id, "drawing_after_seconds": took},
-                )
+        split = _stage_split(stages)
+        if split:
+            relaunches[-1]["stages_before_drawing"] = split
+        if took is not None and took > RESUME_TO_DRAWING_BOUND_SECONDS:
+            logger.warning(
+                "Video render %s: drawing again %d s after its relaunch, past the %d s bound",
+                render_id,
+                took,
+                RESUME_TO_DRAWING_BOUND_SECONDS,
+                extra={"render_id": render_id, "drawing_after_seconds": took, "stages_before_drawing": split},
+            )
         return await jobs.mark_if_open("render", render_id, relaunches=relaunches)
     except Exception as exc:  # diagnostics: never what decides the render
         logger.warning("Video render %s: the frame it resumed from was not recorded: %s", render_id, format_exception_message(exc))
         return False
+
+
+def _stage_split(stages: dict[str, float] | None) -> dict[str, float]:
+    """The stages before the drawing with their seconds, rounded to a tenth; a stage not measured is left out."""
+    split: dict[str, float] = {}
+    for name, seconds in (stages or {}).items():
+        if isinstance(name, str) and isinstance(seconds, int | float) and not isinstance(seconds, bool):
+            split[name] = round(max(0.0, float(seconds)), 1)
+    return split
 
 
 def _seconds_since(at: object) -> int | None:
@@ -2094,6 +2111,10 @@ def relaunch_line(relaunches: list | None) -> str:
             took = entry.get("drawing_after_seconds")
             if isinstance(took, int) and not isinstance(took, bool):
                 text += f" {took:,} s after its relaunch"
+                split = entry.get("stages_before_drawing")
+                if isinstance(split, dict) and split:
+                    # Where that time went: each stage the attempt ran again before its first frame (#3452).
+                    text += " (" + ", ".join(f"{name} {seconds:g} s" for name, seconds in split.items()) + ")"
                 if took > RESUME_TO_DRAWING_BOUND_SECONDS:
                     text += f" (past its {RESUME_TO_DRAWING_BOUND_SECONDS // 60} min bound)"
         elif int(entry.get("progress") or 0) >= READBACK_PROGRESS:
