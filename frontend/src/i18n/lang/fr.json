@@ -23032,5 +23032,16 @@
   "Not for chat": "Pas pour le chat",
   "Date added": "Date d'ajout",
   "The open models OVHcloud AI Endpoints serves from Europe, priced per million tokens. Chat models answer on the OpenAI-compatible chat completions route; embedding models are picked in Settings > AI and models.": "Les modèles ouverts qu'OVHcloud AI Endpoints sert depuis l'Europe, facturés par million de tokens. Les modèles de chat répondent sur la route chat completions compatible OpenAI ; les modèles d'embedding se choisissent dans Paramètres > IA et modèles.",
-  "Enter an OVHcloud AI Endpoints API key (Public Cloud project > AI Endpoints > API keys). Open models and embedding models hosted by OVHcloud in Europe.": "Saisissez une clé API OVHcloud AI Endpoints (projet Public Cloud > AI Endpoints > Clés API). Des modèles ouverts et des modèles d'embedding hébergés par OVHcloud en Europe."
+  "Enter an OVHcloud AI Endpoints API key (Public Cloud project > AI Endpoints > API keys). Open models and embedding models hosted by OVHcloud in Europe.": "Saisissez une clé API OVHcloud AI Endpoints (projet Public Cloud > AI Endpoints > Clés API). Des modèles ouverts et des modèles d'embedding hébergés par OVHcloud en Europe.",
+  "Not configured: the AI Gateway marks no default model for this type, so {features} stay unavailable until an admin picks a model.": "Non configuré : l’AI Gateway ne marque aucun modèle par défaut pour ce type, donc {features} restent indisponibles tant qu’un administrateur n’a pas choisi de modèle.",
+  "Unknown: the AI Gateway's model list could not be read, so whether a model is in use is not known.": "Inconnu : la liste des modèles de l’AI Gateway n’a pas pu être lue, on ne sait donc pas si un modèle est utilisé.",
+  "image generation": "la génération d’images",
+  "image generation failover": "le basculement de la génération d’images",
+  "speech generation": "la génération vocale",
+  "speech generation failover": "le basculement de la génération vocale",
+  "chat failover": "le basculement du chat",
+  "agents and chat": "les agents et le chat",
+  "knowledge base embedding and semantic search": "l’embedding des bases de connaissances et la recherche sémantique",
+  "No fallback model": "Aucun modèle de repli",
+  "No speech model": "Aucun modèle vocal"
 }

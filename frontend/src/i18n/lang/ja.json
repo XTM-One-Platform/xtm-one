@@ -23032,5 +23032,16 @@
   "Not for chat": "チャット不可",
   "Date added": "追加日",
   "The open models OVHcloud AI Endpoints serves from Europe, priced per million tokens. Chat models answer on the OpenAI-compatible chat completions route; embedding models are picked in Settings > AI and models.": "OVHcloud AI Endpoints がヨーロッパから提供するオープンモデル（100 万トークンあたりの料金）。チャットモデルは OpenAI 互換の chat completions ルートで応答し、埋め込みモデルは設定 > AI とモデルで選択します。",
-  "Enter an OVHcloud AI Endpoints API key (Public Cloud project > AI Endpoints > API keys). Open models and embedding models hosted by OVHcloud in Europe.": "OVHcloud AI Endpoints の API キーを入力してください（Public Cloud プロジェクト > AI Endpoints > API キー）。OVHcloud がヨーロッパでホストするオープンモデルと埋め込みモデルです。"
+  "Enter an OVHcloud AI Endpoints API key (Public Cloud project > AI Endpoints > API keys). Open models and embedding models hosted by OVHcloud in Europe.": "OVHcloud AI Endpoints の API キーを入力してください（Public Cloud プロジェクト > AI Endpoints > API キー）。OVHcloud がヨーロッパでホストするオープンモデルと埋め込みモデルです。",
+  "Not configured: the AI Gateway marks no default model for this type, so {features} stay unavailable until an admin picks a model.": "未設定: AI Gateway はこの種類のデフォルトモデルを指定していないため、管理者がモデルを選ぶまで {features} は利用できません。",
+  "Unknown: the AI Gateway's model list could not be read, so whether a model is in use is not known.": "不明: AI Gateway のモデル一覧を読み取れなかったため、モデルが使用中かどうかわかりません。",
+  "image generation": "画像生成",
+  "image generation failover": "画像生成のフェイルオーバー",
+  "speech generation": "音声生成",
+  "speech generation failover": "音声生成のフェイルオーバー",
+  "chat failover": "チャットのフェイルオーバー",
+  "agents and chat": "エージェントとチャット",
+  "knowledge base embedding and semantic search": "ナレッジベースの埋め込みとセマンティック検索",
+  "No fallback model": "フォールバックモデルなし",
+  "No speech model": "音声モデルなし"
 }

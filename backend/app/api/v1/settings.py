@@ -3068,18 +3068,106 @@ async def media_models_in_use(
             if choice
             else None
         )
-    # A retiring default is flagged as in the pickers (#3624); a failed read flags nothing.
-    slots = {
-        k: v
-        for k, v in (("image", image), ("speech", speech), ("fallback", fallback), *marked.items())
-        if v is not None
+    try:
+        configs = list((await db.execute(llm_router.select_provider_configs())).scalars().all())
+        usable = list((await llm_router.provider_routing(db, user.id, configs)).team_first)
+    except Exception as exc:
+        configs = usable = []
+        logger.warning("Provider configs for the models in use not read: %s", format_exception_message(exc))
+    chat = embedding = None
+    try:
+        if not _setting(ps, "agent_default_model"):
+            chat = await _chat_in_use(db, usable)
+    except Exception as exc:
+        logger.warning("Chat model in use not resolved: %s", format_exception_message(exc))
+    try:
+        if not _embedding_saved(ps):
+            embedding = await _embedding_in_use(configs)
+    except Exception as exc:
+        logger.warning("Embedding model in use not resolved: %s", format_exception_message(exc))
+    # An empty default with nothing in use: the gateway marks none, or could not be read (#3778).
+    in_use = {"chat": chat, "embedding": embedding, "image": image, "speech": speech, "fallback": fallback, **marked}
+    saved = {
+        "chat": _setting(ps, "agent_default_model"),
+        "embedding": _embedding_saved(ps),
+        "image": _setting(ps, "image_model"),
+        "speech": _setting(ps, "speech_model"),
+        "fallback": _setting(ps, "fallback_model"),
+        "image_fallback": media_fallback.configured(ps, media_fallback.IMAGE),
+        "speech_fallback": media_fallback.configured(ps, media_fallback.SPEECH),
     }
+    states: dict[str, str] = {}
+    for slot, item in in_use.items():
+        if ps is None or saved[slot]:
+            continue
+        if item is not None:
+            states[slot] = "automatic"
+            continue
+        mark = await llm_router.gateway_mark(configs if slot == "embedding" else usable, slot)
+        # A marked model left unused (it is the default itself) is no missing mark.
+        if mark is not None and mark.state != "marked":
+            states[slot] = "unknown" if mark.state == "unread" else "not_configured"
+    # A retiring default is flagged as in the pickers (#3624); a failed read flags nothing.
+    slots = {k: v for k, v in in_use.items() if v is not None}
     try:
         set_llm_caller(user.id, user.email)
         slots = dict(zip(slots, await _mark_retirements(db, list(slots.values())), strict=True))
     except Exception as exc:
         logger.warning("Retirements of the models in use not read: %s", format_exception_message(exc))
-    return MediaModelsInUse(**slots)
+    return MediaModelsInUse(**slots, states=states)
+
+
+def _setting(ps: object, field: str) -> str | None:
+    return (getattr(ps, field, None) or "").strip() or None
+
+
+def _embedding_saved(ps: object) -> bool:
+    return any(getattr(ps, f, None) for f in ("embedding_model", "embedding_provider_id", "embedding_provider"))
+
+
+def _gateway_item(mark) -> AvailableModelItem | None:
+    if mark is None or mark.state != "marked":
+        return None
+    return AvailableModelItem(
+        model=mark.model, provider=FiligranGatewayProvider.provider_name, provider_id=str(mark.config.id)
+    )
+
+
+async def _chat_in_use(db: AsyncSession, usable: list) -> AvailableModelItem | None:
+    """The chat model an empty agent default runs on: the General Assistant's, the default config's,
+    or a gateway's marked one where the config names only the gateway's bare ``default`` alias."""
+    from app.llm import router as llm_router
+    from app.models.general_assistant_config import GeneralAssistantConfig
+
+    try:
+        ga = (await db.execute(select(GeneralAssistantConfig).limit(1))).scalar_one_or_none()
+    except Exception as exc:
+        ga = None
+        logger.warning("General Assistant model not read: %s", format_exception_message(exc))
+    if ga is not None and (model := (ga.llm_model or "").strip()):
+        provider_id = getattr(ga, "llm_provider_id", None)
+        return AvailableModelItem(
+            model=model, provider=ga.llm_provider or "", provider_id=str(provider_id) if provider_id else None
+        )
+    alias = FiligranGatewayProvider.default_model
+    for config in sorted(usable, key=lambda c: not getattr(c, "is_default", False)):
+        model = llm_router.chat_default_model(config)
+        if config.provider == FiligranGatewayProvider.provider_name and model in (None, alias):
+            if item := _gateway_item(await llm_router.gateway_mark([config], "chat")):
+                return item
+        elif model:
+            return AvailableModelItem(model=model, provider=config.provider, provider_id=str(config.id))
+    return None
+
+
+async def _embedding_in_use(configs: list) -> AvailableModelItem | None:
+    """The embedding model an empty default runs on, as ``router.get_embedding_provider`` resolves it."""
+    from app.llm import router as llm_router
+
+    if implicit := llm_router.implicit_embedding_fallback(configs):
+        config, model = implicit
+        return AvailableModelItem(model=model, provider=config.provider, provider_id=str(config.id))
+    return _gateway_item(await llm_router.gateway_mark(configs, "embedding"))
 
 
 @router.get("/available-music-models", response_model=list[AvailableModelItem])

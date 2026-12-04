@@ -8,7 +8,8 @@ import { ModelRetirementNote } from "@/components/ui/model-retirement";
 import { listedModel } from "@/components/ui/model-select-options";
 import { useFormatter } from "@/i18n";
 import { providerDisplayName } from "@/lib/utils";
-import type { AvailableModel, LLMProvider } from "@/types";
+import { EmptyDefaultNote } from "./EmptyDefaultNote";
+import type { AvailableModel, EmptyDefaultState, LLMProvider } from "@/types";
 
 /**
  * The Image Generation card's current model: the saved one, else the one
@@ -22,6 +23,7 @@ export function ImageModelSummary({
   providerName,
   inUse,
   providers,
+  state,
   children,
 }: {
   model: string | null | undefined;
@@ -34,14 +36,20 @@ export function ImageModelSummary({
   providerName: string | null;
   inUse: AvailableModel | null | undefined;
   providers: LLMProvider[] | undefined;
+  /** Why no model is in use while none is saved (#3778). */
+  state?: EmptyDefaultState;
   /** Lines under the provider line, inside the tile (the fallback line), as the other Media cards. */
   children?: ReactNode;
 }) {
   const { t_i18n } = useFormatter();
   const automatic = !model && inUse ? inUse : null;
+  // No provider is named for a model that does not resolve: it would read as configured.
+  const unresolved = !model && !automatic && (state === "not_configured" || state === "unknown");
   const shownProvider = automatic
     ? providerDisplayName(automatic.provider, automatic.provider_id ?? null, providers)
-    : providerName;
+    : unresolved
+      ? null
+      : providerName;
   return (
     <div className="flex items-center justify-between rounded-sm bg-elevation-default p-3.5">
       <div className="flex items-center gap-3">
@@ -58,6 +66,7 @@ export function ImageModelSummary({
               : t_i18n('Click "Configure" to pick a default image model')}
           </span>
           <ModelRetirementNote model={automatic ?? listedModel(models, model, providerId, provider)} />
+          {!model && !automatic ? <EmptyDefaultNote state={state} features={t_i18n("image generation")} /> : null}
           {children}
         </div>
       </div>

@@ -1,0 +1,59 @@
+// With no image model saved or resolved, the card says why (#3778) and names no gateway provider.
+
+import { describe, expect, it } from "vitest";
+import { screen } from "@testing-library/react";
+
+import { renderWithProviders } from "@/testing/providers";
+import type { AvailableModel, EmptyDefaultState } from "@/types";
+import { ImageModelSummary } from "./ImageModelSummary";
+import { MediaFallbackSummary } from "./MediaFallbackField";
+
+const card = (inUse: AvailableModel | null, state?: EmptyDefaultState) =>
+  renderWithProviders(
+    <ImageModelSummary model={null} providerName="Filigran AI Gateway" inUse={inUse} providers={[]} state={state} />,
+  );
+
+describe("the image model card with an empty default", () => {
+  it("warns, without naming the gateway, when the gateway marks no image model", () => {
+    card(null, "not_configured");
+    expect(screen.getByTestId("settings.empty-default-not-configured").textContent).toContain("image generation stay unavailable");
+    expect(screen.queryByText("Image Provider: Filigran AI Gateway")).toBeNull();
+  });
+
+  it("says unknown when the gateway listing could not be read", () => {
+    card(null, "unknown");
+    expect(screen.getByTestId("settings.empty-default-unknown")).toBeTruthy();
+    expect(screen.queryByTestId("settings.empty-default-not-configured")).toBeNull();
+    expect(screen.queryByText("Image Provider: Filigran AI Gateway")).toBeNull();
+  });
+
+  it("names the resolved model with no warning", () => {
+    card({ model: "gpt-image-2", provider: "filigran_gateway", provider_id: "gw" }, "automatic");
+    expect(screen.getByText("gpt-image-2")).toBeTruthy();
+    expect(screen.getByText("Automatic")).toBeTruthy();
+    expect(screen.queryByTestId("settings.empty-default-not-configured")).toBeNull();
+  });
+
+  it("keeps the neutral state with no gateway to ask", () => {
+    card(null);
+    expect(screen.getByText("Image Provider: Filigran AI Gateway")).toBeTruthy();
+    expect(screen.queryByTestId("settings.empty-default-not-configured")).toBeNull();
+  });
+});
+
+describe("a media fallback line with none in use", () => {
+  it("warns when the gateway marks no fallback", () => {
+    renderWithProviders(
+      <MediaFallbackSummary
+        model={null}
+        providerId={null}
+        providers={[]}
+        models={[]}
+        inUse={null}
+        state="not_configured"
+        features="speech generation failover"
+      />,
+    );
+    expect(screen.getByTestId("settings.empty-default-not-configured").textContent).toContain("speech generation failover stay unavailable");
+  });
+});

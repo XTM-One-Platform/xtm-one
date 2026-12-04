@@ -55,3 +55,23 @@ describe("the fallback model card", () => {
     expect(screen.getByText("Failover uses other configured providers' own default models")).toBeTruthy();
   });
 });
+
+describe("the fallback model card with no model in use (#3778)", () => {
+  const empty = (state: "not_configured" | "unknown") =>
+    renderWithProviders(
+      <FallbackModelSummary model={null} savedProvider={null} inUse={null} providers={[]} icon={null} state={state} />,
+    );
+
+  it("warns that failover has no model when the gateway marks none", () => {
+    empty("not_configured");
+    expect(screen.getByText("No fallback model")).toBeTruthy();
+    expect(screen.getByTestId("settings.empty-default-not-configured").textContent).toContain("chat failover stay unavailable");
+    expect(screen.queryByText("Failover uses other configured providers' own default models")).toBeNull();
+  });
+
+  it("says unknown, not unconfigured, when the gateway listing could not be read", () => {
+    empty("unknown");
+    expect(screen.getByTestId("settings.empty-default-unknown")).toBeTruthy();
+    expect(screen.queryByTestId("settings.empty-default-not-configured")).toBeNull();
+  });
+});

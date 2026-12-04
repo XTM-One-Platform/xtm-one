@@ -3670,6 +3670,44 @@ async def gateway_default(
     return None
 
 
+@dataclass(frozen=True, slots=True)
+class GatewayMark:
+    """What the AI Gateways of a config list mark for one type (#3778).
+
+    ``marked`` names *config* and *model*; ``none`` is no mark on a listing read;
+    ``unread`` is no mark found while a gateway's listing could not be read.
+    """
+
+    state: str
+    config: LLMProviderConfig | None = None
+    model: str | None = None
+
+
+async def gateway_mark(configs: Iterable[LLMProviderConfig], kind: str) -> GatewayMark | None:
+    """Like :func:`gateway_default`, but says why none marks: ``None`` when *configs* hold no gateway.
+
+    One gateway that cannot be read never hides the next one's mark.
+    """
+    unread = seen = False
+    for config in configs:
+        if config.provider != FiligranGatewayProvider.provider_name:
+            continue
+        seen = True
+        try:
+            provider = await _cached_provider(config)
+            model = await provider.marked_default_model(kind)
+        except Exception as exc:
+            logger.warning("Gateway %s default not read: %s", kind, format_exception_message(exc))
+            unread = True
+            continue
+        if model:
+            return GatewayMark("marked", config, model)
+        unread = unread or not getattr(provider, "listing_read", True)
+    if not seen:
+        return None
+    return GatewayMark("unread" if unread else "none")
+
+
 def implicit_embedding_fallback(
     configs: list[LLMProviderConfig],
     *,

@@ -506,6 +506,11 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
         logger.warning("%s", message)
         return message
 
+    @property
+    def listing_read(self) -> bool:
+        """Whether a listing was ever read: until then no marked default is known, absent or not."""
+        return self._listing_read
+
     async def marked_default_model(self, kind: str) -> str | None:
         """The model the gateway marks default for *kind* (a :data:`_DEFAULT_TYPES` entry).
 

@@ -28,7 +28,8 @@ import { SettingsField, settingsFieldHintId } from "@/components/ui/settings-for
 import { useFormatter } from "@/i18n";
 import { mediaFallbackRefusalOf } from "@/lib/media-fallback-refusal";
 import { modelChoiceValue, parseModelChoice, providerDisplayName } from "@/lib/utils";
-import type { AvailableModel, LLMProvider } from "@/types";
+import { EmptyDefaultNote } from "./EmptyDefaultNote";
+import type { AvailableModel, EmptyDefaultState, LLMProvider } from "@/types";
 
 const NONE = "__none__";
 
@@ -133,6 +134,8 @@ export function MediaFallbackSummary({
   providers,
   models,
   inUse,
+  state,
+  features = "",
 }: {
   model: string | null | undefined;
   providerId: string | null | undefined;
@@ -140,10 +143,13 @@ export function MediaFallbackSummary({
   models: readonly AvailableModel[];
   /** The AI Gateway's marked fallback, named while none is saved (#3627). */
   inUse?: AvailableModel | null;
+  /** Why none is in use while none is saved (#3778), and what then goes without one. */
+  state?: EmptyDefaultState;
+  features?: string;
 }) {
   const { t_i18n } = useFormatter();
   const model = saved || inUse?.model;
-  if (!model) return null;
+  if (!model) return <EmptyDefaultNote state={state} features={features} />;
   const providerId = saved ? savedProviderId : inUse?.provider_id;
   // One entry names the provider and carries the retirement.
   const entry = saved ? listedModel(models, saved, savedProviderId) : inUse;
