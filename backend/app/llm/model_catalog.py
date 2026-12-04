@@ -48,7 +48,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from types import MappingProxyType
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import quote, unquote, urlparse
 
 import httpx
@@ -58,7 +58,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.egress import egress_client
-from app.models.model_catalog import ModelCatalog
+
+# The row's model is imported where it is used: the router and the model limits
+# import this module from everywhere, and a top-level import of a model from
+# there deadlocks concurrent first imports (test_openapi_import_concurrent_import).
+if TYPE_CHECKING:
+    from app.models.model_catalog import ModelCatalog
 
 logger = logging.getLogger(__name__)
 
@@ -229,11 +234,15 @@ async def fetch_source(raw_url: str) -> tuple[dict[str, Any], str]:
 
 async def load_row(db: AsyncSession) -> ModelCatalog | None:
     """The catalog row, ``None`` before the first read or setting."""
+    from app.models.model_catalog import ModelCatalog
+
     return (await db.execute(select(ModelCatalog).limit(1))).scalar_one_or_none()
 
 
 async def _row_for_update(db: AsyncSession) -> ModelCatalog:
     """The catalog row, locked; created first when there is none (two processes racing create one)."""
+    from app.models.model_catalog import ModelCatalog
+
     await db.execute(
         pg_insert(ModelCatalog)
         .values(id=uuid.uuid4(), model_count=0, updated_at=datetime.now(UTC))
@@ -324,6 +333,7 @@ async def refresh_model_catalog() -> bool:
     catalog leaves this process's as it is.
     """
     from app.core.database import async_session
+    from app.models.model_catalog import ModelCatalog
 
     async with async_session() as db:
         sha256 = (await db.execute(select(ModelCatalog.content_sha256).limit(1))).scalar_one_or_none()
