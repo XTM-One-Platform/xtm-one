@@ -675,7 +675,7 @@ export function SSOConfigSection() {
                       <SettingsSwitchField
                         id={`${fid}-saml-groups-create`}
                         label={t_i18n("Auto-create Groups")}
-                        helper={t_i18n("Automatically create groups in Copilot when they appear in the SAML assertion but don't exist yet")}
+                        helper={t_i18n("Automatically create groups when they appear in the SAML assertion but don't exist yet")}
                         info={t_i18n("Off: only groups that already exist here are synced, and the other groups of the assertion are ignored.")}
                         checked={samlGroupsAutoCreate}
                         disabled={!samlGroupsMappingEnabled}

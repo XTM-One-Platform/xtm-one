@@ -230,7 +230,7 @@ def test_resolved_payload_favicon_none_when_unset():
 
 @pytest.mark.parametrize(
     ("is_xtm", "dark", "light"),
-    [(True, "/xtp-one.svg", "/xtp-one-light.svg"), (False, "/filigran-copilot.svg", "/filigran-copilot-light.svg")],
+    [(True, "/xtp-one.svg", "/xtp-one-light.svg"), (False, "/filigran-xtm-one.svg", "/filigran-xtm-one-light.svg")],
     ids=["xtm_one", "copilot"],
 )
 def test_resolved_payload_serves_the_bundled_logos_light_variant(is_xtm, dark, light):
@@ -309,8 +309,8 @@ def test_resolved_payload_logo_falls_back_to_legacy_url():
     ("platform_mode", "expected"),
     [
         ("xtm_one", "XTM One"),
-        ("copilot", "Filigran Copilot"),
-        ("dev", "Filigran Copilot"),
+        ("copilot", "Filigran XTM One"),
+        ("dev", "Filigran XTM One"),
     ],
 )
 def test_mode_default_name(platform_mode, expected, monkeypatch):

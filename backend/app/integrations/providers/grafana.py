@@ -1960,7 +1960,7 @@ def build_tools(
         matchers: str,
         comment: str,
         duration: str = "2h",
-        created_by: str = "Copilot Agent",
+        created_by: str = "XTM One Agent",
     ) -> str:
         """Create an Alertmanager silence to suppress matching alert notifications.
 
@@ -1972,7 +1972,7 @@ def build_tools(
                   All matchers are AND-ed (the alert must match ALL of them).
         comment: reason for the silence (required — shown in Grafana UI).
         duration: how long to silence — '30m', '2h', '1d', '7d' (default '2h').
-        created_by: author label (default 'Copilot Agent').
+        created_by: author label (default 'XTM One Agent').
         """
         # Parse duration into seconds
         dur_match = re.match(r"^(\d+)([smhd])$", duration.strip())
@@ -3027,8 +3027,8 @@ def build_tools(
                     },
                     "created_by": {
                         "type": "string",
-                        "default": "Copilot Agent",
-                        "description": "Author label for the silence (default 'Copilot Agent').",
+                        "default": "XTM One Agent",
+                        "description": "Author label for the silence (default 'XTM One Agent').",
                     },
                 },
             },

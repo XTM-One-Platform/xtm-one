@@ -387,7 +387,7 @@ class Settings(BaseSettings):
 
     # --- Platform mode ---
     # "xtm_one"     = XTM One (default, open, EE-gated via registered platforms)
-    # "copilot"     = Filigran Copilot (enterprise license required)
+    # "copilot"     = Filigran XTM One (enterprise license required)
     # "dev"         = Copilot behavior + XTM One seed (dev/testing)
     # "ai_disabled" = platform shell: nothing seeded, no AI schedulers, no
     #                 provider traffic. A default only — the resolved answer
@@ -2349,7 +2349,7 @@ class Settings(BaseSettings):
     smtp_username: str = ""
     smtp_password: str = ""
     smtp_from: str = ""  # falls back to smtp_username when empty
-    smtp_from_name: str = "Filigran Copilot"
+    smtp_from_name: str = "Filigran XTM One"
     # Two distinct transport modes — don't conflate them:
     #   smtp_use_tls  → implicit TLS/SSL, encrypted from the first byte (port 465).
     #   smtp_starttls → connect in plaintext, then upgrade via STARTTLS (port 587).

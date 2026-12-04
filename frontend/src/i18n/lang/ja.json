@@ -1600,7 +1600,7 @@
   "Automatic Sync": "自動同期",
   "Automatically admin users": "ユーザーを自動的に管理者化",
   "Automatically claims and runs open work items owned by this agent that are due (or have no due date). Each item completes on success and returns to the queue on failure - no manual pickup.": "このエージェントが所有し、期限が到来した（または期限のない）未処理ワークアイテムを自動的に取得して実行します。成功すると完了し、失敗するとキューに戻ります。手動での取得は不要です。",
-  "Automatically create groups in Copilot when they appear in the SAML assertion but don't exist yet": "SAMLアサーションに含まれるがまだ存在しないグループをCopilotに自動作成します",
+  "Automatically create groups when they appear in the SAML assertion but don't exist yet": "SAMLアサーションに含まれるがまだ存在しないグループを自動作成します",
   "Automatically create webhooks on GitHub repositories. {platform} will register webhooks via the GitHub API so events flow to your agents without manual configuration.": "GitHubリポジトリにWebhookを自動作成します。{platform}がGitHub API経由でWebhookを登録するため、手動設定なしでイベントがエージェントに届きます。",
   "Automatically re-execute the assignment when a run fails (e.g. API timeout, transient error).": "実行が失敗した場合（APIタイムアウト、一時的なエラーなど）、アサインメントを自動的に再実行します。",
   "Automatically register a webhook on a GitHub repository to trigger this assignment.": "GitHubリポジトリにWebhookを自動登録して、このアサインメントをトリガーします。",

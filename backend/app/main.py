@@ -2959,7 +2959,7 @@ OPENAPI_TAGS: list[dict[str, str]] = [
     },
     {
         "name": "mcp-endpoint",
-        "description": "Expose Copilot agents as MCP tools via Streamable HTTP "
+        "description": "Expose XTM One agents as MCP tools via Streamable HTTP "
         "(JSON-RPC 2.0). Two modes: user-scoped and global.",
     },
     {
@@ -5196,7 +5196,7 @@ async def health_ready():
 #
 # The index.html is patched once at import time so link-preview crawlers
 # (which don't execute JS) see the correct title, description, and OG tags
-# for the configured platform mode (XTM One vs Filigran Copilot).
+# for the configured platform mode (XTM One vs Filigran XTM One).
 # ---------------------------------------------------------------------------
 
 # ---------------------------------------------------------------------------

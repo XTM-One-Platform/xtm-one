@@ -515,7 +515,7 @@ proof of concept used the license's allowance before the evaluation ended.
 | `SMTP_USERNAME` | No | — | SMTP authentication username. |
 | `SMTP_PASSWORD` | No | — | SMTP authentication password. |
 | `SMTP_FROM` | No | `SMTP_USERNAME` | Sender address for outgoing emails. |
-| `SMTP_FROM_NAME` | No | `Filigran Copilot` | Sender display name. Set it to your platform name (`XTM One` in `.env.sample`). |
+| `SMTP_FROM_NAME` | No | `Filigran XTM One` | Sender display name. Set it to your platform name (`XTM One` in `.env.sample`). |
 | `SMTP_STARTTLS` | No | `true` | Connect in plain text, then upgrade with STARTTLS (port 587). |
 | `SMTP_USE_TLS` | No | `false` | Encrypt from the first byte (implicit TLS, port 465). Wins over `SMTP_STARTTLS` when both are set. |
 | `MODEL_ANNOUNCEMENT_EMAILS_DISABLED` | No | `false` | Turn every model announcement email off for the whole platform: the emails sent when a deployment changes its env-managed catalog (`MODEL_CATALOG_EMAILS_ENABLED`) and the ones an administrator sends from `Settings > AI Models` alike. A boot with it on closes the announcements still queued without sending them, a process with it on sends none, and Settings no longer offers to email the users (the test email included). Model changes are still recorded: once it is off again, a boot with `MODEL_CATALOG_EMAILS_ENABLED` and SMTP sends the latest env change skipped meanwhile, under the same conditions as below. |
