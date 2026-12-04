@@ -3661,12 +3661,10 @@ def integration_account_holder(user: Any, integration: Any) -> bool:
     for a company-managed one, its owner otherwise. A provider console's
     account writes (keys, spend limits, models on the server) are the holder's;
     a ``config`` grantee manages the integration without holding its account,
-    and the admin role holds no personal account (:func:`admin_reaches_personal_rows`)."""
+    and the admin role holds no personal account."""
     if integration.is_company_managed:
         return bool(user.is_admin)
-    if integration.user_id == user.id:
-        return True
-    return bool(user.is_admin) and admin_reaches_personal_rows(Integration)
+    return bool(integration.user_id == user.id)
 
 
 def visibility_parent(model_cls: Any) -> tuple[Any, Any] | None:

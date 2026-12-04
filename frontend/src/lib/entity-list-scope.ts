@@ -58,26 +58,3 @@ export function withBoundEntities<T extends { id: string }>(
   const extra = all.filter((item) => missing.has(item.id));
   return extra.length ? [...visible, ...extra] : visible;
 }
-
-/**
- * The rows a provider-keyed binding map (an agent's `integration_bindings`)
- * names that `listed` - what the viewer may open - lacks: `{ id, provider }`
- * only, since the row is not the viewer's to read. Empty while `listed` loads.
- */
-export function bindingsNotListed(
-  bindings: Record<string, string[]> | null | undefined,
-  listed: readonly { id: string }[] | undefined,
-): { id: string; provider: string }[] {
-  if (!listed || !bindings) return [];
-  const known = new Set(listed.map((item) => item.id));
-  const seen = new Set<string>();
-  const out: { id: string; provider: string }[] = [];
-  for (const [provider, ids] of Object.entries(bindings)) {
-    for (const id of ids ?? []) {
-      if (!id || known.has(id) || seen.has(id)) continue;
-      seen.add(id);
-      out.push({ id, provider });
-    }
-  }
-  return out.sort((a, b) => a.provider.localeCompare(b.provider) || a.id.localeCompare(b.id));
-}

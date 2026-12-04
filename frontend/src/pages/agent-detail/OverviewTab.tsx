@@ -49,7 +49,6 @@ import { AiDisabledTip } from "@/components/ui/ai-disabled";
 import { TimestampGrid } from "@/components/ui/timestamp-grid";
 import { cn, formatCompactNumber, formatDate, formatKBStats, formatShortDate, formatTime, getAgentRequiredTemplateProviders, providerConfigName, providerDisplayName } from "@/lib/utils";
 import { effectiveAllowedTools } from "@/lib/tool-scope";
-import { bindingsNotListed } from "@/lib/entity-list-scope";
 import { canStandInForGeneralAssistant } from "@/lib/general-assistant-stand-in";
 import {
   ICON_MAP, TRIGGER_ICONS, TRIGGER_LABELS, describeCron,
@@ -232,11 +231,12 @@ export function OverviewTab({ agent, assignments, canManage }: { agent: Agent; a
   const boundIntegrations = useMemo(() => integrations?.filter((i) =>
     agent.integration_bindings && Object.values(agent.integration_bindings).flat().includes(i.id)
   ) || [], [integrations, agent.integration_bindings]);
-  // Bound integrations the viewer cannot open: their provider only, no name, no link.
-  const unlistedIntegrations = useMemo(
-    () => bindingsNotListed(agent.integration_bindings, integrations),
-    [integrations, agent.integration_bindings],
-  );
+  // Bound integrations the viewer cannot open, as the server reads them (an id
+  // naming no integration is not one): their provider only, no name, no link.
+  const unlistedIntegrations = useMemo(() => {
+    const listed = new Set(boundIntegrations.map((i) => i.id));
+    return (agent.hidden_integration_bindings ?? []).filter((i) => !listed.has(i.id));
+  }, [agent.hidden_integration_bindings, boundIntegrations]);
   const totalIntegrationCount = boundIntegrations.length + unlistedIntegrations.length + templateBindings.length;
   const boundKBs = useMemo(() => kbs?.filter((kb) => agent.knowledge_base_ids?.includes(kb.id)) || [], [kbs, agent.knowledge_base_ids]);
   const boundMCPs = useMemo(() => mcpServers?.filter((s) => agent.mcp_server_ids?.includes(s.id)) || [], [mcpServers, agent.mcp_server_ids]);

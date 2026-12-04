@@ -190,3 +190,25 @@ async def test_an_administrator_keeps_every_company_managed_integration() -> Non
             assert read.json()["can_manage"] is False
             assert (await member.put(_url(ids, "company"), json={"name": "Taken"})).status_code == 403
             assert (await member.get(_url(ids, "restricted"))).status_code == 404
+
+
+@pytest.mark.parametrize(("who", "grant"), [("admin", None), ("member", None), ("admin", "read_only")])
+async def test_the_agent_names_the_bindings_its_viewer_cannot_open_by_provider_only(who, grant) -> None:
+    """A binding that exists and is hidden from the viewer comes back as
+    ``{id, provider}``; one they can open, and an id naming no integration
+    (kept on save, e.g. after an import), do not."""
+    from sqlalchemy import select
+
+    from app.services.integration_credentials import hidden_bound_integrations
+
+    async with _world(grant=grant) as (scratch, ids), scratch.sessions() as db:
+        agent = (await db.execute(select(Agent).where(Agent.name == "Alice's agent"))).scalar_one()
+        agent.integration_bindings = {
+            "github": [str(ids["personal"]), str(ids["company"]), str(uuid.uuid4())]
+        }
+        viewer = await db.get(User, ids[who])
+        hidden = await hidden_bound_integrations(db, agent, viewer.id, group_ids=[], is_admin=viewer.is_admin)
+        owners = await hidden_bound_integrations(db, agent, ids["owner"], group_ids=[], is_admin=False)
+
+    assert hidden == ([] if grant else [{"id": str(ids["personal"]), "provider": "github"}])
+    assert owners == []

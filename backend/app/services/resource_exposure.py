@@ -2519,7 +2519,8 @@ async def _ids_writer_cannot_see(
     describes a resource its caller cannot see (every kind).
 
     Integrations use the saves' own rule (``integration_ids_writer_cannot_see``:
-    admins may set any); every other resource the three-tier filter, which an
+    an admin sets every company-managed one, and a colleague's personal one
+    only when it is shared with them); every other resource the three-tier filter, which an
     admin also passes - except a variable, which an admin cannot open on its
     own detail route either (``api/v1/resource_exposure._load_resource``). An id naming nothing is
     dropped as well: it describes nothing.

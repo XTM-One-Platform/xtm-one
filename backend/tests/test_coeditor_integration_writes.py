@@ -84,10 +84,14 @@ async def test_only_an_id_the_writer_adds_and_cannot_see_is_refused():
     assert await integration_ids_writer_cannot_see(
         db, EDITOR_ID, is_admin=False, ids=[private.id], stored=[str(private.id).upper()]
     ) == set()
-    # Admins set anything.
+    # An admin sets every company-managed integration, a restricted one
+    # included, and a colleague's personal one only when it is shared with them.
+    assert await integration_ids_writer_cannot_see(
+        db, EDITOR_ID, is_admin=True, ids=[restricted.id]
+    ) == set()
     assert await integration_ids_writer_cannot_see(
         db, EDITOR_ID, is_admin=True, ids=[private.id]
-    ) == set()
+    ) == {str(private.id)}
 
 
 async def test_added_bindings_keep_only_new_ids_as_sent():
@@ -183,13 +187,19 @@ async def test_a_co_editor_cannot_swap_in_a_restricted_company_integration():
     assert [i["node_id"] for i in issues] == ["n1"]
 
 
-async def test_admins_put_any_integration_on_a_flow():
+async def test_admins_put_every_company_managed_integration_on_a_flow_and_no_unshared_personal_one():
     issues = await _flow_issues(
         _user(EDITOR_ID, admin=True),
         lambda p, e, r: _graph(_node("n1", "integration", integration_id=str(r.id))),
         lambda p, e, r: _graph(),
     )
     assert issues == []
+    issues = await _flow_issues(
+        _user(EDITOR_ID, admin=True),
+        lambda p, e, r: _graph(_node("n1", "integration", integration_id=str(p.id))),
+        lambda p, e, r: _graph(),
+    )
+    assert [i["code"] for i in issues] == ["integration.not_visible"]
 
 
 @pytest.mark.parametrize("owner", [OWNER_ID, None], ids=["existing_flow", "new_flow"])
