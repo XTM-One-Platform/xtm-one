@@ -129,7 +129,7 @@ async def get_json(kind: str, digest: str) -> object | None:
         if local.is_file():
             local.touch()
             return json.loads(local.read_text(encoding="utf-8"))
-        data = await file_storage.download(object_name(kind, digest, ".json"))
+        data = await file_storage.download(object_name(kind, digest, ".json"), missing_ok=True)
         value = json.loads(data.decode("utf-8"))
         local.parent.mkdir(parents=True, exist_ok=True)
         local.write_bytes(data)
