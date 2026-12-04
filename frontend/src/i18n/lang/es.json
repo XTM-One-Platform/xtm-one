@@ -4,6 +4,7 @@
   "Estimated cost of the agent's LLM calls over every finished run of this evaluation, placebo comparison runs included. The judge is not included.": "Coste estimado de las llamadas LLM del agente en todas las ejecuciones finalizadas de esta evaluación, incluidas las de comparación con placebo. El juez no está incluido.",
   "The latest batch none of whose runs is still going, as the Activity tab lists them: runs started in the same minute for the same reason. Compared with the batch finished before it.": "El último lote sin ninguna ejecución aún en curso, tal como los muestra la pestaña Actividad: ejecuciones iniciadas en el mismo minuto por el mismo motivo. Se compara con el lote finalizado antes.",
   "Only {priced} of the {entries} entries counted have a recorded cost: the total adds up those.": "Solo {priced} de las {entries} entradas contadas tienen un coste registrado: el total suma solo esas.",
+  "This header cannot be sent. {reason}": "Esta cabecera no se puede enviar. {reason}",
   "{count, plural, one {# finished run} other {# finished runs}}": "{count, plural, one {# ejecución finalizada} other {# ejecuciones finalizadas}}",
   "{cost} per run on average": "{cost} por ejecución de media",
   "No finished run has a recorded cost: its model may have no price.": "Ninguna ejecución finalizada tiene un coste registrado: puede que su modelo no tenga precio.",

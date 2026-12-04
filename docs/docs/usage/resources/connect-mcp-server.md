@@ -51,7 +51,7 @@ What the process can rely on:
 
 #### Secret headers
 
-Use this when the provider gives you a static API key. Add one `Header Name` / `Header Value` pair per header, typically `Authorization` with `Bearer <your key>`, or the provider's own header such as `X-API-Key`. Headers are stored encrypted and never displayed again. When you edit the server, leave the header list empty to keep the stored headers; entering any header replaces the whole stored set, so re-enter every header the server needs.
+Use this when the provider gives you a static API key. Add one `Header Name` / `Header Value` pair per header, typically `Authorization` with `Bearer <your key>`, or the provider's own header such as `X-API-Key`. Headers are stored encrypted and never displayed again. When you edit the server, leave the header list empty to keep the stored headers; entering any header replaces the whole stored set, so re-enter every header the server needs. A header name takes no colon or space (`Authorization`, not `Authorization:`), and a value only printable ASCII, with no line break: saving one that could not be sent is refused with the name of the header, and **Test connection** names it on a server saved before that check.
 
 #### OAuth 2.0
 

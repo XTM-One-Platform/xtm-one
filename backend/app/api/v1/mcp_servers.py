@@ -83,6 +83,7 @@ from app.api.v1.schemas.mcp_server import (
 from app.api.v1.schemas.vault_references import attach_vault_failures, require_vault_writer, vault_status
 from app.core.database import get_db, release_db_connection_before_loop
 from app.core.egress import egress_route
+from app.core.http_headers import headers_problem
 from app.core.rate_limit import enforce_rate_limit
 from app.core.security import encrypt_value
 from app.core.security_options import security_option
@@ -193,6 +194,13 @@ def _refuse_stdio_relay(transport: str | None, relay_group_id: object) -> None:
                 "choose Direct."
             ),
         )
+
+
+def _refuse_invalid_headers(headers: dict[str, str] | None) -> None:
+    """A 422 naming the header the HTTP client would refuse to send."""
+    if problem := headers_problem(headers):
+        # The code lets the form show the sentence under its header editor.
+        raise HTTPException(status_code=422, detail={"code": "invalid_http_header", "message": problem})
 
 
 # ---------------------------------------------------------------------------
@@ -361,6 +369,7 @@ async def create_mcp_server(
     require_admin_for_company_managed(
         body, user, "Only admins can create company-managed MCP servers"
     )
+    _refuse_invalid_headers(body.headers)
     await require_vault_writer(db, user, headers=body.headers, env=body.env, client_secret=body.client_secret)
     await require_allowed_token_url(body.token_url)
     relay_group_id = await checked_relay_group_id(db, user=user, value=body.relay_group_id)
@@ -477,6 +486,7 @@ async def update_mcp_server(
         lock=True,
     )
     # Before anything is written, so a refusal leaves the server untouched.
+    _refuse_invalid_headers(body.headers)
     await require_vault_writer(db, user, headers=body.headers, env=body.env, client_secret=body.client_secret)
     # The arguments and URLs are read masked (``_to_response``): a masked
     # value sent back keeps the one it stands for. Restored into the body
@@ -962,6 +972,11 @@ async def test_mcp_server(
 
     # On a per_user server the test acts as the caller, with their own account.
     runtime = await build_mcp_runtime(srv, await credential_for_runtime(db, srv, user.id))
+    # A row saved with a header the HTTP client refuses would fail with the
+    # request never sent: say which one instead. A resolved vault value is
+    # judged here too.
+    if problem := headers_problem(runtime.headers):
+        return {"status": "error", "tools": None, "tool_count": None, "message": problem}
     manager = MCPManager()
     test_result = await manager.test_connection(runtime)
     status_value = test_result.get("status", "error")
@@ -1567,6 +1582,11 @@ async def import_mcp_config(
         )
         if too_long:
             failed.append({"name": name[:_MAX_NAME_LEN], "error": too_long})
+            continue
+
+        # Only the headers a remote server keeps: stdio sends none.
+        if candidate.transport != "stdio" and (header_problem := headers_problem(candidate.headers)):
+            failed.append({"name": name, "error": header_problem})
             continue
 
         # A remote URL taken from an imported document is a destination this

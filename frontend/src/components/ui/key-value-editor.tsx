@@ -28,6 +28,8 @@ interface KeyValueEditorProps {
   hint?: string;
   /** The one-line help under the editor's title, tied to every key and value input. */
   helper?: string;
+  /** Why the entries were refused, already worded: shown under them and tied to every input. */
+  error?: string | null;
   /** The bubble beside the title: what the entries are, an example, who reads them, what happens when empty. */
   info?: string;
   /** Placeholder for the key input (defaults to index-based) */
@@ -56,6 +58,7 @@ export function KeyValueEditor({
   label,
   hint,
   helper,
+  error,
   info,
   keyPlaceholders,
   valuePlaceholders,
@@ -96,6 +99,7 @@ export function KeyValueEditor({
   const inputSize = compact ? "h-8 content-base" : "";
   const groupLabelId = `${baseId}-label`;
   const helperId = helper ? `${baseId}-helper` : undefined;
+  const errorId = error ? `${baseId}-error` : undefined;
 
   return (
     <div className="space-y-2" role="group" aria-labelledby={groupLabelId}>
@@ -120,7 +124,7 @@ export function KeyValueEditor({
           const valueId = `${rowId}-value`;
           const descriptionId = descriptions?.[idx] ? `${rowId}-description` : undefined;
           // Each input is described by the editor's help line and its row's preset description.
-          const describedBy = [helperId, descriptionId].filter(Boolean).join(" ") || undefined;
+          const describedBy = [helperId, descriptionId].concat(errorId).filter(Boolean).join(" ") || undefined;
           return (
           <div key={rowIdsRef.current[idx]}>
             {descriptions?.[idx] && (
@@ -195,6 +199,7 @@ export function KeyValueEditor({
           {t_i18n(addLabel)}
         </Button>
       </div>
+      {error && <p id={errorId} role="alert" className="content-compact text-feedback-error-primary">{error}</p>}
       {canPick && (
         <VaultSecretPicker
           open={pickingRow !== null}

@@ -4,6 +4,7 @@
   "Estimated cost of the agent's LLM calls over every finished run of this evaluation, placebo comparison runs included. The judge is not included.": "Estimated cost of the agent's LLM calls over every finished run of this evaluation, placebo comparison runs included. The judge is not included.",
   "The latest batch none of whose runs is still going, as the Activity tab lists them: runs started in the same minute for the same reason. Compared with the batch finished before it.": "The latest batch none of whose runs is still going, as the Activity tab lists them: runs started in the same minute for the same reason. Compared with the batch finished before it.",
   "Only {priced} of the {entries} entries counted have a recorded cost: the total adds up those.": "Only {priced} of the {entries} entries counted have a recorded cost: the total adds up those.",
+  "This header cannot be sent. {reason}": "This header cannot be sent. {reason}",
   "{count, plural, one {# finished run} other {# finished runs}}": "{count, plural, one {# finished run} other {# finished runs}}",
   "{cost} per run on average": "{cost} per run on average",
   "No finished run has a recorded cost: its model may have no price.": "No finished run has a recorded cost: its model may have no price.",
