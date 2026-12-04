@@ -384,10 +384,10 @@ export function extraFieldLabels(fields: Readonly<Record<string, string>>): Reco
 
 /** Product and vendor names written capitalised inside a sentence (lower case here). */
 const PROPER_NOUNS: ReadonlySet<string> = new Set([
-  "airwallex", "aikido", "atlassian", "aws", "azure", "cloudflare", "confluence", "cortex", "crowdstrike",
+  "airwallex", "aikido", "atlassian", "aws", "azure", "censys", "cloudflare", "confluence", "cortex", "crowdstrike",
   "databricks", "elastic", "elasticsearch", "entra", "github", "gitlab", "gmail", "google", "jira", "kibana",
   "meta", "microsoft", "notion", "okta", "opencti", "openaev", "opencrq", "pennylane", "rydoo", "salesforce",
-  "sentinel", "servicenow", "sharepoint", "slack", "splunk", "supabase", "teams", "whatsapp", "windows",
+  "sentinel", "servicenow", "sharepoint", "shodan", "slack", "splunk", "supabase", "teams", "whatsapp", "windows",
 ]);
 
 /**
