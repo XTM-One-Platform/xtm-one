@@ -1350,6 +1350,8 @@ function SettingsPage() {
               <div className="space-y-3">
                 <FallbackModelSummary
                   model={gaConfig?.fallback_model}
+                  providerId={gaConfig?.fallback_provider_id}
+                  models={reasoningModels}
                   savedProvider={gaConfig?.fallback_model ? configuredModelProvider(gaConfig.fallback_model, gaConfig.fallback_provider_id) : null}
                   inUse={mediaModelsInUse?.fallback}
                   providers={providers}
@@ -1767,6 +1769,8 @@ function SettingsPage() {
                 <div className="space-y-3">
                   <ImageModelSummary
                     model={gaConfig?.image_model}
+                    providerId={gaConfig?.image_provider_id}
+                    models={availableImageModels}
                     providerName={imageProviderName}
                     inUse={mediaModelsInUse?.image}
                     providers={providers}

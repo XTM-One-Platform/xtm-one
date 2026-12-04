@@ -96,6 +96,38 @@ describe("the speech card", () => {
     expect(screen.getByTestId("settings.media-fallback-summary").textContent).toContain("Fallback: tts-1-hd");
   });
 
+  it("flags a retiring saved model from its listing (#3766)", () => {
+    state.listed = [{ ...GATEWAY_TTS, deprecated: true, retires_at: "2027-01-06T00:00:00Z" }];
+    speech({ speech_model: "tts-1-hd", speech_provider: "filigran_gateway", speech_provider_id: "gw" });
+    expect(screen.getByText("Active")).toBeTruthy();
+    expect(screen.getByText("Retires on Jan 6, 2027")).toBeTruthy();
+  });
+
+  it("flags a retiring saved fallback from its listing (#3766)", () => {
+    state.listed = [
+      { model: "gpt-4o-mini-tts", provider: "openai", provider_id: "oa" },
+      { ...GATEWAY_TTS, deprecated: true, retires_at: "2027-01-06T00:00:00Z" },
+    ];
+    speech({
+      speech_model: "gpt-4o-mini-tts",
+      speech_provider: "openai",
+      speech_provider_id: "oa",
+      speech_fallback_model: "tts-1-hd",
+      speech_fallback_provider_id: "gw",
+    });
+    expect(screen.getByText("Retires on Jan 6, 2027")).toBeTruthy();
+  });
+
+  it("flags a retiring marked fallback (#3766)", () => {
+    state.inUse = {
+      image: null,
+      speech: GATEWAY_TTS,
+      speech_fallback: { ...GATEWAY_TTS, model: "tts-1", deprecated: true, retires_at: "2027-01-06T00:00:00Z" },
+    };
+    speech({ speech_model: "gpt-4o-mini-tts", speech_provider: "openai" });
+    expect(screen.getByText("Retires on Jan 6, 2027")).toBeTruthy();
+  });
+
   it("says auto when nothing can speak", () => {
     state.inUse = { image: null, speech: null };
     speech({});
@@ -130,6 +162,22 @@ describe("the image card", () => {
     expect(screen.getByText("Retires on Jan 6, 2027, replaced by gpt-image-3")).toBeTruthy();
     unmount();
     renderWithProviders(<ImageModelSummary model="gpt-image-2" providerName="OpenAI" inUse={retiring} providers={[]} />);
+    expect(screen.queryByText(/Retires on/)).toBeNull();
+  });
+
+  it("flags a retiring saved model from its listing (#3766)", () => {
+    const listing = [
+      { model: "gpt-image-2", provider: "openai", provider_id: "other" },
+      { model: "gpt-image-2", provider: "openai", provider_id: "oa", deprecated: true, retires_at: "2027-01-06T00:00:00Z" },
+    ];
+    const { unmount } = renderWithProviders(
+      <ImageModelSummary model="gpt-image-2" providerId="oa" models={listing} providerName="OpenAI" inUse={null} providers={[]} />,
+    );
+    expect(screen.getByText("Retires on Jan 6, 2027")).toBeTruthy();
+    unmount();
+    renderWithProviders(
+      <ImageModelSummary model="gpt-image-2" providerId="other" models={listing} providerName="OpenAI" inUse={null} providers={[]} />,
+    );
     expect(screen.queryByText(/Retires on/)).toBeNull();
   });
 

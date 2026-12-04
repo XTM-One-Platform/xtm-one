@@ -34,6 +34,21 @@ describe("the fallback model card", () => {
     expect(screen.getByText("Being retired by its provider")).toBeTruthy();
   });
 
+  it("flags a retiring saved model from its listing (#3766)", () => {
+    renderWithProviders(
+      <FallbackModelSummary
+        model="claude-haiku-5-5"
+        providerId="an"
+        models={[{ model: "claude-haiku-5-5", provider: "anthropic", provider_id: "an", deprecated: true }]}
+        savedProvider="Anthropic"
+        inUse={null}
+        providers={[]}
+        icon={null}
+      />,
+    );
+    expect(screen.getByText("Being retired by its provider")).toBeTruthy();
+  });
+
   it("says the provider defaults are used when nothing is marked", () => {
     card(null, null);
     expect(screen.getByText("Provider defaults")).toBeTruthy();

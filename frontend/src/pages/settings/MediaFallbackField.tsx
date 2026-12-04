@@ -21,7 +21,9 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * backend refuses it at save too, with a coded 422 this field words inline
  * (`mediaFallbackRefusal`) instead of the global toast.
  */
+import { ModelRetirementNote } from "@/components/ui/model-retirement";
 import { ModelSelect } from "@/components/ui/model-select";
+import { listedModel } from "@/components/ui/model-select-options";
 import { SettingsField, settingsFieldHintId } from "@/components/ui/settings-form";
 import { useFormatter } from "@/i18n";
 import { mediaFallbackRefusalOf } from "@/lib/media-fallback-refusal";
@@ -151,11 +153,14 @@ export function MediaFallbackSummary({
     providers,
   );
   return (
-    <p className="content-compact text-default-secondary" data-testid="settings.media-fallback-summary">
-      {provider
-        ? t_i18n("Fallback: {model} ({provider})", { model, provider })
-        : t_i18n("Fallback: {model}", { model })}
-    </p>
+    <>
+      <p className="content-compact text-default-secondary" data-testid="settings.media-fallback-summary">
+        {provider
+          ? t_i18n("Fallback: {model} ({provider})", { model, provider })
+          : t_i18n("Fallback: {model}", { model })}
+      </p>
+      <ModelRetirementNote model={saved ? listedModel(models, saved, savedProviderId) : inUse} />
+    </>
   );
 }
 

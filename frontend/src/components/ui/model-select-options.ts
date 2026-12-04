@@ -107,3 +107,16 @@ export function useModelSelectOptions(
     [options, providers, value, t_i18n, formatDate],
   );
 }
+
+/**
+ * A saved model's entry in its provider's listing, which carries the retirement
+ * the pickers show (#3219, #3766). With no provider saved, the first of that name.
+ */
+export function listedModel(
+  models: readonly AvailableModel[] | undefined,
+  model: string | null | undefined,
+  providerId: string | null | undefined,
+): AvailableModel | null {
+  if (!model || !models) return null;
+  return models.find((m) => m.model === model && (!providerId || m.provider_id === providerId)) ?? null;
+}
