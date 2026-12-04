@@ -428,7 +428,7 @@ export function followStep(sound: SoundClock, target: number, rate: number): { s
 }
 
 /** The longest start latency a sound's start is moved ahead by: past it the measure is a stall, not a start. */
-export const MAX_START_LATENCY_S = 0.3;
+const MAX_START_LATENCY_S = 0.3;
 
 /**
  * Where a sound sent to play (from a stop, or moved while playing) is put so it sounds at `target` once it has
