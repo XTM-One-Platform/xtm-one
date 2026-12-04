@@ -23779,5 +23779,20 @@
   "{count, plural, one {# inventory asset carries this name} other {# inventory assets carry this name: none is picked}}": "{count, plural, one {# inventory asset carries this name} other {# inventory assets carry this name: none is picked}}",
   "Upgrade target: {version}": "Upgrade target: {version}",
   "Advisories: {list}": "Advisories: {list}",
-  "{score} (v{version})": "{score} (v{version})"
+  "{score} (v{version})": "{score} (v{version})",
+  "Recent sign-ins": "Recent sign-ins",
+  "Your last successful sign-ins. If you do not recognize one, contact your administrator.": "Your last successful sign-ins. If you do not recognize one, contact your administrator.",
+  "Your sign-in history could not be loaded.": "Your sign-in history could not be loaded.",
+  "No sign-in recorded yet.": "No sign-in recorded yet.",
+  "SSO (OpenID Connect)": "SSO (OpenID Connect)",
+  "SSO (SAML)": "SSO (SAML)",
+  "XTM One Desktop": "XTM One Desktop",
+  "Password (MCP authorization)": "Password (MCP authorization)",
+  "Login history setting saved": "Login history setting saved",
+  "The login history setting was not saved": "The login history setting was not saved",
+  "Login history": "Login history",
+  "How many of their own successful sign-ins people see on their profile. 0 hides the history.": "How many of their own successful sign-ins people see on their profile. 0 hides the history.",
+  "Login history requires Enterprise Edition.": "Login history requires Enterprise Edition.",
+  "Sign-ins shown": "Sign-ins shown",
+  "Single sign-on requires Enterprise Edition. Without a license no provider is offered and password sign-in stays on.": "Single sign-on requires Enterprise Edition. Without a license no provider is offered and password sign-in stays on."
 }

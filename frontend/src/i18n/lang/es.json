@@ -23779,5 +23779,20 @@
   "{count, plural, one {# inventory asset carries this name} other {# inventory assets carry this name: none is picked}}": "{count, plural, one {# activo del inventario lleva este nombre} other {# activos del inventario llevan este nombre: no se elige ninguno}}",
   "Upgrade target: {version}": "Versión objetivo: {version}",
   "Advisories: {list}": "Avisos de seguridad: {list}",
-  "{score} (v{version})": "{score} (v{version})"
+  "{score} (v{version})": "{score} (v{version})",
+  "Recent sign-ins": "Inicios de sesión recientes",
+  "Your last successful sign-ins. If you do not recognize one, contact your administrator.": "Sus últimos inicios de sesión correctos. Si no reconoce alguno, contacte con su administrador.",
+  "Your sign-in history could not be loaded.": "No se pudo cargar su historial de inicios de sesión.",
+  "No sign-in recorded yet.": "Aún no hay ningún inicio de sesión registrado.",
+  "SSO (OpenID Connect)": "SSO (OpenID Connect)",
+  "SSO (SAML)": "SSO (SAML)",
+  "XTM One Desktop": "XTM One Desktop",
+  "Password (MCP authorization)": "Contraseña (autorización MCP)",
+  "Login history setting saved": "Ajuste del historial de inicios de sesión guardado",
+  "The login history setting was not saved": "No se guardó el ajuste del historial de inicios de sesión",
+  "Login history": "Historial de inicios de sesión",
+  "How many of their own successful sign-ins people see on their profile. 0 hides the history.": "Cuántos de sus propios inicios de sesión correctos ve cada persona en su perfil. 0 oculta el historial.",
+  "Login history requires Enterprise Edition.": "El historial de inicios de sesión requiere Enterprise Edition.",
+  "Sign-ins shown": "Inicios de sesión mostrados",
+  "Single sign-on requires Enterprise Edition. Without a license no provider is offered and password sign-in stays on.": "El inicio de sesión único requiere Enterprise Edition. Sin licencia no se ofrece ningún proveedor y el inicio de sesión con contraseña permanece activo."
 }

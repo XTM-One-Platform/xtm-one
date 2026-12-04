@@ -271,7 +271,7 @@ async def complete_desktop_login(
         summary=(
             f"Confirmed a sign-in to XTM One Desktop on '{record.runner_name}' ({user.email})"
         ),
-        details={"runner_id": record.runner_id, "login_id": login_id[:8]},
+        details={"login_method": "desktop", "runner_id": record.runner_id, "login_id": login_id[:8]},
         request=request,
     )
     await db.commit()

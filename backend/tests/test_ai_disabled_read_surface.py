@@ -569,9 +569,6 @@ _EXEMPT_PLATFORM_ADMINISTRATION = {
     # chat line from the ROI page. A stored, audited figure reaching no model;
     # with AI off the value report stays correctable.
     "put_roi_chat_correction",
-    "update_sso_config",
-    # Test Connection for the OIDC Discovery URL: fetches the provider, no model.
-    "test_sso_oidc",
     # Settings > Access and security options: platform security switches, like SSO.
     "update_security_options_endpoint",
     # Settings > Access and security > Secret vaults: connecting, editing, testing
@@ -1592,6 +1589,9 @@ _NON_AI_MODULES: dict[str, str] = {
     # FR-021: administration unrelated to AI must be unaffected.
     "auth.py": "authentication (FR-021)",
     "auth_sso.py": "single sign-on (FR-021)",
+    "auth_mfa.py": "two-factor authentication (FR-021)",
+    "settings_sso.py": "single sign-on configuration (FR-021)",
+    "login_history.py": "a person's own sign-ins and the number shown (FR-021)",
     # The XTM One Desktop browser sign-in handoff: a runner opens a
     # pending login, the OS browser's SSO session completes it, the app
     # exchanges it for a token. Authentication end to end, no model call.

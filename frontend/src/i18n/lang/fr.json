@@ -23779,5 +23779,20 @@
   "{count, plural, one {# inventory asset carries this name} other {# inventory assets carry this name: none is picked}}": "{count, plural, one {# actif de l’inventaire porte ce nom} other {# actifs de l’inventaire portent ce nom : aucun n’est choisi}}",
   "Upgrade target: {version}": "Version cible : {version}",
   "Advisories: {list}": "Avis de sécurité : {list}",
-  "{score} (v{version})": "{score} (v{version})"
+  "{score} (v{version})": "{score} (v{version})",
+  "Recent sign-ins": "Connexions récentes",
+  "Your last successful sign-ins. If you do not recognize one, contact your administrator.": "Vos dernières connexions réussies. Si vous n'en reconnaissez pas une, contactez votre administrateur.",
+  "Your sign-in history could not be loaded.": "Impossible de charger votre historique de connexion.",
+  "No sign-in recorded yet.": "Aucune connexion enregistrée pour le moment.",
+  "SSO (OpenID Connect)": "SSO (OpenID Connect)",
+  "SSO (SAML)": "SSO (SAML)",
+  "XTM One Desktop": "XTM One Desktop",
+  "Password (MCP authorization)": "Mot de passe (autorisation MCP)",
+  "Login history setting saved": "Réglage de l'historique de connexion enregistré",
+  "The login history setting was not saved": "Le réglage de l'historique de connexion n'a pas été enregistré",
+  "Login history": "Historique de connexion",
+  "How many of their own successful sign-ins people see on their profile. 0 hides the history.": "Nombre de connexions réussies que chaque personne voit dans son profil. 0 masque l'historique.",
+  "Login history requires Enterprise Edition.": "L'historique de connexion nécessite l'Enterprise Edition.",
+  "Sign-ins shown": "Connexions affichées",
+  "Single sign-on requires Enterprise Edition. Without a license no provider is offered and password sign-in stays on.": "L'authentification unique nécessite l'Enterprise Edition. Sans licence, aucun fournisseur n'est proposé et la connexion par mot de passe reste active."
 }

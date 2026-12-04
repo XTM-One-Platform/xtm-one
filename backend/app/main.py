@@ -63,6 +63,7 @@ from app.api.v1 import (
     assignments,
     audit_logs,
     auth,
+    auth_mfa,
     browser_profiles,
     channel_bots,
     chat,
@@ -114,6 +115,7 @@ from app.api.v1 import (
     learning,
     llm_proxy,
     lmstudio,
+    login_history,
     mcp_endpoint,
     mcp_oauth,
     mcp_platform,
@@ -154,6 +156,7 @@ from app.api.v1 import (
     search,
     secret_vaults,
     security_audit,
+    settings_sso,
     shared_state,
     supabase_console,
     tasks,
@@ -3072,6 +3075,11 @@ OPENAPI_TAGS: list[dict[str, str]] = [
         "memberships for entity sharing.",
     },
     {
+        "name": "login-history",
+        "description": "A person's own last successful sign-ins, and the number "
+        "shown platform-wide (Enterprise Edition).",
+    },
+    {
         "name": "audit-logs",
         "description": "Immutable audit trail of user actions including CRUD operations, "
         "config changes, and auth events. Admin only.",
@@ -4496,11 +4504,15 @@ application.include_router(
     metrics.router
 )
 application.include_router(auth.router, prefix="/api/v1/auth", tags=["auth"])
+application.include_router(auth_mfa.router, prefix="/api/v1/auth", tags=["auth"])
 application.include_router(
     invitations.router, prefix="/api/v1/invitations", tags=["invitations"]
 )
 application.include_router(
     settings_api.router, prefix="/api/v1/settings", tags=["settings"]
+)
+application.include_router(
+    settings_sso.router, prefix="/api/v1/settings", tags=["settings"]
 )
 application.include_router(
     file_retention_router, prefix="/api/v1/settings/file-retention", tags=["settings"]
@@ -4896,6 +4908,9 @@ application.include_router(scim.tokens_router, prefix="/api/v1/scim/tokens", tag
 application.include_router(insights.router, prefix="/api/v1/insights", tags=["insights"])
 application.include_router(
     audit_logs.router, prefix="/api/v1/audit-logs", tags=["audit-logs"]
+)
+application.include_router(
+    login_history.router, prefix="/api/v1/login-history", tags=["login-history"]
 )
 application.include_router(
     admin_objects.router, prefix="/api/v1/admin/objects", tags=["admin-objects"]

@@ -1,10 +1,22 @@
-# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2025-2026 Filigran SAS
+#
+# This file is part of the XTM One Enterprise Edition ("EE") and is
+# licensed under the XTM One Enterprise Edition License (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://github.com/XTM-One-Platform/xtm-one/blob/main/LICENSE
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 
 """Shared SSO configuration helpers.
 
 Provides a single function to load the canonical SSO config from the
 database.  All authentication configuration is managed via the Settings
-UI — there are no environment-variable fallbacks.
+UI — there are no environment-variable fallbacks.  SSO is Enterprise Edition:
+without a licence no provider is offered (:func:`_without_sso`).
 """
 
 from __future__ import annotations
@@ -115,10 +127,30 @@ class ResolvedSSOConfig:
         return parse_allowed_domains(self.allowed_domains)
 
 
+def _without_sso(row: SSOConfig) -> ResolvedSSOConfig:
+    """The sign-in rules of an unlicensed platform: SSO is Enterprise Edition.
+
+    No provider is offered and password sign-in is on, so that a configuration
+    written under a licence never leaves nobody able to sign in. Self-registration
+    opens only where password sign-in was already on.
+    """
+    return ResolvedSSOConfig(
+        local_auth_enabled=True,
+        registration_enabled=row.local_auth_enabled and row.registration_enabled,
+        allowed_domains=row.allowed_domains or "",
+    )
+
+
 async def get_sso_config(db: AsyncSession) -> ResolvedSSOConfig:
     """Load SSO config from DB.  Returns sensible defaults when no row exists."""
     result = await db.execute(select(SSOConfig).limit(1))
     row = result.scalar_one_or_none()
+
+    if row and (row.oidc_enabled or row.saml_enabled or not row.local_auth_enabled):
+        from app.api.v1.platform import is_agentic_ai_licensed
+
+        if not await is_agentic_ai_licensed(db):
+            return _without_sso(row)
 
     if row:
         oidc_client_id = _oidc_secret(row.oidc_client_id_enc, "client id")

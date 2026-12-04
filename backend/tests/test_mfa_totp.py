@@ -33,6 +33,7 @@ from fastapi.testclient import TestClient
 
 from app.api import deps
 from app.api.v1 import auth as auth_api
+from app.api.v1 import auth_mfa as auth_mfa_api
 from app.core.config import settings
 from app.core.database import get_db
 from app.services import mfa
@@ -487,6 +488,8 @@ def client(monkeypatch):
 
     monkeypatch.setattr(auth_api, "enforce_rate_limit", _no_rate_limit)
     monkeypatch.setattr(auth_api, "log_audit", _no_audit)
+    monkeypatch.setattr(auth_mfa_api, "enforce_rate_limit", _no_rate_limit)
+    monkeypatch.setattr(auth_mfa_api, "log_audit", _no_audit)
 
     import app.core.sso_helpers as sso_helpers
 
@@ -497,6 +500,8 @@ def client(monkeypatch):
 
     app = FastAPI()
     app.include_router(auth_api.router, prefix="/api/v1/auth")
+    app.include_router(auth_mfa_api.router, prefix="/api/v1/auth")
+    app.dependency_overrides[deps.require_agentic_ai_licensed] = lambda: None
     return app
 
 
@@ -616,7 +621,7 @@ def test_mfa_verification_rereads_the_user_under_a_row_lock(client):
     db = _FakeDb(user)
 
     asyncio.run(
-        auth_api._verify_second_factor(
+        auth_mfa_api._verify_second_factor(
             db,
             user,
             _code_for(secret, mfa.current_step()),
@@ -815,7 +820,7 @@ def test_mfa_disable_clears_every_trace(client, monkeypatch):
     async def _ok(_plain, _hashed):
         return True
 
-    monkeypatch.setattr(auth_api, "verify_password_async", _ok)
+    monkeypatch.setattr(auth_mfa_api, "verify_password_async", _ok)
 
     resp = _mount(client, user).post(
         "/api/v1/auth/mfa/disable",
@@ -837,7 +842,7 @@ def test_mfa_disable_rejects_a_wrong_password_before_touching_the_code(
     async def _wrong(_plain, _hashed):
         return False
 
-    monkeypatch.setattr(auth_api, "verify_password_async", _wrong)
+    monkeypatch.setattr(auth_mfa_api, "verify_password_async", _wrong)
 
     resp = _mount(client, user).post(
         "/api/v1/auth/mfa/disable",
@@ -992,7 +997,7 @@ def _captured_audits(monkeypatch):
     async def _capture(_db, **kwargs):
         entries.append(kwargs)
 
-    monkeypatch.setattr(auth_api, "log_audit", _capture)
+    monkeypatch.setattr(auth_mfa_api, "log_audit", _capture)
     return entries
 
 
@@ -1015,9 +1020,9 @@ def test_failed_verification_is_attributed_to_the_calling_flow(
 
     # Its own type for the callers that tell it apart, still the
     # same 401 for the JSON routes.
-    with pytest.raises(auth_api.MfaInvalidCodeError) as exc:
+    with pytest.raises(auth_mfa_api.MfaInvalidCodeError) as exc:
         asyncio.run(
-            auth_api._verify_second_factor(
+            auth_mfa_api._verify_second_factor(
                 db, user, _a_wrong_code(secret), request=None, context=context
             )
         )
@@ -1050,7 +1055,7 @@ def test_recovery_code_use_is_attributed_to_the_calling_flow(
     db = _FakeDb(user)
 
     kind = asyncio.run(
-        auth_api._verify_second_factor(
+        auth_mfa_api._verify_second_factor(
             db, user, plaintext[0], request=None, context=context
         )
     )
@@ -1095,7 +1100,7 @@ def test_an_unknown_context_falls_back_to_login_rather_than_crashing(
 
     with pytest.raises(HTTPException):
         asyncio.run(
-            auth_api._verify_second_factor(
+            auth_mfa_api._verify_second_factor(
                 _FakeDb(user), user, _a_wrong_code("A" * 16), request=None, context="something-new"
             )
         )
@@ -1266,7 +1271,7 @@ def test_the_completion_audit_names_the_sso_provider(client, monkeypatch):
     async def _capture(_db, **kwargs):
         captured.update(kwargs)
 
-    monkeypatch.setattr(auth_api, "log_audit", _capture)
+    monkeypatch.setattr(auth_mfa_api, "log_audit", _capture)
 
     secret = mfa.generate_secret()
     user = _fake_user(

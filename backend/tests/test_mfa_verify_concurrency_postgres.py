@@ -27,7 +27,7 @@ import pytest
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from app.api.v1 import auth as auth_module
+from app.api.v1 import auth_mfa as auth_module
 from app.models.user import User
 from app.services import mfa
 from tests.scratch_database import scratch_database
