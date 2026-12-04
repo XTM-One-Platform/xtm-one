@@ -465,9 +465,6 @@ const WAKE_MAX_MS = 250;
 // so it comes on screen already playing with frames decoded: a play() issued at the boundary waited 0.2-0.26 s for
 // its decoder on every other boundary (#3507, PLAYER-JITTER inTrace on d4c368a0).
 const PREROLL_S = 0.4;
-// A take cut from its first second (no picture that far before) plays, where it stands, from FIRST_FRAME_S before
-// its scene: its decoder starts in 0.2-0.4 s, so its first frame comes about at the boundary (`preroll`).
-const FIRST_FRAME_S = 0.25;
 const READY_EVENTS = ['loadeddata', 'seeked', 'canplay', 'playing'];
 
 const mediaId = (key) => key + '\n' + (S.ids[key] || S.media[key]);
@@ -794,19 +791,18 @@ function readAhead(source, first) {
     setTimeout(settle, WAKE_MAX_MS);
   };
   // `lead`: the seconds before its scene. Once per approach: the take then plays until its scene shows it (`drive`).
-  // A take cut from its first second has no picture that far before: its play() is issued FIRST_FRAME_S before its
-  // scene, where it stands (no seek), so its decoder's start (0.2-0.4 s, a frame presented by the wake or not) ends
-  // about at the boundary instead of after it (#3507, f66404d8: preroll left these takes to the boundary play, and
-  // their scene came in 0.23-0.42 s late on every such boundary). It is at most that far ahead, under `drive`'s gap.
+  // A take cut from its first second has no picture that far before: it is never played ahead from where it stands,
+  // since it would come on screen that far ahead of the clock, which follows it (#3507, b27c0f41: such a take played
+  // 0.25 s early held the picture on every one of its boundaries and pulled voice and music 0.3-0.4 s off).
   source.preroll = (lead) => {
     if (source.active || source.warming || !video.paused || video.seeking || video.readyState < 2) return;
     const at = first - lead * S.rate;
-    if (at < 0 ? lead > FIRST_FRAME_S : lead > PREROLL_S) return;
+    if (at < 0 || lead > PREROLL_S) return;
     source.warming = true;
     source.warmUntil = performance.now() + (lead + 0.5) * 1000;
     video.muted = true;
     if (Math.abs(video.playbackRate - S.rate) > 0.01) video.playbackRate = S.rate;
-    if (at >= 0) video.currentTime = at;
+    video.currentTime = at;
     video.play().catch(() => { source.warming = false; });
   };
   return source;
