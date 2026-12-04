@@ -1468,22 +1468,22 @@ class Settings(BaseSettings):
     # fail and still report).
     assignment_stale_reference_pause_after: int = 3
 
-    # --- Model prices source + git-backed sync ---
-    # Optional override for the model-prices source file used by
-    # ``services.tracing.price_loader``. When empty, the loader uses:
-    #   - ``MODEL_PRICES_GIT_SYNC_TARGET_PATH`` if git sync is enabled
-    #   - otherwise the versioned seed file ``app/data/model_prices.json``.
+    # --- Model prices source + LiteLLM model catalog sync ---
+    # Optional override for the native model-prices seed file used by
+    # ``services.tracing.price_loader`` at boot. Empty: ``app/data/model_prices.json``.
     model_prices_source_path: str = ""
-    # Enable periodic pull of LiteLLM's model pricing/context map from the
-    # configured URL into a local JSON file.
+    # LiteLLM's model map (model_prices_and_context_window.json) is not shipped:
+    # the scheduler reads it from a GitHub file on its first tick and every
+    # interval (``app.llm.model_catalog``). True: also sync its prices into
+    # llm_model_prices on each read.
     model_prices_git_sync_enabled: bool = False
-    # Raw JSON URL to pull. Empty uses the built-in LiteLLM staging URL.
+    # The GitHub file read when the administrator names none in Settings
+    # (``https://github.com/<owner>/<repo>/blob/<ref>/<path>`` or its raw URL).
+    # Empty: LiteLLM's own file.
     model_prices_git_sync_url: str = ""
-    # Local file path receiving pulled JSON payloads.
-    model_prices_git_sync_target_path: str = ""
-    # Pull cadence in minutes (autonomous tick runs every 60s).
+    # Read cadence in minutes (autonomous tick runs every 60s).
     model_prices_git_sync_interval_minutes: int = 360
-    # HTTP timeout for each pull attempt.
+    # HTTP timeout for each read.
     model_prices_git_sync_timeout_secs: int = 30
 
     # --- Tracing local flush pipeline ---

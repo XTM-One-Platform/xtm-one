@@ -806,8 +806,6 @@ third_party:
   - backend/app/agents/seed_data/skill_content/cti-*.md
   - backend/app/agents/seed_data/skill_resources/cti-*/**
   - backend/app/agents/seed_data/licenses/**
-  # LiteLLM model prices and context windows, MIT (seed_data/NOTICE-model-prices.md).
-  - backend/app/agents/seed_data/model_prices_and_context_window.json
   # MISP galaxy (CC0-1.0 / BSD-2-Clause) and OpenCTI datasets (Apache-2.0), derived data and
   # their license texts (stix_extraction/data/NOTICE.md).
   - backend/app/services/stix_extraction/data/*.json

@@ -118,47 +118,19 @@ def test_load_model_prices_payload_accepts_litellm_shape(tmp_path):
     assert seed.output_price_per_1m == Decimal("0.60000000")
 
 
-def test_resolve_model_prices_source_path_uses_git_target_if_present(
-    tmp_path,
-    monkeypatch,
-):
-    git_target = tmp_path / "model_prices_and_context_window.json"
-    git_target.write_text("{}", encoding="utf-8")
-
+def test_resolve_model_prices_source_path_never_names_a_litellm_file(monkeypatch):
+    """LiteLLM's map is read from GitHub, never from a file: git sync on, the native seed stays the source."""
     monkeypatch.setattr(price_loader.settings, "model_prices_source_path", "")
     monkeypatch.setattr(price_loader.settings, "model_prices_git_sync_enabled", True)
-    monkeypatch.setattr(
-        price_loader.settings,
-        "model_prices_git_sync_target_path",
-        str(git_target),
-    )
 
-    resolved = price_loader.resolve_model_prices_source_path()
-    assert resolved == git_target
-
-
-def test_resolve_model_prices_source_path_falls_back_when_git_target_missing(
-    tmp_path,
-    monkeypatch,
-):
-    missing_target = tmp_path / "missing.json"
-
-    monkeypatch.setattr(price_loader.settings, "model_prices_source_path", "")
-    monkeypatch.setattr(price_loader.settings, "model_prices_git_sync_enabled", True)
-    monkeypatch.setattr(
-        price_loader.settings,
-        "model_prices_git_sync_target_path",
-        str(missing_target),
-    )
-
-    resolved = price_loader.resolve_model_prices_source_path()
-    assert resolved == price_loader.MODEL_PRICES_PATH
+    assert price_loader.resolve_model_prices_source_path() == price_loader.MODEL_PRICES_PATH
 
 
 @pytest.mark.asyncio
-async def test_pull_model_prices_git_source_writes_and_parses(tmp_path, monkeypatch):
-    target = tmp_path / "model_prices_and_context_window.json"
-    body = {
+async def test_sync_model_catalog_prices_syncs_the_prices_of_the_file_read(monkeypatch):
+    from app.llm import model_catalog
+
+    raw = {
         "sample_spec": {"mode": "chat"},
         "gpt-4o-mini": {
             "litellm_provider": "openai",
@@ -166,53 +138,32 @@ async def test_pull_model_prices_git_source_writes_and_parses(tmp_path, monkeypa
             "input_cost_per_token": 0.00000015,
             "output_cost_per_token": 0.00000060,
         },
+        "text-embedding-3-small": {"litellm_provider": "openai", "mode": "embedding", "input_cost_per_token": 2e-8},
     }
+    pulled: list[str | None] = []
 
-    class _Response:
-        def __init__(self, payload: dict):
-            self._payload = payload
-            self.text = json.dumps(payload)
+    async def _pull(url=None):
+        pulled.append(url)
+        return model_catalog.CatalogPull(
+            raw=raw, sha256="abc", fetched_from="https://raw.githubusercontent.com/o/r/main/f.json", model_count=2, changed=True
+        )
 
-        def raise_for_status(self):
-            return None
+    synced: list[price_loader.ModelPricesPayload] = []
 
-        def json(self):
-            return self._payload
+    async def _sync(db, *, payload=None, path=None):
+        synced.append(payload)
+        return len(payload.prices), 0
 
-    class _Client:
-        def __init__(self, *_, **__):
-            pass
+    monkeypatch.setattr(model_catalog, "pull_model_catalog", _pull)
+    monkeypatch.setattr(price_loader, "sync_model_prices", _sync)
 
-        async def __aenter__(self):
-            return self
+    result = await price_loader.sync_model_catalog_prices(object(), url="https://github.com/o/r/blob/main/f.json")
 
-        async def __aexit__(self, exc_type, exc, tb):
-            return False
-
-        async def get(self, *_args, **_kwargs):
-            return _Response(body)
-
-    monkeypatch.setattr(price_loader.httpx, "AsyncClient", _Client)
-
-    updated, parsed = await price_loader.pull_model_prices_git_source(
-        url="https://example.invalid/model_prices_and_context_window.json",
-        target_path=target,
-        timeout_secs=10,
-    )
-
-    assert updated is True
-    assert target.exists()
-    assert parsed.schema_version == "litellm-1.0.0"
-    assert len(parsed.prices) == 1
-
-    # Pulling the same body again should be a no-op on disk content.
-    updated2, parsed2 = await price_loader.pull_model_prices_git_source(
-        url="https://example.invalid/model_prices_and_context_window.json",
-        target_path=target,
-        timeout_secs=10,
-    )
-    assert updated2 is False
-    assert len(parsed2.prices) == 1
+    assert pulled == ["https://github.com/o/r/blob/main/f.json"]
+    # Only chat models are priced; the embedding model stays in the catalog only.
+    assert [seed.model_id for seed in synced[0].prices] == ["gpt-4o-mini"]
+    assert (result.synced_count, result.model_count, result.changed) == (1, 2, True)
+    assert result.fetched_from.endswith("/f.json")
 
 
 @pytest.mark.asyncio

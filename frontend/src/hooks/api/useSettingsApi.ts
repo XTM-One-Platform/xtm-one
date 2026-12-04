@@ -710,6 +710,20 @@ export function useSyncModelPricingFromSeed() {
   });
 }
 
+/** Read LiteLLM's model map from its GitHub file (a new URL is saved once read) and sync its prices. */
+export function useSyncModelCatalogSource() {
+  const qc = useQueryClient();
+  return useMutation<ModelPricingSyncResult, Error, { source_url?: string | null } | undefined>({
+    mutationFn: (body) => api.post("/settings/model-pricing/catalog-source/sync", body ?? {}),
+    // A failed read is recorded too (the status says why): refresh either way.
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: ["model-pricing-status"] });
+      qc.invalidateQueries({ queryKey: ["observability-config"] });
+      qc.invalidateQueries({ queryKey: ["model-pricing-rows"] });
+    },
+  });
+}
+
 export function useImportModelPricingPayload() {
   const qc = useQueryClient();
   return useMutation<ModelPricingSyncResult, Error, { payload: Record<string, unknown> }>({

@@ -22980,5 +22980,19 @@
   "Restore the tool to v{version}. The current state stays in the history.": "ツールを v{version} に戻します。現在の状態は履歴に残ります。",
   "Permanently delete v{version}? This cannot be undone.": "v{version} を完全に削除しますか？この操作は元に戻せません。",
   "Shown in the Versioning tab with the version this change records.": "この変更で記録されるバージョンとともに、バージョン管理タブに表示されます。",
-  "Commit message": "コミットメッセージ"
+  "Commit message": "コミットメッセージ",
+  "Enter the URL of a GitHub file, e.g. https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json.": "GitHub ファイルの URL を入力してください（例: https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json）。",
+  "Model catalog synchronized": "モデルカタログを同期しました",
+  "Model catalog sync failed": "モデルカタログの同期に失敗しました",
+  "LiteLLM model catalog": "LiteLLM モデルカタログ",
+  "Model types, context windows and prices, read from a GitHub file and refreshed every {count, plural, one {# minute} other {# minutes}}.": "モデルの種類、コンテキストウィンドウ、価格を GitHub ファイルから読み込み、{count, plural, other {# 分}}ごとに更新します。",
+  "Last read failed": "前回の読み込みに失敗",
+  "GitHub file": "GitHub ファイル",
+  "The file as GitHub shows it, or its raw URL. A new URL is saved once it is read.": "GitHub に表示されるファイルの URL、またはその raw URL。新しい URL はファイルを読み込めた時点で保存されます。",
+  "LiteLLM's model_prices_and_context_window.json, or a fork of it. The router reads each model's type from it, the agents their context window and output limit, and Sync now also updates the non-custom prices. Only github.com and raw.githubusercontent.com files are read.": "LiteLLM の model_prices_and_context_window.json、またはそのフォーク。ルーターは各モデルの種類を、エージェントはコンテキストウィンドウと出力上限をここから読み取り、「今すぐ同期」はカスタム以外の価格も更新します。github.com と raw.githubusercontent.com のファイルのみ読み込みます。",
+  "Use the default file": "既定のファイルを使用",
+  "Last read {date} from": "最終読み込み {date}、取得元",
+  "Read on {date} failed: {error}": "{date} の読み込みに失敗しました: {error}",
+  "Each scheduled read also updates the non-custom prices.": "定期読み込みのたびに、カスタム以外の価格も更新されます。",
+  "Scheduled reads keep the model types and limits current; prices change only with Sync now.": "定期読み込みでモデルの種類と上限を最新に保ちます。価格は「今すぐ同期」でのみ変わります。"
 }

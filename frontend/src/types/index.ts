@@ -5519,6 +5519,23 @@ interface ModelPricingExampleSource {
   exists: boolean;
 }
 
+/** LiteLLM's model map, read from a GitHub file (``app.llm.model_catalog``). */
+interface ModelCatalogSourceStatus {
+  /** The file an administrator chose; null: `default_source_url`. */
+  source_url: string | null;
+  default_source_url: string;
+  /** The raw URL the stored catalog was read from. */
+  fetched_from: string | null;
+  fetched_at: string | null;
+  model_count: number;
+  last_attempt_at: string | null;
+  /** Why the last scheduled read failed; cleared by the next read that succeeds. */
+  last_error: string | null;
+  /** Whether the scheduler also syncs the file's prices. */
+  periodic_price_sync: boolean;
+  interval_minutes: number;
+}
+
 export interface ModelPricingStatus {
   source_path: string;
   source_exists: boolean;
@@ -5527,6 +5544,7 @@ export interface ModelPricingStatus {
   detected_updated_at: string | null;
   detected_model_count: number;
   examples: ModelPricingExampleSource[];
+  catalog: ModelCatalogSourceStatus | null;
 }
 
 export interface ModelPricingSyncResult {

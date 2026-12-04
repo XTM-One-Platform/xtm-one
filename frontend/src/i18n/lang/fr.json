@@ -22980,5 +22980,19 @@
   "Restore the tool to v{version}. The current state stays in the history.": "Restaurer l’outil à la v{version}. L’état actuel reste dans l’historique.",
   "Permanently delete v{version}? This cannot be undone.": "Supprimer définitivement la v{version} ? Cette action est irréversible.",
   "Shown in the Versioning tab with the version this change records.": "Affiché dans l’onglet des versions avec la version que cette modification enregistre.",
-  "Commit message": "Message de commit"
+  "Commit message": "Message de commit",
+  "Enter the URL of a GitHub file, e.g. https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json.": "Saisissez l’URL d’un fichier GitHub, par ex. https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json.",
+  "Model catalog synchronized": "Catalogue de modèles synchronisé",
+  "Model catalog sync failed": "Échec de la synchronisation du catalogue de modèles",
+  "LiteLLM model catalog": "Catalogue de modèles LiteLLM",
+  "Model types, context windows and prices, read from a GitHub file and refreshed every {count, plural, one {# minute} other {# minutes}}.": "Types de modèles, fenêtres de contexte et prix, lus depuis un fichier GitHub et actualisés toutes les {count, plural, one {# minute} other {# minutes}}.",
+  "Last read failed": "Échec de la dernière lecture",
+  "GitHub file": "Fichier GitHub",
+  "The file as GitHub shows it, or its raw URL. A new URL is saved once it is read.": "Le fichier tel que GitHub l’affiche, ou son URL brute. Une nouvelle URL est enregistrée une fois le fichier lu.",
+  "LiteLLM's model_prices_and_context_window.json, or a fork of it. The router reads each model's type from it, the agents their context window and output limit, and Sync now also updates the non-custom prices. Only github.com and raw.githubusercontent.com files are read.": "Le fichier model_prices_and_context_window.json de LiteLLM, ou un fork. Le routeur y lit le type de chaque modèle, les agents leur fenêtre de contexte et leur limite de sortie, et Synchroniser maintenant met aussi à jour les prix non personnalisés. Seuls les fichiers de github.com et raw.githubusercontent.com sont lus.",
+  "Use the default file": "Utiliser le fichier par défaut",
+  "Last read {date} from": "Dernière lecture le {date} depuis",
+  "Read on {date} failed: {error}": "La lecture du {date} a échoué : {error}",
+  "Each scheduled read also updates the non-custom prices.": "Chaque lecture planifiée met aussi à jour les prix non personnalisés.",
+  "Scheduled reads keep the model types and limits current; prices change only with Sync now.": "Les lectures planifiées tiennent à jour les types et limites des modèles ; les prix ne changent qu’avec Synchroniser maintenant."
 }

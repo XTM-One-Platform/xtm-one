@@ -98,6 +98,7 @@ import app.models.mcp_server
 import app.models.mcp_server_user_credential
 import app.models.memory_consolidation
 import app.models.mobile_device
+import app.models.model_catalog
 import app.models.model_catalog_announcement
 import app.models.notification_read_state
 import app.models.nova_rule
