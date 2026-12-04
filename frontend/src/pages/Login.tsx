@@ -32,10 +32,6 @@ import { useFormatter } from "@/i18n";
 import { AiDisabledNotice } from "@/components/ui/ai-disabled";
 
 
-/**
- * Microsoft logo SVG (inline, minimal). Used for the OIDC button when the
- * provider display name includes "Microsoft".
- */
 /** Simple email format check (no native browser popups). */
 function isValidEmail(value: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
