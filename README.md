@@ -188,6 +188,7 @@ Open http://localhost:4000, sign in with `ADMIN_EMAIL` and `ADMIN_PASSWORD`, add
 | Agentic chat, agents, fleets, flows, assignments | | Yes |
 | Knowledge bases, skills, MCP servers, custom tools, A2A | | Yes |
 | Exposure briefing and stage assessments | | Yes |
+| Single sign-on (OIDC, SAML) and login history | | Yes |
 
 The Community Edition runs with AI off. Enterprise Edition is active with a Filigran license, or once a connected OpenCTI, OpenAEV or OpenCRQ platform is in Enterprise Edition ([editions and licensing](https://docs.xtmone.io/latest/administration/editions-and-licensing/)).
 

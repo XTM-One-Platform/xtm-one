@@ -1423,7 +1423,7 @@ async def change_password(
     db: AsyncSession = Depends(get_db),
 ):
     """Change the current user's password (local accounts only)."""
-    if user.sso_provider and not user.hashed_password:
+    if await password_is_idp_managed(db, user):
         raise HTTPException(
             status_code=400,
             detail="SSO accounts cannot change password here — use your identity provider.",

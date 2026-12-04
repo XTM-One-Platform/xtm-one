@@ -23061,5 +23061,8 @@
   "How many of their own successful sign-ins people see on their profile. 0 hides the history.": "How many of their own successful sign-ins people see on their profile. 0 hides the history.",
   "Login history requires Enterprise Edition.": "Login history requires Enterprise Edition.",
   "Sign-ins shown": "Sign-ins shown",
-  "Single sign-on requires Enterprise Edition. Without a license no provider is offered and password sign-in stays on.": "Single sign-on requires Enterprise Edition. Without a license no provider is offered and password sign-in stays on."
+  "Single sign-on requires Enterprise Edition. Without a license no provider is offered and password sign-in stays on.": "Single sign-on requires Enterprise Edition. Without a license no provider is offered and password sign-in stays on.",
+  "Single sign-on requires a valid Filigran license. Without one no provider is offered and password sign-in stays on.": "Single sign-on requires a valid Filigran license. Without one no provider is offered and password sign-in stays on.",
+  "Login history requires a valid Filigran license.": "Login history requires a valid Filigran license.",
+  "Single sign-on (OIDC, SAML) and login history": "Single sign-on (OIDC, SAML) and login history"
 }

@@ -78,7 +78,8 @@ import { useUserGroups, useGroups, useAddGroupMembers, useRemoveGroupMember } fr
 import { useCredentialSharingConfirm } from "@/hooks/useCredentialSharingConfirm";
 import { Input } from "@/components/ui/input";
 import { useAuth } from "@/hooks/useAuth";
-import { useAgenticAIEnabled, useIsXtmOne, useAgenticQuotas, useIsCommunityEdition } from "@/hooks/usePlatformConfig";
+import { useLicenceMissing } from "@/hooks/useEnterpriseUpsell";
+import { useIsXtmOne, useAgenticQuotas, useIsCommunityEdition } from "@/hooks/usePlatformConfig";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { DeactivateUserDialog } from "@/components/users/DeactivateUserDialog";
 import { startImpersonation } from "@/lib/api";
@@ -537,8 +538,8 @@ function PasswordCard({ user, userId }: { user: UserDetailType; userId: string }
   // behaviour for that single rolling-deploy interval (safe direction —
   // admins can still manage passwords via the API directly).
   // Without a license no provider is offered: such an account may then be given a password.
-  const licensed = useAgenticAIEnabled();
-  const isSsoOnly = !!user.sso_provider && !user.has_local_password && licensed;
+  const unlicensed = useLicenceMissing();
+  const isSsoOnly = !!user.sso_provider && !user.has_local_password && !unlicensed;
   const isHybrid = !!user.sso_provider && !!user.has_local_password;
 
   const pwError = newPassword ? validatePassword(newPassword, minPasswordLength) : null;

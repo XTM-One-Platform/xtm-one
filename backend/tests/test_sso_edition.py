@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import re
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
 
+from app.api import auth_sso
 from app.api.deps import require_agentic_ai_licensed
-from app.api.v1 import settings_sso, users
+from app.api.v1 import auth, security_audit, settings_sso, users
 from app.api.v1.schemas.sso import SSOConfigRequest
 from app.core import sso_helpers
 from app.models.sso_config import SSOConfig
@@ -163,3 +166,59 @@ async def test_the_configuration_page_is_told_what_is_in_force(monkeypatch, lice
     assert (answer.oidc_enabled, answer.local_auth_enabled) == (True, False)
     assert answer.in_force is not None
     assert (answer.in_force.oidc_enabled, answer.in_force.local_auth_enabled) == (licensed, not licensed)
+
+
+@pytest.mark.asyncio
+async def test_without_a_licence_no_sign_in_route_serves_a_stored_provider(monkeypatch):
+    """The whole path, from the stored row to each route: nothing reads it around the licence."""
+    _licence(monkeypatch, False)
+    db = _Db(_row())
+    for call in (
+        auth_sso.oidc_login(db=db),
+        auth_sso.oidc_callback(request=None, code="code", db=db),
+        auth_sso.saml_login(db=db),
+        auth_sso.saml_acs(request=None, db=db),
+        auth_sso.saml_metadata(db=db),
+    ):
+        with pytest.raises(HTTPException) as refused:
+            await call
+        assert refused.value.status_code == 404
+    offered = await auth.auth_config(db=db)
+    assert (offered.oidc_enabled, offered.saml_enabled, offered.local_enabled) == (False, False, True)
+
+
+def test_the_stored_configuration_is_read_only_where_the_licence_is_applied():
+    """A new reader goes through ``get_sso_config()`` or ``row_in_force()``, never the row itself."""
+    app = Path(__file__).resolve().parents[1] / "app"
+    readers = {
+        path.relative_to(app).as_posix()
+        for path in app.rglob("*.py")
+        if "models" not in path.relative_to(app).parts
+        and re.search(r"from app\.models(\.sso_config)? import [^\n]*\bSSOConfig\b", path.read_text(encoding="utf-8"))
+    }
+    assert readers == {
+        "api/v1/security_audit.py",
+        "api/v1/settings_sso.py",
+        "core/sso_helpers.py",
+        "services/vault/usage.py",
+    }
+
+
+@pytest.mark.asyncio
+async def test_a_licence_that_cannot_be_read_costs_the_sso_checks_only(monkeypatch):
+    async def _fails(_db):
+        raise RuntimeError("no such column")
+
+    class _Savepoints(_Db):
+        def begin_nested(self):
+            return _Savepoint()
+
+    class _Savepoint:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_exc):
+            return False
+
+    monkeypatch.setattr("app.api.v1.platform.is_agentic_ai_licensed", _fails)
+    assert await security_audit._load_sso_row(_Savepoints(_row())) is security_audit.UNREADABLE_ROW  # type: ignore[arg-type]

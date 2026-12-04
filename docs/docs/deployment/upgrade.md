@@ -62,6 +62,12 @@ These variables are no longer read. A deployment that still sets them gets no wa
 
 ## Version notes
 
+### Single sign-on requires Enterprise Edition
+
+OpenID Connect, SAML and XTM Hub sign-in now need a Filigran license or a connected Enterprise Edition platform. On a deployment with neither, the sign-in page stops offering them after the upgrade and password sign-in is on, even where it had been turned off. The stored configuration is kept and applies again with a license.
+
+Before upgrading such a deployment, either activate Enterprise Edition, or check that you can sign in with the bootstrap administrator (`ADMIN_EMAIL` and `ADMIN_PASSWORD`). People whose account was created through SSO have no password: give them one from their user page, or let them use `Forgot password` if email delivery is configured. See [SSO without a license](authentication.md#sso-without-a-license).
+
 ### OpenSandbox server (Docker Compose)
 
 The `opensandbox` service of `docker-compose.yml` is opt-in again: it starts only with the `opensandbox` profile. A deployment that does not use OpenSandbox has nothing to set; remove the container an earlier release started (it restarts in a loop when `OPENSANDBOX_API_KEY` is unset) with `docker compose --profile opensandbox rm -sf opensandbox`. A deployment that uses it sets `COMPOSE_PROFILES=opensandbox` and `OPENSANDBOX_API_KEY` in `.env` before `docker compose up -d`. See [Running the OpenSandbox server itself](configuration.md#running-the-opensandbox-server-itself).

@@ -50,7 +50,7 @@ import { Switch } from "@/components/ui/switch";
 import { TagInput } from "@/components/ui/tag-input";
 import { COPY_FEEDBACK_DELAY } from "@/lib/constants";
 import { useSSOConfig, useTestOidcDiscovery, useUpdateSSOConfig } from "@/hooks/api/useSsoApi";
-import { useAgenticAIEnabled } from "@/hooks/usePlatformConfig";
+import { useLicenceMissing, useUnlicensedNotice } from "@/hooks/useEnterpriseUpsell";
 import { useFormatter } from "@/i18n";
 import { EditionBadge } from "@/components/ui/enterprise-upsell";
 import { missingRequiredSsoFields, type SsoRequiredField } from "./sso-required-fields";
@@ -114,7 +114,8 @@ function payloadOf(c: SSOConfig) {
 // ---------------------------------------------------------------------------
 export function SSOConfigSection() {
   const { t_i18n } = useFormatter();
-  const licensed = useAgenticAIEnabled();
+  const unlicensed = useLicenceMissing();
+  const unlicensedNotice = useUnlicensedNotice("sso");
   const { data: ssoConfig } = useSSOConfig();
   const allowedDomainList = ssoConfig?.allowed_domain_list ?? [];
   // The overview says what is in force, as the platform answers it.
@@ -268,11 +269,11 @@ export function SSOConfigSection() {
         </div>
       </CardHeader>
       <CardContent className="space-y-6">
-        {!licensed && (
+        {unlicensedNotice && (
           <div className="flex items-center gap-2" data-testid="settings.sso-requires-ee">
             <EditionBadge />
             <p className="content-compact text-default-secondary">
-              {t_i18n("Single sign-on requires Enterprise Edition. Without a license no provider is offered and password sign-in stays on.")}
+              {unlicensedNotice}
             </p>
           </div>
         )}
@@ -410,7 +411,7 @@ export function SSOConfigSection() {
                   info={t_i18n("On: people can sign in with an email and a password. Off: everyone signs in through OIDC or SAML, so keep one SSO provider working before you turn it off.")}
                   checked={localAuthEnabled}
                   // Turning it off leaves SSO only, which needs a license.
-                  disabled={!licensed && localAuthEnabled}
+                  disabled={unlicensed && localAuthEnabled}
                   onCheckedChange={setLocalAuthEnabled}
                 />
                 <SettingsSwitchField
@@ -458,7 +459,7 @@ export function SSOConfigSection() {
                 <SettingsGroupTitle icon={Globe}>
                   {t_i18n("OpenID Connect (OIDC)")}
                 </SettingsGroupTitle>
-                <Switch aria-label={t_i18n("OpenID Connect (OIDC)")} checked={oidcEnabled} onCheckedChange={setOidcEnabled} disabled={!licensed && !oidcEnabled} />
+                <Switch aria-label={t_i18n("OpenID Connect (OIDC)")} checked={oidcEnabled} onCheckedChange={setOidcEnabled} disabled={unlicensed && !oidcEnabled} />
               </div>
 
               {oidcEnabled && (
@@ -617,7 +618,7 @@ export function SSOConfigSection() {
                 <SettingsGroupTitle icon={Shield}>
                   SAML 2.0
                 </SettingsGroupTitle>
-                <Switch aria-label="SAML 2.0" checked={samlEnabled} onCheckedChange={setSamlEnabled} disabled={!licensed && !samlEnabled} />
+                <Switch aria-label="SAML 2.0" checked={samlEnabled} onCheckedChange={setSamlEnabled} disabled={unlicensed && !samlEnabled} />
               </div>
 
               {samlEnabled && (
