@@ -3,6 +3,7 @@
 A container larger than one page is read whole by cursor (``after``), the
 closing line never asks for a ``limit`` above the page maximum, ``types``
 narrows the objects and ``compact`` leaves their descriptions out (#2684).
+Relationships carry their time range, compact or not (#3834).
 """
 
 from __future__ import annotations
@@ -130,3 +131,52 @@ async def test_a_call_with_the_id_alone_answers_as_before():
     assert sent[-1].get("types") is None
     assert result.content.rstrip().endswith("Total objects: 3")
     assert result.structured["has_more"] is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("compact", [False, True], ids=["full", "compact"])
+async def test_relationships_carry_their_time_range(compact):
+    executor = CallableToolExecutor()
+    build_tools("https://octi.test||static-token", executor)
+    queries: list[str] = []
+    dated = {
+        "id": "rel-dated",
+        "entity_type": "uses",
+        "relationship_type": "uses",
+        "start_time": "2020-03-01T00:00:00.000Z",
+        "stop_time": "2020-07-01T00:00:00.000Z",
+        "from": {"id": "a", "entity_type": "Malware", "name": "A"},
+        "to": {"id": "b", "entity_type": "Tool", "name": "B"},
+    }
+    undated = {**dated, "id": "rel-undated", "start_time": None, "stop_time": None}
+
+    async def _fake(self, method, url, **kwargs):
+        body = kwargs.get("json") or json.loads(kwargs.get("content") or "{}")
+        queries.append(body.get("query", ""))
+        container = {
+            "id": "report-1",
+            "entity_type": "Report",
+            "name": "Report",
+            "objects": {
+                "edges": [{"node": dated}, {"node": undated}],
+                "pageInfo": {"endCursor": "2", "hasNextPage": False, "globalCount": 2},
+            },
+        }
+        answer = {"data": {"stixDomainObject": container}}
+        return httpx.Response(200, json=answer, request=httpx.Request("POST", url))
+
+    with patch.object(httpx.AsyncClient, "request", _fake):
+        result = await executor.execute_tool(
+            ToolCall(
+                id="1", name="get_opencti_container_full", arguments={"container_id": "report-1", "compact": compact}
+            )
+        )
+
+    assert "start_time stop_time" in queries[-1]
+    first, second = result.structured["relationships"]
+    assert (first["start_time"], first["stop_time"]) == (dated["start_time"], dated["stop_time"])
+    assert (second["start_time"], second["stop_time"]) == (None, None)
+    with_range, without = result.content.split("(ID: rel-undated)")
+    assert "Start: 2020-03-01T00:00:00.000Z" in with_range
+    assert "Stop: 2020-07-01T00:00:00.000Z" in with_range
+    assert "Start:" not in without
