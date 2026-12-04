@@ -2073,11 +2073,13 @@ class FlowWalker:
         return {PRIVATE_MEMORY_LANE_CONTEXT: True}
 
     async def _mark_private_lane(self) -> None:
-        """Mark this run as carrying private work before an agent node's turn:
-        the turn reads its user's agent memory (a person's lane), so what the
-        run hands on from then on (the assignments, sub-flows and work items
-        it starts or writes, and the node's own tools) keeps a person's lane.
-        Committed, so a check in another session sees it; never cleared."""
+        """Mark this run as carrying private work: before an agent node's
+        turn, which reads its user's agent memory (a person's lane), and when a
+        resumed node takes private work's output (``_take_private_lane_of``).
+        What the run hands on from then on (the assignments, sub-flows and
+        work items it starts or writes, and an agent node's own tools) keeps a
+        person's lane. Committed, so a check in another session sees it;
+        never cleared."""
         from app.services.assignment_engine import PRIVATE_MEMORY_LANE_CONTEXT
 
         context = self.run.trigger_context or {}
@@ -2085,6 +2087,34 @@ class FlowWalker:
             return
         self.run.trigger_context = {**context, PRIVATE_MEMORY_LANE_CONTEXT: True}
         await self.db.commit()
+
+    async def _take_private_lane_of(
+        self,
+        *,
+        run_id: Any = None,
+        flow_run_id: Any = None,
+        work_item_id: Any = None,
+    ) -> None:
+        """Mark this run when the parked node it resumes takes the output of
+        private work: an assignment run in a person's lane, a sub-flow marked
+        in turn, or a work item private work wrote (an event private work
+        emitted says so itself: ``FlowEvent.carries_private_work``)
+        (``assignment_engine.carried_work_is_private``,
+        ``work_item_carries_private_work``). What the run hands on after it
+        then keeps a person's lane."""
+        from app.services.assignment_engine import (
+            PRIVATE_MEMORY_LANE_CONTEXT,
+            carried_work_is_private,
+            work_item_carries_private_work,
+        )
+
+        if (self.run.trigger_context or {}).get(PRIVATE_MEMORY_LANE_CONTEXT):
+            return
+        private = await carried_work_is_private(self.db, run_id=run_id, flow_run_id=flow_run_id) or (
+            work_item_id is not None and await work_item_carries_private_work(self.db, work_item_id)
+        )
+        if private:
+            await self._mark_private_lane()
 
     async def _record_sandbox(self) -> None:
         """Carry the burst's sandbox counts onto the run and its report row."""
@@ -5546,6 +5576,7 @@ class FlowWalker:
                     return await self._fail_parked_node(
                         node, waiting, f"Assignment run ended `{run_row.status}`."
                     )
+                await self._take_private_lane_of(run_id=run_row.id)
                 await self._finish_parked_node(
                     node,
                     waiting,
@@ -5578,6 +5609,7 @@ class FlowWalker:
                 )
             status = item.get("status") or ""
             if status == "done":
+                await self._take_private_lane_of(work_item_id=item.get("id"))
                 await self._finish_parked_node(
                     node,
                     waiting,
@@ -5651,6 +5683,8 @@ class FlowWalker:
                 after_iso=waiting.get("parked_at"),
             )
             if event is not None:
+                if event.carries_private_work:
+                    await self._mark_private_lane()
                 await self._finish_parked_node(
                     node,
                     waiting,
@@ -5812,6 +5846,7 @@ class FlowWalker:
             child_tainted = bool(waiting.get("tainted")) or bool(
                 (child.trigger_context or {}).get("untrusted")
             )
+            await self._take_private_lane_of(flow_run_id=child.id)
             await self._finish_parked_node(
                 node,
                 waiting,

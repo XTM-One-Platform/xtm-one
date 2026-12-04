@@ -399,6 +399,10 @@ async def test_a_durable_memory_write_emits_and_starts_the_listener():
 
         assert run.trigger_payload["event"]["name"] == MEMORY_EVENT_PERSISTED
         assert run.trigger_context["event_id"] == str(events[0].id)
+        # A memory of the user's own lane is private: the event and the
+        # listener run carry it, so what the run hands on keeps a person's lane.
+        assert events[0].carries_private_work is True
+        assert run.trigger_context["private_memory_lane"] is True
 
 
 @pytest.mark.asyncio
@@ -964,6 +968,9 @@ async def test_an_agent_level_memory_runs_as_the_agents_owner():
         assert len(runs) == 1
         assert runs[0].user_id == agent_owner.id
         assert runs[0].user_id != creator.id
+        # The agent-level pool is every user's: nothing private to carry.
+        assert events[0].carries_private_work is False
+        assert "private_memory_lane" not in runs[0].trigger_context
 
 
 # ═══════════════════════════════════════════════════════════════════════════

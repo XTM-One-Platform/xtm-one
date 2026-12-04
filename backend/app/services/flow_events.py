@@ -283,6 +283,7 @@ async def emit_flow_event(
     payload: dict,
     chain_depth: int,
     exclude_flow_id: uuid.UUID | None = None,
+    carries_private_work: bool | None = None,
 ) -> EmitResult:
     """Persist the emission and start bound ``trigger.event`` runs.
 
@@ -297,7 +298,17 @@ async def emit_flow_event(
     emitting to its own scope on purpose (``util.emit_event``) still wants to
     be heard, so only callers that emit *implicitly* on a flow's behalf pass
     this.
+
+    *carries_private_work* says the emission comes from work that reads a
+    person's private agent memory; left None, the emitting flow run *run_id*
+    decides (``assignment_engine.carried_work_is_private``). The event keeps
+    it, and the listener runs it starts carry the mark, so what they hand on
+    keeps a person's lane.
     """
+    if carries_private_work is None:
+        from app.services.assignment_engine import carried_work_is_private
+
+        carries_private_work = await carried_work_is_private(db, flow_run_id=run_id)
     event = FlowEvent(
         event_type_id=event_type.id,
         user_id=user_id,
@@ -306,6 +317,7 @@ async def emit_flow_event(
         scope=scope,
         payload=payload,
         chain_depth=chain_depth,
+        carries_private_work=carries_private_work,
     )
     db.add(event)
     await db.flush()
@@ -392,6 +404,9 @@ async def emit_flow_event(
     else:
         flows = []
 
+    from app.services.assignment_engine import PRIVATE_MEMORY_LANE_CONTEXT
+
+    private_lane = {PRIVATE_MEMORY_LANE_CONTEXT: True} if carries_private_work else {}
     wanted_type = str(event_type.id)
     for flow in flows:
         if exclude_flow_id is not None and flow.id == exclude_flow_id:
@@ -473,6 +488,7 @@ async def emit_flow_event(
                         "event_id": str(event.id),
                         "event_type_id": wanted_type,
                         "chain_depth": chain_depth,
+                        **private_lane,
                     },
                     # See ``run_user_id`` above: the emitting user, so the
                     # run's quotas and integration scopes are their own.

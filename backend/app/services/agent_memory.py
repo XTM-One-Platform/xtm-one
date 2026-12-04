@@ -50,7 +50,9 @@ caller context:
   fan-out, and every run carrying on the work of a run kept in a person's
   lane or in a conversation (a chain, a follow-up, a retry, a delegation,
   an assignment a builder tool or a flow starts), and every run a flow
-  starts after one of its agent nodes, whose turn read its user's lane. The
+  starts after one of its agent nodes, whose turn read its user's lane, or
+  after it took such work's output (a sub-flow, a run, a work item, an
+  event). The
   owner's other runs use the agent-level lane; a run with no person writes
   no agent memory.
 
