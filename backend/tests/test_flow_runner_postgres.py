@@ -826,6 +826,42 @@ async def test_agent_node_renders_prompt_and_respects_allow_handover(monkeypatch
 
 
 @pytest.mark.asyncio
+async def test_an_agent_node_turn_starts_with_its_flow_run_carrying_private_work(monkeypatch):
+    """The agent node's turn reads its user's agent memory: before it starts,
+    the flow run is marked and committed, so its tools, checked in their own
+    session, and the nodes after it hand the work on as private."""
+    from app.core import database
+    from app.services.assignment_engine import PRIVATE_MEMORY_LANE_CONTEXT, carried_work_is_private
+
+    seen = {}
+
+    async def fake_run_agent_chat(db, user_id, agent, history, user_message, **kw):
+        async with database.async_session() as own:
+            seen["private"] = await carried_work_is_private(own, flow_run_id=kw["flow_run_id"])
+        return "ok", None
+
+    import app.services.agent_chat as agent_chat
+
+    monkeypatch.setattr(agent_chat, "run_agent_chat", fake_run_agent_chat)
+    graph = {
+        "nodes": [_node("t1", "trigger.manual"), _node("ag", "agent", agent_id="X", prompt="fais")],
+        "edges": [_edge("t1", "ag")],
+        "viewport": {"x": 0, "y": 0, "zoom": 1},
+    }
+    async with _temp_database() as sessions, sessions() as session:
+        user, flow = await _seed(session, graph=graph)
+        agent = Agent(id=uuid.uuid4(), user_id=user.id, name="X")
+        session.add(agent)
+        await session.commit()
+        flow.graph["nodes"][1]["config"]["agent_id"] = str(agent.id)
+
+        run, outcome = await _run_to_outcome(session, user, flow)
+        assert outcome.kind == "completed", run.error
+        assert seen == {"private": True}
+        assert run.trigger_context == {"type": "manual", PRIVATE_MEMORY_LANE_CONTEXT: True}
+
+
+@pytest.mark.asyncio
 async def test_agent_node_execution_overrides_reach_run_agent_chat(monkeypatch):
     seen = {}
 

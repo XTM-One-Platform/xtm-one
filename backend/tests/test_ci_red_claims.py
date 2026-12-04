@@ -153,6 +153,9 @@ class _Session:
     async def execute(self, *_a, **_k):
         return _RowResult(self._row)
 
+    async def get(self, _model, _id):
+        return self._row
+
     async def commit(self):
         pass
 
@@ -221,6 +224,11 @@ def _row(status: str = "open") -> SimpleNamespace:
         claimed_by_run_id=None,
         claimed_at=None,
         last_activity_at=None,
+        # Filed from no private work: the run it starts may share memory.
+        carries_private_work=False,
+        origin_run_id=None,
+        conversation_id=None,
+        origin_flow_run_id=None,
     )
 
 

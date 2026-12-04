@@ -479,7 +479,8 @@ async def _engine_runs(
     ``per_user`` makes that integration per user, ``template`` adds a per-user
     binding. *lending_after_trigger* makes that change once the run is
     created, before it executes. ``flow_private``
-    starts the assignment from a flow run started from private work. ``inbox``
+    starts the assignment from a flow run started from private work,
+    ``flow_agent_node`` from a flow run that ran an agent node first. ``inbox``
     dispatches a work item filed from a conversation to the assignment."""
     from app.models.assignment import Assignment, AssignmentRun
     from app.models.integration import Integration
@@ -566,7 +567,7 @@ async def _engine_runs(
                     writer=None,
                     cap=1,
                 )
-        elif trigger in ("flow", "flow_private"):
+        elif trigger in ("flow", "flow_private", "flow_agent_node"):
             marked = {"private_memory_lane": True} if trigger == "flow_private" else {}
             async with db.sessions() as s:
                 walker: Any = SimpleNamespace(
@@ -575,6 +576,9 @@ async def _engine_runs(
                     run=SimpleNamespace(id=uuid.uuid4(), trigger_context=marked),
                     user=SimpleNamespace(id=person),
                 )
+                if trigger == "flow_agent_node":
+                    # An agent node ran before: its turn read the person's lane.
+                    await FlowWalker._mark_private_lane(walker)
                 result = await FlowWalker._exec_trigger_assignment(
                     walker, {"id": "start-it"}, {"assignment_id": str(assignment_id)}
                 )
@@ -857,6 +861,15 @@ async def test_the_engine_keeps_a_run_from_a_flow_started_from_private_work_out_
     """A flow run started from a run or conversation that reads a person's
     lane is marked; the owner's assignment it starts keeps the owner's lane."""
     users, lane = await _engine_lane(monkeypatch, "flow_private", runner="owner")
+    assert lane == str(users["owner"])
+
+
+@pytest.mark.asyncio
+async def test_the_engine_keeps_a_run_from_a_flow_that_ran_an_agent_node_out_of_the_agent_level_lane(monkeypatch):
+    """The owner's flow runs an agent node, whose turn reads the owner's
+    lane, then starts the owner's assignment: that run keeps the owner's
+    lane, even though the agent lends everything it binds."""
+    users, lane = await _engine_lane(monkeypatch, "flow_agent_node", runner="owner")
     assert lane == str(users["owner"])
 
 

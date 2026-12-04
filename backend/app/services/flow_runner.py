@@ -2072,6 +2072,20 @@ class FlowWalker:
             return {}
         return {PRIVATE_MEMORY_LANE_CONTEXT: True}
 
+    async def _mark_private_lane(self) -> None:
+        """Mark this run as carrying private work before an agent node's turn:
+        the turn reads its user's agent memory (a person's lane), so what the
+        run hands on from then on (the assignments, sub-flows and work items
+        it starts or writes, and the node's own tools) keeps a person's lane.
+        Committed, so a check in another session sees it; never cleared."""
+        from app.services.assignment_engine import PRIVATE_MEMORY_LANE_CONTEXT
+
+        context = self.run.trigger_context or {}
+        if context.get(PRIVATE_MEMORY_LANE_CONTEXT):
+            return
+        self.run.trigger_context = {**context, PRIVATE_MEMORY_LANE_CONTEXT: True}
+        await self.db.commit()
+
     async def _record_sandbox(self) -> None:
         """Carry the burst's sandbox counts onto the run and its report row."""
         if self._sandbox is None:
@@ -2366,6 +2380,8 @@ class FlowWalker:
             ):
                 on_delegate_configs.append(cap_source.get("config") or {})
 
+        if self._sandbox is None:
+            await self._mark_private_lane()
         delegations: list[dict] = []
         handovers: list[dict] = []
         messages_out: list = []
