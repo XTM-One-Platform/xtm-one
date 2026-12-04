@@ -23018,11 +23018,11 @@
   "OVHcloud AI Endpoints LLM provider created": "OVHcloud AI Endpoints LLM プロバイダーを作成しました",
   "Speech, image or other": "音声・画像・その他",
   "Writes text: the platform provider can offer it to the chat and the agents.": "テキストを生成します。プラットフォームのプロバイダーはチャットとエージェントに提供できます。",
-  "Reads text and writes none: pick it in Settings > AI Models as the embedding model of the platform provider.": "テキストを読み取るだけで生成しません。設定 > AI モデルで、プラットフォームのプロバイダーの埋め込みモデルとして選択してください。",
+  "Reads text and writes none: pick it in Settings > AI and models as the embedding model of the platform provider.": "テキストを読み取るだけで生成しません。設定 > AI とモデルで、プラットフォームのプロバイダーの埋め込みモデルとして選択してください。",
   "Serves speech, images or text-to-speech on its own route: the platform provider does not offer it.": "音声・画像・音声合成を専用のルートで提供します。プラットフォームのプロバイダーでは提供されません。",
   "Embeddings only": "埋め込みのみ",
   "Not for chat": "チャット不可",
   "Date added": "追加日",
-  "The open models OVHcloud AI Endpoints serves from Europe, priced per million tokens. Chat models answer on the OpenAI-compatible chat completions route; embedding models are picked in Settings > AI Models.": "OVHcloud AI Endpoints がヨーロッパから提供するオープンモデル（100 万トークンあたりの料金）。チャットモデルは OpenAI 互換の chat completions ルートで応答し、埋め込みモデルは設定 > AI モデルで選択します。",
+  "The open models OVHcloud AI Endpoints serves from Europe, priced per million tokens. Chat models answer on the OpenAI-compatible chat completions route; embedding models are picked in Settings > AI and models.": "OVHcloud AI Endpoints がヨーロッパから提供するオープンモデル（100 万トークンあたりの料金）。チャットモデルは OpenAI 互換の chat completions ルートで応答し、埋め込みモデルは設定 > AI とモデルで選択します。",
   "Enter an OVHcloud AI Endpoints API key (Public Cloud project > AI Endpoints > API keys). Open models and embedding models hosted by OVHcloud in Europe.": "OVHcloud AI Endpoints の API キーを入力してください（Public Cloud プロジェクト > AI Endpoints > API キー）。OVHcloud がヨーロッパでホストするオープンモデルと埋め込みモデルです。"
 }

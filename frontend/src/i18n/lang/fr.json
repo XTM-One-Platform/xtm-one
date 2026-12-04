@@ -23018,11 +23018,11 @@
   "OVHcloud AI Endpoints LLM provider created": "Fournisseur LLM OVHcloud AI Endpoints créé",
   "Speech, image or other": "Voix, image ou autre",
   "Writes text: the platform provider can offer it to the chat and the agents.": "Écrit du texte : le fournisseur de la plateforme peut le proposer au chat et aux agents.",
-  "Reads text and writes none: pick it in Settings > AI Models as the embedding model of the platform provider.": "Lit du texte sans en écrire : choisissez-le dans Paramètres > Modèles d'IA comme modèle d'embedding du fournisseur de la plateforme.",
+  "Reads text and writes none: pick it in Settings > AI and models as the embedding model of the platform provider.": "Lit du texte sans en écrire : choisissez-le dans Paramètres > IA et modèles comme modèle d'embedding du fournisseur de la plateforme.",
   "Serves speech, images or text-to-speech on its own route: the platform provider does not offer it.": "Sert la voix, les images ou la synthèse vocale sur sa propre route : le fournisseur de la plateforme ne le propose pas.",
   "Embeddings only": "Embeddings uniquement",
   "Not for chat": "Pas pour le chat",
   "Date added": "Date d'ajout",
-  "The open models OVHcloud AI Endpoints serves from Europe, priced per million tokens. Chat models answer on the OpenAI-compatible chat completions route; embedding models are picked in Settings > AI Models.": "Les modèles ouverts qu'OVHcloud AI Endpoints sert depuis l'Europe, facturés par million de tokens. Les modèles de chat répondent sur la route chat completions compatible OpenAI ; les modèles d'embedding se choisissent dans Paramètres > Modèles d'IA.",
+  "The open models OVHcloud AI Endpoints serves from Europe, priced per million tokens. Chat models answer on the OpenAI-compatible chat completions route; embedding models are picked in Settings > AI and models.": "Les modèles ouverts qu'OVHcloud AI Endpoints sert depuis l'Europe, facturés par million de tokens. Les modèles de chat répondent sur la route chat completions compatible OpenAI ; les modèles d'embedding se choisissent dans Paramètres > IA et modèles.",
   "Enter an OVHcloud AI Endpoints API key (Public Cloud project > AI Endpoints > API keys). Open models and embedding models hosted by OVHcloud in Europe.": "Saisissez une clé API OVHcloud AI Endpoints (projet Public Cloud > AI Endpoints > Clés API). Des modèles ouverts et des modèles d'embedding hébergés par OVHcloud en Europe."
 }

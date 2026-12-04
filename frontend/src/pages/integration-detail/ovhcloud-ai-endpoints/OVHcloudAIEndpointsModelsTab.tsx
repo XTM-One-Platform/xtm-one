@@ -129,7 +129,7 @@ export function OVHcloudAIEndpointsModelsTab({ integration }: { integration: Int
       width: OFFERED_COLUMN_WIDTH,
       interactive: feed.editable,
       // An embedding model writes no text: offered, it could become the chat
-      // default. Settings > AI Models picks it as the embedding model instead.
+      // default. Settings > AI and models picks it as the embedding model instead.
       cell: (m) =>
         isOfferable(m.kind) ? (
           <OfferedModelCell feed={feed} modelId={m.id} />
@@ -155,7 +155,7 @@ export function OVHcloudAIEndpointsModelsTab({ integration }: { integration: Int
             {t_i18n("Models")}
           </CardTitle>
           <CardDescription>
-            {t_i18n("The open models OVHcloud AI Endpoints serves from Europe, priced per million tokens. Chat models answer on the OpenAI-compatible chat completions route; embedding models are picked in Settings > AI Models.")}
+            {t_i18n("The open models OVHcloud AI Endpoints serves from Europe, priced per million tokens. Chat models answer on the OpenAI-compatible chat completions route; embedding models are picked in Settings > AI and models.")}
           </CardDescription>
         </CardHeader>
         <CardContent>

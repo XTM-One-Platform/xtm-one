@@ -30,7 +30,7 @@ export const KIND_LABELS = {
 /** What each kind means, for its badge's tooltip; every value is a catalog key. @i18n-keys */
 export const KIND_HINTS = {
   chat: "Writes text: the platform provider can offer it to the chat and the agents.",
-  embedding: "Reads text and writes none: pick it in Settings > AI Models as the embedding model of the platform provider.",
+  embedding: "Reads text and writes none: pick it in Settings > AI and models as the embedding model of the platform provider.",
   other: "Serves speech, images or text-to-speech on its own route: the platform provider does not offer it.",
 } as const satisfies Record<OVHcloudAIEndpointsModelKind, string>;
 

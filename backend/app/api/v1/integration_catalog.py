@@ -1003,7 +1003,7 @@ PROVIDER_CATALOG = {
                 "key-management API for it: the calls and tokens per model are read in the project's "
                 "AI Endpoints > Metrics tab, and keys are created and revoked there. A key allows 400 "
                 "requests per minute per model. Feeding the platform LLM provider is for an admin, from a "
-                "company-managed integration; its embedding models are picked in Settings > AI Models."
+                "company-managed integration; its embedding models are picked in Settings > AI and models."
             ),
         },
     },
