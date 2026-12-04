@@ -35,11 +35,14 @@ Two distinct Teams surfaces, two normalizers:
   agents stuffing HTML into a JSON tool argument sometimes escape the tags,
   and shipping those entities as ``contentType: html`` makes Teams render
   the tags as visible characters (the intermittent ~5% Graph-send failure).
-* **Bot Framework ``text``** (``markdown_to_teams_text``). Bot Framework renders
-  bold / italic / lists / links from Markdown but NOT headings or tables. So on
-  this surface only, headings downgrade to bold and GFM tables become readable
-  record lines (``- **Header:** value``), leaving the rest of the Markdown for
-  Bot Framework to render natively.
+* **Bot Framework ``text``** (``teams_bot_text_fields``). A message is sent as
+  ``textFormat: "extendedmarkdown"``, which renders headings, GFM tables and
+  fenced code natively. That mode reads ``$...$`` as math and renders no
+  arbitrary HTML, so a message holding either is sent in the default
+  ``markdown`` mode instead, where ``markdown_to_teams_text`` downgrades
+  headings to bold and turns GFM tables into record lines
+  (``- **Header:** value``). On both, an image stays in the text only when it is
+  on a trusted media host and no card of its own shows it.
 
 Bare ``https://...`` URLs (and the same URL wrapped in backticks, which
 Python-Markdown would otherwise emit as ``<code>`` and Teams would render as
@@ -67,8 +70,8 @@ per-agent prompt changes:
   elements of the Markdown-generated HTML (``_apply_block_spacing``). List items
   and table rows are left tight - only sibling *blocks* (heading, paragraph,
   list, table, blockquote, code, rule) are separated.
-* **Bot Framework text surface**: section headings (downgraded to bold) are
-  surrounded by a blank line so each section is visually separated.
+* **Bot Framework text surface**: section headings are surrounded by a blank
+  line so each section is visually separated.
 
 Both are applied only to content we generate from Markdown; an agent that
 authors its own HTML keeps full control of its layout (pass-through is only
@@ -101,7 +104,7 @@ import html as _html
 import logging
 import re
 import secrets
-from collections.abc import Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlparse
@@ -1504,6 +1507,108 @@ def markdown_to_teams_text(body: str) -> str:
             exc_info=True,
         )
         return body
+
+
+#: An inline Markdown image: its alt text and its address (optional ``<>`` and title).
+_MD_IMAGE_RE = re.compile(r"!\[([^\[\]\n]*)\]\(\s*<?([^\s<>()]+)>?(?:\s+\"[^\"\n]*\")?\s*\)")
+#: The ``!`` that turns any other Markdown link form (reference style, nested
+#: brackets, an address with parentheses) into an image.
+_MD_IMAGE_BANG_RE = re.compile(r"(?<!\\)!(?=\[)")
+#: A code span as CommonMark reads it: closed by a backtick run of the same
+#: length, and never opened by an escaped backtick.
+_CODE_SPAN_RE = re.compile(r"(?<![`\\])(`+)(?!`).+?(?<!`)\1(?!`)")
+#: An HTML tag or comment; a ``<https://...>`` autolink is Markdown, not HTML.
+_HTML_TOKEN_RE = re.compile(r"<(?!https?://)(?:/?[A-Za-z][^<>]*>|!--)", re.IGNORECASE)
+
+
+def _outside_code_spans(line: str, rewrite: Callable[[str], str]) -> str:
+    """*line* with *rewrite* applied to everything but its code spans."""
+    pieces: list[str] = []
+    pos = 0
+    for match in _CODE_SPAN_RE.finditer(line):
+        pieces.append(rewrite(line[pos : match.start()]))
+        pieces.append(match.group(0))
+        pos = match.end()
+    pieces.append(rewrite(line[pos:]))
+    return "".join(pieces)
+
+
+def _bot_text_images(body: str, card_urls: Collection[str]) -> str:
+    """*body* keeping only the images a Bot Framework text is to show.
+
+    An image of *card_urls* has a card of its own: its line goes, or its alt
+    text stands for it inside a sentence. An image on a trusted media host stays.
+    Any other one is written as its alt text and its address is not sent, as in
+    a Graph message; the less common image syntaxes become plain links. Code is
+    left as written.
+    """
+    if "![" not in body:
+        return body
+    from app.channels.base import is_trusted_media_url, trusted_media_hosts
+
+    def _rewrite(text: str) -> str:
+        parts: list[str] = []
+        pos = 0
+        for match in _MD_IMAGE_RE.finditer(text):
+            alt, url = match.group(1), match.group(2)
+            parts.append(_MD_IMAGE_BANG_RE.sub("", text[pos : match.start()]))
+            if url not in card_urls and is_trusted_media_url(url, trusted_media_hosts()):
+                parts.append(match.group(0))
+            else:
+                parts.append(alt)
+            pos = match.end()
+        parts.append(_MD_IMAGE_BANG_RE.sub("", text[pos:]))
+        return "".join(parts)
+
+    lines = body.split("\n")
+    in_code = _code_fence_mask(lines)
+    out: list[str] = []
+    for idx, line in enumerate(lines):
+        if in_code[idx]:
+            out.append(line)
+            continue
+        carded = [m for m in _MD_IMAGE_RE.finditer(line) if m.group(2) in card_urls]
+        if carded and not _MD_IMAGE_RE.sub(lambda m: "" if m.group(2) in card_urls else m.group(0), line).strip():
+            continue
+        out.append(_outside_code_spans(line, _rewrite))
+    return "\n".join(out).strip("\n")
+
+
+def _needs_default_text_format(text: str) -> bool:
+    """Whether extended Markdown would change what *text* says.
+
+    Outside code, two ``$`` can open and close a math formula, and HTML is not
+    rendered; the default ``markdown`` mode shows both as agents write them.
+    """
+    lines = text.split("\n")
+    in_code = _code_fence_mask(lines)
+    prose = "\n".join(
+        _CODE_SPAN_RE.sub("", line) for idx, line in enumerate(lines) if not in_code[idx]
+    )
+    return prose.count("$") >= 2 or bool(_HTML_TOKEN_RE.search(prose))
+
+
+def teams_bot_text_fields(body: str, *, card_urls: Collection[str] = ()) -> dict[str, str]:
+    """The ``text`` and ``textFormat`` of a Bot Framework message for agent Markdown.
+
+    ``extendedmarkdown``, with headings, tables and code left as written, unless
+    :func:`_needs_default_text_format`; then ``markdown`` with the text of
+    :func:`markdown_to_teams_text`. *card_urls* are the image addresses the
+    caller sends as cards of their own. The text can come back empty when the
+    body held nothing but such images.
+
+    Fail-open: a body the normalization cannot read goes out in ``markdown`` mode.
+    """
+    source = _bot_text_images(body or "", card_urls)
+    if not source.strip():
+        return {"text": "", "textFormat": "markdown"}
+    try:
+        text = _collapse_blank_runs(_linkify_markdown(_normalize_markdown_blocks(source)))
+        if not _needs_default_text_format(text):
+            return {"text": text, "textFormat": "extendedmarkdown"}
+    except Exception:
+        logger.warning("Teams extended Markdown normalization failed; using markdown mode", exc_info=True)
+    return {"text": markdown_to_teams_text(source), "textFormat": "markdown"}
 
 
 #: Where an agent places mention N in its body: ``<at id="N">...</at>`` (the
