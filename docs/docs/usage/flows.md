@@ -294,6 +294,31 @@ or share. A report or a presentation is usually produced upstream: by a
 `Create report` node, or by an agent node wired to the `Generate
 presentation` tool.
 
+## Write to OpenCTI from a flow
+
+Unless the integration has **Live writes** on, a flow's changes to OpenCTI
+knowledge are staged in a draft for a person to review. One draft serves the
+whole run: the `Integration`, `Call tool` and `Agent` nodes after it work in
+the same one, and so does a sub-flow called afterwards.
+
+| You want | On the canvas |
+| --- | --- |
+| One draft for the run | Nothing: the first write opens it. To name it, add an `Integration` node with the **create_opencti_draft** operation before the first write. |
+| One draft per item of a loop | The **create_opencti_draft** node inside the loop, before the item's writes. |
+| One draft per sub-flow run | The **create_opencti_draft** node at the start of the sub-flow, or nothing when the caller has no draft yet. |
+
+Turn **Fail on error result** on for the **create_opencti_draft** node:
+otherwise a creation that fails leaves the later writes in the previous draft.
+
+A draft a sub-flow or an agent node opens stays its own: the caller goes on
+with the draft it had.
+
+When OpenCTI rejects the run's draft (validated, deleted or locked), the node
+that meets it fails, and later changes are refused until a
+**create_opencti_draft** node runs. No other draft is opened in its place, and
+nothing is written outside a draft. Wire the node's `error` port to a `Notify`
+node to be told.
+
 ## Owner and access
 
 A flow runs as its owner. An administrator changes who that is from the

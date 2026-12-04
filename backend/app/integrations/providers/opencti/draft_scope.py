@@ -11,6 +11,10 @@ outside the draft, reading "not found" for every entity that exists only there.
 run's scope dict, so a delegation forwarding that scope carries the draft the
 run is in at that moment. Only the draft header is mirrored: the bearer token
 and the other request headers never reach the scope.
+
+A draft OpenCTI rejects leaves the scope as ``RUN_CONTEXT_LOST``: a later build
+of the same run (the next node of a flow) refuses its changes instead of opening
+another draft on its own, until a draft is created or selected.
 """
 
 from __future__ import annotations
@@ -18,10 +22,15 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from app.integrations.base import RUN_CONTEXT_LOST
 from app.integrations.http import RefreshableHeaders
 
 #: The request header OpenCTI reads the draft context from.
 DRAFT_HEADER = "opencti-draft-id"
+
+#: Attribute set on the shared headers when a draft was rejected. An attribute,
+#: not a key: every key of that dict is sent as an HTTP header.
+REVOKED_DRAFT_ATTR = "revoked_opencti_draft"
 
 
 class DraftScopedHeaders(RefreshableHeaders):
@@ -39,6 +48,10 @@ class DraftScopedHeaders(RefreshableHeaders):
     ) -> None:
         super().__init__(*args, **kwargs)
         self.run_scope = run_scope
+        #: The draft an earlier build of this run lost, none chosen since.
+        self.inherited_lost_draft = (run_scope or {}).get(RUN_CONTEXT_LOST)
+        if self.inherited_lost_draft:
+            setattr(self, REVOKED_DRAFT_ATTR, self.inherited_lost_draft)
 
     def _mirror(self) -> None:
         if self.run_scope is None:
@@ -46,8 +59,11 @@ class DraftScopedHeaders(RefreshableHeaders):
         draft = super().get(DRAFT_HEADER)
         if draft:
             self.run_scope[DRAFT_HEADER] = draft
-        else:
-            self.run_scope.pop(DRAFT_HEADER, None)
+            self.run_scope.pop(RUN_CONTEXT_LOST, None)
+            return
+        previous = self.run_scope.pop(DRAFT_HEADER, None)
+        if previous and getattr(self, REVOKED_DRAFT_ATTR, None) == previous:
+            self.run_scope[RUN_CONTEXT_LOST] = previous
 
     def __setitem__(self, key: str, value: str) -> None:
         super().__setitem__(key, value)
