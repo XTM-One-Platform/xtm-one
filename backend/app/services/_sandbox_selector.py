@@ -123,15 +123,17 @@ def egress_policy(egress_allow_list: Iterable[str], *, open_egress: bool = False
 
 
 def log_pooled_egress_at_startup() -> None:
-    """Say once that the egress settings skip the keys bound to a Pool (#3781).
+    """Say once that the platform's egress policy skips the keys bound to a Pool (#3781).
 
     A Pool's pods are pre-created, so a pooled create carries no network policy:
-    their egress is the cluster policy on the Pool's pods. Info, not warning: a
-    deployment may set both on purpose (the settings still cover a direct create).
+    the cluster policy on the Pool's pods must deny their egress. Info, not
+    warning: a deployment that enforces it there is configured as intended.
     """
     from app.core.config import settings
 
     pooled = sorted(settings.opensandbox_k8s_pool_names)
+    if not pooled:
+        return
     names = [
         name
         for name, on in (
@@ -141,14 +143,12 @@ def log_pooled_egress_at_startup() -> None:
         )
         if on
     ]
-    if pooled and names:
-        logger.info(
-            "%s apply only to sandboxes created outside a Pool: a pooled sandbox's network is the cluster "
-            "policy on its Pool's pods (pooled keys: %s)",
-            ", ".join(names),
-            ", ".join(pooled),
-        )
-
+    logger.info(
+        "Pooled sandbox keys %s get no per-sandbox egress policy: the cluster's network policy on their "
+        "Pool's pods must deny egress%s",
+        ", ".join(pooled),
+        f" ({', '.join(names)} apply only to sandboxes created outside a Pool)" if names else "",
+    )
 
 # Characters of the server's own reason a create failure carries.
 _SERVER_DETAIL_CHARS = 400

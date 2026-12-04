@@ -160,12 +160,21 @@ def test_the_startup_notice_covers_open_egress(monkeypatch, caplog):
     assert "CODE_INTERPRETER_OPEN_EGRESS" in _notice(caplog)
 
 
-@pytest.mark.parametrize(("pools", "allow", "open_egress"), [({}, "x.org", True), ({"python": POOL}, "", False)])
-def test_the_startup_notice_is_silent_without_pools_or_egress(monkeypatch, caplog, pools, allow, open_egress):
-    monkeypatch.setattr(settings, "opensandbox_k8s_pool_names", pools)
-    monkeypatch.setattr(settings, "opensandbox_network_allow", allow)
-    monkeypatch.setattr(settings, "code_interpreter_open_egress", open_egress)
+def test_the_startup_notice_says_the_cluster_must_deny_a_pooled_key(monkeypatch, caplog):
+    # No egress setting at all: the app's default deny still skips the Pool, so the cluster must deny.
+    monkeypatch.setattr(settings, "opensandbox_network_allow", "")
+    monkeypatch.setattr(settings, "code_interpreter_open_egress", False)
     monkeypatch.setattr(settings, "sandbox_registry_mirror_url", "")
+    text = _notice(caplog)
+    assert "python" in text
+    assert "must deny" in text
+    assert "OPENSANDBOX_NETWORK_ALLOW" not in text
+
+
+def test_the_startup_notice_is_silent_without_pools(monkeypatch, caplog):
+    monkeypatch.setattr(settings, "opensandbox_k8s_pool_names", {})
+    monkeypatch.setattr(settings, "opensandbox_network_allow", "x.org")
+    monkeypatch.setattr(settings, "code_interpreter_open_egress", True)
     assert _notice(caplog) == ""
 
 
