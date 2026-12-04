@@ -318,6 +318,9 @@ class FlowNodeCatalogResponse(BaseModel):
 
     categories: list[FlowCatalogCategoryResponse]
     node_kinds: list[dict[str, Any]]
+    # Kinds an operator switched off, each with its `unavailable_reason` code:
+    # the library lists them disabled, and nothing can place them.
+    unavailable_node_kinds: list[dict[str, Any]] = Field(default_factory=list)
     edge_kinds: list[str]
     # Live option lists for `select` fields that declare a `source`, keyed by
     # that source name (`agents`, `integrations`, `assignments`, ...). Scoped to
