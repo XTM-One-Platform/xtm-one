@@ -7,7 +7,10 @@
  * default) is the library set - own, shared and company-managed rows - for
  * every viewer, admins included; `all` is every row the viewer may open by id,
  * the whole platform for an admin. The library pages and the pickers read the
- * default, the detail pages read `all` for what an entity links to. A list
+ * default, the detail pages read `all` for what an entity links to. An
+ * integration is the exception: an admin's `all` holds only the integrations
+ * they could open as any user (theirs, shared with them, company-managed),
+ * never a colleague's personal one. A list
  * hook sends `all` only for an admin (`useEntityListScope()`), so anyone else
  * shares one cached copy of their library set between the two.
  */
@@ -54,4 +57,27 @@ export function withBoundEntities<T extends { id: string }>(
   if (!all) return undefined;
   const extra = all.filter((item) => missing.has(item.id));
   return extra.length ? [...visible, ...extra] : visible;
+}
+
+/**
+ * The rows a provider-keyed binding map (an agent's `integration_bindings`)
+ * names that `listed` - what the viewer may open - lacks: `{ id, provider }`
+ * only, since the row is not the viewer's to read. Empty while `listed` loads.
+ */
+export function bindingsNotListed(
+  bindings: Record<string, string[]> | null | undefined,
+  listed: readonly { id: string }[] | undefined,
+): { id: string; provider: string }[] {
+  if (!listed || !bindings) return [];
+  const known = new Set(listed.map((item) => item.id));
+  const seen = new Set<string>();
+  const out: { id: string; provider: string }[] = [];
+  for (const [provider, ids] of Object.entries(bindings)) {
+    for (const id of ids ?? []) {
+      if (!id || known.has(id) || seen.has(id)) continue;
+      seen.add(id);
+      out.push({ id, provider });
+    }
+  }
+  return out.sort((a, b) => a.provider.localeCompare(b.provider) || a.id.localeCompare(b.id));
 }

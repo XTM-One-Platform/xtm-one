@@ -58,7 +58,8 @@ export default function IntegrationDetail() {
   const { toast } = useToast();
   const { t_i18n } = useFormatter();
 
-  // The admin scope: an admin opens a colleague's integration from Objects or an agent.
+  // The admin scope: an admin opens every company-managed integration, and a
+  // colleague's personal one only when it is shared with them, like anyone.
   const { data: integrations, isLoading } = useIntegrations({ scope: "all" });
   const { data: catalog } = useProviderCatalog("integration");
   const { data: authConfig } = useAuthConfig();

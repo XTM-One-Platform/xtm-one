@@ -14,6 +14,8 @@ Each card is status-heavy by design, so the list already works as a health dashb
 
 If you have permission, `New Integration` starts a new connection. Credentials are always encrypted in the database.
 
+A personal integration is seen by its owner and the people it is shared with, administrators included: being an administrator does not open someone else's integration. An agent that uses an integration you cannot see shows it by its provider only, marked `Not shared with you`. Company-managed integrations are seen by everyone and edited by administrators.
+
 ## The detail page
 
 Opening an integration shows a header with the connection status and the actions that make sense for it — a setup guide for provider prerequisites, `Test connection` to validate the live connection, `Authorize` or `Re-authorize` to resolve OAuth state, and delete. The detail page itself is organized into `Overview`, `Configuration`, and `Activity` tabs.

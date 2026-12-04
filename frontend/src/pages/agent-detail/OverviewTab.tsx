@@ -49,6 +49,7 @@ import { AiDisabledTip } from "@/components/ui/ai-disabled";
 import { TimestampGrid } from "@/components/ui/timestamp-grid";
 import { cn, formatCompactNumber, formatDate, formatKBStats, formatShortDate, formatTime, getAgentRequiredTemplateProviders, providerConfigName, providerDisplayName } from "@/lib/utils";
 import { effectiveAllowedTools } from "@/lib/tool-scope";
+import { bindingsNotListed } from "@/lib/entity-list-scope";
 import { canStandInForGeneralAssistant } from "@/lib/general-assistant-stand-in";
 import {
   ICON_MAP, TRIGGER_ICONS, TRIGGER_LABELS, describeCron,
@@ -142,7 +143,8 @@ export function OverviewTab({ agent, assignments, canManage }: { agent: Agent; a
   const ownerPausedRemedy = useOwnerDeactivatedRemedy("assignment");
   const { toast } = useToast();
   // Everything the agent is bound to, whoever owns it: an admin sees a
-  // colleague's private bindings here (the admin scope).
+  // colleague's private bindings here (the admin scope) - an integration
+  // only when they could open it as any user (theirs, shared, company-managed).
   const { data: integrations } = useIntegrations({ scope: "all" });
   const { data: mcpServers } = useMCPServers({ scope: "all" });
   const { data: customTools } = useCustomTools({ scope: "all" });
@@ -230,7 +232,12 @@ export function OverviewTab({ agent, assignments, canManage }: { agent: Agent; a
   const boundIntegrations = useMemo(() => integrations?.filter((i) =>
     agent.integration_bindings && Object.values(agent.integration_bindings).flat().includes(i.id)
   ) || [], [integrations, agent.integration_bindings]);
-  const totalIntegrationCount = boundIntegrations.length + templateBindings.length;
+  // Bound integrations the viewer cannot open: their provider only, no name, no link.
+  const unlistedIntegrations = useMemo(
+    () => bindingsNotListed(agent.integration_bindings, integrations),
+    [integrations, agent.integration_bindings],
+  );
+  const totalIntegrationCount = boundIntegrations.length + unlistedIntegrations.length + templateBindings.length;
   const boundKBs = useMemo(() => kbs?.filter((kb) => agent.knowledge_base_ids?.includes(kb.id)) || [], [kbs, agent.knowledge_base_ids]);
   const boundMCPs = useMemo(() => mcpServers?.filter((s) => agent.mcp_server_ids?.includes(s.id)) || [], [mcpServers, agent.mcp_server_ids]);
   const boundTools = useMemo(() => customTools?.filter((t) => agent.custom_tool_ids?.includes(t.id)) || [], [customTools, agent.custom_tool_ids]);
@@ -532,6 +539,15 @@ export function OverviewTab({ agent, assignments, canManage }: { agent: Agent; a
                     allowedTools={effectiveAllowedTools(agent.integration_allowed_tools, i)}
                     onClick={() => navigate(`/integrations/${i.id}`)}
                   />
+                ))}
+                {unlistedIntegrations.map(({ id, provider }) => (
+                  <div key={id} data-slot="integration-binding-unlisted" className="flex items-center gap-3 rounded-sm bg-elevation-hover px-3 py-2.5">
+                    <img src={providerLogoSrc(provider)} alt={provider} className="h-5 w-5 shrink-0" />
+                    <div className="min-w-0 flex-1">
+                      <p className="content-base font-medium truncate">{INTEGRATION_PROVIDER_NAMES[provider] ?? provider}</p>
+                      <p className="content-caption text-default-secondary">{t_i18n("Not shared with you")}</p>
+                    </div>
+                  </div>
                 ))}
               </div>
             ) : (

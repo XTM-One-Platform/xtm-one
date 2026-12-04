@@ -11,6 +11,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  bindingsNotListed,
   effectiveListScope,
   entityListKey,
   entityListPath,
@@ -68,4 +69,19 @@ test("bindings the library set already holds never wait", () => {
   const visible = [row("mine"), row("company")];
   assert.equal(withBoundEntities(visible, undefined, ["mine", "company"]), visible);
   assert.equal(withBoundEntities(visible, undefined, ["", "mine"]), visible);
+});
+
+test("a bound integration the viewer cannot open shows its provider only", () => {
+  const listed = [{ id: "mine" }];
+  assert.deepEqual(
+    bindingsNotListed({ github: ["mine", "alices"], slack: ["bobs", "alices"] }, listed),
+    [
+      { id: "alices", provider: "github" },
+      { id: "bobs", provider: "slack" },
+    ],
+  );
+  assert.deepEqual(bindingsNotListed({ github: ["mine"] }, listed), []);
+  // Nothing while the list the viewer may open loads.
+  assert.deepEqual(bindingsNotListed({ github: ["alices"] }, undefined), []);
+  assert.deepEqual(bindingsNotListed(null, listed), []);
 });
