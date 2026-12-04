@@ -12,7 +12,7 @@ exists to prevent:
   composer's context gauge displays. :func:`resolve_effective_context_window`.
 
 They are unrelated numbers (a Claude model with a 200_000-token window caps
-output at 64_000), and the bundled snapshot stores the output cap under
+output at 64_000), and the metadata snapshot stores the output cap under
 ``max_tokens`` — so treating that key as a window under-reports it threefold.
 
 Both apply the same explicit priority order (the ``{model: tokens}`` admin dict,
@@ -21,8 +21,8 @@ the snapshot field and the family table differ per limit; the shape does not):
 1. **Admin per-model override** — ``LLMProviderConfig.max_output_tokens`` /
    ``.context_windows``, both configured in Settings -> AI Models.
 2. **Model metadata snapshot** — precise limits for *known* models across every
-   vendor, read from the bundled LiteLLM ``model_prices_and_context_window.json``
-   (``max_output_tokens`` / ``max_tokens``, versus ``max_input_tokens``).
+   vendor, read from LiteLLM's model map (``app.llm.model_catalog``, synced from
+   GitHub) (``max_output_tokens`` / ``max_tokens``, versus ``max_input_tokens``).
 3. **Model-family prefix table** — a forward-looking safety net
    (:data:`_FAMILY_MAX_OUTPUT_TOKENS` / :data:`_FAMILY_CONTEXT_WINDOWS`) for
    models that ship *after* the snapshot.
@@ -51,11 +51,12 @@ model the snapshot lists, because tier 2 is consulted first.
 
 from __future__ import annotations
 
-import json
 import logging
 import re
-from pathlib import Path
+from collections.abc import Mapping
 from typing import Any, Literal
+
+from app.llm import model_catalog
 
 logger = logging.getLogger(__name__)
 
@@ -65,19 +66,6 @@ _FALLBACK_MAX_OUTPUT_TOKENS = 16_384
 # Hard fallback context window (matches ``BaseLLMProvider.context_window``).
 _FALLBACK_CONTEXT_WINDOW = 128_000
 
-_MODEL_METADATA_PATH = (
-    Path(__file__).resolve().parents[1]
-    / "agents"
-    / "seed_data"
-    / "model_prices_and_context_window.json"
-)
-
-# Single-entry cache for the model metadata file. Stored as a mutable dict (not
-# two module-level globals) so the cache state can be mutated in-place without
-# ``global`` declarations and the invariant ({"payload", "mtime_ns"} together)
-# stays explicit. Invalidated automatically when the file mtime changes so
-# long-lived workers pick up local updates without a restart.
-_metadata_state: dict[str, Any] = {"payload": None, "mtime_ns": None}
 
 # Forward-looking per-family output floors, probed MOST-SPECIFIC-FIRST.
 #
@@ -269,39 +257,9 @@ def _coerce_positive_int(value: Any) -> int | None:
     return None
 
 
-def _load_model_metadata() -> dict[str, Any] | None:
-    """Load the model metadata snapshot from the local seed cache (mtime-cached)."""
-    state = _metadata_state
-    try:
-        if not _MODEL_METADATA_PATH.exists():
-            logger.debug("Model metadata file not found at %s", _MODEL_METADATA_PATH)
-            state["payload"] = None
-            state["mtime_ns"] = None
-            return None
-        stat = _MODEL_METADATA_PATH.stat()
-        current_mtime_ns = stat.st_mtime_ns
-        if state["payload"] is not None and state["mtime_ns"] == current_mtime_ns:
-            return state["payload"]
-
-        payload = json.loads(_MODEL_METADATA_PATH.read_text(encoding="utf-8"))
-        if not isinstance(payload, dict):
-            logger.warning(
-                "Model metadata file is not a JSON object: %s", _MODEL_METADATA_PATH
-            )
-            state["payload"] = None
-            state["mtime_ns"] = current_mtime_ns
-            return None
-        state["payload"] = payload
-        state["mtime_ns"] = current_mtime_ns
-        logger.debug(
-            "Loaded model metadata cache (%d models) from %s",
-            len(payload),
-            _MODEL_METADATA_PATH,
-        )
-        return state["payload"]
-    except Exception:
-        logger.exception("Failed to load model metadata file: %s", _MODEL_METADATA_PATH)
-        return None
+def _load_model_metadata() -> Mapping[str, Any] | None:
+    """The model metadata snapshot: this process's model catalog, ``None`` before one is read."""
+    return model_catalog.entries() or None
 
 
 def _snapshot_candidate_keys(model: str) -> list[str]:
@@ -348,7 +306,7 @@ def _resolve_snapshot_field(model: str | None, fields: tuple[str, ...]) -> int |
 
     for key in _snapshot_candidate_keys(model):
         entry = payload.get(key)
-        if not isinstance(entry, dict):
+        if not isinstance(entry, Mapping):
             continue
         for field in fields:
             resolved = _coerce_positive_int(entry.get(field))
@@ -521,6 +479,21 @@ def resolve_provider_max_output_tokens(provider: object, model: str | None) -> i
         provider_default=getattr(provider, "max_output_tokens", None),
         fallback=None,
     )
+
+
+def resolve_provider_answer_budget(provider: object, model: str | None) -> int:
+    """The ``max_tokens`` an answer of *model* on *provider* is given: its whole
+    output room.
+
+    The chain of :func:`resolve_provider_max_output_tokens` with the hard
+    fallback, so a model with no known ceiling gets the room the agentic loop
+    gives it, never an unbounded request.
+    """
+    return resolve_effective_max_output_tokens(
+        model=model or getattr(provider, "default_model", None),
+        overrides=getattr(provider, "max_output_tokens_overrides", None),
+        provider_default=getattr(provider, "max_output_tokens", None),
+    ) or _FALLBACK_MAX_OUTPUT_TOKENS
 
 
 def retry_output_budget(provider: object, model: str | None, budget: int) -> int:

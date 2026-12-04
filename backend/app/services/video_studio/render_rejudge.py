@@ -92,6 +92,54 @@ def _framed(findings: list, fps: float) -> list:
     return out
 
 
+def _attributed(findings: list[Any], document: dict[str, Any], fps: float) -> list[Any]:
+    """Each finding with the scene of *document* whose span holds its time (issue #3108): a finding attributed to a
+    scene that does not play at its time is moved to the one that does, and one past every scene's end (an MP4 longer
+    than the plan it is judged on) names no scene, ``data.outside_scenes`` saying so - never the last scene seen."""
+    from dataclasses import replace
+
+    from app.services.video_studio import render_checks
+
+    scenes = [s for s in document.get("scenes") or [] if isinstance(s, dict)]
+    if not scenes:
+        return findings
+    slack = 1.0 / fps if fps else 0.0
+    last_end = max(float(s.get("end") or 0.0) for s in scenes)
+    out = []
+    for finding in findings:
+        data = finding.data or {}
+        first = float(finding.at or 0.0)
+        last = max(first, float(finding.end if finding.end is not None else first))
+        # The second the finding shows (its strongest or darkest frame), else the middle of its stretch.
+        at = float(data.get("frame_at", data.get("minimum_at", (first + last) / 2)) or 0.0)
+        spans = [
+            (float(s.get("start") or 0.0), float(s.get("end") or 0.0))
+            for s in scenes
+            if s.get("id") == finding.scene_id
+        ]
+        if finding.scene_id is None or any(start - slack <= at <= end + slack for start, end in spans):
+            out.append(finding)
+        elif at > last_end + slack:
+            out.append(replace(finding, scene_id=None, data={**data, "outside_scenes": True}))
+        else:
+            scene = render_checks.scene_at(document, at) or {}
+            out.append(replace(finding, scene_id=scene.get("id")))
+    return out
+
+
+async def _mp4_rate(path: str, fps: float, seconds: float) -> tuple[float, float]:
+    """The frame rate and length the MP4 at *path* plays at, read from its stream (*fps* and *seconds*, the render's
+    record, where the probe cannot say): every frame number of the answer is counted at this one rate (issue #3137)."""
+    from app.services.video_studio import encoder
+
+    try:
+        info = await encoder.probe(path)
+    except Exception:  # the render's own record stands
+        return fps, seconds
+    rate = float(info.fps) if info.fps and info.fps > 0 else fps
+    return rate, (float(info.duration) if info.duration > 0 else seconds)
+
+
 def kept_reports(checks: dict | None, report: dict) -> list[dict]:
     """The re-judged reports *checks* keeps once *report* is added: one per quality report version (a re-judge at a
     version already kept replaces it), the newest :data:`REJUDGED_KEPT`, oldest first."""
@@ -164,11 +212,9 @@ async def rejudge(render_id: uuid.UUID, user_id: uuid.UUID, *, budget: float = R
         seconds = (render.duration_ms or 0) / 1000.0 or float(placed.plan.duration)
         scene_id = render.scene_id
         file_id = render.file_id
-    if abs(seconds - float(placed.plan.duration)) > 0.5 and scene_id is None:
-        notes.append(
-            f"The revision plans {placed.plan.duration:.1f} s and the MP4 plays {seconds:.1f} s: scene times are read "
-            "from the plan as the save measures it now."
-        )
+    planned_seconds = float(placed.plan.duration)
+    on_mp4 = False
+    placed_joins: set[str] = set()
     checks = render_checks.Checks()
     sampled: list[str] = []
 
@@ -187,14 +233,6 @@ async def rejudge(render_id: uuid.UUID, user_id: uuid.UUID, *, budget: float = R
     except Exception as exc:  # said, never a failed re-judge
         content = None
         sampled.append(f"the content checks could not run: {format_exception_message(exc)[:160]}")
-    if content is not None:
-        shown = {scene_id} if scene_id else None
-        checks.findings.extend(
-            _placed(document, finding, fps)
-            for finding in content.findings
-            if shown is None or finding.scene_id in shown or finding.scene_id is None
-        )
-        checks.notes.extend(content.notes)
     if scene_id is not None:
         # A scene preview plays a window of its own plan: its frames are not timed on the whole video's.
         sampled.append("a scene preview: its frames are not watched again, its scene's content findings only")
@@ -204,6 +242,24 @@ async def rejudge(render_id: uuid.UUID, user_id: uuid.UUID, *, budget: float = R
             if await assets.download_file(file_id, path) is None:
                 sampled.append("its MP4 is gone from the store: no frame watched")
             else:
+                fps, seconds = await _mp4_rate(path, fps, seconds)
+                try:
+                    # The plan saved since may not cut where this MP4 does (issue #3137): every join, crossfade and
+                    # scene below is read on the MP4's own timeline, its cuts found on its frames.
+                    timeline = await asyncio.wait_for(
+                        cut_blend.mp4_timeline(path, document, fps=fps, seconds=seconds),
+                        timeout=max(5.0, (budget - (time.monotonic() - started)) * 0.2),
+                    )
+                    document, on_mp4, placed_joins = timeline.document, True, timeline.placed
+                    if timeline.cuts or abs(seconds - planned_seconds) > 0.5:
+                        notes.append(timeline.note(planned_seconds, seconds))
+                except Exception as exc:  # said, never a failed re-judge
+                    # The plan's seconds stand, its frames counted at the MP4's rate all the same.
+                    document = {**document, "fps": fps, "frames": max(1, round(seconds * fps))}
+                    sampled.append(
+                        f"the cuts were not found on the MP4 ({format_exception_message(exc)[:120]}): scene times are "
+                        "read from the plan as the save measures it now"
+                    )
                 left = max(10.0, budget - (time.monotonic() - started))
                 try:
                     frames = await asyncio.wait_for(
@@ -219,6 +275,11 @@ async def rejudge(render_id: uuid.UUID, user_id: uuid.UUID, *, budget: float = R
                         timeout=left * 0.75,
                     )
                     checks.frames = frames.as_summary()
+                    if isinstance(checks.frames.get("fps"), int | float) and checks.frames["fps"] != fps:
+                        # The watch samples the MP4 at its own rate: its count and rate are its samples', never the
+                        # rate the findings' frames are counted at (issue #3137).
+                        checks.frames["sampled_fps"] = checks.frames.pop("fps")
+                        checks.frames["fps"] = fps
                     checks.findings.extend(frames.findings)
                     if unjudged := checks.frames.get("unjudged"):
                         sampled.append(f"{len(unjudged)} stretch(es) of the picture watch not judged in time")
@@ -229,7 +290,9 @@ async def rejudge(render_id: uuid.UUID, user_id: uuid.UUID, *, budget: float = R
                     checks.frames = {"status": render_checks.SKIPPED, "reason": format_exception_message(exc)[:200]}
                 try:
                     left = max(5.0, budget - (time.monotonic() - started))
-                    cuts = await asyncio.wait_for(cut_blend.read_cuts(path, document, size=size), timeout=left)
+                    cuts = await asyncio.wait_for(
+                        cut_blend.read_cuts(path, document, size=size, placed=placed_joins), timeout=left
+                    )
                     checks.cuts = cuts.as_summary(read_on="stored MP4, re-judged")
                     checks.findings.extend(cuts.findings)
                 except TimeoutError:
@@ -237,7 +300,20 @@ async def rejudge(render_id: uuid.UUID, user_id: uuid.UUID, *, budget: float = R
                     sampled.append("the cut joins were not read in time")
                 except Exception as exc:
                     checks.cuts = cut_blend.not_read(format_exception_message(exc)[:160])
-    checks.findings = _framed(checks.findings, fps)
+    if content is not None:
+        shown = {scene_id} if scene_id else None
+        checks.findings.extend(
+            _placed(document, finding, fps)
+            for finding in content.findings
+            if shown is None or finding.scene_id in shown or finding.scene_id is None
+        )
+        checks.notes.extend(content.notes)
+    if scene_id is None and not on_mp4 and abs(seconds - planned_seconds) > 0.5:
+        notes.append(
+            f"The revision plans {planned_seconds:.1f} s and the MP4 plays {seconds:.1f} s: scene times are read "
+            "from the plan as the save measures it now."
+        )
+    checks.findings = _attributed(_framed(checks.findings, fps), document, fps)
     checks.notes.extend(notes)
     report = {
         **checks.as_dict(),

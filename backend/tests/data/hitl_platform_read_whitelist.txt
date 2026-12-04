@@ -53,6 +53,7 @@ opencrq:get_opencrq_control_capability
 opencrq:get_opencrq_control_capability_history
 opencrq:get_opencrq_control_validation
 opencrq:get_opencrq_crq_run
+opencrq:get_opencrq_crq_run_changes
 opencrq:get_opencrq_crq_settings
 opencrq:get_opencrq_crq_what_if
 opencrq:get_opencrq_cve
@@ -128,6 +129,7 @@ opencrq:preview_opencrq_dependency_rule
 opencrq:search_opencrq_cves
 opencrq:search_opencrq_mitre_techniques
 opencti:get_opencti_container_full
+opencti:get_opencti_data_completeness
 opencti:get_opencti_data_health
 opencti:get_opencti_draft_info
 opencti:get_opencti_entity
@@ -155,6 +157,7 @@ opencti:list_opencti_playbook_states
 opencti:list_opencti_relationships
 opencti:list_opencti_stream_consumers
 opencti:list_opencti_subtypes
+opencti:list_opencti_vocabulary
 opencti:query_opencti_activity
 opencti:query_opencti_catalog
 opencti:query_opencti_pir_entities

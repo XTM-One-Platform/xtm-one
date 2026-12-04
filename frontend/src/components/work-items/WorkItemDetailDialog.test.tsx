@@ -569,11 +569,47 @@ describe("the work item detail", () => {
         expect(open.textContent).toContain("Open the case");
         expect(open.getAttribute("href")).toBe(`/ctem/cases/${CASE_ID}`);
         expect(open.getAttribute("target")).toBeNull();
-        expect(within(card).getByTestId("work-item-case-title").textContent).toBe("Patch the VPN gateways");
+        expect(within(card).getByTestId("work-item-case-title").textContent).toBe("Case: Patch the VPN gateways");
+        expect(within(card).getByTestId("work-item-case-state").textContent).toContain("Validating");
         // Above the options: the link comes first in document order.
         const options = within(card).getByTestId("work-item-decision-options");
         expect(open.compareDocumentPosition(options) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
         expect(within(card).getAllByTestId("work-item-decision-link").map((a) => a.textContent)).toEqual(["FIN-798"]);
+      });
+
+      it("names the case with the case page's urgency, state and SLA countdown on an evidence decision (#2876)", () => {
+        // Ten hours ahead, so the countdown reads in hours whatever day the suite runs.
+        const due = new Date(Date.now() + 10 * 3_600_000 + 30 * 60_000).toISOString();
+        openDialog(
+          waiting({
+            correlation_key: `ctem:evidence:${CASE_ID}`,
+            ctem_case: { ...kase, state: "waiting_decision", priority: "critical", severity: "P1", sla_due_at: due },
+            ask,
+          }),
+          { answer: true },
+        );
+        const card = screen.getByTestId("work-item-decision");
+        expect(within(card).getByTestId("work-item-case-link").getAttribute("href")).toBe(`/ctem/cases/${CASE_ID}`);
+        expect(within(card).getByTestId("work-item-case-title").textContent).toBe("Case: Patch the VPN gateways");
+        // The loop severity wins over the priority, as on the case page header (UX round 1 on #2881, B2).
+        expect(within(card).getByTestId("work-item-case-urgency").textContent).toBe("P1");
+        expect(within(card).getByTestId("work-item-case-state").textContent).toContain("Waiting for decision");
+        // The shared countdown, never the absolute date in the row (B1).
+        expect(within(card).getByTestId("work-item-case-sla").textContent).toBe("10 h left");
+      });
+
+      it("shows the priority without a severity and no SLA once the case is closed (#2876)", () => {
+        openDialog(
+          waiting({
+            correlation_key: `ctem:evidence:${CASE_ID}`,
+            ctem_case: { ...kase, state: "resolved", priority: "high", sla_due_at: "2026-01-01T09:00:00Z" },
+            ask,
+          }),
+          { answer: true },
+        );
+        const card = screen.getByTestId("work-item-decision");
+        expect(within(card).getByTestId("work-item-case-urgency").textContent).toBe("High");
+        expect(within(card).queryByTestId("work-item-case-sla")).toBeNull();
       });
 
       it("shows the link on an answered item too, outside the card", () => {

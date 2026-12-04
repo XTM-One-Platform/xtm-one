@@ -14,7 +14,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 */
 
 import { Link, useParams, useNavigate } from "react-router-dom";
-import { FlaskConical, Bot, Cpu, ChevronDown, ChevronRight, Clock, Zap, Brain, Wrench, Copy, Check, Paperclip, Scale, Download, RotateCcw, AlertTriangle, Hash, StopCircle, ExternalLink, Repeat, History, Tag, BarChart3, Plus, X, Star, Gavel, Hourglass, Workflow } from "lucide-react";
+import { FlaskConical, Bot, Cpu, ChevronDown, ChevronRight, Clock, Zap, Play, Brain, Wrench, Copy, Check, Paperclip, Scale, Download, RotateCcw, AlertTriangle, Hash, StopCircle, ExternalLink, Repeat, History, Tag, BarChart3, Plus, X, Star, Gavel, Hourglass, Workflow } from "lucide-react";
 import { Icon, Slider, Spinner } from "@filigran/design-system";
 import { useState, useCallback, useMemo, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
@@ -28,6 +28,7 @@ import {
   useRunParams,
   useReplayJudgeResult,
   useReplayEvaluationRun,
+  useResumeEvaluationRuns,
   useRescoreRun,
   useResultMetrics,
   useRunMetricsAggregate,
@@ -50,6 +51,7 @@ import { PageSkeleton } from "@/components/ui/skeleton";
 import { NotFoundState } from "@/components/ui/not-found-state";
 import { Input } from "@/components/ui/input";
 import { Tip } from "@/components/ui/tooltip";
+import { MaskedCost } from "@/components/ui/masked-cost";
 import { RunVersionChips } from "@/components/evaluation/run-version-chips";
 import { PlaceboArmTag } from "@/components/evaluation/PlaceboArmTag";
 import { PlaceboSnapshotCard } from "@/components/evaluation/PlaceboSnapshotCard";
@@ -74,7 +76,7 @@ import { useFormatter } from "@/i18n";
 import { COPY_FEEDBACK_DELAY, EVALUATION_STATUS_CONFIG, EVALUATION_SUB_SCORES, EVALUATION_TRIGGER_LABELS, metricEntryDisplayName, MODEL_INDEPENDENT, PARAM_SOURCE_COLORS, PARAM_SOURCE_LABELS, REUSE_BADGE_CONFIG, RUN_TAG_BASELINE_KEY, headlineColorClass, headlineDef } from "@/lib/constants";
 import { withBasePath } from "@/lib/base-path";
 import { evaluationSubjectPath } from "@/lib/evaluation-subject";
-import { formatRunMetricValue } from "@/lib/run-metric-format";
+import { formatRunMetricValue, isCostMetric } from "@/lib/run-metric-format";
 import type {
   EvaluationResult,
   EvaluationRun,
@@ -94,6 +96,7 @@ import type {
 import { EXTRACTION_FAILED_KEY } from "@/types";
 import { RUN_LEVEL_EXCLUSION_KEY } from "@/types";
 import { useAiActionDisabled, useAiDisabledReason } from "@/hooks/useAiDisabled";
+import { useCostDataAvailability } from "@/hooks/useCostDataAvailability";
 import { AiDisabledTip } from "@/components/ui/ai-disabled";
 
 const JUDGE_PARSE_FAILURE_PREFIX = "Failed to parse judge response";
@@ -862,10 +865,24 @@ function ResultRow({ runId, result, index, judgeEnabled, evaluationSlug, runDate
     return (outcome.detail as JsonFieldAccuracyDetail | undefined) ?? null;
   }, [result.execution_details]);
 
+  // The model calls the provider refused although an answer came: a platform error whose
+  // answer is still judged and scored, for information only.
+  const refusedCalls = result.execution_anomaly_kind === "platform_error" ? (result.execution_details?.refused_model_calls ?? null) : null;
+
   // One of three mutually exclusive anomaly badges (confirmation-seeking,
   // platform error, transient error), or none.
   const anomalyBadge = useMemo(() => {
     if (!result.is_execution_anomaly) return null;
+    if (refusedCalls) {
+      const refused = Object.values(refusedCalls.causes).reduce((sum, n) => sum + n, 0);
+      return {
+        label: t_i18n("For information only"),
+        tooltip: t_i18n(
+          "{refused} of the {total} model calls of this run were refused (a rejected key, a spent budget, quota or licence), so the answer measures that refusal, not the model. Excluded from run scores and comparisons; its scores are shown for information only.",
+          { refused, total: refusedCalls.model_calls },
+        ),
+      };
+    }
     if (result.execution_anomaly_kind === "confirmation_seeking") {
       return {
         label: t_i18n("Confirmation-seeking"),
@@ -884,7 +901,7 @@ function ResultRow({ runId, result, index, judgeEnabled, evaluationSlug, runDate
       label: t_i18n("Anomaly"),
       tooltip: t_i18n("A transient execution or provider error surfaced as the output (timeout, tool crash). Excluded from run scores."),
     };
-  }, [result.is_execution_anomaly, result.execution_anomaly_kind, judgeEnabled, t_i18n]);
+  }, [result.is_execution_anomaly, result.execution_anomaly_kind, refusedCalls, judgeEnabled, t_i18n]);
 
   // Shown in the collapsed row header too: a failed extraction with no marker
   // reads like "not scored yet" or a genuine zero. The extracted value is
@@ -991,10 +1008,11 @@ function ResultRow({ runId, result, index, judgeEnabled, evaluationSlug, runDate
                 // `evaluation_results.score` is NOT NULL, so a judge-off entry
                 // stores 0.0, which must not print as a real zero. `judgeEnabled`
                 // is the run's own state: a rescore can turn the judge off.
+                // An answer scored for information only shows its verdict, marked so.
                 const excluded =
                   result.is_judge_failure ||
                   result.execution_anomaly_kind === "transient_error" ||
-                  result.execution_anomaly_kind === "platform_error";
+                  (result.execution_anomaly_kind === "platform_error" && !refusedCalls);
                 const val = excluded || !judgeEnabled ? null : result.score;
                 const reason = excluded
                   ? t_i18n("Excluded from scoring: see the badge on this entry.")
@@ -1006,6 +1024,11 @@ function ResultRow({ runId, result, index, judgeEnabled, evaluationSlug, runDate
                     {val == null ? (
                       <InfoLabel content={reason} className="content-base leading-7 text-default-secondary italic font-sans-geologica">
                         {t_i18n("N/A")}
+                      </InfoLabel>
+                    ) : refusedCalls ? (
+                      <InfoLabel content={t_i18n("For information only: not counted in the run's scores.")}>
+                        <span className="text-lg font-bold font-sans-geologica text-default-secondary">({val})</span>
+                        <span className="content-caption text-default-secondary ml-0.5">/100</span>
                       </InfoLabel>
                     ) : (
                       <>
@@ -1534,6 +1557,13 @@ function meanBasis(row: MetricAggregate): MeanBasis | null {
   return row.macro ? "macro" : row.pooled ? "pooled" : null;
 }
 
+/** A metric's value on the run page; a cost reads "--$" where cost data is masked. */
+function RunMetricValue({ metricKey, value, unit }: { metricKey: string; value: number | null; unit?: RunMetric["unit"] }) {
+  const costDataAvailable = useCostDataAvailability();
+  if (!costDataAvailable && isCostMetric(metricKey, unit)) return <MaskedCost />;
+  return <>{formatRunMetricValue(metricKey, value, unit)}</>;
+}
+
 /** `showState` is off for telemetry, which composes no overall score: a "Not counted"
  * badge on each of its rows would say nothing the group's caption does not. */
 function MetricRowsTable({ rows, showContribution, showState = true }: { rows: MetricRow[]; showContribution: boolean; showState?: boolean }) {
@@ -1590,11 +1620,11 @@ function MetricRowsTable({ rows, showContribution, showState = true }: { rows: M
                     {r.contribution === undefined ? "—" : r.contribution.toFixed(2)}
                   </td>
                 )}
-                <td className="py-1.5 px-3 text-right">{formatRunMetricValue(r.key, r.mean, r.unit)}</td>
-                <td className="py-1.5 px-3 text-right">{formatRunMetricValue(r.key, r.p50, r.unit)}</td>
-                <td className="py-1.5 px-3 text-right">{formatRunMetricValue(r.key, r.p95, r.unit)}</td>
-                <td className="py-1.5 px-3 text-right">{formatRunMetricValue(r.key, r.min, r.unit)}</td>
-                <td className="py-1.5 px-3 text-right">{formatRunMetricValue(r.key, r.max, r.unit)}</td>
+                <td className="py-1.5 px-3 text-right"><RunMetricValue metricKey={r.key} value={r.mean} unit={r.unit} /></td>
+                <td className="py-1.5 px-3 text-right"><RunMetricValue metricKey={r.key} value={r.p50} unit={r.unit} /></td>
+                <td className="py-1.5 px-3 text-right"><RunMetricValue metricKey={r.key} value={r.p95} unit={r.unit} /></td>
+                <td className="py-1.5 px-3 text-right"><RunMetricValue metricKey={r.key} value={r.min} unit={r.unit} /></td>
+                <td className="py-1.5 px-3 text-right"><RunMetricValue metricKey={r.key} value={r.max} unit={r.unit} /></td>
                 <td className="py-1.5 pl-3 text-right text-default-secondary">{r.count}</td>
               </tr>
             );
@@ -2108,7 +2138,9 @@ function MetricCell({ metric, detail }: { metric: RunMetric; detail: unknown }) 
     <MetricName metricKey={metric.key} entryLabel={metric.entry_label} className="text-[11px] text-default-secondary break-all" />
   );
   const value = (
-    <span className="text-[11px] font-mono-plex break-all text-right">{formatRunMetricValue(metric.key, metric.value, metric.unit)}</span>
+    <span className="text-[11px] font-mono-plex break-all text-right">
+      <RunMetricValue metricKey={metric.key} value={metric.value} unit={metric.unit} />
+    </span>
   );
 
   if (classified.kind !== "prf" && classified.kind !== "by_type") {
@@ -2371,6 +2403,7 @@ export default function EvaluationRunDetail() {
   const aiOff = useAiActionDisabled();
   const aiOffReason = useAiDisabledReason();
   const rescoreRun = useRescoreRun();
+  const resumeRun = useResumeEvaluationRuns();
   const { toast } = useToast();
 
   if (isLoading) return <PageSkeleton cards={4} />;
@@ -2389,6 +2422,8 @@ export default function EvaluationRunDetail() {
   const statusConfig = EVALUATION_STATUS_CONFIG[run.status];
   const StatusIcon = statusConfig?.icon;
   const replayBlocked = !run.can_replay;
+  // A placebo comparison's run and a run of imported answers never run on their own.
+  const resumeBlocked = replayBlocked || !!run.placebo_comparison_id || run.execution_mode === "imported";
   const replayBlockReason =
     run.replay_block_reason ||
     t_i18n("Replay impossible: missing version snapshots.");
@@ -2806,6 +2841,31 @@ export default function EvaluationRunDetail() {
               <p className="content-compact text-feedback-error-primary/70 mt-0.5 break-words">{run.error}</p>
             )}
           </div>
+          {!resumeBlocked && (
+            <Tip content={aiOffReason ?? t_i18n(EVALUATION_TERMS.resume)} wrap="auto">
+              <Button
+                variant="outline"
+                size="sm"
+                className="shrink-0 border-feedback-error-primary/30 text-feedback-error-primary hover:bg-feedback-error-primary/10 hover:text-feedback-error-primary"
+                disabled={resumeRun.isPending || aiOff}
+                onClick={async () => {
+                  try {
+                    await resumeRun.mutateAsync({ evaluationId: run.evaluation_id, runIds: [run.id] });
+                    toast({ title: t_i18n("Run resumed"), variant: "success" });
+                  } catch (error) {
+                    toast({
+                      title: t_i18n("Failed to resume runs"),
+                      description: error instanceof Error ? error.message : t_i18n("Unable to resume runs"),
+                      variant: "error",
+                    });
+                  }
+                }}
+              >
+                <Play className={cn("h-3.5 w-3.5 mr-1.5", resumeRun.isPending && "animate-pulse")} />
+                {resumeRun.isPending ? t_i18n("Resuming...") : t_i18n("Resume")}
+              </Button>
+            </Tip>
+          )}
           <Tip content={aiOffReason ?? (replayBlocked ? replayBlockReason : t_i18n(EVALUATION_TERMS.replay))} wrap="auto">
             <Button
               variant="outline"

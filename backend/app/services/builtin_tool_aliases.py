@@ -86,8 +86,9 @@ BUILTIN_GROUP_ALIASES: dict[str, tuple[str, tuple[str, ...]]] = {
             "get_program_status",
             # An agent DMs a waiting item's decision card (#1156).
             "send_decision_card",
-            # The person's notification bell, read (#2198).
+            # The person's notification bell, read (#2198) and marked read (#2994).
             "list_my_notifications",
+            "dismiss_my_notifications",
         ),
     ),
     "shared_state": (
@@ -134,6 +135,7 @@ BUILTIN_GROUP_ALIASES: dict[str, tuple[str, tuple[str, ...]]] = {
             "query_file_json",
             "edit_file_content",
             "annotate_file",
+            "delete_conversation_file",
             "render_html_to_image",
         ),
     ),
@@ -247,6 +249,10 @@ BUILTIN_GROUP_ALIASES: dict[str, tuple[str, tuple[str, ...]]] = {
             "get_placebo_comparison",
             "compare_evaluation_runs",
             "get_agent_feedback",
+            "inspect_github_repository",
+            "read_github_file",
+            "preview_github_dataset_conversion",
+            "import_github_dataset",
         ),
     ),
     "fleets": (
@@ -257,6 +263,7 @@ BUILTIN_GROUP_ALIASES: dict[str, tuple[str, tuple[str, ...]]] = {
             "create_fleet",
             "update_fleet",
             "set_fleet_automations",
+            "reset_fleet",
             "delete_fleet",
             "set_fleet_members",
             "set_fleet_exposure",
@@ -330,6 +337,11 @@ PLATFORM_ADMIN_FUNCTIONS: frozenset[str] = frozenset(
         "trigger_evaluation",
         "get_placebo_comparison",
         "compare_evaluation_runs",
+        # The GitHub dataset import (#3420): the dataset routes are an administrator's.
+        "inspect_github_repository",
+        "read_github_file",
+        "preview_github_dataset_conversion",
+        "import_github_dataset",
     }
 )
 

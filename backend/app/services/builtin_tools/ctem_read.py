@@ -51,6 +51,13 @@ def opened_by(events: list[Any]) -> dict[str, Any] | None:
     return {"actor": first.actor, "at": first.at.isoformat(), "how": first.to_value}
 
 
+#: Why a case that is not an upgrade serves no running version (#3026): the inventory is read
+#: for an upgrade only, but a conclusive validation can record versions on any case (#2980).
+NOT_UPGRADE_RUNNING_VERSIONS = (
+    "no running version read: the inventory is read only for an upgrade case, and no validation recorded one"
+)
+
+
 def empty_sections(
     rendered: dict[str, Any],
     running_versions: Any,
@@ -64,6 +71,8 @@ def empty_sections(
     asset owner with those sources listed, never asks what they already answered (#1736).
     *software_assets*, the assets the organization software row of the case's product
     counts: when it is not zero the read failed to match them, which is said (#2450).
+    *running_versions* is the value the read serves, validated versions included (#2980,
+    #3026), never the inventory's answer alone.
     """
     reasons: dict[str, str] = {}
     if not rendered.get("exploitation"):
@@ -78,9 +87,14 @@ def empty_sections(
         reasons["tickets"] = "no ticket recorded on this case"
     if not rendered.get("validations"):
         reasons["validations"] = "no validation recorded on this case"
+    if not rendered.get("fixed_version") and rendered.get("fixed_versions"):
+        # One fix per product or platform (#1572, #2883): no single version to serve (#3026).
+        reasons["fixed_version"] = (
+            "no single fixed version: the fix differs per product or platform, see fixed_versions"
+        )
     if running_versions is None:
         if rendered.get("remediation_kind") != "upgrade":
-            reasons["running_versions"] = "only an upgrade case has running versions"
+            reasons["running_versions"] = NOT_UPGRADE_RUNNING_VERSIONS
         elif software_assets > 0:
             reasons["running_versions"] = (
                 f"the running versions could not be matched: the organization software of this product counts "
@@ -107,12 +121,20 @@ def empty_sections(
 
 def build_case_read(*, user_id: str, agent_id: str) -> tuple[ToolDefinition, Any]:
     """The enriched ``get_ctem_case`` of the ``ctem`` group, acting for *user_id*: its definition and handler."""
-    from .ctem_cases import _bounded_issues, _uuid, build_ctem_case_tools, missing_case_answer, resolve_case_id
+    from .ctem_cases import (
+        _bounded_issues,
+        _uuid,
+        build_ctem_case_tools,
+        case_read_extra,
+        issue_page_options,
+        missing_case_answer,
+        resolve_case_id,
+    )
 
     case_defs, _case_exec = build_ctem_case_tools(user_id=user_id, agent_id=agent_id)
     scope = _uuid(user_id)
 
-    async def _get(case_id: str = "", issues_offset: int = 0) -> str:
+    async def _get(case_id: str = "", issues_offset: int = 0, issues_limit: int = 0, issue_fields: str = "") -> str:
         from app.core.database import async_session
         from app.models.user import User
         from app.services import ctem_case_versions as case_versions
@@ -125,6 +147,9 @@ def build_case_read(*, user_id: str, agent_id: str) -> tuple[ToolDefinition, Any
             return "case_id must be the id list_ctem_cases answers."
         if scope is None:
             return f"No case {case_id}."
+        limit, fields, bad = issue_page_options(issues_limit, issue_fields)
+        if bad:
+            return bad
         try:
             async with async_session() as db:
                 primary = await get_primary(db)
@@ -146,6 +171,9 @@ def build_case_read(*, user_id: str, agent_id: str) -> tuple[ToolDefinition, Any
                         db, case_id, wanted, primary.id
                     )
                 case, rows, events = found
+                if getattr(case, "demo", False) and not getattr(user, "is_admin", False):
+                    # A demo copy (#3475) is read by administrators alone, as the case tools and the API.
+                    return f"No case {case_id}."
                 # This case's members only (#2092): never a whole view build on the call during a drain.
                 members = [f"{r.source}:{r.external_id}" for r in rows]
                 view = await view_of.viewer_view(db, str(scope), vertical, members=members)
@@ -165,7 +193,10 @@ def build_case_read(*, user_id: str, agent_id: str) -> tuple[ToolDefinition, Any
                     running = {**running, "history": version_history.history_of(events)}
                 # The asset count agrees with the running versions this read serves (#2225).
                 version_history.with_live_asset_count(rendered, running, at=datetime.now(UTC))
-                unread = running is None and rendered.get("remediation_kind") == "upgrade"
+                base = await case_read_extra(db, case, rendered, running, user_id=str(scope))
+                # The empty reasons read the running versions served, validated ones included (#3026).
+                served = base.get("running_versions")
+                unread = served is None and rendered.get("remediation_kind") == "upgrade"
                 sources = await case_versions.inventory_sources(db, primary.id) if unread else None
                 # A software row that counts assets the case matched none of: the match failed (#2450).
                 software_assets = (
@@ -173,17 +204,17 @@ def build_case_read(*, user_id: str, agent_id: str) -> tuple[ToolDefinition, Any
                 )
                 from .ctem_signals import case_signal_scope
 
-                # A bounded page of issues, as the case tools (#2092, #2103): a 700-issue case never answers 150k characters.
-                return _dump(
-                    {
-                        **_bounded_issues(rendered, issues_offset),
-                        "running_versions": running,
-                        "opened_by": opened_by(events),
-                        "history_total": len(events),
-                        "empty_sections": empty_sections(rendered, running, sources, software_assets),
-                        "scope": await case_signal_scope(db, scope, view.signals, case_id=case.id),
-                    }
-                )
+                # The fields both get_ctem_case handlers add (#2825): version match, catch-up, decisions.
+                extra = {
+                    **base,
+                    "opened_by": opened_by(events),
+                    "history_total": len(events),
+                    "empty_sections": empty_sections(rendered, served, sources, software_assets),
+                    "scope": await case_signal_scope(db, scope, view.signals, case_id=case.id),
+                }
+                # A page of issues under the answer budget, as the case tools (#2092, #2103, #2681):
+                # the page is cut by size as well as by count, so heavy rows never pass the tool cap.
+                return _dump(_bounded_issues(rendered, issues_offset, limit=limit, fields=fields, extra=extra))
         except Exception as exc:
             from .ctem_cases import CASE_READ_FAILED, case_read_failed
 

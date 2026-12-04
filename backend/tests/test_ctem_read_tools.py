@@ -34,7 +34,7 @@ from app.services.builtin_tools import (
     ctem_tools_for,
     offers_ctem_tools,
 )
-from app.services.builtin_tools.ctem_read import empty_sections, opened_by
+from app.services.builtin_tools.ctem_read import NOT_UPGRADE_RUNNING_VERSIONS, empty_sections, opened_by
 from app.services.builtin_tools.ctem_signals import _since
 from app.services.ctem_signals import provider_name, to_dict
 from app.services.organization_inventory_query import compact_asset
@@ -126,6 +126,10 @@ def test_a_signal_names_its_provider_product() -> None:
         decision=None,
         case_id=None,
         recorded_via="tool",
+        recorded_by="u1",
+        recorded_by_agent_id=None,
+        recorded_by_run_id=None,
+        created_at=None,
     )
     source = to_dict(signal)["source"]  # type: ignore[arg-type]
     assert source == {"provider": "aikido", "name": "Aikido Security", "external_id": "42"}
@@ -170,7 +174,10 @@ def test_every_empty_section_carries_its_reason() -> None:
         "running_versions",
         "history",
     }
-    assert reasons["running_versions"] == "only an upgrade case has running versions"
+    # #3026: the reason stays true now that a validation can record versions on any case (#2980).
+    assert reasons["running_versions"] == NOT_UPGRADE_RUNNING_VERSIONS
+    assert "only an upgrade case" not in reasons["running_versions"]
+    assert "fixed_version" not in reasons
     full = {
         "remediation_kind": "upgrade",
         "history": [{}],
@@ -267,6 +274,47 @@ async def test_get_carries_the_running_versions_per_platform(
     assert rows["macOS"]["status_reason"] == ctem_case_versions.FIX_NOT_KNOWN_FOR_PLATFORM
     assert body["running_versions"]["platform_unverified"] is True
     assert "running_versions" not in body["empty_sections"]
+
+
+def _conclusive_exposure(*versions: str) -> list[dict[str, Any]]:
+    return [
+        {
+            "provider": "defender",
+            "ref": "scan-1",
+            "at": "2026-11-28T10:00:00+00:00",
+            "evidence_type": "exposure",
+            "conclusive": True,
+            "running_versions": [
+                {"asset": f"host-{i}", "product": "Chrome", "version": v} for i, v in enumerate(versions)
+            ],
+        }
+    ]
+
+
+async def test_get_reads_the_empty_reasons_from_the_validated_running_versions(read: SimpleNamespace) -> None:
+    """#3026: a patch case whose conclusive validation read versions serves them and no empty reason."""
+    read.case.remediation_kind = "patch"
+    read.case.validations = _conclusive_exposure("120.0", "121.0")
+    body = json.loads(await read.read_for(str(read.user_id))("get_ctem_case", case_id=str(read.case.id)))
+    assert len(body["running_versions"]["validated"]) == 2
+    assert "running_versions" not in body["empty_sections"]
+
+
+async def test_get_a_patch_case_without_validated_versions_says_why_none_is_read(read: SimpleNamespace) -> None:
+    """#3026: without a validated version the reason is served and names both ways a version is read."""
+    read.case.remediation_kind = "patch"
+    read.case.validations = []
+    body = json.loads(await read.read_for(str(read.user_id))("get_ctem_case", case_id=str(read.case.id)))
+    assert body["running_versions"] is None
+    assert body["empty_sections"]["running_versions"] == NOT_UPGRADE_RUNNING_VERSIONS
+
+
+def test_a_fix_per_product_says_why_fixed_version_is_null() -> None:
+    """#3026: a multi-product case keeps fixed_version null and the read says why."""
+    rendered = {"remediation_kind": "patch", "fixed_version": None, "fixed_versions": {"Chrome": "121", "Edge": "120"}}
+    assert "see fixed_versions" in empty_sections(rendered, None)["fixed_version"]
+    assert "fixed_version" not in empty_sections({**rendered, "fixed_version": "121"}, None)
+    assert "fixed_version" not in empty_sections({**rendered, "fixed_versions": {}}, None)
 
 
 async def test_get_carries_the_running_versions_history(read: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -1,4 +1,4 @@
-"""GitHub security tools - code scanning, Dependabot, secret scanning + repo advisory reads."""
+"""GitHub security tools - code scanning, Dependabot, secret scanning, repo advisories (read, create, update) + private reports."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from app.core.egress import egress_client
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 from . import _common
-from ._common import _BASE_URL, _PROVIDER, _json_headers, parse_repo
+from ._common import _BASE_URL, _PROVIDER, _json_headers, is_permission_error, parse_repo
 
 _SOURCE = "integration:github"
 
@@ -35,6 +35,69 @@ _SORT_DIRECTIONS = ("asc", "desc")
 _MAX_ADVISORY_ITEMS = 10
 _MAX_ADVISORY_OUTPUT = 12_000
 
+# POST /repos/{owner}/{repo}/security-advisories/reports ("Privately report a security vulnerability").
+_REPORT_SEVERITIES = ("critical", "high", "medium", "low")
+_REPORT_ECOSYSTEMS = (
+    "rubygems",
+    "npm",
+    "pip",
+    "maven",
+    "nuget",
+    "composer",
+    "go",
+    "rust",
+    "erlang",
+    "actions",
+    "pub",
+    "other",
+    "swift",
+)
+_CWE_ID = re.compile(r"CWE-\d+", flags=re.IGNORECASE)
+_REPORT_PERMISSION_HINT = (
+    "grant the GitHub App or fine-grained token 'Repository security advisories: Write' on the "
+    "repository; a classic token needs 'repo' (or 'public_repo' for a public repository)."
+)
+
+
+def _report_disabled_error(repo: str, err: str) -> str:
+    return (
+        f"Error: private vulnerability reporting is off on {repo} (or the repository is not visible "
+        "to this account), so GitHub refused the report. A repository administrator enables it under "
+        f"Settings > Code security > Private vulnerability reporting. GitHub said: {err}"
+    )
+
+
+def _report_vulnerabilities(value: Any) -> tuple[list[dict[str, Any]], str | None]:
+    """The ``vulnerabilities`` body of a private report, validated, or an error."""
+    if value in (None, "", []):
+        return [], None
+    if not isinstance(value, list):
+        return [], "Error: 'vulnerabilities' must be a list of objects."
+    out: list[dict[str, Any]] = []
+    for index, item in enumerate(value):
+        where = f"vulnerabilities[{index}]"
+        if not isinstance(item, dict):
+            return [], f"Error: {where} must be an object."
+        package = item.get("package")
+        if not isinstance(package, dict):
+            return [], f"Error: {where}.package is required, as {{ecosystem, name}}."
+        ecosystem = str(package.get("ecosystem") or "").strip().lower()
+        if err := _choice_error(f"{where}.package.ecosystem", ecosystem, _REPORT_ECOSYSTEMS):
+            return [], err
+        entry: dict[str, Any] = {"package": {"ecosystem": ecosystem}}
+        if name := str(package.get("name") or "").strip():
+            entry["package"]["name"] = name
+        for key in ("vulnerable_version_range", "patched_versions"):
+            if text := str(item.get(key) or "").strip():
+                entry[key] = text
+        functions = item.get("vulnerable_functions")
+        if functions:
+            if not isinstance(functions, list):
+                return [], f"Error: {where}.vulnerable_functions must be a list of strings."
+            entry["vulnerable_functions"] = [str(f).strip() for f in functions if str(f).strip()]
+        out.append(entry)
+    return out, None
+
 
 def _normalize_ghsa_id(ghsa_id: Any) -> tuple[str, str | None]:
     value = str(ghsa_id or "").strip()
@@ -52,6 +115,132 @@ def _choice_error(name: str, value: str, choices: tuple[str, ...]) -> str | None
     if value not in choices:
         return f"Error: invalid {name} '{value}'. Use one of: {', '.join(choices)}."
     return None
+
+
+# POST /repos/{owner}/{repo}/security-advisories and PATCH .../{ghsa_id}: the
+# advisory a repository administrator or security manager drafts and edits.
+_ADVISORY_WRITE_STATES = ("draft", "closed", "published")
+_ADVISORY_CREDIT_TYPES = (
+    "analyst",
+    "finder",
+    "reporter",
+    "coordinator",
+    "remediation_developer",
+    "remediation_reviewer",
+    "remediation_verifier",
+    "tool",
+    "sponsor",
+    "other",
+)
+_CVE_ID = re.compile(r"CVE-\d{4}-\d{4,}", flags=re.IGNORECASE)
+_ADVISORY_ROLE_CAUSE = (
+    "the acting GitHub user must be an administrator or security manager of the repository "
+    "(or a collaborator on the advisory, for an edit)"
+)
+_ADVISORY_CREDENTIAL_CAUSE = (
+    "the credential must carry 'Repository security advisories: Read and write' (a GitHub App: set by "
+    "the app owner under Developer settings > GitHub Apps > Permissions & events, then accepted on the "
+    "installation; a fine-grained token: the same permission; a classic token: 'repo' or "
+    "'repository_advisories:write')"
+)
+_PVR_NOT_AUTHORIZED = re.compile(r"not authorized to report advisories", flags=re.IGNORECASE)
+
+
+def _advisory_write_error(repo: str, err: str, status: int | None) -> str:
+    """*err* of an advisory create or update, with what to do about it."""
+    low = err.lower()
+    if status == 422:
+        return f"{err}\nGitHub refused the fields above; fix them and call again."
+    if "not accessible by integration" in low or "personal access token" in low:
+        return f"{err}\nThe credential lacks the advisory write permission: {_ADVISORY_CREDENTIAL_CAUSE}."
+    if status in (403, 404) or is_permission_error(err):
+        return (
+            f"{err}\nGitHub refused the advisory write on {repo}. Two causes: (a) {_ADVISORY_ROLE_CAUSE}; "
+            f"(b) {_ADVISORY_CREDENTIAL_CAUSE}."
+        )
+    return err
+
+
+def _advisory_fields(
+    *,
+    summary: str | None,
+    description: str | None,
+    severity: str | None,
+    cvss_vector_string: str | None,
+    cwe_ids: list[str] | None,
+    cve_id: str | None,
+    vulnerabilities: list[dict[str, Any]] | None,
+    credits: list[dict[str, Any]] | None,
+) -> tuple[dict[str, Any], str | None]:
+    """The body fields an advisory create or update shares, validated; only the given ones are set."""
+    payload: dict[str, Any] = {}
+    if summary is not None and (text := summary.strip()):
+        payload["summary"] = text
+    if description is not None and (text := description.strip()):
+        payload["description"] = text
+    severity = (severity or "").strip().lower()
+    cvss_vector_string = (cvss_vector_string or "").strip()
+    if severity and cvss_vector_string:
+        return (
+            {},
+            "Error: give 'severity' or 'cvss_vector_string', not both: GitHub derives the severity from the vector.",
+        )
+    if severity:
+        if err := _choice_error("severity", severity, _REPORT_SEVERITIES):
+            return {}, err
+        payload["severity"] = severity
+    if cvss_vector_string:
+        if not cvss_vector_string.upper().startswith("CVSS:"):
+            return {}, "Error: 'cvss_vector_string' must be a CVSS vector such as 'CVSS:3.1/AV:N/AC:L/...'."
+        payload["cvss_vector_string"] = cvss_vector_string
+    if cwe_ids:
+        cwes: list[str] = []
+        for cwe in cwe_ids:
+            value = str(cwe or "").strip()
+            if not _CWE_ID.fullmatch(value):
+                return {}, f"Error: invalid CWE id '{value}'. Use the form 'CWE-79'."
+            cwes.append(value.upper())
+        payload["cwe_ids"] = cwes
+    if cve := (cve_id or "").strip():
+        if not _CVE_ID.fullmatch(cve):
+            return {}, f"Error: invalid CVE id '{cve}'. Use the form 'CVE-2026-12345'."
+        payload["cve_id"] = cve.upper()
+    affected, verr = _report_vulnerabilities(vulnerabilities)
+    if verr:
+        return {}, verr
+    if affected:
+        payload["vulnerabilities"] = affected
+    if credits:
+        if not isinstance(credits, list):
+            return {}, "Error: 'credits' must be a list of {login, type} objects."
+        out: list[dict[str, str]] = []
+        for index, credit in enumerate(credits):
+            if not isinstance(credit, dict) or not str(credit.get("login") or "").strip():
+                return {}, f"Error: credits[{index}] needs a 'login'."
+            kind = str(credit.get("type") or "").strip().lower()
+            if err := _choice_error(f"credits[{index}].type", kind, _ADVISORY_CREDIT_TYPES):
+                return {}, err
+            out.append({"login": str(credit["login"]).strip(), "type": kind})
+        payload["credits"] = out
+    return payload, None
+
+
+def _advisory_written(verb: str, repo: str, advisory: Any) -> str:
+    """The answer of an advisory create or update: GHSA, state, URL and the read-back call."""
+    if not isinstance(advisory, dict):
+        advisory = {}
+    ghsa = advisory.get("ghsa_id") or "unknown"
+    return "\n".join(
+        [
+            f"Repository security advisory {verb} in {repo}:",
+            f"  GHSA: {ghsa}",
+            f"  State: {advisory.get('state') or 'unknown'}",
+            f"  Severity: {(advisory.get('severity') or 'not set').upper()}",
+            f"  Summary: {_common._truncate(advisory.get('summary') or 'n/a', 300)}",
+            f"  URL: {advisory.get('html_url') or 'n/a'}",
+            f"Read it back with get_github_repository_security_advisory(repo='{repo}', ghsa_id='{ghsa}').",
+        ]
+    )
 
 
 def _format_vulnerability(vulnerability: Any) -> str:
@@ -116,6 +305,89 @@ _UNRENDERABLE_CURSOR_NOTICE = (
 )
 
 
+_MAX_ALERT_INSTANCES = 10
+_REF_PATTERN = re.compile(r"[A-Za-z0-9._/+-]{1,250}")
+
+
+def _as_int(value: Any, default: int) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _code_scanning_ref(ref: Any, pr_number: Any) -> tuple[str, str | None]:
+    """The ``ref`` query value of a code scanning read, or an error.
+
+    ``pr_number`` wins and reads ``refs/pull/N/head``; a bare branch name is
+    passed as is (GitHub reads it as ``refs/heads/<name>``).
+    """
+    number = _as_int(pr_number, 0)
+    value = str(ref or "").strip()
+    if number < 0:
+        return "", "Error: 'pr_number' must be a positive pull request number."
+    if number:
+        if value and value != f"refs/pull/{number}/head":
+            return "", "Error: give 'ref' or 'pr_number', not both."
+        return f"refs/pull/{number}/head", None
+    if value and (not _REF_PATTERN.fullmatch(value) or ".." in value):
+        return "", f"Error: invalid ref '{value}'. Use a branch, a tag or refs/pull/N/head."
+    return value, None
+
+
+def _format_location(location: Any) -> str:
+    if not isinstance(location, dict) or not location.get("path"):
+        return "location unknown"
+    start, end = location.get("start_line"), location.get("end_line")
+    span = f":{start}" if start else ""
+    if start and end and end != start:
+        span += f"-{end}"
+    return f"{location['path']}{span}"
+
+
+def _format_alert_instance(instance: Any) -> str:
+    if not isinstance(instance, dict):
+        return "unreadable instance"
+    message = ((instance.get("message") or {}).get("text") or "").strip().replace("\n", " ")
+    classifications = ", ".join(str(c) for c in instance.get("classifications") or [])
+    parts = [
+        f"ref {instance.get('ref') or '?'}",
+        f"commit {instance.get('commit_sha') or '?'}",
+        f"state {instance.get('state') or '?'}",
+        _format_location(instance.get("location")),
+    ]
+    if classifications:
+        parts.append(f"classifications {classifications}")
+    if message:
+        parts.append(f"message: {_common._truncate(message, 300)}")
+    return "; ".join(parts)
+
+
+def _format_code_scanning_alert(repo: str, number: int, alert: dict[str, Any]) -> list[str]:
+    rule = alert.get("rule") or {}
+    tool = alert.get("tool") or {}
+    lines = [
+        f"Code scanning alert #{number} in {repo}: {alert.get('state') or '?'}",
+        f"  Rule: {rule.get('id') or '?'} - {rule.get('description') or 'No description'}",
+        f"  Severity: {rule.get('severity') or '?'}; security severity: {rule.get('security_severity_level') or 'none'}",
+        f"  Tool: {tool.get('name') or '?'} {tool.get('version') or ''}".rstrip(),
+        f"  Created: {alert.get('created_at') or '?'}; updated: {alert.get('updated_at') or '?'}",
+    ]
+    if alert.get("fixed_at"):
+        lines.append(f"  Fixed: {alert['fixed_at']}")
+    if alert.get("dismissed_at"):
+        dismissed_by = (alert.get("dismissed_by") or {}).get("login") or "?"
+        reason = alert.get("dismissed_reason") or "no reason"
+        comment = alert.get("dismissed_comment") or ""
+        lines.append(
+            f"  Dismissed: {alert['dismissed_at']} by {dismissed_by} ({reason})" + (f": {comment}" if comment else "")
+        )
+    lines.append("  Most recent instance: " + _format_alert_instance(alert.get("most_recent_instance")))
+    if alert.get("html_url"):
+        lines.append(f"  URL: {alert['html_url']}")
+    return lines
+
+
 def register(
     headers: dict[str, str],
     executor: CallableToolExecutor,
@@ -124,19 +396,34 @@ def register(
     """Build the GitHub security tools and register their callables."""
 
     async def list_github_code_scanning_alerts(
-        repo: str, state: str = "open", severity: str = "", count: int = 20
+        repo: str,
+        state: str = "open",
+        severity: str = "",
+        count: int = 20,
+        ref: str = "",
+        pr_number: int = 0,
+        page: int = 1,
     ) -> str:
-        """List code scanning alerts for a repository.
+        """List code scanning alerts for a repository, a branch, a tag or a pull request.
 
         Filter by state (open, closed, dismissed, fixed) and severity
-        (critical, high, medium, low, warning, note, error).
+        (critical, high, medium, low, warning, note, error). ``ref`` or
+        ``pr_number`` (read as ``refs/pull/N/head``) reads the alerts of that
+        ref instead of the default branch; ``page`` reads the next page.
         """
         owner, name, rerr = parse_repo(repo)
         if rerr:
             return rerr
-        params: dict[str, Any] = {"state": state, "per_page": max(1, min(count, 30))}
+        scan_ref, ref_err = _code_scanning_ref(ref, pr_number)
+        if ref_err:
+            return ref_err
+        page_number = max(1, _as_int(page, 1))
+        params: dict[str, Any] = {"state": state, "per_page": max(1, min(count, 30)), "page": page_number}
         if severity:
             params["severity"] = severity
+        if scan_ref:
+            params["ref"] = scan_ref
+        ref_label = scan_ref or "the default branch"
         async with egress_client(timeout=30) as client:
             resp, err = await _common.safe_request(
                 client,
@@ -152,21 +439,80 @@ def register(
                     return f"{err}\nHint: code scanning may not be enabled for {repo}."
                 return err
             alerts = resp.json()
+            has_next, _cursor = _next_page(resp)
             if not alerts:
-                return f"No {state} code scanning alerts in {repo}."
-            lines = [f"Code scanning alerts in {repo} ({len(alerts)} {state}):"]
+                return f"No {state} code scanning alerts in {repo} on {ref_label} (page {page_number})."
+            lines = [f"Code scanning alerts in {repo} on {ref_label} ({len(alerts)} {state}, page {page_number}):"]
             for a in alerts:
-                rule = a.get("rule", {})
+                rule = a.get("rule") or {}
                 sev = rule.get("security_severity_level") or rule.get("severity") or "?"
                 tool_name = (a.get("tool") or {}).get("name", "?")
-                location = a.get("most_recent_instance", {}).get("location", {})
+                location = (a.get("most_recent_instance") or {}).get("location") or {}
                 path = location.get("path", "?")
                 line_num = location.get("start_line", "?")
                 lines.append(
                     f"  #{a['number']} [{sev.upper()}] {rule.get('description', 'No description')} "
                     f"({tool_name}) at {path}:{line_num} [{a.get('state', '?')}]"
                 )
+            if has_next:
+                lines.append(
+                    f"More alerts exist: call again with page={page_number + 1}; this page is not the whole list."
+                )
             return "\n".join(lines)
+
+    async def get_github_code_scanning_alert(repo: str, alert_number: int, ref: str = "") -> str:
+        """Read one code scanning alert by its number, with its most recent instance and its instances."""
+        owner, name, rerr = parse_repo(repo)
+        if rerr:
+            return rerr
+        number = _as_int(alert_number, 0)
+        if number < 1:
+            return "Error: 'alert_number' must be a positive alert number."
+        scan_ref, ref_err = _code_scanning_ref(ref, 0)
+        if ref_err:
+            return ref_err
+        alert_url = f"{_BASE_URL}/repos/{owner}/{name}/code-scanning/alerts/{number}"
+        async with egress_client(timeout=30) as client:
+            resp, err = await _common.safe_request(
+                client,
+                "get",
+                alert_url,
+                _PROVIDER,
+                f"read code scanning alert #{number} in {repo}",
+                headers=headers,
+            )
+            if err:
+                if "not found" in err.lower() or "404" in err:
+                    return f"{err}\nCode scanning alert #{number}: alert not found or code scanning not enabled for {repo}."
+                return err
+            alert = resp.json() or {}
+            params: dict[str, Any] = {"per_page": _MAX_ALERT_INSTANCES + 1}
+            if scan_ref:
+                params["ref"] = scan_ref
+            inst_resp, inst_err = await _common.safe_request(
+                client,
+                "get",
+                f"{alert_url}/instances",
+                _PROVIDER,
+                f"list the instances of code scanning alert #{number} in {repo}",
+                headers=headers,
+                params=params,
+            )
+        lines = _format_code_scanning_alert(repo, number, alert)
+        lines.append(f"Instances ({scan_ref or 'every ref'}):")
+        if inst_err:
+            lines.append(f"  not read: {inst_err}")
+        else:
+            instances = inst_resp.json() or []
+            if not instances:
+                lines.append("  none")
+            for instance in instances[:_MAX_ALERT_INSTANCES]:
+                lines.append("  " + _format_alert_instance(instance))
+            if len(instances) > _MAX_ALERT_INSTANCES or _next_page(inst_resp)[0]:
+                lines.append(
+                    f"  more instances exist; the first {_MAX_ALERT_INSTANCES} are shown, pass 'ref' to narrow."
+                )
+        return _common._truncate("\n".join(lines), _MAX_ADVISORY_OUTPUT)
 
     async def list_github_dependabot_alerts(repo: str, state: str = "open", severity: str = "", count: int = 20) -> str:
         """List Dependabot vulnerability alerts for a repository.
@@ -491,6 +837,216 @@ def register(
             ]
             return _common._truncate("\n".join(lines), _MAX_ADVISORY_OUTPUT)
 
+    async def report_github_private_vulnerability(
+        repo: str,
+        summary: str,
+        description: str,
+        severity: str = "",
+        cvss_vector_string: str = "",
+        cwe_ids: list[str] | None = None,
+        vulnerabilities: list[dict[str, Any]] | None = None,
+        start_private_fork: bool = False,
+    ) -> str:
+        """Privately report a vulnerability to a repository's maintainers (write).
+
+        The caller becomes the advisory's reporter: no security manager role is
+        needed, only private vulnerability reporting enabled on the repository.
+        """
+        owner, name, rerr = parse_repo(repo)
+        if rerr:
+            return rerr
+        summary = (summary or "").strip()
+        description = (description or "").strip()
+        if not summary or not description:
+            return "Error: 'summary' and 'description' are both required."
+        severity = (severity or "").strip().lower()
+        cvss_vector_string = (cvss_vector_string or "").strip()
+        if severity and cvss_vector_string:
+            return (
+                "Error: give 'severity' or 'cvss_vector_string', not both: GitHub derives the severity from the vector."
+            )
+        if severity and (err := _choice_error("severity", severity, _REPORT_SEVERITIES)):
+            return err
+        if cvss_vector_string and not cvss_vector_string.upper().startswith("CVSS:"):
+            return "Error: 'cvss_vector_string' must be a CVSS vector such as 'CVSS:3.1/AV:N/AC:L/...'."
+        cwes: list[str] = []
+        for cwe in cwe_ids or []:
+            value = str(cwe or "").strip()
+            if not _CWE_ID.fullmatch(value):
+                return f"Error: invalid CWE id '{value}'. Use the form 'CWE-79'."
+            cwes.append(value.upper())
+        affected, verr = _report_vulnerabilities(vulnerabilities)
+        if verr:
+            return verr
+        payload: dict[str, Any] = {"summary": summary, "description": description}
+        if severity:
+            payload["severity"] = severity
+        if cvss_vector_string:
+            payload["cvss_vector_string"] = cvss_vector_string
+        if cwes:
+            payload["cwe_ids"] = cwes
+        if affected:
+            payload["vulnerabilities"] = affected
+        if start_private_fork:
+            payload["start_private_fork"] = True
+        async with egress_client(timeout=30) as client:
+            resp, err = await _common.safe_request(
+                client,
+                "post",
+                f"{_BASE_URL}/repos/{owner}/{name}/security-advisories/reports",
+                _PROVIDER,
+                f"privately report a vulnerability in {repo}",
+                headers=_json_headers(headers),
+                json=payload,
+                expected_statuses={404, 422},
+            )
+            status = getattr(resp, "status_code", None)
+            if err:
+                disabled = status == 404 or (
+                    status == 422 and re.search(r"private vulnerability reporting|not enabled|disabled", err, re.I)
+                )
+                if disabled:
+                    return _report_disabled_error(repo, err)
+                if _PVR_NOT_AUTHORIZED.search(err):
+                    return (
+                        f"{err}\nPrivate vulnerability reporting is for outside reporters: a repository "
+                        "administrator or security manager drafts the advisory with "
+                        "create_github_repository_security_advisory instead."
+                    )
+                return _common.with_permission_hint(err, _REPORT_PERMISSION_HINT)
+            advisory = resp.json() if resp is not None else {}
+            if not isinstance(advisory, dict):
+                advisory = {}
+            ghsa = advisory.get("ghsa_id") or "unknown"
+            return "\n".join(
+                [
+                    f"Private vulnerability report submitted to {owner}/{name}:",
+                    f"  GHSA: {ghsa}",
+                    f"  State: {advisory.get('state') or 'unknown'}",
+                    f"  Severity: {(advisory.get('severity') or 'not set').upper()}",
+                    f"  URL: {advisory.get('html_url') or 'n/a'}",
+                    f"Read it back with get_github_repository_security_advisory(repo='{owner}/{name}', ghsa_id='{ghsa}').",
+                ]
+            )
+
+    async def create_github_repository_security_advisory(
+        repo: str,
+        summary: str,
+        description: str,
+        severity: str = "",
+        cvss_vector_string: str = "",
+        vulnerabilities: list[dict[str, Any]] | None = None,
+        cwe_ids: list[str] | None = None,
+        cve_id: str = "",
+        credits: list[dict[str, Any]] | None = None,
+        start_private_fork: bool = False,
+    ) -> str:
+        """Draft a repository security advisory as its administrator or security manager (write)."""
+        owner, name, rerr = parse_repo(repo)
+        if rerr:
+            return rerr
+        if not (summary or "").strip() or not (description or "").strip():
+            return "Error: 'summary' and 'description' are both required."
+        payload, ferr = _advisory_fields(
+            summary=summary,
+            description=description,
+            severity=severity,
+            cvss_vector_string=cvss_vector_string,
+            cwe_ids=cwe_ids,
+            cve_id=cve_id,
+            vulnerabilities=vulnerabilities,
+            credits=credits,
+        )
+        if ferr:
+            return ferr
+        # GitHub requires the list, even empty.
+        payload.setdefault("vulnerabilities", [])
+        if start_private_fork:
+            payload["start_private_fork"] = True
+        async with egress_client(timeout=30) as client:
+            resp, err = await _common.safe_request(
+                client,
+                "post",
+                f"{_BASE_URL}/repos/{owner}/{name}/security-advisories",
+                _PROVIDER,
+                f"create a security advisory in {repo}",
+                headers=_json_headers(headers),
+                json=payload,
+                expected_statuses={403, 404, 422},
+            )
+            if err:
+                return _advisory_write_error(f"{owner}/{name}", err, getattr(resp, "status_code", None))
+            return _advisory_written("created", f"{owner}/{name}", resp.json() if resp is not None else {})
+
+    async def update_github_repository_security_advisory(
+        repo: str,
+        ghsa_id: str,
+        summary: str = "",
+        description: str = "",
+        severity: str = "",
+        cvss_vector_string: str = "",
+        vulnerabilities: list[dict[str, Any]] | None = None,
+        cwe_ids: list[str] | None = None,
+        cve_id: str = "",
+        credits: list[dict[str, Any]] | None = None,
+        state: str = "",
+        collaborating_users: list[str] | None = None,
+        collaborating_teams: list[str] | None = None,
+        confirm_publish: bool = False,
+    ) -> str:
+        """Edit, close, reopen as draft or publish a repository security advisory (write)."""
+        owner, name, rerr = parse_repo(repo)
+        if rerr:
+            return rerr
+        ghsa_id, gerr = _normalize_ghsa_id(ghsa_id)
+        if gerr:
+            return gerr
+        payload, ferr = _advisory_fields(
+            summary=summary,
+            description=description,
+            severity=severity,
+            cvss_vector_string=cvss_vector_string,
+            cwe_ids=cwe_ids,
+            cve_id=cve_id,
+            vulnerabilities=vulnerabilities,
+            credits=credits,
+        )
+        if ferr:
+            return ferr
+        state = (state or "").strip().lower()
+        if state:
+            if err := _choice_error("state", state, _ADVISORY_WRITE_STATES):
+                return err
+            if state == "published" and not confirm_publish:
+                return (
+                    "Error: publishing makes the advisory public and cannot be undone. "
+                    "Call again with confirm_publish=true once publishing is intended."
+                )
+            payload["state"] = state
+        for key, values in (("collaborating_users", collaborating_users), ("collaborating_teams", collaborating_teams)):
+            if values:
+                cleaned = [str(v).strip() for v in values if str(v).strip()]
+                if cleaned:
+                    payload[key] = cleaned
+        if not payload:
+            return "Error: nothing to update: give at least one field or a state."
+        async with egress_client(timeout=30) as client:
+            resp, err = await _common.safe_request(
+                client,
+                "patch",
+                f"{_BASE_URL}/repos/{owner}/{name}/security-advisories/{ghsa_id}",
+                _PROVIDER,
+                f"update security advisory {ghsa_id} in {repo}",
+                headers=_json_headers(headers),
+                json=payload,
+                expected_statuses={403, 404, 422},
+            )
+            if err:
+                return _advisory_write_error(f"{owner}/{name}", err, getattr(resp, "status_code", None))
+            changed = ", ".join(sorted(payload))
+            answer = _advisory_written("updated", f"{owner}/{name}", resp.json() if resp is not None else {})
+            return f"{answer}\nFields sent: {changed}."
+
     async def manage_github_alert(
         repo: str,
         alert_type: str,
@@ -561,20 +1117,63 @@ def register(
             return f"{alert_type.replace('_', ' ').title()} alert #{alert_number} {verb} in {owner}/{name}."
 
     executor.register("list_github_code_scanning_alerts", list_github_code_scanning_alerts)
+    executor.register("get_github_code_scanning_alert", get_github_code_scanning_alert)
     executor.register("list_github_dependabot_alerts", list_github_dependabot_alerts)
     executor.register("list_github_secret_scanning_alerts", list_github_secret_scanning_alerts)
     executor.register("list_github_repository_security_advisories", list_github_repository_security_advisories)
     executor.register("get_github_repository_security_advisory", get_github_repository_security_advisory)
+    executor.register("report_github_private_vulnerability", report_github_private_vulnerability)
+    executor.register("create_github_repository_security_advisory", create_github_repository_security_advisory)
+    executor.register("update_github_repository_security_advisory", update_github_repository_security_advisory)
     executor.register("manage_github_alert", manage_github_alert)
 
     _repo = {"type": "string", "description": "Repository in format owner/name"}
+    _vulnerabilities = {
+        "type": "array",
+        "description": "Affected packages",
+        "items": {
+            "type": "object",
+            "properties": {
+                "package": {
+                    "type": "object",
+                    "properties": {
+                        "ecosystem": {"type": "string", "enum": list(_REPORT_ECOSYSTEMS)},
+                        "name": {"type": "string"},
+                    },
+                    "required": ["ecosystem"],
+                },
+                "vulnerable_version_range": {"type": "string"},
+                "patched_versions": {"type": "string"},
+                "vulnerable_functions": {"type": "array", "items": {"type": "string"}},
+            },
+            "required": ["package"],
+        },
+    }
+    _advisory_fields_schema = {
+        "severity": {"type": "string", "enum": list(_REPORT_SEVERITIES), "description": "Or cvss_vector_string"},
+        "cvss_vector_string": {"type": "string", "description": "CVSS vector, or severity"},
+        "vulnerabilities": _vulnerabilities,
+        "cwe_ids": {"type": "array", "items": {"type": "string"}, "description": "e.g. CWE-79"},
+        "cve_id": {"type": "string", "description": "e.g. CVE-2026-12345"},
+        "credits": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "login": {"type": "string"},
+                    "type": {"type": "string", "enum": list(_ADVISORY_CREDIT_TYPES)},
+                },
+                "required": ["login", "type"],
+            },
+        },
+    }
 
     return [
         ToolDefinition(
             name="list_github_code_scanning_alerts",
             description=(
-                "List code scanning (SAST) alerts for a repository. Shows severity, rule description, tool name, and "
-                "file location. Filter by state (open, closed, dismissed, fixed) and severity."
+                "List code scanning (SAST) alerts of a repository's default branch, or of a ref or pull request. "
+                "Shows severity, rule, tool and location. Filter by state and severity; paged."
             ),
             input_schema={
                 "type": "object",
@@ -587,8 +1186,29 @@ def register(
                         "default": "",
                     },
                     "count": {"type": "integer", "description": "Number of alerts (max 30)", "default": 20},
+                    "ref": {"type": "string", "description": "Branch, tag or refs/pull/N/head", "default": ""},
+                    "pr_number": {"type": "integer", "description": "Pull request whose head is read", "default": 0},
+                    "page": {"type": "integer", "default": 1},
                 },
                 "required": ["repo"],
+            },
+            source=_SOURCE,
+            priority=0,
+        ),
+        ToolDefinition(
+            name="get_github_code_scanning_alert",
+            description=(
+                "Read one code scanning alert by number: state, rule, tool, fixed or dismissed info, most recent "
+                "instance (ref, commit, location) and its instances, bounded."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "repo": _repo,
+                    "alert_number": {"type": "integer"},
+                    "ref": {"type": "string", "description": "Only the instances on this ref", "default": ""},
+                },
+                "required": ["repo", "alert_number"],
             },
             source=_SOURCE,
             priority=0,
@@ -683,6 +1303,114 @@ def register(
             },
             source=_SOURCE,
             priority=0,
+        ),
+        ToolDefinition(
+            name="report_github_private_vulnerability",
+            description=(
+                "Privately report a vulnerability to a repository's maintainers (GitHub private vulnerability "
+                "reporting, must be on): a triage advisory with you as reporter. Never a public issue."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "repo": _repo,
+                    "summary": {"type": "string", "description": "Short summary"},
+                    "description": {"type": "string", "description": "Full description (Markdown)"},
+                    "severity": {
+                        "type": "string",
+                        "enum": list(_REPORT_SEVERITIES),
+                        "description": "Or cvss_vector_string, not both",
+                    },
+                    "cvss_vector_string": {"type": "string", "description": "CVSS vector, or severity"},
+                    "cwe_ids": {"type": "array", "items": {"type": "string"}, "description": "e.g. CWE-79"},
+                    "vulnerabilities": {
+                        "type": "array",
+                        "description": "Affected packages",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "package": {
+                                    "type": "object",
+                                    "properties": {
+                                        "ecosystem": {"type": "string", "enum": list(_REPORT_ECOSYSTEMS)},
+                                        "name": {"type": "string"},
+                                    },
+                                    "required": ["ecosystem"],
+                                },
+                                "vulnerable_version_range": {"type": "string"},
+                                "patched_versions": {"type": "string"},
+                                "vulnerable_functions": {"type": "array", "items": {"type": "string"}},
+                            },
+                            "required": ["package"],
+                        },
+                    },
+                    "start_private_fork": {
+                        "type": "boolean",
+                        "description": "Open a temporary private fork for the fix",
+                        "default": False,
+                    },
+                },
+                "required": ["repo", "summary", "description"],
+            },
+            source=_SOURCE,
+            priority=1,
+            # "report" is no verb the name classifier knows: declare the write.
+            writes=True,
+        ),
+        ToolDefinition(
+            name="create_github_repository_security_advisory",
+            description=(
+                "Draft a repository security advisory as a repository admin or security manager (private until "
+                "published). Answers the GHSA id; edit, close or publish it with "
+                "update_github_repository_security_advisory."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "repo": _repo,
+                    "summary": {"type": "string", "description": "Short summary"},
+                    "description": {"type": "string", "description": "Full description (Markdown)"},
+                    **_advisory_fields_schema,
+                    "start_private_fork": {
+                        "type": "boolean",
+                        "description": "Open a temporary private fork for the fix",
+                        "default": False,
+                    },
+                },
+                "required": ["repo", "summary", "description"],
+            },
+            source=_SOURCE,
+            priority=1,
+            writes=True,
+        ),
+        ToolDefinition(
+            name="update_github_repository_security_advisory",
+            description=(
+                "Edit a repository security advisory by GHSA id: any field, collaborators, or state "
+                "(draft, closed, published). Publishing is public and irreversible: needs confirm_publish=true."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "repo": _repo,
+                    "ghsa_id": {"type": "string", "description": "GHSA advisory id"},
+                    "summary": {"type": "string"},
+                    "description": {"type": "string", "description": "Markdown"},
+                    **_advisory_fields_schema,
+                    "state": {"type": "string", "enum": list(_ADVISORY_WRITE_STATES)},
+                    "collaborating_users": {"type": "array", "items": {"type": "string"}, "description": "Logins"},
+                    "collaborating_teams": {"type": "array", "items": {"type": "string"}, "description": "Team slugs"},
+                    "confirm_publish": {
+                        "type": "boolean",
+                        "description": "Required with state=published",
+                        "default": False,
+                    },
+                },
+                "required": ["repo", "ghsa_id"],
+            },
+            source=_SOURCE,
+            priority=1,
+            writes=True,
         ),
         ToolDefinition(
             name="manage_github_alert",

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 import uuid
 from types import SimpleNamespace
 
@@ -35,7 +36,13 @@ from app.api.v1 import chat_web_stream
 from app.core.database import get_db
 from app.services import chat_turn_guard, chat_turn_stream, chat_web_transport
 from app.services.chat_messages import sent_message_text
-from tests.test_chat_web_sse_transport import _Asgi, _stream, _wait_until, web_env  # noqa: F401 - fixtures
+from tests.test_chat_web_sse_transport import (  # noqa: F401 - fixtures
+    _RESPONSE_HANG_GUARD_SECONDS,
+    _Asgi,
+    _stream,
+    _wait_until,
+    web_env,
+)
 from tests.test_chat_web_steering import (  # noqa: F401 - fixtures
     _FakeSession,
     _patch_general_chat,
@@ -1110,7 +1117,7 @@ async def test_a_send_of_files_alone_runs_its_turn_on_the_request_to_read_them(w
     _patch_general_chat(monkeypatch, _run)
     asgi = _Asgi()
     _connection, response = _stream(web_env, {"content": "", "file_ids": ["f1", "f2"]})
-    await asyncio.wait_for(response({"type": "http"}, asgi.receive, asgi.send), 5)
+    await asyncio.wait_for(response({"type": "http"}, asgi.receive, asgi.send), _RESPONSE_HANG_GUARD_SECONDS)
 
     assert _start_message(asgi)["status"] == 200
     assert asked and asked[0].startswith("Please analyze the attached 2 files.")
@@ -1219,7 +1226,7 @@ async def test_a_withdrawn_steer_and_its_resend_cost_one_send(web_env, monkeypat
     assert isinstance(answer, HTTPException) and answer.status_code == 409
     asgi = _Asgi()
     _connection, response = _stream(web_env, {"content": "also the logs"})
-    await asyncio.wait_for(response({"type": "http"}, asgi.receive, asgi.send), 5)
+    await asyncio.wait_for(response({"type": "http"}, asgi.receive, asgi.send), _RESPONSE_HANG_GUARD_SECONDS)
 
     assert "turn_started" in [f["type"] for f in asgi.frames]
     assert web_env.fake_rl.store[bucket] == 1
@@ -1382,7 +1389,7 @@ async def test_a_send_refused_before_its_turn_is_an_http_error(web_env, monkeypa
     await web_env.fake_kv.set(kept, "1")
     asgi = _Asgi()
     _connection, response = _stream(web_env, {"content": content}, origin="tab-1")
-    await asyncio.wait_for(response({"type": "http"}, asgi.receive, asgi.send), 5)
+    await asyncio.wait_for(response({"type": "http"}, asgi.receive, asgi.send), _RESPONSE_HANG_GUARD_SECONDS)
 
     start = _start_message(asgi)
     headers = dict(start["headers"])
@@ -1430,7 +1437,7 @@ async def test_a_send_refused_after_a_slow_pre_turn_phase_is_still_an_http_error
     _connection, response = _stream(web_env, {"content": "hello"})
     limiter.app = response
     scope = {"type": "http", "method": "POST", "path": "/api/v1/web/chat/messages", "headers": []}
-    await asyncio.wait_for(limiter(scope, asgi.receive, asgi.send), 5)
+    await asyncio.wait_for(limiter(scope, asgi.receive, asgi.send), _RESPONSE_HANG_GUARD_SECONDS)
 
     start = _start_message(asgi)
     assert start["status"] == status
@@ -1448,7 +1455,7 @@ async def test_a_failure_once_the_turn_runs_stays_a_frame(web_env, monkeypatch):
     _patch_general_chat(monkeypatch, _run)
     asgi = _Asgi()
     _connection, response = _stream(web_env, {"content": "hello"})
-    await asyncio.wait_for(response({"type": "http"}, asgi.receive, asgi.send), 5)
+    await asyncio.wait_for(response({"type": "http"}, asgi.receive, asgi.send), _RESPONSE_HANG_GUARD_SECONDS)
 
     assert _start_message(asgi)["status"] == 200
     types = [f["type"] for f in asgi.frames]
@@ -1465,33 +1472,70 @@ def test_a_keepalive_is_due_one_interval_after_the_last_write(monkeypatch):
 
 
 async def test_the_message_stream_keeps_alive_one_interval_after_its_last_frame(web_env, monkeypatch):  # noqa: F811
-    """At most one interval after the last frame, never the up-to-a-third-more of a polling ticker."""
-    interval = 0.5
+    """At most one interval after the last frame, never the up-to-a-third-more of a polling ticker.
+
+    Nothing here reads the wall clock against an upper bound: the turn ends once two
+    keep-alives are written (not after a fixed sleep), and the ticker's wake-ups are
+    checked against the connection's own last write, so a loaded runner cannot fail it.
+    """
+    interval = 0.05
     monkeypatch.setattr(chat_web_transport, "SSE_KEEPALIVE_SECONDS", interval)
     loop = asyncio.get_running_loop()
     writes: list[tuple[float, bytes]] = []
+    two_keepalives = asyncio.Event()
     asgi = _Asgi()
     recorded_send = asgi.send
 
     async def _send(message):
         if message["type"] == "http.response.body" and message.get("body"):
             writes.append((loop.time(), message["body"]))
+            if sum(body == chat_web_transport.SSE_KEEPALIVE for _t, body in writes) >= 2:
+                two_keepalives.set()
         await recorded_send(message)
 
+    # The ticker's own sleeps: (owed wake = its connection's last write + interval, requested wake),
+    # both on the clock reading the ticker took, so no runner delay enters the comparison.
+    wakes: list[tuple[float, float]] = []
+    real_sleep = asyncio.sleep
+    real_delay = chat_web_transport.keepalive_delay
+    read_at: list[float] = []
+
+    def _delay(last_write: float, now: float) -> float:
+        read_at.append(now)
+        return real_delay(last_write, now)
+
+    class _TickerSleeps:
+        def __getattr__(self, name: str) -> object:
+            return getattr(asyncio, name)
+
+        async def sleep(self, delay: float) -> None:
+            task = asyncio.current_task()
+            if task is not None and task.get_name() == "chat-web-stream-keepalive":
+                wakes.append((_connection.last_write + interval, read_at[-1] + delay))
+            await real_sleep(delay)
+
+    monkeypatch.setattr(chat_web_transport, "keepalive_delay", _delay)
+    monkeypatch.setattr(chat_web_transport, "asyncio", _TickerSleeps())
+
     async def _run(*_a, **_kw):
-        await asyncio.sleep(interval * 2.6)
+        await two_keepalives.wait()
         return ("answer", None)
 
     _patch_general_chat(monkeypatch, _run)
     _connection, response = _stream(web_env, {"content": "hello"})
-    await asyncio.wait_for(response({"type": "http"}, asgi.receive, _send), 5)
+    await asyncio.wait_for(response({"type": "http"}, asgi.receive, _send), _RESPONSE_HANG_GUARD_SECONDS)
 
     keepalives = [i for i, (_t, body) in enumerate(writes) if body == chat_web_transport.SSE_KEEPALIVE]
     assert len(keepalives) >= 2
     first = keepalives[0]
-    gaps = [writes[i][0] - writes[i - 1][0] for i in keepalives]
     assert writes[first - 1][1] != chat_web_transport.SSE_KEEPALIVE
-    assert all(interval * 0.95 <= gap <= interval * 1.15 for gap in gaps), gaps
+    # The ticker sleeps until exactly one interval after the last write, never a polling step.
+    assert wakes
+    assert all(wake == pytest.approx(owed, abs=1e-6) for owed, wake in wakes), wakes
+    # A keep-alive is never owed before a full interval of silence (load only delays it).
+    resolution = time.get_clock_info("monotonic").resolution  # asyncio may fire a timer this early
+    gaps = [writes[i][0] - writes[i - 1][0] for i in keepalives]
+    assert all(gap >= interval - resolution - 1e-6 for gap in gaps), gaps
 
 
 async def test_the_events_stream_keeps_alive_on_the_same_rule(web_env, monkeypatch):  # noqa: F811

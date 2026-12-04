@@ -124,6 +124,7 @@ alert ip any any -> 1.2.3.4 any (msg:"Threat Name IoC"; sid:1000001; rev:1;)
 For each converted indicator, return:
 ```json
 {
+    "source_indicator_id": "indicator--8e2e2d2b-17d4-4cbf-938f-98ee46b3cd3f",
     "original_pattern": "[ipv4-addr:value = '1.2.3.4']",
     "target_platform": "splunk",
     "converted_rule": "index=* (src_ip=\\\"1.2.3.4\\\" OR dest_ip=\\\"1.2.3.4\\\") | stats count by src_ip, dest_ip",

@@ -44,21 +44,23 @@ from app.llm.base import (
     ChatMessage,
     ContextOverflowError,
     StreamUsageSink,
+    add_usage,
     count_llm_retries,
 )
 from app.llm.cut_answers import (
+    AnswerStillCutError,
     StreamStopReason,
     answer_was_cut,
-    chat_retrying_a_cut,
-    cut_retry_budget,
-    still_cut,
 )
+from app.llm.model_limits import resolve_provider_answer_budget
 from app.models.agent import Agent
 from app.models.agent_config_version import AgentConfigVersion
 from app.models.dataset import Dataset, DatasetEntry, EvaluationDataset
 from app.models.evaluation import (
+    EXTERNAL_KIND_BARE_MODEL,
     Evaluation,
     EvaluationEpisode,
+    EvaluationExternalSubject,
     EvaluationPlaceboComparison,
     EvaluationResult,
     EvaluationResultTrace,
@@ -71,9 +73,15 @@ from app.models.prompt_version import PromptVersion
 from app.models.skill_version import SkillVersion
 from app.services.element_scope import agent_run_scope
 from app.services.evaluation.aggregation import (
+    LeftOutEntry,
     compute_performance_headlines,
     compute_quality_headline,
     counts_in_headlines,
+)
+from app.services.evaluation.constants import (
+    BARE_MODEL_DEFAULT_TEMPERATURE,
+    BARE_MODEL_EXECUTION_MODE,
+    IMPORTED_ANSWERS_NOT_RUN,
 )
 from app.services.evaluation.extraction import record_extracted_prediction
 from app.services.evaluation.extraction.pipeline import (
@@ -99,11 +107,16 @@ from app.services.evaluation.framing import (
     ANOMALY_KIND_TRANSIENT_ERROR,
     EXECUTION_ERROR_REASONING,
     PLATFORM_ERROR_REASONING,
+    REFUSED_CALLS_KEY,
     classify_execution_anomaly,
     classify_raised_entry,
     detect_confirmation_seeking,
     detect_execution_error,
     fallback_input_prompt,
+    refused_main_cause,
+    refused_model_calls,
+    scored_for_info,
+    stored_refused_calls,
 )
 from app.services.evaluation.metric_package import (
     RETRY_COUNT_KEY,
@@ -128,13 +141,14 @@ from app.services.evaluation.sandbox_cases import SANDBOX_KEY, agent_sandbox_cas
 from app.services.evaluation.sandbox_cases import case_ref as sandbox_case_ref
 from app.services.evaluation.scorers.registry import judge_enabled
 from app.services.evaluation.settings import SUB_SCORE_WEIGHTS
+from app.services.evaluation.subjects import external_subject_of, subject_id
 from app.services.evaluation_continuation import (
     PARKED_EPISODE_STATUSES,
     TERMINAL_EPISODE_STATUSES,
     ConversationContinuationService,
     fail_orphaned_episodes,
 )
-from app.services.failure_causes import FailureClassification
+from app.services.failure_causes import FailureCause, FailureClassification, classify_run_failure
 from app.services.integration_credentials import normalize_acting_user_id
 from app.services.prompt_versioning import DEFAULT_PERSONA_SNAPSHOT_MARKER
 from app.services.run_ledger import (
@@ -151,10 +165,6 @@ from app.services.run_ledger import (
 
 logger = logging.getLogger(__name__)
 
-# Output budget of an LLM-only evaluation answer; an answer cut at it is
-# retried once with twice the room and otherwise fails the case.
-_LLM_ONLY_MAX_TOKENS = 4096
-
 # A crash-path log line must stay bounded: an evaluation matrix can carry
 # hundreds of runs, and the count above it is the number that matters.
 _ABANDONED_LOG_SAMPLE = 20
@@ -170,11 +180,14 @@ if TYPE_CHECKING:
 async def _execution_deadline(
     db: AsyncSession, evaluation_id: str, *, waves: int = 1
 ) -> datetime:
-    """Wall-clock deadline for an evaluation's orchestration execution.
+    """First wall-clock deadline for an evaluation's orchestration execution.
 
-    The evaluation's own budget (``timeout_seconds`` covers the whole job)
-    plus a grace margin, so the reconciler does not fall back to the generic
-    10-minute ``worker_job_timeout`` and dead-letter a long evaluation.
+    The evaluation's idle budget (``timeout_seconds``: how long it may go
+    without finishing an entry) plus a grace margin, so the reconciler does
+    not fall back to the generic 10-minute ``worker_job_timeout``. Every
+    entry a run finishes moves it out again (:func:`_push_deadline_on_progress`):
+    it bounds an evaluation that stopped progressing, never the length of one
+    that keeps finishing entries.
 
     A missing evaluation row (deleted since the caller's lookup) gets
     ``now + orchestration_grace_seconds``, never ``None``: no deadline would
@@ -197,6 +210,50 @@ async def _execution_deadline(
         seconds=(evaluation.timeout_seconds or 3600) * max(waves, 1)
         + settings.orchestration_grace_seconds
     )
+
+
+async def _push_deadline_on_progress(lease: "RunLease | None", idle_seconds: int | None) -> None:
+    """Move the execution's deadline out to a whole idle budget from now: one of its entries just finished.
+
+    The deadline stops an evaluation that no longer progresses, not one that
+    is long: a launch whose runs keep finishing entries runs to its end
+    whatever its size, while one where nothing finishes for
+    ``timeout_seconds`` is dead-lettered (its runs failed, resumable with
+    :func:`resume_failed_runs`). Each finished entry gives
+    ``timeout_seconds`` plus the grace from now; never moves the deadline in.
+
+    In a session of its own, after the entry's commit: the end-of-entry
+    transaction holds the run lock, and the execution is always locked
+    before the run. Best effort: a failure keeps the deadline it had and is
+    logged, never raised; a lease lost meanwhile is the next entry's check.
+    """
+    if lease is None:
+        return
+    from datetime import timedelta
+
+    from app.core.config import settings
+    from app.core.database import async_session
+    from app.services.orchestration_engine import extend_deadline
+    from app.services.orchestration_reconciler import follow_deadline
+
+    target = datetime.now(UTC) + timedelta(
+        seconds=(idle_seconds or 3600) + settings.orchestration_grace_seconds
+    )
+    try:
+        async with async_session() as session:
+            deadline_at = await extend_deadline(
+                session, execution_id=lease[0], worker_id=lease[1], deadline_at=target
+            )
+            await session.commit()
+    except Exception as exc:
+        logger.warning(
+            "Evaluation execution %s: deadline not moved out after a finished entry: %s",
+            lease[0],
+            format_exception_message(exc),
+        )
+        return
+    if deadline_at is not None:
+        follow_deadline(lease[0], deadline_at)
 
 
 async def stage_evaluation_execution(
@@ -267,6 +324,68 @@ async def enqueue_evaluation(
         await session.commit()
 
     await notify_orchestration_wake()
+
+
+async def resume_failed_runs(
+    db: AsyncSession, evaluation_id: str, run_ids: Sequence[uuid.UUID]
+) -> tuple[list[EvaluationRun], "OrchestrationExecution | None"]:
+    """Put the failed runs among *run_ids* back to ``pending`` under one new execution, to finish their entries.
+
+    A failed run keeps what it did: every result stays and its entry is
+    skipped, the run keeps its ``started_at`` and the settings it was stamped
+    with, as a run resumed after a worker stop (:func:`_settled_entries`).
+    Every entry without a result runs again: the episodes of those entries
+    (the one an abandoned execution cut, a callback that failed or timed
+    out) are deleted. ``error``, ``completed_at`` and ``duration_seconds`` are
+    cleared; the run's end writes them again.
+
+    Runs are locked first (run, then episode, the global order), so a run no
+    longer ``failed`` by then (a resume clicked twice) is left alone. Answers
+    ``(the runs resumed, the execution staged for them)``, ``([], None)`` when
+    none was failed. Flushes, never commits: the caller commits and wakes the
+    reconciler, as with :func:`stage_evaluation_execution`.
+    """
+    eid = uuid.UUID(str(evaluation_id))
+    locked = (
+        await db.execute(
+            select(EvaluationRun)
+            .where(EvaluationRun.evaluation_id == eid, EvaluationRun.id.in_(list(run_ids)))
+            .order_by(EvaluationRun.id)
+            .with_for_update()
+        )
+    ).scalars().all()
+    runs = [run for run in locked if run.status == "failed"]
+    if not runs:
+        return [], None
+    resumed_ids = [run.id for run in runs]
+    has_result = (
+        select(EvaluationResult.id)
+        .where(
+            EvaluationResult.run_id == EvaluationEpisode.run_id,
+            EvaluationResult.entry_id == EvaluationEpisode.entry_id,
+        )
+        .exists()
+    )
+    await db.execute(
+        delete(EvaluationEpisode).where(
+            EvaluationEpisode.run_id.in_(resumed_ids), ~has_result
+        )
+    )
+    execution = await stage_evaluation_execution(db, str(eid))
+    for run in runs:
+        run.status = "pending"
+        run.error = None
+        run.completed_at = None
+        run.duration_seconds = None
+        run.owner_execution_id = execution.id
+    await db.flush()
+    logger.info(
+        "Evaluation %s: %d failed run(s) resumed from their finished entries under execution %s",
+        eid,
+        len(runs),
+        execution.id,
+    )
+    return runs, execution
 
 
 #: The rescore payload key holding each run's status before the rescore set it ``"running"``:
@@ -487,13 +606,13 @@ def _recorded_available_tools(execution_details: dict | None) -> list[str] | Non
     """The agent's tool list stored with a result, ``None`` when unknown.
 
     A result recorded before the list was stored has none, unless it ran in LLM
-    Only, which offers no tool whatever its age.
+    Only or as a bare model, which offer no tool whatever their age.
     """
     details = execution_details or {}
     recorded = details.get(AVAILABLE_TOOLS_KEY)
     if isinstance(recorded, list):
         return [name for name in recorded if isinstance(name, str) and name]
-    if details.get("execution_mode") in ("llm_only", FALLBACK_MODE):
+    if details.get("execution_mode") in ("llm_only", FALLBACK_MODE, BARE_MODEL_EXECUTION_MODE):
         return []
     return None
 
@@ -919,25 +1038,6 @@ async def _get_evaluator_llm(
 def _ms(start: float, end: float) -> int:
     """Convert perf_counter delta to milliseconds."""
     return round((end - start) * 1000)
-
-
-def _is_count(value: object) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
-
-
-def _add_usage(total: dict, usage: dict | None) -> None:
-    """Fold one request's usage into *total*: counts added, a breakdown map
-    (``prompt_tokens_details``, ...) added key by key, anything else the latest."""
-    for key, value in (usage or {}).items():
-        before = total.get(key)
-        if isinstance(value, dict) and isinstance(before, dict):
-            merged = dict(before)
-            _add_usage(merged, value)
-            total[key] = merged
-        elif _is_count(value) and _is_count(before):
-            total[key] = before + value
-        else:
-            total[key] = value
 
 
 def _build_judge_trace(
@@ -2181,6 +2281,95 @@ async def _execute_agent_llm_only(
         ChatMessage(role="user", content=input_prompt, files=file_refs or None),
     ]
 
+    output, trace_ids, ttft_ms, local_traces = await _single_model_call(
+        db,
+        llm,
+        model_id,
+        messages,
+        temperature=resolved_temperature,
+        trace_name="evaluation-llm-only",
+        trace_user_id=str(agent.id),
+        trace_input={"agent": agent.name, "message": input_prompt},
+        trace_metadata={"execution_mode": "llm_only"},
+        agent_id=str(agent.id),
+        agent_name=agent.name,
+        agent_slug=agent.slug,
+        label="LLM-only evaluation",
+    )
+    return _delivered_answer(agent, output), trace_ids, ttft_ms, local_traces
+
+
+async def _execute_bare_model(
+    db: AsyncSession,
+    subject: EvaluationExternalSubject,
+    model_id: str,
+    input_prompt: str,
+    file_refs: list | None = None,
+    user_id: str | None = None,
+) -> tuple[str, list[str], int | None, list[dict]]:
+    """Run a bare-model subject on one entry (#2508): the way people work without an agent.
+
+    One call to the model with the entry's prompt and files, the subject's own
+    system prompt when it sets one and nothing else: no persona, no autonomous
+    directive, no tool, knowledge base or memory. Its temperature is the
+    subject's, else the vendors' default. Returns what
+    :func:`_execute_agent_llm_only` returns; the answer is the model's text, as
+    a chat application shows it.
+    """
+    llm, _ = await _get_llm_provider_and_model(db, model_id, user_id=user_id)
+    messages: list[ChatMessage] = []
+    if subject.system_prompt and subject.system_prompt.strip():
+        messages.append(ChatMessage(role="system", content=subject.system_prompt))
+    messages.append(ChatMessage(role="user", content=input_prompt, files=file_refs or None))
+    temperature = (
+        float(subject.temperature)
+        if subject.temperature is not None
+        else BARE_MODEL_DEFAULT_TEMPERATURE
+    )
+    return await _single_model_call(
+        db,
+        llm,
+        model_id,
+        messages,
+        temperature=temperature,
+        trace_name="evaluation-bare-model",
+        trace_user_id=str(subject.id),
+        trace_input={"subject": subject.name, "message": input_prompt},
+        trace_metadata={"execution_mode": BARE_MODEL_EXECUTION_MODE},
+        agent_id=None,
+        agent_name=subject.name,
+        agent_slug=None,
+        label="Bare-model evaluation",
+    )
+
+
+async def _single_model_call(
+    db: AsyncSession,
+    llm: Any,
+    model_id: str,
+    messages: list[ChatMessage],
+    *,
+    temperature: float,
+    trace_name: str,
+    trace_user_id: str,
+    trace_input: dict[str, object],
+    trace_metadata: dict[str, object],
+    agent_id: str | None,
+    agent_name: str | None,
+    agent_slug: str | None,
+    label: str,
+) -> tuple[str, list[str], int | None, list[dict]]:
+    """One streamed call to *model_id*, as LLM Only and a bare model make it.
+
+    Returns ``(text, trace_ids, ttft_ms, local_traces)``: the model's raw text,
+    ``local_traces`` the in-process timeline (the trace rows behind
+    ``trace_ids`` are flushed asynchronously and may not be queryable yet). The
+    answer is the deliverable: it is asked for with the model's whole output
+    room (``resolve_provider_answer_budget``, the agentic loop's ``max_tokens``),
+    so a long one is generated once. One cut there raises
+    :class:`AnswerStillCutError`, which the entry's classification reads as the
+    agent's failure (``answer_cut``).
+    """
     from app.services.langfuse_tracing import (
         end_trace as _lf_end,
     )
@@ -2195,59 +2384,53 @@ async def _execute_agent_llm_only(
 
     trace_ctx = await _lf_trace(
         db,
-        name="evaluation-llm-only",
-        user_id=str(agent.id),
+        name=trace_name,
+        user_id=trace_user_id,
         source="evaluation",
         model=model_id,
-        input_data={"agent": agent.name, "message": input_prompt},
-        agent_id=str(agent.id),
-        agent_name=agent.name,
-        agent_slug=agent.slug,
+        input_data=trace_input,
+        agent_id=agent_id,
+        agent_name=agent_name,
+        agent_slug=agent_slug,
         metadata={
-            "execution_mode": "llm_only",
+            **trace_metadata,
             "llm_provider": getattr(llm, "provider_name", None),
             **provider_config_metadata(llm),
         },
     )
 
-    # What each request reported: every one is billed, a cut one too. The
-    # streamed call's comes from its own sink: the provider instance is
-    # cached and shared, so its ``last_usage`` could be another entry's.
+    answer_budget = resolve_provider_answer_budget(llm, model_id)
+
+    # What each request reported: a stream that failed and its fallback are
+    # both billed. The streamed call's comes from its own sink: the provider
+    # instance is cached and shared, so its ``last_usage`` could be another
+    # entry's.
     usages: list[dict] = []
     stream_usage = StreamUsageSink()
-    answered = 0
-
-    async def _chat(max_tokens: int):
-        nonlocal answered
-        response = await llm.chat(
-            messages=messages,
-            model=model_id,
-            temperature=resolved_temperature,
-            max_tokens=max_tokens,
-        )
-        answered += 1
-        if response.usage:
-            usages.append(response.usage)
-        return response
 
     def _usage() -> dict | None:
-        # One request's usage goes to the trace as it came; a retry's is
+        # One request's usage goes to the trace as it came; a second one's is
         # added to it.
         if len(usages) < 2:
             return usages[0] if usages else None
         total: dict = {}
         for usage in usages:
-            _add_usage(total, usage)
+            total = add_usage(total, usage)
         return total
 
-    def _still_cut() -> RuntimeError:
-        # A cut answer is not scored as the agent's answer: the case fails as
-        # it does when the provider call fails.
-        error = still_cut("LLM-only evaluation")
-        _lf_end(trace_ctx, error=str(error), usage=_usage())
+    def _still_cut() -> AnswerStillCutError:
+        # A cut answer is not scored as the agent's answer: the case fails,
+        # classified ``answer_cut`` - the agent's failure, scored 0, never a
+        # platform error. The trace carries the cause the entry is read with.
+        error = AnswerStillCutError(
+            f"{label} answer cut at max_tokens={answer_budget}, the model's whole output room"
+        )
+        logger.warning("%s", error)
+        _lf_end(trace_ctx, error=str(error), usage=_usage(), failure=classify_run_failure(error))
         return error
 
-    # Streamed to measure the real time to first token.
+    # Streamed to measure the real time to first token, and because an answer
+    # that long can outlive a request silent until its end.
     t0 = time.perf_counter()
     ttft_ms: int | None = None
     chunks: list[str] = []
@@ -2258,8 +2441,8 @@ async def _execute_agent_llm_only(
         async for chunk in llm.chat_stream(
             messages=messages,
             model=model_id,
-            temperature=resolved_temperature,
-            max_tokens=_LLM_ONLY_MAX_TOKENS,
+            temperature=temperature,
+            max_tokens=answer_budget,
             usage_sink=stream_usage,
         ):
             if ttft_ms is None:
@@ -2270,20 +2453,25 @@ async def _execute_agent_llm_only(
     except Exception:
         # Non-streaming fallback. A stream that failed after reporting usage
         # was billed for it (Anthropic reports the input at
-        # ``message_start``), so it counts before the fallback's requests.
+        # ``message_start``), so it counts before the fallback's request.
         if partial := stream_usage.take():
             usages.append(partial)
         try:
-            response, cut = await chat_retrying_a_cut(
-                llm, model_id, _LLM_ONLY_MAX_TOKENS, _chat, label="Evaluation (LLM-only)"
+            response = await llm.chat(
+                messages=messages,
+                model=model_id,
+                temperature=temperature,
+                max_tokens=answer_budget,
             )
         except BaseException as exc:
-            if answered or usages:
-                # The fallback failed or was cancelled after a billed
-                # request: the failed stream's, or the first of a cut answer.
+            if usages:
+                # The fallback failed or was cancelled after the failed
+                # stream was billed.
                 _lf_end(trace_ctx, error=format_exception_message(exc), usage=_usage())
             raise
-        if cut:
+        if response.usage:
+            usages.append(response.usage)
+        if answer_was_cut(response):
             raise _still_cut() from None
         duration_ms = _ms(t0, time.perf_counter())
         _lf_end(trace_ctx, output=response.content, usage=_usage(), model=response.model)
@@ -2299,28 +2487,13 @@ async def _execute_agent_llm_only(
                 **({"usage": usage} if (usage := _usage()) else {}),
             }
         ]
-        return _delivered_answer(agent, response.content or ""), trace_ids, None, local_traces
+        return response.content or "", trace_ids, None, local_traces
     else:
         output = "".join(chunks)
-        streamed = stream_usage.take()
-        if streamed:
-            usages.insert(0, streamed)
+        if streamed := stream_usage.take():
+            usages.append(streamed)
         if stream_stop.was_cut():
-            # Still answering: the retry runs while the trace is current too.
-            budget = cut_retry_budget(
-                llm, model_id, _LLM_ONLY_MAX_TOKENS, label="Evaluation (LLM-only)"
-            )
-            if budget is None:
-                raise _still_cut()
-            try:
-                retry = await _chat(budget)
-            except BaseException as exc:
-                # The cut stream was still billed: its failure is recorded.
-                _lf_end(trace_ctx, error=format_exception_message(exc), usage=_usage())
-                raise
-            if answer_was_cut(retry):
-                raise _still_cut()
-            output = retry.content or ""
+            raise _still_cut()
     finally:
         if _trace_token is not None:
             with contextlib.suppress(Exception):
@@ -2343,7 +2516,7 @@ async def _execute_agent_llm_only(
             **({"usage": usage} if (usage := _usage()) else {}),
         }
     ]
-    return _delivered_answer(agent, output), trace_ids, ttft_ms, local_traces
+    return output, trace_ids, ttft_ms, local_traces
 
 
 def _delivered_answer(agent: Agent, text: str) -> str:
@@ -2420,8 +2593,12 @@ async def _execute_agent_full_loop(
     # Time to first token runs from the agent call, as the latency does:
     # the turn's setup counts, and it never exceeds the latency.
     called_at = time.perf_counter()
+    from app.llm.provider_access import pinned_models
+
     try:
-        with scope:
+        # Served by the models it names, and so is what it starts: a flow or an
+        # assignment it runs carries the pin to its worker.
+        with scope, pinned_models():
             output, _ = await run_agent_chat(
                 db,
                 eval_user_id,
@@ -3264,16 +3441,35 @@ async def execute_evaluation_run(
         # step below is skipped for it.
         flow: Flow | None = None
         agent: Agent | None = None
+        # A bare model (#2508) runs in place of the agent too: one call to the
+        # run's model with the entry alone.
+        external: EvaluationExternalSubject | None = None
         if run.flow_id is not None:
             flow = await db.get(Flow, run.flow_id)
             subject_missing = flow is None
+        elif (external_subject_id := external_subject_of(run)) is not None:
+            external = await db.get(EvaluationExternalSubject, external_subject_id)
+            subject_missing = external is None
         else:
             agent_result = await db.execute(select(Agent).where(Agent.id == run.agent_id))
             agent = agent_result.scalar_one_or_none()
             subject_missing = agent is None
         if subject_missing:
             run.status = "failed"
-            run.error = "Flow not found" if run.flow_id is not None else "Agent not found"
+            run.error = (
+                "Flow not found"
+                if run.flow_id is not None
+                else "Subject not found"
+                if external is None and external_subject_of(run) is not None
+                else "Agent not found"
+            )
+            run.completed_at = datetime.now(UTC)
+            await db.commit()
+            return
+        if external is not None and external.kind != EXTERNAL_KIND_BARE_MODEL:
+            # Imported answers (#2508) are scored when they are imported; no run calls a model for them.
+            run.status = "failed"
+            run.error = IMPORTED_ANSWERS_NOT_RUN
             run.completed_at = datetime.now(UTC)
             await db.commit()
             return
@@ -3323,7 +3519,7 @@ async def execute_evaluation_run(
         # starts or resumes, as at launch.
         from app.services.evaluation.launch import owner_refusal
 
-        if (refused := await owner_refusal(db, evaluation)) is not None:
+        if (refused := await owner_refusal(db, evaluation, run=run)) is not None:
             run.status = "failed"
             run.error = refused
             run.completed_at = datetime.now(UTC)
@@ -3334,9 +3530,9 @@ async def execute_evaluation_run(
         # the resolver would fall back to another provider's model, and the run
         # would report that model's scores under this one. The agent-default run
         # runs on whatever the agent resolves to, and a model-independent agent
-        # calls no model.
+        # calls no model. A bare model calls its run's model as an agent does.
         if (
-            agent is not None
+            (agent is not None or external is not None)
             and not run.is_default_model
             and not getattr(agent, "skip_llm", False)
             and not await run_model_served(db, run.model_id, evaluation_owner_id(evaluation))
@@ -3347,12 +3543,13 @@ async def execute_evaluation_run(
             await db.commit()
             return
 
-        # A flow subject has no persona, prompt or skill snapshot; a placebo arm
-        # or a callback is an agent's (#8257).
+        # A flow or an external subject has no persona, prompt or skill snapshot;
+        # a placebo arm or a callback is an agent's (#8257, #2508).
+        not_an_agent = flow is not None or external is not None
         flow_refusal = None
-        if flow is not None and run.placebo_comparison_id is not None:
+        if not_an_agent and run.placebo_comparison_id is not None:
             flow_refusal = "A placebo comparison applies to agents only."
-        elif flow is not None and (getattr(evaluation, "trigger_config", None) or {}).get("await_callback"):
+        elif not_an_agent and (getattr(evaluation, "trigger_config", None) or {}).get("await_callback"):
             flow_refusal = "Callback mode applies to agents only."
         if flow_refusal is not None:
             run.status = "failed"
@@ -3465,6 +3662,8 @@ async def execute_evaluation_run(
         run_execution_mode = (
             FLOW_EXECUTION_MODE
             if flow is not None
+            else BARE_MODEL_EXECUTION_MODE
+            if external is not None
             else "skip_llm"
             if agent_is_skip_llm
             else execution_mode_default
@@ -3551,7 +3750,7 @@ async def execute_evaluation_run(
             or getattr(evaluation, "timeout_seconds", 60)
             or 60
         )
-        agent_id_str = str(run.flow_id or run.agent_id)
+        agent_id_str = str(subject_id(run))
         integration_tools_bundle: IntegrationToolsBundle | None = None
 
         # Capture the experimental condition. Auto params come from the run,
@@ -3573,7 +3772,9 @@ async def execute_evaluation_run(
                     run,
                     agent,
                     evaluation,
-                    execution_mode=execution_mode_default,
+                    execution_mode=(
+                        BARE_MODEL_EXECUTION_MODE if external is not None else execution_mode_default
+                    ),
                 )
         except Exception as param_err:  # pragma: no cover - defensive
             # The savepoint rolled back the partial write. NOT `db.rollback()`:
@@ -3661,8 +3862,9 @@ async def execute_evaluation_run(
             else None
         )
 
-        # A flow subject's runs share the evaluation's timeout (#8257).
-        flow_deadline = time.monotonic() + float(evaluation.timeout_seconds or 3600)
+        # The evaluation's idle budget: how long it may go without finishing an
+        # entry. Read once: a failed entry's rollback expires ``evaluation``.
+        idle_seconds = int(evaluation.timeout_seconds or 3600)
         for entry_idx, _entry in enumerate(entries, 1):
             entry_record = entry_records[entry_idx - 1]
             entry_id = entry_record["id"]
@@ -3725,6 +3927,15 @@ async def execute_evaluation_run(
                     agent_id=run.agent_id,
                     flow_id=run.flow_id,
                     flow_version=run.flow_version_number if flow is not None else None,
+                    external_subject=(
+                        {
+                            "id": str(external.id),
+                            "system_prompt": external.system_prompt or "",
+                            "temperature": external.temperature,
+                        }
+                        if external is not None
+                        else None
+                    ),
                     model_id=model_id,
                     execution_mode=exec_mode,
                     entry_input=input_prompt,
@@ -3814,9 +4025,9 @@ async def execute_evaluation_run(
                             entry_id=entry_id,
                             input_prompt=input_prompt,
                             owner_id=evaluation.user_id,
-                            # What is left of the evaluation's timeout, never a
-                            # full one per entry: the execution's deadline is one.
-                            timeout_seconds=max(flow_deadline - time.monotonic(), 1.0),
+                            # One idle budget per entry: past it, the execution's
+                            # deadline would end the evaluation anyway.
+                            timeout_seconds=float(idle_seconds),
                             is_cancelled=lambda: _evaluation_run_cancelled_out_of_band(db, run_uuid),
                             case_ref=sandbox_case_ref(run_uuid, entry_id),
                         )
@@ -3828,6 +4039,18 @@ async def execute_evaluation_run(
                         # Unknown, not none: the judge grades the calls it sees.
                         available_tools = None
                         agent_outcome[LEDGER_KEY] = flow_outcome.ledger
+                    elif external is not None:
+                        # LLM Only's call without the agent: no tool offered.
+                        agent_output, agent_trace_ids, _agent_ttft, agent_local_traces = (
+                            await _execute_bare_model(
+                                db,
+                                external,
+                                model_id,
+                                input_prompt,
+                                file_refs or None,
+                                user_id=owner_id,
+                            )
+                        )
                     elif exec_mode in ("full_loop", "skip_llm"):
                         # A failure fails the entry with its error, score 0. No
                         # LLM Only fallback: an answer from the persona
@@ -3964,8 +4187,9 @@ async def execute_evaluation_run(
                 # with the ``json.*``/``stix.*`` quality keys.
                 try:
                     # In-memory timeline first, for the same flush race.
+                    # A reused entry's source spans answer for a timeline without usage.
                     perf_token_usage = await _resolve_agent_token_usage(
-                        db, agent_local_traces, agent_trace_ids
+                        db, agent_local_traces, agent_trace_ids or reused_trace_ids
                     )
                     perf_chain = (
                         await _chain_inputs(
@@ -4083,6 +4307,7 @@ async def execute_evaluation_run(
                     )
                     run.completed_entries = completed_result.scalar() or 0
                     await db.commit()
+                    await _push_deadline_on_progress(lease, idle_seconds)
                     continue
 
                 # The in-memory timeline, for the same flush race; the rescore and
@@ -4119,6 +4344,20 @@ async def execute_evaluation_run(
                 anomaly_subtype, anomaly_reason = classify_execution_anomaly(
                     agent_output, exec_mode
                 )
+                # An answer that came while the platform refused some of its
+                # chain's model calls (a rejected key, a spent limit) measures
+                # the refusal, not the model: a platform error, out of every
+                # headline. Still judged and scored, for information only. A
+                # transient error surfaced as the output keeps its own treatment.
+                refused_calls = (
+                    refused_model_calls(entry_chain)
+                    if anomaly_subtype != ANOMALY_KIND_TRANSIENT_ERROR
+                    else None
+                )
+                if refused_calls is not None:
+                    anomaly_subtype = ANOMALY_KIND_PLATFORM_ERROR
+                    refused_cause = refused_main_cause(refused_calls) or FailureCause.UNKNOWN.value
+                    platform_errors[refused_cause] = platform_errors.get(refused_cause, 0) + 1
 
                 judge_t0 = time.perf_counter()
                 if anomaly_subtype == ANOMALY_KIND_TRANSIENT_ERROR:
@@ -4310,6 +4549,8 @@ async def execute_evaluation_run(
                 record_extracted_prediction(execution_details, scored_extraction)
                 if sandbox_report is not None:
                     execution_details[SANDBOX_KEY] = sandbox_report
+                if refused_calls is not None:
+                    execution_details[REFUSED_CALLS_KEY] = refused_calls
 
                 eval_result_obj = EvaluationResult(
                     id=uuid.uuid4(),
@@ -4402,7 +4643,7 @@ async def execute_evaluation_run(
                 # lazy-loads in async context ("greenlet_spawn has not been
                 # called").
                 await db.refresh(run)
-                await db.refresh(agent if agent is not None else flow)
+                await db.refresh(agent or flow or external)
                 await db.refresh(evaluation)
                 try:
                     # Same order on the failure path: it also writes an episode
@@ -4487,6 +4728,8 @@ async def execute_evaluation_run(
             else:
                 run.completed_entries = entry_idx
             await db.commit()
+            # A finished entry is progress: the evaluation's deadline moves out.
+            await _push_deadline_on_progress(lease, idle_seconds)
 
         # AFTER the loop too: the in-loop probe runs at the TOP of each
         # iteration, so it never sees a cancel landing during the LAST entry.
@@ -4800,22 +5043,24 @@ async def _compute_run_headlines(
         # Overall Quality: `None` when nothing contributed, never 0.0. Its
         # coverage counts an entry our failure left out, so the headline says
         # it was computed over fewer entries, and why.
+        # A platform error is left out under its own reason, whatever its metrics say:
+        # an answer scored for information only has scored metrics that count nowhere.
         quality_headline = await compute_quality_headline(
             db,
             run.id,
             eval_row,
             [
-                e.execution_details.get("metric_results")
-                if isinstance(e.execution_details, dict)
-                else None
-                for e in [
-                    *entries,
-                    *(
-                        e
-                        for e in all_entries
-                        if e.execution_anomaly_kind == ANOMALY_KIND_PLATFORM_ERROR
-                    ),
-                ]
+                *(
+                    e.execution_details.get("metric_results")
+                    if isinstance(e.execution_details, dict)
+                    else None
+                    for e in entries
+                ),
+                *(
+                    LeftOutEntry(ANOMALY_KIND_PLATFORM_ERROR)
+                    for e in all_entries
+                    if e.execution_anomaly_kind == ANOMALY_KIND_PLATFORM_ERROR
+                ),
             ],
         )
         run.quality_score = quality_headline.value
@@ -5152,10 +5397,25 @@ async def score_stored_result(
                 # An anomaly skips the judge, so it is never a judge
                 # failure: clear a stale flag, as the fresh path never sets it.
                 r.is_judge_failure = False
+    # An answer stored before it was scored (a resumed callback's) was never classified
+    # on its chain: its refused model calls make it a platform error, as in the fresh
+    # pass, judged and scored for information only.
+    refused_calls = stored_refused_calls(r.execution_details, r_subtype) if raised is None else None
+    if refused_calls is not None:
+        r_subtype = ANOMALY_KIND_PLATFORM_ERROR
+        r.execution_anomaly_kind = r_subtype
+        r.execution_details = {**(r.execution_details or {}), REFUSED_CALLS_KEY: refused_calls}
+        _log_platform_errors(run, {refused_main_cause(refused_calls) or FailureCause.UNKNOWN.value: 1})
     # Transient-error entries stay zeroed, unjudged and excluded. Confirmation-seeking
     # and non-anomaly rows go on to the recompute below. A resumed answer is new: like a
     # fresh one, it is left unjudged but still gets its quality and metric rows.
-    unjudged_anomaly = r_subtype is not None and r_subtype != ANOMALY_KIND_CONFIRMATION_SEEKING
+    # An answer scored for information only (``scored_for_info``) is judged and scored as
+    # any answer: only its place in the headlines differs, and that stays.
+    unjudged_anomaly = (
+        r_subtype is not None
+        and r_subtype != ANOMALY_KIND_CONFIRMATION_SEEKING
+        and not scored_for_info(r.execution_details)
+    )
     if unjudged_anomaly and is_reused:
         return
     # The entry the result was scored against: snapshot first, else live.
@@ -5254,7 +5514,7 @@ async def score_stored_result(
                 execution_details=r.execution_details,
                 output_schema=effective_schema,
                 config=scoring.quality_config,
-                agent_id=str(run.flow_id or run.agent_id),
+                agent_id=str(subject_id(run)),
             )
             quality_results, extracted = scored.metric_results, scored.extracted
         except QualityConfigError as exc:

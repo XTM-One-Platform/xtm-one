@@ -78,6 +78,19 @@ SANDBOX_WORKSPACES_GAUGE = Gauge(
     "Code interpreter sandbox workspaces: how many, their bytes and files, kernel restarts summed",
     ["measure", "platform_id"],
 )
+# Read from the render rows at scrape time (#3452): a render draws in a short-lived child
+# process whose own counters no scrape reads, so its relaunch record is the source.
+RENDER_RELAUNCH_WINDOW_DAYS = 30
+VIDEO_RENDER_RELAUNCHES_GAUGE = Gauge(
+    "xtmone_video_render_relaunches",
+    "Relaunches of whole video renders created in the last 30 days, by whether the drawing resumed from frame 0 and build",
+    ["from_start", "version", "platform_id"],
+)
+VIDEO_RENDER_RELAUNCH_LOST_FRAMES_GAUGE = Gauge(
+    "xtmone_video_render_relaunch_lost_frames",
+    "Frames whole video renders created in the last 30 days drew again after a relaunch, by build",
+    ["version", "platform_id"],
+)
 _PER_ASSIGNMENT_GAUGES = (
     ASSIGNMENT_QUEUE_DEPTH_GAUGE,
     ASSIGNMENT_QUEUE_OLDEST_AGE_GAUGE,
@@ -313,6 +326,47 @@ async def _read_sandbox_workspaces(db: AsyncSession, platform_id: str) -> None:
         SANDBOX_WORKSPACES_GAUGE.labels(measure=measure, platform_id=platform_id).set(float(value or 0))
 
 
+async def _read_render_relaunches(db: AsyncSession, platform_id: str) -> None:
+    """Set the render relaunch gauges from ``VideoRender.relaunches``: one query, bounded to the window."""
+    import contextlib
+    import logging
+    from datetime import timedelta
+
+    from sqlalchemy import select
+
+    from app.models.video_studio import VideoRender
+    from app.services.video_studio.render_process import relaunch_totals
+
+    since = datetime.now(UTC) - timedelta(days=RENDER_RELAUNCH_WINDOW_DAYS)
+    try:
+        result = await db.execute(
+            select(VideoRender.relaunches).where(VideoRender.created_at >= since, VideoRender.relaunches.is_not(None))
+        )
+        rows = result.scalars().all()
+    except Exception as exc:
+        logging.getLogger(__name__).error("Failed to read the render relaunches: %s", format_exception_message(exc))
+        with contextlib.suppress(Exception):
+            await db.rollback()
+        return
+    VIDEO_RENDER_RELAUNCHES_GAUGE.clear()
+    VIDEO_RENDER_RELAUNCH_LOST_FRAMES_GAUGE.clear()
+    lost_by_version: dict[str, int] = {}
+    for (from_start, version), (count, lost) in relaunch_totals(rows).items():
+        VIDEO_RENDER_RELAUNCHES_GAUGE.labels(from_start=from_start, version=version, platform_id=platform_id).set(count)
+        lost_by_version[version] = lost_by_version.get(version, 0) + lost
+    for version, lost in lost_by_version.items():
+        VIDEO_RENDER_RELAUNCH_LOST_FRAMES_GAUGE.labels(version=version, platform_id=platform_id).set(lost)
+
+
+async def refresh_render_relaunches(db: AsyncSession) -> None:
+    """Set the render relaunch gauges from the render rows now, as a scrape would: ``query_platform_metrics`` reads
+    this worker's registry, which holds nothing on a platform no Prometheus scrapes (#3452)."""
+    from app.api.v1.platform_settings_helpers import get_platform_settings
+
+    ps = await get_platform_settings(db)
+    await _read_render_relaunches(db, str(ps.id) if ps else "unknown")
+
+
 @router.get("/metrics", dependencies=[Depends(verify_prometheus_access)])
 async def metrics(db: AsyncSession = Depends(get_db)) -> Response:
     """Expose Prometheus metrics, fetching the latest quota usage from Redis and Postgres."""
@@ -339,6 +393,11 @@ async def metrics(db: AsyncSession = Depends(get_db)) -> Response:
     await _read_assignment_dispatch(db, platform_id)
     await _read_relays(db, platform_id)
     await _read_sandbox_workspaces(db, platform_id)
+    await _read_render_relaunches(db, platform_id)
+    from app.services.ctem_signal_inbox import depth as signal_inbox_depth
+
+    # Sets xtmone_ctem_signal_inbox_depth from the inbox table, the same for every worker (#2584).
+    await signal_inbox_depth()
 
     # Generate the standard Prometheus plain-text response
     data = generate_latest(REGISTRY)

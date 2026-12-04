@@ -630,13 +630,31 @@ class AvailableModelItem(BaseModel):
     provider_id: str | None = None
     # Its provider is restricted to some groups and users.
     access_restricted: bool = False
+    # Its provider is retiring it (the AI Gateway listing): still served until ``retires_at``.
+    deprecated: bool = False
+    retires_at: str | None = None
+    replacement: str | None = None
+
+
+EmptyDefaultState = Literal["automatic", "not_configured", "unknown"]
 
 
 class MediaModelsInUse(BaseModel):
-    """The image and speech models generation runs on for the caller; ``None`` when none can."""
+    """The image and speech models generation runs on for the caller, and the chat fallback
+    model failover tries first (#2596); ``None`` when none can."""
 
     image: AvailableModelItem | None = None
     speech: AvailableModelItem | None = None
+    fallback: AvailableModelItem | None = None
+    # The AI Gateway's marked image and speech fallbacks, while none is set (#3627).
+    image_fallback: AvailableModelItem | None = None
+    speech_fallback: AvailableModelItem | None = None
+    # The chat (agent default) and embedding models an empty default resolves to (#3778).
+    chat: AvailableModelItem | None = None
+    embedding: AvailableModelItem | None = None
+    # Per slot with an empty default: a model resolves, the AI Gateway marks none, or the model
+    # in use could not be read. Absent for a saved default, or with no gateway and no failure.
+    states: dict[str, EmptyDefaultState] = Field(default_factory=dict)
 
 
 # Why a provider that lists its decision models offered what it did:
@@ -709,6 +727,14 @@ class GeneralAssistantConfigRequest(BaseModel):
     music_provider: str | None = None
     music_provider_id: str | None = None
     music_model: str | None = Field(None, max_length=100)
+    # Media fallbacks (#3020): the model that serves a generation, once, when the default fails; "" clears it.
+    image_fallback_provider_id: str | None = Field(None, max_length=36)
+    image_fallback_model: str | None = Field(None, max_length=100)
+    speech_fallback_provider_id: str | None = Field(None, max_length=36)
+    speech_fallback_model: str | None = Field(None, max_length=100)
+    speech_fallback_voice: str | None = Field(None, max_length=200)
+    music_fallback_provider_id: str | None = Field(None, max_length=36)
+    music_fallback_model: str | None = Field(None, max_length=100)
     routing_model: str | None = None
     routing_provider_id: str | None = None
     fallback_model: str | None = None
@@ -781,6 +807,13 @@ class GeneralAssistantConfigResponse(BaseModel):
     music_provider: str | None = None
     music_provider_id: str | None = None
     music_model: str | None = None
+    image_fallback_provider_id: str | None = None
+    image_fallback_model: str | None = None
+    speech_fallback_provider_id: str | None = None
+    speech_fallback_model: str | None = None
+    speech_fallback_voice: str | None = None
+    music_fallback_provider_id: str | None = None
+    music_fallback_model: str | None = None
     routing_model: str | None = None
     routing_provider_id: str | None = None
     fallback_model: str | None = None

@@ -102,11 +102,19 @@ MOST_CANVASES = 4
 HOLD_ACTIONS = frozenset({"wait", "pause", "highlight"})
 #: The steps after which a ``wait`` holds until its page settled, when they navigated or switched a tab.
 _PAGE_CLICKS = frozenset({"click", "double_click"})
+#: Seconds from a click that opened a page to the moment its page settled within which the load is the navigation
+#: itself (a menu link, a tab), shown as the click's answer: a scene that plays the click and the settled page past it
+#: plays it as navigation, never as a page left loading (:attr:`LoadingSpan.navigation`).
+NAVIGATION_SETTLE_SECONDS = 2.5
 #: The most names a loading span keeps, and the most spans a step keeps.
 _MOST_NAMES = 4
 _MOST_SPANS = 20
 #: How a loading span names a canvas painting nothing.
 EMPTY_MARK = " (empty)"
+
+
+#: The steps that bring another browser tab to front.
+_TAB_STEPS = frozenset({"switch_tab", "close_tab"})
 
 
 def until_settled(step: Any, events: list[dict]) -> bool:
@@ -129,14 +137,15 @@ def opened_page(event: dict) -> bool:
     if event.get("action") == "goto":
         return True
     navigated = bool(event.get("url_before")) and event.get("url") != event.get("url_before")
-    return navigated or bool(event.get("tab"))
+    # A browser tab it opened, or a tab step, shows another page (#2856).
+    return navigated or bool(event.get("tab")) or bool(event.get("tab_opened")) or event.get("action") in _TAB_STEPS
 
 
 def _same_route(event: dict) -> bool:
     """Whether a click's address changed in its query or fragment alone (``?layout=radial``): a view's state kept in
     its address, the page itself kept."""
     before, after = event.get("url_before"), event.get("url")
-    if event.get("action") == "goto" or event.get("tab") or not before or not after:
+    if event.get("action") == "goto" or event.get("tab") or event.get("tab_opened") or not before or not after:
         return False
     a, b = urlsplit(str(before)), urlsplit(str(after))
     return (a.scheme, a.netloc, a.path.rstrip("/")) == (b.scheme, b.netloc, b.path.rstrip("/"))
@@ -465,6 +474,10 @@ class LoadingSpan:
     end: float
     #: ``step 3 (click) opened a page that settled at 9.1 s``, ``step 4 (pause) showed span#bar[progressbar]``.
     why: str
+    #: A click's own navigation: the click opened a page that settled within :data:`NAVIGATION_SETTLE_SECONDS`, and
+    #: this span is that load (or what the wait right after the click logged of it). A scene showing the click and
+    #: the settled page around it plays navigation; one starting or ending inside it still holds a page loading.
+    navigation: bool = False
 
 
 def loading_spans(events: Iterable[dict]) -> list[LoadingSpan]:
@@ -473,8 +486,9 @@ def loading_spans(events: Iterable[dict]) -> list[LoadingSpan]:
     settled - its end when it gave up -, and each span a hold logged showing a progress indicator or an empty canvas,
     the ambient loops struck (:func:`take_ambient`). A click that stayed on its page and set a canvas moving (a graph
     re-laid out) is no load: the wait after it held until the motion ended, which is the content the scene shows, so
-    only what a hold logged loading counts there. Sorted by start; the save holds a recording scene's kept seconds
-    against them."""
+    only what a hold logged loading counts there. A click that opened a page settling within
+    :data:`NAVIGATION_SETTLE_SECONDS` marks its span and its wait's logged spans :attr:`LoadingSpan.navigation`.
+    Sorted by start; the save holds a recording scene's kept seconds against them."""
     events = [event for event in events if isinstance(event, dict)]
     ambient = take_ambient(events)
     out: list[LoadingSpan] = []
@@ -483,6 +497,7 @@ def loading_spans(events: Iterable[dict]) -> list[LoadingSpan]:
         action = event.get("action")
         if action == "marker":
             continue
+        navigation = False
         if event.get("ok", True) and action == "wait" and isinstance(event.get("settled"), dict):
             settled = event["settled"]
             ended = settled.get("at")
@@ -497,12 +512,19 @@ def loading_spans(events: Iterable[dict]) -> list[LoadingSpan]:
                 at = opener.get("ta")
                 start = float(at if at is not None else (opener.get("t0") or 0.0))
                 state = f"that settled at {end:.1f} s" if ended is not None else f"not settled by {end:.1f} s"
+                # A click's page settled within the navigation budget: the load is the click's answer.
+                navigation = (
+                    opener.get("action") in _PAGE_CLICKS
+                    and ended is not None
+                    and end - start <= NAVIGATION_SETTLE_SECONDS
+                )
                 if end > start:
                     out.append(
                         LoadingSpan(
                             round(start, 2),
                             round(end, 2),
                             f"step {opener.get('step')} ({opener.get('action')}) opened a page {state}",
+                            navigation,
                         )
                     )
         if event.get("ok", True) and action in HOLD_ACTIONS:
@@ -514,6 +536,8 @@ def loading_spans(events: Iterable[dict]) -> list[LoadingSpan]:
                             round(float(start), 2),
                             round(float(end), 2),
                             f"step {event.get('step')} ({action}) showed {shown}",
+                            # The wait right after a navigating click: what it logged is that navigation's load.
+                            navigation and action == "wait",
                         )
                     )
         before = event

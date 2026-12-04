@@ -113,6 +113,8 @@ export interface SessionToolsMenuProps {
   builtinTools: BuiltinToolOption[];
   /** From `useBuiltinTools()`: the registry has answered. */
   builtinToolsReady: boolean;
+  /** Whether "Enable all" knows everything it turns on (the agent's lent integrations included); `builtinToolsReady` when left out. */
+  enableAllReady?: boolean;
   /** From `useBuiltinTools()`: the read failed and nothing is cached. */
   builtinToolsFailed: boolean;
   /** From `useBuiltinTools()`: a stored former id lights its group's row. */
@@ -125,7 +127,7 @@ export interface SessionToolsMenuProps {
   onToggleCustomTool: (id: string) => void;
   /** Every connected integration of the user. */
   connectedIntegrations: Integration[];
-  /** The integrations this chat offers: the agent's own in an agent chat, all of them otherwise. */
+  /** The integrations this chat offers: the agent's own in an agent chat (what it lends included), all of them otherwise. */
   chatIntegrations: Integration[];
   hiddenIntegrationIds: string[];
   sessionIntegrationIds: string[];
@@ -231,6 +233,7 @@ export function SessionToolsMenu({
   count,
   builtinTools,
   builtinToolsReady,
+  enableAllReady,
   builtinToolsFailed,
   carriesBuiltin,
   sessionBuiltinIds,
@@ -352,7 +355,7 @@ export function SessionToolsMenu({
             </Section>
           )}
 
-          {connectedIntegrations.length > 0 && (
+          {(connectedIntegrations.length > 0 || chatIntegrations.length > 0) && (
             <Section
               label={t_i18n("Integrations")}
               icon={<Plug className="size-4" />}
@@ -516,8 +519,8 @@ export function SessionToolsMenu({
           <MenuItem
             startIcon={<ToggleRight className="size-4" />}
             data-testid="session-tools-enable-all"
-            disabled={!builtinToolsReady}
-            aria-busy={!builtinToolsReady || undefined}
+            disabled={!(enableAllReady ?? builtinToolsReady)}
+            aria-busy={!(enableAllReady ?? builtinToolsReady) || undefined}
             onSelect={keepOpen(onEnableAll)}
           >
             {t_i18n("Enable all")}

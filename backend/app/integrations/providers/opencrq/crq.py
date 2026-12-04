@@ -3,6 +3,7 @@
 * ``run_opencrq_crq_simulation``     - enqueue a Monte Carlo simulation.
 * ``get_opencrq_crq_run``            - latest run or run detail with scores.
 * ``list_opencrq_crq_run_history``   - past simulation runs of a scenario.
+* ``get_opencrq_crq_run_changes``    - what moved a scenario's figures between two runs.
 * ``get_opencrq_crq_what_if``        - control upgrade what-if results.
 * ``get_opencrq_tef_input``          - threat event frequency input.
 * ``update_opencrq_tef_input``       - set threat event frequency.
@@ -18,12 +19,14 @@
 from __future__ import annotations
 
 import logging
+from datetime import UTC, datetime, time
 from typing import Any, NamedTuple
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 from ._common import (
     NO_COVERED_TECHNIQUE_HINT,
+    OFFSET_PROP,
     TENANT_PROP,
     _client,
     _fmt_amount,
@@ -33,6 +36,7 @@ from ._common import (
     _no_covered_technique,
     _one_line,
     _organization_scope,
+    _page,
     _quarantined,
     _resolve_tenant,
     _trpc,
@@ -47,8 +51,78 @@ _MAX_ITERATIONS = 2000
 _DECLARED_CRITICALITIES = ("low", "medium", "high", "very_high")
 _UNKNOWN_EXPOSURE_COUNTS_AS = ("internal", "internet_facing")
 _TEF_MODES = ("manual", "auto")
+#: Rows of a what-if page: the default and the most a call may ask for.
+_WHAT_IF_PAGE = 25
+_WHAT_IF_PAGE_MAX = 100
+#: Runs of a run history page: the default and the most a call may ask for.
+_RUN_HISTORY_PAGE = 20
+_RUN_HISTORY_PAGE_MAX = 100
 
 _ESTIMATE_ACTIONS = ["set", "clear", "revert"]
+
+#: The run-to-run change explanation (aleChangeExplain): its categories and group kinds, as
+#: OpenCRQ's module declares them (module/src/modules/ale-change-explain/types.ts).
+_CHANGE_CATEGORIES = (
+    "run-results",
+    "technique-coverage",
+    "model",
+    "controls",
+    "findings-critical",
+    "findings-high",
+    "findings-other",
+    "assets-critical",
+    "assets-high",
+    "assets-other",
+    "attack-frequency",
+)
+_CHANGE_GROUP_KINDS = (
+    "appeared",
+    "left",
+    "no-longer-reported",
+    "band-moved",
+    "first-measured",
+    "posture-moved",
+)
+#: Rows of a change group page: the default and the most getRunChangeGroup serves.
+_CHANGE_GROUP_PAGE = 25
+_CHANGE_GROUP_PAGE_MAX = 100
+_CHANGE_DIRECTIONS = {"up": "raises loss", "down": "lowers loss", "none": "model only"}
+
+
+def _parse_moment(value: str, *, end_of_day: bool = False) -> datetime | None:
+    """An ISO 8601 date or date-time as an aware UTC moment; None when it does not parse.
+
+    A bare date stands for the start of that day, or its last instant when *end_of_day*
+    (so ``until=2026-12-01`` keeps the runs of that day). A time without an offset is UTC.
+    """
+    text = value.strip()
+    try:
+        if len(text) == 10:
+            day = datetime.fromisoformat(text).date()
+            return datetime.combine(day, time.max if end_of_day else time.min, tzinfo=UTC)
+        moment = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return moment.replace(tzinfo=UTC) if moment.tzinfo is None else moment.astimezone(UTC)
+
+
+def _window_bound(value: str, name: str) -> tuple[datetime | None, str | None]:
+    """``(moment, None)`` for a ``since`` / ``until`` argument, ``(None, None)`` when unset, or an error."""
+    if not value or not value.strip():
+        return None, None
+    moment = _parse_moment(value, end_of_day=name == "until")
+    if moment is None:
+        return None, f"{name} must be an ISO 8601 date or date-time (2026-12-01 or 2026-12-01T06:10:00Z)."
+    return moment, None
+
+
+def _in_window(run: dict, start: datetime | None, end: datetime | None) -> bool:
+    """Whether *run* was created inside ``[start, end]``; an undated run is outside any window."""
+    created = run.get("createdAt")
+    moment = _parse_moment(created) if isinstance(created, str) else None
+    if moment is None:
+        return False
+    return (start is None or moment >= start) and (end is None or moment <= end)
 
 
 class _ProfileQuestion(NamedTuple):
@@ -308,6 +382,199 @@ def _fmt_run(run: dict) -> str:
     return "\n".join(lines)
 
 
+def _default_compared_runs(runs: list[dict[str, Any]], first_run_id: str, second_run_id: str) -> tuple[str, str, str]:
+    """The two runs to compare when one or both were not given, or why there are none.
+
+    The second run defaults to the latest run, the first to the run just before the second.
+    """
+    ordered = sorted((r for r in runs if r.get("id")), key=lambda r: str(r.get("createdAt") or ""), reverse=True)
+    ids = [str(r["id"]) for r in ordered]
+    if not second_run_id:
+        if not ids:
+            return "", "", "No CRQ runs recorded for this risk scenario: nothing to compare."
+        second_run_id = ids[0]
+        if second_run_id == first_run_id:
+            return (
+                "",
+                "",
+                (
+                    f"first_run_id {first_run_id} is the latest run: pass a later second_run_id "
+                    "or an earlier first_run_id."
+                ),
+            )
+    if not first_run_id:
+        if second_run_id not in ids:
+            return (
+                "",
+                "",
+                (
+                    f"Run {second_run_id} is not a run of this risk scenario "
+                    "(list them with list_opencrq_crq_run_history)."
+                ),
+            )
+        index = ids.index(second_run_id)
+        if index + 1 >= len(ids):
+            return (
+                "",
+                "",
+                (f"Run {second_run_id} is the first run of this risk scenario: no earlier run to compare it with."),
+            )
+        first_run_id = ids[index + 1]
+    return first_run_id, second_run_id, ""
+
+
+def _fmt_change_value(value: Any, fmt: str) -> str:
+    """One side of a change, in the format OpenCRQ names for it."""
+    if value is None:
+        return "none"
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        if fmt == "share":
+            return f"{value:.1%}"
+        if fmt == "currency":
+            return _fmt_usd(value)
+        if fmt == "count":
+            return f"{value:,.0f}"
+        return _fmt_rate(value)
+    return _one_line(value, 120)
+
+
+def _fmt_change_moment(given: dict[str, Any] | None) -> str:
+    moment = given or {}
+    kind = moment.get("kind")
+    if kind == "recorded":
+        return f"recorded at {moment.get('at')}"
+    if kind == "run":
+        return f"at run {moment.get('runId')}"
+    if kind == "balance":
+        return "Monte Carlo balance of the two runs"
+    return "moment not stated"
+
+
+def _fmt_change_item(given: dict[str, Any] | None) -> str:
+    item = given or {}
+    label = _one_line(item.get("label"), 160)
+    key = _one_line(item.get("key"), 160)
+    name = f"{label} ({key})" if label and key and label != key else label or key or "unnamed"
+    return f"{_one_line(item.get('kind'), 40, 'item')} {name}"
+
+
+def _fmt_change_event(event: dict[str, Any]) -> str:
+    direction = _CHANGE_DIRECTIONS.get(str(event.get("direction")), "direction not stated")
+    line = (
+        f"- [{_one_line(event.get('category'), 40, 'uncategorised')}] {direction}: "
+        f"{_fmt_change_item(event.get('item'))}"
+    )
+    values = event.get("values")
+    if values:
+        fmt = str(values.get("format") or "")
+        line += f": {_fmt_change_value(values.get('before'), fmt)} -> {_fmt_change_value(values.get('after'), fmt)}"
+    line += f" ({_fmt_change_moment(event.get('moment'))})"
+    group = event.get("group")
+    if group:
+        bands = ", ".join(
+            f"{b.get('from') or 'no band'} -> {b.get('to') or 'no band'}: {b.get('count')}"
+            for b in group.get("bands") or []
+        )
+        line += (
+            f"\n    group {group.get('kind')}: {group.get('up', 0)} raise loss, "
+            f"{group.get('down', 0)} lower it, from {group.get('from')} to {group.get('to')}"
+            + (f"; bands {bands}" if bands else "")
+        )
+    return line
+
+
+def _fmt_run_changes(changes: dict[str, Any]) -> str:
+    """What OpenCRQ says moved a scenario's figures between two runs (aleChangeExplain.getRunChanges)."""
+    before, after = changes.get("before") or {}, changes.get("after") or {}
+    window = changes.get("runs") or []
+    header = [
+        "CRQ run changes",
+        f"  First run: {before.get('id')} (created {before.get('createdAt')}, inputs read {before.get('readAt')})",
+        f"  Second run: {after.get('id')} (created {after.get('createdAt')}, inputs read {after.get('readAt')})",
+    ]
+    if len(window) > 2:
+        header.append(f"  Runs in the window, both included: {len(window)}")
+    events = changes.get("events") or []
+    if not events:
+        header.append(
+            "  No change event between these runs: the difference in their figures is the Monte Carlo balance only."
+        )
+        return "\n".join(header)
+    if all((e.get("moment") or {}).get("kind") == "balance" for e in events):
+        header.append(
+            "  No input, model or estate change between these runs: every event below is the "
+            "Monte Carlo balance of the two runs."
+        )
+    groups = [e for e in events if e.get("group")]
+    notes = []
+    if groups:
+        notes.append(
+            "A group counts its CVEs or assets: page one with group_category and group_kind "
+            "(group_from when several share them; offset, limit)."
+        )
+    return _quarantined(
+        "\n".join(header) + f"\nEvents ({len(events)}; direction on the loss side):",
+        "\n".join(_fmt_change_event(e) for e in events),
+        "CRQ run changes (item labels)",
+        *notes,
+    )
+
+
+def _pick_change_group(
+    changes: dict[str, Any], category: str, kind: str, window_from: str
+) -> tuple[dict[str, Any], str]:
+    """The group of a comparison to page: OpenCRQ emits one group per window, so a category
+    and kind can match several groups (several days, or both sides of an intermediate run)."""
+    matches = [
+        e["group"]
+        for e in changes.get("events") or []
+        if e.get("category") == category and (e.get("group") or {}).get("kind") == kind
+    ]
+    if window_from:
+        matches = [g for g in matches if str(g.get("from")) == window_from]
+    if len(matches) == 1:
+        return matches[0], ""
+    if not matches:
+        within = f" from {window_from}" if window_from else ""
+        return {}, (
+            f"No {kind} group{within} in category {category} between these runs: "
+            "call without group_category to see the groups the comparison holds."
+        )
+    windows = "\n".join(f"- group_from={g.get('from')} (to {g.get('to')})" for g in matches)
+    return {}, (
+        f"{len(matches)} {kind} groups in category {category} between these runs, one per window: "
+        f"call again with group_from set to one of them.\n{windows}"
+    )
+
+
+def _fmt_change_group(category: str, kind: str, page: dict[str, Any], start: int) -> str:
+    """One page of a change group (aleChangeExplain.getRunChangeGroup)."""
+    rows = page.get("rows") or []
+    total = page.get("total") or 0
+    if not rows:
+        return f"No row at offset {start} of the {kind} group in {category} ({total} in total)."
+    lines = []
+    for row in rows:
+        direction = _CHANGE_DIRECTIONS.get(str(row.get("direction")), "direction not stated")
+        line = f"- {direction}: {_fmt_change_item(row.get('item'))}"
+        if row.get("from") or row.get("to"):
+            line += f": band {row.get('from') or 'none'} -> {row.get('to') or 'none'}"
+        if row.get("assets") is not None:
+            line += f", {row['assets']} asset(s)"
+        line += f" (at {row.get('at')})"
+        lines.append(line)
+    end = start + len(rows)
+    more = f"Showing {start + 1}-{end} of {total}" + (
+        f"; call again with offset={end} for the next ones." if end < total else "."
+    )
+    return _quarantined(
+        f"Change group {kind} in {category}:",
+        "\n".join(lines),
+        "CRQ run change group (item labels)",
+        more,
+    )
+
+
 #: The figure families OpenCRQ recomputes alone (crqIndicators.enqueueFamilyRecompute), with what each writes.
 FIGURE_FAMILIES: dict[str, str] = {
     "levers": "control upgrade what-ifs",
@@ -455,10 +722,23 @@ def register(
         return _fmt_run(run)
 
     async def list_opencrq_crq_run_history(
-        risk_scenario_id: str = "", tenant_id: str = ""
+        risk_scenario_id: str = "",
+        tenant_id: str = "",
+        offset: int = 0,
+        limit: int = _RUN_HISTORY_PAGE,
+        since: str = "",
+        until: str = "",
     ) -> str:
         if not risk_scenario_id:
             return "risk_scenario_id is required."
+        start, err = _window_bound(since, "since")
+        if err:
+            return err
+        end, err = _window_bound(until, "until")
+        if err:
+            return err
+        if start and end and start > end:
+            return "since is after until: no run can match."
         tenant, err = await _resolve_tenant(base_url, headers, tenant_id)
         if err:
             return err
@@ -472,19 +752,134 @@ def register(
         runs = runs or []
         if not runs:
             return "No CRQ runs recorded for this risk scenario."
-        lines = [f"CRQ run history ({len(runs)}):"]
-        for r in runs[:20]:
+        total = len(runs)
+        if start or end:
+            runs = [r for r in runs if _in_window(r, start, end)]
+            if not runs:
+                return f"No CRQ run of this risk scenario was created in the window ({total} in all)."
+        size = min(max(int(limit or _RUN_HISTORY_PAGE), 1), _RUN_HISTORY_PAGE_MAX)
+        first = max(int(offset or 0), 0)
+        shown = runs[first : first + size]
+        if not shown:
+            return f"offset {first} is past the end: {len(runs)} matching, {total} in all."
+        lines = [f"CRQ run history ({len(shown)} of {len(runs)}, {total} in all):"]
+        for r in shown:
             lines.append(
                 f"- {r.get('createdAt', 'undated')} (id: {r.get('id')}): "
                 f"ALE mean {_fmt_amount(r.get('aleMean'))}, "
                 f"LEF mean {_fmt_rate(r.get('lefMean'))}"
             )
-        if len(runs) > 20:
-            lines.append(f"... and {len(runs) - 20} more.")
+        following = first + len(shown)
+        if following < len(runs):
+            lines.append(f"... {len(runs) - following} more: call again with offset={following} for the next ones.")
         return "\n".join(lines)
 
+    async def get_opencrq_crq_run_changes(
+        risk_scenario_id: str = "",
+        first_run_id: str = "",
+        second_run_id: str = "",
+        time_zone: str = "",
+        group_category: str = "",
+        group_kind: str = "",
+        group_from: str = "",
+        offset: int = 0,
+        limit: int = _CHANGE_GROUP_PAGE,
+        tenant_id: str = "",
+    ) -> str:
+        if not risk_scenario_id:
+            return "risk_scenario_id is required."
+        if bool(group_category) != bool(group_kind):
+            return "group_category and group_kind go together: pass both to page one group, or neither."
+        if group_from and not group_category:
+            return "group_from selects among the groups of group_category and group_kind: pass them too."
+        if group_category and group_category not in _CHANGE_CATEGORIES:
+            return f"group_category must be one of {', '.join(_CHANGE_CATEGORIES)}."
+        if group_kind and group_kind not in _CHANGE_GROUP_KINDS:
+            return f"group_kind must be one of {', '.join(_CHANGE_GROUP_KINDS)}."
+        zone = (time_zone or "UTC").strip()
+        if not zone[:1].isalpha():
+            return "time_zone must be an IANA zone name such as Europe/Paris (a bare offset is refused)."
+        async with _client(headers, timeout=60) as client:
+            tenant, err = await _resolve_tenant(base_url, headers, tenant_id, client=client)
+            if err:
+                return err
+            if not first_run_id or not second_run_id:
+                runs, err = await _trpc(
+                    base_url,
+                    headers,
+                    "crqIndicators.getRunHistory",
+                    "get CRQ run history",
+                    input={"riskScenarioId": risk_scenario_id},
+                    tenant_id=tenant or "",
+                    client=client,
+                )
+                if err:
+                    return err
+                first_run_id, second_run_id, why = _default_compared_runs(runs or [], first_run_id, second_run_id)
+                if why:
+                    return why
+            changes, err = await _trpc(
+                base_url,
+                headers,
+                "aleChangeExplain.getRunChanges",
+                "get CRQ run changes",
+                input={
+                    "riskScenarioId": risk_scenario_id,
+                    "firstRunId": first_run_id,
+                    "secondRunId": second_run_id,
+                    "timeZone": zone,
+                },
+                tenant_id=tenant or "",
+                client=client,
+            )
+            if err:
+                return err
+            if not changes:
+                return (
+                    f"OpenCRQ compares no such runs: {first_run_id} and {second_run_id} are not both "
+                    f"runs of risk scenario {risk_scenario_id} (list them with "
+                    "list_opencrq_crq_run_history)."
+                )
+            if not group_category:
+                return _fmt_run_changes(changes)
+            group, why = _pick_change_group(changes, group_category, group_kind, group_from)
+            if why:
+                return why
+            size = min(max(int(limit or _CHANGE_GROUP_PAGE), 1), _CHANGE_GROUP_PAGE_MAX)
+            start = max(int(offset or 0), 0)
+            page, err = await _trpc(
+                base_url,
+                headers,
+                "aleChangeExplain.getRunChangeGroup",
+                "get CRQ run change group",
+                input={
+                    "riskScenarioId": risk_scenario_id,
+                    "firstRunId": first_run_id,
+                    "secondRunId": second_run_id,
+                    "category": group_category,
+                    "kind": group_kind,
+                    "from": group.get("from"),
+                    "to": group.get("to"),
+                    "search": "",
+                    "sort": None,
+                    "offset": start,
+                    "limit": size,
+                },
+                tenant_id=tenant or "",
+                client=client,
+            )
+        if err:
+            return err
+        if not page:
+            return "OpenCRQ answered no page for this group."
+        return _fmt_change_group(group_category, group_kind, page, start)
+
     async def get_opencrq_crq_what_if(
-        risk_scenario_id: str = "", tenant_id: str = ""
+        risk_scenario_id: str = "",
+        tenant_id: str = "",
+        offset: int = 0,
+        limit: int = _WHAT_IF_PAGE,
+        control_id: str = "",
     ) -> str:
         if not risk_scenario_id:
             return "risk_scenario_id is required."
@@ -518,15 +913,26 @@ def register(
                 "list control capabilities", tenant_id=tenant, client=client,
             )
         # Without the names the rows still stand on their capability ids.
+        known = [] if names_err else capabilities or []
         names = {
             c.get("id"): f"{_one_line(c.get('externalId'), 40)} {_one_line(c.get('name'), 200)}"
-            for c in ([] if names_err else capabilities or [])
+            for c in known
         }
         results = sorted(
             results, key=lambda r: r.get("aleReductionMean") or 0, reverse=True
         )
+        total = len(results)
+        if control_id:
+            wanted = {control_id} | {c.get("id") for c in known if c.get("externalId") == control_id}
+            results = [r for r in results if r.get("controlId") in wanted]
+            if not results:
+                return f"No what-if row for control {_one_line(control_id, 80)} among the {total} rows."
+        size = min(max(int(limit or _WHAT_IF_PAGE), 1), _WHAT_IF_PAGE_MAX)
+        shown, more = _page(results, max(int(offset or 0), 0), size)
+        if not shown:
+            return more
         lines = []
-        for r in results[:25]:
+        for r in shown:
             moves = ", ".join(
                 f"{axis} {r.get(f'current{axis.capitalize()}')} -> "
                 f"{r.get(f'upgraded{axis.capitalize()}')}"
@@ -547,10 +953,10 @@ def register(
                 + (f" [no gain: {_one_line(r['zeroReason'], 120)}]" if r.get("zeroReason") else "")
             )
         return _quarantined(
-            f"Control upgrade what-if results ({len(results)}, largest ALE reduction first):",
+            f"Control upgrade what-if results ({total}, largest ALE reduction first):",
             "\n".join(lines),
             "CRQ what-if results (control capability names)",
-            f"... and {len(results) - 25} more." if len(results) > 25 else "",
+            more,
         )
 
     async def get_opencrq_tef_input(
@@ -1030,6 +1436,7 @@ def register(
     executor.register("run_opencrq_crq_simulation", run_opencrq_crq_simulation)
     executor.register("get_opencrq_crq_run", get_opencrq_crq_run)
     executor.register("list_opencrq_crq_run_history", list_opencrq_crq_run_history)
+    executor.register("get_opencrq_crq_run_changes", get_opencrq_crq_run_changes)
     executor.register("get_opencrq_crq_what_if", get_opencrq_crq_what_if)
     executor.register("get_opencrq_tef_input", get_opencrq_tef_input)
     executor.register("update_opencrq_tef_input", update_opencrq_tef_input)
@@ -1119,11 +1526,77 @@ def register(
             name="list_opencrq_crq_run_history",
             description=(
                 "List the past CRQ simulation runs of an OpenCRQ risk "
-                "scenario with their headline ALE and LEF means."
+                "scenario, newest first, with their headline ALE and LEF "
+                "means; page with offset and limit, bound by time with since "
+                "and until."
             ),
             input_schema={
                 "type": "object",
-                "properties": {**_scenario_prop, **TENANT_PROP},
+                "properties": {
+                    **_scenario_prop,
+                    **OFFSET_PROP,
+                    "limit": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": _RUN_HISTORY_PAGE_MAX,
+                        "default": _RUN_HISTORY_PAGE,
+                        "description": "Runs shown per page.",
+                    },
+                    "since": {
+                        "type": "string",
+                        "description": "Only runs created at or after this ISO 8601 date or date-time.",
+                    },
+                    "until": {
+                        "type": "string",
+                        "description": "Only runs created at or before this ISO 8601 date or date-time.",
+                    },
+                    **TENANT_PROP,
+                },
+                "required": ["risk_scenario_id"],
+            },
+            source=_SOURCE,
+        ),
+        ToolDefinition(
+            name="get_opencrq_crq_run_changes",
+            description=(
+                "Explain what moved an OpenCRQ risk scenario's figures (vulnerability, TEF, "
+                "loss, ALE) between two CRQ runs: each change event (threat weighting, model "
+                "setting, control, technique coverage, findings, assets, TEF input) with its "
+                "before and after values, or that the move is the Monte Carlo balance only. "
+                "Defaults to the latest run against the one before it."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    **_scenario_prop,
+                    "first_run_id": {
+                        "type": "string",
+                        "description": "Earlier run UUID; default: the run before the second.",
+                    },
+                    "second_run_id": {
+                        "type": "string",
+                        "description": "Later run UUID; default: the latest run.",
+                    },
+                    "time_zone": {
+                        "type": "string",
+                        "description": "IANA zone deciding the day a change falls on; default UTC.",
+                    },
+                    "group_category": {
+                        "type": "string",
+                        "enum": list(_CHANGE_CATEGORIES),
+                        "description": "With group_kind: page the CVEs or assets of that group.",
+                    },
+                    "group_kind": {"type": "string", "enum": list(_CHANGE_GROUP_KINDS)},
+                    "group_from": {"type": "string", "description": "Group window start, when several match."},
+                    **OFFSET_PROP,
+                    "limit": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": _CHANGE_GROUP_PAGE_MAX,
+                        "default": _CHANGE_GROUP_PAGE,
+                    },
+                    **TENANT_PROP,
+                },
                 "required": ["risk_scenario_id"],
             },
             source=_SOURCE,
@@ -1140,7 +1613,22 @@ def register(
             ),
             input_schema={
                 "type": "object",
-                "properties": {**_scenario_prop, **TENANT_PROP},
+                "properties": {
+                    **_scenario_prop,
+                    **OFFSET_PROP,
+                    "limit": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": _WHAT_IF_PAGE_MAX,
+                        "default": _WHAT_IF_PAGE,
+                        "description": "Rows shown per page.",
+                    },
+                    "control_id": {
+                        "type": "string",
+                        "description": "Only this control (capability id or external id), whatever its rank.",
+                    },
+                    **TENANT_PROP,
+                },
                 "required": ["risk_scenario_id"],
             },
             source=_SOURCE,

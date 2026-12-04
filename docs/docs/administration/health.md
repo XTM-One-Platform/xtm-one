@@ -29,20 +29,30 @@ The settings are one section. A bar at its top (**On this page**) jumps to its f
 
 | Group | Blocks |
 |---|---|
-| Status and scope | Status (enable, name), scope |
-| Spend limits | Budget, analysis, Module Analyst (XTM One modes) |
-| Health checks | Schedule, signals, module thresholds, durations, dry-run |
-| Alerts | Alert emails |
+| Status and scope | Status (every switch), run-as user (XTM One modes), name, scope |
+| Spend limits | Budget, analysis ceilings, Module Analyst ceilings (XTM One modes) |
+| Health checks | Schedule, signals, module thresholds, durations |
+| Alerts | Alert email recipients, severity and delivery |
+
+The **Status** block comes first and holds every switch that decides whether something runs, each on one line with the reason it cannot run when a prerequisite is missing. The detail of each one stays in the groups below. Each line has its own link (`#health-settings-xtm-one`, `#health-settings-modules`, `#health-settings-analysis`, `#health-settings-alert-emails`, `#health-settings-dry-run`); a module card whose analysis is off offers **Turn on the analysis**, which opens its line.
+
+| Switch | What it turns on | When it cannot run |
+|---|---|---|
+| Platform Health for XTM One | The supervision of agents, fleets and flows: schedules, signals and proposals. Its line also says how many schedule cycles are on. | Off: the module investigation and the analysis do not run either. |
+| Platform Health for the modules (XTM One modes) | The Module Analyst: a read-only investigation of OpenCTI, OpenAEV and OpenCRQ (see [Module Analyst spend limits](#module-analyst-spend-limits)). The checks the modules push are shown whatever it says. | Platform Health for XTM One off, or no run-as user set. |
+| Analyse the findings | The routing model's explanation of the findings (see [Analysis](#analysis)). | AI off on the platform, no routing model, or a ceiling left empty; the line links to the setting to fix. |
+| Send alert emails | The alert emails of the Alerts group. | The platform email (SMTP) is not configured. |
+| Log every write instead of executing it | Dry-run: every write of every Platform Health agent is logged instead of executed. | Never blocked. |
 
 | Block | What it sets |
 |---|---|
-| Enable, name, scope, budget | Whether Platform Health works, the name the entry points and refusals use, which agents and flows it supervises among those their managers enrolled (all of them, or a list), and its budget per cycle and per month, in tokens and in dollars. |
-| Analysis | Whether the routing model explains the findings, and its hard ceilings per day and per month, in tokens and in dollars (see [Analysis](#analysis)). |
+| Run agentic checks as | The user the agentic checks of OpenCTI, OpenAEV and OpenCRQ read each module as (XTM One modes, see [Run agentic checks as](#run-agentic-checks-as)). |
+| Name, scope, budget | The name the entry points and refusals use, which agents and flows it supervises among those their managers enrolled (all of them, or a list), and its budget per cycle and per month, in tokens and in dollars. |
+| Analysis | The hard ceilings of the routing model's explanation of the findings per day and per month, in tokens and in dollars (see [Analysis](#analysis)). |
 | Schedule | When each fleet-wide cycle starts, as a cron expression in the time zone chosen: memory consolidation (default every night at 02:00), quality review (Mondays 03:00), flow review (Mondays 04:00) and the weekly digest (Mondays 07:00). Each can be switched off. A schedule never fires at start-up: it first fires at its next occurrence. |
 | Signals | The thresholds below, each with its own switch. |
-| Alert emails | Off by default. On, Platform Health emails the recipients named (up to 20) from the platform sender: one email per critical finding as soon as a health pass opens it, once per finding, and one digest a day (UTC) of the open findings at or above the minimum severity, sent only when there is at least one. Each of the two can be switched off. Nothing is sent while the platform email (SMTP) is not configured; no model call. |
+| Alert emails | Off by default (switch in Status). On, Platform Health emails the recipients named (up to 20) from the platform sender: one email per critical finding as soon as a health pass opens it, once per finding, and one digest a day (UTC) of the open findings at or above the minimum severity, sent only when there is at least one. Each of the two can be switched off. Nothing is sent while the platform email (SMTP) is not configured; no model call. |
 | Durations | How long an applied proposal is watched for a regression (7 days), how long a flow that replaces an assignment runs in shadow first (3 days), how long it is watched after the switch (7 days), and how many shadow runs it needs (5). |
-| Dry-run | Every write of every Platform Health agent is logged instead of executed: memory changes, proposals, sandbox copies. Digests count what was logged. |
 
 ### Spend limits locked by default
 
@@ -107,9 +117,9 @@ In XTM One mode, AI switched off included, the health pass also checks the XTM O
 
 A finding resolves by itself after two passes in a row without its cause; fixing or deleting the integration, server or knowledge base it names resolves it too.
 
-## Run checks as
+## Run agentic checks as
 
-The agentic checks of OpenCTI, OpenAEV and OpenCRQ read each module through its integration, as one user: the **Run checks as** user. The XTM One administrator often has no access to the modules, so an administrator picks a user who has, in **Settings > Agents and automations > Platform Health > Health checks > Run checks as**, or on the **Modules** step of the guided **Set up the CTEM loop** setup. The user must reach every registered module's integration (granted to them and connected for them): otherwise the save is refused and the message names the modules the user cannot read.
+The agentic checks of OpenCTI, OpenAEV and OpenCRQ read each module through its integration, as one user: the **Run agentic checks as** user. The programmatic checks below come from the health snapshot each module sends with its registration and run without it. The XTM One administrator often has no access to the modules, so an administrator picks a user who has, in **Settings > Agents and automations > Platform Health > Status and scope > Run agentic checks as** (right under Status, link `#health-settings-run-as`), or on the **Modules** step of the guided **Set up the CTEM loop** setup. The user must reach every registered module's integration (granted to them and connected for them): otherwise the save is refused and the message names the modules the user cannot read.
 
 There is no other identity: while no user is set, or when the user loses access to a module, no agentic check of that module runs and its card on the Platform Health page reads **Checks need a run-as user with <Module> access**, with a link to the setting. Set the user, then **Run checks now**: the card shows the checks passed, warned and failed.
 
@@ -143,6 +153,8 @@ In XTM One mode, AI switched off included, every registered OpenAEV is checked e
 
 The figures marked (E) are defaults, changed like the OpenCTI ones, in the same **Module thresholds** block (keys `openaev.integration_silent_minutes` and `openaev.agents_offline_max_percent`).
 
+When OpenAEV sends its snapshot per tenant, each finding names its tenant: an injector silent in two tenants gives two findings, the agents are counted per tenant, and the evidence shows a **Tenant** row with the tenant name. The findings list can be filtered by tenant. An OpenAEV release that does not send tenants keeps one finding per integration for the whole platform.
+
 ## OpenCRQ checks
 
 In XTM One mode, AI switched off included, every registered OpenCRQ is checked every 5 minutes, with no enrolment, on the same rules as OpenCTI and OpenAEV: the heartbeat reads the registration, the job check reads the health snapshot OpenCRQ sends with its registration while it is under 15 minutes old. An OpenCRQ release that sends no snapshot is only checked for its heartbeat.
@@ -152,6 +164,13 @@ In XTM One mode, AI switched off included, every registered OpenCRQ is checked e
 | Heartbeat | Critical | OpenCRQ has not registered for 15 minutes |
 | Job failing | Warning | The last run of a background job ended in the dead-letter queue (one finding per job) |
 
+When OpenCRQ reports its jobs per tenant, the job check gives one finding per job and tenant, and the evidence shows a **Tenant** row with the tenant name.
+
+The agentic checks of each module (run as the **Run agentic checks as** user) follow the same intent: one transient failure is not a finding.
+
+- **Platform errors** (OpenCTI, OpenAEV, OpenCRQ) compares the errors of the last 24 hours with the 7-day daily mean, above an absolute floor: a warning needs at least 3 errors in 24 hours and over twice the mean, a failure at least 5 and over five times the mean. On a platform that usually has no error, one error stays a pass.
+- **Jobs state** (OpenCRQ) does not count a run that ended in the dead-letter queue when a later run of the same job succeeded.
+
 ## Agent checks
 
 Every 15 minutes, in every mode, the health pass checks the agents enrolled in Platform Health, and them alone: after an upgrade no agent is enrolled. These checks read counts, statuses and ids, never conversation content, and call no model. With AI switched off agents do not run, so they record nothing and an open finding is kept as it was.
@@ -159,7 +178,7 @@ Every 15 minutes, in every mode, the health pass checks the agents enrolled in P
 | Check | Severity | Fails when |
 |---|---|---|
 | Assignment failing | Warning | The last 3 judged runs of an enabled assignment failed |
-| Schedule silent | Info | An enabled schedule has not run for 14 days |
+| Schedule silent | Info | A slot of an enabled schedule came due more than an hour ago and nothing was recorded for it. A monthly or yearly schedule between two slots, or a schedule enabled again after its slots, is not reported |
 | Cost spike | Warning | A day's tokens are over 3 times the agent's daily average |
 | Owner disabled | Warning | The agent's owner account is deactivated |
 | Failure spike | Warning | Over 5 % of an assignment's last 20 settled runs failed |

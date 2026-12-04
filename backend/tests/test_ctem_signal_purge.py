@@ -99,6 +99,49 @@ async def test_the_pause_fails_open_when_redis_is_unreachable(monkeypatch: pytes
 
 
 @pytest.mark.asyncio
+async def test_the_refusal_is_neutral_and_retryable(redis: _Redis) -> None:
+    """#2820: a code and a delay a caller can act on; never the operation behind the pause."""
+    await purge.pause_intake()
+    signal = ctem_signals.SignalInput(
+        trigger_path="new_exposure", source_provider="manual", subject_kind="asset", subject_ref="a.example"
+    )
+    with pytest.raises(ctem_signals.SignalIntakePausedError) as refused:
+        await ctem_signals.record_signal(
+            None,  # type: ignore[arg-type]
+            organization_id=uuid.uuid4(),
+            signal=signal,
+            recorded_via="tool",
+            recorded_by="system",
+        )
+    assert refused.value.code == "intake_busy" and refused.value.retry_after == 60
+    assert str(refused.value) == ctem_signals.INTAKE_PAUSED_DETAIL
+    await purge.resume_intake()
+
+
+@pytest.mark.asyncio
+async def test_live_intake_runs_during_the_resync(redis: _Redis, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#2820: paused for the delete step only; the resync runs beside live intake, the passes still wait."""
+    calls: list[str] = []
+    _patch_steps(monkeypatch, calls)
+    seen: dict[str, bool] = {}
+
+    async def _resync(**kw: Any) -> dict[str, Any]:
+        seen["paused"] = await purge.intake_paused()
+        seen["paused_elsewhere"] = purge.PAUSE_KEY in redis.data
+        seen["job_running"] = await purge.job_running()
+        return {"routes": {}}
+
+    assert await purge._take_job() is True
+    status = purge.new_status("j20", SimpleNamespace(id=uuid.UUID(ADMIN)), resync=True)
+    done = await purge.run_job(status, uuid.UUID(ADMIN), sessions=_sessions, resync=_resync)
+    assert done["state"] == "done", done["error"]
+    # The delete step itself ran paused.
+    assert calls[:2] == ["cases paused=True", "signals paused=True"]
+    assert seen == {"paused": False, "paused_elsewhere": False, "job_running": True}
+    assert not await purge.job_running()
+
+
+@pytest.mark.asyncio
 async def test_the_resync_step_records_through_the_pause(redis: _Redis) -> None:
     await purge.pause_intake()
     token = purge.RESYNC_BYPASS.set(True)
@@ -114,7 +157,7 @@ async def test_the_resync_step_records_through_the_pause(redis: _Redis) -> None:
 
 
 def _patch_steps(monkeypatch: pytest.MonkeyPatch, calls: list[str], *, fail: str = "") -> None:
-    async def _cases(sessions: Any, actor_id: Any, *, progress: Any) -> int:
+    async def _cases(sessions: Any, actor_id: Any, *, progress: Any, **_kw: Any) -> int:
         calls.append(f"cases paused={purge._LOCAL['paused']}")
         if fail == "cases":
             raise RuntimeError("database gone")
@@ -139,8 +182,22 @@ def _patch_steps(monkeypatch: pytest.MonkeyPatch, calls: list[str], *, fail: str
     monkeypatch.setattr(purge, "purge_cases", _cases)
     monkeypatch.setattr(purge, "purge_signals", _signals)
     monkeypatch.setattr(purge, "clear_raised_state", _raised)
+
+    async def _snapshot(sessions: Any) -> dict[str, int]:
+        return {"kept": 0, "not_kept": 0}
+
+    async def _replay(sessions: Any) -> dict[str, int]:
+        return {}
+
     monkeypatch.setattr(purge, "_audit", _audit)
     monkeypatch.setattr(purge, "_announce", _announce)
+    monkeypatch.setattr(purge, "snapshot_manual", _snapshot)
+
+    async def _no_hand_made_cases(_sessions: Any) -> dict[str, Any]:
+        return {"manual_cases_kept": 0, "manual_case_signals_kept": 0, "kept_case_ids": []}
+
+    monkeypatch.setattr(purge, "keep_manual_cases", _no_hand_made_cases)
+    monkeypatch.setattr(purge, "_replay_manual", _replay)
 
 
 class _Session:
@@ -178,7 +235,8 @@ async def test_intake_resumes_after_a_forced_failure(redis: _Redis, monkeypatch:
     status = purge.new_status("j2", SimpleNamespace(id=uuid.UUID(ADMIN)), resync=True)
     done = await purge.run_job(status, uuid.UUID(ADMIN), sessions=_sessions)
     assert done["state"] == "failed" and done["error"].startswith("purge: ")
-    assert done["steps"]["purge"]["state"] == "failed" and done["steps"]["resync"]["state"] == "pending"
+    # #2959: the resync the job never reached reads skipped, never pending in an ended job.
+    assert done["steps"]["purge"]["state"] == "failed" and done["steps"]["resync"]["state"] == "skipped"
     assert done["steps"]["resume"]["state"] == "done"
     assert not await purge.intake_paused() and purge.PAUSE_KEY not in redis.data
     assert "audit failed" in calls and purge.JOB_LOCK_KEY not in redis.data
@@ -252,10 +310,13 @@ async def test_a_failed_resync_still_resumes_intake(redis: _Redis, monkeypatch: 
     _patch_steps(monkeypatch, calls)
 
     async def _resync(**kw: Any) -> dict[str, Any]:
-        assert purge.RESYNC_BYPASS.get() is True and await purge.intake_paused()
+        # #2820: the pause ends with the delete step; the job still runs, so the scheduled passes wait.
+        assert purge.RESYNC_BYPASS.get() is True and not await purge.intake_paused()
+        assert await purge.job_running()
         await kw["progress"]("new_vulnerability", 12)
         raise RuntimeError("OpenCTI answered 502")
 
+    assert await purge._take_job() is True  # the job lock start_job takes
     status = purge.new_status("j3", SimpleNamespace(id=uuid.UUID(ADMIN)), resync=True)
     done = await purge.run_job(status, uuid.UUID(ADMIN), sessions=_sessions, resync=_resync)
     assert done["state"] == "failed" and done["error"] == "resync: OpenCTI answered 502"
@@ -293,18 +354,40 @@ def client(redis: _Redis, monkeypatch: pytest.MonkeyPatch) -> httpx.AsyncClient:
     async def _counts(_db: Any) -> dict[str, int]:
         return {"signals": 4400, "cases": 37}
 
+    async def _artifact_counts(_db: Any) -> dict[str, int]:
+        return {"opencti": 2, "openaev": 1}
+
     started: list[bool] = []
 
-    async def _start(actor: Any, *, resync: bool, windows: Any = None) -> dict[str, Any]:
+    async def _start(
+        actor: Any,
+        *,
+        resync: bool,
+        windows: Any = None,
+        spans: Any = None,
+        skip: Any = None,
+        module_artifacts: str = "keep",
+        keep_manual: bool = True,
+    ) -> dict[str, Any]:
         if started:
             raise purge.PurgeBusyError(purge.BUSY_DETAIL)
         started.append(resync)
-        return purge.new_status("job", actor, resync=resync, windows=windows)
+        return purge.new_status(
+            "job",
+            actor,
+            resync=resync,
+            windows=windows,
+            spans=spans,
+            skip=skip,
+            module_artifacts=module_artifacts,
+            keep_manual=keep_manual,
+        )
 
     app.dependency_overrides[get_db] = _db
     app.dependency_overrides[get_current_user] = _user
     monkeypatch.setattr("app.services.ctem_access.group_right", _right)
     monkeypatch.setattr(purge, "counts", _counts)
+    monkeypatch.setattr(purge, "read_artifact_counts", _artifact_counts)
     monkeypatch.setattr(purge, "start", _start)
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
 
@@ -323,8 +406,9 @@ async def test_an_admin_reads_the_live_counts(client: httpx.AsyncClient) -> None
         answer = await http.get("/api/v1/ctem-signals/purge")
     assert answer.status_code == 200
     body = answer.json()
-    assert {k: body[k] for k in ("counts", "confirm_word", "job")} == {
+    assert {k: body[k] for k in ("counts", "artifact_counts", "confirm_word", "job")} == {
         "counts": {"signals": 4400, "cases": 37},
+        "artifact_counts": {"opencti": 2, "openaev": 1},
         "confirm_word": "PURGE",
         "job": None,
     }
@@ -333,6 +417,29 @@ async def test_an_admin_reads_the_live_counts(client: httpx.AsyncClient) -> None
     assert routes["vulnerability"]["default"] == 7 and routes["intrusion_set"]["default"] == 30
     assert routes["aikido"]["default"] is None and routes["attack_surface"]["windowed"] is False
     assert body["resync_max_days"] == 365
+    # #3164: the dialog's read names the time of each of its reads.
+    timing = answer.headers["Server-Timing"]
+    assert all(f"{phase};dur=" in timing for phase in ("job", "counts", "artifacts"))
+
+
+def test_the_pinned_signals_filter_is_uncorrelated() -> None:
+    """#3164: the hand-made cases and their members are read once (``IN``), never per signal (``EXISTS``)."""
+    from sqlalchemy import func, select
+    from sqlalchemy.dialects import postgresql
+
+    from app.models.ctem_signal import CtemSignal
+
+    sql = str(
+        select(func.count())
+        .select_from(CtemSignal)
+        .where(~purge._pinned_signals())
+        .compile(dialect=postgresql.dialect())  # type: ignore[no-untyped-call]
+    )
+    where = sql.split("WHERE", 1)[1]
+    # The only EXISTS left is the hand-made test inside the IN subqueries, correlated to the case.
+    assert where.count("EXISTS") == 2
+    assert "ctem_signals.case_id IS NOT NULL" in where
+    assert "CAST(ctem_signals.id AS VARCHAR) IN" in where
 
 
 @pytest.mark.asyncio
@@ -345,6 +452,34 @@ async def test_the_purge_needs_the_typed_word_and_runs_one_job(client: httpx.Asy
     assert first.status_code == 202 and first.json()["job"]["resync"] is False
     assert first.json()["job"]["steps"]["resync"]["state"] == "skipped"
     assert second.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_clearing_a_dead_lock_needs_the_word_and_answers_409_on_a_live_job(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#3140: administrators only, the typed word, 409 while a live job holds the lock."""
+    answers: list[Exception | dict[str, Any]] = [
+        purge.ClearLockRefusedError("A live purge job holds the lock"),
+        {"lock": "1", "pause": None, "job": None},
+    ]
+
+    async def _clear(_actor: Any) -> dict[str, Any]:
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(purge, "clear_dead_lock", _clear)
+    path = "/api/v1/ctem-signals/purge/clear-lock"
+    async with client as http:
+        denied = await http.post(path, json={"confirm": "UNLOCK"}, headers={"X-User": OPERATOR})
+        wrong = await http.post(path, json={"confirm": "PURGE"})
+        live = await http.post(path, json={"confirm": "UNLOCK"})
+        done = await http.post(path, json={"confirm": "UNLOCK"})
+    assert denied.status_code == 403 and wrong.status_code == 422
+    assert live.status_code == 409 and "live purge job" in live.json()["detail"]
+    assert done.status_code == 200 and done.json()["lock"] == "1" and done.json()["resume"]["resumable"] is False
 
 
 @pytest.mark.asyncio
@@ -366,3 +501,30 @@ async def test_the_resync_windows_are_validated_and_carried_by_the_job(client: h
     windows = good.json()["job"]["windows"]
     assert windows["vulnerability"] == 3 and windows["aikido"] == 90
     assert windows["malware"] == 30 and windows["github"] is None
+
+
+@pytest.mark.asyncio
+async def test_the_resync_sources_are_validated_and_carried_by_the_job(client: httpx.AsyncClient) -> None:
+    """#2745: per-source ticks and hour windows land on the job as spans and skip; a bad one is a 422."""
+    async with client as http:
+        bad = await http.post(
+            "/api/v1/ctem-signals/purge",
+            json={"confirm": "PURGE", "resync": True, "resync_sources": {"vulnerability": {"unit": "weeks"}}},
+        )
+        good = await http.post(
+            "/api/v1/ctem-signals/purge",
+            json={
+                "confirm": "PURGE",
+                "resync": True,
+                "resync_sources": {
+                    "vulnerability": {"enabled": True, "window": 1, "unit": "hours"},
+                    "malware": {"enabled": False},
+                    "evidence_health": {"enabled": False},
+                },
+            },
+        )
+    assert bad.status_code == 422
+    job = good.json()["job"]
+    assert job["spans"]["vulnerability"] == 1 and "malware" not in job["spans"]
+    assert job["skip"] == ["malware", "evidence_health"]
+    assert job["windows"]["intrusion_set"] == 30

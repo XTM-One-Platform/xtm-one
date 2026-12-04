@@ -2,6 +2,7 @@
 
 import { MutationCache, type QueryClient } from "@tanstack/react-query";
 import { globalToast } from "@/lib/global-toast";
+import { isMediaFallbackRefusal } from "@/lib/media-fallback-refusal";
 
 /**
  * The app's MutationCache (`main.tsx`): what every write does after it settles.
@@ -24,6 +25,8 @@ export function createAppMutationCache(client: () => QueryClient): MutationCache
         (mutation.options.meta as { suppressGlobalErrorToast?: boolean } | undefined)
           ?.suppressGlobalErrorToast === true;
       if (suppressGlobalErrorToast) return;
+      // A refused media fallback is said under its Settings field (#3020), never twice.
+      if (isMediaFallbackRefusal(error)) return;
 
       /* An AI-disabled refusal is a platform state, not a fault. FR-009 adds
          ``detail.code`` precisely so a client can render the state instead of

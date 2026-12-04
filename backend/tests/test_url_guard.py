@@ -568,3 +568,106 @@ def test_openaev_stats_counted():
     guard_urls(f"[x]({AEV}/admin/payloads/{UUID})", [AEV], stats_out=stats)
     assert stats.detected == 1
     assert stats.corrected == 1
+
+
+# ---------------------------------------------------------------------------
+# #3519: the id resolver takes a full id only; doubled hosts; JSON answers
+# ---------------------------------------------------------------------------
+
+
+def test_a_short_id_prefix_on_the_resolver_is_demoted():
+    out = guard_urls(f"[the malware]({BASE}/dashboard/id/8b3cbfca)", [BASE])
+    assert "/dashboard/id/8b3cbfca" not in out
+    assert out == f"[the malware]({BASE}/dashboard/search/the%20malware)"
+    raw = guard_urls(f"See {BASE}/dashboard/id/8b3cbfca.", [BASE])
+    assert raw == f"See `{BASE}/dashboard/id/8b3cbfca`."
+
+
+@pytest.mark.parametrize("entity_id", [UUID, UUID.upper(), f"malware--{UUID}", f"intrusion-set--{UUID}"])
+def test_a_full_id_or_stix_id_on_the_resolver_is_kept(entity_id):
+    text = f"[x]({BASE}/dashboard/id/{entity_id})"
+    assert guard_urls(text, [BASE]) == text
+
+
+def test_a_doubled_host_is_rebuilt_on_the_platform_base():
+    base = "https://ctem.octi.example"
+    text = f"[case](https://ctem.ctem.octi.example/dashboard/id/{UUID})"
+    assert guard_urls(text, [base]) == f"[case]({base}/dashboard/id/{UUID})"
+
+
+def test_a_sibling_subdomain_is_never_taken_for_the_platform():
+    text = f"[x](https://other.octi.example/dashboard/id/{UUID})"
+    assert guard_urls(text, ["https://octi.example"]) == text
+
+
+def test_a_structured_briefing_source_ref_is_repaired_or_dropped():
+    base = "https://ctem.octi.example"
+    payload = {
+        "key_findings": [
+            {"title": "a", "source_ref": {"label": "A", "url": f"https://ctem.ctem.octi.example/dashboard/id/{UUID}"}},
+            {"title": "b", "source_ref": {"label": "B", "url": f"{base}/dashboard/id/8b3cbfca"}},
+            {"title": "c", "source_ref": {"label": "C", "url": f"{base}/dashboard/id/malware--{UUID}"}},
+        ],
+        "summary": f"See {base}/dashboard/id/8b3cbfca for details.",
+    }
+    out = json.loads(url_guard.guard_json_urls(json.dumps(payload), [base]))
+    refs = [f["source_ref"] for f in out["key_findings"]]
+    assert refs[0] == {"label": "A", "url": f"{base}/dashboard/id/{UUID}"}
+    assert refs[1] == {"label": "B"}, "a dead link is dropped, the label stays"
+    assert refs[2] == {"label": "C", "url": f"{base}/dashboard/id/malware--{UUID}"}
+    assert out["summary"] == f"See `{base}/dashboard/id/8b3cbfca` for details."
+
+
+def test_a_structured_answer_with_valid_links_is_returned_as_written():
+    text = json.dumps({"source_ref": {"url": f"{BASE}/dashboard/id/{UUID}"}})
+    assert url_guard.guard_json_urls(text, [BASE]) is text
+    assert url_guard.guard_json_urls("not json /dashboard/id/x", [BASE]) == "not json /dashboard/id/x"
+
+
+def test_a_structured_answer_leaves_its_inline_and_fenced_code_as_written():
+    """A string value is guarded like answer text: its code spans are skipped."""
+    inline = f"Run `curl {BASE}/dashboard/id/8b3cbfca` then open {BASE}/dashboard/id/8b3cbfca."
+    fenced = f"```\n{BASE}/dashboard/id/{UUID}\n```"
+    code_only = f"`{BASE}/dashboard/id/{UUID}`"
+    payload = {"steps": inline, "snippet": fenced, "ref": code_only}
+    out = json.loads(url_guard.guard_json_urls(json.dumps(payload), [BASE]))
+    assert out["steps"] == f"Run `curl {BASE}/dashboard/id/8b3cbfca` then open `{BASE}/dashboard/id/8b3cbfca`."
+    assert out["snippet"] == fenced
+    assert out["ref"] == code_only
+
+
+def test_a_structured_answer_keeps_a_field_its_schema_requires():
+    """A dead URL in a required field is demoted in place, never removed."""
+    schema = {
+        "type": "object",
+        "required": ["url"],
+        "properties": {"url": {"type": "string"}, "links": {"type": "array", "minItems": 1}},
+    }
+    dead = f"{BASE}/dashboard/id/8b3cbfca"
+    text = json.dumps({"url": dead, "links": [dead]})
+    out = json.loads(url_guard.guard_json_urls(text, [BASE], schema=schema))
+    assert set(out) == {"url", "links"}
+    assert len(out["links"]) == 1
+    assert out["url"] == f"`{dead}`"
+    # Without a schema, or when the field is optional, it is removed.
+    assert json.loads(url_guard.guard_json_urls(text, [BASE])) == {"links": []}
+
+
+def test_finalize_guards_an_openaev_only_structured_result():
+    """A structured result whose only platform link is an OpenAEV route is guarded."""
+    import asyncio
+
+    text = json.dumps({"url": f"{AEV}/admin/exercises/{UUID}"})
+
+    async def bases() -> list[str]:
+        return [AEV]
+
+    out = asyncio.run(url_guard.finalize_platform_links(text, bases, json_payload=True))
+    assert json.loads(out) == {"url": f"{AEV}/admin/simulations/{UUID}"}
+    # Answer text the chat flags as JSON but that does not parse is guarded as text.
+    prose = f"See [x]({BASE}/dashboard/id/8b3cbfca)."
+
+    async def cti() -> list[str]:
+        return [BASE]
+
+    assert "8b3cbfca)" not in asyncio.run(url_guard.finalize_platform_links(prose, cti, json_payload=True))

@@ -8,6 +8,8 @@
  * pill reads and writes them in the browser's storage.
  */
 
+import { CASES_DEMO_PARAM } from "./cases-demo-param";
+
 /** One saved view: its name and the query string it opens. */
 export type CaseSavedView = { id: string; name: string; query: string };
 
@@ -20,9 +22,12 @@ export const CASE_SAVED_VIEWS_MAX = 20;
 /** The longest name kept. */
 const CASE_SAVED_VIEW_NAME_MAX = 60;
 
-/** The parameters a view keeps: the state tab and the table's own (`c_`), the page number aside. */
+/**
+ * The parameters a view keeps: the state tab and the table's own (`c_`), the page number aside,
+ * and never the hidden demo route (`c_demo`, #3549): no saved view carries a demo state.
+ */
 function keptParam(key: string): boolean {
-  return key === "state" || (key.startsWith("c_") && key !== "c_page");
+  return key === "state" || (key.startsWith("c_") && key !== "c_page" && key !== CASES_DEMO_PARAM);
 }
 
 /** The parameters a view replaces when it opens: its own, and the page number (back to page 1). */

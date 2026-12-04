@@ -2561,7 +2561,7 @@ def build_tools(
         return ToolResult(tool_call_id="", content=answer, files=[file_ref])
 
     async def upload_google_drive_file(
-        file_id: str,
+        file_id: str = "",
         folder_id: str = "",
         filename: str = "",
         file_context: FileContext | None = None,
@@ -2573,7 +2573,10 @@ def build_tools(
         if err:
             return err
         if not files:
-            return "Error: file_id is required (a file attached to or generated in this conversation)."
+            return (
+                "Error: give file_id (a file attached to or generated in this conversation) "
+                "or workspace_path (a file of the sandbox workspace)."
+            )
         data, upload_name, mime = files[0]
         name = filename.strip() or upload_name
         async with _client() as client:
@@ -3705,7 +3708,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="upload_google_drive_file",
-            description="Upload a REAL file (attached to, generated in, or downloaded into this conversation - pass its file_id) to Google Drive, byte-for-byte. Returns the new Drive file ID and its links.",
+            description="Upload a REAL file (attached to, generated in, or downloaded into this conversation - pass its file_id, or workspace_path for a sandbox workspace file) to Google Drive, byte-for-byte. Returns the new Drive file ID and its links.",
             input_schema={
                 "type": "object",
                 "properties": {
@@ -3724,10 +3727,11 @@ def build_tools(
                         "default": "",
                     },
                 },
-                "required": ["file_id"],
+                "required": [],
             },
             source="integration:google",
             priority=2,
+            workspace_files=("file_id",),
         ),
         # ── Google Docs ──
         *docs.definitions(),

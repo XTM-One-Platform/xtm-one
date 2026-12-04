@@ -24,8 +24,9 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import String, cast, select, text, update
+from sqlalchemy import String, and_, cast, func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.models.ctem_case import CLOSED_STATES, OPEN_STATES, CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.services import ctem_case_version_history as version_history
@@ -35,6 +36,7 @@ from app.services.ctem_fixed_version import fold_by_platform
 
 if TYPE_CHECKING:
     from app.services.ctem_case_loop import PendingEvents
+    from app.services.ctem_case_split_inherit import Inheritance
 
 #: Most cases one list page returns.
 MAX_PAGE = 200
@@ -125,14 +127,18 @@ def _split_member(member_id: str) -> tuple[str, str]:
     return source, external_id
 
 
-async def _scope_cases(db: AsyncSession, organization_id: uuid.UUID, vertical: str) -> list[CtemCase]:
-    return list(
-        (
-            await db.execute(
-                select(CtemCase).where(CtemCase.organization_id == organization_id, CtemCase.vertical == vertical)
-            )
-        ).scalars()
-    )
+async def _scope_cases(
+    db: AsyncSession, organization_id: uuid.UUID, vertical: str, *, include_demo: bool = False
+) -> list[CtemCase]:
+    """The cases of one vertical; a demo case (#3475) only with *include_demo* (the list's filter).
+
+    The recompute, the split, the merge and the counts never see a demo case: it shares
+    its source's members and keys, so a source read must never move it.
+    """
+    query = select(CtemCase).where(CtemCase.organization_id == organization_id, CtemCase.vertical == vertical)
+    if not include_demo:
+        query = query.where(CtemCase.demo.is_(False))
+    return list((await db.execute(query)).scalars())
 
 
 async def _members(db: AsyncSession, case_ids: list[uuid.UUID]) -> dict[uuid.UUID, list[CtemCaseIssue]]:
@@ -264,9 +270,15 @@ async def apply_recompute(
             # The folded upgrade target moved: the case keeps its members and takes the new key (CTEM-11).
             case.keys = [*(case.keys or []), *(k for k in plan.add_keys if k not in (case.keys or []))]
             if plan.remediation is not None:
+                held = case.fixed_version
                 case.title = plan.remediation.title
                 case.fixed_version = plan.remediation.fixed_version
                 case.fixed_versions = dict(plan.remediation.fixed_versions)
+                if case.fixed_version and case.fixed_version != held:
+                    # Its open decisions were filed for the old target: each says so and is marked stale (#3484).
+                    from app.services.ctem_decision_retarget import flag_open_decisions
+
+                    await flag_open_decisions(db, case, old=held, new=case.fixed_version, now=now)
             for key in plan.add_keys:
                 db.add(_event(case.id, actor, "retargeted", to_value=key, at=now))
         for member_id in plan.add:
@@ -321,9 +333,15 @@ async def apply_recompute(
             counts["resolved" if plan.new_state == "resolved" else "reopened"] += 1
             if plan.evidence in (rules.FIXED_IN_INVENTORY, rules.ALL_FIXED_BELOW_RUNNING):
                 case.resolution_kind = "fixed"
+            closing = plan.new_state == "resolved" and case.state in OPEN_STATES
             case.state = plan.new_state
             case.state_since = now
             _state_event(case, events, now)
+            if closing:
+                # A system close waits on nobody, as the loop's and a person's (#3560); a reopen cancels nothing.
+                await cancel_on_close(
+                    db, case, state="resolved", actor=rules.SYSTEM_ACTOR, actor_kind="system", now=now
+                )
         # The source issues this read sees escalate the case, never relax it; a case of signals alone
         # keeps the severity of its decision record (ctem_case_loop.open_from_signal).
         still_open = [
@@ -423,6 +441,8 @@ async def remap_members(
             case.state = "resolved"
             case.state_since = now
             _state_event(case, events, now)
+            # Nothing is left to act on: its open items and timers end with it (#3560).
+            await cancel_on_close(db, case, state="resolved", actor=rules.SYSTEM_ACTOR, actor_kind="system", now=now)
             counts["resolved"] += 1
     await db.flush()
     return counts
@@ -449,6 +469,15 @@ async def _source_signal(
     inp = ctem_source_signals.signal_of(issue, fix)
     if inp is None:
         return None, False
+    from app.services.ctem_signal_sources import excluded_sources, reader_excluded, source_key
+
+    # #2583 note of 27 Nov 2026: the reader honours the source switches, read once per session.
+    cache = db.info.setdefault("ctem_excluded_sources", {})
+    if organization_id not in cache:
+        cache[organization_id] = await excluded_sources(db, organization_id)
+    if reader_excluded(cache[organization_id], inp.trigger_path, inp.source_provider):
+        return None, False
+    inp.evidence[ctem_signals.SOURCE_KEY_EVIDENCE] = source_key(inp.source_provider, "cases_reader")
     async with db.begin_nested():
         row, created = await ctem_signals.record_signal(
             db,
@@ -494,7 +523,11 @@ async def expire_acceptances(db: AsyncSession, *, now: datetime | None = None) -
     """Return every case whose accepted risk expired to ``new``; answers how many."""
     now = now or datetime.now(UTC)
     rows = (
-        await db.execute(select(CtemCase).where(CtemCase.state == "accepted_risk", CtemCase.accepted_until <= now))
+        await db.execute(
+            select(CtemCase).where(
+                CtemCase.state == "accepted_risk", CtemCase.accepted_until <= now, CtemCase.demo.is_(False)
+            )
+        )
     ).scalars()
     expired = 0
     for case in rows:
@@ -592,10 +625,15 @@ async def update_case(
         answered = False
         if resolution_kind == rules.DISMISSED and actor_kind != "user":
             dismissal = await dismissal_answer(db, case.id)
+        trigger_path = getattr(case, "trigger_path", None)
         if (
             state in ("resolved", "mitigated_watching")
             and actor_kind != "user"
-            and (state == "mitigated_watching" or getattr(case, "validation_plan", False))
+            and (
+                state == "mitigated_watching"
+                or getattr(case, "validation_plan", False)
+                or trigger_path == rules.CONTROL_DECAY_PATH
+            )
             and not rules.passing(rules.latest_validation(getattr(case, "validations", None)))
         ):
             answered = await close_without_retest_answered(db, case.id)
@@ -613,6 +651,7 @@ async def update_case(
             close_without_retest_answered=answered,
             resolution_kind=resolution_kind,
             dismissal_answered=dismissal is not None,
+            trigger_path=trigger_path,
         )
     if new_owner != case.owner_user_id:
         db.add(
@@ -667,6 +706,9 @@ async def update_case(
         case.state_since = now
         if resolution_kind is not None:
             case.resolution_kind = resolution_kind
+        elif state == "resolved":
+            # A resolved case always says how it was closed (#2675).
+            case.resolution_kind = rules.derived_resolution_kind(getattr(case, "validations", None))
         elif state in OPEN_STATES:
             # Reopened: how it was closed no longer applies (as the loop's own reopen does).
             case.resolution_kind = None
@@ -688,20 +730,35 @@ CLOSED_TIMER_OUTCOME = "cancelled: CTEM case {case_id} moved to {state}"
 
 
 async def cancel_on_close(
-    db: AsyncSession, case: CtemCase, *, state: str, actor: str, actor_kind: str, now: datetime
+    db: AsyncSession,
+    case: CtemCase,
+    *,
+    state: str,
+    actor: str,
+    actor_kind: str,
+    now: datetime,
+    closed_at: datetime | None = None,
 ) -> int:
-    """Cancel the open work items and armed timers of a case a person or an agent just closed (#2494).
+    """Cancel the open work items and armed timers of a case a person, an agent or the loop just closed (#2494, #3337).
 
     A closed case waits on nobody: its pending gates leave the bell and its loop
     items and reminders stop, as a delete and a retired-asset resolve already do
     (one helper, ``ctem_case_delete.cancel_case_work``). An agent closing the case
     from the run that answers one of its items keeps that held item, to complete it
     itself. A reopen (an expired acceptance, a manual reopen) files fresh items.
+    *closed_at* (the cleanup of an earlier close, #3560): only the items, timers and
+    evidence requests filed at or before it end; what came after is new work.
     Answers how many items were cancelled.
     """
     from app.services.ctem_case_delete import cancel_case_work
 
-    who = f"a person ({actor})" if actor_kind == "user" else f"{actor_kind} {actor}"
+    if actor_kind == "user":
+        who = f"a person ({actor})"
+    elif actor_kind == "system":
+        # The loop's own close (a rescan at source, a passing validation, #3337).
+        who = "the platform"
+    else:
+        who = f"{actor_kind} {actor}"
     items, _ = await cancel_case_work(
         db,
         case,
@@ -709,8 +766,220 @@ async def cancel_on_close(
         timer_outcome=CLOSED_TIMER_OUTCOME.format(case_id=case.id, state=state),
         now=now,
         keep_held=actor_kind != "user",
+        # The close is the decision: its cancelled loop item counts (#3251).
+        count_decision=True,
+        filed_before=closed_at,
     )
+    if actor_kind == "system":
+        # A case the platform closed asks no more facts (#3560): a reopen files fresh requests.
+        await answer_open_evidence_requests(db, case, now=now, asked_before=closed_at)
     return len(items)
+
+
+#: The answer written on an evidence request a system close made obsolete (#3560).
+OBSOLETE_EVIDENCE_REQUEST = "obsolete: case closed by the platform"
+
+
+async def answer_open_evidence_requests(
+    db: AsyncSession, case: CtemCase, *, now: datetime, asked_before: datetime | None = None
+) -> int:
+    """Answer every open evidence request of *case* as obsolete (#3560); answers how many.
+
+    One ``evidence_request`` event ``answered`` per open request, naming the same thing
+    (``ctem_gate_order.open_evidence_requests`` then lists none), its evidence
+    :data:`OBSOLETE_EVIDENCE_REQUEST`. With *asked_before*, a request last opened after it
+    is new and stays open. The caller commits.
+    """
+    from app.services.ctem_gate_order import open_evidence_requests
+
+    rows = await db.execute(
+        select(CtemCaseEvent)
+        .where(CtemCaseEvent.case_id == case.id, CtemCaseEvent.kind == "evidence_request")
+        .order_by(CtemCaseEvent.at.asc())
+    )
+    history = list(rows.scalars())
+    pending = open_evidence_requests(history)
+    if asked_before is not None:
+        bound = rules.as_utc(asked_before)
+        opened: dict[str, datetime | None] = {}
+        for event in history:
+            if event.to_value != "answered":
+                opened[" ".join(str(event.reason or "").lower().split())] = rules.as_utc(event.at)
+        pending = [
+            what
+            for what in pending
+            if (at := opened.get(" ".join(what.lower().split()))) is None or bound is None or at <= bound
+        ]
+    for what in pending:
+        db.add(
+            _event(
+                case.id,
+                rules.SYSTEM_ACTOR,
+                "evidence_request",
+                to_value="answered",
+                reason=what,
+                evidence=OBSOLETE_EVIDENCE_REQUEST,
+                at=now,
+            )
+        )
+    return len(pending)
+
+
+#: Most closed cases one sweep heals (#3560).
+ORPHAN_HEAL_BATCH = 200
+
+
+async def cancel_orphaned_close_work(
+    db: AsyncSession, *, now: datetime | None = None, batch: int = ORPHAN_HEAL_BATCH
+) -> int:
+    """End the work a close left open on a closed case (#3560); answers how many cases were healed.
+
+    The closes before #3337 and #3563 cancelled nothing, so a case already in a closed state
+    can still carry open ``ctem:`` items (a gate on the bell, a loop item going overdue). A
+    closed case with an open item filed (created, or requeued) at or before its close (``state_since``) gets
+    :func:`cancel_on_close` as the system actor: its open items and armed timers end, a held
+    item (a run's or an active flow's) stays with it, its open evidence requests are answered.
+    An item, a timer or an evidence request filed after the close is new work: it never
+    selects the case and the heal leaves it open. Idempotent: a healed case has no such
+    item left. At most *batch* cases per call. The caller commits.
+    """
+    from app.models.flow_run import FLOW_RUN_ACTIVE_STATUSES, FlowRun
+    from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
+    from app.services.ctem_case_delete import filed_at
+    from app.services.work_item_ctem_case import CTEM_KEY_PREFIX, case_id_of
+
+    now = now or datetime.now(UTC)
+    flow_holds = (
+        select(FlowRun.id)
+        .where(
+            FlowRun.status.in_(FLOW_RUN_ACTIVE_STATUSES),
+            FlowRun.trigger_context["work_item_id"].astext == cast(WorkItem.id, String),
+        )
+        .exists()
+    )
+    rows = (
+        await db.execute(
+            select(WorkItem.correlation_key, WorkItem.payload, WorkItem.created_at).where(
+                WorkItem.status.notin_(WORK_ITEM_TERMINAL_STATUSES),
+                WorkItem.correlation_key.startswith(CTEM_KEY_PREFIX),
+                # A held item stays with its run: it never selects its case again.
+                or_(
+                    WorkItem.status.notin_(("claimed", "in_progress")),
+                    and_(WorkItem.claimed_by_run_id.is_(None), ~flow_holds),
+                ),
+            )
+        )
+    ).all()
+    oldest: dict[uuid.UUID, datetime] = {}
+    for key, payload, created in rows:
+        case_id = case_id_of(key, payload)
+        # A requeue files the item again: an item put back after the close is new work.
+        created_at = filed_at(created, payload)
+        if case_id is None or created_at is None:
+            continue
+        if case_id not in oldest or created_at < oldest[case_id]:
+            oldest[case_id] = created_at
+    if not oldest:
+        return 0
+    cases = (
+        (await db.execute(select(CtemCase).where(CtemCase.id.in_(list(oldest)), CtemCase.state.in_(CLOSED_STATES))))
+        .scalars()
+        .all()
+    )
+    healed = 0
+    for case in cases:
+        if healed >= batch:
+            break
+        closed_at = rules.as_utc(case.state_since)
+        if closed_at is None or oldest[case.id] > closed_at:
+            continue
+        await cancel_on_close(
+            db, case, state=case.state, actor=rules.SYSTEM_ACTOR, actor_kind="system", now=now, closed_at=closed_at
+        )
+        healed += 1
+    return healed
+
+
+def _request_key(column: Any) -> Any:
+    """SQL twin of the key ``open_evidence_requests`` matches a request on: trimmed, lower case, spaces folded."""
+    return func.lower(func.trim(func.regexp_replace(func.coalesce(column, ""), r"\s+", " ", "g")))
+
+
+async def answer_orphaned_evidence_requests(
+    db: AsyncSession, *, now: datetime | None = None, batch: int = ORPHAN_HEAL_BATCH
+) -> int:
+    """Answer the evidence requests a close left open on a closed case (#3589); answers how many cases were healed.
+
+    A case the platform closed after #3337 and before #3567 had its items cancelled and its
+    evidence requests left open, so no open item selects it for :func:`cancel_orphaned_close_work`.
+    A closed case whose newest ``state`` event is the platform's close (system actor, to its
+    current state) and whose request's newest event is ``open`` and at or before that close
+    (``state_since``) gets :func:`answer_open_evidence_requests` bounded by that close, as the
+    system actor: a request opened after the close is new and stays open, and never selects the
+    case. A case a person or an agent closed keeps its requests open, as :func:`cancel_on_close`
+    does, and is never selected. Idempotent: an answered request has a newer event. At most
+    *batch* cases per call. The caller commits.
+    """
+    now = now or datetime.now(UTC)
+    closed, later_state = aliased(CtemCaseEvent), aliased(CtemCaseEvent)
+    closed_by_platform = (
+        select(closed.id)
+        .where(
+            closed.case_id == CtemCase.id,
+            closed.kind == "state",
+            closed.to_value == CtemCase.state,
+            closed.actor == rules.SYSTEM_ACTOR,
+            ~select(later_state.id)
+            .where(later_state.case_id == closed.case_id, later_state.kind == "state", later_state.at > closed.at)
+            .exists(),
+        )
+        .exists()
+    )
+    opened, later = aliased(CtemCaseEvent), aliased(CtemCaseEvent)
+    newer = (
+        select(later.id)
+        .where(
+            later.case_id == opened.case_id,
+            later.kind == "evidence_request",
+            later.at > opened.at,
+            _request_key(later.reason) == _request_key(opened.reason),
+        )
+        .exists()
+    )
+    still_open = (
+        select(opened.id)
+        .where(
+            opened.case_id == CtemCase.id,
+            opened.kind == "evidence_request",
+            or_(opened.to_value.is_(None), opened.to_value != "answered"),
+            # A blank request is never listed open (``open_evidence_requests``): it would select forever.
+            _request_key(opened.reason) != "",
+            opened.at <= CtemCase.state_since,
+            ~newer,
+        )
+        .exists()
+    )
+    cases = (
+        (
+            await db.execute(
+                select(CtemCase)
+                .where(
+                    CtemCase.state.in_(CLOSED_STATES),
+                    CtemCase.state_since.is_not(None),
+                    closed_by_platform,
+                    still_open,
+                )
+                .limit(batch)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    healed = 0
+    for case in cases:
+        if await answer_open_evidence_requests(db, case, now=now, asked_before=rules.as_utc(case.state_since)):
+            healed += 1
+    return healed
 
 
 async def create_manual_case(
@@ -725,8 +994,16 @@ async def create_manual_case(
     reason: str | None = None,
     events: PendingEvents | None = None,
     now: datetime | None = None,
+    inherit: bool = True,
+    report: Inheritance | None = None,
 ) -> CtemCase:
     """Split open issues out of their cases into a new manual case (``dev-docs/ctem-cases.md`` section 5).
+
+    *inherit* (default true) copies the loop context the source cases agree on to
+    the new case (#3111, ``ctem_case_split_inherit``): threat package with its
+    analyst review, validation scenario, treatment plan, risk, tickets and
+    validation results. *report*, when given, is filled with what was inherited
+    and what the source cases differ on.
 
     *events* collects ``ctem_case.opened`` for the new case, published by the
     caller after its commit; without it the scheduled backfill announces it.
@@ -752,6 +1029,8 @@ async def create_manual_case(
     if unknown:
         raise rules.CaseRuleError(f"not an open issue of a case: {', '.join(unknown[:5])}")
     moved = [by_member[m] for m in wanted]
+    origins = [cases[cid] for cid in dict.fromkeys(r.case_id for r in moved)]
+    history = await events_of(db, [c.id for c in origins]) if inherit else {}
     case = CtemCase(
         id=uuid.uuid4(),
         organization_id=organization_id,
@@ -771,6 +1050,14 @@ async def create_manual_case(
         db.add(CtemCaseIssue(case_id=case.id, source=row.source, external_id=row.external_id, open=True))
         await db.delete(row)
     db.add(_event(case.id, actor, "created", to_value="manual", reason=reason, at=now))
+    if inherit:
+        from app.services import ctem_case_split_inherit as split_inherit
+
+        done = split_inherit.inherit(db, case, origins, history, actor=actor, now=now)
+        if report is not None:
+            report.sources, report.inherited, report.not_inherited = done.sources, done.inherited, done.not_inherited
+    elif report is not None:
+        report.enabled = False
     announce(db, case, events, now, reason="manual split")
     for source_id, ids in left.items():
         source = cases[source_id]
@@ -790,8 +1077,12 @@ async def merge_cases(
     actor: str,
     reason: str | None = None,
     now: datetime | None = None,
+    audit_user: Any = None,
 ) -> CtemCase:
     """Merge cases into *target_id* (``dev-docs/ctem-cases.md`` section 5, manual merge).
+
+    *audit_user*, the person the merge is made for (a ``User``), gets one audit row per
+    merged-away case (#2880): its id, title, path, the survivor, the actor and the reason.
 
     The surviving case keeps its state, owner and due date; it takes every key,
     pinned issue, member and history event of the merged cases, so a recompute
@@ -816,11 +1107,19 @@ async def merge_cases(
     held = {f"{r.source}:{r.external_id}" for r in members[target_id]}
     keys = list(target.keys or [])
     pinned = list(target.pinned_issues or [])
+    tickets = [dict(t) for t in (target.tickets or []) if isinstance(t, dict)]
     for source_id in wanted:
         source = cases[source_id]
         for key in source.keys or []:
             if key not in keys:
                 keys.append(key)
+        # The merged case's tickets move to the survivor with their sync records (#3112): the sync keeps them.
+        held_tickets = {(t.get("integration"), t.get("key")) for t in tickets if t.get("key")}
+        for ticket in source.tickets or []:
+            if not isinstance(ticket, dict) or not ticket.get("key"):
+                continue
+            if (ticket.get("integration"), ticket.get("key")) not in held_tickets:
+                tickets.append(dict(ticket))
         for member_id in source.pinned_issues or []:
             if member_id not in pinned:
                 pinned.append(member_id)
@@ -847,17 +1146,40 @@ async def merge_cases(
                 at=now,
             )
         )
+        if audit_user is not None:
+            from app.services.audit import log_audit
+
+            await log_audit(
+                db,
+                user=audit_user,
+                action="merge",
+                entity_type="ctem_case",
+                entity_id=source_id,
+                entity_name=source.title[:255] if source.title else None,
+                summary=f"Merged CTEM case {source.title!r} into {target_id}",
+                details={
+                    "into": str(target_id),
+                    "actor": actor,
+                    "reason": reason,
+                    "trigger_path": source.trigger_path,
+                    "merged_at": now.isoformat(),
+                },
+            )
         await db.delete(source)
     target.keys = keys
     target.pinned_issues = pinned
+    target.tickets = tickets[-20:]
     return target
 
 
 async def list_cases(
-    db: AsyncSession, *, organization_id: uuid.UUID, vertical: str
+    db: AsyncSession, *, organization_id: uuid.UUID, vertical: str, include_demo: bool = False
 ) -> list[tuple[CtemCase, list[CtemCaseIssue]]]:
-    """Every case of one vertical with its members; ``ctem_cases_view`` filters it per viewer."""
-    cases = await _scope_cases(db, organization_id, vertical)
+    """Every case of one vertical with its members; ``ctem_cases_view`` filters it per viewer.
+
+    *include_demo* adds the demo cases (#3475): the list's "Show demo cases" filter only.
+    """
+    cases = await _scope_cases(db, organization_id, vertical, include_demo=include_demo)
     members = await _members(db, [c.id for c in cases])
     return [(c, members[c.id]) for c in cases]
 
@@ -892,6 +1214,29 @@ async def events_of(db: AsyncSession, case_ids: list[uuid.UUID]) -> dict[uuid.UU
     )
     for row in rows.scalars():
         out.setdefault(row.case_id, []).append(row)
+    return out
+
+
+async def measure_events_of(db: AsyncSession, case_ids: list[uuid.UUID]) -> dict[uuid.UUID, list[Any]]:
+    """The history the loop measures read (#3164): ``kind``, ``to_value`` and ``at`` per event, oldest first.
+
+    :func:`events_of` with four columns instead of whole rows: the measures never read an
+    event's reason, evidence or payload, and loading them for every visible case held the
+    measures read at 0.8 s to 1.1 s on ctem.one.
+    """
+    from types import SimpleNamespace
+
+    out: dict[uuid.UUID, list[Any]] = {cid: [] for cid in case_ids}
+    if not case_ids:
+        return out
+    event = CtemCaseEvent
+    rows = await db.execute(
+        select(event.case_id, event.kind, event.to_value, event.at)
+        .where(event.case_id.in_(case_ids))
+        .order_by(event.at.asc())
+    )
+    for case_id, kind, to_value, at in rows.all():
+        out.setdefault(case_id, []).append(SimpleNamespace(case_id=case_id, kind=kind, to_value=to_value, at=at))
     return out
 
 
@@ -931,20 +1276,24 @@ async def case_ids_for_validation_ref(
     if not wanted_provider or not wanted_ref:
         return []
     rows = await db.execute(
-        select(CtemCase.id, CtemCase.validations).where(
-            CtemCase.organization_id == organization_id, CtemCase.state.in_(OPEN_STATES)
+        select(CtemCase.id, CtemCase.validations, CtemCase.demo).where(
+            CtemCase.organization_id == organization_id,
+            CtemCase.state.in_(OPEN_STATES),
+            # A staged demo is never matched; a copy gone live (#3528) is, as in production.
+            or_(CtemCase.demo.is_(False), CtemCase.demo_live.is_(True)),
         )
     )
     found: list[uuid.UUID] = []
-    for case_id, validations in rows.all():
+    copies: list[uuid.UUID] = []
+    for case_id, validations, demo in rows.all():
         if any(
             isinstance(v, dict) and v.get("provider") == wanted_provider and v.get("ref") == wanted_ref
             for v in validations or []
         ):
-            found.append(case_id)
-            if len(found) >= limit:
-                break
-    return found
+            (copies if demo else found).append(case_id)
+    # A copy reset to mobilize keeps its source's validations: a ref both name is the source's
+    # simulation, so a production case wins; a live copy answers only a ref no production case names.
+    return (found or copies)[: max(1, limit)]
 
 
 @dataclass(frozen=True)

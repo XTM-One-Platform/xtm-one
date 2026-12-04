@@ -16,7 +16,7 @@
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, StrictBool, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, FiniteFloat, StrictBool, model_validator
 
 # ---------------------------------------------------------------------------
 # Output extraction
@@ -198,6 +198,20 @@ EVALUATION_RUN_MODES: tuple[str, ...] = ("parallel", "sequential")
 # endpoints cannot drift apart.
 MAX_BULK_RUN_IDS = 200
 
+#: The most score columns an evaluation's Activity tab keeps: an evaluation offers
+#: the three overall scores and its family's quality metrics, a few dozen at most.
+MAX_ACTIVITY_COLUMNS = 32
+
+#: The Activity tab's score columns, shared by everyone who opens the evaluation:
+#: overall scores (``judge``, ``quality``, ``performance``), ``cost`` and metric keys, in the
+#: order they were picked, each once. A key the tab does not offer is not shown, so
+#: none is refused for being unknown: a family change or a retired metric leaves it.
+ActivityColumns = Annotated[
+    list[Annotated[str, Field(min_length=1, max_length=128)]],
+    Field(max_length=MAX_ACTIVITY_COLUMNS),
+    AfterValidator(lambda keys: list(dict.fromkeys(keys))),
+]
+
 
 def _retired_quality_weight() -> Any:
     """``quality_weight`` weighed the overall score that was retired, and nothing scores
@@ -288,6 +302,8 @@ class CreateEvaluationRequest(BaseModel):
     # `null` re-adds every metric the author removed.
     overall_quality_metrics: list[str] | None = None
     overall_performance_metrics: list[str] | None = None
+    # The Activity tab's score columns; null shows the family's defaults.
+    activity_columns: ActivityColumns | None = None
     # The placebo-controlled method; null runs without placebo arms.
     placebo_config: PlaceboConfig | None = None
 
@@ -350,6 +366,8 @@ class UpdateEvaluationRequest(BaseModel):
     # `[]` composes from none, a subset refines. Never normalised.
     overall_quality_metrics: list[str] | None = None
     overall_performance_metrics: list[str] | None = None
+    # The Activity tab's score columns: `null` brings back the family's defaults.
+    activity_columns: ActivityColumns | None = None
     # The placebo-controlled method: `null` removes it. Its fit with the
     # execution mode is checked by the route, on the row as the update leaves it.
     placebo_config: PlaceboConfig | None = None
@@ -397,6 +415,91 @@ class EvaluationFlowSummary(BaseModel):
     name: str
     tags: dict | None = None
     is_baseline: bool = False
+
+
+class EvaluationExternalSubjectSummary(BaseModel):
+    """An external subject of the evaluation (#2508): a bare model it defines itself."""
+
+    id: str
+    kind: str
+    name: str
+    system_prompt: str | None = None
+    temperature: float | None = None
+    tags: dict | None = None
+    is_baseline: bool = False
+
+
+class CreateExternalSubjectRequest(BaseModel):
+    """An external subject (#2508): a bare model (the entry's prompt and files
+    handed to a model, nothing else) or imported answers (collected outside the
+    platform and imported by hand, never run).
+
+    A bare model's ``system_prompt`` and ``temperature`` shape every answer and
+    are fixed at creation: a different setup is a new subject. Imported answers
+    take neither.
+    """
+
+    model_config = {"extra": "forbid"}
+
+    kind: Literal["bare_model", "imported_answers"] = "bare_model"
+    name: str = Field(..., min_length=1, max_length=200)
+    # Blank or absent: no system message, as a person typing in a chat.
+    system_prompt: str | None = Field(None, max_length=100_000)
+    # Absent: the vendors' default, 1.0.
+    temperature: float | None = Field(None, ge=0.0, le=2.0)
+
+    @model_validator(mode="after")
+    def _imported_answers_take_no_setup(self) -> "CreateExternalSubjectRequest":
+        if self.kind == "imported_answers" and (
+            (self.system_prompt and self.system_prompt.strip()) or self.temperature is not None
+        ):
+            raise ValueError("Imported answers take no system prompt or temperature: nothing runs them")
+        return self
+
+
+class AnswerSheetFile(BaseModel):
+    id: str
+    filename: str
+
+
+class AnswerSheetEntry(BaseModel):
+    """One entry an import can answer, named by its dataset and position."""
+
+    dataset_id: str
+    dataset_name: str
+    position: int
+    description: str | None = None
+    input_prompt: str
+    files: list[AnswerSheetFile] = []
+
+
+class ImportedAnswerItem(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    dataset_id: str
+    position: int = Field(..., ge=0)
+    answer: str = Field(..., max_length=1_000_000)
+
+
+class ImportAnswersRequest(BaseModel):
+    """Answers collected outside the platform (#2508), one per entry answered.
+
+    ``label`` says where they come from (``ChatGPT app, GPT-5``): the run's
+    model column shows it.
+    """
+
+    model_config = {"extra": "forbid"}
+
+    label: str = Field(..., min_length=1, max_length=100)
+    answers: list[ImportedAnswerItem] = Field(..., min_length=1, max_length=10_000)
+
+
+class UpdateExternalSubjectRequest(BaseModel):
+    """Rename an external subject; what shapes its answers never changes."""
+
+    model_config = {"extra": "forbid"}
+
+    name: str = Field(..., min_length=1, max_length=200)
 
 
 class EvaluationFamilyConflict(BaseModel):
@@ -449,6 +552,8 @@ class EvaluationResponse(BaseModel):
     agents: list[EvaluationAgentSummary] = []
     # Flow subjects (#8257): never in ``agent_ids`` or ``agents``.
     flows: list[EvaluationFlowSummary] = []
+    # External subjects (#2508), bare models: never in ``agent_ids`` or ``agents``.
+    external_subjects: list[EvaluationExternalSubjectSummary] = []
     entry_count: int = 0
     dataset_count: int = 0
     has_active_runs: bool = False
@@ -470,6 +575,9 @@ class EvaluationResponse(BaseModel):
     # would re-add every metric the author removed.
     overall_quality_metrics: list[str] | None = None
     overall_performance_metrics: list[str] | None = None
+    # The Activity tab's score columns, shared by everyone who opens the
+    # evaluation; null shows the family's defaults.
+    activity_columns: list[str] | None = None
     # Set only when an update's family change conflicts with an already-linked
     # dataset: reported, never auto-resolved.
     family_conflicts: list[EvaluationFamilyConflict] | None = None
@@ -493,14 +601,48 @@ class EvaluationDetailResponse(EvaluationResponse):
 # ---------------------------------------------------------------------------
 
 
+class RunLlmCostResponse(BaseModel):
+    """The estimated LLM cost (USD) of a run's entries that count in headlines, judge left
+    out. `total` is null when none has a recorded cost; `priced_entries` below `entries`
+    says it adds up only part of them."""
+
+    total: float | None
+    priced_entries: int
+    entries: int
+
+
+class BatchLlmCostResponse(BaseModel):
+    """A batch of runs, as the Activity tab groups them (same minute, same trigger
+    reason), none of them still going, and its cost added up."""
+
+    started_at: datetime
+    trigger_reason: str
+    runs: int
+    cost: RunLlmCostResponse
+
+
+class EvaluationCostSummaryResponse(BaseModel):
+    """The Overview's cost cards: the evaluation's estimated LLM cost over its finished
+    runs, and its last finished batch's against the one finished before it. Every
+    figure is null where the deployment hides cost data (`masked`)."""
+
+    masked: bool
+    total: RunLlmCostResponse | None
+    runs: int
+    last_batch: BatchLlmCostResponse | None
+    previous_batch: BatchLlmCostResponse | None
+
+
 class EvaluationRunResponse(BaseModel):
     id: str
     evaluation_id: str
     evaluation_name: str = ""
-    # The subject (#8257): an agent (``agent_id``) or a flow (``flow_id``).
-    # ``agent_name``, ``agent_slug`` and ``agent_user_name`` name either one.
+    # The subject (#8257, #2508): an agent (``agent_id``), a flow (``flow_id``)
+    # or an external subject (``external_subject_id``, a bare model).
+    # ``agent_name``, ``agent_slug`` and ``agent_user_name`` name any of them.
     agent_id: str | None = None
     flow_id: str | None = None
+    external_subject_id: str | None = None
     subject_kind: str = "agent"
     agent_name: str = ""
     agent_slug: str = ""
@@ -539,6 +681,15 @@ class EvaluationRunResponse(BaseModel):
     # the two differ by design and the panel needs both.
     quality_contributions: dict[str, float] = {}
     performance_contributions: dict[str, float] = {}
+    # The runs list only, for the quality metrics it was asked for (`metric_keys`), on a
+    # completed run: the run's own figure (0-100: pooled, macro or the entries' mean,
+    # without the spread penalty), and a pooled one's summed `[numerator, denominator]`,
+    # so the Activity tab adds two up into a family's combined metric (STIX Bundle F1).
+    # A metric the run has no value for is absent, never 0.
+    metric_values: dict[str, float] = {}
+    metric_counts: dict[str, list[float]] = {}
+    # The runs list only, with `include_cost`, on a finished run: its estimated LLM cost.
+    llm_cost: RunLlmCostResponse | None = None
     # The entries Overall Quality considers, those it covers, and per reason how many it
     # leaves out: `{entries, counted, left_out: {reason: count}}`. `None` on a run
     # scored before it was recorded, or with no quality headline.
@@ -747,6 +898,7 @@ class CorrelationPoint(BaseModel):
     run_id: str
     agent_id: str | None = None
     flow_id: str | None = None
+    external_subject_id: str | None = None
     model_id: str
     x: float
     y: float
@@ -868,6 +1020,12 @@ class PlaceboComparisonResponse(BaseModel):
 
 
 class TriggerEvaluationFromRunsRequest(BaseModel):
+    run_ids: list[str] = Field(default_factory=list, max_length=MAX_BULK_RUN_IDS)
+
+
+class ResumeEvaluationRunsRequest(BaseModel):
+    """The failed runs to finish: each keeps its results and runs only the entries left without one."""
+
     run_ids: list[str] = Field(default_factory=list, max_length=MAX_BULK_RUN_IDS)
 
 
@@ -1211,14 +1369,17 @@ class RunTagsResponse(BaseModel):
 
 
 class SetBaselineRequest(BaseModel):
-    """Designate (or clear, when ``agent_id`` is null) the baseline agent."""
+    """Designate the baseline subject: an agent (``agent_id``) or an external
+    subject (``external_subject_id``, #2508), at most one; neither clears it."""
 
     agent_id: str | None = None
+    external_subject_id: str | None = None
 
 
 class BaselineResponse(BaseModel):
     evaluation_id: str
     baseline_agent_id: str | None = None
+    baseline_external_subject_id: str | None = None
 
 
 class SetAgentTagsRequest(BaseModel):
@@ -1275,6 +1436,7 @@ class RunSearchResultItem(BaseModel):
     evaluation_id: str
     agent_id: str | None = None
     flow_id: str | None = None
+    external_subject_id: str | None = None
     model_id: str
     status: str
     score: float | None = None
@@ -1389,6 +1551,17 @@ class ComparedEntry(BaseModel):
     members: list[ComparedEntryMember]
 
 
+class ComparedForInfo(BaseModel):
+    """The figures of an answer the platform's refused model calls left out of every
+    headline: scored as any answer, shown, never pooled."""
+
+    metrics: dict[str, list[float]] = {}
+    counts: dict[str, list[float]] = {}
+    judge_score: float | None = None
+    #: The failure cause that refused the most model calls.
+    cause: str | None = None
+
+
 class ComparedCell(BaseModel):
     """One run's result on one entry: the pooled metrics' ``[numerator, denominator]``."""
 
@@ -1405,6 +1578,8 @@ class ComparedCell(BaseModel):
     #: The scorer could not read the answer.
     unreadable: bool = False
     judge_score: float | None = None
+    #: An uncounted answer scored for information only, else None.
+    for_info: ComparedForInfo | None = None
 
 
 class EvaluationComparisonResponse(BaseModel):
@@ -1445,6 +1620,9 @@ class BundleReviewAnswer(BaseModel):
     #: The suite the answer's run was scored by.
     metric_suite_version: str | None = None
     anomaly: str | None = None
+    #: Left out of every headline as the platform's refused model calls made it, its
+    #: answer scored for information only (its judge score included).
+    for_info: bool = False
     metrics: dict[str, float | None] = {}
     counts: dict[str, list[float]] = {}
     unreadable: bool = False

@@ -4,22 +4,40 @@
 
 A case opened from asset signals (control decay, blind spot, an exposure of a
 host) stayed open, and its validation gate kept asking a person to test the
-asset, after the inventory marked that asset ``inactive`` (an archived code
-repository, a retired host) or after its last record was deleted. This pass,
-run by the scheduled case sweep (:func:`app.services.ctem_case_loop.sweep`),
-closes them on that deterministic read of the inventory, rules only:
+asset, after the asset left the inventory (an archived code repository, a
+retired host, a deleted record). This pass, run by the scheduled case sweep
+(:func:`app.services.ctem_case_loop.sweep`), closes them on a deterministic read
+of the inventory, rules only:
 
-- a signal member is retired when its subject names an inventory asset (the
-  record's name or external id) whose every record is ``inactive``, or when no
-  record holds the name any more and the change log shows a record of that name
-  deleted; a subject the inventory never held is never retired (an outside-lens
-  hostname with no record stays open: doubt moves forward);
+- a signal member is retired only on a LIFECYCLE fact (#3802): every record of
+  its asset carries a lifecycle marker (the ``archived``, ``retired`` or
+  ``decommissioned`` tag: an archived GitHub or GitLab repository writes
+  ``archived``), or no record holds the name any more and the change log shows a
+  record of that name deleted. A source's activity status (``AssetEntry.status``
+  ``inactive``, ``stale`` or ``agentless``: OpenAEV's ``asset_status``, "agent not
+  seen") is never a retirement: for a blind spot or a control decay that
+  inactivity is the finding itself;
+- the asset is the canonical one: a record matched on the subject keeps the
+  asset alive while any record of the same asset (``asset_id``) in another
+  source has no lifecycle marker; a subject the inventory never held is never
+  retired (an outside-lens hostname with no record stays open: doubt moves
+  forward);
 - a case is resolved only when every open member is such a signal; a case with a
   source issue still open, or one live asset among its signals, keeps its state;
+  a case whose chosen remediation option names owner preconditions keeps its
+  state too (#2947): the archive is the fix being applied, a person closes it;
+- a case with an open gate decision whose gate waits for a person at the owning
+  fleet's autonomy level (``full_gates``, or a ``wait`` pin) is never resolved by
+  this pass (#3802): the close is proposed in the case history once and the
+  person decides;
 - the case is resolved ``not_exposed`` with the evidence ``asset archived`` or
-  ``asset removed`` and raises ``ctem_case.resolved``; each open decision item
-  of the case (``ctem:<gate>:<case id>``) is cancelled with that reason, so no
-  person is asked to test an asset that no longer exists.
+  ``asset removed`` and raises ``ctem_case.resolved``; the history names the
+  record (id, source) and the status read; each open decision item of the case
+  (``ctem:<gate>:<case id>``) is cancelled with that reason.
+
+:func:`reopen_misretired_cases` heals the closes of the earlier rule: a case the
+platform resolved ``asset archived`` whose records carry no lifecycle marker
+(an activity status only) is reopened, its members with it.
 
 The caller commits and publishes the pending events.
 """
@@ -29,13 +47,14 @@ from __future__ import annotations
 import logging
 import uuid
 from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseIssue
+from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 
 logger = logging.getLogger(__name__)
@@ -45,16 +64,55 @@ ASSET_SUBJECT = "asset"
 #: The evidence written on the closed members and the resolved case.
 ARCHIVED = "asset archived"
 REMOVED = "asset removed"
-#: The inventory status of an archived or retired asset (``AssetEntry.status``).
-INACTIVE = "inactive"
+#: The inventory tags that state a lifecycle end (``AssetEntry.tags``): the only proof of an archive.
+LIFECYCLE_TAGS: tuple[str, ...] = ("archived", "decommissioned", "retired")
+#: The activity statuses a source reports (``AssetEntry.status``): never a retirement on their own (#3802).
+ACTIVITY_STATUSES: tuple[str, ...] = ("agentless", "inactive", "stale")
 #: The resolution of a case whose asset left the inventory: nothing is exposed any more.
 RESOLUTION = "not_exposed"
 #: Most asset signals of open cases one pass reads.
 PASS_BATCH = 2000
+#: Most closed cases one heal pass reads.
+HEAL_BATCH = 200
 #: The result written on a decision item this pass cancelled.
 CANCELLED_ITEM_RESULT = "Cancelled: CTEM case {case_id} resolved, {evidence} ({subject}): nothing is left to decide."
 #: The outcome written on a timer this pass cancelled.
 CANCELLED_TIMER_OUTCOME = "cancelled: CTEM case {case_id} resolved, {evidence}"
+#: The lead of the case note that proposes a close a gate holds (#3802).
+PROPOSED_CLOSE = "close proposed, the gate decides"
+#: The reason of a heal reopen (#3802).
+HEAL_REASON = "reopened: closed as asset archived on an activity status, no lifecycle fact in the inventory (#3802)"
+
+
+@dataclass(frozen=True)
+class RecordRead:
+    """One inventory record as this pass reads it."""
+
+    record_id: str
+    source: str
+    name_key: str
+    external_key: str
+    status: str = ""
+    tags: tuple[str, ...] = ()
+    asset_id: str = ""
+
+    @property
+    def lifecycle_ended(self) -> bool:
+        """Whether the record states a lifecycle end (a tag), whatever its activity status."""
+        return any(tag in LIFECYCLE_TAGS for tag in self.tags)
+
+
+@dataclass(frozen=True)
+class Retirement:
+    """Why a subject is retired: the evidence and the record read."""
+
+    evidence: str
+    record_id: str
+    source: str
+    status: str
+
+    def detail(self) -> str:
+        return f"record {self.record_id or 'unknown'}, source {self.source or 'unknown'}, status {self.status or 'not stated'}"
 
 
 def subject_key(value: Any) -> str:
@@ -62,81 +120,140 @@ def subject_key(value: Any) -> str:
     return " ".join(str(value or "").split()).casefold()
 
 
+def _tags(value: Any) -> tuple[str, ...]:
+    if not isinstance(value, list):
+        return ()
+    return tuple(str(t).strip().lower() for t in value if str(t).strip())
+
+
 def retired_of(
     keys: Iterable[str],
-    records: Iterable[tuple[str, str, str]],
-    deleted_names: Iterable[str],
-) -> dict[str, str]:
-    """``{key: evidence}`` of the keys the inventory retired. Pure.
+    records: Iterable[RecordRead],
+    deleted: Iterable[tuple[str, str, str]],
+) -> dict[str, Retirement]:
+    """``{key: retirement}`` of the keys the inventory retired. Pure.
 
-    *records* are ``(name key, external id key, status)`` of the live records that
-    match a key, *deleted_names* the name keys of the deleted records. A key with a
-    live record is retired only when every one of its records is inactive; a key
-    with none is retired only when a record of that name was deleted.
+    *records* are the live records that match a key and the records of the same
+    assets (``asset_id``), *deleted* the ``(name key, record id, source)`` of the
+    deleted records. A key with a live record is retired only when every record
+    of its assets states a lifecycle end; an activity status alone never retires
+    it. A key with none is retired only when a record of that name was deleted.
     """
-    statuses: dict[str, list[str]] = {}
-    for name_key, external_key, status in records:
-        for key in {name_key, external_key} - {""}:
-            statuses.setdefault(key, []).append((status or "").strip().lower())
-    deleted = set(deleted_names)
-    out: dict[str, str] = {}
+    rows = list(records)
+    by_key: dict[str, list[RecordRead]] = {}
+    by_asset: dict[str, list[RecordRead]] = {}
+    for row in rows:
+        for key in {row.name_key, row.external_key} - {""}:
+            by_key.setdefault(key, []).append(row)
+        if row.asset_id:
+            by_asset.setdefault(row.asset_id, []).append(row)
+    gone: dict[str, tuple[str, str]] = {}
+    for name_key, record_id, source in deleted:
+        gone.setdefault(name_key, (record_id, source))
+    out: dict[str, Retirement] = {}
     for key in dict.fromkeys(k for k in keys if k):
-        held = statuses.get(key)
+        held = by_key.get(key)
         if held:
-            if all(s == INACTIVE for s in held):
-                out[key] = ARCHIVED
-        elif key in deleted:
-            out[key] = REMOVED
+            family = {r.record_id: r for r in held}
+            for row in held:
+                family.update({s.record_id: s for s in by_asset.get(row.asset_id, [])} if row.asset_id else {})
+            if all(r.lifecycle_ended for r in family.values()):
+                first = held[0]
+                out[key] = Retirement(ARCHIVED, first.record_id, first.source, first.status)
+        elif key in gone:
+            record_id, source = gone[key]
+            out[key] = Retirement(REMOVED, record_id, source, "deleted")
     return out
 
 
-async def _retired(db: AsyncSession, organization_id: uuid.UUID, keys: list[str]) -> dict[str, str]:
+async def _retired(db: AsyncSession, organization_id: uuid.UUID, keys: list[str]) -> dict[str, Retirement]:
     from app.models.organization_asset_record import OrganizationAssetChange, OrganizationAssetRecord
 
     if not keys:
         return {}
-    records = (
-        await db.execute(
-            select(
-                OrganizationAssetRecord.name_key,
-                func.lower(OrganizationAssetRecord.external_id),
-                OrganizationAssetRecord.fields["status"].astext,
-            ).where(
-                OrganizationAssetRecord.organization_id == organization_id,
-                or_(
-                    OrganizationAssetRecord.name_key.in_(keys),
-                    func.lower(OrganizationAssetRecord.external_id).in_(keys),
-                ),
+    rec = OrganizationAssetRecord
+    columns = (
+        rec.id,
+        rec.source,
+        rec.name_key,
+        func.lower(rec.external_id),
+        rec.fields["status"].astext,
+        rec.fields["tags"],
+        rec.asset_id,
+    )
+
+    def read(rows: Iterable[Any]) -> list[RecordRead]:
+        return [
+            RecordRead(
+                record_id=str(rid),
+                source=str(source or ""),
+                name_key=str(name_key or ""),
+                external_key=str(external_key or ""),
+                status=str(status or "").strip().lower(),
+                tags=_tags(tags),
+                asset_id=str(asset_id) if asset_id else "",
             )
+            for rid, source, name_key, external_key, status, tags, asset_id in rows
+        ]
+
+    records = read(
+        (
+            await db.execute(
+                select(*columns).where(
+                    rec.organization_id == organization_id,
+                    or_(rec.name_key.in_(keys), func.lower(rec.external_id).in_(keys)),
+                )
+            )
+        ).all()
+    )
+    seen = {r.record_id for r in records}
+    assets = list({r.asset_id for r in records if r.asset_id})
+    if assets:
+        # The other records of the same assets (another source, another name): one of them alive keeps it (#3802).
+        siblings = read(
+            (
+                await db.execute(
+                    select(*columns).where(
+                        rec.organization_id == organization_id,
+                        rec.asset_id.in_([uuid.UUID(a) for a in assets]),
+                    )
+                )
+            ).all()
         )
-    ).all()
-    held = {k for name_key, external_key, _ in records for k in (name_key, external_key)}
+        records.extend(r for r in siblings if r.record_id not in seen)
+    held = {k for r in records for k in (r.name_key, r.external_key)}
     missing = [k for k in keys if k not in held]
-    deleted: list[str] = []
+    deleted: list[tuple[str, str, str]] = []
     if missing:
-        name = func.lower(OrganizationAssetChange.before["name"].astext)
+        change = OrganizationAssetChange
+        name = func.lower(change.before["name"].astext)
         deleted = [
-            str(row[0])
+            (str(row[0]), str(row[1]), str(row[2] or ""))
             for row in (
                 await db.execute(
-                    select(name)
+                    select(name, change.entity_id, change.before["source"].astext)
                     .where(
-                        OrganizationAssetChange.organization_id == organization_id,
-                        OrganizationAssetChange.entity == "record",
-                        OrganizationAssetChange.op == "delete",
+                        change.organization_id == organization_id,
+                        change.entity == "record",
+                        change.op == "delete",
                         name.in_(missing),
                     )
-                    .distinct()
+                    .order_by(change.at.desc())
                 )
             ).all()
             if row[0]
         ]
-    return retired_of(keys, [(str(a or ""), str(b or ""), str(c or "")) for a, b, c in records], deleted)
+    return retired_of(keys, records, deleted)
 
 
 async def _cancel_decisions(db: AsyncSession, case: CtemCase, *, evidence: str, subject: str, now: datetime) -> int:
-    """Cancel the case's open items and armed timers, as a delete and a person's close do (#2494)."""
+    """Cancel the case's open items and armed timers, as a delete and a person's close do (#2494).
+
+    The platform closed the case: its open evidence requests are answered as obsolete, as
+    every other system close does (#3560).
+    """
     from app.services.ctem_case_delete import cancel_case_work
+    from app.services.ctem_cases_store import answer_open_evidence_requests
 
     items, _ = await cancel_case_work(
         db,
@@ -144,13 +261,100 @@ async def _cancel_decisions(db: AsyncSession, case: CtemCase, *, evidence: str, 
         item_result=CANCELLED_ITEM_RESULT.format(case_id=case.id, evidence=evidence, subject=subject[:200]),
         timer_outcome=CANCELLED_TIMER_OUTCOME.format(case_id=case.id, evidence=evidence),
         now=now,
+        # A resolve on a retired asset closes the case: its loop item counts (#3251).
+        count_decision=True,
     )
+    await answer_open_evidence_requests(db, case, now=now)
     return len(items)
+
+
+async def _preconditions_owed(db: AsyncSession, case_id: uuid.UUID) -> bool:
+    """Whether the remediation option chosen on the case names owner preconditions (#2947)."""
+    from app.services.ctem_ticketing import remediation_preconditions
+
+    return bool(await remediation_preconditions(db, case_id))
+
+
+async def _open_gate(db: AsyncSession, case_id: uuid.UUID) -> bool:
+    """Whether a decision of the case waits for a person: an open ``ctem:`` item, its own or grouped."""
+    from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
+    from app.services.ctem_case_stall import GATE_KEY_PREFIX
+    from app.services.ctem_decision_groups import GROUPED_REASON_LEAD
+
+    row = (
+        await db.execute(
+            select(WorkItem.id)
+            .where(
+                or_(WorkItem.needs_human.is_(True), WorkItem.blocked_reason.like(f"{GROUPED_REASON_LEAD}%")),
+                WorkItem.status.not_in(WORK_ITEM_TERMINAL_STATUSES),
+                WorkItem.correlation_key.like(f"{GATE_KEY_PREFIX}%"),
+                WorkItem.correlation_key.like(f"%{case_id}"),
+            )
+            .limit(1)
+        )
+    ).first()
+    return row is not None
+
+
+async def _autonomy_waits(db: AsyncSession, case: CtemCase) -> bool:
+    """Whether the remediation decision gate waits for a person at the owning fleet's level (fail closed).
+
+    The level is the one of the fleet that owns the case (its trigger path, #3611), as the
+    decision tool reads it; no fleet, an unreadable catalog or an undeclared gate: it waits.
+    """
+    from app.services import ctem_case_routing
+    from app.services import ctem_remediation_decision as decision_rules
+    from app.services.fleet_autonomy import fleet_autonomy_for_run, gate_waits
+
+    try:
+        async with db.begin_nested():
+            owner = await ctem_case_routing.owner_view(db, case)
+    except Exception:
+        logger.warning("CTEM case %s: owning fleet unreadable, its gate holds", case.id, exc_info=True)
+        return True
+    fleet_id = owner.get("fleet_id")
+    if not fleet_id:
+        return True
+    found = await fleet_autonomy_for_run(db, fleet_id)
+    if not found:
+        return True
+    level, gates = found
+    gate = next((g for g in gates if g.get("key") == decision_rules.GATE_KEY), None)
+    return True if gate is None else gate_waits(level, gate)
+
+
+async def _gate_holds(db: AsyncSession, case: CtemCase) -> bool:
+    """Whether an automatic close of *case* must go through its open gate (#3802)."""
+    return await _open_gate(db, case.id) and await _autonomy_waits(db, case)
+
+
+async def _propose_close(db: AsyncSession, case: CtemCase, *, reason: str, evidence: str, now: datetime) -> bool:
+    """Write the proposed close in the case history once (the same text is never written twice)."""
+    from app.services import ctem_case_loop as loop
+    from app.services import ctem_cases as rules
+
+    text = f"{PROPOSED_CLOSE}: {reason}"
+    known = (
+        await db.execute(
+            select(CtemCaseEvent.id)
+            .where(CtemCaseEvent.case_id == case.id, CtemCaseEvent.kind == "note", CtemCaseEvent.reason == text)
+            .limit(1)
+        )
+    ).first()
+    if known is not None:
+        return False
+    db.add(loop._event(case.id, rules.SYSTEM_ACTOR, "note", now, reason=text, evidence=evidence))
+    return True
+
+
+def _reason(retirement: Retirement, subject: str) -> str:
+    return f"{retirement.evidence}: {subject} ({retirement.detail()})"[:300]
 
 
 async def close_retired_asset_cases(db: AsyncSession, *, events: Any = None, now: datetime | None = None) -> int:
     """Resolve the open cases whose every open member is a signal on an archived or removed asset.
 
+    Heals the closes of the earlier activity-status rule first (:func:`reopen_misretired_cases`).
     Answers how many cases were resolved. The caller commits and publishes *events*
     (a ``ctem_case_loop.PendingEvents``).
     """
@@ -158,12 +362,15 @@ async def close_retired_asset_cases(db: AsyncSession, *, events: Any = None, now
     from app.services import ctem_cases as rules
 
     now = now or datetime.now(UTC)
+    await reopen_misretired_cases(db, events=events, now=now)
     signals = list(
         (
             await db.execute(
                 select(CtemSignal)
                 .join(CtemCase, CtemCase.id == CtemSignal.case_id)
-                .where(CtemCase.state.in_(OPEN_STATES), CtemSignal.subject_kind == ASSET_SUBJECT)
+                .where(
+                    CtemCase.state.in_(OPEN_STATES), CtemCase.demo.is_(False), CtemSignal.subject_kind == ASSET_SUBJECT
+                )
                 .limit(PASS_BATCH)
             )
         )
@@ -175,13 +382,13 @@ async def close_retired_asset_cases(db: AsyncSession, *, events: Any = None, now
     by_org: dict[uuid.UUID, list[CtemSignal]] = {}
     for signal in signals:
         by_org.setdefault(signal.organization_id, []).append(signal)
-    retired_signal: dict[str, tuple[str, str]] = {}
+    retired_signal: dict[str, tuple[Retirement, str]] = {}
     for organization_id, rows in by_org.items():
         retired = await _retired(db, organization_id, list(dict.fromkeys(subject_key(s.subject_ref) for s in rows)))
         for signal in rows:
-            evidence = retired.get(subject_key(signal.subject_ref))
-            if evidence:
-                retired_signal[str(signal.id)] = (evidence, signal.subject_ref)
+            hit = retired.get(subject_key(signal.subject_ref))
+            if hit:
+                retired_signal[str(signal.id)] = (hit, signal.subject_ref)
     if not retired_signal:
         return 0
     case_ids = list(dict.fromkeys(s.case_id for s in signals if str(s.id) in retired_signal and s.case_id))
@@ -201,10 +408,21 @@ async def close_retired_asset_cases(db: AsyncSession, *, events: Any = None, now
         case = await loop.locked_case(db, case_id)
         if case is None or case.state not in OPEN_STATES:
             continue
+        if await _preconditions_owed(db, case.id):
+            # #2947: an archive chosen on an option with owner preconditions (no secrets left, ...) is
+            # not proof of resolution: the archive state alone never closes it, a person does.
+            logger.info("CTEM case %s kept open: its remediation option has preconditions", case.id)
+            continue
         found = [retired_signal[m.external_id] for m in members]
-        evidence = REMOVED if all(e == REMOVED for e, _ in found) else ARCHIVED
+        evidence = REMOVED if all(r.evidence == REMOVED for r, _ in found) else ARCHIVED
         subject = ", ".join(dict.fromkeys(s for _, s in found))
-        for member, (member_evidence, member_subject) in zip(members, found, strict=True):
+        reason = _reason(found[0][0], subject) if len(found) == 1 else f"{evidence}: {subject}"[:300]
+        if await _gate_holds(db, case):
+            # #3802: a gate that waits for a person is never bypassed: the close is proposed, the person decides.
+            if await _propose_close(db, case, reason=reason, evidence=evidence, now=now):
+                logger.info("CTEM case %s: close proposed to its gate (%s)", case.id, reason)
+            continue
+        for member, (retirement, member_subject) in zip(members, found, strict=True):
             member.open = False
             db.add(
                 loop._event(
@@ -213,15 +431,15 @@ async def close_retired_asset_cases(db: AsyncSession, *, events: Any = None, now
                     "issue_closed",
                     now,
                     issue=f"{loop.SIGNAL_SOURCE}:{member.external_id}",
-                    evidence=member_evidence,
-                    reason=f"{member_evidence}: {member_subject}"[:300],
+                    evidence=retirement.evidence,
+                    reason=_reason(retirement, member_subject),
                 )
             )
-        db.add(loop._transition(case, "resolved", now, reason=f"{evidence}: {subject}"[:300], evidence=evidence))
+        db.add(loop._transition(case, "resolved", now, reason=reason, evidence=evidence))
         case.resolution_kind = RESOLUTION
         cancelled = await _cancel_decisions(db, case, evidence=evidence, subject=subject, now=now)
         resolved += 1
-        logger.info("CTEM case %s resolved: %s (%s), %d decision(s) cancelled", case.id, evidence, subject, cancelled)
+        logger.info("CTEM case %s resolved: %s, %d decision(s) cancelled", case.id, reason, cancelled)
         if events is not None:
             events.add(
                 loop.CASE_RESOLVED,
@@ -235,11 +453,141 @@ async def close_retired_asset_cases(db: AsyncSession, *, events: Any = None, now
     return resolved
 
 
+def _signal_id(issue: str | None) -> uuid.UUID | None:
+    prefix = "signal:"
+    if not issue or not issue.startswith(prefix):
+        return None
+    try:
+        return uuid.UUID(issue[len(prefix) :])
+    except ValueError:
+        return None
+
+
+async def reopen_misretired_cases(db: AsyncSession, *, events: Any = None, now: datetime | None = None) -> int:
+    """Reopen the cases the platform resolved ``asset archived`` without a lifecycle fact (#3802); how many.
+
+    A case whose last state event is that system resolve, and one of whose closed members names
+    a subject the inventory does not retire under the lifecycle rule (an activity status only),
+    reopens to :func:`ctem_case_status.reopen_target` with those members. A case closed since by
+    anything else, or whose asset is archived indeed, stays closed. The decision items the close
+    cancelled are not refiled: the reopen raises ``ctem_case.reopened`` and the owning loop runs.
+    """
+    from app.services import ctem_case_loop as loop
+    from app.services import ctem_case_status as case_status
+    from app.services import ctem_cases as rules
+
+    now = now or datetime.now(UTC)
+    ids = [
+        row[0]
+        for row in (
+            await db.execute(
+                select(CtemCaseEvent.case_id)
+                .join(CtemCase, CtemCase.id == CtemCaseEvent.case_id)
+                .where(
+                    CtemCaseEvent.kind == "state",
+                    CtemCaseEvent.to_value == "resolved",
+                    CtemCaseEvent.evidence == ARCHIVED,
+                    CtemCaseEvent.actor == rules.SYSTEM_ACTOR,
+                    CtemCase.state == "resolved",
+                    CtemCase.resolution_kind == RESOLUTION,
+                    CtemCase.demo.is_(False),
+                )
+                .distinct()
+                .limit(HEAL_BATCH)
+            )
+        ).all()
+    ]
+    reopened = 0
+    for case_id in ids:
+        last = (
+            await db.execute(
+                select(CtemCaseEvent)
+                .where(CtemCaseEvent.case_id == case_id, CtemCaseEvent.kind == "state")
+                .order_by(CtemCaseEvent.at.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if last is None or last.to_value != "resolved" or last.evidence != ARCHIVED:
+            continue
+        closed = {
+            sid
+            for (issue,) in (
+                await db.execute(
+                    select(CtemCaseEvent.issue).where(
+                        CtemCaseEvent.case_id == case_id,
+                        CtemCaseEvent.kind == "issue_closed",
+                        CtemCaseEvent.evidence == ARCHIVED,
+                    )
+                )
+            ).all()
+            if (sid := _signal_id(issue)) is not None
+        }
+        if not closed:
+            continue
+        signals = list((await db.execute(select(CtemSignal).where(CtemSignal.id.in_(closed)))).scalars().all())
+        if not signals:
+            continue
+        retired = await _retired(
+            db, signals[0].organization_id, list(dict.fromkeys(subject_key(s.subject_ref) for s in signals))
+        )
+        wrong = [s for s in signals if subject_key(s.subject_ref) not in retired]
+        if not wrong:
+            continue
+        case = await loop.locked_case(db, case_id)
+        if case is None or case.state != "resolved":
+            continue
+        db.add(loop._transition(case, case_status.reopen_target(case), now, reason=HEAL_REASON))
+        case.resolution_kind = None
+        wanted = {str(s.id) for s in signals}
+        members = (
+            (
+                await db.execute(
+                    select(CtemCaseIssue).where(
+                        CtemCaseIssue.case_id == case_id,
+                        CtemCaseIssue.source == loop.SIGNAL_SOURCE,
+                        CtemCaseIssue.external_id.in_(wanted),
+                        CtemCaseIssue.open.is_(False),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        for member in members:
+            member.open = True
+            db.add(
+                loop._event(
+                    case.id,
+                    rules.SYSTEM_ACTOR,
+                    "issue_reopened",
+                    now,
+                    issue=f"{loop.SIGNAL_SOURCE}:{member.external_id}",
+                    reason=HEAL_REASON[:300],
+                )
+            )
+        reopened += 1
+        logger.info("CTEM case %s reopened: %s", case.id, HEAL_REASON)
+        if events is not None:
+            events.add(
+                loop.CASE_REOPENED, loop.case_data(case), loop._event_id(loop.CASE_REOPENED, case, f"heal:{last.id}")
+            )
+            events.verticals.add(case.vertical)
+            events.frame(case, "state", now)
+    if reopened:
+        await db.flush()
+    return reopened
+
+
 __all__ = [
+    "ACTIVITY_STATUSES",
     "ARCHIVED",
+    "LIFECYCLE_TAGS",
     "REMOVED",
     "RESOLUTION",
+    "RecordRead",
+    "Retirement",
     "close_retired_asset_cases",
+    "reopen_misretired_cases",
     "retired_of",
     "subject_key",
 ]

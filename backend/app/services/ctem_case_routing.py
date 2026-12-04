@@ -36,10 +36,12 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import time
 import uuid
 from collections.abc import Iterable, MutableMapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 
 from sqlalchemy import select
@@ -230,7 +232,9 @@ async def _answered_case_ids(db: AsyncSession, asks: dict[str, datetime | None])
     before it was created. A run that failed or was cancelled does not (the
     event got no answer from it), and neither does a run that expired in the
     queue before any worker started it (``skipped``, ``expired_not_started``,
-    #2234): its case is asked again by the next pass.
+    #2234), nor a run the delivery queue dropped before it started (``skipped``
+    with the ``QUEUE_DROP_ERROR_PREFIX`` error: trimmed ``queue full``, evicted
+    by ``drop_oldest``, #2693): its case is asked again by the next pass.
 
     A batch run (and the remainder run a split hands the rest of its list to)
     names only its first case in its context: every case its payload lists
@@ -243,7 +247,7 @@ async def _answered_case_ids(db: AsyncSession, asks: dict[str, datetime | None])
 
     from app.models.assignment import Assignment, AssignmentRun
     from app.services import event_batching
-    from app.services.assignment_engine import ACTIVE_RUN_STATUSES, QUEUED_RUN_STATUS
+    from app.services.assignment_engine import ACTIVE_RUN_STATUSES, QUEUE_DROP_ERROR_PREFIX, QUEUED_RUN_STATUS
     from app.services.orchestration_adapters.assignment import EXPIRED_NOT_STARTED_STOP_REASON
 
     waiting = (*ACTIVE_RUN_STATUSES, QUEUED_RUN_STATUS)
@@ -254,7 +258,13 @@ async def _answered_case_ids(db: AsyncSession, asks: dict[str, datetime | None])
         in_window = or_(in_window, AssignmentRun.created_at >= min(asked_times))
     rows = (
         await db.execute(
-            select(object_id, AssignmentRun.created_at, AssignmentRun.status, AssignmentRun.trigger_payload)
+            select(
+                object_id,
+                AssignmentRun.created_at,
+                AssignmentRun.status,
+                AssignmentRun.trigger_payload,
+                AssignmentRun.error,
+            )
             .join(Assignment, Assignment.id == AssignmentRun.assignment_id)
             .where(
                 Assignment.name == CTEM_CASE_ASSIGNMENT_NAME,
@@ -273,7 +283,10 @@ async def _answered_case_ids(db: AsyncSession, asks: dict[str, datetime | None])
         )
     ).all()
     answered: set[str] = set()
-    for cid, created, status, payload in rows:
+    for cid, created, status, payload, error in rows:
+        if status == "skipped" and isinstance(error, str) and error.startswith(QUEUE_DROP_ERROR_PREFIX):
+            # Dropped by the delivery queue before any worker started it: no case of it was run (#2693).
+            continue
         carried = {str(cid)} if cid else set()
         if isinstance(payload, dict):
             carried |= event_batching.carried_object_ids(payload)
@@ -350,7 +363,7 @@ async def plan_catch_up_asks(
         (
             await db.execute(
                 select(CtemCase)
-                .where(CtemCase.state.in_(OPEN_STATES))
+                .where(CtemCase.state.in_(OPEN_STATES), CtemCase.demo.is_(False))
                 .order_by(CtemCase.severity.asc().nulls_last(), CtemCase.sla_due_at.asc().nulls_last())
                 .limit(SCAN_MAX)
             )
@@ -418,7 +431,7 @@ async def catch_up_places(
     if not wanted:
         return {}
     try:
-        backlog = await plan_catch_up_asks(db, limit=SCAN_MAX, now=now)
+        backlog = await _backlog_order(db, now=now)
     except Exception:
         logger.warning("CTEM case catch-up backlog unreadable; the case read answers without it", exc_info=True)
         return {}
@@ -426,8 +439,7 @@ async def catch_up_places(
 
     every = sweep_seconds()
     places: dict[str, dict[str, Any]] = {}
-    for index, (case, _owner, attempt) in enumerate(backlog):
-        cid = str(case.id)
+    for index, (cid, attempt) in enumerate(backlog):
         if cid in wanted:
             places[cid] = {
                 "position": index + 1,
@@ -438,6 +450,170 @@ async def catch_up_places(
                 "asked_before": attempt,
             }
     return places
+
+
+#: How long a worker reuses the catch-up backlog order for the case reads (#3164).
+BACKLOG_READ_TTL_SECONDS = 20.0
+_backlog_memo: dict[str, tuple[float, list[tuple[str, int]]]] = {}
+
+
+async def _backlog_order(db: AsyncSession, *, now: datetime | None = None) -> list[tuple[str, int]]:
+    """The catch-up backlog as ``(case id, asks made)``, most urgent first, for a case read (#3164).
+
+    Reading it walks every open case, its asks and the case automation runs (145 to
+    400 ms on a 7k-signal deployment), on every list read. A worker reuses the order
+    for :data:`BACKLOG_READ_TTL_SECONDS`: the backlog moves on the scheduled sweep
+    (hourly by default) and on an ask, so a place read a few seconds late is still
+    the place. A read with its own *now* (a test, a pass) is never memoized.
+    """
+    if now is None:
+        held = _backlog_memo.get("order")
+        if held is not None and time.monotonic() - held[0] < BACKLOG_READ_TTL_SECONDS:
+            return held[1]
+    order = [(str(case.id), attempt) for case, _owner, attempt in await plan_catch_up_asks(db, limit=SCAN_MAX, now=now)]
+    if now is None:
+        _backlog_memo["order"] = (time.monotonic(), order)
+    return order
+
+
+async def asks_spent(db: AsyncSession, case_ids: Iterable[object]) -> set[str]:
+    """The case ids among *case_ids* the catch-up will never ask again (#2811): an orphan the UI warns about.
+
+    An open case owned by an active fleet whose owner was asked :data:`MAX_ASKS`
+    times, with no case automation run answering the last ask and no open case
+    item: it left the backlog (:func:`catch_up_places` names no place for it)
+    and nothing will run it. Never raises: an unreadable read answers an empty set.
+    """
+    wanted = {str(cid) for cid in case_ids}
+    if not wanted:
+        return set()
+    try:
+        fleets = await case_fleets(db)
+        active = {f.token for f in fleets if f.active}
+        if not active:
+            return set()
+        cases = (
+            (
+                await db.execute(
+                    select(CtemCase).where(
+                        CtemCase.id.in_([uuid.UUID(cid) for cid in sorted(wanted)]),
+                        CtemCase.state.in_(OPEN_STATES),
+                        CtemCase.demo.is_(False),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        owners = {str(c.id): owner_of(c.trigger_path, fleets) for c in cases}
+        owners = {cid: owner for cid, owner in owners.items() if owner in active}
+        if not owners:
+            return set()
+        rows = (
+            await db.execute(
+                select(CtemCaseEvent.case_id, CtemCaseEvent.to_value, CtemCaseEvent.at).where(
+                    CtemCaseEvent.kind == OWNER_REQUESTED,
+                    CtemCaseEvent.case_id.in_([c.id for c in cases if str(c.id) in owners]),
+                )
+            )
+        ).all()
+        asks: dict[str, tuple[int, datetime | None]] = {}
+        for cid, owner, at in rows:
+            if owners.get(str(cid)) != owner:
+                continue
+            count, last = asks.get(str(cid), (0, None))
+            at = _aware(at)
+            asks[str(cid)] = (count + 1, at if last is None or (at is not None and at > last) else last)
+        spent = {cid: last for cid, (count, last) in asks.items() if count >= MAX_ASKS}
+        if not spent:
+            return set()
+        answered = await _answered_case_ids(db, spent)
+        taken = await _open_case_item_ids(db, sorted(spent), (f.key for f in fleets))
+        return set(spent) - answered - taken
+    except Exception:
+        logger.warning("CTEM case spent asks unreadable; the case read answers without them", exc_info=True)
+        return set()
+
+
+async def with_catch_up(db: AsyncSession, rows: list[dict[str, Any]]) -> None:
+    """Add the catch-up reading to each open case row of a list or case read (#2811), in place.
+
+    ``catch_up``: its place in the backlog (:func:`catch_up_places`), on a case
+    still waiting for an ask. ``catch_up_spent``: true on a case whose asks are
+    spent with no run and no open item (:func:`asks_spent`). Absent otherwise.
+    """
+    ids = [row["id"] for row in rows if row.get("id") and row.get("state") in OPEN_STATES]
+    if not ids:
+        return
+    places = await catch_up_places(db, ids)
+    spent = await asks_spent(db, [cid for cid in ids if str(cid) not in places])
+    for row in rows:
+        cid = str(row.get("id"))
+        if cid in places:
+            row["catch_up"] = places[cid]
+        elif cid in spent:
+            row["catch_up_spent"] = True
+
+
+async def queue_headroom(db: AsyncSession) -> dict[str, int]:
+    """How many cases one pass may ask each owner token now without overflowing its queue (#2693).
+
+    A catch-up ask is an ordinary ``ctem_case.opened`` delivered to the owner's
+    "Case opened or reopened" automation, under the same ``ASSIGNMENT_QUEUE_MAX_DEPTH``:
+    a pass of :data:`CATCH_UP_BATCH` asks could push the queue past it and see its
+    own batches trimmed ``skipped: queue full``. Per enabled case automation of a
+    home member: the free queue slots (the limit less the runs already queued) times
+    the cases one queued run carries (``batch_max_events`` when it batches, else
+    one; a split batch keeps one queued run at a time). An owner with several such
+    automations takes the smallest, since any of them may receive the event. A case
+    left out is not asked (no ``owner_requested`` recorded, no ask spent): the next
+    pass asks it. An owner absent from the answer is not bounded.
+    """
+    from sqlalchemy import func
+
+    from app.core.config import settings
+    from app.models.assignment import Assignment, AssignmentRun
+    from app.models.fleet import FLEET_ROLE_MEMBER, Fleet, FleetMember
+    from app.services import event_batching
+    from app.services.assignment_engine import QUEUED_RUN_STATUS
+
+    rows = (
+        await db.execute(
+            select(Fleet.id, Fleet.slug, Fleet.is_builtin, Assignment.id, Assignment.trigger_config)
+            .join(FleetMember, FleetMember.fleet_id == Fleet.id)
+            .join(Assignment, Assignment.agent_id == FleetMember.agent_id)
+            .where(
+                Fleet.is_archived.is_(False),
+                Fleet.case_ownership.is_not(None),
+                FleetMember.role == FLEET_ROLE_MEMBER,
+                Assignment.name == CTEM_CASE_ASSIGNMENT_NAME,
+                Assignment.enabled.is_(True),
+            )
+        )
+    ).all()
+    if not rows:
+        return {}
+    counts = (
+        await db.execute(
+            select(AssignmentRun.assignment_id, func.count())
+            .where(
+                AssignmentRun.assignment_id.in_(sorted({r[3] for r in rows}, key=str)),
+                AssignmentRun.status == QUEUED_RUN_STATUS,
+            )
+            .group_by(AssignmentRun.assignment_id)
+        )
+    ).all()
+    queued: dict[Any, int] = {aid: int(n) for aid, n in counts}
+    max_depth = max(1, int(settings.assignment_queue_max_depth))
+    room: dict[str, int] = {}
+    for fleet_id, slug, is_builtin, assignment_id, config in rows:
+        token = token_of(SimpleNamespace(id=fleet_id, slug=slug, is_builtin=is_builtin))
+        batches = isinstance(config, dict) and bool(config.get(event_batching.WINDOW_CONFIG))
+        per_run = event_batching.max_events(config) if batches else 1
+        free = max(0, max_depth - int(queued.get(assignment_id, 0)))
+        cases = free * per_run
+        room[token] = min(room.get(token, cases), cases)
+    return room
 
 
 async def catch_up(*, only: set[str] | None = None, now: datetime | None = None) -> int:
@@ -454,6 +630,26 @@ async def catch_up(*, only: set[str] | None = None, now: datetime | None = None)
     try:
         async with async_session() as db:
             planned = await plan_catch_up_asks(db, only=only, now=now)
+            if not planned:
+                return 0
+            try:
+                room = await queue_headroom(db)
+            except Exception:
+                logger.warning("CTEM case catch-up: queue headroom unreadable, the pass is not bounded", exc_info=True)
+                room = {}
+            kept: list[tuple[CtemCase, str, int]] = []
+            for case, owner, attempt in planned:
+                if owner in room:
+                    if room[owner] <= 0:
+                        continue
+                    room[owner] -= 1
+                kept.append((case, owner, attempt))
+            if len(kept) < len(planned):
+                logger.info(
+                    "CTEM case catch-up: %d case(s) left to the next pass, their owner's queue is near its limit",
+                    len(planned) - len(kept),
+                )
+            planned = kept
             if not planned:
                 return 0
             out: list[tuple[dict[str, Any], str]] = []

@@ -432,6 +432,16 @@ _ROLE_GATES = {
     # delete_ctem_cases is for an administrator only, as DELETE /ctem-cases/{id}
     # and POST /ctem-cases/bulk-delete (#1723): a permission gate on the role.
     ("services/builtin_tools/ctem_cases.py", "_delete"): 1,
+    # clone_ctem_case is for an administrator only, as POST /ctem-cases/{id}/clone (#3475).
+    ("services/builtin_tools/ctem_cases.py", "_clone"): 1,
+    # A demo case is read and written through the tools by an administrator only, as on the API (#3475).
+    ("services/builtin_tools/ctem_cases.py", "_shown"): 1,
+    # get_ctem_case answers a demo case to an administrator only, as GET /ctem-cases/{id} (#3475).
+    ("services/builtin_tools/ctem_read.py", "_get"): 1,
+    # The CTEM admin tools (purge, purge job, run a pass, evaluate, signal counts)
+    # are for an administrator only, as their REST routes (#2830): _admin
+    # re-reads the acting person's role at the call.
+    ("services/builtin_tools/ctem_admin.py", "_admin"): 1,
     # The CTEM repairs are for an administrator only, as their REST routes (#1778):
     # _admin re-reads the acting person's role at the call.
     ("services/builtin_tools/ctem_repair.py", "_admin"): 1,
@@ -450,8 +460,9 @@ _ROLE_GATES = {
     # Company-managed fleet creation is admin-only, like the builder's creates;
     # a built-in fleet's seeded automations are paused or resumed by an admin only;
     # update_fleet sets the instructions position for an admin only (#10255);
-    # share_fleet_workspace is for an administrator or the workspace owner (#24).
-    ("services/builtin_tools/fleets.py", "_action"): 4,
+    # share_fleet_workspace is for an administrator or the workspace owner (#24);
+    # reset_fleet factory-resets a built-in fleet for an administrator only (#2858).
+    ("services/builtin_tools/fleets.py", "_action"): 5,
     # update_fleet raises the autonomy level for an administrator's chat agent
     # only, on confirmation (#10439): a permission gate on the caller's role.
     ("services/builtin_tools/fleets.py", "_check_autonomy_raise"): 1,

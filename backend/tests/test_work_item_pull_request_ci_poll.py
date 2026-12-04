@@ -11,6 +11,7 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -168,7 +169,7 @@ def test_a_satisfied_reference_does_not_count_as_a_wait():
 
 
 class _Result:
-    def __init__(self, rows):
+    def __init__(self, rows: list[Any]) -> None:
         self._rows = rows
 
     def scalars(self):
@@ -226,7 +227,7 @@ def wired(monkeypatch):
         return dict(state) if (repo, number) == (REPO, 7) else None
 
     monkeypatch.setattr(reference_state, "_PULL_REQUEST_CI_READERS", {"github": reader})
-    return SimpleNamespace(item=item, dispatched=dispatched, state=state)
+    return SimpleNamespace(item=item, dispatched=dispatched, state=state, session=session)
 
 
 @pytest.mark.asyncio
@@ -311,6 +312,37 @@ def test_a_second_closing_of_the_same_pull_request_changes_nothing():
     again, second = wipr.apply_pull_request_event(payload, closed, NOW + timedelta(minutes=55))
     assert second == [] and again == payload
     assert wipr.released_on_closing(again, second) is False
+
+
+def test_only_the_items_read_within_the_quiet_window_are_recently_polled(monkeypatch: pytest.MonkeyPatch) -> None:
+    fresh, stale = uuid.uuid4(), uuid.uuid4()
+    monkeypatch.setattr(wipr, "_ci_polled", {fresh: 1000.0, stale: 1000.0 - wipr.CI_POLL_QUIET_SECONDS})
+    assert wipr.recently_polled_ids(1000.0 + 1) == [fresh]
+
+
+@pytest.mark.asyncio
+async def test_the_window_leaves_out_in_sql_what_the_pass_would_skip(
+    wired: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2919: the oldest-first limit applies after these, so they never crowd out the item parked last."""
+    import time
+
+    from sqlalchemy.dialects import postgresql
+
+    statements: list[str] = []
+    session: _Session = wired.session
+    pg: Any = postgresql.dialect
+
+    async def execute(stmt: Any) -> _Result:
+        statements.append(str(stmt.compile(dialect=pg())))
+        return _Result([session.item])
+
+    monkeypatch.setattr(session, "execute", execute)
+    wipr._ci_polled[uuid.uuid4()] = time.monotonic()
+    await wipr.poll_pull_request_ci(NOW)
+    window = statements[0]
+    assert "needs_human IS NOT true" in window
+    assert "work_items.id NOT IN" in window
 
 
 @pytest.mark.asyncio

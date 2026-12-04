@@ -633,6 +633,54 @@ async def test_tool_writes_nothing_when_the_unset_keys_archive_is_refused(monkey
     assert len(calls) == 1 and calls[0]["key"].endswith("gaps-archive")
 
 
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"unset_keys": ["a"]},
+        {"update_json": '{"runs": {"match": {"n": 1}, "unset": ["t"]}}'},
+        {"remove_json": '{"runs": [{"n": 1}]}'},
+    ],
+    ids=["_archive_unset_keys", "_archive_unset", "_archive_dropped"],
+)
+@pytest.mark.asyncio
+async def test_tool_never_hides_an_archive_eviction(monkeypatch, arguments):
+    """#2859: archive_evict reaches the archive write and a non-zero archive_trimmed is always said."""
+    calls: list[dict] = []
+
+    async def _get(**kwargs):
+        return {"key": kwargs["key"], "value": {"a": 1, "runs": [{"n": 1, "t": "x"}]}, "notes": []}
+
+    async def _upsert(**kwargs):
+        calls.append(kwargs)
+        out = {"key": kwargs["key"], "value": {}, "notes": []}
+        if kwargs.get("archive"):
+            out.update(archive_trimmed=1, archive_trimmed_chars=49_400)
+        return out
+
+    monkeypatch.setattr(shared_state_service, "get_state", _get)
+    monkeypatch.setattr(shared_state_service, "upsert_state", _upsert)
+    _, executor = build_shared_state_tools(SimpleNamespace(), str(uuid.uuid4()), str(uuid.uuid4()))
+    result = await _call(
+        executor, "set_shared_state", key="src", archive_key="arc", archive_evict=True, confirm_trim=True, **arguments
+    )
+    assert not result.is_error, result.content
+    assert calls[0]["archive"] is True and calls[0]["archive_evict"] is True
+    assert "the archive dropped its 1 oldest item(s) (49400 characters) to fit" in result.content
+
+
+@pytest.mark.asyncio
+async def test_tool_refuses_a_non_boolean_archive_evict(monkeypatch):
+    async def _never(**_kwargs):
+        raise AssertionError("nothing may be written")
+
+    monkeypatch.setattr(shared_state_service, "upsert_state", _never)
+    _, executor = build_shared_state_tools(SimpleNamespace(), str(uuid.uuid4()), str(uuid.uuid4()))
+    result = await _call(
+        executor, "set_shared_state", key="k", unset_keys=["a"], archive_key="arc", archive_evict="yes"
+    )
+    assert "archive_evict must be true or false" in result.content
+
+
 def test_write_at_path_writes_a_scalar_or_a_list_under_the_path():
     assert shared_state_service.write_at_path({"a": {"b": {"x": 1}}}, ["a", "b"], "text") == {"a": {"b": "text"}}
     assert shared_state_service.write_at_path({}, ["a"], [1, 2]) == {"a": [1, 2]}

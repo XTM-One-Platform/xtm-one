@@ -53,6 +53,7 @@ import asyncio
 import bisect
 import contextlib
 import dataclasses
+import difflib
 import functools
 import hashlib
 import inspect
@@ -429,13 +430,20 @@ def _compute_context_budget(context_window: int) -> tuple[int, int]:
 
 
 def _executor_withheld(executor: object) -> dict[str, str]:
-    """The functions *executor* withholds from this turn (``CompositeToolExecutor.withhold``).
+    """The functions *executor* withholds from this turn, name -> reason.
 
-    Read off a scoped or bare composite alike; any other executor withholds
-    nothing.
+    Those it withholds (``CompositeToolExecutor.withhold``) and those a
+    sub-executor refuses by name (``CallableToolExecutor.refuse``: a write tool
+    of a read-only binding), so ``load_tools`` names a refused tool withheld with
+    its reason, never "unknown" (#3610); a ``withhold`` reason wins. Read off a
+    scoped or bare composite alike; any other executor withholds nothing.
     """
+    reasons = getattr(executor, "refusal_reasons", None)
+    merged = dict(reasons) if isinstance(reasons, Mapping) else {}
     withheld = getattr(executor, "withheld", None)
-    return dict(withheld) if isinstance(withheld, Mapping) else {}
+    if isinstance(withheld, Mapping):
+        merged.update(withheld)
+    return merged
 
 
 def _executor_withheld_integrations(executor: object) -> dict[str, str]:
@@ -743,16 +751,13 @@ def _resolve_effective_max_tokens(llm: BaseLLMProvider, model: str | None) -> in
     default model so per-model overrides / snapshot / family limits still
     apply to the effective model instead of falling straight through to the
     provider flat default. Mirrors the failover clamp
-    (:meth:`FailoverLLMProvider._resolve_max_tokens_limit`).
+    (:meth:`FailoverLLMProvider._resolve_max_tokens_limit`). The rule is
+    :func:`app.llm.model_limits.resolve_provider_answer_budget`, which an
+    evaluation's single model call asks with too.
     """
-    from app.llm.model_limits import resolve_effective_max_output_tokens
+    from app.llm.model_limits import resolve_provider_answer_budget
 
-    resolved_model = model or getattr(llm, "default_model", None)
-    return resolve_effective_max_output_tokens(
-        model=resolved_model,
-        overrides=getattr(llm, "max_output_tokens_overrides", None),
-        provider_default=getattr(llm, "max_output_tokens", None),
-    )
+    return resolve_provider_answer_budget(llm, model)
 
 
 # ---------------------------------------------------------------------------
@@ -2034,6 +2039,250 @@ def _session_reference_error(value: str, key: str, session_vars: dict) -> str:
     return message
 
 
+# ── $collected content is passed by reference, never typed (#2686) ───────
+# A run that holds ``$collected`` hands an item's content to a write tool BY
+# REFERENCE (``$collected.rules[3].pattern``) or through a bulk tool that reads
+# the items server side. A similarity heuristic let an identical literal, an
+# unrelated rewrite and the target's current text through, so the rule is
+# structural: a write-tool argument that names a long field the collected
+# items carry (the argument name, or ``key`` for an ``update_*_field`` tool)
+# must be a resolved reference. An identical literal is bound to the path it
+# copies (same bytes, reported in the result); any other literal is refused,
+# the tool is not executed, and the error lists the candidate paths by index
+# with their identifying fields. An agent whose ``config`` sets
+# ``allow_collected_free_text`` opts out.
+_COLLECTED_GUARD_MIN_CHARS = 40
+_COLLECTED_GUARD_MAX_ITEMS = 500
+_COLLECTED_GUARD_LISTED = 20
+_COLLECTED_ID_KEYS = ("name", "title", "rule_name", "id")
+#: Session key (no ``$``: never a reference) of the long fields of completed
+#: background tasks not collected yet, written by the task tools.
+UNCOLLECTED_FIELDS_KEY = "_uncollected_fields"
+
+
+def _collected_item_lists(collected: Any) -> list[tuple[str, list[tuple[int, dict[str, Any]]]]]:
+    """The item lists of a ``$collected`` value: ``(path, [(index, item), ...])``."""
+    lists: list[tuple[str, list[tuple[int, dict[str, Any]]]]] = []
+    if not isinstance(collected, dict):
+        return lists
+    for key, value in collected.items():
+        if isinstance(value, dict):
+            values = list(value.values())
+        elif isinstance(value, list):
+            values = value
+        else:
+            continue
+        items = [(i, item) for i, item in enumerate(values[:_COLLECTED_GUARD_MAX_ITEMS]) if isinstance(item, dict)]
+        if items:
+            segment = f".{key}" if str(key).isidentifier() else _quote_session_key(str(key))
+            lists.append((f"$collected{segment}", items))
+    return lists
+
+
+def _item_identity(item: dict[str, Any]) -> str:
+    """The short identifying fields of a collected item: name-like keys and ``*_id`` / ``*_ids``."""
+    parts: list[str] = []
+    for key, value in item.items():
+        if key in _COLLECTED_ID_KEYS or key.endswith(("_id", "_ids")):
+            text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
+            parts.append(f"{key}={text[:80]}")
+    return "; ".join(parts)
+
+
+def _value_receipt(path: str, value: Any) -> str:
+    """One receipt line for a value resolved from *path*: its length and sha256 prefix."""
+    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
+    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
+    return f"{path}: {len(text)} chars, sha256 {digest}"
+
+
+def _with_receipts(content: str, receipts: list[str] | None) -> str:
+    """*content* with the 'Resolved by reference' receipt lines of its call (#2686).
+
+    A JSON object result stays parseable: the lines go under its
+    ``resolved_by_reference`` key. Any other JSON value is left as is (no key to
+    hold them); a text result gets them appended as a block.
+    """
+    if not receipts:
+        return content
+    stripped = content.strip()
+    if stripped[:1] in ("{", "[") or stripped in ("true", "false", "null"):
+        try:
+            parsed = json.loads(stripped)
+        except ValueError:
+            parsed = None
+        else:
+            if isinstance(parsed, dict):
+                return json.dumps({**parsed, "resolved_by_reference": receipts}, ensure_ascii=False, default=str)
+            return content
+    return content + "\n\nResolved by reference:\n" + "\n".join(receipts)
+
+
+#: A literal at least this similar to an item's field is a copy of it (#2686).
+_COLLECTED_RESEMBLANCE = 0.6
+#: Characters compared for resemblance (bounds the difflib cost).
+_COLLECTED_RESEMBLANCE_CHARS = 4000
+
+
+def _identity_values(item: dict[str, Any]) -> set[str]:
+    """The identifying string values of a collected item (name-like keys, ``*_id`` / ``*_ids``)."""
+    values: set[str] = set()
+    for key, value in item.items():
+        if key not in _COLLECTED_ID_KEYS and not key.endswith(("_id", "_ids")):
+            continue
+        for one in value if isinstance(value, list) else [value]:
+            if isinstance(one, str) and one:
+                values.add(one)
+    return values
+
+
+def _call_values(arguments: dict[str, Any], skip: str) -> set[str]:
+    """The string values (and string list elements) of a call's arguments other than *skip*."""
+    values: set[str] = set()
+    for arg, value in arguments.items():
+        if arg == skip:
+            continue
+        for one in value if isinstance(value, list) else [value]:
+            if isinstance(one, str) and one:
+                values.add(one)
+    return values
+
+
+def _resembles(typed: str, stored: str) -> bool:
+    """Whether *typed* is a copy of *stored*: equal, or at least ``_COLLECTED_RESEMBLANCE`` similar."""
+    if typed == stored:
+        return True
+    left, right = typed[:_COLLECTED_RESEMBLANCE_CHARS], stored[:_COLLECTED_RESEMBLANCE_CHARS]
+    matcher = difflib.SequenceMatcher(None, left, right, autojunk=False)
+    if matcher.real_quick_ratio() < _COLLECTED_RESEMBLANCE or matcher.quick_ratio() < _COLLECTED_RESEMBLANCE:
+        return False
+    return matcher.ratio() >= _COLLECTED_RESEMBLANCE
+
+
+def _guarded_fields(argument: str, arguments: dict[str, Any]) -> str | None:
+    """The collected field a write argument carries: its own name, or ``key`` for ``value``."""
+    if argument == "value" and isinstance(arguments.get("key"), str):
+        return str(arguments["key"])
+    return argument
+
+
+def collected_literal_check(
+    arguments: dict[str, Any] | None,
+    session_vars: dict[str, Any] | None,
+    resolved_keys: set[str] | frozenset[str] = frozenset(),
+) -> tuple[dict[str, tuple[str, Any]], str | None]:
+    """Check a write call's literal arguments against ``$collected``.
+
+    Returns ``(bound, error)``: ``bound`` maps an argument whose literal is
+    byte-identical to one item's field to ``(path, value)`` (the caller binds
+    it and reports it); ``error`` is the refusal for a long literal on
+    a collected field that targets an item: the call names the item (an
+    identifying value of the item, e.g. its ``source_indicator_ids`` or its
+    name, appears in another argument) or the literal resembles the item's
+    field. A literal on a field that merely shares a name with an item field
+    (a container description written by the agent) passes. The refusal names
+    the candidate paths, the bulk tool and the opt-out.
+    """
+    bound: dict[str, tuple[str, Any]] = {}
+    if not arguments or not session_vars or "$collected" not in session_vars:
+        return bound, None
+    lists = _collected_item_lists(session_vars["$collected"])
+    if not lists:
+        return bound, None
+    for arg, typed in arguments.items():
+        if arg in resolved_keys or not isinstance(typed, str) or len(typed) < _COLLECTED_GUARD_MIN_CHARS:
+            continue
+        field = _guarded_fields(arg, arguments)
+        if not field:
+            continue
+        candidates: list[tuple[str, dict[str, Any], str]] = []
+        for base, items in lists:
+            segment = f".{field}" if field.isidentifier() else _quote_session_key(field)
+            for index, item in items:
+                stored = item.get(field)
+                if isinstance(stored, str) and len(stored) >= _COLLECTED_GUARD_MIN_CHARS:
+                    candidates.append((f"{base}[{index}]{segment}", item, stored))
+        if not candidates:
+            continue
+        same = next((path for path, _item, stored in candidates if stored == typed), None)
+        if same is not None:
+            bound[arg] = (same, typed)
+            continue
+        others = _call_values(arguments, arg)
+        targeted = any(
+            (_identity_values(item) & others)
+            or any(value.startswith(path[: -len(segment)]) for value in others if value.startswith("$collected"))
+            or _resembles(typed, stored)
+            for path, item, stored in candidates
+        )
+        if not targeted:
+            continue
+        listed = "\n".join(
+            f"  {path}" + (f" ({ident})" if (ident := _item_identity(item)) else "")
+            for path, item, _stored in candidates[:_COLLECTED_GUARD_LISTED]
+        )
+        more = len(candidates) - _COLLECTED_GUARD_LISTED
+        if more > 0:
+            listed += f"\n  ... and {more} more"
+        return bound, (
+            f"Argument '{arg}' carries the collected field '{field}' as typed text: in a run "
+            f"holding $collected that field is passed by reference only, never typed. The tool "
+            f"was NOT executed. Pass the path of the item as the value of '{arg}' (the platform "
+            f"writes the collected text verbatim), or write every item at once with the bulk "
+            f"tool (e.g. create_opencti_indicators_from_collected, mode create or update). "
+            f"Text of your own (a summary) is accepted when the call names no collected item "
+            f"and the text does not copy one; an agent that writes such text on purpose sets "
+            f"config.allow_collected_free_text. Candidate paths:\n{listed}"
+        )
+    return bound, None
+
+
+def uncollected_literal_error(
+    tool_name: str, arguments: dict[str, Any] | None, session_vars: dict[str, Any] | None
+) -> str | None:
+    """The refusal for a long write argument on a field of a completed, not yet collected task."""
+    if not arguments or not session_vars:
+        return None
+    pending = session_vars.get(UNCOLLECTED_FIELDS_KEY)
+    if not isinstance(pending, (list, tuple, set)) or not pending:
+        return None
+    fields = {str(f) for f in pending}
+    for arg, typed in arguments.items():
+        if not isinstance(typed, str) or len(typed) < _COLLECTED_GUARD_MIN_CHARS:
+            continue
+        field = _guarded_fields(arg, arguments)
+        if field in fields:
+            return (
+                f"Argument '{arg}' of {tool_name} carries the field '{field}' of a completed "
+                f"background task that is not collected yet. The tool was NOT executed. Call "
+                f"collect_task_results first, then pass the item path "
+                f"(e.g. $collected.rules[3].{field}) or use the bulk tool."
+            )
+    return None
+
+
+def resolve_collected_ref_object(value: Any) -> str | None:
+    """The session path an object argument ``{"collected_ref": {...}}`` / ``{"$ref": path}`` names."""
+    if not isinstance(value, dict) or len(value) != 1:
+        return None
+    direct = value.get("$ref")
+    if isinstance(direct, str):
+        return direct
+    ref = value.get("collected_ref")
+    if not isinstance(ref, dict):
+        return None
+    path = ref.get("path")
+    if isinstance(path, str):
+        return path
+    key, index, field = ref.get("output_key"), ref.get("index"), ref.get("field")
+    if not isinstance(key, str) or not isinstance(index, int) or isinstance(index, bool):
+        return None
+    base = f"$collected{'.' + key if key.isidentifier() else _quote_session_key(key)}[{index}]"
+    if isinstance(field, str) and field:
+        base += f".{field}" if field.isidentifier() else _quote_session_key(field)
+    return base
+
+
 def _build_truncated_tool_call_retry(*, remaining_iterations: int) -> str:
     """Build the retry-guidance system message for truncated tool-call JSON.
 
@@ -3044,10 +3293,10 @@ def _end_aborted_generation(
     that returned settled it, so no call is counted twice. With nothing
     reported (a non-streamed call, a stream stopped before its provider's
     first usage event) the span closes with the error alone, as before -
-    unless the model declined (``ModelDeclinedError``): a decline is billed,
-    and the error carries what it consumed. A call a failover fallback was
-    serving is closed, and its usage recorded, under that fallback's model,
-    which the wrapper noted on the sink.
+    unless the model declined (``ModelDeclinedError``, or legs of an exhausted
+    failover): a decline is billed, and the error carries what it consumed. A
+    call a failover fallback was serving is closed, and its usage recorded,
+    under that fallback's model, which the wrapper noted on the sink.
     """
     served_model = getattr(usage_sink, "served_model", None)
     if not (isinstance(served_model, str) and served_model):
@@ -3055,6 +3304,16 @@ def _end_aborted_generation(
     usage = usage_sink.take() if usage_sink is not None else {}
     if not usage and isinstance(error, ModelDeclinedError):
         usage = dict(error.usage)
+    elif not usage:
+        from app.llm.router import AllProvidersFailedError
+
+        if isinstance(error, AllProvidersFailedError):  # its declined legs, unstreamed
+            usage = dict(error.declined_usage)
+    if served_model is None and (parts := _lf_usage_parts(usage)):
+        # Only declined legs, all one model's: closed under the model that consumed it.
+        models = {part_model for part_model, _ in parts}
+        if len(models) == 1:
+            served_model = models.pop()
     if gen_ctx is not None:
         close_kwargs: dict[str, Any] = {"usage": usage} if usage else {}
         if served_model:
@@ -3460,9 +3719,9 @@ _NEAR_DUPLICATE_NUDGE = (
 # pages, two back-to-back are one page twice; and an ask whose ANSWER the
 # harness has since taken away is forgiven: a count is the number of
 # asks whose answer the model still has in front of it. The tool-result
-# curation clears an older large text result with a stub that reads "it is
-# stale and re-fetchable. Re-call the tool only if you still need this exact
-# data", and compaction drops old turns outright - a re-read after either is
+# curation clears an older large text result with a stub that reads "the
+# result was not empty ... it is re-fetchable. Re-call the tool before stating
+# anything about it", and compaction drops old turns outright - a re-read after either is
 # the re-read the harness asked for, not a loop. A breaker that counted it
 # would tell a run reading six source files through
 # ``get_github_file`` "the same tool call is being repeated" for
@@ -4627,6 +4886,12 @@ UNFINISHED_STOP_REASONS: frozenset[str] = frozenset(
         DEGENERATE_REPETITION_STOP_REASON,
         "timeout",
         "waiting_on_tasks",
+        # The answer is still off its output schema after the corrective
+        # re-prompt (structured_output.SCHEMA_VIOLATION_STOP_REASON, #2765).
+        "schema_violation",
+        # The JSON answer only parsed after a repair that dropped part of it
+        # (structured_output.OUTPUT_INVALID_STOP_REASON, #3376).
+        "output_invalid",
     }
 )
 
@@ -4673,6 +4938,21 @@ def _with_limit_stop(response: ChatResponse, limit_stop: str | None) -> ChatResp
     if limit_stop is not None and response.stop_reason in (None, "end_turn"):
         response.stop_reason = limit_stop
     return response
+
+
+def _forced_failure_stop(failure: str | None, wall_clock_deadline: float | None) -> str | None:
+    """The unfinished stop reason of a forced final answer whose model call never answered (#3379).
+
+    A synthesis that timed out or errored left the run with the timeout notice
+    and a digest, never a composed answer: it must not end on ``end_turn``. The
+    wall clock caps that call when the run has one, so its timeout is the
+    deadline; otherwise, and on an error, the model call never answered.
+    """
+    if failure is None:
+        return None
+    if failure == "timeout" and wall_clock_deadline is not None:
+        return DEADLINE_STOP_REASON
+    return "timeout"
 
 
 def _budget_exhausted_text(violation: BudgetViolation, digest: str | None) -> str:
@@ -6016,6 +6296,14 @@ def _compact_schema(schema: dict[str, Any]) -> str:
 # Nested values are coerced through ``items`` / ``properties`` so a
 # ``["1", "2"]`` for an integer array also lands. Recursion is bounded.
 #
+# An explicit ``null`` on an OPTIONAL property whose schema provably refuses
+# ``null`` is read as "no value" and the key is dropped (top level and nested
+# objects, array items included): models write ``null`` for a field they have
+# nothing for, and rejecting the whole call costs a full turn for an intent
+# that is not ambiguous. A required key, or a schema that may admit ``null``
+# (``"null"`` in ``type``, a null branch, an enum / const holding it, a
+# ``$ref`` or no ``type`` at all), keeps its ``None`` for the validator.
+#
 # ``anyOf`` / ``oneOf`` unions are the one place a coercion could change a
 # VALID value's meaning, so two guards apply there: a value that already
 # validates against the union is left untouched (``{"id": "001"}`` under an
@@ -6046,6 +6334,89 @@ def _declared_types(prop_schema: Any) -> set[str]:
             if out:
                 return out
     return set()
+
+
+def _refuses_null(prop_schema: Any) -> bool:
+    """Does *prop_schema* provably refuse ``null``?
+
+    True only when every reading of the schema declares a ``type`` without
+    ``null``: a ``$ref``, an ``allOf`` / ``not`` / ``if``, a missing ``type``,
+    an enum or const holding ``None`` all read as "may admit null", so the
+    value is left for the validator to judge.
+    """
+    if not isinstance(prop_schema, dict):
+        return False
+    if any(key in prop_schema for key in ("$ref", "$dynamicRef", "allOf", "not", "if")):
+        return False
+    if "const" in prop_schema and prop_schema["const"] is None:
+        return False
+    enum = prop_schema.get("enum")
+    if isinstance(enum, list) and any(item is None for item in enum):
+        return False
+    if _is_union(prop_schema):
+        alternatives = [
+            alt for key in ("anyOf", "oneOf") if isinstance(prop_schema.get(key), list) for alt in prop_schema[key]
+        ]
+        if not alternatives or not all(_refuses_null(alt) for alt in alternatives):
+            return False
+        # A sibling ``type`` only narrows the union; it never adds ``null``.
+        return "null" not in _declared_types({"type": prop_schema.get("type")})
+    declared = prop_schema.get("type")
+    if isinstance(declared, str):
+        return declared != "null"
+    if isinstance(declared, list) and declared:
+        return all(isinstance(t, str) for t in declared) and "null" not in declared
+    return False
+
+
+_UNQUOTE_MAX_LEVELS = 3
+
+
+def _unquote_scalar(value: str) -> str:
+    """*value* with its JSON string quoting removed, else *value*.
+
+    A model's scalar sometimes reaches the loop JSON-encoded once or more:
+    the string holds the quote characters (``'"null"'``, ``'"5"'``), or a
+    second quoted level with escaped inner quotes (#3047). Each level is
+    unwrapped while the text starts and ends with a double quote and decodes
+    to a string, up to ``_UNQUOTE_MAX_LEVELS`` levels; anything else comes
+    back unchanged. Callers apply it only to a property that declares no
+    ``string`` type.
+    """
+    current = value
+    for _ in range(_UNQUOTE_MAX_LEVELS):
+        text = current.strip()
+        if len(text) < 2 or not (text.startswith('"') and text.endswith('"')):
+            break
+        try:
+            decoded = json.loads(text)
+        except ValueError:
+            break
+        if not isinstance(decoded, str):
+            break
+        current = decoded
+    return current
+
+
+def _drops_null(value: Any, prop_schema: Any, key: str, required: Any) -> bool:
+    """Is *value* an explicit ``null`` the object holding *key* should drop?
+
+    A model's ``null`` sometimes arrives as the string ``"null"``, or that
+    string JSON-quoted once or more (``'"null"'``): on a property that declares
+    no ``string`` type that text cannot be a real value, so it is read as the
+    ``null`` it stands for. An optional string keeps it, since the text
+    ``"null"`` may be what the model meant.
+    """
+    if isinstance(value, str):
+        if "string" in _declared_types(prop_schema):
+            return False
+        if _unquote_scalar(value).strip().lower() != "null":
+            return False
+    elif value is not None:
+        return False
+    if isinstance(required, list) and key in required:
+        return False
+    return _refuses_null(prop_schema)
 
 
 def _is_union(prop_schema: dict[str, Any]) -> bool:
@@ -6103,7 +6474,7 @@ def _coerce_string(value: str, types: set[str]) -> Any:
     """Coerce a string scalar to the declared primitive when unambiguous."""
     if "string" in types or not types:
         return value
-    text = value.strip()
+    text = _unquote_scalar(value).strip()
     lowered = text.lower()
     if "boolean" in types and lowered in ("true", "false"):
         return lowered == "true"
@@ -6162,17 +6533,20 @@ def _coerce_value(value: Any, prop_schema: Any, depth: int) -> Any:
             return value
         properties = alternative.get("properties")
         if isinstance(properties, dict):
-            new_dict = {
-                key: (
-                    _coerce_value(item, properties[key], depth + 1)
-                    if key in properties
-                    else item
-                )
-                for key, item in value.items()
-            }
-            if all(new_dict[key] is value[key] for key in value):
-                return value
-            return new_dict
+            required = alternative.get("required")
+            new_dict: dict[str, Any] = {}
+            changed = False
+            for key, item in value.items():
+                if key not in properties:
+                    new_dict[key] = item
+                    continue
+                if _drops_null(item, properties[key], key, required):
+                    changed = True
+                    continue
+                new_item = _coerce_value(item, properties[key], depth + 1)
+                changed = changed or new_item is not item
+                new_dict[key] = new_item
+            return new_dict if changed else value
         return value
     return value
 
@@ -6184,6 +6558,12 @@ def coerce_tool_arguments(
     skip_keys: Collection[str] | None = None,
 ) -> dict[str, Any] | None:
     """Return *arguments* with stringified scalars coerced to their declared types.
+
+    An explicit ``None`` on an optional property whose schema refuses ``null``
+    is dropped, as if the model had omitted the key (nested objects too); so
+    is the string ``"null"`` (also JSON-quoted once more, ``'"null"'``) when
+    that property declares no ``string`` type. On such a property a scalar
+    quoted twice (``'"5"'``) is unwrapped once before it is coerced.
 
     Returns the SAME object when nothing changes (so callers can keep identity
     checks) and a shallow copy with the coerced values otherwise. Never
@@ -6199,6 +6579,7 @@ def coerce_tool_arguments(
     properties = schema.get("properties")
     if not isinstance(properties, dict) or not properties:
         return arguments
+    required = schema.get("required")
     budget = _coercion_regex_stopwatch.set(schema_guard.regex_stopwatch())
     try:
         coerced: dict[str, Any] | None = None
@@ -6207,6 +6588,11 @@ def coerce_tool_arguments(
                 continue
             prop_schema = properties.get(key)
             if prop_schema is None:
+                continue
+            if _drops_null(value, prop_schema, key, required):
+                if coerced is None:
+                    coerced = dict(arguments)
+                del coerced[key]
                 continue
             new_value = _coerce_value(value, prop_schema, 0)
             if new_value is value:
@@ -6894,18 +7280,79 @@ def _is_curation_stub(content: str) -> bool:
 #: or empty: a model whose read windows were cleared is told WHICH window
 #: went, so it re-reads that one alone instead of every range of the file
 #: (gap reread-after-context-prune, run 3350c28d: the same windows read 2-3
-#: times after two resumes).
+#: times after two resumes). ``{digest}`` is a short trace of what the body
+#: held (`` , 2 items`` or `` , first line "2 matching assets"``,
+#: :func:`_tool_result_digest`) or empty, and the sentence says the result was
+#: not empty and must be re-called before anything is stated about it: a stub
+#: that gave only a size read as "no rows" to a model writing its conclusion,
+#: a silent false negative (#2722).
 _REFETCHABLE_STUB_TEMPLATE = (
-    "[Earlier {tool} result{target} ({chars} chars) cleared to keep the working "
-    "context focused — it is stale and re-fetchable. Re-call the tool only if you "
-    "still need this exact data.]"
+    "[Earlier {tool} result{target} ({chars} chars{digest}) cleared to keep the "
+    "working context focused; the result was not empty, but its content is no "
+    "longer shown and it is re-fetchable. Re-call the tool before stating "
+    "anything about it.]"
 )
 _REFETCHABLE_STUB_RE = re.compile(
     re.escape(_REFETCHABLE_STUB_TEMPLATE)
     .replace(re.escape("{tool}"), r"[^\n]+?")
     .replace(re.escape("{target}"), r"(?: for [^\n\]]+?)?")
     .replace(re.escape("{chars}"), r"\d{1,3}(?:,\d{3})*")
+    .replace(re.escape("{digest}"), r"(?:, [^\n\]]+?)?")
 )
+
+#: Ceiling on the digest a re-fetchable stub keeps of the body it replaced.
+_TOOL_RESULT_DIGEST_MAX = 200
+
+
+def _bounded_stub_text(text: str, limit: int) -> str:
+    """*text* on one line, without ``]`` (the stub's terminator), at most *limit* chars."""
+    flat = " ".join(text.split()).replace("]", ")")
+    if len(flat) > limit:
+        flat = flat[: limit - 3].rstrip() + "..."
+    return flat
+
+
+def _tool_result_digest(body: str) -> str:
+    """`` , 2 items`` / `` , first line "..."`` for a cleared body, or ``""``.
+
+    Read from the RESULT, never from the call's arguments (a body argument is
+    never echoed, :data:`_TOOL_CALL_TARGET_KEYS`). A JSON list gives its item
+    count; a JSON object gives the count of its first non-empty list (its
+    first list when all are empty) and its ``total``
+    when present; anything else gives its first non-blank line. Bounded by
+    :data:`_TOOL_RESULT_DIGEST_MAX`, on one line and without ``]``, so the
+    stub always matches :data:`_REFETCHABLE_STUB_RE`.
+    """
+    text = body.strip()
+    digest = ""
+    if text and text[0] in "[{":
+        try:
+            parsed = json.loads(text)
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, list):
+            digest = f"{len(parsed)} item" + ("" if len(parsed) == 1 else "s")
+        elif isinstance(parsed, dict):
+            parts: list[str] = []
+            lists = [(key, value) for key, value in parsed.items() if isinstance(value, list)]
+            # The first NON-EMPTY list: `{"warnings": [], "results": [...]}` must
+            # never read "warnings: 0 items" (#2725 review); all empty, the first.
+            named = next((pair for pair in lists if pair[1]), lists[0] if lists else None)
+            if named is not None:
+                key, value = named
+                parts.append(f"{key}: {len(value)} item" + ("" if len(value) == 1 else "s"))
+            total = parsed.get("total")
+            if isinstance(total, int) and not isinstance(total, bool):
+                parts.append(f"total {total}")
+            digest = ", ".join(parts)
+    if not digest:
+        first = next((line for line in text.splitlines() if line.strip()), "")
+        line = _bounded_stub_text(first, _TOOL_RESULT_DIGEST_MAX - len('first line ""'))
+        if line:
+            digest = f'first line "{line}"'
+    digest = _bounded_stub_text(digest, _TOOL_RESULT_DIGEST_MAX)
+    return f", {digest}" if digest else ""
+
 
 #: The arguments that ADDRESS what a call read (a file, a window of it, a
 #: document, a page), in the order the stub names them. Generic names only:
@@ -6945,10 +7392,7 @@ def _tool_call_target(arguments: object) -> str:
         value = arguments.get(key)
         if value is None or value == "" or isinstance(value, (dict, list, tuple, set)):
             continue
-        flat = " ".join(str(value).split()).replace("]", ")")
-        if len(flat) > _TOOL_CALL_TARGET_VALUE_MAX:
-            flat = flat[: _TOOL_CALL_TARGET_VALUE_MAX - 3].rstrip() + "..."
-        parts.append(f"{key}={flat}")
+        parts.append(f"{key}={_bounded_stub_text(str(value), _TOOL_CALL_TARGET_VALUE_MAX)}")
     if not parts:
         return ""
     segment = ", ".join(parts)
@@ -7863,13 +8307,20 @@ def _clear_stale_tool_results(
             # The ONE stub that invites a re-call (``_is_refetchable_stub``):
             # the loop breaker forgives the re-read it invites. It names what
             # the call addressed, so the re-read is that window alone.
+            # It keeps a digest of the body, so it never reads as empty (#2722).
             if call_arguments is None:
                 call_arguments = _tool_call_arguments_by_result(messages)
-            msg.content = _REFETCHABLE_STUB_TEMPLATE.format(
+            stub = _REFETCHABLE_STUB_TEMPLATE.format(
                 tool=msg.name or "tool",
                 target=_tool_call_target(call_arguments.get(idx)),
                 chars=f"{body_len:,}",
+                digest=_tool_result_digest(body),
             )
+            if len(stub) >= body_len:
+                # A stub as long as the body frees nothing: keep the body.
+                kept_chars += body_len
+                continue
+            msg.content = stub
         freed += body_len - len(msg.content or "")
         # The stub still occupies space in the live context; count it so the
         # budget reflects the true post-clearing size.
@@ -10198,6 +10649,9 @@ async def run_agent_loop(
     # having no outcome at all.
     approval_outcomes: dict[str, str] | None = None,
     session_vars: dict | None = None,
+    # The agent's opt-out of the $collected by-reference rule (#2686): its
+    # write tools may take free text on a collected field.
+    collected_free_text: bool = False,
     exit_tool_names: frozenset[str] | set[str] | None = None,
     file_context: FileContext | None = None,
     progressive_tools: bool | None = None,
@@ -15781,6 +16235,11 @@ async def run_agent_loop(
             # OTHER argument on the call is still schema-checked.
             _session_injected_keys: dict[str, set[str]] = {}
             _session_ref_errors: dict[str, str] = {}
+            # Keys whose value came from a resolved reference (never a literal).
+            _session_resolved_keys: dict[str, set[str]] = {}
+            # One receipt line per argument resolved from a path (#2686): the
+            # path, the length and a sha256 prefix, appended to the result.
+            _session_receipts: dict[str, list[str]] = {}
             _ref_vars = {**(session_vars or {}), **_input_vars} if _input_vars is not None else session_vars
             # A ``$input`` placeholder on a run that does not expose the input
             # is refused with the opt-in named, before schema validation would
@@ -15791,6 +16250,11 @@ async def run_agent_loop(
                     if not tc.arguments:
                         continue
                     for key, val in list(tc.arguments.items()):
+                        # ``{"collected_ref": {output_key, index, field}}`` or
+                        # ``{"$ref": path}`` binds an argument by index (#2686).
+                        _ref_path = resolve_collected_ref_object(val)
+                        if _ref_path is not None:
+                            val = _ref_path
                         if not isinstance(val, str):
                             continue
                         if _input_vars is not None:
@@ -15849,6 +16313,65 @@ async def run_agent_loop(
                             # against the declared type, so there is no reason
                             # to weaken the schema check for it.
                             tc.arguments[key] = resolved
+                        _session_resolved_keys.setdefault(tc.id, set()).add(key)
+                        _session_receipts.setdefault(tc.id, []).append(f"{key} <- {_value_receipt(val, resolved)}")
+            # A tool whose schema marks an argument ``x-collected-items`` (a bulk
+            # writer) receives the whole list ``$collected.<that argument>`` in
+            # the argument it names, read server side: no item is typed (#2686).
+            for tc in tool_calls:
+                if tc.id in _session_ref_errors or not tc.arguments:
+                    continue
+                _props = (_lookup_tool_schema(tc.name) or {}).get("properties") or {}
+                for _src, _spec in _props.items():
+                    _target = _spec.get("x-collected-items") if isinstance(_spec, dict) else None
+                    _key = tc.arguments.get(_src)
+                    if not isinstance(_target, str) or not isinstance(_key, str) or not _key:
+                        continue
+                    _path = f"$collected{'.' + _key if _key.isidentifier() else _quote_session_key(_key)}"
+                    if not session_vars or "$collected" not in session_vars:
+                        _session_ref_errors[tc.id] = (
+                            f"{tc.name} reads {_path}, and nothing is collected in this run. The tool "
+                            "was NOT executed. Call collect_task_results first."
+                        )
+                        break
+                    _ok, _list, _why = _walk_session_path(
+                        session_vars["$collected"], _path[len("$collected") :], "$collected"
+                    )
+                    if not _ok:
+                        _session_ref_errors[tc.id] = (
+                            f"{tc.name} could not read {_path}: {_why}. The tool was NOT executed."
+                        )
+                        break
+                    tc.arguments[_target] = json.dumps(_list, ensure_ascii=False, default=str)
+                    _session_injected_keys.setdefault(tc.id, set()).add(_target)
+                    _session_resolved_keys.setdefault(tc.id, set()).add(_target)
+                    _session_receipts.setdefault(tc.id, []).append(f"{_target} <- {_value_receipt(_path, _list)}")
+            # A write call in a run holding $collected passes a long collected
+            # field by reference only (#2686): an identical literal is bound
+            # to the path it copies and reported, any other literal on such a
+            # field is refused before the tool runs. Before the collect, a long
+            # argument on a field of a completed, uncollected task is refused.
+            # ``collected_free_text`` (the agent's opt-out) skips both.
+            if session_vars and not collected_free_text:
+                for tc in tool_calls:
+                    if tc.id in _session_ref_errors or not _is_write_tool(tc.name):
+                        continue
+                    if "$collected" in session_vars:
+                        _bound, _refusal = collected_literal_check(
+                            tc.arguments, session_vars, _session_resolved_keys.get(tc.id, set())
+                        )
+                        if _refusal is not None:
+                            _session_ref_errors[tc.id] = _refusal
+                            continue
+                        for _arg, (_path, _value) in _bound.items():
+                            _session_resolved_keys.setdefault(tc.id, set()).add(_arg)
+                            _session_receipts.setdefault(tc.id, []).append(
+                                f"{_arg} <- {_value_receipt(_path, _value)} (bound from identical literal)"
+                            )
+                    else:
+                        _early = uncollected_literal_error(tc.name, tc.arguments, session_vars)
+                        if _early is not None:
+                            _session_ref_errors[tc.id] = _early
             # ``$workspace:PATH`` arguments are read from the run's sandbox
             # workspace at dispatch (``tools.base.resolve_workspace_references``,
             # which checks the file against the declared type and refuses the
@@ -17337,6 +17860,7 @@ async def run_agent_loop(
                         result.content, max_tool_result_chars
                     )
                     content = await _with_read_back(tc, result, content)
+                    content = _with_receipts(content, _session_receipts.get(tc.id))
                     # Capture output files from the tool into FileContext
                     if file_context and result.files:
                         for f_ref in result.files:
@@ -17923,6 +18447,7 @@ async def run_agent_loop(
                             result.content, max_tool_result_chars
                         )
                         content = await _with_read_back(tc, result, content)
+                        content = _with_receipts(content, _session_receipts.get(tc.id))
                         # Capture output files from the tool into FileContext
                         if file_context and result.files:
                             for f_ref in result.files:
@@ -19089,4 +19614,7 @@ async def run_agent_loop(
 
     _record_forced_usage(forced_response)
     forced_response.usage = accumulated_usage
-    return _with_limit_stop(forced_response, _limit_stop)
+    return _with_limit_stop(
+        forced_response,
+        _limit_stop or _forced_failure_stop(forced_call_failure, wall_clock_deadline),
+    )

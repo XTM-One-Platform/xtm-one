@@ -40,7 +40,7 @@ Three containers ship:
 * ``filigran-brand`` — the Filigran brand deck, built from the design-system
   tokens (``filigran-design-system/packages/filigran-design-system/src/tokens``)
   and seeded in COPILOT mode only (``platform_targets: ["copilot"]``): it
-  is the house style Filigran employees present in on Filigran Copilot. It also
+  is the house style Filigran employees present in on Filigran XTM One. It also
   carries the PREDEFINED ASSETS a Filigran deck is made of — the architecture /
   product-flow diagrams, product screenshots, brand illustrations,
   certification badges, product logos, team photos and the partner /
@@ -946,7 +946,9 @@ _FILIGRAN_VIDEO_GUIDANCE = (
     "capability works and what it gives in one or two sentences, never what is clicked or written on screen; name "
     "the product (OpenCTI, OpenAEV, XTM One) the first time it appears and an entity twice at most in the whole "
     "video. One callout per scene at most, the capability's name only; a lower third names a screen, never repeats "
-    "the narration."
+    "the narration. The opening and closing cards are the brand card (style brand): the logo large on the brand "
+    "backdrop, the product logos lined up under the title; give them a short title with one "
+    "*accent* word and leave the design to it."
 )
 _THREAD_VIDEO_GUIDANCE = (
     "A THREAD video is played on stage and shared after the conference: a teaser, a session opener, a product "
@@ -957,66 +959,27 @@ _THREAD_VIDEO_GUIDANCE = (
 )
 _XTM_ONE_VIDEO_GUIDANCE = (
     "An XTM One video walks a colleague through a workflow of the platform: one goal, the steps in the order "
-    "they are done, a narration that says why each step matters. Open on the title card the template adds; "
-    "close on your own outro card when there is a next step to give."
+    "they are done, a narration that says why each step matters. Open on the title card the template adds (the "
+    "brand card: the logo large above a short title with one *accent* word, the product "
+    "logos lined up under it); close on "
+    "your own outro card when there is a next step to give."
 )
 
-# The Filigran videos keep the design-system palette the brand deck wore until
-# the PPT Design System redesign: the deck's new tokens are a deck
-# decision, the video templates are out of its scope and keep their look.
+# The Filigran videos wear the Filigran Brand Deck palette, both schemes, read
+# from the deck itself (Sam, 2 Dec 2026: "it should stick to Filigran branding
+# colour"): the #0A0C1C page, #0D172B surface, Sky Blue #0FBCFF accent. One
+# change only: the accent word's gradient runs brand blue to cyan (Royal Blue
+# 60% #3378FF -> Sky Blue on dark, the deck's G6 #001BDA -> #0FBCFF on light),
+# never the deck's Sky Blue -> Aqua block gradient, which reads green on a
+# moving backdrop. The backdrop's second blob is ``gradient_to``: cyan, not teal.
+_FILIGRAN_DECK_PALETTE, _FILIGRAN_DECK_VARIANTS = _deck_palette("filigran-brand")
 _FILIGRAN_VIDEO_PALETTE: dict[str, Any] = {
-    "background": "#070d18",
-    "surface": "#0d172b",
-    "line": "#1f3965",
-    "foreground": "#f2f2f3",
-    "muted": "#afb0b6",
-    "accent": "#42caff",
-    "info": "#42caff",
-    "success": "#17ab1f",
-    "warning": "#e6700f",
-    "error": "#f14337",
-    "gradient_from": "#42caff",
-    "gradient_to": "#00f0bc",
-    "chart_1": "#42caff",
-    "chart_2": "#00f0bc",
-    "chart_3": "#a47af0",
-    "chart_4": "#f2be3a",
-    "chart_5": "#f2933a",
-    "chart_6": "#7587ff",
-    "brand_1": "hsl(270 100% 65%)",
-    "brand_2": "#0fbcff",
-    "brand_3": "#f2933a",
-    "brand_4": "#7587ff",
-    "heading_font": "'Geologica', system-ui, sans-serif",
-    "body_font": "'IBM Plex Sans', system-ui, sans-serif",
-    "mono_font": "'IBM Plex Mono', ui-monospace, monospace",
+    **_FILIGRAN_DECK_PALETTE,
+    "gradient_from": _FILIGRAN_DECK_PALETTE["chart_3"],
+    "gradient_to": _FILIGRAN_DECK_PALETTE["accent"],
 }
-_FILIGRAN_VIDEO_VARIANTS: dict[str, Any] = {
-    "light": {
-        "background": "#f2f2f3",
-        "surface": "#ffffff",
-        "line": "#cacbce",
-        "foreground": "#18191b",
-        "muted": "#494a50",
-        "accent": "#0015a8",
-        "info": "#0079a8",
-        "success": "#117916",
-        "warning": "#b8550a",
-        "error": "#b8180a",
-        "gradient_from": "#0015a8",
-        "gradient_to": "#009474",
-        "chart_1": "#0015a8",
-        "chart_2": "#009474",
-        "chart_3": "#651fe5",
-        "chart_4": "#eaa510",
-        "chart_5": "#e6700f",
-        "chart_6": "#0079a8",
-        "brand_1": "#5e1ad5",
-        "brand_2": "#0079a8",
-        "brand_3": "#e6700f",
-        "brand_4": "#0015a8",
-    }
-}
+# The light scheme is the deck's own: its G6 gradient is already brand blue to cyan.
+_FILIGRAN_VIDEO_VARIANTS: dict[str, Any] = {"light": dict(_FILIGRAN_DECK_VARIANTS["light"])}
 _THREAD_VIDEO_PALETTE, _ = _deck_palette("thread-brand")
 _XTM_ONE_VIDEO_PALETTE, _ = _deck_palette("xtm-one-brand")
 
@@ -1093,7 +1056,8 @@ BUILTIN_TEMPLATE_CONTAINERS.extend(
                     },
                     "scene_defaults": {
                         # Centred on the aurora: set left, the block leaves the right half of the frame empty.
-                        "title": {"style": "aurora", "align": "center", "show_logo": True},
+                        # The brand card: the logo at a fifth of the frame, the words and the products row, no tiles.
+                        "title": {"style": "brand", "align": "center", "show_logo": True},
                         "recording": {
                             **_RECORDING_LOOK,
                             # Still unless a scene asks for a detail, and then a calm, shallow move.
@@ -1101,7 +1065,7 @@ BUILTIN_TEMPLATE_CONTAINERS.extend(
                         },
                         "slide": {"motion": "ken_burns"},
                         "image": {"motion": "ken_burns"},
-                        "outro": {"style": "aurora", "show_logo": True},
+                        "outro": {"style": "brand", "show_logo": True},
                     },
                     "overlay_defaults": {"callout": {"style": "glass", "duration": 3.0}, "badge": {"style": "accent"}},
                     # The card's logo spells Filigran: no kicker says it again.
@@ -1113,7 +1077,7 @@ BUILTIN_TEMPLATE_CONTAINERS.extend(
                             "title": "See it on your own data",
                             "cta": "Book a demo",
                             "url": "filigran.io",
-                            "duration": 6.0,
+                            "duration": 6.5,
                         },
                     },
                     "locked": [
@@ -1190,7 +1154,7 @@ BUILTIN_TEMPLATE_CONTAINERS.extend(
                         "outro": {"style": "aurora", "show_logo": True},
                     },
                     "overlay_defaults": {"callout": {"style": "dark"}, "badge": {"style": "accent"}},
-                    "intro": {"required": True, "scene": {"kicker": "2026", "duration": 3.4}},
+                    "intro": {"required": True, "scene": {"kicker": "2026", "duration": 4.0}},
                     "brand_name": "THREAD",
                     "outro": {
                         "required": True,
@@ -1245,9 +1209,9 @@ BUILTIN_TEMPLATE_CONTAINERS.extend(
                         },
                     },
                     "scene_defaults": {
-                        "title": {"style": "aurora", "align": "center", "show_logo": True},
+                        "title": {"style": "brand", "align": "center", "show_logo": True},
                         "recording": _RECORDING_LOOK,
-                        "outro": {"style": "aurora", "show_logo": True},
+                        "outro": {"style": "brand", "show_logo": True},
                     },
                     "intro": {"required": True, "scene": {"duration": 3.4}},
                     "brand_name": "XTM One",
@@ -1358,18 +1322,18 @@ BUILTIN_TEMPLATE_CONTAINERS.extend(
                     },
                     "scene_defaults": {
                         "statement": _STATEMENT_LOOK,
-                        "title": {"style": "aurora", "align": "center", "show_logo": True},
+                        "title": {"style": "brand", "align": "center", "show_logo": True},
                         "recording": _RECORDING_LOOK,
                         "clip": {"fit": "cover"},
                         "image": {"motion": "ken_burns"},
                         "figure": {"perspective": "tilt"},
                         "motion": {"duration": 4.5},
-                        "outro": {"style": "aurora", "show_logo": True},
+                        "outro": {"style": "brand", "show_logo": True},
                     },
                     "overlay_defaults": {"badge": {"style": "accent"}, "lower_third": {"style": "glass"}},
                     # A true opening and closing: centred cards with the logo; the watermark waits for the content.
                     # The logo spells Filigran: no kicker says it again.
-                    "intro": {"required": True, "scene": {"duration": 3.6}},
+                    "intro": {"required": True, "scene": {"duration": 4.0}},
                     "brand_name": "Filigran",
                     "outro": {
                         "required": True,
@@ -1420,7 +1384,7 @@ BUILTIN_TEMPLATE_CONTAINERS.extend(
                     },
                     "outro": {
                         "required": True,
-                        "scene": {"title": "Uncover threats.\n*Take action.*", "url": "filigran.io", "duration": 4.5},
+                        "scene": {"title": "Uncover threats.\n*Take action.*", "url": "filigran.io", "duration": 5.0},
                     },
                     "brand_name": "Filigran",
                     "locked": ["theme.palette", _MOTION_LOCK],
@@ -1618,7 +1582,7 @@ BUILTIN_TEMPLATE_CONTAINERS.extend(
                 "default), Sky Blue on the #0A0C1C page for a screen readout "
                 "(dark), Geologica and IBM Plex typefaces, the Filigran logos. "
                 "The template a report wears when it names none, on Filigran "
-                "Copilot. Read-only: it is kept in sync with the platform on every "
+                "XTM One. Read-only: it is kept in sync with the platform on every "
                 "startup; duplicate it to derive your own palette."
             ),
             "kind": "report",

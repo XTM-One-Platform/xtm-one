@@ -104,6 +104,18 @@ def test_the_orchestrator_reads_the_software_inventory_before_an_absence_and_cor
     assert "gets a correcting note on the case before you finish" in persona
 
 
+def test_the_orchestrator_reads_an_assets_cases_before_stating_its_coverage_and_keeps_unread_negatives_out_of_memory():
+    """#3794: a sibling asset's case coverage is read for that exact name, an unread negative never reaches memory."""
+    persona = (_SEED_DATA / "agent_persona" / f"{_ORCH}.md").read_text(encoding="utf-8")
+    assert "Whether an asset has a case is read, never inferred" in persona
+    assert "call `list_ctem_cases` with `asset` that exact asset name" in persona
+    assert 'its coverage is written "not checked"' in persona
+    assert "names that share a prefix are different assets" in persona
+    assert "names it by its id and its pending gate" in persona
+    assert "stored in memory only after the read that proves it, with the time of that read" in persona
+    assert "Memory recalled about another case or asset is re-read before it is used" in persona
+
+
 def test_the_new_agents_are_seeded_once():
     slugs = [a["slug"] for a in BUILTIN_AGENTS]
     assert all(slugs.count(a["slug"]) == 1 for a in CTEM_FLEET_AGENTS)
@@ -123,12 +135,21 @@ def test_the_spec_assignments_live_on_the_orchestrator() -> None:
         "Gate answered",
         "Loop reminder due",
         "Fleet run failed or orphaned",
+        "Fleet run left frictions undisposed",
     }
     # #1837: the loop orchestrator listens to its members' failed and orphaned runs, in batches.
     health = assignments["Fleet run failed or orphaned"]["trigger_config"]
     assert health["event"] == ["run.failed", "run.orphaned"]
     assert health["scope"] == "fleet"
     assert health["batch_window_seconds"] == 60
+    # #3093: the loop orchestrator routes its members' harness frictions to the gaps register.
+    frictions = assignments["Fleet run left frictions undisposed"]
+    assert frictions["trigger_type"] == "platform_event"
+    assert frictions["trigger_config"]["event"] == ["run.completed_with_undisposed_frictions"]
+    assert frictions["trigger_config"]["scope"] == "fleet"
+    assert frictions["trigger_config"]["batch_window_seconds"] > 0
+    assert "ctem:loop:harness-gaps" in frictions["prompt"]
+    assert "Never dispose a harness friction to a work item" in frictions["prompt"]
     # Staggered off the Monday 07:00 of the desks (#1832).
     assert assignments["Weekly threat sweep"]["trigger_config"] == {"cron": "30 6 * * 1"}
     assert assignments["Re-test due"]["trigger_type"] == "work_item"
@@ -318,3 +339,30 @@ async def test_the_threat_signal_run_takes_the_intake_switch_on_upgrade(monkeypa
         assert seeded.run_as_user_id == sibling.run_as_user_id
     else:
         assert seeded.paused_reason == "created_disabled"
+
+
+# ── #3007: a reminder that defers a loop step carries it out, it is never dropped ──
+
+
+def test_the_loop_reminder_carries_out_the_step_its_payload_names() -> None:
+    reminder = _f1_assignments()["Loop reminder due"]
+    prompt = reminder["prompt"]
+    # The gate reminder is unchanged: one note on the gate item, re-armed under the SLA.
+    assert "When a gate still waits on a person, remind that person once" in prompt
+    # No gate waiting: the payload's action is carried out, never a 'do nothing' end.
+    assert "the reminder is a deferred step" in prompt and "payload's action" in prompt
+    assert "record_ctem_case_validation" in prompt and "update_ctem_case" in prompt
+    assert "`ctem:f1:case:`" in prompt
+    assert "nothing waits any more" not in prompt
+    # Re-armed only while the step remains and the SLA has not passed; ends on a live next step.
+    assert "only if the case's SLA has not passed" in prompt
+    assert "End on exactly one of" in prompt
+    persona = (_SEED_DATA / "agent_persona" / f"{_ORCH}.md").read_text(encoding="utf-8")
+    assert "carries that step as `action` in the timer payload" in persona
+
+
+def test_the_orchestrator_never_disposes_a_harness_friction_to_its_own_item() -> None:
+    """#3093: no inbox drains the Loop Orchestrator's queue; harness frictions go to the gaps register."""
+    persona = (_SEED_DATA / "agent_persona" / f"{_ORCH}.md").read_text(encoding="utf-8")
+    assert "Harness frictions (a tool missing, refused or wrong) are never disposed to a work item you own" in persona
+    assert "`ctem:loop:harness-gaps`" in persona

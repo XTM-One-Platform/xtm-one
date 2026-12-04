@@ -248,15 +248,30 @@ def budget_spent(workset: Workset, now: datetime | None = None) -> bool:
     return (workset.auto_calls_used or 0) >= max(0, workset.max_auto_calls or 0)
 
 
+# The opening of every spent-budget message. The automatic pass leaves an item
+# waiting for a rolling budget `pending` with this message on it, and the
+# coverage counts those items apart by it (#2819): no column is needed to tell
+# "waits for the budget" from "still being processed".
+SPENT_BUDGET_LEAD = "This workset's automatic summarisation budget is spent"
+
+
+def waits_for_budget(item: WorksetItem) -> bool:
+    """A ``pending`` item the automatic pass deferred to a rolling budget's replenishment."""
+    return item.status == WORKSET_ITEM_PENDING_STATUS and (item.error_message or "").startswith(SPENT_BUDGET_LEAD)
+
+
 def spent_budget_message(workset: Workset) -> str:
     """Why the automatic pass refused an item, and how to finish it by hand."""
-    message = (
-        f"This workset's automatic summarisation budget is spent "
-        f"({workset.auto_calls_used}/{workset.max_auto_calls} calls)."
-    )
+    message = f"{SPENT_BUDGET_LEAD} ({workset.auto_calls_used}/{workset.max_auto_calls} calls)."
     resets = budget_resets_at(workset)
     if resets is not None:
-        message += f" It replenishes at {resets.isoformat(timespec='minutes')}."
+        # A rolling budget: the pass summarises the item by itself once the
+        # window replenishes, so the message says that first.
+        return message + (
+            f" It replenishes at {resets.isoformat(timespec='minutes')}, and the item is "
+            "summarised automatically then. To have it sooner, summarise it with "
+            "workset_set_summary and workset_set_priority."
+        )
     return message + (
         " Summarise this item with workset_set_summary and "
         "workset_set_priority, or raise the workset's call budget and "

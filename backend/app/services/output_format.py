@@ -180,6 +180,24 @@ def parse_call_output_schema(value: object) -> tuple[dict[str, Any] | None, str 
     agent schema is. The error is the tool result itself (an ``Error:`` text
     naming the problem): the call is refused before anything runs.
     """
+    schema, problem = output_schema_problem(value)
+    if problem is None:
+        return schema, None
+    return None, f"Error: output_schema refused, nothing ran: {problem}. Fix it and call again."
+
+
+def output_schema_problem(value: object) -> tuple[dict[str, Any] | None, str | None]:
+    """Read an output schema given from outside: ``(schema, None)`` or ``(None, problem)``.
+
+    The one rule for a schema an agent's run is held to without it being stored
+    on the agent: a caller's per-call ``output_schema``
+    (``parse_call_output_schema``) and a flow's Structured output node
+    (``flow_runner.wired_capabilities``, the validator). ``None`` or an empty
+    value is no schema, ``(None, None)``. A JSON text is decoded. Anything
+    else must be a JSON Schema object under :data:`CALL_OUTPUT_SCHEMA_MAX_BYTES`,
+    valid against Draft 7. The problem completes "the schema ...": ``it is
+    not valid JSON (...)``.
+    """
     import json
 
     if value is None or value == "" or value == {}:
@@ -208,7 +226,7 @@ def parse_call_output_schema(value: object) -> tuple[dict[str, Any] | None, str 
             problem = f"it is not a valid JSON Schema ({exc.message})"
     if problem is None and isinstance(value, dict):
         return value, None
-    return None, f"Error: output_schema refused, nothing ran: {problem}. Fix it and call again."
+    return None, problem
 
 
 def caller_output_format_refusal(target: object, call_schema: dict[str, Any] | None) -> str | None:
@@ -219,7 +237,7 @@ def caller_output_format_refusal(target: object, call_schema: dict[str, Any] | N
     before the target runs. Off is the default (a missing attribute too): an
     agent answers in its configured format unless its manager opted in.
     """
-    if call_schema is None or getattr(target, "accept_caller_output_format", False) is True:
+    if call_schema is None or _accepts_caller_output_format(target):
         return None
     name = getattr(target, "name", None) or "this agent"
     return (
@@ -227,6 +245,32 @@ def caller_output_format_refusal(target: object, call_schema: dict[str, Any] | N
         "(accept_caller_output_format is off), nothing ran. Call it without "
         "output_schema or ask its owner to enable the setting."
     )
+
+
+def caller_schema_transfer_refusal(target: object, caller_schema: dict[str, Any] | None) -> str | None:
+    """The refusal of a transfer that would hand a caller's per-call schema on.
+
+    A transfer target answers in the turn's output contract (its answer IS the
+    turn's answer). A flow's or the platform's schema replaces the target's
+    format by design, but a CALLER's per-call ``output_schema`` reaches only an
+    agent whose manager opted in (``caller_output_format_refusal``): handed to
+    a target that did not, it would override the format its owner kept.
+    ``None`` when no caller schema is in force or the target opted in; else
+    the refusal, and the source agent answers itself.
+    """
+    if caller_schema is None or _accepts_caller_output_format(target):
+        return None
+    name = getattr(target, "name", None) or "this agent"
+    return (
+        f"Error: cannot transfer to {name}: this turn answers in its caller's "
+        f"output_schema and {name} answers only in its configured format "
+        "(accept_caller_output_format is off). Answer the request yourself."
+    )
+
+
+def _accepts_caller_output_format(target: object) -> bool:
+    """Whether *target*'s manager opted in to a caller's format (off by default)."""
+    return getattr(target, "accept_caller_output_format", False) is True
 
 
 #: Handover types whose target answers a live chat user in the same

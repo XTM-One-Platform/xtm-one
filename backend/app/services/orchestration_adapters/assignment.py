@@ -33,6 +33,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import release_db_connection_before_loop
 from app.core.utils import format_exception_message, safe_uuid
+from app.llm.provider_access import pinned_models, queued_models_pinned
 from app.models.assignment import AssignmentRun
 from app.models.orchestration import OrchestrationExecution, OrchestrationOutboxEvent
 from app.services import assignment_run_resume, assignment_run_wake
@@ -104,6 +105,22 @@ async def _run_trigger_payload(ctx: AdapterContext, run_id: object) -> object:
     except Exception:
         logger.debug("Could not read the trigger payload of assignment run %s", run_id, exc_info=True)
         return None
+
+
+async def _run_models_pinned(ctx: AdapterContext, run_id: object) -> bool:
+    """Whether the run was started inside ``pinned_models`` (an evaluation's run), ``False`` when unreadable.
+
+    Read from its ``trigger_context`` (``trigger_assignment`` stamps it) and
+    reopened around the run. A failed read leaves the transaction to
+    ``release_db_connection_before_loop``, which closes it next."""
+    try:
+        row = await ctx.db.execute(
+            select(AssignmentRun.trigger_context).where(AssignmentRun.id == uuid.UUID(str(run_id)))
+        )
+        return queued_models_pinned(row.scalar_one_or_none())
+    except Exception:
+        logger.debug("Could not read the model pin of assignment run %s", run_id, exc_info=True)
+        return False
 
 
 async def _bind_memory_chain(ctx: AdapterContext, run_id: object):
@@ -421,7 +438,9 @@ class AssignmentAdapter(OrchestrationAdapter):
 
         from app.services.orchestration_adapters.sub_agent import (
             _end_hand_back,
+            _give_stop_gap_back,
             _raise_attempt_bound,
+            _stop_gap_since,
             _taken_back_on_its_word,
         )
 
@@ -436,6 +455,11 @@ class AssignmentAdapter(OrchestrationAdapter):
         # bound a new run gets, so the engine does not dead-letter a run that
         # progressed between its losses at its fourth.
         await _raise_attempt_bound(ctx, execution)
+        # A take-back on its worker's word costs the run the time from its
+        # worker's last heartbeat to this claim: given back to its deadline,
+        # within one more budget (#3378). A hand-back's deferral already
+        # moved the deadline; a loss without a word is not credited.
+        stop_credit = await _give_stop_gap_back(ctx, execution, since=_stop_gap_since(execution))
         # Handed back by a stopping worker (as a background task):
         # the deferral's record only carried the attempt and runnable
         # budget over to this claim. It is no AI hold, so it ends here, before
@@ -462,6 +486,7 @@ class AssignmentAdapter(OrchestrationAdapter):
         from app.a2a.partner_scope import partner_task_scope, queued_partner_principal, queued_partner_task
 
         trigger_payload = await _run_trigger_payload(ctx, run_id)
+        models_pinned_run = await _run_models_pinned(ctx, run_id)
         # ``execute_assignment_run`` owns its own session for the whole run, so
         # this one's connection goes back to the pool first: held, each run pins
         # two. ``expire_on_commit=False`` keeps ``execution`` readable.
@@ -477,8 +502,11 @@ class AssignmentAdapter(OrchestrationAdapter):
         posting_token = set_posting_assignment(None)
         turn_token = chat_reply_guard.bind_turn(None)
         try:
-            with partner_task_scope(
-                queued_partner_task(trigger_payload), principal=queued_partner_principal(trigger_payload)
+            with (
+                partner_task_scope(
+                    queued_partner_task(trigger_payload), principal=queued_partner_principal(trigger_payload)
+                ),
+                pinned_models(models_pinned_run),
             ):
                 # ``execute_assignment_run`` owns its own session + transaction,
                 # manages the AssignmentRun lifecycle (including internal
@@ -493,6 +521,8 @@ class AssignmentAdapter(OrchestrationAdapter):
                     deadline_at=getattr(execution, "deadline_at", None),
                     attempt=getattr(execution, "attempt_count", None),
                     taken_back_on_its_word=taken_back_on_its_word,
+                    # Only a claim after a graceful stop carries one.
+                    **({"stop_credit": stop_credit} if stop_credit[0] > 0 else {}),
                 )
         finally:
             reset_posting_assignment(posting_token)

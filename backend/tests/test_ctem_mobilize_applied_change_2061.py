@@ -58,7 +58,10 @@ def _case(state: str = "analyzing") -> CtemCase:
 
 
 def test_the_mobilization_role_can_be_bound_to_the_edr_and_the_siem() -> None:
-    assert {"ticketing", "notification", "edr_xdr", "siem"} == set(slots.slots_for_role("Mobilization"))
+    # Search engine (#2728): vendor advisories and fixed versions for the fix it mobilises.
+    assert {"ticketing", "notification", "edr_xdr", "siem", "search_engine"} == set(
+        slots.slots_for_role("Mobilization")
+    )
 
 
 def _action(**extra: object) -> dict[str, object]:
@@ -103,6 +106,9 @@ def test_an_applied_change_is_written_on_the_case_and_moves_it_to_remediating() 
         {**_CHANGE, "rollback": ""},
         {**_CHANGE, "integration": ""},
         {**_CHANGE, "ids": "ind-1"},
+        {**_CHANGE, "ids": []},  # a change never pushed is a proposal (#2843)
+        {**_CHANGE, "ids": [" ", ""]},
+        {k: v for k, v in _CHANGE.items() if k != "ids"},
         "not an object",
     ],
 )
@@ -111,6 +117,35 @@ def test_an_incomplete_applied_change_is_refused_and_nothing_is_written(change: 
     with pytest.raises(rules.CaseRuleError):
         loop.record_applied_change(db.db, case, cast(Any, change), now=NOW)
     assert db.added == [] and case.state == "analyzing"
+
+
+def test_a_change_without_ids_is_refused_as_a_proposal_and_the_case_stays_put() -> None:
+    db, case = FakeSession(), _case()
+    with pytest.raises(rules.CaseRuleError, match="a change not pushed is a proposal"):
+        loop.record_applied_change(db.db, case, {**_CHANGE, "ids": []}, now=NOW)
+    assert db.events("applied_change") == [] and case.state == "analyzing"
+
+
+def test_a_coordinator_output_with_a_proposed_change_validates() -> None:
+    schema = json.loads((_SEED / "agent_output_schema/ctem-remediation-coordinator.json").read_text("utf-8"))
+    proposed = {**_CHANGE, "ids": []}
+    jsonschema.validate(
+        {"actions": [_action(mode="proposed_change", applied_change=proposed, ticket_draft="Push the 3 indicators")]},
+        schema,
+    )
+
+
+def test_the_coordinator_persona_keeps_a_drafted_change_a_proposal() -> None:
+    text = (_SEED / "agent_persona/ctem-remediation-coordinator.md").read_text("utf-8")
+    assert "`proposed_change`" in text
+    assert "A change without the ids the integration returned is never written as `applied_change`" in text
+
+
+def test_update_ctem_case_requires_the_ids_of_an_applied_change() -> None:
+    from app.services.builtin_tools import ctem_cases as tools
+
+    source = pathlib.Path(tools.__file__).read_text("utf-8")
+    assert '"required": ["integration", "kind", "pushed", "ids", "rollback"]' in source
 
 
 def test_the_production_change_gate_moves_the_case_to_remediating() -> None:

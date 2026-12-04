@@ -108,7 +108,8 @@ async def load_agent_meta(
 
     Returns a map ``{(evaluation_id, subject_id): {"tags": dict, "is_baseline": bool}}``
     for every subject linked to any of ``evaluation_ids``: the agent's id, or a
-    flow subject's (#8257), as ``run.flow_id or run.agent_id`` reads it.
+    flow subject's (#8257) or an external subject's (#2508), as
+    ``subjects.subject_id`` reads a run's.
     """
     ids = list(evaluation_ids)
     if not ids:
@@ -118,11 +119,15 @@ async def load_agent_meta(
             EvaluationAgent.evaluation_id,
             EvaluationAgent.agent_id,
             EvaluationAgent.flow_id,
+            EvaluationAgent.external_subject_id,
             EvaluationAgent.tags,
             EvaluationAgent.is_baseline,
         ).where(EvaluationAgent.evaluation_id.in_(ids))
     )
     return {
-        (eval_id, flow_id or agent_id): {"tags": tags or {}, "is_baseline": bool(is_baseline)}
-        for eval_id, agent_id, flow_id, tags, is_baseline in rows.all()
+        (eval_id, flow_id or external_subject_id or agent_id): {
+            "tags": tags or {},
+            "is_baseline": bool(is_baseline),
+        }
+        for eval_id, agent_id, flow_id, external_subject_id, tags, is_baseline in rows.all()
     }

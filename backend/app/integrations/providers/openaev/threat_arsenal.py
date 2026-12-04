@@ -28,6 +28,7 @@ import contextlib
 import json
 import logging
 import re
+from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
@@ -156,6 +157,53 @@ def _strip_duplicate_suffix(name: str) -> str:
     return _DUPLICATE_SUFFIX_RE.sub("", name).strip()
 
 
+#: ``PayloadService.PAYLOAD_NAME_TAKEN``: OpenAEV refuses a payload rename onto a
+#: name another payload of the tenant already holds.
+_NAME_TAKEN_RE = re.compile(r"name already exists", re.IGNORECASE)
+
+#: Fields that carry what a payload-based action RUNS: two actions with the same
+#: values here (and at least one set) run the same thing.
+_FORK_CONTENT_KEYS = (
+    "command_executor",
+    "command_content",
+    "dns_resolution_hostname",
+    "executable_file",
+    "file_drop_file",
+)
+
+
+def _is_name_conflict(err: str) -> bool:
+    """True when an OpenAEV error is the 'name already exists' refusal."""
+    return bool(err) and bool(_NAME_TAKEN_RE.search(err))
+
+
+def _unique_name(base: str, taken: set[str]) -> str:
+    """``base`` when free, else the first free ``base (N)``, N from 2."""
+    lowered = {t.strip().lower() for t in taken if isinstance(t, str)}
+    if base.strip().lower() not in lowered:
+        return base
+    n = 2
+    while f"{base} ({n})".lower() in lowered:
+        n += 1
+    return f"{base} ({n})"
+
+
+def _same_fork_content(candidate: dict[str, Any], source: dict[str, Any]) -> bool:
+    """True when ``candidate`` runs exactly what ``source`` runs."""
+    sig_c = tuple(candidate.get(k) or None for k in _FORK_CONTENT_KEYS)
+    sig_s = tuple(source.get(k) or None for k in _FORK_CONTENT_KEYS)
+    return any(v is not None for v in sig_s) and sig_c == sig_s
+
+
+def _action_tag_ids(action: dict[str, Any]) -> list[str]:
+    """Tag ids of an action, from either projection a GET returns them under."""
+    return [str(t) for t in (action.get("action_tags") or action.get("injector_contract_tags") or [])]
+
+
+def _action_id(action: dict[str, Any]) -> str:
+    return str(action.get("injector_contract_id") or action.get("action_id") or "")
+
+
 def _action_findings_count(action: dict) -> int:
     """Count the output elements that are FLAGGED as findings.
 
@@ -208,6 +256,59 @@ _COMMAND_PAYLOAD_KEYS = (
 def _body_is_command_based(body: dict) -> bool:
     """True when a create body carries executable/command payload content."""
     return any(body.get(k) for k in _COMMAND_PAYLOAD_KEYS)
+
+
+#: The finding types that settle a VULNERABILITY expectation in OpenAEV (#3027).
+_VULNERABILITY_FINDING_TYPES = frozenset({"cve", "vulnerability"})
+
+
+def _declares_vulnerability(action: dict) -> bool:
+    """True when the action (body or read-back) declares the VULNERABILITY expectation."""
+    expectations = action.get("action_expectations")
+    return isinstance(expectations, list) and any(
+        str(value).strip().upper() == "VULNERABILITY" for value in expectations
+    )
+
+
+def _vulnerability_findings_count(action: dict) -> int:
+    """Count the finding elements of type ``cve`` or ``vulnerability`` (#3027).
+
+    OpenAEV settles a VULNERABILITY expectation only from such a finding. A
+    command that prints its verdict with no parser leaves the expectation empty
+    until the expiration sweep, which scores silence as SUCCESS "Not
+    vulnerable": every exposed host reads clean.
+    """
+    count = 0
+    parsers = action.get("action_output_parsers")
+    if not isinstance(parsers, list):
+        return 0
+    for parser in parsers:
+        elements = parser.get("output_parser_contract_output_elements") if isinstance(parser, dict) else None
+        if not isinstance(elements, list):
+            continue
+        for element in elements:
+            if (
+                isinstance(element, dict)
+                and element.get("contract_output_element_is_finding") is True
+                and str(element.get("contract_output_element_type") or "").strip().lower()
+                in _VULNERABILITY_FINDING_TYPES
+            ):
+                count += 1
+    return count
+
+
+#: The refusal of a vulnerability check that cannot produce its finding (#3027).
+VULNERABILITY_PARSER_REQUIRED = (
+    "a command action that declares the VULNERABILITY expectation must carry a "
+    "'cve' (or 'vulnerability') finding parser: without one OpenAEV never settles "
+    "the expectation from the output, and its expiration scores every host 'Not "
+    "vulnerable', the exposed ones included. Pass the 'findings' param with a regex "
+    "on the line the payload prints for an exposed host, capturing the CVE id, the "
+    "host and the severity (OpenAEV keeps a cve match only with all three), e.g. "
+    'findings=[{"type": "cve", "regex": "VULNERABLE (CVE-\\\\S+) host=(\\\\S+) sev=(\\\\w+)", '
+    '"fields": {"id": 1, "host": 2, "severity": 3}}] '
+    "(the payload prints those three values on that line)."
+)
 
 
 def _is_unknown_filter_error(err: str) -> bool:
@@ -339,6 +440,71 @@ def _normalize_carried_output_parsers(parsers: object) -> object:
                             normalized.append(tag_id)
                 element["contract_output_element_tags"] = normalized
     return parsers
+
+
+def _action_payload_id(action: Any) -> str:
+    payload = action.get("action_payload") if isinstance(action, dict) else None
+    return str(payload.get("payload_id") or "") if isinstance(payload, dict) else ""
+
+
+def _new_payload_version_line(before: Any, after: Any) -> str:
+    """A line naming the new payload version an update saved (xtm-one #3092, #3118).
+
+    With its catalogue preview on, OpenAEV saves a content change of a local
+    payload as a new version with its OWN injector contract (a new action id):
+    the old payload, its action and the injects using it are kept unchanged.
+    Empty when the action still runs the same payload.
+    """
+    old_id, new_id = _action_payload_id(before), _action_payload_id(after)
+    if not old_id or not new_id or old_id == new_id:
+        return ""
+    old_action = _action_id(before) if isinstance(before, dict) else ""
+    new_action = _action_id(after) if isinstance(after, dict) else ""
+    if new_action and new_action != old_action:
+        new_part = f"payload {new_id} runs on the new action {new_action} below"
+    else:
+        new_part = f"payload {new_id} runs on its own new action (search the arsenal for it)"
+    old_part = f"action {old_action} and payload {old_id}" if old_action else f"payload {old_id} and its action"
+    return (
+        f"Saved as a new payload version: {new_part}; {old_part} are kept unchanged, "
+        "as are the injects already using them. To clean up, delete both.\n"
+    )
+
+
+async def _written_action_view(
+    base_url: str,
+    headers: Any,
+    answered: Any,
+    sent: dict[str, Any],
+    *,
+    fallback_id: str = "",
+) -> dict[str, Any]:
+    """The action as stored after a create or update (xtm-one #3116).
+
+    The POST / PUT answer may omit ``action_expectations``, which the formatter
+    would read as "measures nothing". Read the action back with the GET the
+    'get' action uses; when that read fails, take the expectations the request
+    sent.
+    """
+    view: dict[str, Any] = dict(answered) if isinstance(answered, dict) else {}
+    action_id = view.get("injector_contract_id") or view.get("action_id") or fallback_id
+    if action_id:
+        resp, err = await _api(
+            base_url,
+            headers,
+            "get",
+            f"{_ARSENAL}/{action_id}",
+            "read back threat arsenal action",
+        )
+        stored: Any = None
+        if not err and resp is not None:
+            with contextlib.suppress(ValueError, AttributeError):
+                stored = resp.json()
+        if isinstance(stored, dict) and stored:
+            return {**view, **stored}
+    if view.get("action_expectations") is None and "action_expectations" in sent:
+        view["action_expectations"] = sent["action_expectations"]
+    return view
 
 
 def _merge_update_body(
@@ -785,7 +951,7 @@ def register(
             except (ValueError, AttributeError):
                 return None
 
-        async def _find_existing_fork(marker_tag_id: str) -> dict | None:
+        async def _find_existing_fork(marker_tag_id: str) -> dict[str, Any] | None:
             """Return an existing AI-fork carrying ``marker_tag_id``, else None.
 
             Deterministic cross-cycle dedup: searches the arsenal by the
@@ -875,6 +1041,14 @@ def register(
                     "the copy produces no findings (no REGEX output parser landed)",
                     current,
                 )
+            if _declares_vulnerability(current) and _vulnerability_findings_count(current) < 1:
+                return (
+                    False,
+                    "the copy declares VULNERABILITY but produces no 'cve' or "
+                    "'vulnerability' finding, so OpenAEV would score every host "
+                    "'Not vulnerable' at expiry",
+                    current,
+                )
             tags = [str(t) for t in (current.get("action_tags") or [])]
             if ai_tag_id and tags and ai_tag_id not in tags:
                 return False, "the 'ai generated' tag did not land", current
@@ -927,6 +1101,93 @@ def register(
                     "stamp fork marker", json=merged,
                 )
 
+        async def _search_arsenal_by_name(text: str) -> list[dict[str, Any]]:
+            """Arsenal actions whose name matches ``text`` (text search, best-effort)."""
+            resp, err = await _api(
+                base_url,
+                headers,
+                "post",
+                f"{_ARSENAL}/search",
+                "search arsenal by name",
+                json=_search_body(size=50, text_search=text),
+            )
+            if err or resp is None:
+                return []
+            try:
+                data = resp.json()
+            except ValueError:
+                return []
+            items = data.get("content", data) if isinstance(data, dict) else data
+            if not isinstance(items, list):
+                return []
+            return [i for i in items if isinstance(i, dict)]
+
+        async def _find_same_source_fork(
+            want_name: str,
+            *,
+            source_id: str,
+            source: dict[str, Any] | None,
+            exclude: set[str],
+            ai_tag_id: str | None,
+            marker_tag_id: str | None,
+        ) -> dict[str, Any] | None:
+            """An AI fork of ``source_id`` already named ``want_name``, else None.
+
+            Catches the copy the marker search cannot see: a fork whose
+            ``ai-fork-src`` marker was lost (a repair through the payload route)
+            still carries the name and the 'ai generated' tag. It counts as a
+            fork of THIS source only when it carries the marker, or the
+            'ai generated' tag AND runs exactly what the source runs; a foreign
+            payload holding the name is never reused.
+            """
+            wanted = want_name.strip().lower()
+            if not wanted:
+                return None
+            for item in await _search_arsenal_by_name(want_name):
+                if _derive_action_name(item).strip().lower() != wanted:
+                    continue
+                cand_id = _action_id(item)
+                if not cand_id or cand_id == source_id or cand_id in exclude:
+                    continue
+                tags = _action_tag_ids(item)
+                if not ((marker_tag_id and marker_tag_id in tags) or (ai_tag_id and ai_tag_id in tags)):
+                    continue
+                cur_resp, gerr = await _api(
+                    base_url,
+                    headers,
+                    "get",
+                    f"{_ARSENAL}/{cand_id}",
+                    "get same-name fork",
+                )
+                if gerr or cur_resp is None:
+                    continue
+                current = cur_resp.json()
+                if not isinstance(current, dict):
+                    continue
+                ctags = _action_tag_ids(current) or tags
+                if marker_tag_id and marker_tag_id in ctags:
+                    return current
+                if ai_tag_id and ai_tag_id in ctags and source and _same_fork_content(current, source):
+                    return current
+            return None
+
+        async def _delete_minted_copy(copy_id: str) -> bool:
+            """Delete a copy THIS call minted; False when it could not."""
+            if not orchestrator_may_delete_action(copy_id):
+                return False
+            tenant_id = await capabilities.tenant_id()
+            if not tenant_id:
+                return False
+            _, err = await _api(
+                base_url,
+                headers,
+                "delete",
+                f"{_ARSENAL}/{copy_id}",
+                "delete minted fork copy",
+                tenant_id=tenant_id,
+            )
+            return not err
+
         async def _finalize_fork(
             target_id: str,
             changes: dict,
@@ -936,6 +1197,8 @@ def register(
             want_parsers: object,
             reused: bool,
             current: dict | None = None,
+            source_id: str = "",
+            source: dict[str, Any] | None = None,
         ) -> str:
             """Adapt a copy IN PLACE until it verifies: rename, tag, apply
             parsers, PUT, read back, repair once.
@@ -1008,10 +1271,84 @@ def register(
             )
             if merr:
                 return merr
-            _, perr = await _api(
+
+            def _adopt_written_id(resp: Any) -> None:
+                # With the catalogue preview on, a payload content change adds a
+                # payload VERSION whose contract gets a NEW injector_contract_id
+                # (PayloadLocalVersioning + synchroniseInjectorContractBasedOnPayload):
+                # the old id still reads the pre-rename '(duplicate)' state. Verify
+                # and report the id the PUT answered, the one carrying the write.
+                nonlocal target_id
+                with contextlib.suppress(Exception):
+                    written = _action_id(resp.json() or {})
+                    if written and written != target_id:
+                        target_id = written
+
+            minted_id = target_id
+            renamed_from = ""
+            put_resp, perr = await _api(
                 base_url, headers, "put", f"{_ARSENAL}/{target_id}",
                 "finalize fork", json=merged,
             )
+            if perr and _is_name_conflict(perr):
+                # Another payload holds the name (OpenAEV PAYLOAD_NAME_TAKEN).
+                if not reused:
+                    same = await _find_same_source_fork(
+                        want_name,
+                        source_id=source_id,
+                        source=source,
+                        exclude={target_id},
+                        ai_tag_id=ai_tag_id,
+                        marker_tag_id=marker_tag_id,
+                    )
+                    if same is not None:
+                        # An earlier AI fork of this source already has the name:
+                        # repair THAT one and drop the copy this call just minted.
+                        answer = await _finalize_fork(
+                            _action_id(same),
+                            changes,
+                            ai_tag_id=ai_tag_id,
+                            marker_tag_id=marker_tag_id,
+                            want_parsers=want_parsers,
+                            reused=True,
+                            current=same,
+                            source_id=source_id,
+                            source=source,
+                        )
+                        if await _delete_minted_copy(minted_id):
+                            return (
+                                answer + f"\n  Deleted the copy this call had just "
+                                f"minted ({minted_id}): the earlier fork above "
+                                "already held the name."
+                            )
+                        return (
+                            answer + f"\n  The copy this call had just minted "
+                            f"({minted_id}) could not be deleted: delete it from "
+                            "the OpenAEV UI."
+                        )
+                # A foreign payload holds the name: finalize under a unique one.
+                taken = {_derive_action_name(i) for i in await _search_arsenal_by_name(want_name)}
+                taken.add(want_name)
+                renamed_from = want_name
+                want_name = _unique_name(want_name, taken)
+                merged["action_name"] = want_name
+                put_resp, perr = await _api(
+                    base_url,
+                    headers,
+                    "put",
+                    f"{_ARSENAL}/{target_id}",
+                    "finalize fork under a unique name",
+                    json=merged,
+                )
+                # Never leave a '(duplicate)' copy this call minted behind.
+                if perr and not reused and await _delete_minted_copy(minted_id):
+                    return (
+                        f"{perr} (fork of {source_id or 'the source'}, "
+                        f"name '{renamed_from}' already taken). The copy this "
+                        f"call had minted ({minted_id}) was deleted, so no "
+                        "'(duplicate)' copy is left. Fork again with another "
+                        "name=... ."
+                    )
             if perr:
                 return (
                     f"{perr} (fork copy action_id {target_id})." + _dedup_hint()
@@ -1019,26 +1356,29 @@ def register(
                     "and fork again, or adapt the copy directly with "
                     "action='update'."
                 )
+            _adopt_written_id(put_resp)
 
             ok, reason, final = await _verify_fork(target_id, want_name, ai_tag_id)
-            if not ok and want_parsers:
-                # Repair once: re-apply the REGEX outputs on top of the read-back
-                # state (covers a transient server-side parser drop).
+            if not ok:
+                # Repair once, whatever the parsers: re-send the name and tags (a
+                # name that did not land) and, when the call carries them, the
+                # REGEX outputs (a transient server-side parser drop), on top of
+                # the read-back state.
+                repair_changes: dict[str, Any] = {"action_name": want_name, "action_tags": tags}
+                if want_parsers:
+                    repair_changes["action_output_parsers"] = want_parsers
                 repair, rerr = _merge_update_body(
                     final or current,
-                    {
-                        "action_name": want_name,
-                        "action_tags": tags,
-                        "action_output_parsers": want_parsers,
-                    },
+                    repair_changes,
                     require_domain=False,
                 )
                 if not rerr:
-                    _, perr2 = await _api(
+                    repair_resp, perr2 = await _api(
                         base_url, headers, "put", f"{_ARSENAL}/{target_id}",
                         "repair fork", json=repair,
                     )
                     if not perr2:
+                        _adopt_written_id(repair_resp)
                         ok, reason, final = await _verify_fork(
                             target_id, want_name, ai_tag_id
                         )
@@ -1069,11 +1409,13 @@ def register(
             # this run minted itself was already recorded at its mint, so reuse of it
             # stays deletable without this shared path ever adding a (foreign) id.
             verb = "Reused" if reused else "Forked"
-            return f"{verb} threat arsenal action.\n" + _fmt_arsenal_action(
-                final, base_url, detailed=True
-            )
+            answer = f"{verb} threat arsenal action.\n" + _fmt_arsenal_action(final, base_url, detailed=True)
+            answer += f"\n  Verified name: {want_name} (action_id {target_id})"
+            if renamed_from:
+                answer += f"\n  Named '{want_name}': another payload already holds '{renamed_from}'."
+            return answer
 
-        def _scoped_search_body() -> dict:
+        def _scoped_search_body() -> dict[str, Any]:
             body = _search_body(
                 size=min(limit, 50),
                 filter_group=parsed_filter,
@@ -1268,6 +1610,15 @@ def register(
                     "expectation test (measured by a security platform, not a "
                     "parser) is exempt - and that is not a command payload."
                 )
+            # Vulnerability-check gate (#3027), every caller: a command that
+            # declares VULNERABILITY and carries no cve/vulnerability finding
+            # parser is scored 'Not vulnerable' on every host at expiry.
+            if (
+                _body_is_command_based(body)
+                and _declares_vulnerability(body)
+                and _vulnerability_findings_count(body) < 1
+            ):
+                return "Refused to create the action: " + VULNERABILITY_PARSER_REQUIRED
             # Stamp the AI-provenance tag so every authored action is traceable
             # in the Threat Arsenal UI without the agent having to resolve and
             # pass a tag id itself. Deterministic + additive: it never replaces
@@ -1298,8 +1649,9 @@ def register(
                 record_orchestrator_session_action(
                     created.get("injector_contract_id") or created.get("action_id")
                 )
+                shown = await _written_action_view(base_url, headers, created, body)
                 return "Created threat arsenal action.\n" + _fmt_arsenal_action(
-                    created, base_url, detailed=True
+                    shown, base_url, detailed=True
                 )
 
         if action == "update":
@@ -1324,17 +1676,28 @@ def register(
             )
             if gerr:
                 return gerr
-            merged, merr = _merge_update_body(current_resp.json(), body)
+            current_action = current_resp.json() if current_resp is not None else {}
+            merged, merr = _merge_update_body(current_action, body)
             if merr:
                 return merr
+            if (
+                _body_is_command_based(merged)
+                and _declares_vulnerability(merged)
+                and _vulnerability_findings_count(merged) < 1
+            ):
+                return "Refused to update the action: " + VULNERABILITY_PARSER_REQUIRED
             resp, err = await _api(
                 base_url, headers, "put", f"{_ARSENAL}/{action_id}",
                 "update threat arsenal action", json=merged,
             )
             if err:
                 return err
-            return "Updated threat arsenal action.\n" + _fmt_arsenal_action(
-                resp.json(), base_url, detailed=True
+            answered = resp.json() if resp is not None else {}
+            shown = await _written_action_view(base_url, headers, answered, merged, fallback_id=action_id)
+            return (
+                "Updated threat arsenal action.\n"
+                + _new_payload_version_line(current_action, answered)
+                + _fmt_arsenal_action(shown, base_url, detailed=True)
             )
 
         if action == "fork":
@@ -1372,7 +1735,50 @@ def register(
                                 want_parsers=want_parsers,
                                 reused=True,
                                 current=existing,
+                                source_id=action_id,
                             )
+
+                # 1b) Same-name dedup: an AI fork of this source that lost its
+                # marker (repaired through the payload route) is found by the
+                # target name, and reused instead of minting a copy that would
+                # then collide on that name at finalize.
+                fork_source: dict[str, Any] | None = None
+                with contextlib.suppress(Exception):
+                    src_resp, serr = await _api(
+                        base_url,
+                        headers,
+                        "get",
+                        f"{_ARSENAL}/{action_id}",
+                        "get fork source",
+                    )
+                    if not serr and src_resp is not None:
+                        src_json = src_resp.json()
+                        if isinstance(src_json, dict):
+                            fork_source = src_json
+                target_name = str(fork_changes.get("action_name") or "").strip() or (
+                    _strip_duplicate_suffix(_derive_action_name(fork_source or {}))
+                )
+                if target_name:
+                    same = await _find_same_source_fork(
+                        target_name,
+                        source_id=action_id,
+                        source=fork_source,
+                        exclude=set(),
+                        ai_tag_id=ai_tag_id,
+                        marker_tag_id=marker_tag_id,
+                    )
+                    if same is not None:
+                        return await _finalize_fork(
+                            _action_id(same),
+                            fork_changes,
+                            ai_tag_id=ai_tag_id,
+                            marker_tag_id=marker_tag_id,
+                            want_parsers=want_parsers,
+                            reused=True,
+                            current=same,
+                            source_id=action_id,
+                            source=fork_source,
+                        )
 
                 # 2) Duplicate the source, then finalize atomically (rename ->
                 # AI tag -> parsers -> PUT -> read-back verify -> repair once).
@@ -1413,6 +1819,8 @@ def register(
                     marker_tag_id=marker_tag_id,
                     want_parsers=want_parsers,
                     reused=False,
+                    source_id=action_id,
+                    source=fork_source,
                 )
 
         if action == "duplicate":
@@ -1756,9 +2164,12 @@ def register(
                             "chained steps. Each entry: {\"type\": a finding type "
                             "from the output_types list (credentials, username, "
                             "ipv4, cve, port, computer, share, ...), \"regex\": the "
-                            "capture pattern, and OPTIONALLY \"fields\": a "
-                            "{primitive: capture-group-index} map (e.g. "
-                            "{\"username\": 1, \"password\": 2}) and \"mode\": "
+                            'capture pattern, "fields": a {field: '
+                            'capture-group-index} map (e.g. {"username": 1, '
+                            '"password": 2}; OpenAEV keeps a match only '
+                            "through groups: required for credentials, cve, "
+                            "portscan; a single value defaults to group 1) "
+                            'and "mode": '
                             "STDOUT (default), STDERR or READ_FILE}. Example: "
                             '[{"type": "credentials", "regex": "([^:]+):(.+)", '
                             '"fields": {"username": 1, "password": 2}}].'

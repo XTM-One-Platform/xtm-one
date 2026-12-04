@@ -98,11 +98,17 @@ import { useVideoEditor } from "@/components/video-studio/editor/useVideoEditor"
 import {
   blankScene,
   customizeBookend,
+  dismissedFindings,
+  dismissFinding,
+  dismissFindings,
   duplicateScene,
   insertScene,
+  isDismissPending,
   moveScene,
   newSceneId,
   removeScene,
+  restoreAllFindings,
+  restoreFinding,
   plannedType,
   sceneIndex,
   sceneIndexAt,
@@ -214,6 +220,8 @@ export default function VideoEditor() {
 
   const playhead = useMemo(() => createPlayhead(), []);
   const skim = useMemo(() => createSkim(), []);
+  // The stage's buffered range (how far past the playhead every source holds), drawn on the scrubber.
+  const buffered = useMemo(() => createSkim(), []);
   const [transport, setTransport] = useState<TransportState>({ playing: false, rate: 1, loop: false, muted: false });
   const onTransport = useCallback((patch: Partial<TransportState>) => setTransport((t) => ({ ...t, ...patch })), []);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -627,6 +635,15 @@ export default function VideoEditor() {
               if (scene) seek(scene.start + 0.01);
             }}
             onFixWithAssistant={video.can_manage ? askAssistant : undefined}
+            onDismiss={(finding) => {
+              const sceneId = finding.scene_id;
+              if (sceneId) edit((spec) => dismissFinding(spec, finding.kind, sceneId));
+            }}
+            onDismissAll={(findings) => edit((spec) => dismissFindings(spec, findings))}
+            isDismissed={(finding) => !!draft && isDismissPending(draft, finding.kind, finding.scene_id)}
+            dismissed={draft ? dismissedFindings(draft) : []}
+            onRestore={(entry) => edit((spec) => restoreFinding(spec, entry.kind, entry.scene_id))}
+            onRestoreAll={() => edit(restoreAllFindings)}
           />
         )}
         {problems.length > 0 && (
@@ -662,8 +679,16 @@ export default function VideoEditor() {
                 previewing={editor.previewing}
                 stageRef={stageRef}
                 onSourceLost={editor.refreshPreview}
+                buffered={buffered}
               />
-              <Transport preview={preview} playhead={playhead} transport={transport} onTransport={onTransport} onFullscreen={fullscreen} />
+              <Transport
+                preview={preview}
+                playhead={playhead}
+                transport={transport}
+                onTransport={onTransport}
+                onFullscreen={fullscreen}
+                buffered={buffered}
+              />
               <div className={cn("relative shrink-0", timelinePanel.isResizing && "select-none")} style={{ height: timelinePanel.width }}>
                 <PanelResizeHandle
                   panel={timelinePanel}

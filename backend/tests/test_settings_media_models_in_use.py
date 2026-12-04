@@ -42,6 +42,24 @@ def _resolvers(monkeypatch):
     monkeypatch.setattr("app.services.ai_state.is_ai_enabled", _ai)
     monkeypatch.setattr(router, "get_image_provider", _image)
     monkeypatch.setattr(router, "get_speech_provider", _speech)
+    marked = state.setdefault("marked", [])
+
+    async def _mark(_db, items):
+        marked.append(items)
+        if isinstance(state.get("mark"), Exception):
+            raise state["mark"]
+        return (
+            [item.model_copy(update=state["mark"].get(item.model, {})) for item in items]
+            if state.get("mark")
+            else items
+        )
+
+    monkeypatch.setattr(settings_api, "_mark_retirements", _mark)
+
+    async def _fallback(_db, *, current_model=None, user_id=None):
+        return state.get("fallback") or (None, None)
+
+    monkeypatch.setattr(router, "platform_fallback_for", _fallback)
     return state
 
 
@@ -65,6 +83,9 @@ def test_the_models_the_resolvers_pick_for_the_caller(_resolvers):
         "provider": "filigran_gateway",
         "provider_id": str(image_id),
         "access_restricted": False,
+        "deprecated": False,
+        "retires_at": None,
+        "replacement": None,
     }
     assert answer["speech"]["model"] == "tts-1-hd"
     assert answer["speech"]["provider_id"] == str(speech_id)
@@ -90,15 +111,67 @@ def test_a_provider_that_cannot_be_built_never_fails_the_read(_resolvers):
     # An unreadable vault key raises a RuntimeError; a 500 here takes the whole Settings page down.
     _resolvers["image"] = RuntimeError("The secret could not be read from its vault")
     _resolvers["speech"] = RuntimeError("The secret could not be read from its vault")
-    assert _ask() == {"image": None, "speech": None}
+    assert _ask() == {
+        "image": None, "speech": None, "fallback": None, "image_fallback": None, "speech_fallback": None,
+        "chat": None, "embedding": None, "states": {},
+    }
 
 
 def test_while_ai_is_off_no_provider_is_asked(_resolvers):
     _resolvers["ai"] = False
-    assert _ask() == {"image": None, "speech": None}
+    assert _ask() == {
+        "image": None, "speech": None, "fallback": None, "image_fallback": None, "speech_fallback": None,
+        "chat": None, "embedding": None, "states": {},
+    }
     assert _resolvers["asked"] == []
 
 
 def test_the_route_is_registered():
     paths = {route.path for route in settings_api.router.routes}
     assert "/media-models-in-use" in paths
+
+
+def _gateway_defaults(state):
+    config_id = uuid.uuid4()
+    gateway = SimpleNamespace(provider_name="filigran_gateway", provider_config_id=config_id)
+    state["image"] = (gateway, "gpt-image-2")
+    state["speech"] = SimpleNamespace(
+        provider=object(),
+        model="tts-1-hd",
+        config=SimpleNamespace(id=config_id, provider="filigran_gateway"),
+        voice=None,
+    )
+    state["fallback"] = ("gpt-4.1", SimpleNamespace(id=config_id, provider="filigran_gateway"))
+
+
+def test_a_retiring_default_is_flagged_on_every_card(_resolvers):
+    """#3624: a retiring gateway default carries its retirement, as the pickers do (#3219)."""
+    _gateway_defaults(_resolvers)
+    retiring = {"deprecated": True, "retires_at": "2027-01-06T00:00:00Z"}
+    _resolvers["mark"] = {
+        "gpt-image-2": {**retiring, "replacement": "gpt-image-3"},
+        "tts-1-hd": {**retiring, "replacement": "gpt-4o-mini-tts"},
+        "gpt-4.1": retiring,
+    }
+    answer = _ask()
+    assert [
+        (answer[k]["model"], answer[k]["deprecated"], answer[k]["replacement"]) for k in ("image", "speech", "fallback")
+    ] == [
+        ("gpt-image-2", True, "gpt-image-3"),
+        ("tts-1-hd", True, "gpt-4o-mini-tts"),
+        ("gpt-4.1", True, None),
+    ]
+    assert answer["speech"]["retires_at"] == "2027-01-06T00:00:00Z"
+    # One read marks the three cards.
+    assert len(_resolvers["marked"]) == 1
+
+
+def test_a_failed_retirement_read_still_names_the_models(_resolvers):
+    _gateway_defaults(_resolvers)
+    _resolvers["mark"] = RuntimeError("database gone")
+    answer = _ask()
+    assert [(answer[k]["model"], answer[k]["deprecated"]) for k in ("image", "speech", "fallback")] == [
+        ("gpt-image-2", False),
+        ("tts-1-hd", False),
+        ("gpt-4.1", False),
+    ]

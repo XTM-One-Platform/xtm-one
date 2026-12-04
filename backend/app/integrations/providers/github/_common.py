@@ -413,7 +413,9 @@ async def safe_request(
         return None, err
     resp, err = await _http_safe_request(client, method, url, provider, action, **kwargs)
     if err and (moved := _MOVED_REPOSITORY_RE.search(err)):
-        err = await _name_moved_repository(client, provider, err, moved.group(1), kwargs.get("headers"))
+        err = await _name_moved_repository(
+            client, provider, err, moved.group(1), kwargs.get("headers"), _requested_repository(url)
+        )
     return resp, err
 
 
@@ -422,32 +424,92 @@ async def safe_request(
 _MOVED_REPOSITORY_RE = re.compile(r"HTTP 30[1278]\b.*Moved to: https://api\.github\.com/repositories/(\d+)")
 
 
+_NUMBERS_PER_REPOSITORY = (
+    "Issue and pull request numbers are per repository: never carry a number from one repository to another."
+)
+
+
+def _requested_repository(url: str) -> str:
+    """The ``owner/name`` a REST *url* addresses, else ``""``."""
+    path = urlsplit(url).path
+    for pattern in _REPO_PATHS:
+        if match := pattern.match(path):
+            return f"{unquote(match.group(1))}/{unquote(match.group(2))}"
+    return ""
+
+
+async def _read_full_name(
+    client: Any, provider: str, url: str, action: str, headers: dict[str, str]
+) -> tuple[str, Any]:
+    """``full_name`` and ``id`` of the repository GitHub answers at *url*, else ``("", None)``."""
+    resp, read_err = await _http_safe_request(client, "get", url, provider, action, headers=headers)
+    if read_err or resp is None:
+        return "", None
+    try:
+        body = resp.json() or {}
+    except ValueError:
+        return "", None
+    if not isinstance(body, dict):
+        return "", None
+    return str(body.get("full_name") or ""), body.get("id")
+
+
 async def _name_moved_repository(
-    client: Any, provider: str, err: str, repository_id: str, headers: dict[str, str] | None
+    client: Any,
+    provider: str,
+    err: str,
+    repository_id: str,
+    headers: dict[str, str] | None,
+    requested: str = "",
 ) -> str:
-    """*err* with the new ``owner/name`` of the moved repository, when it is readable (#2155).
+    """*err* with where GitHub redirects the old ``owner/name``, when it is readable (#2155, #2817).
 
     GitHub answers a request on a transferred or renamed repository's old name
-    with a 301 to ``/repositories/{id}``; the caller needs the new name to call
-    again, never the id. An unreadable repository keeps *err* as it is.
+    with a 301 to ``/repositories/{id}``: the repository that HELD the name,
+    not necessarily the one the caller means. A plain owner transfer (same
+    short name) keeps the firm "call again" form. After a rename the name may
+    have been reused: ``<new owner>/<requested name>`` is read, and when
+    another repository holds it, it is named first and the redirect target
+    second, with the per-repository numbering warning and no order. An
+    unreadable repository keeps *err* as it is.
     """
-    resp, read_err = await _http_safe_request(
+    headers = headers or {}
+    full_name, _ = await _read_full_name(
         client,
-        "get",
-        f"{_BASE_URL}/repositories/{repository_id}",
         provider,
+        f"{_BASE_URL}/repositories/{repository_id}",
         f"read the moved repository {repository_id}",
-        headers=headers or {},
+        headers,
     )
-    full_name = ""
-    if not read_err and resp is not None:
-        try:
-            full_name = str((resp.json() or {}).get("full_name") or "")
-        except ValueError:
-            full_name = ""
     if not full_name:
         return err
-    return f"{err} The repository moved: it is now {full_name}. Call again with repo='{full_name}'."
+    requested_name = requested.rpartition("/")[2]
+    target_owner, _, target_name = full_name.partition("/")
+    if not requested_name or requested_name.lower() == target_name.lower():
+        return f"{err} The repository moved: it is now {full_name}. Call again with repo='{full_name}'."
+    redirect = (
+        f"{err} GitHub redirects {requested} to {full_name}, the repository that held that name "
+        "before a rename; the name may now belong to another repository."
+    )
+    only_if = f"{_NUMBERS_PER_REPOSITORY} Use repo='{full_name}' only if the renamed repository is the one you meant."
+    candidate_url = f"{_BASE_URL}/repos/{_enc(target_owner)}/{_enc(requested_name)}"
+    if request_path_error(candidate_url):
+        # Outside the repository Scope(s): never read it, never report whether it exists.
+        return f"{redirect} {only_if}"
+    candidate, candidate_id = await _read_full_name(
+        client,
+        provider,
+        candidate_url,
+        f"look for a repository named {target_owner}/{requested_name}",
+        headers,
+    )
+    if candidate and candidate.lower() != full_name.lower() and str(candidate_id) != repository_id:
+        return (
+            f"{redirect} A repository named {candidate} exists: it is probably the one you meant, "
+            f"and {full_name} is the renamed one. {_NUMBERS_PER_REPOSITORY} "
+            "Check which repository holds the issue or pull request you want before calling again."
+        )
+    return f"{redirect} No repository named {target_owner}/{requested_name} was found. {only_if}"
 
 
 # ---------------------------------------------------------------------------

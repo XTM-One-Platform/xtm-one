@@ -37,12 +37,19 @@ Snapshot format, version :data:`SCHEMA_VERSION` (every key optional)::
       "healthchecks": [{"type": str, "status": "ERROR" | "WARNING", "count": int}],
       "integrations": [{"id", "name", "kind": "injector" | "collector" | "executor",
                         "updated_at": ISO 8601}],
-      "agents": {"total": int, "offline": int},
+      "agents": {"total": int, "offline": int,
+                 "tenants": [{"tenant_id", "tenant_name", "total": int, "offline": int}]},
       "jobs": [{"kind": str, "health": "running" | "queued" | "never_ran" | "healthy" | "failing"}]
     }
 
 OpenCTI sends the first four keys, OpenAEV the next three (#101 S6), OpenCRQ
 ``jobs`` (#101 S7).
+
+Tenants (#2992): a multi-tenant OpenAEV or OpenCRQ adds ``tenant_id`` and
+``tenant_name`` to each ``integrations`` and ``jobs`` entry, and per-tenant
+counts under ``agents.tenants``. Additive, same format version: a module that
+sends no tenant reads exactly as before. The id is the subject key of the
+finding (a renamed tenant keeps its findings); only the name is displayed.
 """
 
 from __future__ import annotations
@@ -74,6 +81,8 @@ MAX_HEALTHCHECKS = 100
 _JOB_HEALTHS = ("running", "queued", "never_ran", "healthy", "failing")
 #: Job kinds kept from one snapshot.
 MAX_JOBS = 200
+#: Tenants kept under ``agents.tenants`` from one snapshot.
+MAX_TENANTS = 200
 
 
 def _finite(value: Any) -> float | int | None:
@@ -105,6 +114,24 @@ def _moment(value: Any) -> str | None:
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=UTC)
     return parsed.astimezone(UTC).isoformat()
+
+
+def _tenant(entry: dict[str, Any]) -> dict[str, str]:
+    """``tenant_id`` and ``tenant_name`` of an entry, the name falling back to the id; empty when no id."""
+    tenant_id = _text(entry.get("tenant_id"))
+    if tenant_id is None:
+        return {}
+    return {"tenant_id": tenant_id, "tenant_name": _text(entry.get("tenant_name")) or tenant_id}
+
+
+def tenant_subject(entry: dict[str, Any]) -> dict[str, str]:
+    """The subject keys a tenant adds to a finding: its id only, so a renamed tenant keeps its finding."""
+    return {"tenant_id": entry["tenant_id"]} if entry.get("tenant_id") else {}
+
+
+def tenant_evidence(entry: dict[str, Any]) -> dict[str, str]:
+    """The evidence value a tenant adds to a finding: its name only, the one a reader is shown."""
+    return {"tenant": entry["tenant_name"]} if entry.get("tenant_id") else {}
 
 
 def _connector(entry: Any) -> dict[str, Any] | None:
@@ -146,6 +173,7 @@ def _integration(entry: Any) -> dict[str, Any] | None:
         "id": integration_id,
         "name": _text(entry.get("name")) or integration_id,
         "kind": entry["kind"],
+        **_tenant(entry),
     }
     updated = _moment(entry.get("updated_at"))
     if updated is not None:
@@ -157,7 +185,17 @@ def _job(entry: Any) -> dict[str, Any] | None:
     if not isinstance(entry, dict) or entry.get("health") not in _JOB_HEALTHS:
         return None
     kind = _text(entry.get("kind"))
-    return None if kind is None else {"kind": kind, "health": entry["health"]}
+    return None if kind is None else {"kind": kind, "health": entry["health"], **_tenant(entry)}
+
+
+def _tenant_agents(entry: Any) -> dict[str, Any] | None:
+    if not isinstance(entry, dict):
+        return None
+    tenant = _tenant(entry)
+    total, offline = _count(entry.get("total")), _count(entry.get("offline"))
+    if not tenant or total is None or offline is None:
+        return None
+    return {**tenant, "total": total, "offline": offline}
 
 
 def read_snapshot(raw: Any) -> dict[str, Any] | None:
@@ -200,7 +238,12 @@ def read_snapshot(raw: Any) -> dict[str, Any] | None:
         kept["integrations"] = [i for i in (_integration(e) for e in integrations[:MAX_CONNECTORS]) if i is not None]
     agents = raw.get("agents")
     if isinstance(agents, dict):
-        fleet = {k: n for k in ("total", "offline") if (n := _count(agents.get(k))) is not None}
+        fleet: dict[str, Any] = {k: n for k in ("total", "offline") if (n := _count(agents.get(k))) is not None}
+        tenants = agents.get("tenants")
+        if isinstance(tenants, list):
+            per_tenant = [t for t in (_tenant_agents(e) for e in tenants[:MAX_TENANTS]) if t is not None]
+            if per_tenant:
+                fleet["tenants"] = per_tenant
         if fleet:
             kept["agents"] = fleet
     jobs = raw.get("jobs")

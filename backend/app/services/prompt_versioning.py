@@ -18,6 +18,8 @@ from __future__ import annotations
 import asyncio
 import difflib
 import uuid
+from collections.abc import Sequence
+from typing import Any
 
 from fastapi import HTTPException
 from sqlalchemy import delete, func, select, text
@@ -545,7 +547,7 @@ async def get_active_agent_persona_version_numbers(
 
 async def resolve_author_names(
     db: AsyncSession,
-    versions: list[PromptVersion],
+    versions: Sequence[Any],
 ) -> dict[str, str]:
     author_ids = [v.author_id for v in versions if v.author_id is not None]
     if not author_ids:

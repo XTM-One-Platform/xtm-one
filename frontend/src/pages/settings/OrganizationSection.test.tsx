@@ -747,6 +747,42 @@ describe("OrganizationSection", () => {
     expect(rate).not.toHaveAttribute("aria-invalid", "true");
   });
 
+  it("draws a refused ticketing project on its field in the reader's words, never a toast with the backend text (#2887 UX B1)", async () => {
+    put.mockRejectedValue(
+      Object.assign(new Error("ticketing.project: the Jira integration's account lacks BROWSE_PROJECTS, CREATE_ISSUES on the project SEC"), {
+        status: 422,
+        detail: {
+          field: "ticketing.project",
+          code: "grant_jira_create_permission",
+          project: "SEC",
+          message: "ticketing.project: the Jira integration's account lacks BROWSE_PROJECTS, CREATE_ISSUES on the project SEC",
+        },
+      }),
+    );
+    // The app MutationCache raises the global error toast: mount it, so a generic toast would show here (UX A1).
+    renderWithProviders(
+      <MemoryRouter initialEntries={["/settings/organization/profile/risk"]}>
+        <OrganizationSection />
+      </MemoryRouter>,
+      { client: testQueryClient({ appMutationCache: true }) },
+    );
+    await screen.findByTestId("settings.organization.panel-risk");
+    fireEvent.click(screen.getByRole("button", { name: /^Edit$/ }));
+    const project = screen.getByRole("textbox", { name: "Ticketing project" });
+    fireEvent.change(project, { target: { value: "SEC" } });
+    fireEvent.click(screen.getByRole("button", { name: /Save/ }));
+    await waitFor(() => expect(project).toHaveAttribute("aria-invalid", "true"));
+    expect(document.activeElement).toBe(project);
+    expect(
+      screen.getByText("The integration's account cannot create issues in SEC. Give it that permission in Jira, or pick another project."),
+    ).toBeTruthy();
+    expect(screen.queryByText(/BROWSE_PROJECTS/)).toBeNull();
+    expect(screen.queryByText("The organization profile was not saved")).toBeNull();
+    // Edited, the field is no longer marked.
+    fireEvent.change(project, { target: { value: "OPS" } });
+    expect(project).not.toHaveAttribute("aria-invalid", "true");
+  });
+
   it("draws the amount's unit inside the field's own box, hidden from assistive tech (UX round 2 B1)", async () => {
     renderPage("risk");
     await screen.findByTestId("settings.organization.panel-risk");

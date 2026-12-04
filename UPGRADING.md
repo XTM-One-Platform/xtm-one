@@ -14,6 +14,23 @@ releases that need special attention.
 - **SSO and SCIM accounts**: their identity provider manages the address; they cannot change it themselves. An account SCIM created or linked without an `externalId` now counts as SCIM-managed too, on the users list as well.
 - `PUT /api/v1/settings/preferences` still answers `422` for a new address.
 
+## The OpenSandbox images default to their published names
+
+**No migration. Action only on a host that builds the sandbox images itself.**
+
+- **Images**: `OPENSANDBOX_IMAGES` now defaults to `docker.io/xtmone/sandbox-python:0.9` and `docker.io/xtmone/sandbox-nodejs:0.9` (was `sandbox-python:0.9` and `sandbox-nodejs:0.9`). The images are the same. The default now names them where the release publishes them.
+- **Pull**: the OpenSandbox server pulls an image only when the container engine does not have it. On an amd64 host, a deployment no longer needs to build or retag the images. A deployment that sets `OPENSANDBOX_IMAGES` to the published images can drop it, and then follows each release.
+- **arm64 hosts**: the published images are `linux/amd64` only. A host that builds them with `backend/sandbox/build-image.sh` must build them under the new names, for example `backend/sandbox/build-image.sh docker.io/xtmone/sandbox-python:0.9`. It can also set `OPENSANDBOX_IMAGES` to its local names. Otherwise the server tries to pull the amd64 image, and sandbox creation fails.
+- **Kubernetes pools**: unchanged. A pool's image is set on the pool, not by `OPENSANDBOX_IMAGES`.
+
+## OpenSandbox Pool-only mode: `OPENSANDBOX_DIRECT_FALLBACK_ENABLED`
+
+**No migration. Helm chart users: read before upgrading the chart.**
+
+- **New**: `OPENSANDBOX_DIRECT_FALLBACK_ENABLED` (default `true`, unchanged behaviour). `false` keeps every image key bound to a Kubernetes `Pool` (`OPENSANDBOX_K8S_POOL_NAMES`) on its `Pool`: when the `Pool` has no pod to give or its create times out (HTTP 504), the sandbox create fails with an error naming the `Pool`, instead of one direct create from the OpenSandbox server's own pod template, which escapes the `Pool`'s `poolMax`, placement, `nodeSelector` and tolerations.
+- **Helm chart**: the FiligranHQ/helm-xtm-suite chart renders it from `xtmone.opensandboxserver.directFallback`, `false` by default from the chart release that carries it (a custom env value still wins). A deployment that relied on the direct create to absorb a burst sizes its `Pool`s instead (`bufferMin`, `bufferMax`, `poolMax`), or sets `xtmone.opensandboxserver.directFallback: true` to keep the previous behaviour.
+- **Unchanged**: Docker Compose and every image key with no `Pool` binding create their sandboxes as before.
+
 ## `evaluations.speed_tolerance` is dropped
 
 **No action needed.** The migration `e686spdtol01` drops the `evaluations.speed_tolerance` column, which no release since `e1780evp001` reads or writes. Every evaluation keeps its tolerance in `performance_tolerance`, and an exported package that names `speed_tolerance` still imports into it.

@@ -6,7 +6,7 @@
  * `ctem_signal_update` (dev-docs/ctem-loop-visibility.md section 5) invalidates
  * the `["ctem-signals"]` keys, so a recorded signal shows without a reload.
  */
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, notFoundIsOrdinary } from "@/lib/api";
 import { ctemCasesPollInterval, ctemCasesRetry } from "./useCtemCasesApi";
 
@@ -72,7 +72,8 @@ export interface CtemSignal {
   trigger_path: string;
   trigger_path_label: string;
   lens: CtemLens;
-  source: { provider: string; external_id: string };
+  /** external_id is the dedupe key (path 11: "<OpenCTI id>:<organization id>"); entity_id, sent only when it differs, is the object's id in its module, the one a pivot opens. */
+  source: { provider: string; external_id: string; entity_id?: string | null };
   subject: { kind: string; ref: string; label: string };
   observed_at: string | null;
   first_seen_at: string | null;
@@ -83,6 +84,8 @@ export interface CtemSignal {
   decision: CtemDecisionRecord | null;
   case_id: string | null;
   recorded_via: string;
+  /** #2726: on one unmatched signal read by id, the days after which an unseen one is deleted (0: kept). */
+  unmatched_retention_days?: number;
 }
 
 export interface CtemSignalList {
@@ -104,6 +107,25 @@ export function useRecentCtemSignals(limit = 6) {
   });
 }
 
+/** The slowest floor of a full signal read (the Signals page): a refetch re-reads every page (#2767). */
+export const SIGNAL_FULL_READ_POLL_MS = 5 * 60_000;
+
+/** The offset of the next page of a signal list, or undefined once every signal of its total is loaded. */
+export function nextSignalPageOffset(last: CtemSignalList, pages: CtemSignalList[]): number | undefined {
+  const loaded = pages.reduce((sum, page) => sum + page.signals.length, 0);
+  return last.signals.length > 0 && loaded < last.total ? loaded : undefined;
+}
+
+/**
+ * Whether a full read loads its next page now. Only while the query is idle: a next page asked
+ * during a background refetch cancels that refetch (fetchNextPage's default), whose restart asks
+ * again, a loop that re-read every loaded page about once a second until the tab ran out of
+ * memory (#2767).
+ */
+export function shouldLoadNextSignalPage(query: { hasNextPage: boolean; isFetching: boolean; isError: boolean }): boolean {
+  return query.hasNextPage && !query.isFetching && !query.isError;
+}
+
 /**
  * The signals in one state (or every state), a page of 50 at a time through
  * `offset`, for the signal list of the loop trace (CTEM-01-UI; #877 UX round 1
@@ -111,22 +133,120 @@ export function useRecentCtemSignals(limit = 6) {
  * recorded signal joins the open list without a reload. `triggerPath` narrows
  * it to one trigger path (#1189). The Signals page (#1263) reads every page of
  * one path at 200 a time, so its table searches, sorts and exports them all.
+ *
+ * A refetch of an infinite query re-reads every loaded page, so a full read
+ * (`fullRead`, the Signals page) never polls at the cases' 30 s floor: it
+ * re-read every signal of the state twice a minute and drove the tab out of
+ * memory with 3,000 signals (#2767). Its floor is SIGNAL_FULL_READ_POLL_MS;
+ * the coalesced `ctem_signal_update` frames (useActivityStream) are the
+ * accelerator.
  */
-export function useCtemSignalList(state: CtemSignalState | null, limit = 50, enabled = true, triggerPath: string | null = null) {
+export function useCtemSignalList(
+  state: CtemSignalState | null,
+  limit = 50,
+  enabled = true,
+  triggerPath: string | null = null,
+  fullRead = false,
+) {
   const query = `${state ? `&state=${state}` : ""}${triggerPath ? `&trigger_path=${encodeURIComponent(triggerPath)}` : ""}`;
   return useInfiniteQuery({
     queryKey: ["ctem-signals", "list", state ?? "all", limit, triggerPath ?? "all"],
     queryFn: ({ pageParam }): Promise<CtemSignalList> => api.get(`/ctem-signals?limit=${limit}&offset=${pageParam}${query}`),
     initialPageParam: 0,
-    getNextPageParam: (last: CtemSignalList, pages: CtemSignalList[]) => {
-      const loaded = pages.reduce((sum, page) => sum + page.signals.length, 0);
-      return last.signals.length > 0 && loaded < last.total ? loaded : undefined;
-    },
+    getNextPageParam: nextSignalPageOffset,
     enabled,
     retry: ctemCasesRetry,
-    refetchInterval: (q) => ctemCasesPollInterval(q.state.status, q.state.error),
+    refetchInterval: (q) => {
+      const floor = ctemCasesPollInterval(q.state.status, q.state.error);
+      return fullRead && floor !== false ? Math.max(floor, SIGNAL_FULL_READ_POLL_MS) : floor;
+    },
     throwOnError: false,
   });
+}
+
+/** The counts the Signals table's Filters panel and state tabs draw (#3158), by the server on every match. */
+interface CtemSignalFacets {
+  trigger_path: Record<string, number>;
+  source: Record<string, number>;
+  state: Partial<Record<CtemSignalState, number>>;
+}
+
+export interface CtemSignalPage extends CtemSignalList {
+  facets?: CtemSignalFacets;
+}
+
+/** What the Signals page asks the server for one page (#3158): its state, filters, search, sort and page. */
+export interface CtemSignalPageQuery {
+  state: CtemSignalState | null;
+  triggerPaths: string[];
+  sources: string[];
+  q: string;
+  sort: { key: string; direction: "asc" | "desc" } | null;
+  offset: number;
+  limit: number;
+}
+
+/** The table's column keys and the API's sorts (`SIGNAL_SORTS` in backend/app/services/ctem_signals.py). */
+const SIGNAL_SORT_OF_COLUMN: Record<string, string> = {
+  subject: "subject",
+  path: "path",
+  source: "source",
+  state: "state",
+  first_seen: "first_seen",
+  last_seen: "last_seen",
+  case: "case",
+};
+
+/** The query string of one Signals page read (#3158), `view=row` (no decision record) and the facets asked. */
+function signalPageParams(query: Omit<CtemSignalPageQuery, "offset" | "limit">, offset: number, limit: number, facets: boolean): string {
+  const params = new URLSearchParams({ view: "row", limit: String(limit), offset: String(offset) });
+  if (facets) params.set("facets", "true");
+  if (query.state) params.set("state", query.state);
+  for (const path of query.triggerPaths) params.append("trigger_path", path);
+  for (const source of query.sources) params.append("source_provider", source);
+  if (query.q.trim()) params.set("q", query.q.trim());
+  const sort = query.sort ? SIGNAL_SORT_OF_COLUMN[query.sort.key] : undefined;
+  if (sort && query.sort) {
+    params.set("sort", sort);
+    params.set("direction", query.sort.direction);
+  }
+  return params.toString();
+}
+
+/** How long a page of the Signals table stays fresh (#3158): a state tab visited again draws at once. */
+const SIGNAL_PAGE_STALE_MS = 30_000;
+
+/**
+ * One page of the Signals table read by the server (#3158), with its facet counts. Replaces the
+ * full read of every signal (#2767), which downloaded each signal's decision record (up to 75 KB)
+ * and re-read every page on each stream frame. The previous page stays drawn while the next one
+ * loads, a visited page is fresh for SIGNAL_PAGE_STALE_MS, and the coalesced `ctem_signal_update`
+ * frame refreshes the page on screen only (it is the one active query under ["ctem-signals", "page"]).
+ */
+export function useCtemSignalPage(query: CtemSignalPageQuery) {
+  const { offset, limit, ...rest } = query;
+  return useQuery<CtemSignalPage>({
+    queryKey: ["ctem-signals", "page", rest.state ?? "all", rest.triggerPaths, rest.sources, rest.q.trim(), rest.sort, offset, limit],
+    queryFn: () => api.get(`/ctem-signals?${signalPageParams(rest, offset, limit, true)}`),
+    placeholderData: keepPreviousData,
+    staleTime: SIGNAL_PAGE_STALE_MS,
+    retry: ctemCasesRetry,
+    refetchInterval: (q) => {
+      const floor = ctemCasesPollInterval(q.state.status, q.state.error);
+      return floor === false ? false : Math.max(floor, SIGNAL_FULL_READ_POLL_MS);
+    },
+    throwOnError: false,
+  });
+}
+
+/** Every signal the Signals table's filters keep, read 200 at a time for its CSV export (#3158). */
+export async function readEverySignal(query: Omit<CtemSignalPageQuery, "offset" | "limit">): Promise<CtemSignal[]> {
+  const out: CtemSignal[] = [];
+  for (let offset = 0; ; offset += 200) {
+    const page: CtemSignalList = await api.get(`/ctem-signals?${signalPageParams(query, offset, 200, false)}`);
+    out.push(...page.signals);
+    if (page.signals.length === 0 || out.length >= page.total) return out;
+  }
 }
 
 /**
@@ -155,7 +275,7 @@ export type CtemSignalPathStatus = "enabled" | "partly_enabled" | "error" | "not
 /** One way a trigger path is fired (#1189): an integration listener, a scheduled pass or the OpenCTI PIR playbook. */
 export interface CtemSignalPathSource {
   provider: string;
-  kind: "listener" | "pass" | "pir_playbook" | "webhook";
+  kind: "listener" | "pass" | "pir_playbook" | "webhook" | "cases_reader";
   /** The English line naming the event that fires the path (an i18n key). */
   event: string;
   /** Bound for the caller: a connected integration they can see (and, for a pass, the pass runs on it). */
@@ -166,6 +286,10 @@ export interface CtemSignalPathSource {
   not_set_up?: boolean;
   /** The integrations on which this source XTM One provisions is in error (#2434). */
   error_count?: number;
+  /** Per integration in error: its reason, last attempt and fix (#2637). */
+  errors?: CtemSourceErrorDetail[];
+  /** Switched off after a refused enable for a missing setting: Not configured, never Error (#2637). */
+  not_configured?: boolean;
   /** Taken off this path by an administrator (#1445): never bound here, it still feeds its other paths. */
   excluded?: boolean;
   /** Bound before the exclusion: the source is connected and would feed the path if not excluded (#1445). */
@@ -184,6 +308,22 @@ export interface CtemSignalPathSource {
   /** A generic signed webhook source (#2506): its id, and why its last delivery recorded nothing. */
   webhook_id?: string;
   last_error?: string | null;
+  /** Each integration this source reads, by name, with its own state and "Use on this source" (#2736). */
+  integrations?: CtemSourceIntegration[];
+}
+
+/**
+ * One integration a source reads (#2736): its state, whether a webhook delivery from it is trusted (a webhook secret
+ * is set), its last verified delivery and whether it is used on the source (`signal_sources.excluded_integrations`).
+ * The provider's OAuth default app reads as id `oauth_default`.
+ */
+export interface CtemSourceIntegration {
+  id: string;
+  name: string;
+  status: string;
+  webhook_secret_set: boolean;
+  last_delivery_at: string | null;
+  used: boolean;
 }
 
 /** One trigger path with the signals the caller sees on it (`GET /ctem-signals/paths`, CTEM-30). */
@@ -204,9 +344,40 @@ export interface CtemSignalPath {
   /** Signals the caller sees, last seen in the last 30 days. */
   count_30d?: number;
   last_signal_at?: string | null;
+  /** No signal in 30 days: why its pass raised nothing, when the attack-surface pass says it (#2634). */
+  quiet_reason?: CtemSignalQuietReason;
   /** Its sources on, and its sources that are or could be on here (#2506). */
   sources_enabled?: number;
   sources_available?: number;
+  /** Why a path that is on recorded no signal in 30 days (#2642); absent when it did or is not on. */
+  silent_reason?: CtemSignalPathSilentReason | null;
+}
+
+/** The codes `silent_reason` answers on `GET /ctem-signals/paths` (#2642). */
+export type CtemSilentReasonCode = "never_evaluated" | "no_asset_past_threshold" | "upstream_sync_failed" | "listener_never_fired" | "inventory_truncated";
+
+/** Why a path that is on records nothing, with the last inventory evaluation of path 6 when there is one (#2642). */
+export interface CtemSignalPathSilentReason {
+  code: CtemSilentReasonCode;
+  detail: string;
+  evaluation?: {
+    at?: string;
+    evaluated?: number;
+    stale_after_days?: number;
+    failed_syncs?: number;
+    withheld_sync_failed?: number;
+  };
+}
+
+/** Why an outside path raised nothing (#2634): a code the screen words (quiet-reason.ts) and its data. */
+export interface CtemSignalQuietReason {
+  code: string;
+  /** The last pass, ISO 8601. */
+  at?: string | null;
+  count?: number;
+  scopes?: string[];
+  /** Scopes the provider answered nothing for, on a pass that still read hosts. */
+  empty_scopes?: string[];
 }
 
 /** A generic signed webhook source of one trigger path (#2506, dev-docs/ctem-signals.md 4ter). */
@@ -288,8 +459,23 @@ export function useTestCtemWebhookSource() {
   });
 }
 
-/** A source XTM One provisions in its platform: off, connected, or in error with its reason (#2434). */
-export type CtemPlatformSourceStatus = "off" | "connected" | "error";
+/** One source in error on one integration (#2637): its reason, last attempt and the fix. */
+interface CtemSourceErrorDetail {
+  integration_id: string;
+  enabled: boolean;
+  reason: string | null;
+  reason_code: CtemPlatformSourceReasonCode | null;
+  reason_params: Record<string, string>;
+  last_attempt_at: string | null;
+  fix: string;
+  fix_route: string;
+}
+
+/**
+ * A source XTM One provisions in its platform: off, connected, in error with its reason (#2434), or not
+ * configured: switched off for a missing setting, never an error (#2637).
+ */
+export type CtemPlatformSourceStatus = "off" | "connected" | "error" | "not_configured";
 
 /** Why a platform source cannot run, as data: the UI renders the code, never the English `reason` (#2434). */
 export type CtemPlatformSourceReasonCode =
@@ -320,6 +506,36 @@ export interface CtemPlatformSource {
   reason_code: CtemPlatformSourceReasonCode | null;
   reason_params: Record<string, string>;
   checked_at: string | null;
+  /** What fixes the reason and where (#2637); `null` when there is no reason. */
+  fix?: string | null;
+  fix_route?: string | null;
+  /** The objects it holds in its platform (#2583 point 2), for the Open in links. */
+  objects?: CtemPlatformSourceObject[];
+  /** The platform's web UI host, `null` when the integration stores none. */
+  integration_url?: string | null;
+  /** The trigger paths it feeds (#2583 point 6): turning it off stops them all. */
+  feeds?: { path: string; label: string }[];
+  /** The objects the fleets provisioned on the same integration, listed apart with their owner (#2640); on the listener row only. */
+  fleet_objects?: CtemPlatformSourceObject[];
+  /** OpenCTI only: the legacy Threat response objects XTM One still holds on this integration (#2627). */
+  legacy_pending?: number;
+}
+
+/** One object a platform source provisioned: a notifier, a trigger or a playbook, by its id there. */
+export interface CtemPlatformSourceObject {
+  kind: "notifier" | "trigger" | "playbook";
+  id: string;
+  /** Its name in its platform ("XTM One - Signals - ... - Trigger"); empty when not known. */
+  name?: string;
+  /** Who owns it: "Signals" for a source's own objects, else the fleet or desk that provisioned it (#2640). */
+  owner?: string;
+  /** The module event a per-event trigger listens to. */
+  event?: string;
+  /** The other owners that keep their own trigger on the same module event (#2640). */
+  shared_with?: string[];
+  /** The trigger path a per-path object serves (the PIR playbooks, #2627), and its label. */
+  path?: string;
+  path_label?: string;
 }
 
 /** The platform signal sources, administrators only (the API answers 403 to anyone else). */
@@ -339,6 +555,27 @@ export function useEnableCtemPlatformSource() {
   return useMutation<CtemPlatformSource, Error, { provider: string; kind: string; integration_id: string; run_as_user_id: string }>({
     mutationFn: (body) => api.post("/ctem-signals/sources/enable", body),
     onSettled: () => qc.invalidateQueries({ queryKey: ["ctem-signals"] }),
+    meta: { suppressGlobalErrorToast: true },
+  });
+}
+
+/** One integration of the legacy OpenCTI objects report (`POST /ctem-signals/sources/legacy-opencti-objects`). */
+export interface CtemLegacyOpenctiReport {
+  integration_id: string;
+  objects?: { kind: string; id: string; name: string }[];
+  removed?: number;
+  errors?: string[];
+  error?: string;
+}
+
+/** List (dry run) or remove the legacy Threat response objects left in OpenCTI (#2583 point 4). Administrators only. */
+export function useRemoveLegacyOpenctiObjects() {
+  const qc = useQueryClient();
+  return useMutation<{ dry_run: boolean; integrations: CtemLegacyOpenctiReport[] }, Error, { dryRun: boolean }>({
+    mutationFn: ({ dryRun }) => api.post(`/ctem-signals/sources/legacy-opencti-objects?dry_run=${dryRun}`, {}),
+    onSettled: (_data, _error, { dryRun }) => {
+      if (!dryRun) void qc.invalidateQueries({ queryKey: ["ctem-signals"] });
+    },
     meta: { suppressGlobalErrorToast: true },
   });
 }
@@ -381,6 +618,8 @@ export interface CtemSignalResyncRoute {
   default: number | null;
   /** False for a pass (it reads the current state) and for a route the resync does not read. */
   windowed: boolean;
+  /** True for a route or pass the dialog may untick (#2745); false for an info row. */
+  selectable?: boolean;
   /** Why the resync does not read this route (English, translated by the dialog); null otherwise. */
   note?: string | null;
 }
@@ -388,6 +627,8 @@ export interface CtemSignalResyncRoute {
 /** The resync's outcome on one route (#2578), from `steps.resync.counts.routes`. */
 export interface CtemSignalResyncRouteResult {
   window_days: number | null;
+  /** The window in hours (#2745); null: no age limit. */
+  window_hours?: number | null;
   read?: number;
   recorded?: number;
   errors?: string[];
@@ -421,7 +662,13 @@ export function useStartCtemSignalPurge() {
   return useMutation<
     { job: CtemSignalPurgeJob },
     Error,
-    { confirm: string; resync: boolean; resync_windows?: Record<string, number | null> }
+    {
+      confirm: string;
+      resync: boolean;
+      resync_windows?: Record<string, number | null>;
+      /** Per route or pass (#2745): ticked or not, the window and its unit. */
+      resync_sources?: Record<string, { enabled: boolean; window?: number | null; unit?: "days" | "hours" }>;
+    }
   >({
     mutationFn: (body) => api.post("/ctem-signals/purge", body),
     onSettled: () => qc.invalidateQueries({ queryKey: ["ctem-signals", "purge"] }),

@@ -5,6 +5,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
 
 import { renderWithProviders } from "@/testing/providers";
 import type { HealthAnalysisOverview } from "@/types";
@@ -36,7 +37,9 @@ const OVERVIEW = {
 
 const renderBlock = (props: Partial<Parameters<typeof ModuleAnalystBlock>[0]> = {}) =>
   renderWithProviders(
-    <ModuleAnalystBlock module="opencti" investigation={INVESTIGATION} showSummary={false} hasOpenFindings overview={OVERVIEW} {...props} />,
+    <MemoryRouter>
+      <ModuleAnalystBlock module="opencti" investigation={INVESTIGATION} showSummary={false} hasOpenFindings overview={OVERVIEW} {...props} />
+    </MemoryRouter>,
   );
 
 const openMenu = async () => {

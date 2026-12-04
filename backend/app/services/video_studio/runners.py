@@ -120,9 +120,10 @@ async def run_take(take_id: str, *, cancel_event: asyncio.Event | None = None, l
     if repairs is not None:
         # A finished take repaired: no browser, no capture - its passes run again on the CPU.
         return await run_repair(take_id, cancel_event=cancel_event)
+    after = lane.resumed if lane is not None else None
     if resume is not None:
         # Its capture done and its keyframes stored before its worker stopped: finished from them, not recorded again.
-        finished = await _resumed_take(take_id, resume, cancel_event=cancel_event)
+        finished = await _resumed_take(take_id, resume, cancel_event=cancel_event, after=after)
         if finished is not None:
             return finished
     async with async_session() as db:
@@ -145,7 +146,8 @@ async def run_take(take_id: str, *, cancel_event: asyncio.Event | None = None, l
         take.status = JOB_RUNNING
         take.started_at = take.progress_at = _now()
         take.progress = 2
-        take.stage = "Starting the browser"
+        # A take a stopped worker left says it was relaunched, and after what, from its first stage (#3452).
+        take.stage = f"Starting the browser (relaunched {after})"[:200] if after else "Starting the browser"
         await db.commit()
     start_url = script.start_url or (snap.start_url if snap else None)
     if not start_url:
@@ -238,6 +240,9 @@ async def run_take(take_id: str, *, cancel_event: asyncio.Event | None = None, l
             return JobOutcome("done")
         # Recorded at another window, pixel ratio or rate when its fps_fallback took one.
         played = result.script or script
+        # Its notes say a relaunch after a stopped worker, kept with its resume point for the next one (#3452).
+        if (again := recorded_again_note(after)) is not None:
+            result.notes = [*(result.notes or []), again]
 
         async def keep_for_resume(path: str) -> Any:
             # Its keyframes stored before its passes and its encode: a worker's stop from here on leaves the next
@@ -429,6 +434,24 @@ TAKE_RESUMED_NOTE = (
     "Relaunched after its worker was stopped: resumed at its passes and its encode from the keyframes its capture "
     "stored, its steps not recorded again."
 )
+#: The same note once the worker that took it back knows what it was relaunched after (``Slot.resumed``, #3452).
+TAKE_RESUMED_AFTER_NOTE = (
+    "Relaunched {after}: resumed at its passes and its encode from the keyframes its capture stored, its steps not "
+    "recorded again."
+)
+#: What the notes of a take recorded again from its script after a stopped worker say (#3452): ``{after}``.
+TAKE_RECORDED_AGAIN_NOTE = "Relaunched {after}: recorded again from its script, no action needed."
+
+
+def resumed_note(after: str | None) -> str:
+    """The note of a take finished from its keyframes: what it was relaunched after, when its claim knew it."""
+    return TAKE_RESUMED_AFTER_NOTE.format(after=after) if after else TAKE_RESUMED_NOTE
+
+
+def recorded_again_note(after: str | None) -> str | None:
+    """The note of a take a stopped worker left and the next one recorded again from its script; ``None`` for a
+    take no worker left."""
+    return TAKE_RECORDED_AGAIN_NOTE.format(after=after) if after else None
 
 
 #: What a take its run was cut on says when nobody cancelled it and its worker was not stopping: its time ran out
@@ -532,7 +555,9 @@ async def _resume_point_dropped(take_id: str) -> None:
 resume_point_dropped = _resume_point_dropped
 
 
-async def _resumed_take(take_id: str, resume: dict, *, cancel_event: asyncio.Event | None = None) -> JobOutcome | None:
+async def _resumed_take(
+    take_id: str, resume: dict[str, Any], *, cancel_event: asyncio.Event | None = None, after: str | None = None
+) -> JobOutcome | None:
     """Finish the take *take_id* from the keyframes its stopped worker stored (*resume*, ``take_repair.resume_point``):
     no browser, no capture - its passes and its encode run again on the CPU, as a repair does. ``None``: its keyframes
     could not be read, its resume point dropped, the take to record again from its script."""
@@ -596,7 +621,7 @@ async def _resumed_take(take_id: str, resume: dict, *, cancel_event: asyncio.Eve
             fps=source.fps,
             cursor=source.cursor,
             # Its notes say the relaunch and the stage it resumed at (#9812).
-            notes=[*list(resume.get("notes") or []), TAKE_RESUMED_NOTE],
+            notes=[*list(resume.get("notes") or []), resumed_note(after)],
             progress=progress,
             stored_keyframes=stored,
             checkpoint=True,
@@ -2651,6 +2676,16 @@ async def _extended(provider: Any, request: Any, take: dict, workdir: Path) -> t
     return await music.extend_take(provider, request, take_path, cut=float(take["cut"]), workdir=workdir)
 
 
+async def _with_motif(provider: Any, request: Any, motif_file_id: str, workdir: Path) -> tuple[str, Any]:
+    """A new track continuing the theme of the earlier cue's track *motif_file_id* (``music.continue_motif``)."""
+    from app.services.video_studio import music
+
+    motif_path = str(workdir / "motif")
+    if await assets.download_file(motif_file_id, motif_path) is None:
+        raise music.MusicError("The motif's file is gone: compose the cue without motif_music_id.")
+    return await music.continue_motif(provider, request, motif_path, workdir=workdir)
+
+
 async def _padded(take: dict, seconds: float, workdir: Path) -> tuple[str, Any]:
     """The kept *take* (``music.EXTENDED_FROM``, ``pad``) held to *seconds* with no model call (``music.pad_take``)."""
     from app.llm.music import MusicResult
@@ -2661,6 +2696,16 @@ async def _padded(take: dict, seconds: float, workdir: Path) -> tuple[str, Any]:
         raise music.MusicError("The take's file is gone: refit without pad composes the track again.")
     path, note = await music.pad_take(take_path, seconds=seconds, workdir=workdir)
     return path, MusicResult(b"", "audio/wav", notes=[note])
+
+
+async def _composed_with_fallback(provider: Any, request: Any, *, user_id: object, provider_id: object) -> Any:
+    """The take of *request* (``music.generate_with_fallback``), its result carrying the model that served it."""
+    from app.services.video_studio import music
+
+    made, fallback = await music.generate_with_fallback(provider, request, user_id=user_id, provider_id=provider_id)
+    if fallback:
+        made.served_model = fallback
+    return made
 
 
 async def run_music(music_id: str, *, cancel_event: asyncio.Event | None = None) -> JobOutcome:
@@ -2680,6 +2725,8 @@ async def run_music(music_id: str, *, cancel_event: asyncio.Event | None = None)
         extending = params.get(music.EXTENDED_FROM) if isinstance(params.get(music.EXTENDED_FROM), dict) else None
         # A padded refit: the take held to its length, no model asked.
         padding = bool(extending is not None and extending.get("pad"))
+        # A score's cue carrying the theme of an earlier cue's track, for a model that continues a clip.
+        motif_id = params.get(music.MOTIF_FROM) if extending is None else None
         row.status = JOB_RUNNING
         row.progress = 3
         row.stage = "Holding the take's last chord" if padding else "Composing with the music model"
@@ -2701,6 +2748,18 @@ async def run_music(music_id: str, *, cancel_event: asyncio.Event | None = None)
                 provider, model, _config = await music.resolve(
                     db, user_id, model=row.model, provider_id=params.get("provider_id")
                 )
+            motif_file = None
+            if motif_id:
+                params["notes"] = []
+                motif_row = await db.get(VideoMusic, uuid.UUID(str(motif_id)))
+                if motif_row is None or not motif_row.file_id:
+                    params.setdefault("notes", []).append("The motif's track is not ready: composed as a new piece.")
+                elif provider is None or not provider.continues_music(model):
+                    params.setdefault("notes", []).append(
+                        f"{model} does not continue a clip: composed as a new piece, without the motif."
+                    )
+                else:
+                    motif_file = str(motif_row.file_id)
         except music.MusicError as exc:
             kept = music.kept_take(params, str(exc))
             for name, value in (kept or {"status": JOB_FAILED, "error": str(exc)[:2000]}).items():
@@ -2720,12 +2779,17 @@ async def run_music(music_id: str, *, cancel_event: asyncio.Event | None = None)
             negative_prompt=params.get("negative_prompt"),
         )
     workdir = tempfile.mkdtemp(prefix="xtm-music-")
+    # A (path, take) pair on an extension or a pad, a take alone on a composition.
+    made_by: Any
     if padding:
         made_by = _padded(extending, target, Path(workdir))
     elif extending is not None:
         made_by = _extended(provider, request, extending, Path(workdir))
+    elif motif_file is not None:
+        made_by = _with_motif(provider, request, motif_file, Path(workdir))
     else:
-        made_by = music.generate(provider, request)
+        # The platform's music fallback serves a composition its model could not (#3020).
+        made_by = _composed_with_fallback(provider, request, user_id=user_id, provider_id=params.get("provider_id"))
     composing = asyncio.create_task(made_by)
 
     async def ended_without(reason: str, **changes: Any) -> None:
@@ -2751,7 +2815,7 @@ async def run_music(music_id: str, *, cancel_event: asyncio.Event | None = None)
         except music.MusicError as exc:
             await ended_without(str(exc), status=JOB_FAILED, error=str(exc)[:2000])
             return JobOutcome("done")
-        if extending is not None:
+        if extending is not None or motif_file is not None:
             path, made = made
             mime, suffix = "audio/wav", ".wav"
         else:
@@ -2774,7 +2838,19 @@ async def run_music(music_id: str, *, cancel_event: asyncio.Event | None = None)
         if params.pop(music.EXTENDED_FROM, None) is not None:
             # The extended take holds the kept take's head: the kept take's own file goes now.
             replaced.append(str(extending["file_id"]))
-        params["notes"] = made.notes
+        # The motif's fallback, said before the composition, stays with what the model said.
+        params["notes"] = [*(params.get("notes") or [] if motif_id else []), *made.notes]
+        if served := made.served_model:
+            # Made on the fallback (#3020): the track names the model that composed it, its asked one kept.
+            params["fallback_from"] = request.model
+            served_row: dict[str, Any] = {"model": served}
+            if made.served_provider_id:
+                # The fallback's provider config with its model: a refit never pairs it with the failed provider.
+                params["fallback_from_provider_id"] = params.get("provider_id")
+                params["provider_id"] = made.served_provider_id
+            if made.served_provider:
+                served_row["provider"] = made.served_provider
+            await jobs.mark("music", music_id, **served_row)
         if made.description:
             params["description"] = made.description
         await jobs.mark(

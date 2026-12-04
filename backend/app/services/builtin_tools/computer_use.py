@@ -15,7 +15,7 @@
 
 The agent-facing half of XTM One Runners. These tools let an agent capture a
 **genuine full desktop** (the audit-evidence use case — real OS clock, taskbar,
-signed-in identity, browser chrome), drive a real authenticated local browser,
+signed-in identity, browser chrome), drive a real local browser,
 synthesize mouse/keyboard input, run shell commands, and read/write files on an
 enrolled machine.
 
@@ -1135,7 +1135,6 @@ def build_computer_use_tools(
         url: str | None = None,
         selector: str | None = None,
         text: str | None = None,
-        browser: str | None = None,
         tab_id: str | None = None,
         expression: str | None = None,
         timeout: float | None = None,
@@ -1151,7 +1150,6 @@ def build_computer_use_tools(
             "url": url,
             "selector": selector,
             "text": text,
-            "browser": browser,
             "tab_id": tab_id,
             "expression": expression,
             "timeout": timeout,
@@ -1564,10 +1562,11 @@ def _tool_definitions(local_runner: Runner | None = None) -> list[ToolDefinition
         ToolDefinition(
             name="browser_control",
             description=(
-                "Drive a REAL, already-authenticated local browser on a runner "
-                "(not a headless render): navigate, click, type, and screenshot "
-                "the actual browser window with the user's live session and the "
-                "browser chrome visible. Use for audit evidence that must show "
+                "Drive a REAL browser window on a runner (not a headless render): "
+                "navigate, click, type and screenshot the actual browser, browser "
+                "chrome visible. It is the runner's own browser, on a profile that "
+                "keeps the sign-ins the user made there (or one the user started, "
+                "on a runner set to attach). Use for audit evidence that must show "
                 "the signed-in account. Requires the 'browser_control' "
                 "capability. The screenshot action returns an inline image plus "
                 "its source_file_id, SHA-256, live page URL/title, and an "
@@ -1624,13 +1623,6 @@ def _tool_definitions(local_runner: Runner | None = None) -> list[ToolDefinition
                         "type": "string",
                         "description": (
                             "select_tab: the tab_id list_tabs gave. Omit it to switch to the tab the user used last."
-                        ),
-                    },
-                    "browser": {
-                        "type": "string",
-                        "description": (
-                            "Which installed browser to drive (e.g. 'chrome', "
-                            "'edge', 'firefox'). Defaults to the system default."
                         ),
                     },
                     "runner_id": runner_id_prop,

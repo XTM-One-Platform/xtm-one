@@ -8,7 +8,7 @@
  *
  * Routes, read from each module's own router:
  * - OpenCTI: `/dashboard/id/{id}`, the resolver that opens any STIX entity's page.
- * - OpenAEV: `/admin/findings/{id}`, `/admin/assets/{id}` (elements/ListNavigationHandler).
+ * - OpenAEV: `/admin/findings/{id}`, `/admin/assets/{id}` (elements/ListNavigationHandler), `/admin/asset_groups/{id}` (admin/Index.tsx).
  * - OpenCRQ: no entity route is known yet, so no pivot is drawn.
  */
 import { safeHttpUrl } from "./safe-url.ts";
@@ -16,11 +16,11 @@ import { safeHttpUrl } from "./safe-url.ts";
 export type PivotModule = "opencti" | "openaev" | "opencrq";
 
 /** The kind of entity the pivot opens: an OpenCTI entity of any type, an OpenAEV finding or asset. */
-export type PivotKind = "entity" | "finding" | "asset";
+export type PivotKind = "entity" | "finding" | "asset" | "asset_group";
 
 const ROUTES: Record<PivotModule, Partial<Record<PivotKind, (id: string) => string>>> = {
   opencti: { entity: (id) => `/dashboard/id/${id}` },
-  openaev: { finding: (id) => `/admin/findings/${id}`, asset: (id) => `/admin/assets/${id}` },
+  openaev: { finding: (id) => `/admin/findings/${id}`, asset: (id) => `/admin/assets/${id}`, asset_group: (id) => `/admin/asset_groups/${id}` },
   opencrq: {},
 };
 

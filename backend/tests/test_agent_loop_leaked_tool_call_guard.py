@@ -127,6 +127,40 @@ async def test_unrecovered_leak_is_reprompted_and_never_surfaced():
 
 
 @pytest.mark.asyncio
+async def test_a_leak_that_was_the_whole_answer_is_an_empty_answer():
+    """The adapter takes the markup out of the answer: one that was nothing
+    else is an empty answer, which the empty-response recovery answers again
+    before the leaked-markup guard (no empty assistant turn is kept)."""
+
+    def script(idx, model):
+        if idx == 0:
+            return ChatResponse(
+                content="",
+                model=model or "stub",
+                tool_calls=[ToolCall(id="t1", name="do_work", arguments={})],
+                stop_reason="tool_use",
+            )
+        if idx == 1:
+            return ChatResponse(
+                content="", model=model or "stub", leaked_tool_markup_unrecovered=True
+            )
+        return ChatResponse(content="Scenario created.", model=model or "stub")
+
+    llm = _ScriptedLLM(script)
+    tools, executor = _work_tools()
+    messages = [ChatMessage(role="user", content="Build a scenario")]
+
+    response = await run_agent_loop(
+        llm=llm, messages=messages, tools=tools, executor=executor, max_iterations=6
+    )
+
+    assert response.content == "Scenario created."
+    assert llm.calls == 3
+    assert not any(m.role == "assistant" and m.content == "" and not m.tool_calls
+                   for m in messages)
+
+
+@pytest.mark.asyncio
 async def test_no_guard_without_prior_tool_use():
     """A turn that never used a tool is returned as-is, even when flagged (the
     guard is gated on had_tool_calls_this_run)."""

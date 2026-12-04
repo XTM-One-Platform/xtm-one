@@ -10,9 +10,8 @@ or a ``POST .../search`` (a read under SEARCH access control).
 * ``get_openaev_platform_health``: ``GET /api/settings`` (platform version,
   licence state and expiry, XTM Composer, XTM Hub, SMTP and IMAP availability)
   and ``GET /api/tenants/{tenant}/tenant-settings`` (the OpenCTI and OpenCRQ
-  links: enabled and URL set). OpenAEV exposes no last call result of the
-  OpenCTI link, so the answer says so and the checker reports that part
-  ``not_run``.
+  links: enabled and URL set). The OpenCTI link's last call is read by
+  ``get_openaev_data_health`` (#2997 S3), so the answer points there.
 * ``list_openaev_expectations_due``: ``GET /api/injects/expectations`` (the
   manual, prevention and detection expectations with no result yet, READ on
   SIMULATION), counted by type, with the overdue ones (created more than their
@@ -29,9 +28,14 @@ leaves the module.
   ``*_created_at`` fields are not ``@Queryable`` in OpenAEV, so growth is read
   on updates and says so), simulations ``RUNNING`` with an ``exercise_end_date``
   over 24 h past, and simulations ``CANCELED`` updated in 24 h (OpenAEV has no
-  failed simulation status). Completeness (scenarios with no inject, simulations
-  with no target, assets in no group, injects with no expectation) and duplicate
-  assets are not filterable through the search API: answered ``not exposed``.
+  failed simulation status). #2997 S3: completeness (scenarios with no inject,
+  simulations with no target, assets in no group, dynamic groups resolved by
+  their filter, injects with no expectation), duplicate assets by hostname and
+  by IP, and the OpenCTI link's last call come from ``GET
+  /api/tenants/{tenant}/xtm-one/health/data`` (OpenAEV #10040, READ on
+  TENANT_SETTING; counts and ids only). An OpenAEV without that endpoint
+  answers ``not exposed by this OpenAEV`` with the cause, so those checks stay
+  ``not_run``.
 * ``get_openaev_error_rate``: atomic testings whose ``inject_status`` is in
   ``ExecutionStatus.ERROR_STATUSES`` (ERROR, PARTIAL) per day over 7 days, by
   ``inject_updated_at``, with the 7-day daily mean. OpenAEV exposes no platform
@@ -48,6 +52,7 @@ from collections import Counter
 from datetime import UTC, datetime, timedelta
 from typing import Any, Final
 
+from app.core.module_versions import supported_range_line
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 from ._common import _api, _search_body
@@ -95,7 +100,7 @@ def _licence_line(licence: Any) -> str:
 def _link_line(settings: dict[str, Any], enabled_key: str, url_key: str, label: str) -> str:
     enabled = settings.get(enabled_key)
     url_set = bool(str(settings.get(url_key) or "").strip())
-    return f"{label}: enabled {_flag(enabled)}, URL set {str(url_set).lower()}, last call result not exposed by OpenAEV"
+    return f"{label}: enabled {_flag(enabled)}, URL set {str(url_set).lower()}"
 
 
 def _parse_time(value: Any) -> datetime | None:
@@ -133,6 +138,79 @@ def _expectations_answer(rows: list[dict[str, Any]], now: datetime) -> str:
 #: ``ExecutionStatus.ERROR_STATUSES`` that the filter pickers expose (the two
 #: deprecated ``MAYBE_*`` values are ``@Hidden`` and never written any more).
 _ERROR_STATUSES: Final = ("ERROR", "PARTIAL")
+
+#: The health data endpoint of OpenAEV #10040 (tenant-scoped by ``_api``).
+_HEALTH_DATA_PATH: Final = "/api/xtm-one/health/data"
+
+#: (key of ``data_completeness``, label) of the completeness gaps the endpoint counts.
+_COMPLETENESS: Final = (
+    ("scenarios_without_inject", "Scenarios with no inject"),
+    ("simulations_without_target", "Simulations with no target"),
+    ("assets_without_group", "Assets in no asset group (dynamic groups resolved)"),
+    ("injects_without_expectation", "Injects with no expectation"),
+)
+
+#: (key of ``data_consistency``, label) of the duplicate asset reads.
+_DUPLICATES: Final = (
+    ("duplicate_assets_by_hostname", "Duplicate assets by hostname"),
+    ("duplicate_assets_by_ip", "Duplicate assets by IP"),
+)
+
+
+def _dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _int(value: Any) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _sample(value: Any) -> str:
+    ids = [str(v) for v in value] if isinstance(value, list) else []
+    return f" (sample ids: {', '.join(ids)})" if ids else ""
+
+
+def _gap_line(label: str, gap: Any) -> str:
+    gap = _dict(gap)
+    count, total = _int(gap.get("count")), _int(gap.get("total"))
+    if count is None or total is None:
+        return f"{label}: not reported by this OpenAEV"
+    share = f", {count / total:.1%}" if total else ""
+    return f"{label}: {count} of {total}{share}{_sample(gap.get('sample'))}"
+
+
+def _duplicate_line(label: str, dup: Any) -> str:
+    dup = _dict(dup)
+    groups, assets = _int(dup.get("groups")), _int(dup.get("assets"))
+    if groups is None or assets is None:
+        return f"{label}: not reported by this OpenAEV"
+    sample = dup.get("sample") if isinstance(dup.get("sample"), list) else []
+    shown = "; ".join(", ".join(str(i) for i in g) for g in sample if isinstance(g, list))
+    return f"{label}: {groups} group(s), {assets} asset(s) involved" + (f" (sample groups: {shown})" if shown else "")
+
+
+def _module_link_line(link: Any) -> str:
+    link = _dict(link)
+    configured = link.get("opencti_configured")
+    head = f"OpenCTI link: configured {_flag(configured)}"
+    last = link.get("opencti_last_call")
+    if not isinstance(last, dict):
+        return f"{head}; last call: none recorded since OpenAEV last started"
+    if last.get("success") is True:
+        return f"{head}; last call at {last.get('at') or 'unknown'}: success"
+    error = str(last.get("error") or "no error text")[:300]
+    return f"{head}; last call at {last.get('at') or 'unknown'}: failure ({error})"
+
+
+def _health_data_lines(body: Any) -> list[str]:
+    """The lines of the OpenAEV #10040 health data answer: counts and ids only."""
+    body = _dict(body)
+    completeness, consistency = _dict(body.get("data_completeness")), _dict(body.get("data_consistency"))
+    lines = [_gap_line(label, completeness.get(key)) for key, label in _COMPLETENESS]
+    lines.extend(_duplicate_line(label, consistency.get(key)) for key, label in _DUPLICATES)
+    lines.append(_module_link_line(body.get("module_link")))
+    return lines
+
 
 #: (search path, updated-at field, label) of the objects counted by the data read.
 _VOLUME: Final = (
@@ -205,10 +283,15 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
             "count simulations canceled",
         )
         lines.append(f"Simulations canceled in the last 24 h: {err or count_text(canceled or 0, scope)}")
-        lines.append(
-            "Completeness (scenarios with no inject, simulations with no target, assets in no group, "
-            "injects with no expectation) and duplicate assets: not exposed by the OpenAEV search API"
-        )
+        resp, err = await _api(base_url, headers, "get", _HEALTH_DATA_PATH, "read health data")
+        if err:
+            lines.append(
+                "Completeness (scenarios with no inject, simulations with no target, assets in no group, "
+                "injects with no expectation), duplicate assets and the OpenCTI link's last call: "
+                f"not exposed by this OpenAEV (its health data endpoint, OpenAEV #10040, answered: {err})"
+            )
+        else:
+            lines.extend(_health_data_lines(resp.json() if resp is not None else {}))
         lines.append("Creation times are not filterable in OpenAEV: growth is read on updates")
         return with_scope("OpenAEV data health:\n" + "\n".join(lines), scope, cause)
 
@@ -249,6 +332,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
             settings = resp.json() if resp is not None else {}
             settings = settings if isinstance(settings, dict) else {}
             lines.append(f"Version: {settings.get('platform_version') or 'unknown'}")
+            lines.append(supported_range_line("OpenAEV", settings.get("platform_version")))
             lines.append(_licence_line(settings.get("platform_license")))
             lines.extend(f"{label}: {_flag(settings.get(key))}" for key, label in _SERVICE_FIELDS)
         resp, err = await _api(base_url, headers, "get", "/api/tenant-settings", "read tenant settings")
@@ -288,7 +372,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="get_openaev_data_health",
-            description="Read-only: OpenAEV scenario, simulation and atomic test counts, weekly activity, simulations stuck or canceled.",
+            description="Read-only: OpenAEV counts and weekly activity, stuck simulations, completeness gaps, duplicate assets, OpenCTI link last call.",
             input_schema={"type": "object", "properties": {}, "required": []},
             source=_SOURCE,
         ),

@@ -35,12 +35,16 @@ jobs:
     timeout-minutes: 2
     permissions:
       actions: write
+      pull-requests: read
     steps:
       - name: Dispatch the feature branch deploy if the box is checked
         env:
           GH_TOKEN: ${{ github.token }}
           ACTION: ${{ github.event.action }}
           BRANCH: ${{ github.event.pull_request.head.ref }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          SENDER: ${{ github.event.sender.login }}
+          SENDER_TYPE: ${{ github.event.sender.type }}
           BODY: ${{ github.event.pull_request.body }}
           CHANGES: ${{ toJSON(github.event.changes) }}
         run: |
@@ -107,6 +111,44 @@ jobs:
               exit 0
             fi
           fi
+          # Only who can push here deploys: the description holds the deploy's
+          # inputs. Its author, everyone who ever edited it (an App with
+          # pull_requests: write can, without push access, and its edit stays
+          # for the next push or reopening) and the sender of an edit must all
+          # be users with admin or write (maintain included); any error reading
+          # them fails the run.
+          err=$(mktemp)
+          trap 'rm -f "$err"' EXIT
+          # shellcheck disable=SC2016 # $owner, $name and $number are GraphQL variables
+          if ! logins=$(gh api graphql -F owner="${GITHUB_REPOSITORY%/*}" -F name="${GITHUB_REPOSITORY#*/}" -F number="$NUMBER" -f query='
+              query($owner: String!, $name: String!, $number: Int!) {
+                repository(owner: $owner, name: $name) {
+                  pullRequest(number: $number) {
+                    author { __typename login }
+                    userContentEdits(first: 100) { totalCount nodes { editor { __typename login } } }
+                  }
+                }
+              }' --jq '.data.repository.pullRequest
+                | if .userContentEdits.totalCount > 100 then error("the description has more than 100 edits") else . end
+                | [.author, .userContentEdits.nodes[].editor][] | if . == null then "None -" else "\(.__typename) \(.login)" end' 2> "$err"); then
+            echo "::error title=Feature branch deploy::Could not read who wrote the description: $(tr '\n' ' ' < "$err")"
+            exit 1
+          fi
+          if [ "$ACTION" = edited ]; then
+            logins+=$'\n'"$SENDER_TYPE $SENDER"
+          fi
+          while read -r type login; do
+            permission=none
+            if [ "$type" = User ] && ! permission=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$login/permission" --jq .permission 2> "$err"); then
+              echo "::error title=Feature branch deploy::Could not read the permission of $login: $(tr '\n' ' ' < "$err")"
+              exit 1
+            fi
+            if [ "$permission" != admin ] && [ "$permission" != write ]; then
+              echo "$login cannot push to this repository and wrote or edited the description: nothing to deploy."
+              exit 0
+            fi
+            echo "$login can push."
+          done <<< "$(sort -u <<< "$logins")"
           echo "Deploy inputs: $INPUTS"
           gh workflow run deploy.yml --repo "$GITHUB_REPOSITORY" --ref main -f branch="$BRANCH" \
             -f xtmone_config="$(jq -c '.xtmone_config' <<< "$INPUTS")" -f chart_ref="$(jq -r '.chart_ref' <<< "$INPUTS")"

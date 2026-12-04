@@ -60,7 +60,7 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   api.refetch.mockClear();
-  api.setType.mockClear();
+  api.setType.mockReset();
   api.setMember.mockClear();
 });
 
@@ -167,6 +167,83 @@ describe("FleetCapabilitySlotsCard", () => {
     fireEvent.click(await screen.findByRole("option", { name: "Jira ITS" }));
     await waitFor(() =>
       expect(api.setType).toHaveBeenCalledWith({ capability: "edr_xdr", integrationIds: ["i2"], overrideCustom: false }, expect.anything()),
+    );
+  });
+
+  it("one integration picked on three capabilities in a row reads bound on all three (#3241)", async () => {
+    // A binding is stored per provider on the agent, as PUT /fleets/{id}/capabilities/{capability}
+    // writes it: Defender XDR bound for EDR / XDR also serves SIEM and Vulnerability scanner.
+    const DEFENDER = { integration_id: "d1", provider: "microsoft_defender", name: "Microsoft Defender XDR" };
+    const roles: Record<string, string[]> = { m1: ["edr_xdr", "siem"], m2: ["edr_xdr", "scanner"] };
+    const held = new Set<string>();
+    const labels: Record<string, string> = { edr_xdr: "EDR / XDR", siem: "SIEM", scanner: "Vulnerability scanner" };
+    const typesNow = (): FleetCapabilityType[] =>
+      Object.keys(labels).map((capability) => {
+        const members = Object.keys(roles)
+          .filter((id) => roles[id].includes(capability))
+          .map((id) => ({ member_id: id, agent_id: `a${id}`, name: id, role_label: "", can_edit: true, bound: held.has(id) ? [DEFENDER] : [], custom: false }));
+        const filled = members.filter((member) => member.bound.length > 0).length;
+        return {
+          capability,
+          label: labels[capability],
+          state: filled === members.length ? "connected" : filled ? "partial" : "not_bound",
+          choice: filled ? [DEFENDER] : [],
+          candidates: [DEFENDER],
+          builtin: null,
+          members,
+        };
+      });
+    api.setType.mockImplementation(({ capability, integrationIds }: { capability: string; integrationIds: string[] }) => {
+      for (const id of Object.keys(roles).filter((member) => roles[member].includes(capability))) {
+        if (integrationIds.includes("d1")) held.add(id);
+        else held.delete(id);
+      }
+      api.types = typesNow();
+    });
+    api.types = typesNow();
+    const { rerender } = render(true);
+    const ui = (
+      <MemoryRouter>
+        <FleetCapabilitySlotsCard fleet={fleet} inSetup />
+      </MemoryRouter>
+    );
+    for (const label of ["EDR / XDR", "SIEM", "Vulnerability scanner"]) {
+      fireEvent.click(screen.getByRole("combobox", { name: `Fleet choice for ${label}` }));
+      fireEvent.click(await screen.findByRole("option", { name: "Microsoft Defender XDR" }));
+      // Already bound through the first pick: the click would unbind it everywhere, so it asks.
+      const keep = screen.queryByRole("button", { name: "Keep it" });
+      if (keep) fireEvent.click(keep);
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Keep it" })).toBeNull());
+      rerender(ui);
+    }
+    expect(api.setType).toHaveBeenCalledTimes(1);
+    for (const capability of ["edr_xdr", "siem", "scanner"]) {
+      expect(screen.getAllByTestId(`type-bound-${capability}`)).toHaveLength(1);
+    }
+    expect(screen.getAllByText("Connected")).toHaveLength(3);
+    expect(screen.queryByText("Not bound")).toBeNull();
+  });
+
+  it("removes a shared integration from the other capabilities only once the person confirms (#3241)", async () => {
+    const DEFENDER = { integration_id: "d1", provider: "microsoft_defender", name: "Microsoft Defender XDR" };
+    const member = { member_id: "m1", agent_id: "a1", name: "Mobilizer", role_label: "Mobilization", can_edit: true, bound: [DEFENDER], custom: false };
+    const row = (capability: string, label: string): FleetCapabilityType => ({
+      capability,
+      label,
+      state: "connected",
+      choice: [DEFENDER],
+      candidates: [DEFENDER],
+      builtin: null,
+      members: [member],
+    });
+    api.types = [row("edr_xdr", "EDR / XDR"), row("siem", "SIEM")];
+    render(false);
+    fireEvent.click(screen.getByRole("combobox", { name: "Fleet choice for SIEM" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Microsoft Defender XDR" }));
+    expect(await screen.findByText("Remove Microsoft Defender XDR from EDR / XDR too?")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Remove it everywhere" }));
+    await waitFor(() =>
+      expect(api.setType).toHaveBeenCalledWith({ capability: "siem", integrationIds: [], overrideCustom: false }, expect.anything()),
     );
   });
 

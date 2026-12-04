@@ -3,7 +3,7 @@
 /** Integration API hooks. */
 
 import { useMemo } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEntityListScope } from "@/hooks/useEntityListScope";
 import { api, unavailableIsOrdinary } from "@/lib/api";
 import { entityListKey, entityListPath } from "@/lib/entity-list-scope";
@@ -357,12 +357,27 @@ export function useNotionWebhookSetup(integrationId: string, enabled = true) {
 }
 
 // --- GitHub Webhook Management ---
-export function useGitHubWebhooks(integrationId: string, enabled = true) {
+/** The managed webhooks of an integration; `withStatus` adds each one's last delivery, read on GitHub (#2962). */
+export function useGitHubWebhooks(integrationId: string, enabled = true, withStatus = false) {
   return useQuery<{ webhooks: ManagedWebhook[] }>({
-    queryKey: ["github-webhooks", integrationId],
-    queryFn: () => api.get(`/integrations/${integrationId}/github-webhooks`),
+    queryKey: ["github-webhooks", integrationId, ...(withStatus ? ["status"] : [])],
+    queryFn: () => api.get(`/integrations/${integrationId}/github-webhooks${withStatus ? "?with_status=true" : ""}`),
     enabled: !!integrationId && enabled,
   });
+}
+
+/**
+ * The managed webhooks, with their status, of several integrations at once (#3040): the CTEM source compares the
+ * organizations its GitHub integrations cover. Same query keys as {@link useGitHubWebhooks}, so the cache is shared.
+ */
+export function useGitHubWebhooksOf(integrationIds: readonly string[]): Record<string, ManagedWebhook[] | undefined> {
+  const results = useQueries({
+    queries: integrationIds.map((id) => ({
+      queryKey: ["github-webhooks", id, "status"],
+      queryFn: (): Promise<{ webhooks: ManagedWebhook[] }> => api.get(`/integrations/${id}/github-webhooks?with_status=true`),
+    })),
+  });
+  return Object.fromEntries(integrationIds.map((id, i) => [id, results[i]?.data?.webhooks]));
 }
 
 export function useCreateGitHubWebhook() {
@@ -376,12 +391,34 @@ export function useCreateGitHubWebhook() {
       events: string[];
       target?: "integration" | "assignment";
       assignment_id?: string;
+      /** An organization webhook: `repo` is then the organization login (#2822). */
+      org?: boolean;
+      /** Generate the integration's webhook secret first when it has none (#2822). */
+      ensure_secret?: boolean;
+      /** Sign it even though it already receives unsigned deliveries, which then stop being accepted (#2854). */
+      confirm_unsigned_impact?: boolean;
     }
   >({
     mutationFn: ({ integrationId, ...body }) =>
       api.post(`/integrations/${integrationId}/github-webhooks`, body),
     onSuccess: (_data, vars) =>
       qc.invalidateQueries({ queryKey: ["github-webhooks", vars.integrationId] }),
+    meta: { suppressGlobalErrorToast: true },
+  });
+}
+
+/** Asks GitHub for a test delivery (a ping) on a managed webhook (#2822). */
+export function usePingGitHubWebhook() {
+  return useMutation<void, Error, { integrationId: string; hookId: number }>({
+    mutationFn: ({ integrationId, hookId }) => api.post(`/integrations/${integrationId}/github-webhooks/${hookId}/ping`, {}),
+    meta: { suppressGlobalErrorToast: true },
+  });
+}
+
+/** Generates the integration's webhook secret, answered once, for a webhook made by hand on GitHub (#2822). */
+export function useGenerateGitHubWebhookSecret() {
+  return useMutation<{ webhook_secret: string }, Error, { integrationId: string }>({
+    mutationFn: ({ integrationId }) => api.post(`/integrations/${integrationId}/github-webhooks/secret`, {}),
     meta: { suppressGlobalErrorToast: true },
   });
 }

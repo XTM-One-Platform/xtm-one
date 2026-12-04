@@ -701,14 +701,14 @@ restart_target = 120
 lifetime = 7200
 env = { ADMIN_EMAIL = "lab@filigran.io", ADMIN_PASSWORD = "lab-only-password", SECRET_KEY = "lab-only-secret-key-never-used-outside-the-lab", PLATFORM_MODE = "xtm_one", ENABLED_FEATURES = "*", LAB_PEER_GROUP_AI = "off" }
 
-# The first-login organization setup dialog (#9173 S3) on the real API. LAB_ORG_SETUP_PROMPT =
+# An instance whose guided setup proposal is unanswered (#9173 S3) on the real API. LAB_ORG_SETUP_PROMPT =
 # "on" leaves the organization profile unsaved (every other lab saves version 1), so
 # GET /organization-context/setup-prompt answers propose true to lab@filigran.io, read back at
-# start: the dialog renders on sign-in with no fetch override; Dismiss, Later and Set up now
-# each record their outcome once (the proposal never comes back on that lab); lab-peer sees
-# nothing. The log line "seeded org setup prompt: <url>" (or "not seeded org setup prompt: <why>").
+# start. Since #2977 nothing opens at sign-in: the lab checks that no dialog covers the shell and
+# that the command center entry opens the guided setup; lab-peer sees nothing.
+# The log line "seeded org setup prompt: <url>" (or "not seeded org setup prompt: <why>").
 [service.lab-org-setup-prompt]
-description = "xtm-one from this checkout with no organization profile saved (first-login setup dialog): lab@filigran.io / lab-only-password"
+description = "xtm-one from this checkout with no organization profile saved (setup proposal unanswered, no dialog at sign-in): lab@filigran.io / lab-only-password"
 argv = ["python", ".xtm-one/lab/lab.py"]
 port = 3100
 image = "python-dev"
@@ -722,7 +722,7 @@ lifetime = 7200
 env = { ADMIN_EMAIL = "lab@filigran.io", ADMIN_PASSWORD = "lab-only-password", SECRET_KEY = "lab-only-secret-key-never-used-outside-the-lab", PLATFORM_MODE = "xtm_one", ENABLED_FEATURES = "*", LAB_ORG_SETUP_PROMPT = "on" }
 
 [service.lab-org-setup-prompt-light]
-description = "xtm-one from this checkout with no organization profile saved (first-login setup dialog), light theme: lab@filigran.io / lab-only-password"
+description = "xtm-one from this checkout with no organization profile saved (setup proposal unanswered, no dialog at sign-in), light theme: lab@filigran.io / lab-only-password"
 argv = ["python", ".xtm-one/lab/lab.py"]
 port = 3100
 image = "python-dev"

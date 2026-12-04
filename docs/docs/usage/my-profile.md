@@ -51,6 +51,12 @@ You can usually review or update:
 - theme
 - authentication method
 
+Every date and time on the platform (traces, runs, tables, schedules) is shown in the time zone of your profile, or in your browser's when you have not set one. A time that this conversion moved away from UTC is drawn in the accent color with a dotted underline; hover it, or focus it with the keyboard, to see the stored UTC timestamp and the time zone used.
+
+If you use SSO, the page shows that clearly so you know sign-in is handled by your identity provider.
+
+`Reply suggestions` turns off the next-message suggestion the chat shows once an agent has answered (see [Chat](chat.md#use-a-suggested-reply)). It is on by default, and only works when your administrator has set a routing model.
+
 ## Email address
 
 The other Filigran platforms (OpenCTI, OpenAEV, OpenCRQ) find your account by your email address, so a new address is proven before it replaces the old one:
@@ -64,10 +70,6 @@ You stay signed in, and from then on you sign in with the new address. The old a
 When the new address already belongs to another account, or is one the platform keeps for itself, no code is sent and nothing changes: the page answers the same way, so it never tells whether an address has an account.
 
 The change needs a platform that sends email; otherwise, and for anything else, an administrator changes your email for you. If you sign in with SSO, or your identity provider creates your account (SCIM), it manages your email: the row is read-only and says why, as it does for the `ADMIN_EMAIL` account and on a platform that sends no email.
-
-If you use SSO, the page shows that clearly so you know sign-in is handled by your identity provider.
-
-`Reply suggestions` turns off the next-message suggestion the chat shows once an agent has answered (see [Chat](chat.md#use-a-suggested-reply)). It is on by default, and only works when your administrator has set a routing model.
 
 ## Password changes
 

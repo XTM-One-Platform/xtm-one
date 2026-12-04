@@ -65,6 +65,7 @@ RUNNER_CAPABILITIES: tuple[str, ...] = (
     "run_shell",  # execute a shell command
     "file_ops",  # read_file / write_file / list_dir
     "browser_control",  # drive a real, authenticated local browser
+    "training",  # install the trainer image and run fine-tuning jobs in it (#3428)
 )
 
 # Command kind -> capability it requires (host_facts requires none).
@@ -79,6 +80,7 @@ COMMAND_KIND_CAPABILITY: dict[str, str] = {
     "write_file": "file_ops",
     "list_dir": "file_ops",
     "browser_control": "browser_control",
+    "training": "training",
 }
 
 # Permission modes. ``restricted`` (default) = least privilege: only the

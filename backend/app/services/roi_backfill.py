@@ -29,7 +29,9 @@ Rules, the ones of the completion path:
   wins over the fleet's. ``per_run`` and ``per_output_item`` count the run
   (the latter from the stored structured output); ``per_work_item`` never
   counts a run.
-* Work items: every ``done`` item owned by the subject's agents whose
+* Work items: every ``done`` item owned by the subject's agents (and, under
+  the ``ctem_case_decided`` selector, a ``<key>:case:<id>`` item a close of its
+  case cancelled, #3251) whose
   resolved declaration counts ``per_work_item`` and whose selector it
   matches (``roi_records.units_of_work_item``, #10412; an assignment
   declaration never applies to a work item, as at completion). The record of
@@ -286,12 +288,18 @@ async def _backfill_work_items(
         return
     query = select(
         WorkItem.id,
+        WorkItem.status,
         WorkItem.owner_agent_id,
         WorkItem.payload,
         WorkItem.result,
+        WorkItem.correlation_key,
         WorkItem.completed_at,
         WorkItem.updated_at,
-    ).where(WorkItem.status == "done", WorkItem.owner_agent_id.in_(resolver.agent_ids))
+    ).where(
+        # A CTEM case loop item a close cancelled counts too (#3251); any other cancelled item is skipped below.
+        WorkItem.status.in_(("done", "cancelled")),
+        WorkItem.owner_agent_id.in_(resolver.agent_ids),
+    )
     last: uuid.UUID | None = None
     while True:
         page_query = query.order_by(WorkItem.id).limit(PAGE_SIZE)
@@ -303,14 +311,27 @@ async def _backfill_work_items(
         last = page[-1].id
         existing = await _existing(db, RoiRunRecord.work_item_id, [r.id for r in page])
         for item in page:
+            cancelled = item.status == "cancelled"
+            if cancelled and roi_records.ctem_case_id_of(item.correlation_key) is None:
+                continue
             result.work_items_scanned += 1
             declaration = await resolver.of(db, item.owner_agent_id, None, work_item=True)
             if declaration is None or declaration.count_mode != COUNT_PER_WORK_ITEM:
                 continue
-            unit = declaration.unit[:64]
+            ctem_selector = (declaration.count_path or "").strip() == roi_records.SELECT_CTEM_CASE_DECIDED
+            if cancelled and not ctem_selector:
+                continue
             # The declaration's selector (#10412): an item that does not match counts 0,
             # and its existing record is recounted to 0 (its review kept).
-            units = roi_records.units_of_work_item(declaration, payload=item.payload, result=item.result)
+            if ctem_selector:
+                # The case's own type, from its state, once per case (#3251).
+                unit, units = await roi_records.units_of_ctem_case_item(
+                    db, declaration, work_item_id=item.id, correlation_key=item.correlation_key
+                )
+                unit = unit[:64]
+            else:
+                unit = declaration.unit[:64]
+                units = roi_records.units_of_work_item(declaration, payload=item.payload, result=item.result)
             if item.id in existing:
                 await _recount(db, existing[item.id], unit, units, result, dry_run=dry_run)
                 continue

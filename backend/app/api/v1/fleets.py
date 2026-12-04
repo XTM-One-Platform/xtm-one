@@ -56,7 +56,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -69,6 +69,7 @@ from app.api.v1.helpers import (
     apply_user_share_fields,
     assert_budget_within_ceiling,
     can_manage,
+    can_transfer_ownership,
     get_manageable_entity,
     get_user_agent,
     get_user_group_ids,
@@ -161,6 +162,8 @@ from app.api.v1.schemas.fleet import (
     FleetSpecGenerate,
     FleetSpecGenerateResponse,
     FleetSpecPlanResponse,
+    FleetTransfer,
+    FleetTransferResponse,
     FleetUpdate,
 )
 from app.core.database import get_db
@@ -201,7 +204,7 @@ from app.services.fleet_doc_on_create import (
     schedule_pending_sections,
 )
 from app.services.fleet_flow import build_fleet_flow
-from app.services.fleet_reset import reset_builtin_fleet
+from app.services.fleet_reset import RESET_CONFIRM_MISMATCH, reset_builtin_fleet
 from app.services.fleet_runs import fleet_cost
 from app.services.fleet_views import (
     HealthFleetStarts,
@@ -210,10 +213,12 @@ from app.services.fleet_views import (
     case_runs,
     fleet_automation_counts,
     fleet_card_facts,
+    fleet_reset_at,
     fleet_run_stats,
     fleet_tree,
     home_member_ids,
     recent_runs,
+    runs_since_reset,
 )
 from app.services.fleets import (
     MAX_SCOPE_ORGANIZATIONS,
@@ -422,6 +427,7 @@ async def _respond(db: AsyncSession, user: User, fleets: list[Fleet], user_group
             shared_user_permissions=f.shared_user_permissions,
             access_restricted=bool(f.access_restricted),
             can_manage=_can_manage_fleet(user, f, user_group_ids),
+            can_transfer=can_transfer_ownership(user, f) and not is_health_fleet(f),
             read_only_reason=HEALTH_READ_ONLY_REFUSAL if is_health_fleet(f) else None,
             member_count=counts.get((f.id, FLEET_ROLE_MEMBER), 0),
             connected_count=counts.get((f.id, FLEET_ROLE_CONNECTED), 0),
@@ -447,6 +453,7 @@ async def _respond(db: AsyncSession, user: User, fleets: list[Fleet], user_group
                 fleet_paused=facts[f.id].automations.fleet_paused,
             ),
             last_run_at=_iso(facts[f.id].last_run_at),
+            reset_at=_iso(fleet_reset_at(f)),
             health_starts=_health_starts(facts[f.id].health_starts),
             created_at=f.created_at.isoformat() if f.created_at else "",
             updated_at=f.updated_at.isoformat() if f.updated_at else "",
@@ -1586,6 +1593,47 @@ async def export_fleet_spec_endpoint(
     user_group_ids = await get_user_group_ids(db, user.id)
     fleet = await _visible_fleet(db, user, fleet_id, user_group_ids)
     return await export_fleet_spec(db, fleet, user, user_group_ids, bundles=bundles)
+
+
+@router.post("/{fleet_id}/transfer", response_model=FleetTransferResponse)
+async def transfer_fleet_endpoint(
+    fleet_id: str,
+    body: FleetTransfer,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    _gate: None = Depends(require_agentic_ai_licensed),
+):
+    """Give a fleet to another user: its owner or an administrator (``app.services.fleet_transfer``).
+
+    ``include_agents`` moves the home members the former owner owns with it;
+    ``keep_access`` leaves the former owner a ``config`` grant. A ``config``
+    grantee, a non-admin on a company-managed fleet, a built-in fleet: 403.
+    """
+    from app.services.fleet_transfer import transfer_fleet
+
+    user_group_ids = await get_user_group_ids(db, user.id)
+    fleet = await get_manageable_entity(
+        db, Fleet, user, fleet_id, action="transfer", entity_label=_LABEL, user_group_ids=user_group_ids, lock=True
+    )
+    result = await transfer_fleet(
+        db,
+        actor=user,
+        fleet=fleet,
+        new_owner_id=body.user_id,
+        keep_access=body.keep_access,
+        include_agents=body.include_agents,
+        request=request,
+    )
+    await db.commit()
+    await db.refresh(fleet)
+    return FleetTransferResponse(
+        fleet=(await _respond(db, user, [fleet], user_group_ids))[0],
+        transferred=result.transferred,
+        agents_transferred=result.agents_transferred,
+        agents_kept=result.agents_kept,
+        warnings=result.warnings,
+    )
 
 
 @router.post("/{fleet_id}/fork", response_model=FleetForkResponse, status_code=status.HTTP_201_CREATED)
@@ -2963,7 +3011,9 @@ async def get_fleet_health(
     names = await _visible_agent_names(db, user, [m.agent_id for m in members], user_group_ids)
     automations = await fleet_automation_counts(db, fleet)
     # The About KPI row's 30-day figures (#10123): reads only, no run, no quota.
-    stats = await fleet_run_stats(db, [m.agent_id for m in members], run_scope=run_visible_filter(user.id))
+    stats = await fleet_run_stats(
+        db, [m.agent_id for m in members], run_scope=runs_since_reset(fleet, run_visible_filter(user.id))
+    )
     from app.services.coordination_scope import fleet_shared_states_clause
     from app.services.shared_state import visible_shared_state_hygiene_counts
 
@@ -3213,9 +3263,6 @@ async def unset_fleet_automations(
     return await _control_response(db, fleet, outcome.changed)
 
 
-RESET_CONFIRM_MISMATCH = "Type the fleet's name exactly to confirm the reset."
-
-
 @router.post("/{fleet_id}/reset", response_model=FleetResetResponse)
 async def reset_fleet_to_factory(
     fleet_id: str,
@@ -3301,10 +3348,11 @@ ENABLE_RUN_AS_ADMIN_ONLY = "Only an administrator can pick another user for the 
 ENABLE_RUN_AS_UNKNOWN = "run_as_user_id does not reference an active user"
 
 
-async def _enable_run_as(db: AsyncSession, user: User, raw: str | None) -> uuid.UUID:
-    """The run-as of Enable fleet: the caller by default; another active user, an administrator's choice."""
+async def _enable_run_as(db: AsyncSession, user: User, raw: str | None) -> uuid.UUID | None:
+    """A run-as of Enable fleet, checked: None when not given (never the caller by default, #2650);
+    the caller, or another active user as an administrator's choice."""
     if not raw:
-        return user.id
+        return None
     run_as = parse_uuid(raw, label="run_as_user_id")
     if run_as == user.id:
         return run_as
@@ -3334,14 +3382,27 @@ async def enable_fleet_automations(
     off (422), when nothing is off or during an emergency stop (409). ``dry_run`` answers
     the plan, writes nothing."""
     fleet = await _controllable_fleet(db, user, fleet_id, "enable the automations of")
+    from app.services.module_run_as import MODULES
+
     run_as = await _enable_run_as(db, user, body.run_as_user_id)
+    by_module: dict[str, uuid.UUID] = {}
+    for module, raw in (body.run_as_by_module or {}).items():
+        if module not in MODULES:
+            raise HTTPException(
+                status_code=422, detail=f"run_as_by_module: {module} is not opencti, openaev or opencrq"
+            )
+        chosen = await _enable_run_as(db, user, raw)
+        if chosen is not None:
+            by_module[module] = chosen
     picked = (
         None
         if body.assignment_ids is None
         else [parse_uuid(raw, label="assignment_ids") for raw in dict.fromkeys(body.assignment_ids)]
     )
     try:
-        plan = await plan_fleet_enable(db, fleet, run_as_user_id=run_as, assignment_ids=picked)
+        plan = await plan_fleet_enable(
+            db, fleet, run_as_user_id=run_as, assignment_ids=picked, run_as_by_module=by_module
+        )
     except FleetActionRefusedError as exc:
         raise _refused(exc) from None
     changed = plan.changed
@@ -3359,7 +3420,13 @@ async def enable_fleet_automations(
     if not body.dry_run:
         try:
             outcome = await enable_fleet(
-                db, fleet, actor=user, run_as_user_id=run_as, assignment_ids=picked, request=request
+                db,
+                fleet,
+                actor=user,
+                run_as_user_id=run_as,
+                assignment_ids=picked,
+                request=request,
+                run_as_by_module=by_module,
             )
         except FleetActionRefusedError as exc:
             raise _refused(exc) from None
@@ -3374,7 +3441,8 @@ async def enable_fleet_automations(
             summary=f"Enabled {outcome.changed} automation(s) of fleet '{fleet.name}'",
             details={
                 **fleet_control_audit_details(outcome, fleet.id),
-                "run_as_user_id": str(run_as),
+                "run_as_user_id": str(run_as) if run_as else None,
+                "run_as_by_module": {m: str(u) for m, u in by_module.items()},
                 "partial": picked is not None and outcome.changed < len(plan.items),
             },
             request=request,
@@ -3388,7 +3456,10 @@ async def enable_fleet_automations(
     return FleetEnableResponse(
         fleet_id=str(fleet.id),
         dry_run=body.dry_run,
-        run_as_user_id=str(run_as),
+        run_as_user_id=str(run_as) if run_as else None,
+        run_as_by_module={m: str(u) for m, u in by_module.items()},
+        modules=plan.modules,
+        unchosen=plan.unchosen,
         changed=changed,
         ready=plan.ready,
         missing=plan.missing,
@@ -3735,6 +3806,7 @@ async def get_fleet_run_estimate(
 
 @router.get("/setup/ctem-loop", response_model=FleetSetupStatusResponse)
 async def get_ctem_loop_setup_status(
+    response: Response,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     _gate: None = Depends(require_agentic_ai_licensed),
@@ -3746,52 +3818,61 @@ async def get_ctem_loop_setup_status(
     ``ready`` or ``todo`` from the platform as it is: the saved profile, the
     active module registrations, the loop fleet's capability slots, its
     autonomy level, gates and automations. Read only: no model call, no quota,
-    no write. ``resume_on`` names the step the flow opens on.
+    no write. ``resume_on`` names the step the flow opens on. The
+    ``Server-Timing`` header names the time of each read (#3164).
     """
     from app.agents.builtin_fleets import CTEM_LOOP_SLUG
     from app.api.v1.platform_settings_helpers import get_platform_settings
     from app.core.config import settings as app_settings
     from app.models.platform_registration import PlatformRegistration
+    from app.services import ctem_cases_view as view_of
     from app.services import fleet_setup_status as status_mod
     from app.services import organization_setup_prompt as prompt
     from app.services.fleet_autonomy import effective_gates, effective_level, gate_waits
     from app.services.fleet_views import opt_in_state
-    from app.services.organization_context import current_version, parse_profile, software_profile
+    from app.services.organization_context import cached_profile, current_version, software_count
 
     if not (user.is_admin and app_settings.is_xtm_one):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin privileges required")
-    row = await get_platform_settings(db)
-    saved = await current_version(db)
-    profile = parse_profile(saved.profile) if saved is not None else None
+    phases = view_of.start_timing()
+    async with view_of.timed("profile"):
+        row = await get_platform_settings(db)
+        saved = await current_version(db)
+        # Parsed once per saved version on this worker (#3164), not on every setup read.
+        profile = cached_profile(saved) if saved is not None else None
     # #1495: the software count is the Software entities' (synced or typed), the profile rows before any.
-    software = (await software_profile(db))[1].software if saved is not None else []
+    # Counted without hydrating the asset records (#3164): they never change the software.
+    async with view_of.timed("software"):
+        software = await software_count(db, saved)
     profile_facts = status_mod.ProfileFacts(
         saved=saved is not None,
         primary_assets=len(profile.primary_assets) if profile else 0,
-        software=len(software),
+        software=software,
         ticketing_target=bool(profile and profile.ticketing.integration),
         scope_min_criticality=profile.prioritization_policy.scope_min_criticality if profile else "",
     )
-    modules = [
-        str(identifier)
-        for (identifier,) in (
-            await db.execute(
-                select(PlatformRegistration.platform_identifier)
-                .where(
-                    PlatformRegistration.platform_identifier.in_(status_mod.LOOP_MODULES),
-                    PlatformRegistration.status == "active",
+    async with view_of.timed("modules"):
+        modules = [
+            str(identifier)
+            for (identifier,) in (
+                await db.execute(
+                    select(PlatformRegistration.platform_identifier)
+                    .where(
+                        PlatformRegistration.platform_identifier.in_(status_mod.LOOP_MODULES),
+                        PlatformRegistration.status == "active",
+                    )
+                    .distinct()
                 )
-                .distinct()
-            )
-        ).all()
-    ]
-    fleet = (
-        await db.execute(select(Fleet).where(Fleet.is_builtin.is_(True), Fleet.slug == CTEM_LOOP_SLUG).limit(1))
-    ).scalar_one_or_none()
+            ).all()
+        ]
+        fleet = (
+            await db.execute(select(Fleet).where(Fleet.is_builtin.is_(True), Fleet.slug == CTEM_LOOP_SLUG).limit(1))
+        ).scalar_one_or_none()
     slots: dict[str, str] = status_mod.slot_summary(())
     fleet_facts = status_mod.LoopFleetFacts()
     if fleet is not None:
-        slot_view = await get_fleet_capability_slots(str(fleet.id), user=user, db=db, _gate=None)
+        async with view_of.timed("slots"):
+            slot_view = await get_fleet_capability_slots(str(fleet.id), user=user, db=db, _gate=None)
         # The Ecosystem step counts the customer's own tools: a built-in option
         # (#1201) fills a slot without connecting anything, so it is left out here.
         slots = status_mod.slot_summary(
@@ -3805,7 +3886,8 @@ async def get_ctem_loop_setup_status(
         gates = effective_gates(
             fleet.approval_gates, fleet.documentation, pins=fleet.approval_pins, customer=fleet.customer_gates
         )
-        counts = await fleet_automation_counts(db, fleet)
+        async with view_of.timed("automations"):
+            counts = await fleet_automation_counts(db, fleet)
         fleet_facts = status_mod.LoopFleetFacts(
             fleet_id=str(fleet.id),
             autonomy_level=level,
@@ -3817,6 +3899,7 @@ async def get_ctem_loop_setup_status(
     result = status_mod.setup_status(
         recorded=prompt.steps_of(row), profile=profile_facts, modules=modules, slots=slots, fleet=fleet_facts
     )
+    response.headers["Server-Timing"] = view_of.server_timing(phases)
     return FleetSetupStatusResponse(
         version=prompt.SETUP_VERSION,
         fleet_id=fleet_facts.fleet_id,

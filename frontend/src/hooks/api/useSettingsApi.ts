@@ -304,7 +304,7 @@ export function useVideoModelStatus(enabled: boolean) {
   });
 }
 
-/** The image and speech models generation runs on: asked only while a card has none saved, since resolving may ask the gateway. */
+/** The image, speech and fallback models in use: asked only while a card has none saved, since resolving may ask the gateway. */
 export function useMediaModelsInUse(enabled: boolean) {
   return useQuery<MediaModelsInUse>({
     queryKey: ["media-models-in-use"],
@@ -313,11 +313,11 @@ export function useMediaModelsInUse(enabled: boolean) {
   });
 }
 
-/** The speech models of the configured providers. */
-export function useAvailableSpeechModels() {
+/** The speech models of the configured providers; with `usableOnly`, only those the caller may use (the ones a video may name). */
+export function useAvailableSpeechModels(usableOnly = false) {
   return useQuery<AvailableModel[]>({
-    queryKey: ["available-speech-models"],
-    queryFn: () => api.get("/settings/available-speech-models"),
+    queryKey: usableOnly ? ["available-speech-models", "usable"] : ["available-speech-models"],
+    queryFn: () => api.get(`/settings/available-speech-models${usableOnly ? "?usable_only=true" : ""}`),
   });
 }
 
@@ -391,6 +391,14 @@ export function useUpdateGeneralAssistantConfig() {
       music_provider?: string | null;
       music_provider_id?: string | null;
       music_model?: string | null;
+      image_fallback_provider_id?: string | null;
+      image_fallback_model?: string | null;
+      video_fallback_models?: string[];
+      speech_fallback_provider_id?: string | null;
+      speech_fallback_model?: string | null;
+      speech_fallback_voice?: string | null;
+      music_fallback_provider_id?: string | null;
+      music_fallback_model?: string | null;
       routing_model?: string | null;
       routing_provider_id?: string | null;
       fallback_model?: string | null;
@@ -420,8 +428,12 @@ export function useUpdateGeneralAssistantConfig() {
       api.put<GeneralAssistantConfig>("/settings/general-assistant", data),
     onSuccess: (_data, variables) => {
       qc.invalidateQueries({ queryKey: ["general-assistant-config"] });
-      // An image or speech change drops it, so a model just cleared never shows the cached answer that named it.
-      if (Object.entries(variables).some(([key, value]) => value !== undefined && /^(image|speech)_/.test(key))) {
+      // A change to any model it reports drops it, so a model just cleared never shows the cached answer that named it.
+      if (
+        Object.entries(variables).some(
+          ([key, value]) => value !== undefined && /^(image|speech|fallback|agent_default|embedding|llm)_/.test(key),
+        )
+      ) {
         qc.removeQueries({ queryKey: ["media-models-in-use"] });
       }
       if (variables.agent_default_model !== undefined) {
@@ -698,6 +710,20 @@ export function useSyncModelPricingFromSeed() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["model-pricing-status"] });
       qc.invalidateQueries({ queryKey: ["observability-config"] });
+    },
+  });
+}
+
+/** Read LiteLLM's model map from its GitHub file (a new URL is saved once read) and sync its prices. */
+export function useSyncModelCatalogSource() {
+  const qc = useQueryClient();
+  return useMutation<ModelPricingSyncResult, Error, { source_url?: string | null } | undefined>({
+    mutationFn: (body) => api.post("/settings/model-pricing/catalog-source/sync", body ?? {}),
+    // A failed read is recorded too (the status says why): refresh either way.
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: ["model-pricing-status"] });
+      qc.invalidateQueries({ queryKey: ["observability-config"] });
+      qc.invalidateQueries({ queryKey: ["model-pricing-rows"] });
     },
   });
 }

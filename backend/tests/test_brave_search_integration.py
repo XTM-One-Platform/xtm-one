@@ -145,6 +145,7 @@ class FakeBrave:
         self.requests: list[httpx.Request] = []
         self.status: int = 200
         self.headers: dict[str, str] = {}
+        self.detail: str = "Request rate limit exceeded"
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
@@ -159,7 +160,7 @@ class FakeBrave:
                 headers=self.headers,
                 json={
                     "type": "ErrorResponse",
-                    "error": {"detail": "Request rate limit exceeded", "status": self.status},
+                    "error": {"detail": self.detail, "status": self.status},
                 },
             )
         body = ROUTES.get(request.url.path)
@@ -170,6 +171,13 @@ class FakeBrave:
     @property
     def last(self) -> httpx.Request:
         return self.requests[-1]
+
+
+@pytest.fixture(autouse=True)
+def _no_remembered_plan_refusal() -> Any:
+    brave_search._plan_refusals.clear()
+    yield
+    brave_search._plan_refusals.clear()
 
 
 @pytest.fixture
@@ -363,6 +371,64 @@ async def test_endpoint_outside_the_plan_is_named(brave: FakeBrave) -> None:
     result = await _call("get_brave_llm_context", query=QUERY)
 
     assert "subscription of this API key does not include this endpoint" in result.content
+    assert "retrying will not help" in result.content
+
+
+@pytest.mark.asyncio
+async def test_answers_outside_the_plan_is_a_plan_refusal_not_a_generic_http_error(brave: FakeBrave) -> None:
+    """Brave answers a plan-gated option with 400, not 403 (#3243)."""
+    brave.status = 400
+    brave.detail = "The option is not included in the plan."
+    result = await _call("ask_brave_answer", question="What is OpenCTI?")
+
+    assert result.content.startswith("Error: Brave Search refused to answer the question")
+    assert "does not include this endpoint, so retrying will not help" in result.content
+    assert "Use get_brave_llm_context or search_brave_web instead" in result.content
+    assert "returned HTTP 400" not in result.content
+    assert "\n" not in result.content
+
+
+@pytest.mark.asyncio
+async def test_a_plain_400_stays_a_generic_http_error(brave: FakeBrave) -> None:
+    brave.status = 400
+    brave.detail = "Invalid value for parameter count"
+    result = await _call("ask_brave_answer", question="What is OpenCTI?")
+
+    assert result.content.startswith("Error: Brave Search returned HTTP 400")
+    assert not brave_search.plan_refused(KEY, "/chat/completions")
+
+
+@pytest.mark.asyncio
+async def test_a_plan_refused_tool_is_withheld_on_the_next_turn(brave: FakeBrave) -> None:
+    brave.status = 400
+    brave.detail = "The option is not included in the plan."
+    await _call("ask_brave_answer", question="What is OpenCTI?")
+
+    executor = CallableToolExecutor()
+    names = {d.name for d in brave_search.build_tools(KEY, executor)}
+    assert "ask_brave_answer" not in names
+    assert {"search_brave_web", "get_brave_llm_context"} <= names
+    # Another key (another integration or plan) still gets the tool.
+    assert "ask_brave_answer" in {d.name for d in brave_search.build_tools("BSA-other", CallableToolExecutor())}
+
+
+@pytest.mark.asyncio
+async def test_the_web_search_is_never_withheld(brave: FakeBrave) -> None:
+    brave.status = 403
+    await _call("search_brave_web", query=QUERY)
+
+    names = {d.name for d in brave_search.build_tools(KEY, CallableToolExecutor())}
+    assert "search_brave_web" in names
+
+
+def test_a_plan_refusal_expires(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = [1000.0]
+    monkeypatch.setattr(brave_search.time, "monotonic", lambda: clock[0])
+    brave_search._record_plan_refusal(KEY, "/chat/completions")
+    assert brave_search.plan_refused(KEY, "/chat/completions")
+
+    clock[0] += brave_search._PLAN_REFUSAL_TTL_SECONDS + 1
+    assert not brave_search.plan_refused(KEY, "/chat/completions")
 
 
 @pytest.mark.asyncio

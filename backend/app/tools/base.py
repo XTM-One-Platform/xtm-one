@@ -2469,10 +2469,31 @@ def _capture_ingested(file_ref: object) -> None:
         captured.append(file_ref)
 
 
+class IngestCapture(list):
+    """The files a ``to_workspace_path`` call brought in, and the stored rows it created.
+
+    :attr:`stored_ids` names the conversation files the call itself stored
+    (a new ``FileAttachment`` row, never one it reused): once the content is
+    in the workspace they are a copy nobody asked for, and the sink deletes
+    them (#3168).
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.stored_ids: set[str] = set()
+
+
+def note_ingest_stored(file_id: object) -> None:
+    """Record that the running ``to_workspace_path`` call stored the conversation file *file_id*."""
+    captured = _ingest_capture.get()
+    if isinstance(captured, IngestCapture) and file_id:
+        captured.stored_ids.add(str(file_id).removeprefix("file-"))
+
+
 @contextmanager
 def capturing_ingest() -> Iterator[list]:
     """Collect, for the body, every file a tool brings into the turn (fetched or produced)."""
-    captured: list = []
+    captured: list = IngestCapture()
     token = _ingest_capture.set(captured)
     try:
         yield captured
@@ -2937,10 +2958,13 @@ class CallableToolExecutor:
         self.file_context: FileContext | None = None
         # Names whose handler is a refusal (see ``refuse``): name -> message.
         self._refusals: dict[str, str] = {}
+        # Why each refused name is withheld, told by ``load_tools`` (#3610).
+        self._refusal_reasons: dict[str, str] = {}
 
     def register(self, name: str, handler: ToolHandler) -> None:
         self._handlers[name] = handler
         self._refusals.pop(name, None)
+        self._refusal_reasons.pop(name, None)
         # Cache whether this handler accepts file_context to avoid
         # repeated inspect.signature() calls on every tool invocation.
         # Also cache the set of accepted parameter names so we can filter
@@ -2979,13 +3003,17 @@ class CallableToolExecutor:
         """The registered handler for *name*, or ``None``."""
         return self._handlers.get(name)
 
-    def refuse(self, name: str, message: str) -> None:
+    def refuse(self, name: str, message: str, *, reason: str | None = None) -> None:
         """Answer every call to *name* with *message*, as an error, instead of running it.
 
         For a tool left out of what the model sees on purpose (a write tool of a
         read-only binding): the refusal is recorded by name, so a wrapper that
         never offered the tool (``ScopedToolExecutor``) or a composite that never
         registered it still answers the call with this message, not "unknown tool".
+
+        *reason* is the clause ``load_tools`` gives for the name it cannot load
+        ("Withheld from this turn ..., because <reason>."); without one the
+        message stands for it.
         """
         refusal = message
 
@@ -2994,11 +3022,17 @@ class CallableToolExecutor:
 
         self.register(name, _refused)
         self._refusals[name] = message
+        self._refusal_reasons[name] = reason or message.rstrip(". ")
 
     @property
     def refusals(self) -> dict[str, str]:
         """The names :meth:`refuse` answers with a message, name -> message (a copy)."""
         return dict(self._refusals)
+
+    @property
+    def refusal_reasons(self) -> dict[str, str]:
+        """Why each name :meth:`refuse` answers is withheld, name -> reason (a copy)."""
+        return dict(self._refusal_reasons)
 
     @property
     def tool_names(self) -> list[str]:
@@ -3163,6 +3197,33 @@ def _mcp_shadows_platform_tool(incoming: ToolDefinition, registered: list[ToolDe
     return current is not None and not _is_mcp_server_tool(current)
 
 
+#: (source, names) already logged as shadowed by a platform tool in this
+#: process (#3767). Bounded: a long-lived process sees a handful of servers.
+_SHADOWED_MCP_LOGGED: set[tuple[str, tuple[str, ...]]] = set()
+_SHADOWED_MCP_LOGGED_CAP = 256
+
+
+def _log_shadowed_mcp_tools(source: str, names: list[str]) -> None:
+    """Log once per process the server tools a platform tool keeps the name of.
+
+    The server is bound on every chat turn: one line per tool per turn was
+    about 90 identical warnings per turn. A changed name set logs again.
+    """
+    key = (source, tuple(sorted(names)))
+    if key in _SHADOWED_MCP_LOGGED:
+        logger.debug("MCP tools %s (source %s) not registered: platform tools have those names", key[1], source)
+        return
+    if len(_SHADOWED_MCP_LOGGED) >= _SHADOWED_MCP_LOGGED_CAP:
+        _SHADOWED_MCP_LOGGED.clear()
+    _SHADOWED_MCP_LOGGED.add(key)
+    logger.warning(
+        "%d MCP tool(s) of source %s not registered: platform tools have those names (%s)",
+        len(key[1]),
+        source,
+        ", ".join(key[1]),
+    )
+
+
 class CompositeToolExecutor:
     """Multiplexes tool calls to the correct executor by tool name.
 
@@ -3208,6 +3269,8 @@ class CompositeToolExecutor:
         # Functions a sub-executor answers with a refusal instead of running
         # them (``CallableToolExecutor.refuse``), never offered: name -> message.
         self._refusals: dict[str, str] = {}
+        # The reason ``load_tools`` gives for each of them: name -> reason (#3610).
+        self._refusal_reasons: dict[str, str] = {}
 
     def withhold(self, names: Iterable[str], reason: str, *, registered: bool = False) -> None:
         """Record *names* as left out of this turn on purpose, with *reason*.
@@ -3257,6 +3320,11 @@ class CompositeToolExecutor:
         """The functions a sub-executor refuses by name, name -> message (a copy)."""
         return dict(self._refusals)
 
+    @property
+    def refusal_reasons(self) -> dict[str, str]:
+        """Why each refused function is withheld, name -> reason (a copy)."""
+        return dict(self._refusal_reasons)
+
     def set_file_context(self, ctx: FileContext) -> None:
         """Propagate FileContext to this executor and all registered sub-executors."""
         self.file_context = ctx
@@ -3278,16 +3346,15 @@ class CompositeToolExecutor:
         ``/mcp/xtm`` server of another instance exposes ``get_agent``,
         ``list_agents`` or ``load_skill``; replacing ours would route the
         agent's own reads to that instance. The server tool is skipped and
-        logged; the platform tool keeps the name.
+        logged once per server and name set (#3767): the same server is
+        bound on every chat turn, so a line per tool per turn was noise; the
+        platform tool keeps the name.
         """
+        shadowed: dict[str, list[str]] = {}
         for defn in definitions:
             is_new = defn.name not in self._executors
             if not is_new and _mcp_shadows_platform_tool(defn, self._definitions):
-                logger.warning(
-                    "MCP tool '%s' (source %s) not registered: a platform tool has that name",
-                    defn.name,
-                    defn.source,
-                )
+                shadowed.setdefault(defn.source, []).append(defn.name)
                 continue
             if not is_new:
                 # Replace existing: remove old definition, add new one
@@ -3304,13 +3371,20 @@ class CompositeToolExecutor:
             self._workset_definitions.pop(defn.name, None)
             self._withheld.pop(defn.name, None)
             self._refusals.pop(defn.name, None)
+            self._refusal_reasons.pop(defn.name, None)
+        for source, names in shadowed.items():
+            _log_shadowed_mcp_tools(source, names)
         # A sub-executor's refused names are never offered, so they reach no
-        # registry above: keep their message so a call is answered with it.
+        # registry above: keep their message so a call is answered with it,
+        # and their reason so ``load_tools`` names them withheld (#3610).
         refusals = getattr(executor, "refusals", None)
+        reasons = getattr(executor, "refusal_reasons", None)
+        reasons = reasons if isinstance(reasons, Mapping) else {}
         if isinstance(refusals, Mapping):
             for name, message in refusals.items():
                 if name not in self._executors:
                     self._refusals[name] = message
+                    self._refusal_reasons[name] = reasons.get(name) or message.rstrip(". ")
         # Propagate file_context to newly added executors
         if self.file_context and hasattr(executor, "file_context"):
             executor.file_context = self.file_context
@@ -3933,6 +4007,12 @@ class ScopedToolExecutor:
         """The wrapped executor's refused functions (``CallableToolExecutor.refuse``)."""
         refusals = getattr(self._inner, "refusals", None)
         return dict(refusals) if isinstance(refusals, Mapping) else {}
+
+    @property
+    def refusal_reasons(self) -> dict[str, str]:
+        """The wrapped executor's reasons for its refused functions (#3610)."""
+        reasons = getattr(self._inner, "refusal_reasons", None)
+        return dict(reasons) if isinstance(reasons, Mapping) else {}
 
     def set_file_context(self, ctx: FileContext) -> None:
         """Propagate FileContext to the wrapped executor."""

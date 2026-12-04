@@ -59,6 +59,7 @@ DROPPED_WHEN_SCOPED = frozenset(
         "list_microsoft_chat_members",
         "add_microsoft_chat_members",
         "remove_microsoft_chat_member",
+        "update_microsoft_chat",
         "send_microsoft_chat_file",
         "download_microsoft_chat_message_image",
         "add_microsoft_team_member",

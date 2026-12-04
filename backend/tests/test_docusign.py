@@ -57,8 +57,16 @@ def _api(request: httpx.Request) -> httpx.Response:
         return httpx.Response(
             200,
             json={
+                "sub": "user-guid-1",
+                "name": "Lea Martin",
+                "email": "lea@example.com",
                 "accounts": [
-                    {"account_id": "other", "is_default": False, "base_uri": "https://eu.docusign.net"},
+                    {
+                        "account_id": "other",
+                        "account_name": "Acme EU",
+                        "is_default": False,
+                        "base_uri": "https://eu.docusign.net",
+                    },
                     {
                         "account_id": _ACCOUNT,
                         "account_name": "Acme",
@@ -263,6 +271,7 @@ async def test_validate_connection_reads_userinfo_then_the_account():
     with fake_api(_api) as sent:
         ok, message = await docusign.validate_connection(_OAUTH_TOKEN)
     assert ok and "Acme" in message and "demo" in message
+    assert message.startswith("DocuSign is connected as Lea Martin (lea@example.com): account 'Acme'")
     assert [str(r.url) for r in sent] == ["https://account-d.docusign.com/oauth/userinfo", _BASE]
     assert all(r.headers["authorization"] == "Bearer access-tok" for r in sent)
     with fake_api(_api):
@@ -434,6 +443,188 @@ async def test_the_envelope_status_lists_recipients_and_documents():
     assert "Sender: Lea <lea@example.com> (user id: u-1)" in text
 
 
+async def _create(executor, sent_api, **kwargs):
+    ctx, pdf_id = file_context_with(_PDF, "NDA.pdf", "application/pdf")
+    executor.file_context = ctx
+    with fake_api(sent_api) as sent:
+        result = await call(
+            executor,
+            "create_docusign_envelope",
+            file_ids=[pdf_id],
+            email_subject="MSA",
+            signers=[
+                {"name": "Ana", "email": "ana@example.com"},
+                {"name": "Bo", "email": "bo@example.com"},
+            ],
+            **kwargs,
+        )
+    return result, sent
+
+
+@pytest.mark.asyncio
+async def test_a_tab_with_a_recipient_goes_to_that_signer_alone():
+    result, sent = await _create(
+        _executor(),
+        _api,
+        status="created",
+        anchor_tabs=[
+            {"anchor_string": "Bo name", "recipient": "2", "type": "sign_here"},
+            {"anchor_string": "Ana name", "recipient": "ANA@example.com", "type": "date_signed"},
+            {"anchor_string": "/all/", "type": "initial_here"},
+        ],
+    )
+    assert not result.is_error, result.content
+    ana, bo = json.loads(next(r for r in sent if r.method == "POST").content)["recipients"]["signers"]
+    assert [t["anchorString"] for t in bo["tabs"]["signHereTabs"]] == ["Bo name"]
+    assert "signHereTabs" not in ana["tabs"] and "dateSignedTabs" not in bo["tabs"]
+    assert ana["tabs"]["dateSignedTabs"][0]["anchorString"] == "Ana name"
+    # Without a recipient: every signer, as before.
+    assert ana["tabs"]["initialHereTabs"] == bo["tabs"]["initialHereTabs"]
+
+
+@pytest.mark.asyncio
+async def test_a_tab_without_anchor_or_position_or_with_an_unknown_recipient_is_refused():
+    neither, sent = await _create(_executor(), _api, anchor_tabs=[{"type": "sign_here", "page": 2}])
+    assert neither.is_error and "anchor tab 1 has neither an anchor_string nor a position" in neither.content
+    assert sent == []
+    both, _ = await _create(_executor(), _api, anchor_tabs=[{"anchor_string": "x", "x": 1, "y": 2}])
+    assert both.is_error and "both an anchor_string and a position" in both.content
+    unknown, _ = await _create(_executor(), _api, anchor_tabs=[{"anchor_string": "x", "recipient": "3"}])
+    assert unknown.is_error and "recipient '3' is neither a signer email" in unknown.content
+    no_doc, _ = await _create(_executor(), _api, anchor_tabs=[{"document": 2, "x": 1, "y": 2}])
+    assert no_doc.is_error and "document is 1 to 1" in no_doc.content
+
+
+@pytest.mark.asyncio
+async def test_an_absolute_tab_carries_document_page_and_position_and_no_anchor():
+    result, sent = await _create(
+        _executor(),
+        _api,
+        anchor_tabs=[
+            {"recipient": "1", "document": 1, "page": 3, "x": 120, "y": 640},
+            {"anchor_string": "Signature", "anchor_match_whole_word": True, "anchor_case_sensitive": True},
+        ],
+    )
+    assert not result.is_error, result.content
+    ana, bo = json.loads(next(r for r in sent if r.method == "POST").content)["recipients"]["signers"]
+    absolute, anchored = ana["tabs"]["signHereTabs"]
+    assert absolute == {"documentId": "1", "pageNumber": "3", "xPosition": "120", "yPosition": "640"}
+    assert anchored["anchorMatchWholeWord"] == "true" and anchored["anchorCaseSensitive"] == "true"
+    assert bo["tabs"]["signHereTabs"] == [anchored]
+
+
+@pytest.mark.asyncio
+async def test_a_carbon_copy_takes_its_routing_order():
+    result, sent = await _create(
+        _executor(),
+        _api,
+        carbon_copies=[
+            {"name": "Cy", "email": "cy@example.com", "routing_order": 1},
+            {"name": "Di", "email": "di@example.com"},
+        ],
+    )
+    assert not result.is_error, result.content
+    ccs = json.loads(next(r for r in sent if r.method == "POST").content)["recipients"]["carbonCopies"]
+    assert [(c["recipientId"], c["routingOrder"]) for c in ccs] == [("3", "1"), ("4", "4")]
+
+
+def _placed_tab(tab_id: str, page: str, y: str) -> dict:
+    return {
+        "tabId": tab_id,
+        "tabLabel": "xtm_occurrence_1",
+        "documentId": "1",
+        "pageNumber": page,
+        "xPosition": "10",
+        "yPosition": y,
+    }
+
+
+def _placed_tabs_api(request: httpx.Request) -> httpx.Response:
+    """The fake API, with the anchor matches DocuSign placed on a draft."""
+    url = str(request.url).split("?")[0]
+    if url == f"{_BASE}/envelopes" and request.method == "POST":
+        return httpx.Response(201, json={"envelopeId": "env-1", "status": "created"})
+    if url == f"{_BASE}/envelopes/env-1/recipients" and request.method == "GET":
+        # Out of document order on purpose: the second match is t-2 (page 1, lower).
+        placed = [_placed_tab("t-3", "2", "50"), _placed_tab("t-1", "1", "100"), _placed_tab("t-2", "1", "700")]
+        return httpx.Response(
+            200,
+            json={
+                "signers": [
+                    {"recipientId": "2", "email": "bo@example.com", "tabs": {"signHereTabs": placed}},
+                    {"recipientId": "1", "email": "ana@example.com", "tabs": {}},
+                ]
+            },
+        )
+    if url == f"{_BASE}/envelopes/env-1/recipients/2/tabs" and request.method == "DELETE":
+        return httpx.Response(200, json={})
+    return _api(request)
+
+
+@pytest.mark.asyncio
+async def test_an_anchor_occurrence_keeps_only_that_match_then_sends():
+    result, sent = await _create(
+        _executor(),
+        _placed_tabs_api,
+        anchor_tabs=[{"anchor_string": "Bo name", "recipient": "bo@example.com", "anchor_occurrence": 2}],
+    )
+    assert not result.is_error, result.content
+    assert "Envelope env-1 sent" in result.content
+    assert "anchor_occurrence applied before sending" in result.content
+    create = json.loads(next(r for r in sent if r.method == "POST").content)
+    assert create["status"] == "created"  # a draft first, sent once pruned
+    assert create["recipients"]["signers"][1]["tabs"]["signHereTabs"][0]["tabLabel"] == "xtm_occurrence_1"
+    assert "tabs" not in create["recipients"]["signers"][0]
+    read = next(r for r in sent if r.method == "GET" and r.url.path.endswith("/recipients"))
+    assert read.url.params["include_tabs"] == "true"
+    delete = next(r for r in sent if r.method == "DELETE")
+    assert json.loads(delete.content) == {"signHereTabs": [{"tabId": "t-1"}, {"tabId": "t-3"}]}
+    assert [json.loads(r.content) for r in sent if r.method == "PUT"] == [{"status": "sent"}]
+
+
+@pytest.mark.asyncio
+async def test_an_anchor_occurrence_past_the_matches_keeps_the_draft():
+    result, sent = await _create(
+        _executor(),
+        _placed_tabs_api,
+        anchor_tabs=[{"anchor_string": "Bo name", "recipient": "2", "anchor_occurrence": 4}],
+    )
+    assert "kept as a draft" in result.content
+    assert "occurrence 4 asked, 3 found for bo@example.com" in result.content
+    assert not [r for r in sent if r.method in ("DELETE", "PUT")]
+
+
+def test_the_envelope_read_back_prints_each_tab_per_recipient():
+    sign = {"documentId": "1", "pageNumber": "3", "xPosition": "120", "yPosition": "640", "anchorString": "Ana name"}
+    date = {"documentId": "1", "pageNumber": "3", "xPosition": "320", "yPosition": "640"}
+    text = docusign.format_envelope(
+        {"envelopeId": "env-1", "emailSubject": "MSA", "status": "created"},
+        {
+            "signers": [
+                {
+                    "name": "Ana",
+                    "email": "ana@example.com",
+                    "status": "created",
+                    "tabs": {"signHereTabs": [sign], "dateSignedTabs": [date]},
+                }
+            ]
+        },
+    )
+    assert text.splitlines()[2:] == [
+        "    - Ana <ana@example.com> | status: created",
+        "      tab: sign_here, document 1, page 3, x 120, y 640, anchor 'Ana name'",
+        "      tab: date_signed, document 1, page 3, x 320, y 640",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_the_envelope_status_reads_the_recipients_with_their_tabs():
+    with fake_api(_api) as sent:
+        await call(_executor(), "get_docusign_envelope", envelope_id="env-1")
+    read = next(r for r in sent if r.url.path.endswith("/recipients"))
+    assert read.url.params["include_tabs"] == "true"
+
+
 @pytest.mark.asyncio
 async def test_listing_filters_by_status_and_date_newest_first():
     executor = _executor()
@@ -511,6 +702,28 @@ async def test_templates_are_listed_and_filled():
     }
 
 
+@pytest.mark.asyncio
+async def test_the_signed_in_user_and_account_are_read_from_userinfo():
+    executor = _executor()
+    with fake_api(_api) as sent:
+        result = await call(executor, "get_docusign_user")
+    assert result.content.splitlines() == [
+        "Signed in as: Lea Martin (lea@example.com), user id user-guid-1",
+        f"Account: Acme ({_ACCOUNT}), demo, base URI https://demo.docusign.net",
+        "Auth: OAuth",
+        "Other accounts of this user: Acme EU (other)",
+    ]
+    assert [str(r.url) for r in sent] == ["https://account-d.docusign.com/oauth/userinfo"]
+    with fake_api(_api):
+        refused = await call(_executor("demo||nope||oauth||access-tok"), "get_docusign_user")
+    assert "is not one of the token's accounts" in refused.content
+
+
+def test_a_userinfo_without_name_or_email_names_no_user():
+    assert docusign.signed_in_user({"user_name": "", "user_email": ""}) == ""
+    assert docusign.signed_in_user({"user_email": "a@example.com"}) == "a@example.com"
+
+
 def test_the_tools_are_declared_with_their_read_write_split():
     from app.services.tool_classification import infer_tool_type
 
@@ -526,9 +739,11 @@ def test_the_tools_are_declared_with_their_read_write_split():
         "resend_docusign_envelope",
         "list_docusign_templates",
         "create_docusign_envelope_from_template",
+        "get_docusign_user",
     }
     reads = {n for n in names if infer_tool_type(n) == "read"}
     assert reads == {
+        "get_docusign_user",
         "get_docusign_envelope",
         "list_docusign_envelopes",
         "list_docusign_templates",

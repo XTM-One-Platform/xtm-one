@@ -175,13 +175,14 @@ async def test_an_expired_run_is_deleted_with_its_cascade_and_rechecked(monkeypa
     executions = AsyncMock(return_value=0)
     tasks = AsyncMock(return_value=0)
     monkeypatch.setattr("app.a2a.tasks.lock_tasks_before_deletion", lock)
-    monkeypatch.setattr("app.services.file_cleanup.delete_file_attachments", files)
+    monkeypatch.setattr("app.services.file_cleanup.delete_run_files", files)
     monkeypatch.setattr("app.services.orchestration_engine.cancel_executions_for_runs", executions)
     monkeypatch.setattr("app.services.sub_agent.mark_sub_agent_tasks_cancelled_for_runs", tasks)
 
     assert await rr.purge_expired_runs(older_than_days=90, limit=10) == 2
     assert lock.await_args.kwargs == {"run_ids": run_ids}
-    assert files.await_args.kwargs == {"assignment_run_id": run_ids}
+    # The run files go through the helper that keeps what a live object names.
+    assert files.await_args is not None and files.await_args.args[1] == run_ids
     assert executions.await_args.args[1] == run_ids
     assert tasks.await_args.args[1] == run_ids
     delete_sql = _sql(session.statements[1])

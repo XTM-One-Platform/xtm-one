@@ -78,6 +78,10 @@ def signal_channels(recorded_by: str | None, admin_ids: Iterable[str]) -> list[s
     return [f"activity:{reader}" for reader in readers]
 
 
+#: Marks a case frame that only administrators receive (a live demo copy, #3528); never published.
+ADMINS_ONLY = "_admins_only"
+
+
 def case_frame(case_id: str, state: str, event_kind: str, at: str) -> dict[str, str]:
     """The frame of one case event: ids and states only (section 5), never a title, subject or evidence."""
     return {"type": CASE_FRAME, "case_id": case_id, "state": state, "event_kind": event_kind, "at": at}
@@ -100,6 +104,13 @@ async def _active_user_ids() -> list[str]:
         return [str(user_id) for user_id in rows.scalars().all()]
 
 
+async def _active_admin_ids() -> list[str]:
+    from app.core.database import async_session
+
+    async with async_session() as db:
+        return await _admin_ids(db)
+
+
 async def publish_case_updates(frames: Iterable[dict[str, str]]) -> int:
     """Publish the case frames collected by a write; call it AFTER the commit. Never raises; how many were sent."""
     global _down_until
@@ -110,10 +121,18 @@ async def publish_case_updates(frames: Iterable[dict[str, str]]) -> int:
     try:
         async with asyncio.timeout(PUBLISH_TIMEOUT_SECONDS):
             channels = case_channels(await _active_user_ids())
+            admin_channels: list[str] | None = None
             redis = await redis_client()
             for frame in frames:
+                targets = channels
+                if frame.get(ADMINS_ONLY):
+                    # A live demo copy (#3528) is read by administrators alone: so are its frames.
+                    if admin_channels is None:
+                        admin_channels = case_channels(await _active_admin_ids())
+                    targets = admin_channels
+                    frame = {k: v for k, v in frame.items() if k != ADMINS_ONLY}
                 payload = json.dumps(frame)
-                for channel in channels:
+                for channel in targets:
                     await redis.publish(channel, payload)
                 sent += 1
     except Exception as exc:

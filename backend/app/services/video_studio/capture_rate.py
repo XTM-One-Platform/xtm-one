@@ -1663,11 +1663,14 @@ def _gate_flickers(
     its time. The render's watch reads a hover under a moving pointer and a wheel's zoom like any other frame, so the
     replay does too (#9590, retest of #9942: both windows were left out, the preview flickered there and
     ``held_flashes`` stayed empty). A scroll, a zoom or a transition that moves on never comes back to the picture it
-    left: the watch finds nothing there and nothing is dropped."""
+    left: the watch finds nothing there and nothing is dropped. A page scroll the recorder paced (:func:`page_scrolls`)
+    keeps every frame: a scene never compresses it, and its content seen through a translucent sticky band can match
+    a sample two steps back at :data:`GATE_SPEEDS` 6, which dropped two seconds of a window scroll (#3401)."""
     from app.services.video_studio import static_chrome
 
     if len(frames) < 3:
         return frames, []
+    spared = page_scrolls(events)
     greys: dict[str, Any] = {}
 
     def grey(name: str) -> Any:
@@ -1687,9 +1690,10 @@ def _gate_flickers(
                     continue
                 drop: set[int] = set()
                 for first, back in runs:
-                    span = range(first, back)
+                    span = [k for k in range(first, back) if not _within(kept[k][0], spared)]
                     if not span:
                         continue
+                    first = span[0]
                     drop.update(span)
                     event = step_at(events, kept[first][0]) or {}
                     step = event.get("step")
@@ -1717,6 +1721,29 @@ def _gate_flickers(
         logger.debug("Flickers of the render's watch not replayed: %s", format_exception_message(exc))
         return frames, []
     return kept, found
+
+
+def page_scrolls(events: list[dict[str, Any]]) -> list[tuple[float, float]]:
+    """The spans of the page scrolls the recorder paced (``scroll_pacing``: a ``scrolls`` entry ``paced`` on the window or
+    an element), in take seconds: drawn from captured frames at the rate the page painted, never a flicker the gate
+    replay drops (#3401). A wheel over a canvas (scroller ``canvas``) stays read: its zoom is drawn from keyframes."""
+    spans: list[tuple[float, float]] = []
+    for event in events:
+        for scroll in event.get("scrolls") or []:
+            if not isinstance(scroll, dict) or not scroll.get("paced") or scroll.get("scroller") not in PAGE_SCROLLERS:
+                continue
+            span = scroll.get("t")
+            if isinstance(span, list | tuple) and len(span) >= 2 and float(span[1]) > float(span[0]):
+                spans.append((float(span[0]), float(span[1])))
+    return spans
+
+
+#: The scrollers whose paced scroll moves the page itself (``scroll_pacing``): the window and a scroll container.
+PAGE_SCROLLERS = frozenset({"window", "element"})
+
+
+def _within(t: float, spans: list[tuple[float, float]]) -> bool:
+    return any(a - GATE_TIME_SLACK <= t <= b + GATE_TIME_SLACK for a, b in spans)
 
 
 def gate_phases(times: list[float], speed: float, rate: float = GATE_FPS) -> list[float]:

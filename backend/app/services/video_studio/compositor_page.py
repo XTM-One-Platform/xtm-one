@@ -109,6 +109,11 @@ body { -webkit-font-smoothing: antialiased; text-rendering: geometricPrecision; 
 .bar { position: absolute; left: 0; right: 0; top: 0; display: flex; align-items: center; gap: 14px; padding: 0 18px;
   background: var(--chrome); border-bottom: 1px solid rgba(255,255,255,.06); }
 .dots { display: flex; gap: 8px; }
+.tabstrip { position: absolute; left: 0; right: 0; top: 0; display: flex; align-items: flex-end; gap: 4px; padding: 0 18px 0 96px;
+  background: var(--chrome); overflow: hidden; }
+.tabstrip span { flex: 0 1 220px; min-width: 0; height: 30px; padding: 0 14px; display: flex; align-items: center; border-radius: 8px 8px 0 0;
+  color: var(--muted); font: 500 14px var(--body-font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tabstrip span.on { background: var(--chrome-field); color: inherit; }
 .dots i { width: 12px; height: 12px; border-radius: 50%; display: block; }
 .url { flex: 1; display: flex; align-items: center; gap: 8px; margin: 0 auto; max-width: 62%; height: 28px; padding: 0 14px;
   border-radius: 8px; background: var(--chrome-field); color: var(--muted); font: 500 15px var(--body-font); white-space: nowrap; overflow: hidden; }
@@ -152,6 +157,12 @@ body { -webkit-font-smoothing: antialiased; text-rendering: geometricPrecision; 
 .card { position: absolute; display: flex; flex-direction: column; justify-content: center; }
 .card .logo { height: 50px; width: auto; max-width: 46%; margin-bottom: 42px; object-fit: contain; object-position: left center; align-self: flex-start; }
 .card.center .logo { align-self: center; object-position: center; }
+/* The brand card's logo: sized on the frame's width by buildCard, never the 50 px line above. */
+.card .logo.big { height: auto; max-width: none; margin-bottom: 56px; }
+/* The brand card's row of product logos under its title: sized by buildCard on the frame's height. */
+.products { display: flex; flex-wrap: wrap; align-items: center; margin-top: 44px; }
+.card.center .products { justify-content: center; }
+.products img { width: auto; object-fit: contain; will-change: transform, opacity; opacity: 0; }
 .kicker { font: 700 22px var(--heading-font); letter-spacing: .22em; text-transform: uppercase; color: var(--accent); margin-bottom: 26px; }
 .title { font-family: var(--heading-font); font-weight: 800; letter-spacing: -.035em; line-height: 1.02; color: var(--fg); text-wrap: balance; }
 .title .w { display: inline-block; white-space: pre; will-change: transform, opacity, filter; }
@@ -248,7 +259,7 @@ const S = { doc: null, W: 1920, H: 1080, fps: 60, T: 0, scenes: [], built: new M
   capInfo: [], capEdge: 'bottom', capOffset: 0, wm: null,
   // The preview's media across documents ("The preview's media" below).
   ids: {}, held: new Map(), pool: new Map(), drawnFor: new Map(), shownImg: {}, loadedUrls: new Set(), retired: [], drop: [],
-  ahead: false, onLost: null, job: null };
+  ahead: false, onLost: null, job: null, rate: 1 };
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const lerp = (a, b, t) => a + (b - a) * t;
 const inOut = t => t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
@@ -431,7 +442,12 @@ function assetUrl(key) {
 // - a URL that stopped answering is reported (`onSourceLost`), so the editor
 //   plans again and the next document brings a fresh one.
 const HOLD_MS = 20 * 60 * 1000;
-const AHEAD_S = 6;
+// The read-ahead window, like a video player's: the scenes of the next AHEAD_S, and at least the next AHEAD_SCENES,
+// are built hidden; their takes load in order of need, LOADING_AT_ONCE at a time, each until it holds PRIME_S.
+const AHEAD_S = 30;
+const AHEAD_SCENES = 2;
+const LOADING_AT_ONCE = 2;
+const PRIME_S = 5;
 const READY_EVENTS = ['loadeddata', 'seeked', 'canplay', 'playing'];
 
 const mediaId = (key) => key + '\n' + (S.ids[key] || S.media[key]);
@@ -456,23 +472,29 @@ function lost(url) {
 function keepMedia(doc, media) {
   S.ids = doc.preview_media_ids || {};
   const wanted = new Set(Object.keys(media).map(key => key + '\n' + (S.ids[key] || media[key])));
-  for (const [id, entry] of S.pool) if (!wanted.has(id)) { S.pool.delete(id); S.drop.push(entry); }
+  for (const [id, entry] of S.pool) if (!wanted.has(entry.base)) { S.pool.delete(id); S.drop.push(entry); }
   for (const id of [...S.held.keys()]) if (!wanted.has(id)) S.held.delete(id);
-  for (const key of [...S.drawnFor.keys()]) if (!(key in media)) S.drawnFor.delete(key);
+  for (const slot of [...S.drawnFor.keys()]) if (!(slot.split('\n')[0] in media)) S.drawnFor.delete(slot);
   // The quality check plays no media: nothing to load ahead.
   S.ahead = Object.keys(media).length > 0;
 }
 
-function poolVideo(key) {
+// `owner` (a scene id) gives a scene its own element: two scenes cut from one take play one after the other, the
+// next one waiting on its first frame while the one on screen plays - one shared element would be seeked away under it.
+function poolVideo(key, owner) {
   const url = heldUrl(key);
-  const id = mediaId(key);
+  const base = mediaId(key);
+  const id = owner ? base + '\n' + owner : base;
   const known = S.pool.get(id);
   if (known && known.url === url) return known;
   const video = document.createElement('video');
-  video.muted = true; video.playsInline = true; video.preload = 'auto';
-  const entry = { id, url, video, drawn: false, standing: false };
-  // What stands in for the key's next new element, whichever plan built this one.
-  video.addEventListener('loadeddata', () => { entry.drawn = true; if (S.pool.get(id) === entry) S.drawnFor.set(key, entry); });
+  // Metadata only until its turn comes (`prepareAhead`) or it is on screen: the takes the playhead reaches first
+  // get the bandwidth, not every take of the read-ahead window at once.
+  video.muted = true; video.playsInline = true; video.preload = 'metadata';
+  const entry = { id, base, url, video, drawn: false, standing: false };
+  // What stands in for the next new element of the key in the same scene, whichever plan built this one.
+  const slot = owner ? key + '\n' + owner : key;
+  video.addEventListener('loadeddata', () => { entry.drawn = true; if (S.pool.get(id) === entry) S.drawnFor.set(slot, entry); });
   video.addEventListener('error', () => lost(url));
   video.src = url;
   if (known) S.drop.push(known);
@@ -646,15 +668,18 @@ function nearestPainted(spans, t) {
   return null;
 }
 
-// A video at the source time `t`: playing at the time map's rate, a drift the eye would see corrected;
+// A video at the source time `t`: playing at the time map's rate, never pulled in by its speed (#3507: a pulled
+// speed is seen and heard as the film slowing down and speeding up), moved only past a gap of half a second;
 // paused, seeked exactly (the frame drawn waits for the seek of the one it shows).
 function drive(source, video, t, rate, audible, shown) {
   if (S.playing && rate > 0) {
-    const r = clamp(rate, 0.0625, 16);
+    const base = rate * S.rate;
+    const gap = video.seeking ? 0 : (t - video.currentTime) / base;
+    const r = clamp(base, 0.0625, 16);
     if (Math.abs(video.playbackRate - r) > 0.01) video.playbackRate = r;
     video.muted = S.muted || !audible;
     video.volume = clamp(source.volume * envelopeAt(source.duck, S.T), 0, 1);
-    if (Math.abs(video.currentTime - t) > 0.3) video.currentTime = t;
+    if (!video.seeking && Math.abs(gap) > 0.5) video.currentTime = t;
     // A browser that refuses sound without a gesture still plays it silent.
     if (video.paused) video.play().catch(() => { video.muted = true; video.play().catch(() => {}); });
   } else {
@@ -670,25 +695,47 @@ const videosOf = (source) => [source.video, ...source.covers.filter(c => c.video
 // step, silent) or the shot's poster.
 function previewSource(parent, sc) {
   const key = sc.src;
-  const entry = poolVideo(key);
+  const owner = sc.id || String(S.scenes.indexOf(sc));
+  const entry = poolVideo(key, owner);
   const video = entry.video;
   parent.appendChild(video);
   const heard = sc.preview_audio || {};
   const first = mapTime(sc.time_map, 0);
-  const source = { video, audio: !!sc.preview_audio, volume: heard.volume ?? 1, duck: heard.duck || null, active: false, covers: [],
-    // Built ahead: at its first frame, decoded before it comes on screen.
-    prime() { if (!source.active && video.paused && Math.abs(video.currentTime - first) > 0.02) video.currentTime = first; } };
-  const before = S.drawnFor.get(key);
+  // `scene`: what the playing clock (`clock`) and the load gate (`holds`) read its time map from.
+  const source = readAhead({ video, scene: sc, audio: !!sc.preview_audio, volume: heard.volume ?? 1, duck: heard.duck || null, active: false, covers: [] }, first);
+  const before = S.drawnFor.get(key + '\n' + owner);
   if (!entry.drawn) cover(source, parent, before && before !== entry && before.drawn ? before : null, key);
   S.sources.push(source);
   return {
     show(t, rate) {
       source.active = true;
+      if (video.preload !== 'auto') video.preload = 'auto';
       drive(source, video, t, rate, source.audio, !source.covers.length);
       for (const c of source.covers) if (c.video) drive(source, c.video, t, rate, false, true);
     },
     prime: source.prime,
+    want: source.want,
   };
+}
+
+// A pooled video's part in the read-ahead (`prepareAhead`), from `first`, the source time it shows first:
+// `prime` sends it there, built ahead, so it is decoded before it comes on screen; `want(turn)` (`turn`: a load slot
+// is free) loads its first PRIME_S and answers whether that took a slot; `rest` takes a video out of the window that
+// has no frame yet back to its metadata, so a take the playhead left before it loaded stops taking the link. One that
+// holds a frame keeps its data (#3507: a take put back to metadata and asked again blinked at its scene boundary).
+function readAhead(source, first) {
+  const video = source.video;
+  source.first = first;
+  source.prime = () => { if (!source.active && video.paused && Math.abs(video.currentTime - first) > 0.02) video.currentTime = first; };
+  source.want = (turn) => {
+    if (source.active || buffers(video, first, first + PRIME_S)) return false;
+    if (!turn) return false;
+    if (video.preload !== 'auto') video.preload = 'auto';
+    source.prime();
+    return true;
+  };
+  source.rest = () => { if (!source.active && video.paused && video.readyState < 2 && video.preload === 'auto') video.preload = 'metadata'; };
+  return source;
 }
 
 // The second layer of a looping end in the preview: its own silent element over the pooled one,
@@ -787,10 +834,15 @@ function previewBuild(host, ins) {
   const video = poolVideo(key).video;
   box.appendChild(video);
   video.style.objectFit = 'fill';
-  const source = { video, audio: false, volume: 0, duck: null, active: false, covers: [] };
-  S.sources.push(source);
   const last = Math.max((ins.build.duration || 0) - 0.01, 0);
-  return { ins, node: box, glow: null, show(t) { source.active = true; drive(source, video, clamp(t - ins.build.t0, 0, last), 1, false, true); } };
+  // In the read-ahead like a take (`readAhead`); `insert`: the load gate's `pictureWaits` holds the clock on it.
+  const source = readAhead({ video, insert: true, audio: false, volume: 0, duck: null, active: false, covers: [] }, clamp((ins.t0 || 0) - ins.build.t0, 0, last));
+  S.sources.push(source);
+  return { ins, node: box, glow: null, show(t) {
+    source.active = true;
+    if (video.preload !== 'auto') video.preload = 'auto';
+    drive(source, video, clamp(t - ins.build.t0, 0, last), 1, false, true);
+  } };
 }
 
 // A screen insert's camera push s seconds after it came in, as screen_insert.Zoom draws it: the scale,
@@ -879,9 +931,14 @@ function previewInsert(host, ins, w, h) {
     media = poolVideo(ins.src).video;
     box.appendChild(media);
     // Its source plays at the scene's time, as the render's does, while its build is drawn.
-    const source = { video: media, audio: false, volume: 0, duck: null, active: false, covers: [] };
+    // In the read-ahead like a take (`readAhead`); `insert`: the load gate's `pictureWaits` holds the clock on it.
+    const source = readAhead({ video: media, insert: true, audio: false, volume: 0, duck: null, active: false, covers: [] }, mapTime(ins.time_map, ins.t0 || 0));
     S.sources.push(source);
-    show = (t) => { source.active = true; drive(source, media, mapTime(ins.time_map, t), mapRate(ins.time_map, t), false, true); };
+    show = (t) => {
+      source.active = true;
+      if (media.preload !== 'auto') media.preload = 'auto';
+      drive(source, media, mapTime(ins.time_map, t), mapRate(ins.time_map, t), false, true);
+    };
   } else {
     media = el('img', '', box);
     setAsset(media, ins.src);
@@ -1447,6 +1504,8 @@ function windowBox(sc, frame, room, barH, ar) {
   return box;
 }
 
+//: The height of the tab strip a take across browser tabs draws above its address bar (#2856).
+const TAB_STRIP_H = 36;
 function buildRecording(layer, sc) {
   const update = buildBackground(layer, S.doc.theme.background_style, sc.start);
   const frame = sc.frame || { style: 'window', url_bar: true, padding: 0.02, radius: 18, shadow: true };
@@ -1463,7 +1522,8 @@ function buildRecording(layer, sc) {
     const scale = Math.max(W / sc.css_w, H / sc.css_h);
     vpW = sc.css_w * scale; vpH = sc.css_h * scale; winW = vpW; winH = vpH; winX = (W - vpW) / 2; winY = (H - vpH) / 2;
   } else if (frame.style === 'window') {
-    barH = frame.url_bar ? 52 : 0;
+    // A take across browser tabs draws their strip above the address bar (#2856); one tab: the bar as it was.
+    barH = frame.url_bar ? 52 + (sc.tabs && sc.tabs.length ? TAB_STRIP_H : 0) : 0;
     [winX, winY, winW, winH, vpW, vpH] = windowBox(sc, frame, room, barH, ar);
     win.style.borderRadius = frame.radius + 'px';
   } else {
@@ -1472,9 +1532,11 @@ function buildRecording(layer, sc) {
     vpW = sc.css_w * scale; vpH = sc.css_h * scale; winW = vpW; winH = vpH; winX = (W - vpW) / 2; winY = (H - vpH) / 2;
   }
   Object.assign(win.style, { left: winX + 'px', top: winY + 'px', width: winW + 'px', height: winH + 'px' });
-  let urlText = null;
+  let urlText = null, strip = null;
   if (barH) {
-    const bar = el('div', 'bar', win); bar.style.height = barH + 'px';
+    const stripH = sc.tabs && sc.tabs.length ? TAB_STRIP_H : 0;
+    if (stripH) { strip = el('div', 'tabstrip', win); strip.style.height = stripH + 'px'; }
+    const bar = el('div', 'bar', win); bar.style.height = (barH - stripH) + 'px'; bar.style.top = stripH + 'px';
     const dots = el('div', 'dots', bar);
     for (const c of ['#ff5f57', '#febc2e', '#28c840']) { const d = el('i', '', dots); d.style.background = c; }
     const url = el('div', 'url', bar);
@@ -1501,7 +1563,7 @@ function buildRecording(layer, sc) {
       return [c.tx + c.z * X, c.ty + c.z * Y];
     },
   };
-  let lastUrl = null;
+  let lastUrl = null, lastTabs = null;
   const held = driftSpan(sc);
   return (t) => {
     update(t);
@@ -1522,6 +1584,18 @@ function buildRecording(layer, sc) {
     if (z * winH >= H) ty = clamp(ty, H - z * (winY + winH), -z * winY);
     cam.style.transform = `translate(${tx}px, ${ty}px) scale(${z})`;
     const c = { tx, ty, z };
+    if (strip) {
+      let tabs = null;
+      for (const entry of sc.tabs) if (entry[0] <= t) tabs = entry;
+      const key = tabs ? JSON.stringify(tabs.slice(1)) : '';
+      if (key !== lastTabs) {
+        lastTabs = key;
+        strip.textContent = '';
+        (tabs ? tabs[1] : []).forEach((title, i) => {
+          const tab = el('span', i === tabs[2] ? 'on' : '', strip); tab.textContent = title;
+        });
+      }
+    }
     if (urlText) {
       let current = '';
       for (const u of sc.urls || []) if (u[0] <= t) current = u[1];
@@ -1578,10 +1652,15 @@ function buildRecording(layer, sc) {
   };
 }
 
+// When a card's logo starts coming in, in motion time units; its kicker and headline wait for it to be complete,
+// and CARD_LOGO_SETTLE seconds more (three frames at 30 fps): its last edge pixels settled before any word shows.
+const CARD_LOGO_AT = 0.05, CARD_LOGO_SETTLE = 0.1;
+
 function buildCard(layer, sc) {
   const center = sc.type === 'outro' || sc.align !== 'left';
   const update = buildBackground(layer, sc.style === 'minimal' ? 'solid' : S.doc.theme.background_style, sc.start,
     center ? 'center' : 'start');
+  const brandCard = sc.style === 'brand';
   const card = el('div', 'card' + (center ? ' center' : ''), layer);
   const marginX = S.W * (center ? 0.1 : 0.09);
   Object.assign(card.style, { left: marginX + 'px', right: marginX + 'px' });
@@ -1597,7 +1676,11 @@ function buildCard(layer, sc) {
     Object.assign(panel.style, { position: 'absolute', left: 0, top: 0, bottom: 0, width: '0.9%', background: 'linear-gradient(var(--grad-from), var(--grad-to))' });
   }
   let logo = null;
-  if (sc.show_logo && S.doc.theme.logo) { logo = el('img', 'logo', card); logo.dataset.brand = 'logo'; setAsset(logo, 'logo'); }
+  if (sc.show_logo && S.doc.theme.logo) {
+    logo = el('img', brandCard ? 'logo big' : 'logo', card); logo.dataset.brand = 'logo'; setAsset(logo, 'logo');
+    // The brand card's logo: a fifth of a landscape frame's width, a third of a portrait one's.
+    if (brandCard) logo.style.width = Math.round(S.W * (S.H > S.W ? 0.36 : 0.2)) + 'px';
+  }
   let kicker = null;
   if (sc.kicker) { kicker = el('div', 'kicker', card); kicker.textContent = sc.kicker; }
   const mo = MO(), T = mo.time, ti = mo.title, cm = mo.card;
@@ -1611,30 +1694,36 @@ function buildCard(layer, sc) {
   fitText(title, maxW, S.H * 0.42, sc.type === 'outro' ? 104 : 120, 48);
   let sub = null;
   if (sc.subtitle) { sub = el('div', 'subtitle', card); sub.textContent = sc.subtitle; }
+  const products = brandCard ? buildProducts(card, maxW) : [];
   const rule = sc.type === 'title' && !center ? el('div', 'rule', card) : null;
   if (rule) rule.style.width = '220px';
   let cta = null, url = null;
   if (sc.cta) { cta = el('div', 'cta', card); cta.textContent = sc.cta; }
   if (sc.url) { url = el('div', 'ctaurl', card); url.textContent = sc.url; }
   const overlays = buildOverlays(layer, sc.overlays);
+  // The brand card draws no decoration of its own: the brand's backdrop, its logo, its words and its products row
+  // (Sam, 2 Dec 2026: no tiles, Filigran brand colours only).
   const fit = frameText(card, sc, overlays, S.H * 0.12, center);
   // The parts the title comes in by - its words, letters or lines (laid out by now) - one after the other.
   const parts = titleParts(title, words, ti.split);
-  const after = 0.3 * T + parts.length * ti.stagger;
   const logoSeconds = (cm.logo === 'mask' ? 0.9 : 0.6) * T;
+  // The logo first: the kicker and the headline start once its reveal is complete, never beside it.
+  const lead = logo ? CARD_LOGO_AT * T + logoSeconds + CARD_LOGO_SETTLE : 0;
+  const kickerAt = logo ? lead : 0.12 * T, titleAt = logo ? lead + 0.1 * T : 0.22 * T;
+  const after = titleAt + 0.08 * T + parts.length * ti.stagger;
   const grads = [...title.querySelectorAll('.grad')];
   const draw = (t) => {
     update(t);
     const life = clamp(t / Math.max(sc.end - sc.start, 0.1), 0, 1);
     card.style.transform = `scale(${fit * (1 + cm.drift * life)})`;
-    if (logo) drawLogo(logo, cm.logo, prog(t, 0.05 * T, logoSeconds), E, P);
+    if (logo) drawLogo(logo, cm.logo, prog(t, CARD_LOGO_AT * T, logoSeconds), E, P);
     if (kicker) {
-      const p = E(prog(t, 0.12 * T, 0.55 * T));
+      const p = E(prog(t, kickerAt, 0.55 * T));
       kicker.style.opacity = String(p);
       if (cm.kicker !== 'fade') kicker.style.transform = `translateY(${(1 - p) * 18}px)`;
       if (cm.kicker === 'track') kicker.style.letterSpacing = (0.32 - 0.1 * p) + 'em';
     }
-    parts.forEach((nodes, i) => drawTitlePart(nodes, prog(t, 0.22 * T + i * ti.stagger, ti.duration), ti, E, P));
+    parts.forEach((nodes, i) => drawTitlePart(nodes, prog(t, titleAt + i * ti.stagger, ti.duration), ti, E, P));
     if (sub) { const p = E(prog(t, after + 0.15 * T, 0.6 * T)); sub.style.opacity = String(p); sub.style.transform = `translateY(${(1 - p) * 20}px)`; }
     if (rule) rule.style.transform = `scaleX(${E(prog(t, after, 0.8 * T))})`;
     if (cta) {
@@ -1643,17 +1732,46 @@ function buildCard(layer, sc) {
       cta.style.transform = cm.cta === 'rise' ? `translateY(${(1 - E(p)) * 24}px)` : `translateY(${(1 - P(p)) * 24}px) scale(${pulse})`;
     }
     if (url) { const p = E(prog(t, after + 0.6 * T, 0.5 * T)); url.style.opacity = String(p); }
-    if (cm.accent === 'sweep') for (const g of grads) sweepGradient(g, t - after - 0.2 * T);
+    products.forEach((img, i) => {
+      const p = P(prog(t, after + 0.3 * T + i * PRODUCT_STAGGER * T, 0.55 * T));
+      img.style.opacity = String(clamp(p * 1.4, 0, 1));
+      img.style.transform = `translateY(${(1 - p) * 26}px) scale(${lerp(0.82, 1, p)})`;
+    });
+    if (cm.accent === 'sweep' || brandCard) for (const g of grads) sweepGradient(g, t - after - 0.2 * T);
     updateOverlays(overlays, t, null, null);
   };
   // When the last block is fully in: the check measures what is left to read it.
   draw.info = {
     fit,
-    reveal_end: Math.max(logo ? 0.05 * T + logoSeconds : 0, kicker ? 0.67 * T : 0,
-      0.22 * T + ti.duration + Math.max(parts.length - 1, 0) * ti.stagger,
-      sub ? after + 0.75 * T : 0, rule ? after + 0.8 * T : 0, cta ? after + 0.95 * T : 0, url ? after + 1.1 * T : 0),
+    reveal_end: Math.max(lead, kicker ? kickerAt + 0.55 * T : 0,
+      titleAt + ti.duration + Math.max(parts.length - 1, 0) * ti.stagger,
+      sub ? after + 0.75 * T : 0, rule ? after + 0.8 * T : 0, cta ? after + 0.95 * T : 0, url ? after + 1.1 * T : 0,
+      products.length ? after + (0.85 + (products.length - 1) * PRODUCT_STAGGER) * T : 0),
   };
   return draw;
+}
+
+// The brand card's products, one after the other under its title.
+const PRODUCT_STAGGER = 0.12;
+
+// The row of product logos a brand card lines up under its title (product/0 ... served with the page): each about
+// 4.5 % of the frame's height, no wider than its share of the words' column, so four fit at 1080p and in 9:16.
+function buildProducts(card, maxW) {
+  const count = Math.min(S.doc.theme.products || 0, 6);
+  if (!count) return [];
+  const row = el('div', 'products', card);
+  const gap = Math.round(S.W * (S.H > S.W ? 0.05 : 0.035));
+  row.style.gap = `${Math.round(gap * 0.5)}px ${gap}px`;
+  const height = Math.round(S.H * (S.H > S.W ? 0.032 : 0.045));
+  const width = Math.floor((maxW - gap * (count - 1)) / count);
+  const shown = [];
+  for (let i = 0; i < count; i++) {
+    const img = el('img', '', row);
+    Object.assign(img.style, { height: height + 'px', maxWidth: width + 'px' });
+    if (setAsset(img, `product/${i}`)) shown.push(img); else img.remove();
+  }
+  if (!shown.length) row.remove();
+  return shown;
 }
 
 // A title's words cut into letters: each letter its own part, a word kept whole on its line; an accent word,
@@ -2409,6 +2527,26 @@ function drawParticles(it, t) {
   ctx.globalAlpha = 1;
 }
 
+// A light at *x* % of an accent word (`.hl`, drawn in the accent colour) crossing it while *on*: painted through
+// its glyphs, or through each letter's of a word cut into letters, the band placed on the whole word.
+function sweepAccent(word, on, x, strength) {
+  const leaves = word.children.length ? [...word.children] : [word];
+  const width = Math.max(word.offsetWidth, 1);
+  for (const leaf of leaves) {
+    if (!on) {
+      leaf.style.backgroundImage = ''; leaf.style.color = ''; leaf.style.webkitBackgroundClip = ''; leaf.style.backgroundClip = '';
+      leaf.style.backgroundSize = ''; leaf.style.backgroundPosition = '';
+      continue;
+    }
+    const offset = leaf === word ? 0 : leaf.offsetLeft - word.offsetLeft;
+    leaf.style.color = 'transparent';
+    leaf.style.webkitBackgroundClip = 'text'; leaf.style.backgroundClip = 'text';
+    leaf.style.backgroundImage = `linear-gradient(100deg, var(--accent) 0%, var(--accent) ${x - 14}%, rgba(255,255,255,${strength}) ${x}%, var(--accent) ${x + 14}%, var(--accent) 100%)`;
+    leaf.style.backgroundSize = `${width}px 100%`;
+    leaf.style.backgroundPosition = `${-offset}px 0`;
+  }
+}
+
 // A light crossing a text or a picture, *u* seconds into its loop.
 function shimmerAt(it, u) {
   const loop = it.e.loop, cross = Math.min(1.2, loop.period * 0.4);
@@ -2422,6 +2560,8 @@ function shimmerAt(it, u) {
   }
   if (!it.textSpan) return;
   for (const g of it.textSpan.querySelectorAll('.grad')) sweepGradient(g, on ? local : -1);
+  // An accent word draws its own colour, over the span's: the light crosses it too.
+  for (const w of it.textSpan.querySelectorAll('.hl')) sweepAccent(w, on, x, strength);
   const color = COLOR_VARS[it.e.text.color] || 'var(--fg)';
   const span = it.textSpan;
   if (!on || it.e.text.color === 'gradient') {
@@ -2659,19 +2799,60 @@ function build(sc, index) {
   return { layer, update, info: update.info || { fit: 1, reveal_end: 0 }, sources };
 }
 
-// The scenes starting within AHEAD_S of the last one on screen, built hidden: their media load and their videos
-// wait on their first frame, so a scene never comes on screen before it can draw.
-function prepareAhead(T, active) {
+// The read-ahead: the scenes starting within AHEAD_S of the playhead (at least the next AHEAD_SCENES), built hidden,
+// so a scene never comes on screen before it can draw. Their takes load in the order the playhead reaches them,
+// LOADING_AT_ONCE at a time, each to its first PRIME_S; the ones after wait on their metadata until a slot frees.
+// Called on every frame drawn and by the host's load gate (`holds`), so a seek reorders it at once. A video of a
+// built scene neither on screen nor in the window goes back to its metadata (`rest`): only the window takes the link.
+function prepareAhead(T, active, ahead = AHEAD_S) {
+  const reach = Math.max(ahead, AHEAD_S);
   const last = active.length ? active[active.length - 1] : -1;
-  for (let i = last + 1; i < S.scenes.length && S.scenes[i].start - T <= AHEAD_S; i++) {
+  const kept = new Set(active);
+  let loading = 0;
+  for (let i = last + 1, n = 0; i < S.scenes.length && (n < AHEAD_SCENES || S.scenes[i].start - T <= reach); i++, n++) {
+    kept.add(i);
     let b = S.built.get(i);
     if (!b) {
       b = build(S.scenes[i], i);
       b.layer.style.display = 'none';
       S.built.set(i, b);
     }
-    for (const source of b.sources) source.prime();
+    for (const source of b.sources) {
+      if (!source.want) { if (source.prime) source.prime(); continue; }
+      if (source.want(loading < LOADING_AT_ONCE)) loading++;
+    }
   }
+  // One element can serve several scenes (an insert's key): it rests only when none of them is kept.
+  const keep = new Set();
+  for (const i of kept) for (const source of (S.built.get(i)?.sources || [])) keep.add(source.video);
+  for (const [i, b] of S.built) {
+    if (kept.has(i)) continue;
+    for (const source of b.sources) if (source.rest && !keep.has(source.video)) source.rest();
+  }
+}
+
+// The output time a scene's video shows: its source time taken back through the time map at the slope around the
+// time drawn last (a time map is piecewise linear and the video is within a frame or two of it). Null on a still,
+// and on a statement's backdrop video: its payload carries a time map but no output start or end of its own.
+function outputTime(source, now) {
+  const sc = source.scene, video = source.video;
+  if (!sc || !Number.isFinite(sc.start) || !Number.isFinite(sc.end)) return null;
+  const x = clamp(now - sc.start, 0, Math.max(sc.end - sc.start, 0));
+  const rate = mapRate(sc.time_map, x);
+  if (!(rate > 0)) return null;
+  return sc.start + x + (video.currentTime - mapTime(sc.time_map, x)) / rate;
+}
+
+// Whether a video holds its seconds `from` to `to` (a few hundredths of slack): buffered, or able to play through.
+function buffers(video, from, to) {
+  if (to - from <= 0.15) return true;
+  if (video.error) return true; // lost: reported (`onSourceLost`), never waited on
+  if (video.readyState >= 4) return true;
+  if (video.readyState < 3 && !(video.paused && video.readyState >= 2)) return false;
+  for (let i = 0; i < video.buffered.length; i++) {
+    if (video.buffered.start(i) <= from + 0.15 && video.buffered.end(i) >= to - 0.15) return true;
+  }
+  return false;
 }
 
 // How a scene comes in over the one before. Each move is scaled to the
@@ -3081,6 +3262,10 @@ window.__xtm = {
     S.playing = !!playing;
     if (!S.playing) for (const s of S.sources) for (const video of videosOf(s)) video.pause();
   },
+  // The transport's speed (0.5x to 2x): the videos play at the time map's rate times it.
+  setRate(rate) {
+    S.rate = rate > 0 ? rate : 1;
+  },
   setMuted(muted) {
     S.muted = !!muted;
     for (const s of S.sources) s.video.muted = S.muted || !s.audio;
@@ -3088,6 +3273,60 @@ window.__xtm = {
   // Called when a media URL of the preview stops answering (an expired token, a replaced file): plan again.
   onSourceLost(listener) {
     S.onLost = typeof listener === 'function' ? listener : null;
+  },
+  // The preview's master clock, playing: the output time the picture on screen shows, read off the video of the
+  // newest scene on screen that plays one (it is what the eye follows); null where none plays (a card, a still).
+  clock() {
+    if (!S.media || !S.playing) return null;
+    for (const i of [...(S.active || [])].reverse()) {
+      const b = S.built.get(i);
+      for (const source of (b ? b.sources : [])) {
+        const video = source.video;
+        if (!source.scene || !source.active || source.covers.length || video.paused || video.seeking || video.readyState < 2) continue;
+        const t = outputTime(source, S.T);
+        if (Number.isFinite(t)) return t;
+      }
+    }
+    return null;
+  },
+  // Playing: whether a video the screen shows cannot show its frame yet (a seek, or no data at its position):
+  // the host holds its clock and its sounds meanwhile, so the picture is never left behind them.
+  pictureWaits() {
+    if (!S.media || !S.playing) return false;
+    for (const i of S.active || []) {
+      const b = S.built.get(i);
+      for (const source of (b ? b.sources : [])) {
+        if (!(source.scene || source.insert) || !source.active || source.covers.length) continue;
+        // A lost video is reported (`onSourceLost`), never waited on: it would hold the clock for good.
+        if (source.video.error) continue;
+        if (source.video.seeking || source.video.readyState < 3) return true;
+      }
+    }
+    return false;
+  },
+  // Whether the recordings and clips of output seconds `t` to `t + ahead` are loaded: each scene they span
+  // built ahead (its video waiting on its first frame), and the part of its footage that plays buffered.
+  holds(t, ahead) {
+    if (!S.media || !S.ahead) return true;
+    prepareAhead(t, (S.active || []).filter(i => S.scenes[i].start <= t), ahead);
+    for (let i = 0; i < S.scenes.length; i++) {
+      const sc = S.scenes[i];
+      const from = Math.max(t, sc.start), to = Math.min(t + ahead, sc.end);
+      if (to <= from) continue;
+      const b = S.built.get(i);
+      if (!b) continue;
+      for (const source of b.sources) {
+        // An insert (`readAhead`) holds its first frames, up to PRIME_S, before the clock reaches its scene.
+        if (source.insert) {
+          if (!source.active && !buffers(source.video, source.first, source.first + Math.min(PRIME_S, to - from))) return false;
+          continue;
+        }
+        if (source.scene !== sc) continue;
+        const a = mapTime(sc.time_map, from - sc.start), z = mapTime(sc.time_map, to - sc.start);
+        if (!buffers(source.video, Math.min(a, z), Math.max(a, z))) return false;
+      }
+    }
+    return true;
   },
   // Where the frame on screen places each screen insert it shows: `{src: [x, y, w, h, shown, over?]}` in CSS
   // pixels of the stage, for the driver to cut the insert region out of the frame it captured, at the render's

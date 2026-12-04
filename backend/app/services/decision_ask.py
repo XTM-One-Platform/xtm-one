@@ -59,7 +59,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlsplit
@@ -74,6 +74,10 @@ MAX_LINKS = 6
 MAX_URL_CHARS = 1000
 #: A run's context, kept apart from its question (``request_human_input``).
 MAX_RUN_CONTEXT_CHARS = 8000
+#: The whole context kept beside a card's cut one (``ask.context_full``, #2800): the reader opens it under "Full context".
+MAX_FULL_CONTEXT_CHARS = 8000
+#: The ask field that keeps the whole context when the card's cap cut it (#2800); written by the platform only.
+FULL_CONTEXT_FIELD = "context_full"
 
 ASK_FIELDS_MESSAGE = (
     "ask is {question, context?, options?: [{key, label, effect?}], recommendation?: an option key, "
@@ -155,6 +159,85 @@ def unreadable_reasons(text: str) -> list[str]:
     ]
 
 
+def _option_text(option: dict[str, Any]) -> str:
+    return f"{option.get('label') or ''} {option.get('effect') or ''}"
+
+
+def keep_composed_ask_readable(composed: Any, written: Any) -> tuple[Any, list[str]]:
+    """*composed* without the platform text a person cannot read, and one warning per text removed (#3262).
+
+    *written* is the ask the agent gave, already refused by :func:`normalize_ask`
+    when its own text is unreadable; *composed* is that ask after the platform
+    completed it (a CTEM gate's version match, assets or scenario lines). What the
+    readability rule finds in *composed* is a platform line, which the agent cannot
+    fix: a context line is left off the card and off its full context, a question
+    goes back to the agent's, an option text to the agent's option of the same key
+    or the option is dropped. Never an unreadable card stored silently. Pure.
+    """
+    if not isinstance(composed, dict) or composed is written:
+        return composed, []
+    out = dict(composed)
+    given = written if isinstance(written, dict) else {}
+    warnings: list[str] = []
+
+    def _said(where: str, text: str, reasons: list[str], fix: str) -> None:
+        warnings.append(
+            f"A line the platform added to ask.{where} held {'; '.join(reasons)}; it was {fix} so the card stays "
+            f"readable: '{fit(text, 80)}'"
+        )
+
+    question = str(out.get("question") or "")
+    reasons = unreadable_reasons(question)
+    if reasons and given.get("question"):
+        _said("question", question, reasons, "replaced by the question you wrote")
+        out["question"] = given["question"]
+    context = str(out.get("context") or "")
+    removed: set[str] = set()
+    if context:
+        kept: list[str] = []
+        for line in context.splitlines():
+            found = unreadable_reasons(line)
+            if found:
+                _said("context", line, found, "left off the card")
+                removed.add(line.strip())
+            else:
+                kept.append(line)
+        if len(kept) != len(context.splitlines()):
+            joined = "\n".join(kept).strip()
+            if joined:
+                out["context"] = joined
+            else:
+                out.pop("context", None)
+    full = str(out.get(FULL_CONTEXT_FIELD) or "")
+    if full and removed:
+        # The same lines go from the text the reader opens under "Full context" (#2800).
+        readable_full = "\n".join(line for line in full.splitlines() if line.strip() not in removed).strip()
+        out = with_full_context(out, readable_full)
+    options = out.get("options")
+    if isinstance(options, list):
+        theirs = {str(o.get("key")): o for o in given.get("options") or [] if isinstance(o, dict)}
+        kept_options: list[Any] = []
+        for option in options:
+            if not isinstance(option, dict):
+                kept_options.append(option)
+                continue
+            found = unreadable_reasons(_option_text(option))
+            if not found:
+                kept_options.append(option)
+                continue
+            own = theirs.get(str(option.get("key")))
+            if own is not None and not unreadable_reasons(_option_text(own)):
+                _said("options", _option_text(option), found, "replaced by the option you wrote")
+                kept_options.append({**option, "label": own.get("label"), "effect": own.get("effect")})
+            else:
+                _said("options", _option_text(option), found, "dropped")
+        out["options"] = kept_options
+        keys = {str(o.get("key")) for o in kept_options if isinstance(o, dict)}
+        if out.get("recommendation") is not None and str(out["recommendation"]) not in keys:
+            out.pop("recommendation", None)
+    return out, warnings
+
+
 def _refuse_unreadable(field: str, text: str) -> None:
     reasons = unreadable_reasons(text)
     if reasons:
@@ -184,6 +267,89 @@ def fit(text: str, limit: int) -> str:
     return head.rstrip(" \n,;:.") + CUT_MARK
 
 
+#: The end of a sentence or a line: where a context given the room left after a platform line is cut (#2683).
+_SENTENCE_END = re.compile(r"[.!?](?=\s|$)|\n")
+
+
+def _sentences(text: str) -> list[tuple[str, str]]:
+    """*text* as ``(sentence, separator after it)`` pairs, split at sentence and line ends (pure)."""
+    parts: list[tuple[str, str]] = []
+    start = 0
+    for found in _SENTENCE_END.finditer(text):
+        piece = text[start : found.end()]
+        start = found.end()
+        if piece.strip():
+            parts.append((piece.strip(), "\n" if piece.endswith("\n") else " "))
+    tail = text[start:].strip()
+    if tail:
+        parts.append((tail, " "))
+    return parts
+
+
+def _joined(parts: list[tuple[str, str]]) -> str:
+    out = ""
+    for index, (sentence, _) in enumerate(parts):
+        out = sentence if index == 0 else f"{out}{parts[index - 1][1]}{sentence}"
+    return out
+
+
+def fit_sentences(text: str, limit: int, keep: Callable[[str], bool]) -> str:
+    """*text* within *limit* in whole sentences: those *keep* names first, then the opening ones (#2749).
+
+    A text that fits is returned as is. Otherwise the sentences *keep* accepts
+    (a figure, a request to the reader) are taken from the last one back while
+    they fit, then the text's first sentences in order until one does not fit;
+    the result keeps the text's order. Nothing fits whole: an empty text.
+    """
+    text = str(text or "").strip()
+    if len(text) <= limit:
+        return text
+    parts = _sentences(text)
+    chosen: set[int] = set()
+
+    def fits(extra: int) -> bool:
+        return len(_joined([parts[i] for i in sorted(chosen | {extra})])) <= limit
+
+    for index in reversed(range(len(parts))):
+        if keep(parts[index][0]) and fits(index):
+            chosen.add(index)
+    for index in range(len(parts)):
+        if index in chosen:
+            continue
+        if not fits(index):
+            break
+        chosen.add(index)
+    return _joined([parts[i] for i in sorted(chosen)])
+
+
+def lead_then_fit(head: str, rest: str, limit: int, *, keep: Callable[[str], bool] | None = None) -> str:
+    """*head* whole, then as much of *rest* as fits in *limit*, cut at a sentence end or dropped (#2683).
+
+    A platform-written line that leads a card is never cut by the text it
+    leads; the agent's text after it keeps its whole sentences and lines in the
+    room left, so the reader never gets a sentence that stops mid-way. A head
+    longer than *limit* alone is cut by :func:`fit`. With *keep*, the sentences
+    it accepts are kept before the opening ones (:func:`fit_sentences`, #2749).
+    """
+    head = fit(str(head or "").strip(), limit)
+    rest = str(rest or "").strip()
+    if not rest:
+        return head
+    joined = f"{head}\n{rest}"
+    if len(joined) <= limit:
+        return joined
+    room = limit - len(head) - 1
+    if room <= 0:
+        return head
+    if keep is not None:
+        kept_sentences = fit_sentences(rest, room, keep)
+        return f"{head}\n{kept_sentences}" if kept_sentences else head
+    window = rest[: room + 1]
+    ends = [found.end() for found in _SENTENCE_END.finditer(window) if found.end() <= room]
+    kept = rest[: ends[-1]].rstrip() if ends else ""
+    return f"{head}\n{kept}" if kept else head
+
+
 def _text(value: object, limit: int) -> str:
     return fit(" ".join(str(value).split()), limit) if value is not None else ""
 
@@ -203,22 +369,176 @@ def _deadline(value: object) -> str | None:
     return parsed.astimezone(UTC).isoformat()
 
 
-def _context(value: object) -> str:
-    """The context lines, each trimmed, blank lines dropped, line breaks kept."""
+def ask_with_due_deadline(
+    ask: Any, due_at: datetime | None, *, deadline_written: bool = False
+) -> tuple[Any, str | None]:
+    """The ask whose deadline is the item's due date when that is earlier, and a warning (#2924).
+
+    One deadline per decision work item: a due date set before the ask's deadline
+    (a margin before a CTEM case SLA) becomes the deadline the decision row and
+    every card surface show. A later due date leaves the ask's deadline, and the
+    warning says so to the writer instead of dropping it silently. An ask with no
+    deadline is returned as is: the waiting list falls back to the due date (#2453).
+    deadline_written: the write sets ask.deadline and not due_at, so a deadline
+    brought back to the stored earlier due date is said to the writer too.
+    """
+    if due_at is None or not isinstance(ask, dict) or not ask.get("deadline"):
+        return ask, None
+    try:
+        stored = _deadline(ask["deadline"])
+        due = _deadline(due_at)
+    except ValueError:
+        return ask, None
+    if stored is None or due is None or due == stored:
+        return ask, None
+    if datetime.fromisoformat(due) < datetime.fromisoformat(stored):
+        if deadline_written:
+            return {**ask, "deadline": due}, (
+                f"ask.deadline {stored} is later than the item's due_at {due}: the card keeps due_at as the "
+                "decision's deadline; write a later due_at with the ask to extend it"
+            )
+        return {**ask, "deadline": due}, None
+    return ask, (
+        f"due_at {due} is later than the decision's deadline {stored} (ask.deadline, the case SLA on a CTEM gate): "
+        "the card keeps that deadline; give an earlier due_at, or write ask.deadline with this due_at to move it"
+    )
+
+
+def _context_text(value: object) -> str:
+    """The context lines, each trimmed, blank lines dropped, line breaks kept, before any cut."""
     if value in (None, ""):
         return ""
     if isinstance(value, list):
         value = "\n".join(str(line) for line in value)
     lines = [" ".join(line.split()) for line in str(value).splitlines()]
-    return fit("\n".join(line for line in lines if line), MAX_CONTEXT_CHARS)
+    return "\n".join(line for line in lines if line)
 
 
-# The card marks the recommended option itself (dev-docs/human-gates.md, J.1):
-# an effect that opens with the word repeats it beside the pill.
-_RECOMMENDED_LEAD = re.compile(r"^\W*recommended\b", re.IGNORECASE)
-RECOMMENDED_EFFECT_MESSAGE = (
-    "the card marks the recommended option itself: drop the leading 'Recommended' from ask.options[].effect"
+def _context(value: object) -> str:
+    """The context as stored: :func:`_context_text` within :data:`MAX_CONTEXT_CHARS`."""
+    return fit(_context_text(value), MAX_CONTEXT_CHARS)
+
+
+def with_full_context(ask: dict[str, Any], full: str) -> dict[str, Any]:
+    """*ask* keeping *full* as ``context_full`` when its card context does not show it whole (#2800). Pure.
+
+    The card keeps its cap; the text the cap left out stays with the ask, so
+    the decider opens it under "Full context" instead of losing it. A context
+    shown whole carries no ``context_full``.
+    """
+    out = dict(ask)
+    full = str(full or "").strip()[:MAX_FULL_CONTEXT_CHARS]
+    shown = str(out.get("context") or "").strip()
+    if full and full != shown:
+        out[FULL_CONTEXT_FIELD] = full
+    else:
+        out.pop(FULL_CONTEXT_FIELD, None)
+    return out
+
+
+def full_context(ask: Any) -> str:
+    """The whole context of *ask*: its ``context_full`` when the card cut it, else its ``context`` (#2800)."""
+    if not isinstance(ask, dict):
+        return ""
+    return str(ask.get(FULL_CONTEXT_FIELD) or ask.get("context") or "").strip()
+
+
+def lead_full_context(ask: dict[str, Any], head: str, rest: str, limit: int, **kwargs: Any) -> dict[str, Any]:
+    """*ask* with *head* leading its card context (:func:`lead_then_fit`) and the whole text kept (#2800). Pure.
+
+    *rest* is the agent's whole context (its ``context_full`` when the card
+    already cut it): the platform line never costs the agent its evidence.
+    """
+    out = dict(ask)
+    out["context"] = lead_then_fit(head, rest, limit, **kwargs)
+    head_text = str(head or "").strip()
+    rest_text = str(rest or "").strip()
+    return with_full_context(out, f"{head_text}\n{rest_text}" if rest_text else head_text)
+
+
+def _cut_warning(field: str, text: str, limit: int) -> str | None:
+    if len(text) <= limit:
+        return None
+    kept = fit(text, limit)[: -len(CUT_MARK)].rstrip()
+    tail = " ".join(kept.split()[-6:])
+    return (
+        f"ask.{field} is {len(text)} characters and the card shows {limit}: it was cut after '{tail}', "
+        "so the reader does not see the rest. Rewrite it shorter with the decisive facts first"
+        + (
+            f"; the whole text is kept as ask.{FULL_CONTEXT_FIELD} (up to {MAX_FULL_CONTEXT_CHARS} characters), "
+            "which the reader opens under 'Full context' on the card"
+            if field == "context"
+            else ""
+        )
+    )
+
+
+def cut_warnings(value: object) -> list[str]:
+    """What of a written ask its caps cut, one warning per text, for the caller to shorten on purpose (#2778).
+
+    :func:`normalize_ask` cuts the question, the context and the option texts
+    to their caps with a visible mark; the person reads the cut text, so the
+    writer is told which text lost its end. Pure; an ask it cannot read
+    answers no warning (:func:`normalize_ask` refuses it).
+    """
+    if isinstance(value, str):
+        try:
+            value = json.loads(value) if value.strip() else None
+        except json.JSONDecodeError:
+            return []
+    if not isinstance(value, dict):
+        return []
+    found: list[str | None] = []
+    if value.get("question") is not None:
+        found.append(_cut_warning("question", " ".join(str(value["question"]).split()), MAX_QUESTION_CHARS))
+    found.append(_cut_warning("context", _context_text(value.get("context")), MAX_CONTEXT_CHARS))
+    options = value.get("options")
+    for raw in options if isinstance(options, list) else []:
+        if not isinstance(raw, dict):
+            continue
+        key = " ".join(str(raw.get("key") or "").split())
+        for name, limit in (("label", MAX_LABEL_CHARS), ("effect", MAX_EFFECT_CHARS)):
+            if raw.get(name) is not None:
+                text = " ".join(str(raw[name]).split())
+                found.append(_cut_warning(f"options[{key}].{name}", text, limit))
+    return [warning for warning in found if warning]
+
+
+# The card marks the recommended option itself (dev-docs/human-gates.md, J.1),
+# from ask.recommendation: a label or an effect that carries the mark too shows
+# a second recommendation beside the pill (#2799). A mark is the word as a
+# marker: in parentheses or brackets, opening the text, or closing it after a
+# separator. The word used in a sentence ("the vendor's recommended patch") is
+# not a mark.
+_MARK_WORD = r"(?:recommended|recommand[ée]e?s?)"
+_RECOMMENDED_MARK = re.compile(
+    rf"[(\[]\s*{_MARK_WORD}\s*[)\]]"
+    rf"|^\W*{_MARK_WORD}\b\W*"
+    rf"|[-\u2013\u2014:,;|/]\s*{_MARK_WORD}\W*$",
+    re.IGNORECASE,
 )
+RECOMMENDED_EFFECT_MESSAGE = (
+    "the card marks the recommended option itself: drop 'recommended' from ask.options[].label/effect "
+    "and set ask.recommendation"
+)
+
+
+def has_recommended_mark(text: object) -> bool:
+    """Whether *text* carries a 'recommended' marker the card would repeat (#2799)."""
+    return bool(text) and _RECOMMENDED_MARK.search(str(text)) is not None
+
+
+def without_recommended_mark(text: object) -> str:
+    """*text* without its 'recommended' markers, for an ask stored before the guard (#2799).
+
+    The renderers mark the recommended option from ask.recommendation alone; a
+    text that is nothing but the mark is kept as written.
+    """
+    raw = "" if text is None else str(text)
+    if not has_recommended_mark(raw):
+        return raw
+    cleaned = " ".join(_RECOMMENDED_MARK.sub(" ", raw).split())
+    return cleaned or raw
 
 
 def keeps_waiting(option: object) -> bool:
@@ -242,13 +562,15 @@ def _options(value: object) -> list[dict[str, Any]]:
         label = _text(raw.get("label"), MAX_LABEL_CHARS) or key
         if not key:
             raise ValueError("every ask option needs a key")
+        if has_recommended_mark(label):
+            raise ValueError(f"ask.options[{key}].label carries a 'recommended' mark: {RECOMMENDED_EFFECT_MESSAGE}")
         if key.casefold() in seen:
             raise ValueError(f"ask option key {key!r} is given twice")
         seen.add(key.casefold())
         option: dict[str, Any] = {"key": key, "label": label}
         effect = _text(raw.get("effect"), MAX_EFFECT_CHARS)
-        if _RECOMMENDED_LEAD.match(effect):
-            raise ValueError(RECOMMENDED_EFFECT_MESSAGE)
+        if has_recommended_mark(effect):
+            raise ValueError(f"ask.options[{key}].effect carries a 'recommended' mark: {RECOMMENDED_EFFECT_MESSAGE}")
         if effect:
             option["effect"] = effect
         keeps = raw.get("keeps_waiting")
@@ -534,7 +856,8 @@ def normalize_ask(value: object) -> dict[str, Any] | None:
         raise ValueError(ASK_FIELDS_MESSAGE)
     if not value:
         return None
-    unknown = sorted(set(value) - {"question", "context", "options", "recommendation", "deadline", "links"})
+    known = {"question", "context", FULL_CONTEXT_FIELD, "options", "recommendation", "deadline", "links"}
+    unknown = sorted(set(value) - known)
     if unknown:
         raise ValueError(f"ask has unknown field(s) {', '.join(unknown)}: {ASK_FIELDS_MESSAGE}")
     question = _text(value.get("question"), MAX_QUESTION_CHARS)
@@ -542,10 +865,15 @@ def normalize_ask(value: object) -> dict[str, Any] | None:
         raise ValueError("ask.question is required: the decision in one sentence")
     _refuse_unreadable("question", question)
     ask: dict[str, Any] = {"question": question}
-    context = _context(value.get("context"))
+    context_text = _context_text(value.get("context"))
+    context = fit(context_text, MAX_CONTEXT_CHARS)
     if context:
         _refuse_unreadable("context", context)
         ask["context"] = context
+        # The card keeps its cap; the rest stays reachable under "Full context" (#2800).
+        # A stored ask read again (its context_full given back) keeps the whole text it had.
+        given_full = _context_text(value.get(FULL_CONTEXT_FIELD))
+        ask = with_full_context(ask, given_full if len(given_full) > len(context_text) else context_text)
     options = _options(value.get("options"))
     for option in options:
         _refuse_unreadable("options", f"{option['label']} {option.get('effect', '')}")
@@ -671,8 +999,8 @@ def run_question_text(ask: dict[str, Any]) -> str:
         lines = []
         for option in options:
             mark = " (recommended)" if option.get("key") == recommended else ""
-            effect = f": {option['effect']}" if option.get("effect") else ""
-            lines.append(f"- {option['key']}. {option['label']}{mark}{effect}")
+            effect = f": {without_recommended_mark(option['effect'])}" if option.get("effect") else ""
+            lines.append(f"- {option['key']}. {without_recommended_mark(option['label'])}{mark}{effect}")
         parts.append("Options:\n" + "\n".join(lines))
     return "\n\n".join(parts)
 
@@ -736,9 +1064,10 @@ def ask_lines(ask: object) -> list[str]:
     recommended = ask.get("recommendation")
     for option in ask.get("options") or []:
         mark = " (recommended)" if option.get("key") == recommended else ""
-        effect = f": {option['effect']}" if option.get("effect") else ""
+        effect = f": {without_recommended_mark(option['effect'])}" if option.get("effect") else ""
         stays = " (keeps it waiting)" if keeps_waiting(option) else ""
-        lines.append(f"    - [{option.get('key')}] {option.get('label')}{mark}{stays}{effect}")
+        label = without_recommended_mark(option.get("label"))
+        lines.append(f"    - [{option.get('key')}] {label}{mark}{stays}{effect}")
     if ask.get("deadline"):
         lines.append(f"    - answer needed by {ask['deadline']}")
     for link in ask.get("links") or []:

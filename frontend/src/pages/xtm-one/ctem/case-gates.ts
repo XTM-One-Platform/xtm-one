@@ -26,8 +26,18 @@ export function caseIdOfDecisionKey(key: string | null | undefined): string | nu
   return key.slice(REMEDIATION_DECISION_PREFIX.length) || null;
 }
 
+/** The close at scoping of a case proven not relevant (#2798, `builtin_fleet_docs.CTEM_SCOPING_GATE`). */
+export const SCOPING_GATE = "ctem.scoping.not_relevant";
+
+/** The end-of-loop close on proof without a passing re-test. */
+export const CLOSE_WITHOUT_RETEST_GATE = "ctem.close_without_retest";
+
+/** The acceptance of a residual risk beyond the policy cap, which closes the case as accepted. */
+export const ACCEPT_RISK_GATE = "ctem.accept_risk";
+
 /** The CTEM gates in plain words, the catalog's own actions (`builtin_fleet_docs._ctem_gates`). @i18n-keys */
 const GATE_LABELS = {
+  "ctem.scoping.not_relevant": "Close at scoping as not relevant",
   "ctem.validation.non_readonly": "Validate: create or launch an OpenAEV scenario or atomic test",
   "ctem.analyst_review": "Review: an analyst checks the threat package",
   "ctem.remediation.decision": "Decide: choose the remediation option",

@@ -304,6 +304,46 @@ impl ApiClient {
         resp.json().await.context("parsing update manifest")
     }
 
+    /// POST a training report (`training/...` under the runner router): a
+    /// job's events, or the trainer component's state. A refusal is an error;
+    /// the caller keeps what it could not send and retries on its next flush.
+    pub async fn training_post(&self, path: &str, body: &serde_json::Value) -> Result<()> {
+        let url = format!("{}/training/{}", self.api_base, path);
+        let resp = self
+            .bearer(self.http.post(&url))
+            .json(body)
+            .send()
+            .await
+            .with_context(|| format!("training report {path}"))?;
+        check_transient(resp)?
+            .error_for_status()
+            .with_context(|| format!("training report status {path}"))?;
+        Ok(())
+    }
+
+    /// GET a job's training file (`training/jobs/{id}/data/{split}`), or `None`
+    /// when the job has no such split (404).
+    pub async fn training_download(&self, path: &str) -> Result<Option<Vec<u8>>> {
+        let url = format!("{}/training/{}", self.api_base, path);
+        let resp = self
+            .bearer(self.http.get(&url))
+            .send()
+            .await
+            .with_context(|| format!("training download {path}"))?;
+        if resp.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        let resp = check_transient(resp)?
+            .error_for_status()
+            .with_context(|| format!("training download status {path}"))?;
+        Ok(Some(
+            resp.bytes()
+                .await
+                .context("reading training file")?
+                .to_vec(),
+        ))
+    }
+
     /// Download an artifact (archive / `.sha256` / `.minisig`) as raw bytes.
     ///
     /// No bearer: these are public release assets. In the embedded-distribution

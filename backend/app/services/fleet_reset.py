@@ -65,6 +65,7 @@ from app.services.fleets import FleetActionRefusedError, fleet_members
 
 RESET_REFUSED_CUSTOM = "Only a built-in fleet can be reset to its factory state; a custom fleet has no factory state."
 RESET_REFUSED_DURING_STOP = "An emergency stop is in effect. Lift it (profile menu or banner) before resetting a fleet."
+RESET_CONFIRM_MISMATCH = "Type the fleet's name exactly to confirm the reset."
 RESET_REFUSED_HELD_BY_STOP = (
     "An emergency stop holds automations of this fleet ({names}). Resume them before resetting the fleet."
 )
@@ -92,6 +93,8 @@ _FLEET_FACTORY_VALUES: dict[str, Any] = {
 _MEMBER_FACTORY_VALUES: dict[str, Any] = {"context_inclusion": None, "organization_scope": None}
 
 #: Customer-layer agent fields reset by value (the seeded bindings are recomputed apart).
+#: ``integration_withholding`` is not one: clearing it would lend the owner's
+#: integrations again without the owner.
 _AGENT_FACTORY_VALUES: dict[str, Any] = {
     "integration_lending": None,
     "integration_allowed_tools": None,
@@ -250,7 +253,6 @@ async def _reset_agent(
         changed = True
         if apply:
             agent.integration_bindings = target
-    removed += _binding_count((agent.integration_lending or {}).get("integration_ids"))
     kbs = [str(k) for k in agent.knowledge_base_ids or []]
     kept_kbs = [k for k in kbs if k in kb_ids] + sorted(kb_ids - set(kbs))
     skills = [str(s) for s in agent.skill_ids or []]
@@ -373,6 +375,10 @@ async def reset_builtin_fleet(
 
     await unset_fleet(db, fleet, actor=actor, request=request)
     for assignment in automations:
+        # What the automation provisioned in its module goes while its run-as can still reach it
+        # (#2636): a reset leaves no orphaned trigger, notifier or playbook, and no provisioning
+        # state that would read Error once the run-as is cleared. Fleet setup provisions anew.
+        await _remove_provisioned(db, assignment)
         assignment.run_as_user_id = None
         assignment.schedule_resumed_at = None
     fleet.autonomy_level = SEEDED_FLEET_AUTONOMY_LEVEL
@@ -397,6 +403,23 @@ async def reset_builtin_fleet(
             await ensure_fleet_health_check(db, fleet, lead)
     await db.flush()
     return outcome
+
+
+async def _remove_provisioned(db: AsyncSession, assignment: Any) -> None:
+    """Remove what *assignment* provisioned in its source platform, then drop its provisioning state.
+
+    Best effort (``trigger_provisioning.deprovision_assignment`` never raises). An object the
+    removal could not reach keeps its ``XTM One - ...`` name in the module, where the legacy
+    cleanup of the signal sources lists it.
+    """
+    from app.agents.fleet_opt_in import PROVISIONING_STATE_KEYS
+    from app.services.trigger_provisioning import deprovision_assignment
+
+    config = getattr(assignment, "trigger_config", None)
+    if not isinstance(config, dict) or not any(k in config for k in PROVISIONING_STATE_KEYS):
+        return
+    await deprovision_assignment(db, assignment)
+    assignment.trigger_config = {k: v for k, v in config.items() if k not in PROVISIONING_STATE_KEYS}
 
 
 async def _open_member_work(db: AsyncSession, agent_ids: list[Any]) -> tuple[int, int]:

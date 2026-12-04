@@ -59,6 +59,8 @@ export interface Fleet {
   access_restricted: boolean;
   /** False on the built-in Platform Health fleet for everyone, administrators included. */
   can_manage: boolean;
+  /** The reader may give it to another user (its owner or an admin, never a built-in). */
+  can_transfer?: boolean;
   /** Why nobody may change it (the Platform Health fleet, #101 S1b); null otherwise. */
   read_only_reason?: string | null;
   member_count: number;
@@ -134,6 +136,53 @@ export interface FleetForkResult {
   /** Always 0: every copied assignment is switched off. */
   assignments_enabled: number;
   warnings: string[];
+}
+
+/** `POST /fleets/{id}/transfer` body (`FleetTransfer`). */
+export interface FleetTransferRequest {
+  user_id: string;
+  /** Keep an edit grant for the former owner, on the fleet and every agent that moves. */
+  keep_access: boolean;
+  /** Move the home member agents the former owner owns with the fleet. */
+  include_agents: boolean;
+}
+
+/** `POST /fleets/{id}/transfer` answer (`FleetTransferResponse`). */
+export interface FleetTransferResult {
+  fleet: Fleet;
+  transferred: boolean;
+  /** Names of the agents that moved with the fleet. */
+  agents_transferred: string[];
+  /** Names of the home members that stayed with their owner. */
+  agents_kept: string[];
+  warnings: string[];
+}
+
+/** One object of a fleet spec apply (`FleetSpecChange`). */
+export interface FleetSpecChange {
+  object: string;
+  name: string;
+  action: "create" | "update" | "add" | "remove" | "unchanged";
+  detail: string;
+}
+
+/** What an apply did, or in a dry run would do (`FleetSpecPlanResponse`). */
+export interface FleetSpecPlan {
+  dry_run: boolean;
+  applied: boolean;
+  fleet_id: string | null;
+  fleet_slug: string;
+  changes: FleetSpecChange[];
+  /** References the importer cannot resolve: they block the apply unless `allow_partial`. */
+  unresolved: string[];
+  warnings: string[];
+}
+
+/** `POST /fleets/apply` body (`FleetSpecApply`): the file's text, YAML or JSON. */
+export interface FleetSpecApplyRequest {
+  spec_text: string;
+  allow_partial: boolean;
+  dry_run: boolean;
 }
 
 /**
@@ -1527,7 +1576,13 @@ export interface FleetEnableEstimate {
 export interface FleetEnableResult {
   fleet_id: string;
   dry_run: boolean;
-  run_as_user_id: string;
+  run_as_user_id: string | null;
+  /** Who XTM One acts as in each module, as chosen (#2650). */
+  run_as_by_module?: Record<string, string>;
+  /** The modules the picked automations act in: one "Act in <module> as" choice each (#2650). */
+  modules?: string[];
+  /** Of `modules`, those nobody was chosen for yet: Enable is refused until each is. */
+  unchosen?: string[];
   /** The automations switched on (or, on a dry run, that would be). */
   changed: number;
   /** False when nothing is off or a module is missing: Confirm stays disabled. */
@@ -1541,14 +1596,14 @@ export interface FleetEnableResult {
 
 /**
  * What Enable fleet would switch on, read while its setup dialog is open
- * (`POST /fleets/{id}/enable` with `dry_run`: nothing is written). `runAs`
- * `null` is the caller. Not cached: every opening and every run-as change
- * reads it again.
+ * (`POST /fleets/{id}/enable` with `dry_run`: nothing is written). `runAsByModule`
+ * maps each module to the user XTM One acts as there (#2650: nobody by default).
+ * Not cached: every opening and every run-as change reads it again.
  */
-export function useFleetEnablePlan(fleetId: string, runAs: string | null, open: boolean) {
+export function useFleetEnablePlan(fleetId: string, runAsByModule: Record<string, string>, open: boolean) {
   return useQuery<FleetEnableResult>({
-    queryKey: [...KEY, "enable-plan", fleetId, runAs],
-    queryFn: () => api.post<FleetEnableResult>(`/fleets/${fleetId}/enable`, { run_as_user_id: runAs, dry_run: true }),
+    queryKey: [...KEY, "enable-plan", fleetId, runAsByModule],
+    queryFn: () => api.post<FleetEnableResult>(`/fleets/${fleetId}/enable`, { run_as_by_module: runAsByModule, dry_run: true }),
     enabled: open,
     gcTime: 0,
     staleTime: 0,
@@ -1557,25 +1612,25 @@ export function useFleetEnablePlan(fleetId: string, runAs: string | null, open: 
   });
 }
 
-/** What Enable fleet switches on: `runAs` null is the caller; `assignmentIds` absent picks every automation that is off. */
+/** What Enable fleet switches on: `runAsByModule` the user per module (#2650); `assignmentIds` absent picks every automation that is off. */
 export interface FleetEnableRequest {
-  runAs: string | null;
+  runAsByModule: Record<string, string>;
   assignmentIds?: string[];
 }
 
 /**
  * Enable fleet (`POST /fleets/{id}/enable`, #9769 S4b): the automations of
  * the fleet that are off are switched on, every one or the picked
- * `assignmentIds` (partial enable, #9173 S5), the seeded ones as
- * `run_as_user_id` (the caller when null). All or nothing over the pick.
+ * `assignmentIds` (partial enable, #9173 S5), each acting in its modules as
+ * the user chosen per module (#2650). All or nothing over the pick.
  */
 export function useFleetEnable(fleetId: string) {
   const invalidate = useInvalidateFleet();
   const qc = useQueryClient();
   return useMutation<FleetEnableResult, Error, FleetEnableRequest>({
-    mutationFn: ({ runAs, assignmentIds }) =>
+    mutationFn: ({ runAsByModule, assignmentIds }) =>
       api.post<FleetEnableResult>(`/fleets/${fleetId}/enable`, {
-        run_as_user_id: runAs,
+        run_as_by_module: runAsByModule,
         dry_run: false,
         ...(assignmentIds ? { assignment_ids: assignmentIds } : {}),
       }),
@@ -1683,6 +1738,67 @@ export function useForkFleet(fleetId: string) {
   });
 }
 
+/**
+ * Give a fleet to another user (`POST /fleets/{id}/transfer`): its owner or an
+ * admin; the home members its owner owns move with it on request.
+ */
+export function useTransferFleet(fleetId: string) {
+  const qc = useQueryClient();
+  return useMutation<FleetTransferResult, Error, FleetTransferRequest>({
+    mutationFn: (body) => api.post<FleetTransferResult>(`/fleets/${fleetId}/transfer`, body),
+    // A fleet write's reads (`useInvalidateFleet`), plus the assignments: they follow their agents.
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: KEY });
+      qc.invalidateQueries({ queryKey: ["agents"] });
+      // Every member agent page: the agents that moved changed owner.
+      qc.invalidateQueries({ queryKey: ["agent"] });
+      qc.invalidateQueries({ queryKey: ["assignments"] });
+      qc.invalidateQueries({ queryKey: ["workspaces"] });
+      syncFlowNodeCatalog(qc);
+    },
+    meta: OWN_ERROR_TOAST,
+  });
+}
+
+/**
+ * Export a fleet to import on another XTM One platform: `GET /fleets/{id}/spec`,
+ * the `xtm-one/fleet/v1` spec with every member's agent bundle and no secret,
+ * saved as `<slug>.fleet.json`.
+ */
+export function useExportFleetSpec(fleetId: string) {
+  return useMutation<{ filename: string }, Error, { slug: string }>({
+    mutationFn: async ({ slug }) => {
+      const spec = await api.get<Record<string, unknown>>(`/fleets/${fleetId}/spec`);
+      const filename = fleetSpecFilename(slug);
+      saveBlobAs(new Blob([`${JSON.stringify(spec, null, 2)}\n`], { type: "application/json" }), filename);
+      return { filename };
+    },
+    meta: OWN_ERROR_TOAST,
+  });
+}
+
+/** The file an exported fleet is saved as. */
+function fleetSpecFilename(slug: string): string {
+  const base = slug.trim().replace(/[^a-z0-9-]+/gi, "-").replace(/^-+|-+$/g, "") || "fleet";
+  return `${base}.fleet.json`;
+}
+
+/**
+ * Import a fleet from an exported file (`POST /fleets/apply`): `dry_run` answers
+ * the plan and writes nothing; applied, the fleet and its agents are created as
+ * the caller's own, idempotent by fleet slug and member key.
+ */
+export function useApplyFleetSpec() {
+  const invalidate = useInvalidateFleet();
+  return useMutation<FleetSpecPlan, Error, FleetSpecApplyRequest>({
+    mutationFn: ({ dry_run, ...body }) => api.post<FleetSpecPlan>(`/fleets/apply?dry_run=${dry_run}`, body),
+    onSettled: (plan) => {
+      if (plan && !plan.dry_run) invalidate();
+    },
+    meta: OWN_ERROR_TOAST,
+  });
+}
+
 /** Delete a fleet: its members go back to the playground, no agent is deleted. */
 export function useDeleteFleet() {
   const invalidate = useInvalidateFleet();
@@ -1743,16 +1859,20 @@ export interface FleetCapabilityWrite {
 
 /**
  * Write the fleet choice of a capability on every member slot of that type
- * (`PUT /fleets/{id}/capabilities/{capability}`, #1201). The caller says the refusal.
+ * (`PUT /fleets/{id}/capabilities/{capability}`, #1201). The caller says the refusal. The answer
+ * is the fleet's slots after the write: it replaces the cached read at once, so the next pick
+ * never toggles against a bound list from before this write (#3241).
  */
 export function useSetFleetCapability(fleetId: string) {
   const invalidate = useInvalidateFleet();
+  const qc = useQueryClient();
   return useMutation<FleetCapabilitySlots, Error, FleetCapabilityWrite>({
     mutationFn: ({ capability, integrationIds, overrideCustom }) =>
       api.put<FleetCapabilitySlots>(`/fleets/${fleetId}/capabilities/${encodeURIComponent(capability)}`, {
         integration_ids: integrationIds,
         override_custom: overrideCustom,
       }),
+    onSuccess: (slots) => qc.setQueryData([...KEY, "capability-slots", fleetId], slots),
     onSettled: invalidate,
     meta: OWN_ERROR_TOAST,
   });

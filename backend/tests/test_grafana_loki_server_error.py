@@ -40,7 +40,7 @@ async def test_gateway_timeout_names_the_cause_and_the_elapsed_time(monkeypatch)
         [httpx.Response(504, text="<html><body><h1>504 Gateway Time-out</h1></body></html>")],
     )
 
-    result = await fn(datasource_id=5, expr='{job="x"} |~ "err.*"')
+    result = await fn(datasource_uid="loki-uid", expr='{job="x"} |~ "err.*"')
 
     assert calls["n"] == 4  # the transient retries still run first
     assert "HTTP 504 after" in result
@@ -58,7 +58,7 @@ async def test_502_with_a_timeout_body_is_a_gateway_timeout(monkeypatch):
         [httpx.Response(502, json={"message": "context deadline exceeded"})],
     )
 
-    result = await fn(datasource_id=5, expr='{job="x"}')
+    result = await fn(datasource_uid="loki-uid", expr='{job="x"}')
 
     assert "HTTP 502 after" in result
     assert "deadline exceeded" in result
@@ -69,7 +69,7 @@ async def test_502_with_a_timeout_body_is_a_gateway_timeout(monkeypatch):
 async def test_502_without_a_timeout_reads_as_unavailable(monkeypatch):
     fn, _ = _query_loki(monkeypatch, [httpx.Response(502, text="Bad Gateway")])
 
-    result = await fn(datasource_id=5, expr='{job="x"}')
+    result = await fn(datasource_uid="loki-uid", expr='{job="x"}')
 
     assert "Upstream said: Bad Gateway" in result
     assert "Verdict: upstream unavailable" in result
@@ -87,7 +87,7 @@ async def test_transient_502_then_success_answers_the_logs(monkeypatch):
     }
     fn, calls = _query_loki(monkeypatch, [httpx.Response(502, text="Bad Gateway"), httpx.Response(200, json=body)])
 
-    result = await fn(datasource_id=5, expr='{job="x"}')
+    result = await fn(datasource_uid="loki-uid", expr='{job="x"}')
 
     assert calls["n"] == 2
     assert "hello" in result

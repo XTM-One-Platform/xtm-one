@@ -31,8 +31,9 @@ from __future__ import annotations
 
 import logging
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, ClassVar, Protocol, cast
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -46,10 +47,17 @@ logger = logging.getLogger(__name__)
 CORRELATION_PREFIX = "xtm-ctem-"
 #: What the case shows when no ticketing is declared (never an error).
 NOT_CONNECTED = "No ticketing connected"
+#: The reason a demo copy (#3475) answers: no ticket is read, created or linked for it.
+DEMO_CASE = "A demo case has no ticket"
 #: The settings page a case links to when no ticketing is declared or a sync failed.
 SETTINGS_PATH = "/settings/organization?card=ticketing"
 #: Program defaults (doc 34 section 5), overridden by ``TicketingSync.priority_map``.
+#: A Jira name is only sent when the project's priority scheme offers it
+#: (:meth:`JiraAdapter.resolve_priority`): else the severity takes the scheme's
+#: priority of the same rank (:data:`SEVERITY_RANK`), never a name Jira refuses (#2894).
 DEFAULT_JIRA_PRIORITY = {"P1": "Highest", "P2": "High", "P3": "Medium"}
+#: The rank of each severity in a priority scheme read highest first.
+SEVERITY_RANK = {"P1": 0, "P2": 1, "P3": 2}
 DEFAULT_SERVICENOW_URGENCY = {"P1": "1", "P2": "2", "P3": "3"}
 
 
@@ -63,7 +71,50 @@ FIX_CODES = (
     "choose_servicenow_table",
     "check_servicenow_credentials",
     "relink_case",
+    "fix_ticketing_project",
+    "grant_jira_create_permission",
+    "fix_ticketing_field",
 )
+
+#: The fixes a settings save refuses on (``target_problem``, #2887): the target is
+#: wrong, not the connection. A credential or a network failure never blocks a save.
+TARGET_FIX_CODES = frozenset({"fix_ticketing_project", "grant_jira_create_permission"})
+
+
+def jira_failure(status: int | None, message: str) -> TicketingError:
+    """The typed failure of a Jira call (#2887): a missing project, a missing permission, or the connection.
+
+    404, and a 400 that names the project ("valid project is required", "project ...
+    doesn't exist"), mean the project (or the issue in it) cannot be read; 403 a
+    permission the integration's account lacks; 401, a transport failure and any
+    other answer keep ``reconnect_jira``.
+    """
+    text = message or "Jira did not answer"
+    if status == 404 or (status == 400 and "project" in text.lower()):
+        return TicketingError(
+            text,
+            fix="fix the ticketing project in Settings: it does not exist or cannot be read",
+            fix_code="fix_ticketing_project",
+        )
+    if status == 403:
+        return TicketingError(
+            text,
+            fix="grant the Jira integration's account the permission to create issues in the ticketing project",
+            fix_code="grant_jira_create_permission",
+        )
+    return TicketingError(text, fix="reconnect the Jira integration", fix_code="reconnect_jira")
+
+
+@dataclass(frozen=True)
+class TargetCheck:
+    """Whether the declared ticketing target can take tickets (#2887).
+
+    ``ok`` is ``None`` when the system could not be reached: nothing to judge.
+    """
+
+    ok: bool | None
+    problem: str = ""
+    fix_code: str = ""
 
 
 class TicketingError(Exception):
@@ -92,6 +143,9 @@ class TicketDraft:
     labels: tuple[str, ...] = ()
     record_type: str = ""
     link: str = ""
+    #: The case severity the priority was mapped from (``P1``..``P3``), so an
+    #: adapter can map it again onto the scheme the target accepts.
+    severity: str = ""
 
 
 @dataclass(frozen=True)
@@ -103,6 +157,8 @@ class RemoteTicket:
     status: str
     #: The system's own status name, kept for the case display.
     external_status: str = ""
+    #: The ticket's priority as the system names it (Jira priority, ServiceNow urgency), #3079.
+    priority: str = ""
 
 
 class TicketingAdapter(Protocol):
@@ -136,6 +192,83 @@ def should_create(case: CtemCase, sync: Any) -> bool:
         return False
     wanted = ("P1",) if create_on == "mobilize_p1" else ("P1", "P2")
     return (case.severity or "") in wanted
+
+
+#: Why an agent's ``create`` opened nothing (#2901): the stable code and the sentence the answer carries.
+REFUSED_MANUAL = "create_on_manual"
+REFUSED_SEVERITY = "create_on_severity"
+REFUSED_DAILY_CAP = "daily_cap_reached"
+_KEPT = "The case keeps its Mobilize decision; nothing is lost."
+
+
+def creation_refusal(case: CtemCase, sync: Any) -> dict[str, str] | None:
+    """Whether ``create_on`` keeps the ticket of *case* for a person (#2901), ``None`` when an agent may open it.
+
+    ``manual`` keeps every ticket for a person; ``mobilize_p1`` or
+    ``mobilize_p1_p2`` keep a case whose severity the rule does not cover.
+    """
+    if should_create(case, sync):
+        return None
+    if getattr(sync, "create_on", "mobilize_p1_p2") == "manual":
+        return {
+            "code": REFUSED_MANUAL,
+            "reason": (
+                "the organization's ticketing settings keep ticket creation manual: "
+                f"kept for a person, who opens it from the case. {_KEPT}"
+            ),
+        }
+    return {
+        "code": REFUSED_SEVERITY,
+        "reason": (
+            f"the organization's ticketing settings open tickets by themselves for other severities than "
+            f"{case.severity or 'unset'}: kept for a person, who opens it from the case. {_KEPT}"
+        ),
+    }
+
+
+def day_window(now: datetime) -> tuple[datetime, datetime]:
+    """The UTC day *now* falls in, the window of ``max_tickets_per_day``: its start and its reset time."""
+    start = now.astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    return start, start + timedelta(days=1)
+
+
+async def tickets_opened_since(db: AsyncSession, organization_id: Any, integration: str, since: datetime) -> int:
+    """How many case tickets of *integration* the organization's cases got since *since* (first ``ticket`` events)."""
+    from sqlalchemy import func, select
+
+    found = await db.execute(
+        select(func.count())
+        .select_from(CtemCaseEvent)
+        .join(CtemCase, CtemCase.id == CtemCaseEvent.case_id)
+        .where(
+            CtemCase.organization_id == organization_id,
+            CtemCaseEvent.kind == "ticket",
+            CtemCaseEvent.from_value.is_(None),
+            CtemCaseEvent.at >= since,
+            CtemCaseEvent.evidence.like(f"{integration}:%"),
+        )
+    )
+    return int(found.scalar() or 0)
+
+
+async def cap_refusal(
+    db: AsyncSession, case: CtemCase, sync: Any, *, integration: str, now: datetime
+) -> dict[str, str] | None:
+    """The refusal of an agent's ticket once ``max_tickets_per_day`` is reached (#2901), ``None`` under the cap."""
+    cap = getattr(sync, "max_tickets_per_day", None)
+    if not cap:
+        return None
+    start, resets = day_window(now)
+    if await tickets_opened_since(db, case.organization_id, integration, start) < cap:
+        return None
+    return {
+        "code": REFUSED_DAILY_CAP,
+        "reason": (
+            f"the organization's ticketing settings allow {cap} new tickets a day and the cap is reached: "
+            f"kept until {resets.isoformat()}; a create call after that time opens it. {_KEPT}"
+        ),
+        "resets_at": resets.isoformat(),
+    }
 
 
 #: Status categories each system reports, in order: the first name that matches wins.
@@ -207,8 +340,19 @@ def map_status(name: str, *, status_map: dict[str, str] | None = None, category:
     return "open"
 
 
-def draft_of(case: CtemCase, sync: Any, *, base_url: str = "", provider: str = "jira") -> TicketDraft:
-    """The ticket of *case*: mapped title, description, priority, due date, labels and the link back."""
+def draft_of(
+    case: CtemCase,
+    sync: Any,
+    *,
+    base_url: str = "",
+    provider: str = "jira",
+    preconditions: Sequence[str] = (),
+) -> TicketDraft:
+    """The ticket of *case*: mapped title, description, priority, due date, labels and the link back.
+
+    *preconditions* are the owner checks of the remediation option chosen (#2947), written
+    before the fix line so whoever works the ticket reads them first.
+    """
     link = f"{base_url.rstrip('/')}/xtm-one/ctem/cases/{case.id}" if base_url else ""
     severity = case.severity or ""
     custom = dict(getattr(sync, "priority_map", {}) or {})
@@ -217,8 +361,10 @@ def draft_of(case: CtemCase, sync: Any, *, base_url: str = "", provider: str = "
     due = ""
     if getattr(sync, "due_date_from_sla", True) and case.sla_due_at is not None:
         due = case.sla_due_at.date().isoformat()
-    lines = [
-        f"CTEM case: {case.title}",
+    lines = [f"CTEM case: {case.title}"]
+    if preconditions:
+        lines.append("Before applying (required by the organization): " + "; ".join(preconditions))
+    lines += [
         f"Fix: {case.remediation_kind}" + (f" to {case.fixed_version}" if case.fixed_version else ""),
         f"Severity: {severity or 'not set'}",
         f"Trigger: {case.trigger_path}",
@@ -238,6 +384,7 @@ def draft_of(case: CtemCase, sync: Any, *, base_url: str = "", provider: str = "
         labels=labels,
         record_type=getattr(sync, "record_type", "") or "",
         link=link,
+        severity=severity,
     )
 
 
@@ -278,12 +425,204 @@ def needs_reopen(case: CtemCase, ticket: dict[str, Any]) -> bool:
     return False
 
 
+def is_retired(ticket: object) -> bool:
+    """Whether a ticket entry was taken out of the sync by a relink or a recreate (#3174): history only."""
+    return isinstance(ticket, dict) and bool((ticket.get("sync") or {}).get("retired_at"))
+
+
 def managed_ticket(case: CtemCase) -> dict[str, Any] | None:
-    """The ticket the sync manages on *case* (the newest one carrying a sync record)."""
+    """The ticket the sync manages on *case* (the newest one carrying a sync record, a pending creation and a
+    retired ticket aside)."""
     for ticket in reversed(list(case.tickets or [])):
-        if isinstance(ticket, dict) and ticket.get("sync"):
+        if (
+            isinstance(ticket, dict)
+            and ticket.get("sync")
+            and not is_pending_creation(ticket)
+            and not is_retired(ticket)
+        ):
             return ticket
     return None
+
+
+def retire_ticket(case: CtemCase, ticket: dict[str, Any], now: datetime, *, reason: str) -> None:
+    """Take *ticket* out of the sync and keep it in the case history (#3174). The caller commits.
+
+    Its sync record gets ``retired_at`` and ``retired_reason``; :func:`managed_ticket`
+    skips it from then on, so the next step links or creates the case's new ticket.
+    No ``ticket`` event: the case moves on the new ticket, never on a retirement.
+    """
+    retired = {
+        **ticket,
+        "sync": {**(ticket.get("sync") or {}), "retired_at": now.isoformat(), "retired_reason": reason[:200]},
+    }
+    case.tickets = [retired if t is ticket else (dict(t) if isinstance(t, dict) else t) for t in (case.tickets or [])][
+        -20:
+    ]
+
+
+def of_integration(value: object, integration: str, provider: str) -> bool:
+    """Whether a stored ticket's ``integration`` names the declared one: its id, or its provider key (#3112)."""
+    stored = str(value or "").strip()
+    if not stored:
+        return False
+    return stored == (integration or "").strip() or (bool(provider) and stored.lower() == provider.lower())
+
+
+def recorded_ticket(case: CtemCase, *, integration: str, provider: str, key: str = "") -> dict[str, Any] | None:
+    """The newest ticket written by hand on *case* (``record_ctem_case_ticket``, no sync record) of the declared
+    ticketing integration, the one the sync adopts (#3112); with *key*, that ticket only."""
+    for ticket in reversed(list(case.tickets or [])):
+        if not isinstance(ticket, dict) or ticket.get("sync") or not str(ticket.get("key") or "").strip():
+            continue
+        if key and str(ticket.get("key")) != key:
+            continue
+        if of_integration(ticket.get("integration"), integration, provider):
+            return ticket
+    return None
+
+
+def foreign_tickets(case: CtemCase, *, integration: str, provider: str) -> list[str]:
+    """The recorded tickets of another integration than the declared one (``integration:key``): references only."""
+    return [
+        f"{t.get('integration')}:{t.get('key')}"
+        for t in case.tickets or []
+        if isinstance(t, dict)
+        and not t.get("sync")
+        and str(t.get("key") or "").strip()
+        and not of_integration(t.get("integration"), integration, provider)
+    ]
+
+
+def adopt_recorded_ticket(
+    case: CtemCase, adapter: Any, *, integration: str, now: datetime, key: str = ""
+) -> dict[str, Any] | None:
+    """Link a ticket recorded by hand of the declared integration into the sync (#3112), else ``None``.
+
+    The entry is rewritten in place under the declared integration id with a
+    ``linked`` sync record, so :func:`managed_ticket`, the pull, the push and an
+    inbound status find it; its status is unchanged until the next read, so a
+    ticket that reached done since asks the re-test once. Nothing is created and
+    no ``ticket`` event is raised. The caller commits.
+    """
+    provider = str(getattr(adapter, "provider", "") or "")
+    found = recorded_ticket(case, integration=integration, provider=provider, key=key)
+    if found is None:
+        return None
+    declared = (integration or "").strip() or str(found.get("integration"))
+    adopted = {
+        **found,
+        "integration": declared,
+        "sync": _sync_record("linked", now, adapter, correlation_of(case), adopted=True),
+    }
+    tickets: list[Any] = []
+    for ticket in case.tickets or []:
+        if ticket is found:
+            tickets.append(adopted)
+        elif not (
+            isinstance(ticket, dict) and (ticket.get("integration"), ticket.get("key")) == (declared, found.get("key"))
+        ):
+            tickets.append(dict(ticket) if isinstance(ticket, dict) else ticket)
+    case.tickets = tickets[-20:]
+    _drop_pending_creation(case)
+    return adopted
+
+
+async def declared_integration_key(db: AsyncSession, case: CtemCase, given: str) -> str:
+    """The integration key ``record_ctem_case_ticket`` stores (#3112): the declared ticketing integration's id when
+    *given* names it (its id or its provider key, any case), else *given* unchanged. Never raises."""
+    from app.models.integration import Integration
+    from app.services import organization_context as oc
+
+    value = (given or "").strip()
+    if not value:
+        return value
+    try:
+        row = await oc.current_version(db)
+        if row is None or row.organization_id != case.organization_id:
+            return value
+        declared = (getattr(oc.parse_profile(row.profile).ticketing, "integration", "") or "").strip()
+        if not declared or value == declared:
+            return value
+        found = await db.get(Integration, uuid.UUID(declared))
+    except Exception:
+        logger.debug("CTEM ticket integration kept as given", exc_info=True)
+        return value
+    if found is not None and value.lower() == str(found.provider or "").lower():
+        return declared
+    return value
+
+
+#: The first retry of a failed creation waits this long; each failure doubles it (#2888).
+RETRY_FIRST = timedelta(minutes=5)
+#: The longest wait between two retries of a failed creation (#2888).
+RETRY_MAX = timedelta(hours=6)
+
+
+def is_pending_creation(ticket: object) -> bool:
+    """Whether a ticket entry is a creation that failed after the Mobilize decision (#2888): no key yet."""
+    return isinstance(ticket, dict) and bool((ticket.get("sync") or {}).get("pending_create"))
+
+
+def pending_creation(case: CtemCase) -> dict[str, Any] | None:
+    """The failed creation the scheduled pass retries on *case* (#2888), else ``None``."""
+    for ticket in reversed(list(case.tickets or [])):
+        if isinstance(ticket, dict) and is_pending_creation(ticket):
+            return ticket
+    return None
+
+
+def retry_delay(attempts: int) -> timedelta:
+    """The wait before the next retry after *attempts* failed creations: doubling from 5 minutes, at most 6 hours."""
+    delay: timedelta = RETRY_FIRST * (2 ** max(attempts - 1, 0))
+    return min(delay, RETRY_MAX)
+
+
+def retry_due(ticket: dict[str, Any], now: datetime) -> bool:
+    """Whether the back-off of a pending creation has run out at *now*."""
+    due = _when((ticket.get("sync") or {}).get("next_retry_at"))
+    return due is None or due <= now
+
+
+def _record_failed_creation(
+    case: CtemCase, adapter: Any, correlation: str, exc: TicketingError, *, integration: str, now: datetime
+) -> None:
+    """Keep a creation refused after the Mobilize decision on the case, as a pending entry (#2888).
+
+    One entry per case, replaced at each failure: no key (nothing was created),
+    ``sync.state`` ``error`` with the error, the typed fix and its code, the
+    attempts and when the scheduled pass retries. Written directly, never through
+    ``record_ticket``: it raises no ``ticket`` event, so it neither moves the case
+    nor counts in the daily cap. The caller commits.
+    """
+    previous = pending_creation(case)
+    attempts = int(((previous or {}).get("sync") or {}).get("attempts") or 0) + 1
+    entry = {
+        "integration": (integration or "").strip()[:80],
+        "key": "",
+        "url": None,
+        "status": "open",
+        "at": (previous or {}).get("at") or now.isoformat(),
+        "sync": _sync_record(
+            "error",
+            now,
+            adapter,
+            correlation,
+            pending_create=True,
+            error=str(exc)[:500],
+            fix=exc.fix,
+            fix_code=exc.fix_code,
+            attempts=attempts,
+            next_retry_at=(now + retry_delay(attempts)).isoformat(),
+        ),
+    }
+    kept = [dict(t) for t in (case.tickets or []) if not is_pending_creation(t)]
+    case.tickets = [*kept, entry][-20:]
+
+
+def _drop_pending_creation(case: CtemCase) -> None:
+    """Remove the pending creation entry of *case* once its ticket exists or the case closed (#2888)."""
+    if pending_creation(case) is not None:
+        case.tickets = [dict(t) for t in (case.tickets or []) if not is_pending_creation(t)]
 
 
 def _sync_record(state: str, now: datetime, adapter: Any, correlation: str, **extra: Any) -> dict[str, Any]:
@@ -299,6 +638,12 @@ def _sync_record(state: str, now: datetime, adapter: Any, correlation: str, **ex
 # --- Sync steps (the caller commits) ------------------------------------------
 
 
+#: Why a relink or a recreate changed nothing (#3174), a stable code the case page words in the reader's language.
+RELINK_REFUSALS = ("key_unreadable", "already_linked", "no_ticket_to_replace", "case_not_open", "not_connected")
+#: The relink actions that changed the case (``pending``: the new ticket's creation failed and is retried).
+RELINK_DONE = ("relinked", "created", "pending")
+
+
 @dataclass
 class SyncOutcome:
     """What one sync step did."""
@@ -308,8 +653,12 @@ class SyncOutcome:
     retest_requested: bool = False
     error: str = ""
     notes: list[str] = field(default_factory=list)
-    #: The step :func:`sync_case` took: ``created``, ``pushed``, ``pulled`` or ``none``.
+    #: The step :func:`sync_case` took: ``created``, ``pushed``, ``pulled`` or ``none``; ``relinked`` (#3174).
     action: str = "none"
+    #: Why an agent's ``create`` opened nothing (#2901): ``{code, reason, resets_at?}``, else empty.
+    refused: dict[str, str] = field(default_factory=dict)
+    #: Why a relink or a recreate changed nothing (#3174): one of ``RELINK_REFUSALS``, else empty.
+    code: str = ""
 
 
 async def ensure_ticket(
@@ -321,14 +670,19 @@ async def ensure_ticket(
     integration: str,
     base_url: str = "",
     now: datetime | None = None,
+    preconditions: Sequence[str] = (),
 ) -> SyncOutcome:
-    """Give *case* its ticket, once: the managed ticket, else one found by correlation, else a new one."""
+    """Give *case* its ticket, once: the managed ticket, else one found by correlation, else a new one.
+
+    A refused creation is kept on the case as a pending entry with its error and
+    fix (#2888), which the scheduled pass retries; a success replaces it.
+    """
     now = now or datetime.now(UTC)
     outcome = SyncOutcome()
-    if managed_ticket(case) is not None:
+    if managed_ticket(case) is not None or adopt_recorded_ticket(case, adapter, integration=integration, now=now):
         outcome.notes.append("already linked")
         return outcome
-    draft = draft_of(case, sync, base_url=base_url, provider=adapter.provider)
+    draft = draft_of(case, sync, base_url=base_url, provider=adapter.provider, preconditions=preconditions)
     try:
         remote = await adapter.find(draft.correlation)
         if remote is None:
@@ -337,7 +691,9 @@ async def ensure_ticket(
     except TicketingError as exc:
         outcome.error = str(exc)
         logger.warning("CTEM ticket for case %s not created: %s", case.id, exc)
+        _record_failed_creation(case, adapter, draft.correlation, exc, integration=integration, now=now)
         return outcome
+    _drop_pending_creation(case)
     case_loop.record_ticket(
         db,
         case,
@@ -346,7 +702,9 @@ async def ensure_ticket(
         url=remote.url or None,
         status=remote.status,
         now=now,
-        sync=_sync_record("in_sync", now, adapter, draft.correlation, external_status=remote.external_status),
+        sync=_sync_record(
+            "in_sync", now, adapter, draft.correlation, external_status=remote.external_status, priority=remote.priority
+        ),
     )
     return outcome
 
@@ -382,7 +740,14 @@ async def push_case_state(
                 url=linked.url or None,
                 status=linked.status,
                 now=now,
-                sync=_sync_record("in_sync", now, adapter, correlation, external_status=linked.external_status),
+                sync=_sync_record(
+                    "in_sync",
+                    now,
+                    adapter,
+                    correlation,
+                    external_status=linked.external_status,
+                    priority=linked.priority,
+                ),
             )
             outcome.created = True
             return outcome
@@ -405,6 +770,7 @@ async def push_case_state(
             adapter,
             correlation,
             external_status=remote.external_status,
+            priority=remote.priority,
             closed_by_case=bool(wanted) and not reopen,
         ),
     )
@@ -465,6 +831,7 @@ async def pull_ticket_status(
             adapter,
             correlation,
             external_status=remote.external_status,
+            priority=remote.priority or str((ticket.get("sync") or {}).get("priority") or ""),
             closed_by_case=bool((ticket.get("sync") or {}).get("closed_by_case"))
             and remote.status in ("done", "cancelled"),
         ),
@@ -520,6 +887,18 @@ def _mark(
 # --- Adapters ----------------------------------------------------------------
 
 
+def _jira_field_errors(resp: Any) -> dict[str, str]:
+    """The fields a Jira 400 refused (``errors`` of its body), ``{}`` for any other failure."""
+    if resp is None or getattr(resp, "status_code", 0) != 400:
+        return {}
+    try:
+        body = resp.json()
+    except ValueError:
+        return {}
+    errors = body.get("errors") if isinstance(body, dict) else None
+    return {str(k): str(v) for k, v in errors.items()} if isinstance(errors, dict) else {}
+
+
 class JiraAdapter:
     """Jira Cloud on the provider's REST v3 helpers (``integrations/providers/jira/_common.py``)."""
 
@@ -530,6 +909,9 @@ class JiraAdapter:
         self.headers = headers
         self.project = project
         self.status_map = status_map or {}
+        #: The priority names the project offers, per issue type, read once per
+        #: adapter (one sync pass); ``None`` when the scheme could not be read.
+        self._priorities: dict[str, list[str] | None] = {}
 
     def _browse(self, key: str) -> str:
         return f"{self.base}/browse/{key}" if key else ""
@@ -537,17 +919,136 @@ class JiraAdapter:
     async def _call(self, method: str, path: str, action: str, **kwargs: Any) -> Any:
         from app.integrations.providers.jira._common import api3, jira_request
 
-        resp, err = await jira_request(method, f"{api3(self.base)}/{path}", action, headers=self.headers, **kwargs)
-        if err or resp is None:
-            raise TicketingError(
-                err or f"Jira did not answer to {action}",
-                fix="reconnect the Jira integration",
-                fix_code="reconnect_jira",
-            )
+        # Every status comes back with its response (main #2894): a 400 on a field reads as that field,
+        # a missing project or permission as its target fix (#2887), anything else as the connection.
+        resp, err = await jira_request(
+            method, f"{api3(self.base)}/{path}", action, headers=self.headers, expected_statuses=set(), **kwargs
+        )
+        if err or resp is None or not resp.is_success:
+            refused = _jira_field_errors(resp)
+            fields = {name: text for name, text in refused.items() if name != "project"}
+            if fields:
+                names = ", ".join(sorted(fields))
+                raise TicketingError(
+                    err or f"Jira refused {action}: {names}",
+                    fix=f"fix the Jira field {names} in the ticketing sync settings",
+                    fix_code="fix_ticketing_field",
+                )
+            message = err or f"Jira did not answer to {action}"
+            if "project" in refused:
+                message = f"{message}: project: {refused['project']}"
+            raise jira_failure(resp.status_code if resp is not None else None, message)
         return resp.json() if resp.content else {}
 
+    async def check_target(self) -> TargetCheck:
+        """The project exists and the account holds BROWSE_PROJECTS and CREATE_ISSUES in it (#2887)."""
+        from urllib.parse import quote
+
+        if not self.project:
+            return TargetCheck(ok=True)
+        try:
+            await self._call("get", f"project/{quote(self.project, safe='')}", f"read the project {self.project}")
+            data = await self._call(
+                "get",
+                "mypermissions",
+                f"read the permissions on {self.project}",
+                params={"projectKey": self.project, "permissions": "BROWSE_PROJECTS,CREATE_ISSUES"},
+            )
+        except TicketingError as exc:
+            if exc.fix_code in TARGET_FIX_CODES:
+                return TargetCheck(ok=False, problem=str(exc), fix_code=exc.fix_code)
+            return TargetCheck(ok=None, problem=str(exc), fix_code=exc.fix_code)
+        held = (data or {}).get("permissions") or {}
+        missing = [
+            name for name in ("BROWSE_PROJECTS", "CREATE_ISSUES") if not (held.get(name) or {}).get("havePermission")
+        ]
+        if missing:
+            return TargetCheck(
+                ok=False,
+                problem=f"the Jira integration's account lacks {', '.join(missing)} on the project {self.project}",
+                fix_code="grant_jira_create_permission",
+            )
+        return TargetCheck(ok=True)
+
+    async def allowed_priorities(self, issue_type: str) -> list[str] | None:
+        """The priority names the project accepts on *issue_type*, highest first.
+
+        Read from the create metadata of the project; ``[]`` when the create
+        screen has no priority field, ``None`` when the metadata cannot be read.
+        """
+        name = issue_type or "Task"
+        if name in self._priorities:
+            return self._priorities[name]
+        allowed: list[str] | None = None
+        try:
+            types = await self._call(
+                "get",
+                f"issue/createmeta/{self.project}/issuetypes",
+                f"read the issue types of {self.project}",
+                params={"maxResults": 200},
+            )
+            type_id = next(
+                (
+                    str(row.get("id"))
+                    for row in (types.get("issueTypes") or types.get("values") or [])
+                    if str(row.get("name") or "").casefold() == name.casefold()
+                ),
+                "",
+            )
+            if type_id:
+                meta = await self._call(
+                    "get",
+                    f"issue/createmeta/{self.project}/issuetypes/{type_id}",
+                    f"read the fields of {name} in {self.project}",
+                    params={"maxResults": 200},
+                )
+                allowed = []
+                for row in meta.get("fields") or meta.get("results") or meta.get("values") or []:
+                    if row.get("fieldId") == "priority" or row.get("key") == "priority":
+                        allowed = [str(v.get("name")) for v in row.get("allowedValues") or [] if v.get("name")]
+                        break
+        except TicketingError as exc:
+            logger.warning("Jira priority scheme of %s not read: %s", self.project, exc)
+        self._priorities[name] = allowed
+        return allowed
+
+    async def resolve_priority(self, draft: TicketDraft) -> str:
+        """The priority to send for *draft*: a name the project offers, or ``""`` (none sent).
+
+        The mapped name when the scheme offers it; else the scheme's priority of the
+        severity's rank (P1 the highest, P2 the next, P3 the next); nothing when the
+        scheme cannot be read or has no priority field (#2894).
+        """
+        if not draft.priority:
+            return ""
+        allowed = await self.allowed_priorities(draft.record_type)
+        if not allowed:
+            logger.warning(
+                "CTEM ticket in %s sent without a priority: the project's priority scheme %s",
+                self.project,
+                "could not be read" if allowed is None else "has no priority field",
+            )
+            return ""
+        for name in allowed:
+            if name.casefold() == draft.priority.casefold():
+                return name
+        rank = SEVERITY_RANK.get(draft.severity)
+        if rank is None:
+            logger.warning("CTEM ticket in %s: priority %r not offered, none sent", self.project, draft.priority)
+            return ""
+        chosen = allowed[min(rank, len(allowed) - 1)]
+        logger.info(
+            "CTEM ticket in %s: priority %r not offered, %s takes %r",
+            self.project,
+            draft.priority,
+            draft.severity,
+            chosen,
+        )
+        return chosen
+
     def _remote(self, issue: dict[str, Any]) -> RemoteTicket:
-        status = ((issue.get("fields") or {}).get("status")) or {}
+        fields = issue.get("fields") or {}
+        status = fields.get("status") or {}
         name = str(status.get("name") or "")
         category = str((status.get("statusCategory") or {}).get("key") or "")
         key = str(issue.get("key") or "")
@@ -556,10 +1057,11 @@ class JiraAdapter:
             url=self._browse(key),
             status=map_status(name, status_map=self.status_map, category=category),
             external_status=name,
+            priority=str((fields.get("priority") or {}).get("name") or ""),
         )
 
     async def find(self, correlation: str) -> RemoteTicket | None:
-        body = {"jql": f'labels = "{correlation}"', "fields": ["status"], "maxResults": 1}
+        body = {"jql": f'labels = "{correlation}"', "fields": ["status", "priority"], "maxResults": 1}
         data = await self._call("post", "search/jql", "find the CTEM ticket", json=body)
         issues = data.get("issues") or []
         return self._remote(issues[0]) if issues else None
@@ -574,8 +1076,9 @@ class JiraAdapter:
             "description": text_to_adf(draft.description),
             "labels": [*draft.labels, draft.correlation],
         }
-        if draft.priority:
-            fields["priority"] = {"name": draft.priority}
+        priority = await self.resolve_priority(draft)
+        if priority:
+            fields["priority"] = {"name": priority}
         if draft.due_date:
             fields["duedate"] = draft.due_date
         created = await self._call(
@@ -584,21 +1087,42 @@ class JiraAdapter:
         key = str(created.get("key") or "")
         if not key:
             raise TicketingError("Jira created no issue key")
-        return RemoteTicket(key=key, url=self._browse(key), status="open", external_status="")
+        return RemoteTicket(key=key, url=self._browse(key), status="open", external_status="", priority=priority)
 
     async def update(self, key: str, draft: TicketDraft, *, status: str | None = None) -> RemoteTicket:
         fields: dict[str, Any] = {"summary": draft.title}
-        if draft.priority:
-            fields["priority"] = {"name": draft.priority}
+        priority = await self.resolve_priority(draft)
+        if priority:
+            fields["priority"] = {"name": priority}
         if draft.due_date:
             fields["duedate"] = draft.due_date
-        await self._call("put", f"issue/{key}", f"update {key}", json={"fields": fields})
+        await self._issue_call(key, "put", f"issue/{key}", f"update {key}", json={"fields": fields})
         if status:
             await self._transition(key, status)
         return await self.read_status(key)
 
+    async def _issue_call(self, key: str, method: str, path: str, action: str, **kwargs: Any) -> Any:
+        """A call on the issue *key* (#3174): a 404 there is the issue gone when the project still reads.
+
+        The project is read again (:meth:`check_target`): readable, the failure is
+        ``relink_case`` (relink the case or create a new ticket); missing or not
+        readable, or not reachable, the failure stays as it was.
+        """
+        try:
+            return await self._call(method, path, action, **kwargs)
+        except TicketingError as exc:
+            if exc.fix_code != "fix_ticketing_project":
+                raise
+            if (await self.check_target()).ok is not True:
+                raise
+            raise TicketingError(
+                f"the Jira issue {key} no longer exists: {exc}",
+                fix=f"relink the case or create a new ticket: the issue {key} no longer exists",
+                fix_code="relink_case",
+            ) from exc
+
     async def _transition(self, key: str, status: str) -> None:
-        data = await self._call("get", f"issue/{key}/transitions", f"read the transitions of {key}")
+        data = await self._issue_call(key, "get", f"issue/{key}/transitions", f"read the transitions of {key}")
         for transition in data.get("transitions") or []:
             to = transition.get("to") or {}
             mapped = map_status(
@@ -607,8 +1131,12 @@ class JiraAdapter:
                 category=str((to.get("statusCategory") or {}).get("key") or ""),
             )
             if mapped == status:
-                await self._call(
-                    "post", f"issue/{key}/transitions", f"move {key}", json={"transition": {"id": transition["id"]}}
+                await self._issue_call(
+                    key,
+                    "post",
+                    f"issue/{key}/transitions",
+                    f"move {key}",
+                    json={"transition": {"id": transition["id"]}},
                 )
                 return
         raise TicketingError(
@@ -620,10 +1148,12 @@ class JiraAdapter:
     async def comment(self, key: str, text: str) -> None:
         from app.integrations.providers.jira._common import text_to_adf
 
-        await self._call("post", f"issue/{key}/comment", f"comment on {key}", json={"body": text_to_adf(text)})
+        await self._issue_call(
+            key, "post", f"issue/{key}/comment", f"comment on {key}", json={"body": text_to_adf(text)}
+        )
 
     async def read_status(self, key: str) -> RemoteTicket:
-        data = await self._call("get", f"issue/{key}", f"read {key}", params={"fields": "status"})
+        data = await self._issue_call(key, "get", f"issue/{key}", f"read {key}", params={"fields": "status,priority"})
         return self._remote(data)
 
 
@@ -675,6 +1205,34 @@ class ServiceNowAdapter:
             url=record_url(self.base, self.table, sys_id),
             status=map_status(state, status_map=self.status_map, table=self.table),
             external_status=state,
+            priority=str(rec.get("urgency") or ""),
+        )
+
+    async def check_target(self) -> TargetCheck:
+        """The assignment group, when set, exists by name or sys_id (#2887)."""
+        from app.integrations.providers.servicenow._common import table_url
+
+        if not self.group:
+            return TargetCheck(ok=True)
+        try:
+            rows = await self._call(
+                "get",
+                table_url(self.base, "sys_user_group"),
+                f"read the assignment group {self.group}",
+                params={
+                    "sysparm_query": f"name={self.group}^ORsys_id={self.group}",
+                    "sysparm_limit": 1,
+                    "sysparm_fields": "sys_id",
+                },
+            )
+        except TicketingError as exc:
+            return TargetCheck(ok=None, problem=str(exc), fix_code=exc.fix_code)
+        if isinstance(rows, list) and rows:
+            return TargetCheck(ok=True)
+        return TargetCheck(
+            ok=False,
+            problem=f"the ServiceNow assignment group {self.group!r} does not exist",
+            fix_code="fix_ticketing_project",
         )
 
     def _url(self, sys_id: str = "") -> str:
@@ -687,7 +1245,7 @@ class ServiceNowAdapter:
             "get",
             self._url(),
             action,
-            params={"sysparm_query": query, "sysparm_limit": 1, "sysparm_fields": "sys_id,number,state"},
+            params={"sysparm_query": query, "sysparm_limit": 1, "sysparm_fields": "sys_id,number,state,urgency"},
         )
         return rows[0] if isinstance(rows, list) and rows else None
 
@@ -821,7 +1379,8 @@ async def sync_cases(
         (
             await db.execute(
                 select(CtemCase)
-                .where(CtemCase.organization_id == row.organization_id)
+                # A demo case never opens or syncs an external ticket (#3475).
+                .where(CtemCase.organization_id == row.organization_id, CtemCase.demo.is_(False))
                 .order_by(CtemCase.updated_at.desc())
                 .limit(SYNC_BATCH)
             )
@@ -855,23 +1414,65 @@ async def sync_case(
     events: case_loop.PendingEvents | None = None,
     now: datetime | None = None,
     create: bool = False,
+    by_person: bool = False,
+    preconditions: Sequence[str] = (),
 ) -> SyncOutcome:
     """One sync step on *case*, the one the scheduled pass and the Mobilization tool share. The caller commits.
 
     No managed ticket: create it only on *create*, the Mobilization role's
     call that the gate ``ctem.mobilize`` holds (an open case only); otherwise
-    say whether the settings ask one for this case. A case state the ticket
-    must follow: push it. Otherwise pull the ticket's status, and a ticket
-    that reached done queues the re-test.
+    say whether the settings ask one for this case. ``create_on`` binds an
+    agent's *create* (#2901): ``manual``, a severity the rule does not cover,
+    or ``max_tickets_per_day`` reached opens nothing and answers ``refused``;
+    *by_person* (a person's answered Mobilize decision on the case) creates
+    whatever the rule says. A case state the ticket must follow: push it.
+    Otherwise pull the ticket's status, and a ticket that reached done queues
+    the re-test. A creation that failed after the decision (a pending entry,
+    #2888) is retried by any call once its back-off ran out, until it succeeds
+    or the case leaves the open states; ``find(correlation)`` keeps it to one ticket.
     """
     now = now or datetime.now(UTC)
-    ticket = managed_ticket(case)
+    # A ticket recorded by hand of the declared integration joins the sync at its first step (#3112).
+    ticket = managed_ticket(case) or adopt_recorded_ticket(case, adapter, integration=integration, now=now)
     if ticket is None:
+        pending = pending_creation(case)
+        if pending is not None and case.state not in OPEN_STATES:
+            _drop_pending_creation(case)
+            return SyncOutcome(notes=["the case left the open states: the failed ticket creation is no longer retried"])
+        if pending is not None and not create:
+            # The Mobilize decision was taken and the creation failed (#2888): retry it, the gate already passed.
+            if not retry_due(pending, now):
+                return SyncOutcome(notes=["the failed ticket creation is retried after its back-off"])
+            capped = await cap_refusal(db, case, sync, integration=integration, now=now)
+            if capped:
+                # The daily cap still binds the retry: it waits for the next window, the entry kept.
+                return SyncOutcome(notes=[capped["reason"]], refused=capped)
+            outcome = await ensure_ticket(db, case, adapter, sync, integration=integration, base_url=base_url, now=now)
+            outcome.action = "created"
+            _frame_if_moved(events, case, outcome, now)
+            return outcome
         if not (create and case.state in OPEN_STATES):
             due = case.state in OPEN_STATES and should_create(case, sync)
-            note = "the settings ask a ticket once the case passes Mobilize" if due else "no ticket asked for this case"
-            return SyncOutcome(notes=[note])
-        outcome = await ensure_ticket(db, case, adapter, sync, integration=integration, base_url=base_url, now=now)
+            notes = [
+                f"the recorded ticket {ref} is not of the declared ticketing integration: kept as a reference, not synced"
+                for ref in foreign_tickets(
+                    case, integration=integration, provider=str(getattr(adapter, "provider", ""))
+                )
+            ]
+            if due:
+                notes.append("the settings ask a ticket once the case passes Mobilize")
+            elif not notes:
+                notes.append("no ticket asked for this case")
+            return SyncOutcome(notes=notes)
+        if not by_person:
+            refused = creation_refusal(case, sync) or await cap_refusal(
+                db, case, sync, integration=integration, now=now
+            )
+            if refused:
+                return SyncOutcome(notes=[refused["reason"]], refused=refused)
+        outcome = await ensure_ticket(
+            db, case, adapter, sync, integration=integration, base_url=base_url, now=now, preconditions=preconditions
+        )
         outcome.action = "created"
         _frame_if_moved(events, case, outcome, now)
         return outcome
@@ -886,6 +1487,90 @@ async def sync_case(
     if outcome.retest_requested:
         _raise_retest(events, case, now, db=db)
     _frame_if_moved(events, case, outcome, now)
+    return outcome
+
+
+async def relink_ticket(
+    db: AsyncSession,
+    case: CtemCase,
+    adapter: TicketingAdapter,
+    sync: Any,
+    *,
+    integration: str,
+    key: str = "",
+    base_url: str = "",
+    now: datetime | None = None,
+    by_person: bool = False,
+    preconditions: Sequence[str] = (),
+) -> SyncOutcome:
+    """Give *case* another ticket when its managed one is gone (#3174). The caller commits.
+
+    With *key*: that ticket of the declared integration is read first (a key the
+    system does not know changes nothing), then the managed ticket is retired to
+    the history and *key* becomes the managed ticket, its status pulled. Without:
+    the managed ticket is retired and :func:`ensure_ticket` opens a new one, its
+    ``find(correlation)`` keeping it to one ticket; a refused creation stays a
+    pending entry the scheduled pass retries (#2888). Only an open case gets a new
+    ticket; a linked ticket is taken on any case. A recreate opens a ticket as
+    :func:`sync_case` does: unless *by_person*, ``create_on`` and
+    ``max_tickets_per_day`` (#2901) are applied before the old ticket is retired,
+    so a refusal keeps it; the new ticket carries *preconditions* (#2947).
+    """
+    now = now or datetime.now(UTC)
+    current = managed_ticket(case)
+    wanted = (key or "").strip()
+    if wanted:
+        if current is not None and str(current.get("key")) == wanted:
+            return SyncOutcome(notes=[f"the case is already linked to {wanted}"], code="already_linked")
+        try:
+            remote = await adapter.read_status(wanted)
+        except TicketingError as exc:
+            return SyncOutcome(
+                error=str(exc), notes=[f"{wanted} could not be read: the case keeps its ticket"], code="key_unreadable"
+            )
+        correlation = ((current or {}).get("sync") or {}).get("correlation") or correlation_of(case)
+        if current is not None:
+            retire_ticket(case, current, now, reason=f"relinked to {remote.key}")
+        _drop_pending_creation(case)
+        case_loop.record_ticket(
+            db,
+            case,
+            integration=integration or str((current or {}).get("integration") or ""),
+            key=remote.key,
+            url=remote.url or None,
+            status=remote.status,
+            now=now,
+            sync=_sync_record(
+                "in_sync",
+                now,
+                adapter,
+                correlation,
+                external_status=remote.external_status,
+                priority=remote.priority,
+                relinked_from=str((current or {}).get("key") or "") or None,
+            ),
+        )
+        return SyncOutcome(updated=True, action="relinked", notes=[f"the case is linked to {remote.key}"])
+    if current is None:
+        # The Mobilize gate opens a case's first ticket (sync_case with create): a recreate only replaces one.
+        return SyncOutcome(
+            notes=["the case has no ticket to replace: open its ticket through Mobilize"], code="no_ticket_to_replace"
+        )
+    if case.state not in OPEN_STATES:
+        return SyncOutcome(
+            notes=["the case is not open: link an existing ticket instead of creating one"], code="case_not_open"
+        )
+    if not by_person:
+        refused = creation_refusal(case, sync) or await cap_refusal(db, case, sync, integration=integration, now=now)
+        if refused:
+            return SyncOutcome(notes=[refused["reason"]], refused=refused)
+    retire_ticket(case, current, now, reason="a new ticket was asked")
+    outcome = await ensure_ticket(
+        db, case, adapter, sync, integration=integration, base_url=base_url, now=now, preconditions=preconditions
+    )
+    # created: a new ticket; relinked: the live ticket found by correlation; pending: the creation
+    # failed and stays a pending entry the scheduled pass retries (#2888).
+    outcome.action = "pending" if outcome.error else ("created" if outcome.created else "relinked")
     return outcome
 
 
@@ -905,15 +1590,23 @@ async def sync_one(
     events: case_loop.PendingEvents | None = None,
     base_url: str = "",
     now: datetime | None = None,
+    by_person: bool = False,
+    preconditions: Sequence[str] = (),
+    relink_key: str = "",
+    recreate: bool = False,
 ) -> dict[str, Any]:
     """Sync one case now with the declared ticketing target, for the Mobilization role's tool. The caller commits.
 
-    Answers what was done and the case's ticket with its sync state. No
+    Answers what was done and the case's ticket with its sync state; a
+    creation the settings keep for a person answers ``refused`` (#2901). No
     ticketing declared: ``connected`` false with the reason and the settings
-    link, never an error.
+    link, never an error. *relink_key* or *recreate* (#3174) retire the managed
+    ticket and link that ticket, or open a new one (:func:`relink_ticket`).
     """
     from app.services import organization_context as oc
 
+    if bool(getattr(case, "demo", False)):
+        return {"connected": False, "reason": DEMO_CASE, "settings": SETTINGS_PATH}
     row = await oc.current_version(db)
     if row is None or row.organization_id != case.organization_id:
         return {"connected": False, "reason": NOT_CONNECTED, "settings": SETTINGS_PATH}
@@ -921,18 +1614,35 @@ async def sync_one(
     adapter = await adapter_for(db, profile)
     if isinstance(adapter, str):
         return {"connected": False, "reason": adapter, "settings": SETTINGS_PATH}
-    outcome = await sync_case(
-        db,
-        case,
-        adapter,
-        profile.ticketing.sync,
-        integration=profile.ticketing.integration,
-        base_url=base_url,
-        events=events,
-        now=now,
-        create=create,
-    )
-    return {
+    if relink_key.strip() or recreate:
+        outcome = await relink_ticket(
+            db,
+            case,
+            adapter,
+            profile.ticketing.sync,
+            integration=profile.ticketing.integration,
+            key=relink_key,
+            base_url=base_url,
+            now=now,
+            by_person=by_person,
+            preconditions=preconditions,
+        )
+        _frame_if_moved(events, case, outcome, now or datetime.now(UTC))
+    else:
+        outcome = await sync_case(
+            db,
+            case,
+            adapter,
+            profile.ticketing.sync,
+            integration=profile.ticketing.integration,
+            base_url=base_url,
+            events=events,
+            now=now,
+            create=create,
+            by_person=by_person,
+            preconditions=preconditions,
+        )
+    answer: dict[str, Any] = {
         "connected": True,
         "action": outcome.action,
         "created": outcome.created,
@@ -941,6 +1651,62 @@ async def sync_one(
         "notes": outcome.notes,
         "ticket": managed_ticket(case),
     }
+    if outcome.code:
+        answer["code"] = outcome.code
+    if outcome.refused:
+        answer["refused"] = outcome.refused
+    return answer
+
+
+#: The correlation keys of a case's ``ctem.mobilize`` decision item (``ctem_case_gate_records.GATE_ITEM_PREFIXES``).
+_MOBILIZE_ITEM_PREFIXES = ("ctem:f1:case-mobilize:", "ctem:f2:mobilize:")
+
+
+async def remediation_preconditions(db: AsyncSession, case_id: Any) -> list[str]:
+    """The preconditions of the remediation option last chosen on *case_id* (#2947), read from its outcome note.
+
+    ``decide_ctem_case_remediation`` writes them on the case whoever decided; the
+    ticket the Mobilize step opens carries them. Empty when none was chosen or none given.
+    """
+    from sqlalchemy import select
+
+    from app.models.ctem_case import CtemCaseEvent
+    from app.services import ctem_remediation_decision as decision_rules
+
+    notes = (
+        await db.execute(
+            select(CtemCaseEvent.reason)
+            .where(
+                CtemCaseEvent.case_id == case_id,
+                CtemCaseEvent.kind == "note",
+                CtemCaseEvent.reason.like("Remediation option %"),
+            )
+            .order_by(CtemCaseEvent.at.desc())
+            .limit(1)
+        )
+    ).scalar()
+    return decision_rules.preconditions_of_note(notes)
+
+
+async def mobilize_answered(db: AsyncSession, case_id: Any) -> bool:
+    """Whether a person answered the ``ctem.mobilize`` decision of *case_id* (#2901): their create opens the ticket."""
+    from sqlalchemy import select
+
+    from app.models.decision import Decision
+    from app.models.work_item import WorkItem
+
+    keys = [prefix + str(case_id) for prefix in _MOBILIZE_ITEM_PREFIXES]
+    found = await db.execute(
+        select(Decision.id)
+        .join(WorkItem, WorkItem.id == Decision.source_id)
+        .where(
+            Decision.source_type == "work_item",
+            Decision.status == "answered",
+            WorkItem.correlation_key.in_(keys),
+        )
+        .limit(1)
+    )
+    return found.scalar() is not None
 
 
 def _raise_retest(
@@ -1018,7 +1784,8 @@ async def apply_inbound_status(
         (
             await db.execute(
                 select(CtemCase)
-                .where(CtemCase.organization_id == row.organization_id)
+                # A demo case never opens or syncs an external ticket (#3475).
+                .where(CtemCase.organization_id == row.organization_id, CtemCase.demo.is_(False))
                 .order_by(CtemCase.updated_at.desc())
                 .limit(SYNC_BATCH)
             )
@@ -1026,13 +1793,27 @@ async def apply_inbound_status(
         .scalars()
         .all()
     )
+    source = cast(TicketingAdapter, _InboundSource(provider))
     for case in cases:
         ticket = managed_ticket(case)
-        if ticket is None or str(ticket.get("key")) != key or str(ticket.get("integration")) != str(integration_id):
+        managed = (
+            ticket is not None
+            and str(ticket.get("key")) == key
+            and str(ticket.get("integration")) == str(integration_id)
+        )
+        # A ticket recorded by hand of the declared integration is adopted on its first event (#3112).
+        if not managed and (
+            ticket is not None
+            or recorded_ticket(case, integration=str(integration_id), provider=provider, key=key) is None
+        ):
             continue
         # The case row locked until the caller's commit (#2373): a concurrent tool or loop write
         # of the same case waits, and the ticket moves the state the case is really in.
         case = await case_loop.locked_case(db, case.id) or case
+        if not managed:
+            ticket = adopt_recorded_ticket(case, source, integration=str(integration_id), now=now, key=key)
+            if ticket is None:
+                continue
         remote = RemoteTicket(
             key=key,
             url=str(ticket.get("url") or ""),
@@ -1045,7 +1826,6 @@ async def apply_inbound_status(
             external_status=status_name,
         )
         # The status is given (``remote``): pull_ticket_status reads only the adapter's provider name.
-        source = cast(TicketingAdapter, _InboundSource(provider))
         outcome = await pull_ticket_status(db, case, source, sync, remote=remote, now=now)
         if outcome.retest_requested:
             _raise_retest(events, case, now, db=db)
@@ -1104,7 +1884,7 @@ async def ticketing_target(db: AsyncSession) -> dict[str, Any]:
     row = await oc.current_version(db)
     integration = ""
     if row is not None:
-        target = getattr(oc.parse_profile(row.profile), "ticketing", None)
+        target = getattr(oc.cached_profile(row), "ticketing", None)
         integration = (getattr(target, "integration", "") or "").strip()
     if not integration:
         return {"connected": False, "reason": NOT_CONNECTED, "settings": SETTINGS_PATH}
@@ -1164,26 +1944,122 @@ async def adapter_for(db: AsyncSession, profile: Any) -> TicketingAdapter | str:
     )
 
 
-async def target_problem(db: AsyncSession, profile: Any) -> str | None:
+async def target_problem(db: AsyncSession, profile: Any) -> dict[str, str] | None:
     """Why the profile's ticketing settings cannot be saved, or ``None`` (the settings save calls it).
+
+    The refusal is the 422 ``detail`` as is: ``field`` (the profile path), ``code``
+    (a fix code the settings form words in the reader's language and draws on the
+    field, #2887 UX B1), ``message`` (the English sentence, logs and API clients).
 
     A ServiceNow target takes only a table the sync maps (``SERVICENOW_TABLES``): the
     state numbers differ per table, so another table would read and write wrong states.
+    A declared project (Jira) or assignment group (ServiceNow) is read with the
+    integration's credential (#2887): a project that does not exist or a missing
+    create permission refuses the save on ``ticketing.project``; a credential or
+    network failure is logged and never blocks it.
     """
     from app.models.integration import Integration
 
     target = getattr(profile, "ticketing", None)
     integration_id = (getattr(target, "integration", "") or "").strip()
     record_type = (getattr(getattr(target, "sync", None), "record_type", "") or "").strip()
-    if not integration_id or not record_type:
+    project = (getattr(target, "project", "") or "").strip()
+    if not integration_id:
         return None
     try:
         integration = await db.get(Integration, uuid.UUID(integration_id))
     except ValueError:
         return None
-    if integration is None or integration.provider != "servicenow" or record_type in SERVICENOW_TABLES:
+    if integration is None:
         return None
-    return (
-        f"ticketing.sync.record_type: the ServiceNow table {record_type!r} has no ticketing sync; "
-        f"use one of {', '.join(SERVICENOW_TABLES)}"
-    )
+    if integration.provider == "servicenow" and record_type and record_type not in SERVICENOW_TABLES:
+        return {
+            "field": "ticketing.sync.record_type",
+            "code": "unsupported_record_type",
+            "message": (
+                f"ticketing.sync.record_type: the ServiceNow table {record_type!r} has no ticketing sync; "
+                f"use one of {', '.join(SERVICENOW_TABLES)}"
+            ),
+        }
+    if integration.provider == "jira":
+        priority = await _jira_priority_problem(db, profile)
+        if priority:
+            return priority
+    if not project or integration.provider not in ADAPTERS:
+        return None
+    checked = await check_target(db, profile)
+    if checked.ok is False:
+        return {
+            "field": "ticketing.project",
+            "code": checked.fix_code or "fix_ticketing_project",
+            "project": project,
+            "message": f"ticketing.project: {checked.problem}",
+        }
+    return None
+
+
+async def check_target(db: AsyncSession, profile: Any) -> TargetCheck:
+    """Whether the declared ticketing target can take tickets (#2887), for the save and Platform Health.
+
+    ``ok`` ``None``: nothing to judge (no target, no credential, the system unreachable).
+    """
+    try:
+        adapter = await adapter_for(db, profile)
+        if isinstance(adapter, str):
+            return TargetCheck(ok=None, problem=adapter)
+        check = getattr(adapter, "check_target", None)
+        if check is None:
+            return TargetCheck(ok=None)
+        return cast(TargetCheck, await check())
+    except Exception:
+        logger.warning("CTEM ticketing target not checked", exc_info=True)
+        return TargetCheck(ok=None)
+
+
+async def priority_options(adapter: Any, sync: Any) -> dict[str, Any]:
+    """The provider, its default priority names and, on Jira, the names the project offers (#3079).
+
+    ``allowed`` is ``None`` when the project's scheme could not be read, with ``allowed_note`` saying so.
+    """
+    answer: dict[str, Any] = {"provider": adapter.provider}
+    if isinstance(adapter, JiraAdapter):
+        record_type = getattr(sync, "record_type", "") or "Task"
+        answer["defaults"] = dict(DEFAULT_JIRA_PRIORITY)
+        answer["record_type"] = record_type
+        answer["allowed"] = await adapter.allowed_priorities(record_type)
+        if answer["allowed"] is None:
+            answer["allowed_note"] = "the project's priority scheme could not be read"
+    else:
+        answer["defaults"] = dict(DEFAULT_SERVICENOW_URGENCY)
+    return answer
+
+
+async def _jira_priority_problem(db: AsyncSession, profile: Any) -> dict[str, str] | None:
+    """The first ``priority_map`` value the Jira project does not offer, named with the allowed ones (#2894).
+
+    Only a scheme read from the project refuses a save: a scheme that cannot be
+    read (network, credential) is logged and the save goes on.
+    """
+    sync = getattr(getattr(profile, "ticketing", None), "sync", None)
+    custom = {k: str(v).strip() for k, v in (getattr(sync, "priority_map", {}) or {}).items() if str(v or "").strip()}
+    if not custom:
+        return None
+    adapter = await adapter_for(db, profile)
+    if not isinstance(adapter, JiraAdapter):
+        return None
+    allowed = await adapter.allowed_priorities(getattr(sync, "record_type", "") or "")
+    if not allowed:
+        logger.warning("Jira priority map of %s not checked: no priority scheme read", adapter.project)
+        return None
+    offered = {name.casefold() for name in allowed}
+    for severity in sorted(custom):
+        if custom[severity].casefold() not in offered:
+            return {
+                "field": f"ticketing.sync.priority_map.{severity}",
+                "code": "unsupported_priority",
+                "message": (
+                    f"ticketing.sync.priority_map.{severity}: the Jira project {adapter.project} has no priority "
+                    f"{custom[severity]!r}; use one of {', '.join(allowed)}"
+                ),
+            }
+    return None

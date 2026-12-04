@@ -330,8 +330,12 @@ async def load_task_replay(
     conversation_id: Any = None,
     user_id: Any = None,
     assignment_run_id: Any = None,
+    code_interpreter: bool = False,
 ) -> TaskReplay:
     """The checkpointed work of an earlier attempt of *task_id*, ready to replay.
+
+    *code_interpreter*: the resumed attempt can call the code interpreter, so
+    the resume note names ``attachments/`` (``turn_checkpoint.resume_note``).
 
     *conversation_id* (else *assignment_run_id*) and *user_id* name the
     sandbox workspace the task runs in (the delegating conversation's, or an
@@ -399,10 +403,18 @@ async def load_task_replay(
 
         # Whether each recording the cut segment started was created, so the note names it.
         await resume_landed.judge_for_resume(in_flight, conversation_id, user_id)
+    # A cut result whose whole text the checkpoint holds becomes a file the resumed attempt reads (#2689),
+    # in the scope it reads files from: the delegating conversation, else the run.
+    resumed = await turn_checkpoint.keep_wholes(
+        resumed,
+        user_id=user_id,
+        conversation_id=str(conversation_id) if conversation_id is not None else None,
+        run_id=str(assignment_run_id) if conversation_id is None and assignment_run_id is not None else None,
+    )
     # A file the note names is one the resumed attempt can open (#11847).
     resumed = replace(resumed, spilled=await turn_checkpoint.readable_spills(resumed.spilled, user_id))
-    note = turn_checkpoint.resume_note(resumed, workspace=workspace)
-    history = [*messages, *([note] if note is not None else [])]
+    note = turn_checkpoint.resume_note(resumed, workspace=workspace, code_interpreter=code_interpreter)
+    history = [*resumed.messages, *([note] if note is not None else [])]
     # Kept by this attempt's checkpoint: a later resume replays it, its in-flight line included.
     resumed = resumed.with_note(note)
     turn_id = stored.get("turn_id") if isinstance(stored, dict) else None
@@ -412,6 +424,76 @@ async def load_task_replay(
         turn_id=turn_id if isinstance(turn_id, str) else None,
         stored_completed_calls=completed,
     )
+
+
+async def stored_completed_calls(task_id: Any) -> int:
+    """The cumulative tool calls the checkpoint of *task_id* records, without replaying it; 0 when none.
+
+    For a caller that ends a started task without running it again (#3574): it needs the count, never
+    the rounds. An unreadable or absent checkpoint reads 0.
+    """
+    try:
+        client = await _redis()
+        raw = await client.get(checkpoint_key(task_id))
+        stored = json.loads(raw) if raw else None
+    except Exception as exc:
+        logger.debug(
+            "Could not read the checkpoint count of background task %s: %s", task_id, format_exception_message(exc)
+        )
+        return 0
+    found = _count(stored.get(COMPLETED_CALLS_KEY)) if isinstance(stored, dict) else None
+    return found or 0
+
+
+def recorded_completed_calls(metadata: dict[str, Any] | None) -> int:
+    """The most tool calls a task's recorded resumes say it had completed; 0 when none (#3574)."""
+    return max((_calls(resume) for resume in resumes_of(metadata)), default=0)
+
+
+@dataclass(frozen=True)
+class CheckpointedPartial:
+    """What a task's checkpoint holds of its work so far, read at its cancel (#3568)."""
+
+    #: The calls the task completed in all its attempts (the stored count, never below the replayed rounds).
+    completed_calls: int = 0
+    #: The text of its last assistant message that holds any.
+    text: str = ""
+    #: The completed rounds, in the shape ``serialize_messages`` stores a run's log in.
+    entries: tuple[dict[str, Any], ...] = ()
+
+
+async def read_checkpointed_partial(task_id: Any) -> CheckpointedPartial:
+    """The work *task_id*'s checkpoint holds, for a cancel that keeps it (#3568).
+
+    Read-only and never raises: an absent or unreadable checkpoint is an empty
+    partial. The worker still running the turn, if any, writes the fuller
+    version at its own terminal write.
+    """
+    try:
+        client = await _redis()
+        raw = await client.get(checkpoint_key(task_id))
+        if not raw:
+            return CheckpointedPartial()
+        stored = json.loads(raw)
+        if not isinstance(stored, dict):
+            return CheckpointedPartial()
+        entries = [
+            entry
+            for entry in stored.get("entries") or ()
+            if isinstance(entry, dict) and entry.get("role") in ("assistant", "tool", "user")
+        ]
+        answered = sum(1 for entry in entries if entry.get("role") == "tool")
+        calls = max(_count(stored.get(COMPLETED_CALLS_KEY)) or 0, answered)
+        text = ""
+        for entry in reversed(entries):
+            content = entry.get("content")
+            if entry.get("role") == "assistant" and isinstance(content, str) and content.strip():
+                text = content.strip()
+                break
+        return CheckpointedPartial(completed_calls=calls, text=text, entries=tuple(entries))
+    except Exception as exc:
+        logger.debug("Checkpoint of cancelled task %s not read: %s", task_id, format_exception_message(exc))
+        return CheckpointedPartial()
 
 
 async def discard_task_checkpoint(task_id: Any) -> None:

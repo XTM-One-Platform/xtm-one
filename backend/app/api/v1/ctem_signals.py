@@ -16,7 +16,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -118,22 +118,46 @@ async def list_ctem_signal_paths(
     """
     _require_xtm_one()
     from app.services import ctem_webhook_sources as webhook_sources
-    from app.services.ctem_signal_sources import bound_sources
+    from app.services.ctem_signal_sources import bound_sources, provider_integrations
 
     primary = await get_primary(db)
     counts: dict[str, dict[str, int]] = {}
     activity: dict[str, dict[str, Any]] = {}
     by_source: dict[str, dict[str, dict[str, Any]]] = {}
+    quiet: dict[str, dict[str, Any]] = {}
     if primary is not None:
+        from app.services.ctem_attack_surface import quiet_reasons
+
         reader = await _reader(db, user)
         counts = await signals.counts_by_path(db, organization_id=primary.id, recorded_by=reader)
         since = datetime.now(UTC) - timedelta(days=30)
         activity = await signals.activity_by_path(db, organization_id=primary.id, recorded_by=reader, since=since)
-        by_source = await signals.activity_by_source(db, organization_id=primary.id, recorded_by=reader, since=since)
+        by_source = await signals.cached_activity_by_source(
+            db, organization_id=primary.id, recorded_by=reader, since=since
+        )
+        from app.services import ctem_signal_purge
+
+        job = await ctem_signal_purge.read_status() or {}
+        replaying = job.get("state") == "running" and bool(job.get("resync"))
+        quiet = await quiet_reasons(db, primary.id, resync_running=replaying)
     bound = await bound_sources(db, user.id)
+    # #2736: each source names the integrations it reads, with their own state and switch.
+    bound.integrations = await provider_integrations(db, user.id)
     webhooks = webhook_sources.path_sources_of(await webhook_sources.list_sources(db))
+    # #2642: path 6's own inventory evaluation says why the path records nothing.
+    from app.services.ctem_inventory_staleness import last_outcome
+
+    evaluations = {"stale_asset": await last_outcome()}
     return {
-        "paths": signals.path_catalog(counts, bound=bound, activity=activity, by_source=by_source, webhooks=webhooks)
+        "paths": signals.path_catalog(
+            counts,
+            bound=bound,
+            activity=activity,
+            by_source=by_source,
+            webhooks=webhooks,
+            quiet=quiet,
+            evaluations=evaluations,
+        )
     }
 
 
@@ -159,11 +183,17 @@ async def list_ctem_signal_sources(
     _require_xtm_one()
     from sqlalchemy import select
 
+    from app.models.assignment import Assignment
     from app.models.ctem_signal_source import CtemSignalSource
     from app.models.integration import Integration
     from app.services import ctem_platform_sources as platform_sources
+    from app.services.integration_tools import get_integration_public_url
+    from app.services.opencti_trigger_provisioning import legacy_pending
 
     providers = sorted({p for p, _ in platform_sources.PROVISIONED})
+    # Legacy Threat response objects XTM One still holds, per OpenCTI integration (#2627): the
+    # "Remove legacy OpenCTI objects" action shows only while some are left.
+    pending = await legacy_pending(db)
     integrations = (
         (
             await db.execute(
@@ -177,7 +207,13 @@ async def list_ctem_signal_sources(
         (r.provider, r.kind, str(r.integration_id)): r
         for r in (await db.execute(select(CtemSignalSource))).scalars().all()
     }
+    configs = (
+        (await db.execute(select(Assignment.trigger_config).where(Assignment.trigger_type == "integration_event")))
+        .scalars()
+        .all()
+    )
     out: list[dict[str, Any]] = []
+    names: dict[str, str | None] = {}
     for (provider, kind), spec in platform_sources.PROVISIONED.items():
         for integration in integrations:
             if integration.provider != provider:
@@ -198,11 +234,28 @@ async def list_ctem_signal_sources(
                     "reason_code": None,
                     "reason_params": {},
                     "checked_at": None,
+                    "objects": [],
+                    "feeds": platform_sources.fed_paths(provider, kind),
                 }
             )
+            # "Runs as" of the source row (#2650).
+            run_as_id = item.get("run_as_user_id")
+            if run_as_id and run_as_id not in names:
+                person = await db.get(User, uuid.UUID(run_as_id))
+                names[run_as_id] = (getattr(person, "full_name", None) or person.email) if person else None
+            item["run_as_name"] = names.get(run_as_id) if run_as_id else None
             item["integration_name"] = integration.name
+            # The platform's web UI host, for the Open in links of its objects (#2583 point 2).
+            item["integration_url"] = get_integration_public_url(integration)
             item["integration_connected"] = integration.status == "connected"
             item["label"] = spec.label
+            # #2640: the objects the fleets provisioned on the same integration are listed apart, with
+            # their owner, once per integration (on its listener row); a source row counts only its own.
+            others = platform_sources.fleet_objects(configs, provider, str(integration.id))
+            item["objects"] = platform_sources.with_shared_events(item.get("objects") or [], others)
+            item["fleet_objects"] = others if kind == "listener" else []
+            if provider == "opencti":
+                item["legacy_pending"] = pending.get(str(integration.id), 0)
             out.append(item)
     return {"sources": out}
 
@@ -220,14 +273,20 @@ async def enable_ctem_signal_source(
     """
     _require_xtm_one()
     from app.services import ctem_platform_sources as platform_sources
+    from app.services import module_run_as
 
+    # #2650: the user chosen in the "Act in <module> as" dialog, checked before any object is made.
+    try:
+        run_as = await module_run_as.resolve(db, actor=user, raw=body.run_as_user_id, providers=[body.provider])
+    except module_run_as.RunAsRefusedError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from None
     try:
         row = await platform_sources.enable(
             db,
             provider=body.provider,
             kind=body.kind,
             integration_id=body.integration_id,
-            run_as_user_id=body.run_as_user_id,
+            run_as_user_id=run_as,
         )
     except platform_sources.SourceRefusedError as exc:
         await db.commit()
@@ -254,6 +313,26 @@ async def disable_ctem_signal_source(
     await platform_sources.disable(db, row)
     await db.commit()
     return platform_sources.to_dict(row)
+
+
+@router.post("/sources/legacy-opencti-objects")
+async def remove_legacy_opencti_objects(
+    dry_run: bool = Query(True, description="List what would be removed without removing it"),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Remove legacy OpenCTI objects (#2583 point 4): the Threat response triggers, playbooks and
+    notifiers left in OpenCTI, per integration a Signals source is on for; ``dry_run`` (default) lists them.
+
+    A holder whose objects are removed while its Signals source is not connected yet provisions them
+    again at its next pass, so no delivery is lost.
+    """
+    _require_xtm_one()
+    from app.services.opencti_trigger_provisioning import legacy_cleanup
+
+    report = await legacy_cleanup(db, dry_run=dry_run)
+    await db.commit()
+    return {"dry_run": dry_run, "integrations": report}
 
 
 class WebhookMapping(BaseModel):
@@ -419,11 +498,18 @@ async def delete_ctem_webhook_source(
 @router.get("")
 async def list_ctem_signals(
     state: SignalState | None = Query(default=None),
-    trigger_path: TriggerPath | None = Query(default=None),
+    trigger_path: list[TriggerPath] | None = Query(default=None),
     lens: Lens | None = Query(default=None),
     case_id: uuid.UUID | None = Query(default=None),
-    source_provider: str | None = Query(default=None, max_length=40),
+    source_provider: list[str] | None = Query(default=None),
     since: datetime | None = Query(default=None),
+    q: str | None = Query(default=None, max_length=signals.MAX_SEARCH_CHARS),
+    sort: Literal[signals.SIGNAL_SORTS] | None = Query(default=None),  # type: ignore[valid-type]
+    direction: Literal["asc", "desc"] | None = Query(default=None),
+    facets: bool = Query(default=False, description="Also answer the Filters panel's counts (#3158)"),
+    view: Literal["full", "row"] = Query(
+        default="full", description="row: the compact list shape, no decision record or evidence body (#3158)"
+    ),
     limit: int = Query(default=50, ge=1, le=signals.MAX_PAGE),
     offset: int = Query(default=0, ge=0),
     db: AsyncSession = Depends(get_db),
@@ -431,26 +517,58 @@ async def list_ctem_signals(
 ) -> dict[str, Any]:
     """One page of signals, newest sighting first, with the total and the counts by state.
 
-    ``source_provider`` keeps one provider; ``since`` keeps the signals last seen at or after it (#1782).
+    ``trigger_path`` and ``source_provider`` take several values (repeat the parameter, #3158);
+    ``since`` keeps the signals last seen at or after it (#1782); ``q`` searches the subject, the
+    source and the type; ``sort`` and ``direction`` order the page. ``view=row`` answers the
+    compact row (:func:`ctem_signals.to_row_dict`, about 1 KB instead of up to 75 KB: the decision
+    record is read by id). ``facets=true`` adds
+    ``facets`` (:func:`ctem_signals.signal_facets`): the counts per trigger path, source and state
+    the Signals table's Filters panel and state tabs draw, complete whatever the page.
     """
     _require_xtm_one()
+    if source_provider and any(len(p) > 40 for p in source_provider):
+        raise HTTPException(status_code=422, detail="source_provider takes at most 40 characters")
     primary = await get_primary(db)
     if primary is None:
-        return {"total": 0, "counts": {s: 0 for s in SIGNAL_STATES}, "signals": []}
+        empty: dict[str, Any] = {"total": 0, "counts": {s: 0 for s in SIGNAL_STATES}, "signals": []}
+        if facets:
+            empty["facets"] = {"trigger_path": {}, "source": {}, "state": {s: 0 for s in SIGNAL_STATES}}
+        return empty
+    reader = await _reader(db, user)
+    since = since if since is None or since.tzinfo else since.replace(tzinfo=UTC)
     rows, total, counts = await signals.list_signals(
         db,
         organization_id=primary.id,
-        recorded_by=await _reader(db, user),
+        recorded_by=reader,
         state=state,
-        trigger_path=trigger_path,
+        trigger_path=list(trigger_path or []),
         lens=lens,
         case_id=case_id,
-        source_provider=source_provider,
-        since=since if since is None or since.tzinfo else since.replace(tzinfo=UTC),
+        source_provider=list(source_provider or []),
+        since=since,
+        q=q,
+        sort=sort,
+        direction=direction,
         limit=limit,
         offset=offset,
+        compact=view == "row",
     )
-    return {"total": total, "counts": counts, "signals": [signals.to_dict(r) for r in rows]}
+    shaped = rows if view == "row" else [signals.to_dict(r) for r in rows]
+    out: dict[str, Any] = {"total": total, "counts": counts, "signals": shaped}
+    if facets:
+        out["facets"] = await signals.signal_facets(
+            db,
+            organization_id=primary.id,
+            recorded_by=reader,
+            state=state,
+            trigger_path=list(trigger_path or []),
+            source_provider=list(source_provider or []),
+            q=q,
+            lens=lens,
+            case_id=case_id,
+            since=since,
+        )
+    return out
 
 
 @router.post("")
@@ -487,6 +605,14 @@ async def record_ctem_signal(
             recorded_via="api",
             recorded_by=str(user.id),
         )
+    except signals.SignalIntakePausedError as exc:
+        # #2820: a short, retryable pause, not a bad body: 503 with Retry-After and the machine code.
+        raise HTTPException(
+            status_code=503,
+            # #2821: kept true means the platform records it once intake reopens; the caller need not retry.
+            detail={"code": exc.code, "retry_after": exc.retry_after, "kept": exc.kept, "message": str(exc)},
+            headers={"Retry-After": str(exc.retry_after)},
+        ) from exc
     except signals.SignalError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     pending = await scope_gate.evaluate_after_record(db, row, created=created)
@@ -496,20 +622,43 @@ async def record_ctem_signal(
     return {"created": created, "signal": signals.to_dict(row)}
 
 
+class SignalEvaluatePage(BaseModel):
+    """One page of the evaluation of the open signals (#2882); every field optional."""
+
+    #: One gated state alone (a held-signal recheck: ``watchlist``); every gated state when left out.
+    state: Literal[scope_gate.GATED_STATES] | None = None  # type: ignore[valid-type]
+    #: Rows per call, oldest id first; the answer's ``next_cursor`` continues the selection.
+    limit: int = Field(default=scope_gate.TRIAGE_PAGE, ge=1, le=scope_gate.MAX_BULK)
+    cursor: uuid.UUID | None = None
+
+
 @router.post("/evaluate")
 async def evaluate_ctem_signals(
+    body: SignalEvaluatePage | None = None,
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(require_admin),
 ) -> dict[str, Any]:
-    """Run the reconcile and scope gate again on every open signal (after a policy change); counts by state."""
+    """Run the reconcile and scope gate again on the open signals (after a policy change), one page per call.
+
+    #2882: each call decides at most ``limit`` rows after ``cursor`` within a deadline, commits
+    them and answers ``evaluated``, ``counts``, ``deferred``, ``total``, ``next_cursor`` and
+    ``truncated``; the caller posts again with ``next_cursor`` until it is null.
+    """
     _require_xtm_one()
+    page = body or SignalEvaluatePage()
     pending = case_loop.PendingEvents()
-    counts = await scope_gate.evaluate_open(
-        db, organization_id=await _organization_id(db), user_id=admin.id, events=pending
+    answer = await scope_gate.evaluate_open(
+        db,
+        organization_id=await _organization_id(db),
+        user_id=admin.id,
+        events=pending,
+        state=page.state,
+        limit=page.limit,
+        cursor=str(page.cursor) if page.cursor else None,
     )
     await db.commit()
     await case_loop.publish_pending(pending)  # ctem_signal.triaged per changed verdict (#1409)
-    return {"evaluated": sum(counts.values()), "counts": counts}
+    return answer
 
 
 class SignalPurge(BaseModel):
@@ -521,25 +670,51 @@ class SignalPurge(BaseModel):
     #: The resync read window per route in days (#2578); a route left out takes its default,
     #: ``null`` on an inside-state route is no age limit. Validated by the server.
     resync_windows: dict[str, int | None] | None = None
+    #: Per resync route or pass (#2745): ``{enabled, window, unit}``, each optional. ``enabled``
+    #: false leaves it out of the resync (not queried at all); ``unit`` is ``days`` (default) or
+    #: ``hours``. Overlaid on ``resync_windows``; validated by the server.
+    resync_sources: dict[str, dict[str, Any]] | None = None
+    #: ``keep`` (default) leaves the OpenCTI and OpenAEV objects the purged cases created;
+    #: ``remove`` deletes those nobody changed since (#2857).
+    module_artifacts: Literal["keep", "remove"] = "keep"
+    #: True (default): the signals whose provider is `manual` (#2971), which no route reads again, are
+    #: recorded again through the normal intake once the delete is over (#2880).
+    keep_manual: bool = True
 
 
 @router.get("/purge")
 async def get_ctem_signal_purge(
+    response: Response,
     db: AsyncSession = Depends(get_db),
     _admin: User = Depends(require_admin),
 ) -> dict[str, Any]:
-    """What a purge would delete now (``{signals, cases}``), the confirmation word, the resync routes
-    with their default windows (#2578), and the running or last job."""
+    """What a purge would delete now (``{signals, cases}``), the module artifacts a ``remove`` purge
+    would consider per module (#2857), the confirmation word, the resync routes with their default
+    windows (#2578), and the running or last job. The ``Server-Timing`` header names the time of
+    each read (#3164)."""
     _require_xtm_one()
+    from app.services import ctem_cases_view as view_of
     from app.services import ctem_signal_purge as purge
     from app.services import ctem_signal_resync as resync
 
+    phases = view_of.start_timing()
+    async with view_of.timed("job"):
+        job = await purge.read_status()
+    async with view_of.timed("counts"):
+        counts = await purge.counts(db)
+    async with view_of.timed("artifacts"):
+        artifact_counts = await purge.read_artifact_counts(db)
+    response.headers["Server-Timing"] = view_of.server_timing(phases)
     return {
-        "counts": await purge.counts(db),
+        "counts": counts,
+        "artifact_counts": artifact_counts,
         "confirm_word": purge.CONFIRM_WORD,
         "resync_routes": resync.describe_windows(),
         "resync_max_days": resync.MAX_WINDOW_DAYS,
-        "job": await purge.read_status(),
+        "resync_units": list(resync.UNITS),
+        "job": job,
+        # #3058: whether the last job's cut resync can be resumed, and on which routes.
+        "resume": purge.resume_view(job),
     }
 
 
@@ -562,15 +737,126 @@ async def purge_ctem_signals(
         raise HTTPException(status_code=422, detail=f"Type {purge.CONFIRM_WORD} to confirm the purge")
     from app.services import ctem_signal_resync
 
+    windows: dict[str, int | None] | None = None
+    planned: dict[str, Any] = {}
     try:
-        windows = ctem_signal_resync.validate_windows(body.resync_windows) if body.resync else None
+        if body.resync and body.resync_sources is not None:
+            planned = ctem_signal_resync.plan(body.resync_windows, body.resync_sources)
+            windows = planned["windows"]
+        elif body.resync:
+            windows = ctem_signal_resync.validate_windows(body.resync_windows)
     except ctem_signal_resync.WindowError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
     try:
-        job = await purge.start(admin, resync=body.resync, windows=windows)
+        job = await purge.start(
+            admin,
+            resync=body.resync,
+            windows=windows,
+            spans=planned.get("spans"),
+            skip=planned.get("skip"),
+            module_artifacts=body.module_artifacts,
+            keep_manual=body.keep_manual,
+        )
     except purge.PurgeBusyError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from None
     return {"job": job}
+
+
+class SignalResyncResume(BaseModel):
+    """Resume the cut resync of the last purge job (#3058): its id and the typed confirmation word."""
+
+    job_id: str = Field(max_length=64)
+    confirm: str = Field(max_length=40)
+
+
+@router.post("/purge/resume-resync", status_code=202)
+async def resume_ctem_signal_resync(
+    body: SignalResyncResume,
+    admin: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Run again only the resync step of the last failed purge job, on the routes it did not finish (#3058).
+
+    Administrators only. Deletes nothing: the routes already in ``counts.paths`` are skipped.
+    422 without the confirmation word, 409 when the job cannot be resumed (a job runs, the last
+    job is done or had no resync, another job id). Answers the job's status; ``GET /purge`` follows it.
+    """
+    _require_xtm_one()
+    from app.services import ctem_signal_purge as purge
+
+    if body.confirm.strip() != purge.RESUME_CONFIRM_WORD:
+        raise HTTPException(status_code=422, detail=f"Type {purge.RESUME_CONFIRM_WORD} to confirm the resume")
+    try:
+        job = await purge.resume_resync(admin, body.job_id)
+    except purge.ResumeRefusedError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    return {"job": job}
+
+
+class SignalRoutesResync(BaseModel):
+    """Resync chosen routes with no purge (#3217): the routes, their windows, the typed confirmation word."""
+
+    confirm: str = Field(max_length=40)
+    #: ``ROUTE_KEYS`` entries (``resync_routes`` of ``GET /purge``); every other route and pass is left out.
+    routes: list[str] = Field(min_length=1, max_length=32)
+    #: Per chosen route: ``{window, unit}`` as the purge dialog's ``resync_sources``; a route left out takes its default.
+    sources: dict[str, dict[str, Any]] | None = None
+
+
+@router.post("/resync", status_code=202)
+async def resync_ctem_signal_routes(
+    body: SignalRoutesResync,
+    admin: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Replay chosen routes now, deleting nothing (#3217), administrators only.
+
+    Each replayed entity is a sighting of its known signal (same dedupe key): evidence merged,
+    label refreshed, ``to_validate`` and ``watchlist`` rows decided again. 422 without the word or on
+    an unknown route or window, 409 while a purge or a resync runs. ``GET /purge`` follows the job.
+    """
+    _require_xtm_one()
+    from app.services import ctem_signal_purge as purge
+    from app.services import ctem_signal_resync
+
+    if body.confirm.strip() != purge.RESYNC_CONFIRM_WORD:
+        raise HTTPException(status_code=422, detail=f"Type {purge.RESYNC_CONFIRM_WORD} to confirm the resync")
+    try:
+        planned = purge.routes_plan(body.routes, body.sources)
+    except ctem_signal_resync.WindowError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    try:
+        job = await purge.start_routes_resync(admin, planned)
+    except purge.ResyncRefusedError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    return {"job": job}
+
+
+class SignalPurgeLockClear(BaseModel):
+    """Clear the lock a dead purge job left behind (#3140): the typed confirmation word."""
+
+    confirm: str = Field(max_length=40)
+
+
+@router.post("/purge/clear-lock")
+async def clear_ctem_signal_purge_lock(
+    body: SignalPurgeLockClear,
+    admin: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Remove the job lock and intake pause of a dead purge job, administrators only (#3140).
+
+    422 without the confirmation word, 409 while a live job holds the lock (a liveness key, or an
+    older build's job whose status still moves). Answers ``{lock, pause, job}``; the job reads
+    interrupted and, when its resync was cut, resumable.
+    """
+    _require_xtm_one()
+    from app.services import ctem_signal_purge as purge
+
+    if body.confirm.strip() != purge.CLEAR_LOCK_CONFIRM_WORD:
+        raise HTTPException(status_code=422, detail=f"Type {purge.CLEAR_LOCK_CONFIRM_WORD} to clear the lock")
+    try:
+        answer = await purge.clear_dead_lock(admin)
+    except purge.ClearLockRefusedError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    return {**answer, "resume": purge.resume_view(answer.get("job"))}
 
 
 @router.get("/attack-surface/passes")
@@ -622,6 +908,52 @@ async def repair_attack_surface_new_hosts(
     return result
 
 
+@router.post("/attack-surface/reraise-baseline")
+async def reraise_attack_surface_baseline(
+    body: SurfaceRepair,
+    db: AsyncSession = Depends(get_db),
+    _admin: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Raise as a drift every undeclared, in-scope baseline host the latest pass saw (#2969).
+
+    One-off repair, administrators: a host that joined the baseline silently (withheld, or
+    whose signal an older purge deleted) comes back dated now. ``dry_run`` answers the hosts.
+    """
+    _require_xtm_one()
+    from app.services import ctem_attack_surface as surface
+
+    result = await surface.reraise_baseline(db, await _organization_id(db), dry_run=body.dry_run)
+    await db.commit()
+    pending = result.pop("pending", None)
+    if pending is not None:
+        await case_loop.publish_pending(pending)
+    return result
+
+
+class DependabotRename(BaseModel):
+    #: ``true`` (default) answers what the rename would change and writes nothing.
+    dry_run: bool = True
+
+
+@router.post("/dependabot/rename")
+async def rename_dependabot_signals(
+    body: DependabotRename,
+    db: AsyncSession = Depends(get_db),
+    _admin: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Name the Dependabot signals recorded by package alone as advisory, package and repository (#3530).
+
+    One-off repair, administrators, never run at startup: only the signal's name changes; its
+    reference, state, case and dates stay. Idempotent. ``dry_run`` answers the count and a sample.
+    """
+    _require_xtm_one()
+    from app.services.ctem_signal_listeners import rename_dependabot_signals as rename
+
+    result = await rename(db, await _organization_id(db), dry_run=body.dry_run)
+    await db.commit()
+    return result
+
+
 @router.post("/{signal_id}/evaluate")
 async def evaluate_ctem_signal(
     signal_id: uuid.UUID,
@@ -658,6 +990,10 @@ class SignalTriage(BaseModel):
     filter: TriageFilter | None = None
     #: Run the same selection and decisions, answer each signal's outcome, write nothing (#2341).
     dry_run: bool = False
+    #: #2838: rows per call, oldest id first; the answer's ``next_cursor`` continues the selection.
+    #: The Signals page posts once per action, so the default stays the former cap; the deadline bounds it.
+    limit: int = Field(default=scope_gate.MAX_BULK, ge=1, le=scope_gate.MAX_BULK)
+    cursor: uuid.UUID | None = None
 
 
 @router.post("/triage")
@@ -666,36 +1002,39 @@ async def triage_ctem_signals(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
-    """Dismiss, restore or re-check the signals the caller may read (#1505), at most 2000 per call.
+    """Dismiss, restore or re-check the signals the caller may read (#1505), one page per call (#2838).
 
     Anyone who reads signals triages the ones they read (an administrator: the
     organization's). A signal that opened a case is skipped. A confirmed signal
     opens its case at the next sweep, so a bulk re-check never floods cases.
+    Each call decides at most ``limit`` rows after ``cursor`` within a deadline and
+    answers ``total``, ``next_cursor`` and ``truncated``: a large selection is
+    walked page by page, never cut silently.
     """
     _require_xtm_one()
     if bool(body.ids) == (body.filter is not None):
         raise HTTPException(status_code=422, detail="Give either ids or a filter")
     organization_id = await _organization_id(db)
-    rows = await signals.select_signals(
+    actor = (getattr(user, "name", None) or getattr(user, "email", None) or str(user.id))[:200]
+    answer = await scope_gate.triage_page(
         db,
         organization_id=organization_id,
         recorded_by=await _writer(db, user),
+        action=body.action,
+        actor=actor,
+        evaluator_id=user.id,
         ids=body.ids or None,
         state=body.filter.state if body.filter else None,
         trigger_path=body.filter.trigger_path if body.filter else None,
-        limit=scope_gate.MAX_BULK,
+        limit=body.limit,
+        cursor=str(body.cursor) if body.cursor else None,
+        dry_run=body.dry_run,
     )
-    actor = (getattr(user, "name", None) or getattr(user, "email", None) or str(user.id))[:200]
     if body.dry_run:
-        outcomes: list[dict[str, Any]] = []
-        counts = await scope_gate.triage(
-            db, rows, action=body.action, actor=actor, evaluator_id=user.id, outcomes=outcomes
-        )
         await db.rollback()
-        return {"dry_run": True, "matched": len(rows), "counts": counts, "signals": outcomes}
-    counts = await scope_gate.triage(db, rows, action=body.action, actor=actor, evaluator_id=user.id)
-    await db.commit()
-    return {"matched": len(rows), "counts": counts}
+    else:
+        await db.commit()
+    return answer
 
 
 class SignalInventoryAdd(BaseModel):
@@ -837,11 +1176,20 @@ async def get_ctem_signal(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
-    """One signal the caller may see; 404 otherwise."""
+    """One signal the caller may see; 404 otherwise.
+
+    An unmatched (``to_validate``) signal also carries ``unmatched_retention_days``
+    (#2726), the window after which an unseen one is deleted, for its next step.
+    """
     _require_xtm_one()
     row = await signals.get_signal(
         db, signal_id, organization_id=await _organization_id(db), recorded_by=await _reader(db, user)
     )
     if row is None:
         raise HTTPException(status_code=404, detail="No such signal")
-    return signals.to_dict(row)
+    shape = signals.to_dict(row)
+    if row.state == "to_validate":
+        from app.services.coordination_retention import unmatched_signal_retention_days
+
+        shape["unmatched_retention_days"] = await unmatched_signal_retention_days(db)
+    return shape

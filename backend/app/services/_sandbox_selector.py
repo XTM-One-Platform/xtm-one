@@ -122,6 +122,38 @@ def egress_policy(egress_allow_list: Iterable[str], *, open_egress: bool = False
     return NetworkPolicy(defaultAction="deny", egress=egress or None)
 
 
+def log_pooled_egress_at_startup() -> None:
+    """Say once that the platform's egress policy skips the keys bound to a Pool (#3781).
+
+    A Pool's pods are pre-created, so a pooled create carries no network policy:
+    the cluster policy on the Pool's pods must deny their egress. Info, not
+    warning: a deployment that enforces it there is configured as intended.
+    """
+    from app.core.config import settings
+    from app.services.sandbox_workspace.detect import STACK_IMAGES
+
+    pooled = sorted(settings.opensandbox_k8s_pool_names)
+    if not pooled:
+        return
+    # The mirror reaches command containers only: each stack runs on its first configured key.
+    command_keys = {next((k for k in keys if k in settings.opensandbox_images), None) for keys in STACK_IMAGES.values()}
+    names = [
+        name
+        for name, on in (
+            ("OPENSANDBOX_NETWORK_ALLOW", settings.opensandbox_network_allow_list),
+            ("CODE_INTERPRETER_OPEN_EGRESS", settings.code_interpreter_open_egress),
+            ("SANDBOX_REGISTRY_MIRROR_URL", settings.sandbox_registry_mirror_url and command_keys & set(pooled)),
+        )
+        if on
+    ]
+    logger.info(
+        "Pooled sandbox keys %s get no per-sandbox egress policy: the cluster's network policy on their "
+        "Pool's pods must deny egress%s",
+        ", ".join(pooled),
+        f" ({', '.join(names)} apply only to sandboxes created outside a Pool)" if names else "",
+    )
+
+
 # Characters of the server's own reason a create failure carries.
 _SERVER_DETAIL_CHARS = 400
 
@@ -132,14 +164,15 @@ _SERVER_DETAIL_CHARS = 400
 _OPENSANDBOX_PROBE_TIMEOUT = 5  # seconds for one TCP connect probe
 _OPENSANDBOX_PROBE_RETRY_INTERVAL = 60.0
 
-# Every sandbox is created under a default-deny network policy, so the
-# OpenSandbox server starts an egress sidecar before the sandbox itself. On a
+# Every direct sandbox is created under a default-deny network policy (a pooled
+# one gets its Pool's cluster policy, #3781), so the OpenSandbox server starts an
+# egress sidecar before the sandbox itself. On a
 # cold Docker host (a dev machine after idle) that sidecar can lose its
 # startup race - "Egress sidecar container failed to start." - usually a
 # transient failure a second attempt clears (the server says the same for a
 # host that can never start it). Retried a bounded number of times, after a
 # pause drawn between 1x and 2x the delay so calls that failed together do not
-# retry together; the policy itself is never dropped (that would give the
+# retry together; a retry never drops the policy (that would give a direct
 # sandbox open egress).
 _EGRESS_SIDECAR_RETRIES = 1
 _EGRESS_SIDECAR_RETRY_DELAY_SECONDS = 1.5
@@ -267,11 +300,24 @@ def _server_detail(exc: BaseException) -> str:
     return shown[:_SERVER_DETAIL_CHARS]
 
 
-def _create_timeout_message(image_key: str, attempts: list[float], seconds: float, exc: BaseException) -> str:
-    """What a persistent create timeout tells the agent: the stage, the figures, the server's reason, what to do."""
+def _create_timeout_message(
+    image_key: str, attempts: list[float], seconds: float, exc: BaseException, *, pool_only: str | None = None
+) -> str:
+    """What a persistent create timeout tells the agent: the stage, the figures, the server's reason, what to do.
+
+    *pool_only* names the Pool a create was kept on because direct creates are
+    disabled (``OPENSANDBOX_DIRECT_FALLBACK_ENABLED=false``): the message then
+    says no pod was started outside it.
+    """
     each = ", ".join(f"{s:.0f} s" for s in attempts)
     detail = _server_detail(exc)
     reason = f" The server said: {detail}." if detail else ""
+    if pool_only:
+        reason += (
+            f" The sandbox Pool {pool_only!r} had no pod to give in time and this deployment disables "
+            "direct creates outside the Pool (OPENSANDBOX_DIRECT_FALLBACK_ENABLED=false), so no sandbox "
+            "was started."
+        )
     return (
         f"stage create: the sandbox container for image key {image_key!r} was not ready in time "
         f"({len(attempts)} attempts of {each}, {seconds:.0f} s in all; the OpenSandbox server answered HTTP 504: "
@@ -566,9 +612,15 @@ async def _create_opensandbox(
     A broken Pool never blocks the call: when the Pool has no pod to give
     (``sandbox_pool_reaper.pool_starved``) or a ``poolRef`` create times out,
     the call drops the ``poolRef`` ONCE and creates the sandbox directly from
-    the same image, resources, environment and default-deny network policy
-    (the server's own pod template), while the reaper heals the Pool. Nothing
-    else changes and the policy is never relaxed.
+    the same image, resources and environment (the server's own pod template),
+    while the reaper heals the Pool. A pooled create carries no network policy
+    (its pod is pre-created; the cluster policy on the Pool's pods is its
+    network, #3781); the direct one carries the per-sandbox policy and leaves
+    the Pool's network, so a fallback that wanted egress says so. With
+    ``OPENSANDBOX_DIRECT_FALLBACK_ENABLED=false`` (Pool-only mode) no key ever
+    leaves its Pool, as the ``toolchain-*`` keys never do: a starved or slow
+    Pool is waited for and a persistent timeout raises
+    :class:`SandboxUnavailableError` without any direct create.
     """
     from datetime import timedelta
 
@@ -583,8 +635,9 @@ async def _create_opensandbox(
         from app.services.frictions import note_sandbox_failure
 
         logger.error(log_message, *log_args, exc_info=True)
+        # A pooled create sent no policy, so its record carries no allow list.
         await log_sandbox_create_failure(
-            usage_type=usage_type, user_id=user_id, exc=exc, egress_allow_list=egress_allow_list
+            usage_type=usage_type, user_id=user_id, exc=exc, egress_allow_list=() if pooled else egress_allow_list
         )
         # A friction of the run that asked for the container (no scope bound: nothing).
         note_sandbox_failure(
@@ -595,7 +648,12 @@ async def _create_opensandbox(
     # The caller's own variables win over the thread caps.
     env = {**native_thread_env(resource.get("cpu")), **(env or {})}
     network_policy = egress_policy(egress_allow_list, open_egress=open_egress)
+    # A direct pod leaves the cluster policy of the Pool's pods, which may be its only route out.
+    leaves_network = (
+        "; it leaves the Pool's network, so its egress may be denied" if open_egress or network_policy.egress else ""
+    )
     pool_name = settings.opensandbox_k8s_pool_names.get(pool_key or image_key)
+    pooled = bool(pool_name)
 
     if image is None:
         exc = RuntimeError(
@@ -614,11 +672,14 @@ async def _create_opensandbox(
     timeouts = 0
     started = time.monotonic()
     timed_out: list[float] = []
-    pooled = bool(pool_name)
     # A toolchain Pool is the only route to its network: its pods carry the toolchain label the
     # registry egress policy selects, a direct pod gets the server's template and the namespace
     # deny-all (no DNS, no package registry). Such a create never drops its poolRef.
     pool_bound = pooled and is_pool_bound(image_key)
+    # Pool-only mode (OPENSANDBOX_DIRECT_FALLBACK_ENABLED=false): every Pool-bound key keeps its
+    # poolRef like a toolchain key, so no pod ever starts outside the Pool's poolMax and placement.
+    pool_only = pooled and not pool_bound and not settings.opensandbox_direct_fallback_enabled
+    pool_bound = pool_bound or pool_only
     fell_back = False
     if pooled:
         from app.services.sandbox_pool_reaper import pool_starved, request_reap
@@ -628,10 +689,11 @@ async def _create_opensandbox(
             POOL_FALLBACKS.labels(image_key=image_key, reason="starved").inc()
             await request_reap()
             logger.warning(
-                "OpenSandbox Pool %s has no pod to give for %s sandbox (image=%s); creating it directly",
+                "OpenSandbox Pool %s has no pod to give for %s sandbox (image=%s); creating it directly%s",
                 pool_name,
                 kind_label,
                 image,
+                leaves_network,
             )
     while True:
         attempt_started = time.monotonic()
@@ -641,7 +703,8 @@ async def _create_opensandbox(
                 connection_config=_build_opensandbox_config(),
                 timeout=timedelta(seconds=timeout_seconds),
                 env=env,
-                network_policy=network_policy,
+                # 0.2.x drops a policy sent with poolRef, 1.1+ refuses the pair (#3781).
+                network_policy=None if pooled else network_policy,
                 resource=resource,
                 extensions={"poolRef": pool_name} if pooled and pool_name else None,
             )
@@ -654,18 +717,19 @@ async def _create_opensandbox(
                 timeouts += 1
                 if pooled:
                     # A Pool that holds dead pods never refills: the reaper deletes them now,
-                    # and this call goes on without the Pool (once, same image and policy).
+                    # and this call goes on without the Pool (once, same image and environment).
                     await request_reap()
                     if not fell_back and not pool_bound:
                         fell_back, pooled = True, False
                         POOL_FALLBACKS.labels(image_key=image_key, reason="timeout").inc()
                         logger.warning(
                             "OpenSandbox Pool %s timed out creating %s sandbox (image=%s) after %.1f s; "
-                            "creating it directly: %s",
+                            "creating it directly%s: %s",
                             pool_name,
                             kind_label,
                             image,
                             timed_out[-1],
+                            leaves_network,
                             _server_detail(exc),
                         )
                         continue
@@ -686,7 +750,13 @@ async def _create_opensandbox(
                     exc, "OpenSandbox timed out creating %s sandbox (image=%s): %s", kind_label, image, exc
                 )
                 raise SandboxUnavailableError(
-                    _create_timeout_message(image_key, timed_out, time.monotonic() - started, exc)
+                    _create_timeout_message(
+                        image_key,
+                        timed_out,
+                        time.monotonic() - started,
+                        exc,
+                        pool_only=pool_name if pool_only else None,
+                    )
                 ) from exc
             sidecar = _is_egress_sidecar_failure(exc)
             _observe_create(image_key, "sidecar" if sidecar else "error", pooled, time.monotonic() - attempt_started)

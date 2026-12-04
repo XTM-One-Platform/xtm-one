@@ -72,6 +72,7 @@ export const FAILURE_CAUSE_GROUPS: readonly FailureCauseGroup[] = [
       "request_too_large",
       "model_rejected_request",
       "model_declined",
+      "answer_cut",
     ],
   },
   {
@@ -126,6 +127,7 @@ const FAILURE_CAUSE_LABELS: Record<string, string> = {
   request_too_large: "Request too large",
   model_rejected_request: "Model rejected the request",
   model_declined: "Model declined to answer",
+  answer_cut: "Answer cut at the output limit",
   provider_rate_limited: "Provider rate limited",
   provider_overloaded: "Provider overloaded",
   provider_auth_rejected: "Provider rejected credentials",

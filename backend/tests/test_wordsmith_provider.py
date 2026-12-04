@@ -267,7 +267,7 @@ async def test_start_carries_idempotency_key_and_is_retried(http: AsyncMock) -> 
 async def test_plain_write_is_sent_once(http: AsyncMock) -> None:
     _, handlers = _tools()
     http.return_value = (_resp(200, {"id": "c1"}), None)
-    await handlers["manage_wordsmith_tasks"](operation="add_comment", task_id="t1", body={"body": "hi"})
+    await handlers["manage_wordsmith_tasks"](operation="add_comment", task_id="t1", body={"content": "hi"})
     kwargs = http.call_args.kwargs
     assert "retry_statuses" not in kwargs
     assert "Idempotency-Key" not in kwargs["headers"]
@@ -290,6 +290,103 @@ async def test_draft_and_task_bodies_name_their_fields_before_the_call(http: Asy
     http.return_value = (_resp(202, {"operation_id": "op1"}), None)
     await files(operation="create_draft", body={"blueprint_id": "b1", "values": {"party": "A"}, "file_name": "x"})
     assert http.call_args.kwargs["json"]["values"] == {"party": "A"}
+
+
+@pytest.mark.asyncio
+async def test_review_bodies_follow_the_type_rules_before_the_call(http: AsyncMock) -> None:
+    """#3150: create_review refuses an unknown key and the playbook / instructions mix locally."""
+    _, handlers = _tools()
+    reviews = handlers["manage_wordsmith_reviews"]
+    answer = await reviews(operation="create_review", body={"type": "playbook", "file_ids": ["f1"], "name": "x"})
+    assert answer.startswith("Error: create_review does not accept name.")
+    assert "playbook_id (" in answer and "party (" in answer
+    answer = await reviews(
+        operation="create_review",
+        body={"type": "playbook", "playbook_id": "p1", "file_ids": ["f1"], "instructions": "check"},
+    )
+    assert "a playbook review takes playbook_id and no instructions" in answer
+    answer = await reviews(operation="create_review", body={"type": "instructions", "file_ids": ["f1"]})
+    assert "needs instructions" in answer
+    answer = await reviews(operation="create_review", body={"file_ids": ["f1"], "playbook_id": "p1"})
+    assert answer.startswith("Error: create_review needs type.")
+    answer = await reviews(operation="create_review", body={"type": "nda", "file_ids": ["f1"]})
+    assert "playbook, instructions, counterparty_edits" in answer
+    answer = await reviews(operation="create_review", body={"type": "counterparty_edits", "file_ids": ["f1"]})
+    assert "needs party" in answer
+    answer = await reviews(
+        operation="generate_redline", review_id="r1", body={"finding_ids": ["a"], "decisions": [{"finding_id": "a"}]}
+    )
+    assert "decisions or finding_ids, never both" in answer
+    http.assert_not_called()
+
+    http.return_value = (_resp(202, {"operation_id": "op1"}), None)
+    body = {"type": "playbook", "playbook_id": "p1", "file_ids": ["f1"], "party": "Customer"}
+    await reviews(operation="create_review", body=body)
+    assert http.call_args.kwargs["json"] == body
+    await reviews(operation="generate_redline", review_id="r1")
+    assert http.call_count == 2
+
+
+@pytest.mark.asyncio
+async def test_task_updates_and_comments_name_their_fields_before_the_call(http: AsyncMock) -> None:
+    """#3150: update_task and the comment writes refuse a guessed key or value locally."""
+    _, handlers = _tools()
+    tasks = handlers["manage_wordsmith_tasks"]
+    answer = await tasks(operation="add_comment", task_id="t1", body={"content": "hi", "mentions": ["u1"]})
+    assert "does not accept mentions" in answer
+    assert "content (" in answer and "file_ids (" in answer and "attachments (" in answer
+    answer = await tasks(operation="add_comment", task_id="t1", body={"text": "hi"})
+    assert "does not accept text" in answer
+    answer = await tasks(operation="reply_comment", task_id="t1", comment_id="c1", body={})
+    assert answer.startswith("Error: reply_comment needs content.")
+    answer = await tasks(operation="reply_thread", task_id="t1", body={"message": "hi"})
+    assert "does not accept message" in answer
+    answer = await tasks(operation="update_task", task_id="t1", body={"state": "done"})
+    assert "does not accept state" in answer and "involved_people (" in answer
+    answer = await tasks(operation="update_task", task_id="t1", body={"status": "open"})
+    assert "not_started, in_progress, waiting_on_external, completed, cancelled" in answer
+    http.assert_not_called()
+
+    http.return_value = (_resp(200, {"id": "t1"}), None)
+    await tasks(operation="update_task", task_id="t1", body={"status": "completed", "assigned_to": None})
+    assert http.call_args.kwargs["json"] == {"status": "completed", "assigned_to": None}
+
+
+@pytest.mark.asyncio
+async def test_list_tasks_filters_are_checked_before_the_call(http: AsyncMock) -> None:
+    """#3150: an unknown status is refused with the five values; a list of known ones passes."""
+    _, handlers = _tools()
+    tasks = handlers["get_wordsmith_tasks"]
+    answer = await tasks(operation="list_tasks", query={"status": "open"})
+    assert answer.startswith("Error: list_tasks status 'open' is not one of")
+    assert "not_started, in_progress, waiting_on_external, completed, cancelled" in answer
+    answer = await tasks(operation="list_tasks", query={"state": "open"})
+    assert "does not filter on state" in answer and "involving (" in answer
+    answer = await tasks(operation="list_tasks", query={"linked_type": "review"})
+    assert "linked_type and linked_id together" in answer
+    answer = await tasks(operation="list_tasks", query={"priority": "normal"})
+    assert "no_priority, urgent, high, medium, low" in answer
+    http.assert_not_called()
+
+    http.return_value = (_resp(200, {"items": [], "cursor": None}), None)
+    await tasks(operation="list_tasks", query={"status": "not_started,in_progress", "assigned_to": "me"})
+    assert http.call_args.kwargs["params"]["status"] == "not_started,in_progress"
+    await tasks(operation="list_tasks", query={"status": ["waiting_on_external"]})
+    assert http.call_count == 2
+
+
+def test_tool_descriptions_name_the_write_and_list_shapes() -> None:
+    """#3150: the model sees the accepted fields, enums and rules before it calls."""
+    defs, _ = _tools()
+    reviews = defs["manage_wordsmith_reviews"].description
+    assert "create_review body: type* (playbook|instructions|counterparty_edits), file_ids*" in reviews
+    assert "create_review rules: playbook needs playbook_id and refuses instructions" in reviews
+    assert "list_tasks query: query, status (not_started|in_progress|waiting_on_external|completed|cancelled)" in (
+        defs["get_wordsmith_tasks"].description
+    )
+    manage = defs["manage_wordsmith_tasks"].description
+    assert "add_comment body: content*, file_ids, attachments." in manage
+    assert "no mention input" in manage
 
 
 # ── Agents ──────────────────────────────────────────────────────────────

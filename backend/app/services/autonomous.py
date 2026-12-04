@@ -1447,7 +1447,9 @@ async def _cleanup_video_media(db: AsyncSession) -> dict:
     stopped, media no video used ``video_studio_unused_media_retention_days``
     after it was made. The rows stay, marked expired, so the person records or
     generates them again. A failed or cancelled one no video uses is deleted,
-    row included. Returns ``{"purged": P, "expired": N, "in_use": M}``.
+    row included, and so is a ready recording no video places after
+    ``video_studio_unplaced_recording_hours``. Returns
+    ``{"purged": P, "unplaced": U, "expired": N, "in_use": M}``.
     """
     from app.services.video_studio import retention
 
@@ -1567,9 +1569,10 @@ async def _run_retention_pass(db: AsyncSession) -> None:
         deleted_signals, more_signals = await ctem_signal_retention.run_pass()
         if any(deleted_signals.values()):
             logger.info(
-                "CTEM signal retention: deleted %d discarded and %d watchlist signal(s)",
+                "CTEM signal retention: deleted %d discarded, %d watchlist and %d unmatched signal(s)",
                 deleted_signals.get("discarded", 0),
                 deleted_signals.get("watchlist", 0),
+                deleted_signals.get("to_validate", 0),
             )
     except Exception as e:
         logger.error("CTEM signal retention error: %s", format_exception_message(e), exc_info=True)
@@ -1601,14 +1604,17 @@ async def _cleanup_stored_video_work() -> int:
     with what they were drawn from: the backstop for what neither
     cleared. Returns how many objects were deleted.
     """
-    from app.services.video_studio import figure_cache, render_cache, render_ranges, render_segments
+    from app.services.video_studio import figure_cache, render_ranges, render_segments
 
-    return (
-        await figure_cache.sweep_store()
-        + await render_segments.sweep()
-        + await render_ranges.sweep()
-        + await render_cache.sweep()
-    )
+    # The render cache goes with its own retention setting (``_cleanup_video_caches``, #3437).
+    return await figure_cache.sweep_store() + await render_segments.sweep() + await render_ranges.sweep()
+
+
+async def _cleanup_video_caches(db: AsyncSession) -> dict[str, int]:
+    """Apply the retention of the render cache, the voice cache and take keyframes (#3437); removed per category."""
+    from app.services.video_studio import cache_retention
+
+    return await cache_retention.sweep(db)
 
 
 async def _cleanup_orphan_annotations(db: AsyncSession) -> int:
@@ -2007,153 +2013,15 @@ async def _run_autonomous_tick_inner() -> int:
                 logger.info("Released %d shared-state hold(s) of runs that ended", freed)
         except Exception as e:
             logger.error("Shared-state hold release error: %s", format_exception_message(e), exc_info=True)
-        # CTEM cases (#11545): an accepted risk past its expiry returns to
-        # needs attention. Rules only, no model call: not gated on AI.
-        try:
-            from app.services.ctem_cases_store import expire_acceptances
-
-            expired = await expire_acceptances(db)
-            if expired:
-                await db.commit()
-                logger.info("Returned %d CTEM case(s) whose accepted risk expired", expired)
-        except Exception as e:
-            logger.error("CTEM case expiry error: %s", format_exception_message(e), exc_info=True)
-            await db.rollback()
-        # CTEM signals still new past the grace (a record-time gate that failed, a
-        # case-delete release whose background re-decision was lost): decided on
-        # their own short cadence (#2530), batch after batch within a time budget,
-        # so a backlog drains in minutes and none waits "for reconcile" for good.
-        # Rules only, no model call; no case is opened here.
-        try:
-            from app.services import ctem_scope_gate_store
-
-            if await ctem_scope_gate_store.recheck_new_due():
-                undecided = await ctem_scope_gate_store.drain_new(db)
-                if undecided:
-                    logger.info("CTEM signals left new decided by the scheduled recheck: %s", undecided)
-                # #2542: the unmatched signals whose remote software read failed, read again with backoff.
-                retried = await ctem_scope_gate_store.recheck_lookup_failed(db)
-                await db.commit()
-                if retried:
-                    logger.info("CTEM signals decided again after a failed software read: %s", retried)
-        except Exception as e:
-            logger.error("CTEM new-signal recheck error: %s", format_exception_message(e), exc_info=True)
-            await db.rollback()
-        # #2570: the verified signal-source deliveries the webhook accepted, recorded off
-        # the request path, a bounded batch per tick (ctem_signal_inbox).
-        try:
-            from app.services import ctem_signal_inbox
-
-            drained = await ctem_signal_inbox.drain()
-            if any(drained.values()):
-                logger.info("CTEM signal inbox drained: %s", drained)
-        except Exception as e:
-            logger.error("CTEM signal inbox drain error: %s", format_exception_message(e), exc_info=True)
-        # #2570: the paced opening pass, once a minute, within the per-minute opening budget
-        # (CTEM_CASE_OPEN_PER_MINUTE): a platform restarted in a storm opens its waiting
-        # cases a budget at a time, by itself, one supervising run per case.
-        try:
-            from app.services import ctem_case_opening
-            from app.services.ctem_signal_purge import intake_paused
-
-            if not await intake_paused() and await ctem_case_opening.paced_pass_due():
-                paced = await ctem_case_opening.paced_pass("cyber")
-                if paced and (paced.get("opened") or paced.get("joined")):
-                    logger.info("CTEM paced case opening: %s", paced)
-        except Exception as e:
-            logger.error("CTEM paced case opening error: %s", format_exception_message(e), exc_info=True)
-        # CTEM case loop (#857): open the cases of confirmed signals still
-        # waiting, escalate SLA breaches once. Rules only, no model call;
-        # its own cadence (CTEM_CASE_SWEEP_SECONDS, default hourly).
-        try:
-            from app.services import ctem_case_loop
-            from app.services.ctem_signal_purge import intake_paused
-
-            # #2528: no recheck and no case sweep while a purge of every signal runs.
-            if not await intake_paused() and await ctem_case_loop.sweep_due():
-                # #1505: the unmatched signals a newer profile version may now hold, decided
-                # again first, so the sweep below opens their cases grouped by case key.
-                from app.services import ctem_scope_gate_store
-
-                rechecked = await ctem_scope_gate_store.recheck_parked(db)
-                await db.commit()
-                if rechecked:
-                    logger.info("CTEM unmatched signals re-checked after a profile change: %s", rechecked)
-                pending = ctem_case_loop.PendingEvents()
-                counts = await ctem_case_loop.sweep(db, events=pending)
-                await db.commit()
-                await ctem_case_loop.publish_pending(pending)
-                # The open cases their owning fleet never ran (#1390): handed to it once.
-                from app.services.ctem_case_routing import catch_up
-
-                counts["caught_up"] = await catch_up()
-                # Per-case decisions of a groupable kind asked of one person, folded into one card (#2451).
-                from app.services import ctem_decision_groups
-
-                counts["decisions_grouped"] = await ctem_decision_groups.consolidate(db)
-                await db.commit()
-                if any(counts.values()):
-                    logger.info("CTEM case sweep: %s", counts)
-        except Exception as e:
-            logger.error("CTEM case sweep error: %s", format_exception_message(e), exc_info=True)
-            await db.rollback()
-        # CTEM cases kept current (dev-docs/ctem-cases.md s.4.3): the source recompute
-        # on its own interval (profile cases_recompute.interval_minutes, default 15),
-        # as the CTEM loop fleet's run-as users, else the recent viewers of Cases.
-        try:
-            from app.services import ctem_cases_refresh
-
-            refresh_counts = await ctem_cases_refresh.scheduled_pass(db)
-            if refresh_counts and refresh_counts.get("applied"):
-                logger.info("CTEM cases scheduled recompute: %s", refresh_counts)
-        except Exception as e:
-            logger.error("CTEM cases scheduled recompute error: %s", format_exception_message(e), exc_info=True)
-            await db.rollback()
-        # CTEM attack surface pass (CTEM-26): the outside lens, opt-in in the profile,
-        # its own cadence (attack_surface.cadence_hours, default daily). Rules only, no model call.
-        try:
-            from app.services import ctem_attack_surface
-            from app.services.ctem_signal_purge import intake_paused
-
-            # #2528: the pass keeps its cadence slot for after a purge of every signal.
-            surface_counts = None if await intake_paused() else await ctem_attack_surface.scheduled_pass(db)
-            if surface_counts:
-                logger.info("CTEM attack surface pass: %s", surface_counts)
-        except Exception as e:
-            logger.error("CTEM attack surface pass error: %s", format_exception_message(e), exc_info=True)
-            await db.rollback()
-        # CTEM evidence health pass (CTEM-28): evidence decay (path 9) and blind spots
-        # (path 12) from OpenCRQ, opt-in in the profile, its own cadence
-        # (evidence_health.cadence_hours, default daily). Rules only, no model call.
-        try:
-            from app.services import ctem_evidence_health
-            from app.services.ctem_signal_purge import intake_paused
-
-            evidence_counts = None if await intake_paused() else await ctem_evidence_health.scheduled_pass(db)
-            if evidence_counts:
-                logger.info("CTEM evidence health pass: %s", evidence_counts)
-        except Exception as e:
-            logger.error("CTEM evidence health pass error: %s", format_exception_message(e), exc_info=True)
-            await db.rollback()
-        # CTEM ticketing sync (#917): create the ticket of a mobilized case,
-        # pull the ticket status (ServiceNow's inbound), push the case state.
-        # Rules only, no model call; its own cadence (CTEM_TICKETING_SYNC_SECONDS, default 5 min).
-        try:
-            from app.core.config import settings as app_settings
-            from app.services import ctem_case_loop, ctem_ticketing
-
-            if await ctem_ticketing.sync_due():
-                pending = ctem_case_loop.PendingEvents()
-                counts = await ctem_ticketing.sync_cases(db, events=pending, base_url=app_settings.frontend_url)
-                await db.commit()
-                await ctem_case_loop.publish_pending(pending)
-                if any(v for k, v in counts.items() if k != "not_connected"):
-                    logger.info("CTEM ticketing sync: %s", counts)
-        except Exception as e:
-            logger.error("CTEM ticketing sync error: %s", format_exception_message(e), exc_info=True)
-            await db.rollback()
+        # The CTEM passes (case expiry, the new-signal recheck, the signal inbox, the
+        # paced opening, the case sweep, the recompute, attack surface, evidence
+        # health, inventory, ticketing) no longer run on this tick (#2774): they run
+        # in their own background task, services/ctem_background_passes.py, started
+        # by main.py, so no CTEM backlog delays schedule evaluation.
+        _tick_clock.mark("3a-quater")
         # Assignments marked delete_assignment(after_run=true) whose runs
         # have all ended: deleted now, so a one-off retires itself.
+        _tick_clock.mark("3a-quater assignment retirement")
         try:
             from app.services.assignment_retire import retire_assignments_after_runs
 
@@ -2164,6 +2032,7 @@ async def _run_autonomous_tick_inner() -> int:
             logger.error("Assignment retirement error: %s", format_exception_message(e), exc_info=True)
         # A person's decision past its deadline expires and its run resumes
         # with the default option or no answer (human-gates.md section 7, F3).
+        _tick_clock.mark("3a-quater decision expiry")
         try:
             from app.services.decision_waits import expire_overdue_decisions
 
@@ -2175,6 +2044,7 @@ async def _run_autonomous_tick_inner() -> int:
         # A claim that records no run (a chat turn, a claim made by an older
         # release) and that no live run of its agent holds: released after its
         # grace, so the inbox below dispatches it in the same tick.
+        _tick_clock.mark("3a-quater legacy claim release")
         try:
             from app.services.work_item import release_orphaned_legacy_claims
 
@@ -2185,6 +2055,7 @@ async def _run_autonomous_tick_inner() -> int:
             logger.error("Work-item claim release error: %s", format_exception_message(e), exc_info=True)
         # An item blocked on other items whose blockers are all done:
         # back in the queue, so the inbox below dispatches it in the same tick.
+        _tick_clock.mark("3a-quater dependency release")
         try:
             from app.services.work_item import release_satisfied_dependencies
 
@@ -2197,6 +2068,7 @@ async def _run_autonomous_tick_inner() -> int:
         # blocked on a pull request or issue of a repository that sends no
         # webhook, or that closed before the item was blocked on it, is read
         # every few ticks; the delivery stays the primary path.
+        _tick_clock.mark("3a-quater blocked references")
         try:
             from app.services.work_item_blocked_refs import (
                 POLL_EVERY_TICKS,
@@ -2232,6 +2104,7 @@ async def _run_autonomous_tick_inner() -> int:
         # The notification an ended work item asks for: sent here by
         # the platform, whatever ended it (an agent, the API, the reaper, an
         # exhausted pick-up), with a bounded retry. Not gated on AI.
+        _tick_clock.mark("3a-quater notifications")
         try:
             from app.services.work_item_notify import deliver_pending_notifications
 
@@ -2242,6 +2115,7 @@ async def _run_autonomous_tick_inner() -> int:
             logger.error("Work-item notification error: %s", format_exception_message(e), exc_info=True)
         # The decision card of a work item waiting for a person, posted in the
         # Teams chat or channel its notify ask names, as its agent (#842 S9b).
+        _tick_clock.mark("3a-quater decision cards")
         try:
             from app.services.decision_graph_cards import deliver_work_item_cards
 
@@ -2252,6 +2126,7 @@ async def _run_autonomous_tick_inner() -> int:
             logger.error("Decision card error: %s", format_exception_message(e), exc_info=True)
         # The timers runs armed for a date (arm_timer): each due one raises
         # timer.due once, or is skipped when its unless condition is met.
+        _tick_clock.mark("3a-quater timers")
         try:
             from app.services.platform_timers import fire_due_timers
 
@@ -2262,6 +2137,7 @@ async def _run_autonomous_tick_inner() -> int:
             logger.error("Timer firing error: %s", format_exception_message(e), exc_info=True)
         # The open work items that crossed their due date: work_item.past_due
         # raised once each (#1662), so a fleet reacts before its weekly check.
+        _tick_clock.mark("3a-quater past due")
         try:
             from app.services.work_item_past_due import raise_past_due_items
 
@@ -2271,6 +2147,7 @@ async def _run_autonomous_tick_inner() -> int:
         except Exception as e:
             logger.error("Past-due raise error: %s", format_exception_message(e), exc_info=True)
         # The decision gates nobody opened in time: the administrators told once (#2390).
+        _tick_clock.mark("3a-quater unseen decisions")
         try:
             from app.services.work_item_decision_reach import raise_unseen_decisions
 
@@ -2282,6 +2159,7 @@ async def _run_autonomous_tick_inner() -> int:
         # The CI completions a trigger filter could not judge (their enriched
         # facts timed out or the provider failed): read again, and triggered on
         # a match, so the last check of a head is never lost to a slow read.
+        _tick_clock.mark("3a-quater event retries")
         try:
             if _ai_on:
                 from app.services.event_enrichment_retry import process_due_retries
@@ -2791,6 +2669,27 @@ async def _run_autonomous_tick_inner() -> int:
                     exc_info=True,
                 )
 
+            # Fine-tuning (#3428): install the expected trainer on runners
+            # that are behind and idle, and fail the jobs their runner stopped
+            # reporting on (or never started). Own sessions inside each.
+            from app.services.evaluation.availability import evaluation_enabled
+
+            if evaluation_enabled():
+                try:
+                    from app.services.evaluation.training.component import auto_update_sweep
+                    from app.services.evaluation.training.jobs import stale_job_sweep
+
+                    updates = await auto_update_sweep()
+                    if updates:
+                        logger.info("Sent the trainer update to %d runner(s)", updates)
+                    failed = await stale_job_sweep()
+                    if failed:
+                        logger.info("Failed %d training job(s) their runner stopped reporting on", failed)
+                except Exception as e:
+                    logger.error(
+                        "Training sweep error: %s", format_exception_message(e), exc_info=True
+                    )
+
         _tick_clock.mark("5c")
         # --- 5c. Recover stale/orphaned assignment runs ---
         # Safety net for assignment runs the orchestration engine can't recover
@@ -2856,41 +2755,52 @@ async def _run_autonomous_tick_inner() -> int:
             await db.rollback()
 
         _tick_clock.mark("5e")
-        # --- 5e. Periodic model-prices git sync (optional) ---
-        if settings.model_prices_git_sync_enabled:
-            _prices_claim = await wall_clock_schedule.claim(
-                wall_clock_schedule.model_prices_git_sync(settings.model_prices_git_sync_interval_minutes)
-            )
-            if _prices_claim is not None:
-                try:
-                    from app.services.tracing.price_loader import (
-                        pull_model_prices_git_source,
-                        sync_model_prices,
-                    )
+        # --- 5e. Model catalog read from its GitHub file (+ prices, optional) ---
+        # LiteLLM's model map is not shipped: the first tick reads it, then
+        # every interval. Its prices are synced into llm_model_prices only when
+        # MODEL_PRICES_GIT_SYNC_ENABLED; the runtime fields (modes, token
+        # limits) are always kept (``app.llm.model_catalog``).
+        _catalog_claim = await wall_clock_schedule.claim(
+            wall_clock_schedule.model_catalog_sync(settings.model_prices_git_sync_interval_minutes)
+        )
+        if _catalog_claim is not None:
+            _catalog_read = True
+            try:
+                from app.llm.model_catalog import ModelCatalogSourceError, current_sha256, pull_model_catalog
 
-                    updated, payload = await pull_model_prices_git_source()
-                    synced_count, skipped_custom_count = await sync_model_prices(
-                        db,
-                        payload=payload,
-                    )
-                    if updated:
+                _catalog_known = current_sha256() is not None
+                try:
+                    if settings.model_prices_git_sync_enabled:
+                        from app.services.tracing.price_loader import sync_model_catalog_prices
+
+                        result = await sync_model_catalog_prices(db)
                         logger.info(
-                            "Model prices git sync pulled updates and synced %d row(s); "
-                            "skipped %d custom override(s)",
-                            synced_count,
-                            skipped_custom_count,
+                            "Model catalog read from %s (%d models%s); %d price row(s) synced, %d custom skipped",
+                            result.fetched_from,
+                            result.model_count,
+                            ", changed" if result.changed else "",
+                            result.synced_count,
+                            result.skipped_custom_count,
                         )
                     else:
-                        logger.debug(
-                            "Model prices git sync found no upstream changes; "
-                            "refreshed %d row(s)",
-                            synced_count,
+                        pull = await pull_model_catalog()
+                        logger.info(
+                            "Model catalog read from %s (%d models%s)",
+                            pull.fetched_from,
+                            pull.model_count,
+                            ", changed" if pull.changed else "",
                         )
-                except Exception as e:
-                    logger.error("Model prices git sync error: %s", format_exception_message(e), exc_info=True)
-                    await db.rollback()
-                # A failed pull waits for the next interval, as it did before.
-                await wall_clock_schedule.complete(_prices_claim)
+                except ModelCatalogSourceError as e:
+                    # No catalog yet (first boot, GitHub out of reach): the pass
+                    # is not completed, so its lock expiring retries it soon
+                    # instead of after a whole interval.
+                    _catalog_read = _catalog_known
+                    logger.warning("Model catalog could not be read: %s", e)
+            except Exception as e:
+                logger.error("Model catalog sync error: %s", format_exception_message(e), exc_info=True)
+                await db.rollback()
+            if _catalog_read:
+                await wall_clock_schedule.complete(_catalog_claim)
 
         await _run_trace_storage_maintenance(db)
 
@@ -3052,6 +2962,10 @@ async def _run_autonomous_tick_inner() -> int:
                     )
                 if swept_media["purged"]:
                     logger.info("Video Studio retention: deleted %d failed recordings and AI shots", swept_media["purged"])
+                if swept_media.get("unplaced"):
+                    logger.info(
+                        "Video Studio retention: deleted %d recordings no video places", swept_media["unplaced"]
+                    )
             except Exception as e:
                 logger.error("Video Studio retention error: %s", format_exception_message(e), exc_info=True)
                 await db.rollback()
@@ -3089,6 +3003,13 @@ async def _run_autonomous_tick_inner() -> int:
                 await db.rollback()
             await _run_retention_pass(db)
             try:
+                swept_caches = await _cleanup_video_caches(db)
+                if any(swept_caches.values()):
+                    logger.info("Video Studio cache retention: %s", swept_caches)
+            except Exception as e:
+                logger.error("Video Studio cache retention error: %s", format_exception_message(e), exc_info=True)
+                await db.rollback()
+            try:
                 swept_work = await _cleanup_stored_video_work()
                 if swept_work:
                     logger.info(
@@ -3122,6 +3043,19 @@ async def _run_autonomous_tick_inner() -> int:
             if _drain_claim is not None:
                 await _run_retention_pass(db)
                 await wall_clock_schedule.complete(_drain_claim)
+
+        _tick_clock.mark("6i")
+        # --- 6i. Video Studio throwaways past their expiry (every 5 minutes, #3409) ---
+        _temporary_claim = await wall_clock_schedule.claim(wall_clock_schedule.TEMPORARY_SWEEP)
+        if _temporary_claim is not None:
+            try:
+                from app.services.video_studio import temporary as video_temporary
+
+                await video_temporary.sweep(db)
+            except Exception as e:
+                logger.error("Video Studio temporary sweep error: %s", format_exception_message(e), exc_info=True)
+                await db.rollback()
+            await wall_clock_schedule.complete(_temporary_claim)
 
         _tick_clock.mark("7")
         # --- 7. Periodic skill auto-refresh (check once per hour) ---

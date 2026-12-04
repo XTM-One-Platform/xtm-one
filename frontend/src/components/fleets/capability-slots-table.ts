@@ -141,6 +141,7 @@ export const CAPABILITY_ICONS: Record<string, IconName> = {
   vulnerability_intelligence: "triangle-alert",
   asset_inventory: "server",
   siem: "activity",
+  search_engine: "earth",
 };
 
 /** The icon of a capability the catalog adds before this map knows it. */
@@ -224,6 +225,44 @@ export function multiChannelSelection(
 /** Whether a picker value is a capability's built-in option. */
 export function isBuiltinValue(value: string): boolean {
   return value.startsWith(BUILTIN_VALUE_PREFIX);
+}
+
+/**
+ * The integrations of the fleet choice that a member the type write reaches still lacks (#3241):
+ * on a Partial row they read unchecked, and a pick writes the choice on every such member instead
+ * of unbinding it from the members that hold it. A custom member is not reached without consent.
+ */
+export function partiallyBoundIds(type: FleetCapabilityType): string[] {
+  const reached = type.members.filter((member) => member.can_edit && !member.custom);
+  return integrationIds(type.choice).filter((id) =>
+    reached.some((member) => !member.bound.some((bound) => bound.integration_id === id)),
+  );
+}
+
+/** The one integration a toggle took off a bound set (`null` when the toggle added one). */
+export function removedIntegrationId(current: readonly string[], next: readonly string[]): string | null {
+  return current.find((id) => !next.includes(id)) ?? null;
+}
+
+/**
+ * The other capabilities an unbind of *integrationId* on *memberIds* also clears (#3241). A binding
+ * is stored per provider on the member's agent, so an integration typed for several capabilities
+ * (Defender XDR: EDR / XDR, SIEM, Vulnerability scanner) is bound for all of them at once, and
+ * removing it from one row removes it from every row those members share.
+ */
+export function capabilitiesSharingIntegration(
+  types: readonly FleetCapabilityType[],
+  capability: string,
+  memberIds: readonly string[],
+  integrationId: string,
+): FleetCapabilityType[] {
+  return types.filter(
+    (type) =>
+      type.capability !== capability &&
+      type.members.some(
+        (member) => memberIds.includes(member.member_id) && member.bound.some((bound) => bound.integration_id === integrationId),
+      ),
+  );
 }
 
 /** The members of a type whose slot nothing fills: no integration bound and no built-in option. */

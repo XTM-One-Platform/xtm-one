@@ -51,6 +51,7 @@ import { PageSkeleton } from "@/components/ui/skeleton";
 import { cn, safeExternalUrl } from "@/lib/utils";
 import { CTEM_PRIORITY_CONFIG, CTEM_PRODUCT_INFO, CTEM_VERTICAL_CONFIG, ctemDeepLink, type CtemVerticalKey } from "@/lib/constants";
 import { useFormatter } from "@/i18n";
+import { briefingSourceLabel } from "./ctem/briefing-source";
 import { useMe } from "@/hooks/api/useAuthApi";
 import { useCtemBriefing, useCtemPosture, useRefreshMyBriefing } from "@/hooks/api/useCtemMetricsApi";
 import type { CtemVertical } from "@/types";
@@ -75,11 +76,6 @@ const TREND: Record<string, { label: string; icon: LucideIcon; color: string }> 
   stable: { label: "Stable", icon: Minus, color: "text-default-secondary" },
   unknown: { label: "No trend", icon: Minus, color: "text-default-secondary" },
 };
-
-function sourceLabel(source: string): string {
-  if (source === "both") return "Correlated";
-  return CTEM_PRODUCT_INFO[source]?.name ?? source;
-}
 
 export default function ExposureBriefing() {
   const { t_i18n } = useFormatter();
@@ -265,7 +261,7 @@ export default function ExposureBriefing() {
                               const agentUrl = ready ? safeExternalUrl(f.source_ref?.url) : null;
                               const det = sourceLink(f.source);
                               const url = agentUrl ?? det?.url ?? null;
-                              const label = f.source_ref?.label || det?.label || sourceLabel(f.source);
+                              const label = f.source_ref?.label || det?.label || t_i18n(briefingSourceLabel(f.source));
                               return url ? (
                                 <Tip content={label}>
                                   <a
@@ -274,12 +270,12 @@ export default function ExposureBriefing() {
                                     rel="noopener noreferrer"
                                     className="text-[9px] uppercase tracking-wider text-accent/70 hover:text-accent shrink-0 inline-flex items-center gap-0.5 no-underline"
                                   >
-                                    {t_i18n(sourceLabel(f.source))} <ExternalLink className="h-2.5 w-2.5" />
+                                    {t_i18n(briefingSourceLabel(f.source))} <ExternalLink className="h-2.5 w-2.5" />
                                   </a>
                                 </Tip>
                               ) : (
                                 <span className="text-[9px] uppercase tracking-wider text-default-secondary shrink-0">
-                                  {t_i18n(sourceLabel(f.source))}
+                                  {t_i18n(briefingSourceLabel(f.source))}
                                 </span>
                               );
                             })()}

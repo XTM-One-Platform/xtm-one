@@ -66,6 +66,17 @@ const settings = {
   },
   openaev: { integration_silent_minutes: 60, agents_offline_max_percent: 50 },
   alert_emails: { enabled: false, recipients: [], min_severity: "warning", immediate: true, digest: true },
+  module_run_as_user_id: "u-1",
+  module_analyst: {
+    enabled: true,
+    change_min_interval_minutes: 120,
+    excluded_registration_ids: [],
+    cycle_tokens: 80000,
+    day_tokens: 500000,
+    day_cost_usd: "4",
+    month_tokens: 10000000,
+    month_cost_usd: "60",
+  },
 };
 
 const budget = {
@@ -157,6 +168,16 @@ describe("HealthSection read view", () => {
       ["Companion pets", "#health-settings-pets"],
     ]);
     expect(within(screen.getByTestId("settings.health.group.spend")).getByTestId("health.analysis")).toBeInTheDocument();
+    // #2961: the Status overview with every switch first, then the run-as, the name and the scope.
+    const status = screen.getByTestId("settings.health.group.status");
+    const overview = within(status).getByTestId("health.status");
+    expect(status.firstElementChild).toBe(overview);
+    const runAs = within(status).getByTestId("health.run-as");
+    expect(runAs.id).toBe("health-settings-run-as");
+    expect(overview.compareDocumentPosition(runAs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(runAs.compareDocumentPosition(within(status).getByTestId("health.read.name")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(runAs.compareDocumentPosition(within(status).getByTestId("health.read.scope-mode")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(screen.getByTestId("settings.health.group.checks")).queryByTestId("health.run-as")).toBeNull();
     expect(within(screen.getByTestId("settings.health.group.checks")).getByTestId("settings.health.schedule")).toBeInTheDocument();
     expect(within(screen.getByTestId("settings.health.group.alerts")).getByTestId("settings.health.alert-emails")).toBeInTheDocument();
     // The section title is the tab's; the first block no longer repeats it as a header.
@@ -227,7 +248,7 @@ describe("HealthSection read view", () => {
     }
   });
 
-  it("locks the Budget and Analysis ceilings and names the variable, the analysis switch kept editable (#1202)", async () => {
+  it("locks the Budget and Analysis ceilings and names the variable, the analysis switch editable in Status (#1202, #2961)", async () => {
     renderSection();
     expect(await screen.findByTestId("health.budget-locked")).toHaveTextContent("PLATFORM_HEALTH_SPEND_LIMITS_UNLOCKED");
     expect(screen.getByTestId("health.analysis-locked")).toHaveTextContent("Locked at their defaults");
@@ -236,8 +257,47 @@ describe("HealthSection read view", () => {
     });
     const spend = screen.getByTestId("settings.health.group.spend");
     expect(within(spend).queryAllByRole("spinbutton")).toHaveLength(0);
-    expect(within(spend).getByRole("switch", { name: "Analyse the findings" })).toBeInTheDocument();
+    expect(within(spend).queryByRole("switch")).toBeNull();
     expect(within(spend).getByTestId("health.analysis")).toHaveTextContent("100K");
+    expect(within(screen.getByTestId("health.status")).getByRole("switch", { name: "Analyse the findings" })).toBeInTheDocument();
+  });
+
+  it("puts every switch in the Status group, each with its own anchor (#2961)", async () => {
+    renderSection();
+    const overview = await screen.findByTestId("health.status");
+    for (const [testId, anchor] of [
+      ["health.status.xtm-one", "health-settings-xtm-one"],
+      ["health.status.modules", "health-settings-modules"],
+      ["health.status.analysis", "health-settings-analysis"],
+      ["health.status.alert-emails", "health-settings-alert-emails"],
+      ["health.status.dry-run", "health-settings-dry-run"],
+    ] as const) {
+      expect(within(overview).getByTestId(testId).id).toBe(anchor);
+    }
+    expect(overview).toHaveTextContent("Platform Health for XTM One");
+    expect(overview).toHaveTextContent("Platform Health for the modules");
+    expect(within(overview).getByTestId("health.status.xtm-one.status")).toHaveTextContent("4 of 4 schedule cycles on.");
+    act(() => {
+      screen.getByRole("button", { name: "Edit" }).click();
+    });
+    // Each on/off switch exists once on the page, in Status (the per-cycle, per-signal and alert detail switches stay with their settings).
+    for (const name of ["Platform Health for XTM One", "Platform Health for the modules", "Analyse the findings", "Send alert emails", "Log every write instead of executing it"]) {
+      const found = screen.getAllByRole("switch", { name });
+      expect(found, name).toHaveLength(1);
+      expect(overview).toContainElement(found[0]);
+    }
+  });
+
+  it("says why the module investigation cannot run without a run-as user (#2961)", async () => {
+    get.mockImplementation((url: string) =>
+      url === "/health/settings"
+        ? Promise.resolve({ ...settings, module_run_as_user_id: null })
+        : url === "/health/name"
+          ? Promise.resolve({ name: "Platform Health", default_name: "Platform Health" })
+          : Promise.resolve([]),
+    );
+    renderSection();
+    expect(await screen.findByTestId("health.status.modules.status")).toHaveTextContent("Cannot run: no run-as user is set below.");
   });
 
   it("shows a refused run-as user under its field, marked invalid, with no toast (UX r1 B1)", async () => {
@@ -257,7 +317,7 @@ describe("HealthSection read view", () => {
     });
     const block = screen.getByTestId("health.run-as");
     expect(await within(block).findByText(/This user has no access to OpenCRQ/)).toBeInTheDocument();
-    expect(within(block).getByRole("combobox", { name: "Run checks as" }).getAttribute("aria-invalid")).toBe("true");
+    expect(within(block).getByRole("combobox", { name: "Run agentic checks as" }).getAttribute("aria-invalid")).toBe("true");
     expect(screen.queryByText("Platform Health settings were not saved")).toBeNull();
     expect(screen.queryByText("server English line")).toBeNull();
   });
@@ -285,7 +345,7 @@ describe("HealthSection read view", () => {
     renderSection();
     const alerts = await screen.findByTestId("settings.health.alert-emails");
     expect(alerts).toHaveTextContent("Send alert emails");
-    expect(alerts).toHaveTextContent("Off");
+    expect(alerts).toHaveTextContent("Off: turn it on in Status, at the top.");
     expect(screen.queryByTestId("health.read.alert-recipients")).toBeNull();
   });
 });

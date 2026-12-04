@@ -26,15 +26,29 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 //! [`no_window`] sets `CREATE_NO_WINDOW` so no console is ever allocated for the
 //! child. It is a no-op on macOS / Linux, where there is no such behaviour.
 
+/// CREATE_NO_WINDOW (winbase.h): the child runs with no console window.
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
 /// Suppress the console window Windows would otherwise allocate for a
 /// console-subsystem child process. No-op on non-Windows targets.
 #[cfg(windows)]
 pub fn no_window(cmd: &mut tokio::process::Command) {
-    // CREATE_NO_WINDOW (winbase.h): the child runs with no console window.
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     cmd.creation_flags(CREATE_NO_WINDOW);
 }
 
 /// No-op on non-Windows targets (no console is allocated for child processes).
 #[cfg(not(windows))]
 pub fn no_window(_cmd: &mut tokio::process::Command) {}
+
+/// [`no_window`] for a child started synchronously (`std::process`), where no
+/// async runtime may run (a process ending).
+#[cfg(windows)]
+pub fn no_window_std(cmd: &mut std::process::Command) {
+    use std::os::windows::process::CommandExt;
+    cmd.creation_flags(CREATE_NO_WINDOW);
+}
+
+/// No-op on non-Windows targets (no console is allocated for child processes).
+#[cfg(not(windows))]
+pub fn no_window_std(_cmd: &mut std::process::Command) {}

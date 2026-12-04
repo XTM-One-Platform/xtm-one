@@ -43,3 +43,49 @@ async def test_the_tool_refuses_an_unbacked_version(env: SimpleNamespace) -> Non
     )
     assert answer.startswith("Refused: the options cite version(s) 9.10.0") and "version_source" in answer
     assert env.db.commits == 0
+
+
+def test_addresses_and_dates_are_not_versions() -> None:
+    """An IPv4 literal, a CIDR, a host:port and a dd.mm.yyyy date are not versions (#2898)."""
+    for label in (
+        "Install the agent on 10.20.30.40",
+        "Scan 192.168.1.0/24",
+        "Connect to host 10.0.0.5:443",
+        "Isolate 172.16.0.0/12 and 10.1.2.3.",
+        "Rotate the keys by 28.11.2026",
+    ):
+        assert decision_rules.unverified_versions([{"key": "A", "label": label}], []) == [], label
+    mixed = [{"key": "A", "label": "Upgrade the host 10.20.30.40 to 9.10.1"}]
+    assert decision_rules.unverified_versions(mixed, ["9.10.1"]) == []
+    assert decision_rules.unverified_versions(mixed, []) == ["9.10.1"]
+
+
+def test_the_guard_reads_versioned_kinds_only() -> None:
+    assert decision_rules.checks_versions("upgrade") and decision_rules.checks_versions("patch")
+    for kind in ("restore_control", "config", "manual", "course_of_action", None):
+        assert not decision_rules.checks_versions(kind), kind
+
+
+async def test_the_tool_skips_the_guard_on_a_non_upgrade_case(env: SimpleNamespace) -> None:  # noqa: F811
+    env.case.remediation_kind = "restore_control"
+    env.case.fixed_version = None
+    env.case.fixed_versions = {}
+    answer = await env.call(
+        "decide_ctem_case_remediation",
+        case_id=str(env.case.id),
+        options=[{"key": "A", "label": "Restore the agent 7.2.6 on 10.20.30.40"}, {"key": "B", "label": "Accept"}],
+        recommendation="A",
+    )
+    assert "cite version(s)" not in answer
+
+
+async def test_the_tool_accepts_an_address_on_an_upgrade_case(env: SimpleNamespace) -> None:  # noqa: F811
+    env.case.fixed_version = "9.10.1"
+    env.case.fixed_versions = {}
+    answer = await env.call(
+        "decide_ctem_case_remediation",
+        case_id=str(env.case.id),
+        options=[{"key": "A", "label": "Upgrade the host 10.20.30.40 to 9.10.1"}, {"key": "B", "label": "Accept"}],
+        recommendation="A",
+    )
+    assert "cite version(s)" not in answer

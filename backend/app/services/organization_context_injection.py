@@ -171,6 +171,25 @@ def category_counts(
     return counts
 
 
+#: How the "Not filled" line of the basic block covers the categories its index marks not filled (#2968).
+EMPTY_CATEGORIES_PHRASE = 'every category marked "not filled" above'
+
+
+def indexed_categories(counts: dict[str, int]) -> list[tuple[Any, int]]:
+    """The categories the basic block indexes, with their sizes: the one status its index and "Not filled" read (#2968).
+
+    A category at 0 is written ``not filled`` in the index and covered by the
+    "Not filled" line (:data:`EMPTY_CATEGORIES_PHRASE`), so the two parts of one block never disagree.
+    """
+    from app.services import organization_context_categories as cats
+
+    return [
+        (category, counts[category.name])
+        for category in cats.CATEGORIES
+        if cats.indexed(category, counts[category.name])
+    ]
+
+
 def render_summary(
     row: Any, *, tracked_count: int = 0, ctem_work: bool = True, asset_counts: dict[str, int] | None = None
 ) -> str:
@@ -180,7 +199,9 @@ def render_summary(
     fields and the index one line per category of the model, so the block
     never grows with a list's length. *ctem_work* false
     (``organization_context.ctem_work_for``): the CTEM-only fields are left
-    out of the "Not filled" line and no brief notice is asked (#1384).
+    out of the "Not filled" line and no brief notice is asked (#1384). The
+    "Not filled" line also covers every category the index marks not filled
+    (:func:`indexed_categories`, #2968); the brief notice stays on the contract fields.
     """
     import json
 
@@ -243,15 +264,16 @@ def render_summary(
         "The rest is in the categories below: read only the one your work needs with "
         'get_organization_context(category="software", query="cisco") (it pages); category="*" lists them.'
     )
-    index = "Categories:\n" + "\n".join(
-        cats.index_line(category, counts[category.name])
-        for category in cats.CATEGORIES
-        if cats.indexed(category, counts[category.name])
-    )
+    status = indexed_categories(counts)
+    index = "Categories:\n" + "\n".join(cats.index_line(category, count) for category, count in status)
     category_fields = {category.field for category in cats.CATEGORIES}
     labels = dict(CONTRACT_FIELDS)
     run_missing = missing_for_run(missing_fields(profile), ctem_work=ctem_work)
     missing = [labels[path] for path in run_missing if path not in category_fields]
+    # #2968: the categories the index marks not filled are covered by the tail too, in one fixed phrase
+    # (the index names them; the bounded block does not grow with their number).
+    if any(not count for _category, count in status):
+        missing.append(EMPTY_CATEGORIES_PHRASE)
     tail = "Not filled: " + (", ".join(missing) if missing else "none") + ". Never guess a missing field."
     # Incomplete: every brief of a CTEM run says so, in one info line (#11586, #1384).
     notice = brief_notice_instruction(run_missing) if ctem_work else ""
@@ -259,6 +281,13 @@ def render_summary(
         tail += " " + notice
     body = wrap_untrusted(json.dumps(facts, ensure_ascii=False), "organization profile", stable=True)
     block = "\n".join([head, body, index, tail])
+    if len(block) > SUMMARY_MAX_CHARS:
+        # #3023: a profile filling every category outgrows the bound; the compact index drops the
+        # per-line call (the head names it) so the "Not filled" tail is never cut.
+        index = "Categories:\n" + "\n".join(
+            cats.index_line(category, count, with_call=False) for category, count in status
+        )
+        block = "\n".join([head, body, index, tail])
     # #1773: a currency without a reference rate into it is named, never left to a guessed rate
     # (when the bounded block has room; get_organization_context always names it).
     rates = rate_notice(profile)

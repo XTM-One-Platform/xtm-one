@@ -26,7 +26,7 @@ measure never counts a case the viewer cannot open.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime
 from statistics import median
 from typing import Any
@@ -81,7 +81,7 @@ def resolved_on_proof(case: CtemCase) -> bool | None:
 def summarize(
     cases: list[CtemCase],
     events: Mapping[Any, list[CtemCaseEvent]],
-    signal_times: Mapping[Any, list[datetime | None]],
+    signal_times: Mapping[Any, Sequence[datetime | None]],
 ) -> dict[str, Any]:
     """The measures over *cases* (already filtered to what the viewer sees).
 

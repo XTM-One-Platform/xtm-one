@@ -27,7 +27,7 @@
 import { Icon } from "@filigran/design-system";
 
 import { DashboardNotice, NoticeAction } from "@/components/ui/dashboard-notice";
-import { ORGANIZATION_SETUP_PATH } from "@/components/layout/OrganizationSetupPrompt";
+import { ORGANIZATION_SETUP_PATH } from "@/components/layout/organization-setup-path";
 import { useAuth } from "@/hooks/useAuth";
 import { useFormatter } from "@/i18n";
 import { cn } from "@/lib/utils";

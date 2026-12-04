@@ -37,6 +37,8 @@ TOOLS = {
     "get_platform_ai_settings",
     # The admin-only OAuth defaults read (booleans, never a value).
     "list_oauth_defaults",
+    # The object store counted per category and prefix (#3405).
+    "get_platform_storage_report",
 }
 #: The admin-only write served with the suite: gated like any write.
 WRITE_TOOLS = {

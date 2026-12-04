@@ -193,6 +193,10 @@ def test_the_xtm_read_list_names_tools_the_server_offers_and_reads_only():
     from app.services.builtin_tools.health_orchestrator import build_health_orchestrator_tools
 
     offered |= {d.name for d in build_health_orchestrator_tools("")[0]}
+    from app.services.builtin_tools.ctem import CTEM_MCP_READ_TOOLS
+
+    # The CTEM reads (#2911), offered to a caller with a CTEM right in XTM One mode.
+    offered |= set(CTEM_MCP_READ_TOOLS)
     assert mcp_xtm.XTM_MCP_READ_TOOLS.issubset(offered)
     not_read = {
         name
@@ -212,6 +216,10 @@ def test_the_xtm_read_list_names_tools_the_server_offers_and_reads_only():
         "run_flow",
         "activate_flow",
         "deactivate_flow",
+        "create_ctem_case",
+        "update_ctem_case",
+        "triage_ctem_signals",
+        "purge_ctem_signals",
     ):
         assert writer not in mcp_xtm.XTM_MCP_READ_TOOLS
 

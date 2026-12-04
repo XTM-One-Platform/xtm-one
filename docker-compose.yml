@@ -134,6 +134,7 @@ x-app-environment: &app-environment
   # connections too.
   MCP_SERVER_URL_POLICY: ${MCP_SERVER_URL_POLICY:-}
   MCP_SERVER_TRUSTED_ORIGINS: ${MCP_SERVER_TRUSTED_ORIGINS:-}
+  OUTBOUND_HOST_PROXIES: ${OUTBOUND_HOST_PROXIES:-}
   # Custom tool and code interpreter sandbox - see .env.sample. With the
   # opensandbox profile, CUSTOM_TOOL_SANDBOX=opensandbox and
   # OPENSANDBOX_API_KEY in .env are enough: the domain defaults to the
@@ -143,9 +144,17 @@ x-app-environment: &app-environment
   OPENSANDBOX_PROTOCOL: ${OPENSANDBOX_PROTOCOL:-http}
   OPENSANDBOX_API_KEY: ${OPENSANDBOX_API_KEY:-}
   OPENSANDBOX_USE_SERVER_PROXY: ${OPENSANDBOX_USE_SERVER_PROXY:-false}
+  OPENSANDBOX_DIRECT_FALLBACK_ENABLED: ${OPENSANDBOX_DIRECT_FALLBACK_ENABLED:-true}
   OPENSANDBOX_NETWORK_ALLOW: ${OPENSANDBOX_NETWORK_ALLOW:-}
   CODE_INTERPRETER_OPEN_EGRESS: ${CODE_INTERPRETER_OPEN_EGRESS:-false}
   SANDBOX_REGISTRY_MIRROR_URL: ${SANDBOX_REGISTRY_MIRROR_URL:-}
+  # Fine-tuning (dev-docs/training.md): the trainer release the runners install.
+  # The worker reads them too: its sweep auto-updates idle runners.
+  TRAINER_IMAGE: ${TRAINER_IMAGE:-docker.io/xtmone/trainer}
+  TRAINER_VERSION: ${TRAINER_VERSION:-}
+  TRAINER_IMAGE_DIGEST: ${TRAINER_IMAGE_DIGEST:-}
+  TRAINER_MIN_VERSION: ${TRAINER_MIN_VERSION:-}
+  TRAINER_AUTO_UPDATE: ${TRAINER_AUTO_UPDATE:-true}
 
 # Sandboxes the opensandbox service starts publish their ports on the host
 # and are advertised as host.docker.internal (backend/sandbox/sandbox.docker.toml).

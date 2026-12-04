@@ -20,7 +20,9 @@ person asked for none of them. They are stored with
 as working files (one collapsed line under the reply), handed back by a
 background task as files to read, and deleted
 ``agent_check_file_retention_days`` after they were made by the hourly
-sweep (:func:`sweep`), except one a video uses (an image scene, a backdrop).
+sweep (:func:`sweep`), except one a live object still names
+(``file_retention.referenced``): a video (an image scene, a backdrop), a saved
+presentation or report, an open work item, a workset item, an active shared state.
 """
 
 from __future__ import annotations
@@ -61,10 +63,13 @@ def cutoff(*, now: datetime | None = None, days: int | None = None) -> datetime 
 
 
 async def expired_ids(db: AsyncSession, *, now: datetime | None = None, batch: int = SWEEP_BATCH) -> list[str]:
-    """The ids of the check files past retention that no video uses, oldest first, at most *batch*."""
+    """The ids of the check files past retention that no live object names, oldest first, at most *batch*.
+
+    A slide capture or a video frame an agent placed on a deck is a check file:
+    the deck keeps it, like a video does (``file_retention.referenced``).
+    """
     from app.models.file_attachment import FileAttachment
-    from app.services.file_retention import days_for
-    from app.services.video_studio.retention import files_in_use
+    from app.services.file_retention import days_for, referenced
 
     before = cutoff(now=now, days=await days_for(db, AGENT_CHECK_FILE_SOURCE))
     if before is None:
@@ -84,7 +89,7 @@ async def expired_ids(db: AsyncSession, *, now: datetime | None = None, batch: i
     ]
     if not ids:
         return []
-    used = await files_in_use(db, ids)
+    used = await referenced(db, ids)
     return [file_id for file_id in ids if file_id not in used]
 
 

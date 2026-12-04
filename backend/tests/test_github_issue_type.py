@@ -49,8 +49,8 @@ def _recorder(types_payload, write_payload):
     calls: list[dict] = []
 
     async def fake_request(client, method, url, provider, action, **kwargs):
-        if url.endswith("/contents/.xtm-one/checks.toml"):
-            # No title rule declared: the title check reads nothing and is not counted.
+        if "/contents/" in url:
+            # No title rule nor issue template: the title check reads nothing and is not counted.
             return None, "Error: GitHub API error (404): Not Found"
         calls.append({"method": method, "url": url, "json": kwargs.get("json")})
         if url.endswith("/graphql"):
@@ -69,7 +69,7 @@ async def test_create_issue_sets_type_in_one_write():
     fn = _tool("create_github_issue")
     with patch("app.integrations.providers.github._common.safe_request", side_effect=fake):
         result = await fn(repo="octo/repo", title="feat(x): y", issue_type="feature")
-    assert result == "Issue #12 created [type Feature]: https://github.com/octo/repo/issues/12"
+    assert result.startswith("Issue #12 created [type Feature]: https://github.com/octo/repo/issues/12\n")
     assert [c["method"] for c in calls] == ["post", "post"]
     assert calls[0]["url"].endswith("/graphql")
     assert calls[0]["json"]["variables"] == {"o": "octo", "n": "repo"}
@@ -83,7 +83,7 @@ async def test_create_issue_without_type_makes_no_lookup():
     fn = _tool("create_github_issue")
     with patch("app.integrations.providers.github._common.safe_request", side_effect=fake):
         result = await fn(repo="octo/repo", title="chore(x): y")
-    assert result == "Issue #3 created: https://github.com/octo/repo/issues/3"
+    assert result.startswith("Issue #3 created: https://github.com/octo/repo/issues/3\nTitle not checked:")
     assert len(calls) == 1
     assert "type" not in calls[0]["json"]
 

@@ -56,6 +56,7 @@ from app.models.workset import (
     WorksetItem,
 )
 from app.services.workset import (
+    SPENT_BUDGET_LEAD,
     WORKSET_CHUNK_OVERLAP,
     WORKSET_CHUNK_SIZE,
     budget_resets_at,
@@ -106,6 +107,12 @@ class Coverage:
     # When an implicit workset's rolling budget comes back (None: a lifetime
     # ceiling, or not spent).
     auto_budget_resets_at: datetime | None = None
+    # Of ``pending``, the items the automatic pass deferred until a rolling
+    # budget replenishes (#2819): summarised by the pass scheduled for then,
+    # never failed for the wait.
+    deferred: int = 0
+    # When the deferred items are next picked up (the window's reset).
+    deferred_until: datetime | None = None
 
     @property
     def complete(self) -> bool:
@@ -136,16 +143,30 @@ class Coverage:
         terminal, and waiting on it forever is the failure mode that guard
         exists to prevent. Distinct from :attr:`complete`, which asks whether
         the corpus is whole.
+
+        An item deferred to a rolling budget's replenishment counts as settled
+        here (#2819): nothing moves it before the window rolls, hours away, and
+        a waiter must not spend them watching it. It still keeps
+        :attr:`complete` False.
         """
-        return self.pending == 0
+        return self.pending - self.deferred <= 0
 
     def describe(self) -> str:
         """One line an agent can quote, and must not be able to misread."""
         parts = [f"{self.total} item(s)"]
         if self.ready:
             parts.append(f"{self.ready} summarised")
-        if self.pending:
-            parts.append(f"{self.pending} still being processed")
+        in_flight = self.pending - self.deferred
+        if in_flight > 0:
+            parts.append(f"{in_flight} still being processed")
+        if self.deferred:
+            until = (
+                f" until {self.deferred_until.isoformat(timespec='minutes')}" if self.deferred_until is not None else ""
+            )
+            parts.append(
+                f"{self.deferred} deferred{until} (waiting for the summarisation "
+                "budget to replenish, then summarised automatically; searchable now)"
+            )
         if self.failed:
             parts.append(
                 f"{self.failed} failed permanently (their content is stored "
@@ -171,8 +192,9 @@ class Coverage:
                 " This workset has spent its automatic summarisation budget "
                 "for now: it is rolling and replenishes at "
                 f"{self.auto_budget_resets_at.isoformat(timespec='minutes')}. "
-                "Until then a new item is refused unless it comes with its "
-                "own summary and priority."
+                "A new item is still stored and searchable; its summary "
+                "waits for the budget unless it comes with its own summary "
+                "and priority."
             )
         if not self.sealed:
             line += (
@@ -203,6 +225,23 @@ class SearchHit:
     source_url: str | None = None
     priority_score: int | None = None
     summary: str | None = None
+    # The passage holds the query verbatim, case aside (#2819). A hybrid search
+    # also returns semantic neighbours: for an exact identifier (a CVE id, a
+    # ticket key) only a hit with this flag is a match.
+    lexical_match: bool = False
+
+
+def looks_like_identifier(query: str) -> bool:
+    """One token carrying a digit or an id separator: a CVE id, a key, a hash."""
+    query = query.strip()
+    if len(query) < 3 or any(ch.isspace() for ch in query):
+        return False
+    return any(ch.isdigit() for ch in query) or any(ch in "-_.:/#" for ch in query)
+
+
+def contains_verbatim(text: str | None, query: str) -> bool:
+    """*text* holds *query* as written, case aside."""
+    return bool(text) and query.casefold() in (text or "").casefold()
 
 
 @dataclass
@@ -228,7 +267,23 @@ async def coverage_of(db: AsyncSession, workset: Workset) -> Coverage:
     ).all()
     by_status = {status: count for status, count in rows}
     exhausted = workset.processing == "auto" and budget_spent(workset)
+    deferred = 0
+    if by_status.get("pending", 0):
+        deferred = (
+            await db.scalar(
+                select(func.count())
+                .select_from(WorksetItem)
+                .where(
+                    WorksetItem.workset_id == workset.id,
+                    WorksetItem.status == "pending",
+                    WorksetItem.error_message.startswith(SPENT_BUDGET_LEAD, autoescape=True),
+                )
+            )
+            or 0
+        )
     return Coverage(
+        deferred=deferred,
+        deferred_until=budget_resets_at(workset) if deferred else None,
         total=sum(by_status.values()),
         ready=by_status.get("ready", 0) + by_status.get("consumed", 0),
         pending=by_status.get("pending", 0),
@@ -501,6 +556,7 @@ async def search(
                 source_url=item.source_url,
                 priority_score=item.priority_score,
                 summary=item.summary,
+                lexical_match=contains_verbatim(result.content, query),
             )
         )
         if len(hits) >= top_k:
@@ -521,6 +577,11 @@ async def search(
             "without the filter, or lower it."
         )
         note = f"{note} {below}" if note else below
+    if hits and looks_like_identifier(query) and not any(hit.lexical_match for hit in hits):
+        # An exact identifier with no verbatim hit: every passage below is a
+        # semantic neighbour, and must not read as a match (#2819).
+        neighbours = f"No returned passage contains '{query}' verbatim: the hits are semantic neighbours, not matches."
+        note = f"{note} {neighbours}" if note else neighbours
     return SearchResult(hits=hits, coverage=coverage, note=note)
 
 
@@ -1229,6 +1290,10 @@ class Progress:
     suggested_wait_seconds: int = 0
     settled: bool = False
     complete: bool = False
+    # Of ``pending``, the items waiting for a rolling budget to replenish
+    # (#2819), and when it does.
+    deferred: int = 0
+    deferred_until: datetime | None = None
 
     @property
     def processed(self) -> int:
@@ -1278,6 +1343,15 @@ class Progress:
                 "Ingestion is NOT sealed, so more may still arrive and none of "
                 "this is final."
             )
+        if self.deferred:
+            until = (
+                f" until {self.deferred_until.isoformat(timespec='minutes')}" if self.deferred_until is not None else ""
+            )
+            lines.append(
+                f"{self.deferred} of the outstanding item(s) are deferred{until}: "
+                "the summarisation budget is spent and replenishes then, when "
+                "they are summarised automatically. They are searchable now."
+            )
         if self.failed:
             lines.append(
                 f"{self.failed} item(s) failed permanently and will not "
@@ -1294,7 +1368,7 @@ class Progress:
                 f"{self.eta_range[0]}s and {self.eta_range[1]}s, "
                 f"{self.eta_confidence}, from {self.samples} completion(s))."
             )
-        elif self.pending:
+        elif self.pending - self.deferred > 0:
             lines.append(
                 f"No estimate yet — {self.samples} completion(s) observed, "
                 f"{_ETA_MIN_SAMPLES} needed. Waiting is still fine; check back."
@@ -1343,7 +1417,11 @@ async def progress_of(db: AsyncSession, workset: Workset) -> Progress:
         ),
         settled=coverage.settled,
         complete=coverage.complete,
+        deferred=coverage.deferred,
+        deferred_until=coverage.deferred_until,
     )
+    # What is still moving now; a deferred item waits for its window.
+    moving = coverage.pending - coverage.deferred
 
     durations = [
         (completed - started).total_seconds()
@@ -1366,7 +1444,7 @@ async def progress_of(db: AsyncSession, workset: Workset) -> Progress:
     ]
     result.samples = len(durations)
 
-    if workset.last_progress_at is not None and result.pending:
+    if workset.last_progress_at is not None and moving > 0:
         idle = (
             datetime.now(UTC) - workset.last_progress_at
         ).total_seconds()
@@ -1377,10 +1455,10 @@ async def progress_of(db: AsyncSession, workset: Workset) -> Progress:
         mean = sum(durations) / len(durations)
         if mean > 0:
             result.throughput_per_min = round(workers * 60.0 / mean, 2)
-        if len(durations) >= _ETA_MIN_SAMPLES and result.pending:
-            eta = result.pending * mean / workers
-            low = result.pending * min(durations) / workers
-            high = result.pending * max(durations) / workers
+        if len(durations) >= _ETA_MIN_SAMPLES and moving > 0:
+            eta = moving * mean / workers
+            low = moving * min(durations) / workers
+            high = moving * max(durations) / workers
             spread = (
                 (sum((d - mean) ** 2 for d in durations) / len(durations)) ** 0.5
             ) / mean
@@ -1395,7 +1473,7 @@ async def progress_of(db: AsyncSession, workset: Workset) -> Progress:
     # What to actually pass to `wait`: the estimate, clamped to what a single
     # wait may legally cover, so the agent is not told to ask for a pause that
     # will be clamped out from under it.
-    if result.pending and not result.stalled:
+    if moving > 0 and not result.stalled:
         estimate = result.eta_seconds or DEFAULT_MAXIMUM_WAIT_TIME
         result.suggested_wait_seconds = max(
             5, min(int(estimate), DEFAULT_MAXIMUM_WAIT_TIME)

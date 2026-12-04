@@ -180,6 +180,10 @@ def _open_line(rel: str, paths: list[str]) -> str:
     return "Open them in code_interpreter as " + " and ".join(display(p) for p in paths) + "."
 
 
+def _ref_id(ref: object) -> str:
+    return str(getattr(ref, "file_id", "") or "").removeprefix("file-")
+
+
 def _file_lines(files: list) -> list[str]:
     lines: list[str] = []
     for ref in files:
@@ -187,6 +191,52 @@ def _file_lines(files: list) -> list[str]:
         if getattr(ref, "s3_object_name", None):
             lines.append(f"Also kept as conversation file {file_id} ([[FILE:{file_id}]] hands it to the user).")
     return lines
+
+
+async def drop_stored_copies(file_ids: set[str]) -> int:
+    """Delete the conversation files *file_ids* a ``to_workspace_path`` call stored: rows, then objects.
+
+    The call's content now lives in the workspace; the stored copy is a side
+    effect its caller asked to avoid (#3168). The rows go in one committed
+    transaction, the objects after it (``purge_storage_objects``), so an
+    object is never removed from under a row a rollback brings back. Answers
+    the rows deleted; a failure is logged and leaves the files as they were.
+    """
+    import uuid
+
+    from app.core.database import async_session
+    from app.services.file_cleanup import delete_file_attachment_rows, purge_storage_objects
+
+    ids = []
+    for raw in file_ids:
+        try:
+            ids.append(uuid.UUID(raw))
+        except (TypeError, ValueError):
+            continue
+    if not ids:
+        return 0
+    try:
+        async with async_session() as db:
+            keys = await delete_file_attachment_rows(db, id=ids)
+            await db.commit()
+    except Exception as exc:
+        logger.warning("Deleting the stored copies of a workspace ingest failed: %s", format_exception_message(exc))
+        return 0
+    await purge_storage_objects(keys)
+    return len(keys)
+
+
+async def _drop(captured: list, files: list, file_context: FileContext | None) -> set[str]:
+    """Drop the stored copies the call created among *files*; answers their ids."""
+    stored = set(getattr(captured, "stored_ids", ()) or ())
+    ids = {_ref_id(ref) for ref in files if getattr(ref, "s3_object_name", None)} & stored
+    if not ids:
+        return set()
+    await drop_stored_copies(ids)
+    if file_context is not None:
+        for file_id in ids:
+            file_context.forget(file_id)
+    return ids
 
 
 class WorkspaceIngestor:
@@ -569,6 +619,7 @@ class WorkspaceIngestor:
                 shas = await self.session.entries()
         except QuotaExceededError as exc:
             metrics.operation("ingest", "quota")
+            await _drop(captured, files, file_context)
             return ToolResult(
                 tool_call_id=result.tool_call_id,
                 content=f"Error: {exc} The content was not returned either: free space, or call {call.name} again "
@@ -585,6 +636,7 @@ class WorkspaceIngestor:
         except Exception as exc:
             logger.warning("Writing %s's content to the sandbox workspace failed: %s", call.name, format_exception_message(exc))
             metrics.operation("ingest", "failed")
+            await _drop(captured, files, file_context)
             return ToolResult(
                 tool_call_id=result.tool_call_id,
                 content=f"Error: the content could not be written to the sandbox workspace "
@@ -592,6 +644,11 @@ class WorkspaceIngestor:
                 is_error=True,
             )
         metrics.operation("ingest", "ok")
+        # The content is in the workspace: the conversation files this call
+        # stored for it are a copy nobody asked for (#3168). A file the turn
+        # already held (a reused row) stays, named below.
+        dropped = await _drop(captured, files, file_context)
+        kept = [ref for ref in files if _ref_id(ref) not in dropped]
         lines = [
             f"- {display(p)} ({format_size(size)}, sha256 {shas[p].sha256 if p in shas else '?'})"
             for p, size in written[:_MAX_LISTED_FILES]
@@ -605,15 +662,16 @@ class WorkspaceIngestor:
                 _open_line(rel, [p for p, _size in written]),
                 *notes,
                 f"Workspace now {format_size(plan.size_bytes)} of {format_size(self.session.limits.quota_bytes)}.",
-                *_file_lines(files),
+                *_file_lines(kept),
             ]
         )
         # The files stay off the result: a file on a tool result is read into
         # the model's context as its text (``prepare_tool_result_attachments``),
         # which would echo what was just written to the workspace instead of
-        # returned. A stored one stays a file of the run, named above.
+        # returned. A stored one the call did not create stays a file of the
+        # run, named above.
         if file_context is not None:
-            for ref in files:
+            for ref in kept:
                 if getattr(ref, "s3_object_name", None):
                     file_context.add(ref)
         return ToolResult(tool_call_id=result.tool_call_id, content=content)

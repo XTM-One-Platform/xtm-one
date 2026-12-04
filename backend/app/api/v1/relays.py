@@ -1200,7 +1200,8 @@ def _not_embedded() -> NoReturn:
     raise HTTPException(status_code=404, detail=_NO_DIST_DETAIL)
 
 
-@router.api_route("/dist/{asset}", methods=["GET", "HEAD"])
+@router.get("/dist/{asset}")
+@router.head("/dist/{asset}", include_in_schema=False)
 async def download_relay_asset(asset: str):
     """Serve one embedded relay artifact by its stable name.
 

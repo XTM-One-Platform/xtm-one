@@ -17,6 +17,14 @@ When an administrator has turned custom tools on, a second tab, `Custom Tools`, 
 
 The `Platform` tool acts as the person the agent works for, and offers only what that person may do: a function only an administrator may run (cancelling runs, reading and starting evaluations) is not offered to anyone else, and every other change stays limited to the resources the person may manage.
 
+`Decision Model`, switched on per agent, gives the agent the `decide` tool: it asks the platform's decision model (see [Settings](../../administration/settings.md#decision-model)) closed questions about a text or a JSON object and gets probabilities back, in milliseconds and without generating text. Three kinds of question, several in one call:
+
+- `choice`: one of the `choices` you list, each with a description, for example the team a ticket goes to;
+- `score`: a level of the `levels` you list from lowest to highest, for example an urgency from `low` to `high`; the answer gives the expected level, which can fall between two levels, and the nearest one;
+- `predicate`: the probability that a statement about the input is true, for example "the customer asks for a refund".
+
+Each answer comes with its probabilities and a confidence. The agent uses it for narrow, repeated judgements inside its own work, and keeps its reasoning for the rest. A script or a client calls the same questions with an API key on `POST /api/v1/decision-model/decide`, with a body such as `{"state": "...", "questions": [{"name": "refund", "type": "predicate", "instructions": "The customer asks for a refund."}]}`.
+
 The General Assistant and the CTEM Assistant start with the same tools: Platform, Files, Presentations, Reports, Design, Web, Threat Intelligence and, for administrators, Platform Insights. Video Studio and the code interpreter are part of that set too, but both are off by default: Video Studio is an off-by-default feature (see [Feature flags](../../deployment/configuration.md#feature-flags)), and the code interpreter is off in XTM One until an administrator turns it on (see [Settings > Security options](../../deployment/configuration.md#settings-security-options)). An administrator can remove any of these tools in `Settings > General Assistant`.
 
 The `Computer Use (Runners)` tool reads, writes and lists files on an enrolled machine with `runner_read_file`, `runner_write_file` and `runner_list_dir`. Their former names `read_file`, `write_file` and `list_dir` are still accepted, so an agent or an allow list that names them keeps working.
@@ -31,7 +39,7 @@ Opening a built-in tool leads to a detail page with `Overview`, `Configuration`,
 
 ## Custom tool detail pages
 
-When an administrator has turned custom tools on, each custom tool has a detail page with `Overview`, `Configuration`, `Tests` and `Activity` tabs, with `Test Tool`, `Run tests` and delete actions in the header.
+When an administrator has turned custom tools on, each custom tool has a detail page with `Overview`, `Configuration`, `Tests`, `Versioning` and `Activity` tabs, with `Test Tool`, `Run tests` and delete actions in the header.
 
 - `Overview` summarizes the tool: what it does, its language and timeout, its input parameters, and which agents use it.
 - `Configuration` is where you define and edit the tool. The parts that matter are durable:
@@ -43,6 +51,21 @@ When an administrator has turned custom tools on, each custom tool has a detail 
 Next to the code field, `Generate with AI` writes the code from a short description of what it should do. It reads the form as it stands: the language, the tool's name and description, and the parameters you declared. When the field already holds code, the button reads `Improve with AI` and reworks that code instead of starting over. The result lands in the editor for you to review; nothing is saved until you save the tool. The same button is offered in a flow, when you choose `Write a new script` on a script node.
 
 `Test Tool` opens a dedicated test dialog — the fastest way to validate a custom tool before binding it to an agent. Its `Dry run` switch runs the tool with `dry_run` set to true (see [Dry run](#dry-run)).
+
+## Sharing a custom tool
+
+In `Configuration`, choose `Edit`, turn on `Share with people and groups`, then search for a person or a group and pick what they may do:
+
+- `Read only`: they see the tool and its version history and use it, in their agents and chats, and cannot change it;
+- `Can configure`: they can also edit, test and delete it, share it further, and roll it back to a previous version.
+
+A person reached both directly and through a group gets the stronger of the two.
+
+## Versions
+
+Every change to a tool's code, parameters, description, language, timeout or declared tests is kept as a version, with its author and the commit message you can add when saving. Its name, sharing and switches are not versioned. A tool created before versioning gets its previous state recorded as `Initial version` at its first change.
+
+The `Versioning` tab is open to everyone who sees the tool, a `Read only` share included: they can read the history and compare two versions. Those who may modify the tool can also roll back to a version: the restored content becomes a new version, and the last test status is cleared. A tool synced from a repository or installed by a skill package has a history but no rollback. Administrators can lock a version against deletion, or delete one that is neither active nor locked. `PROMPT_VERSION_RETENTION_COUNT` bounds how many versions are kept.
 
 ## Tests and dry run
 

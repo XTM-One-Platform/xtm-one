@@ -36,6 +36,12 @@ export const EVALUATION_TERMS = {
   baselineAgent:
     "The evaluation's reference agent, marked so the other agents can be compared with it. One agent per evaluation is the baseline; it changes no score.",
   baselineRun: "A run of the evaluation's baseline agent, its reference agent for comparisons.",
+  // A bare model (#2508): the evaluation's own subject, beside its agents.
+  bareModel:
+    "A model given each entry's prompt and files and nothing else, as a person would in a chat: no persona, tool, knowledge base or memory. It runs on every model of the evaluation, so each agent reads beside the same model bare.",
+  // Imported answers (#2508): collected outside the platform, never run.
+  importedAnswers:
+    "Imported answers are collected by hand in a vendor's chat application, with its own instructions and tools, then imported: each import is scored like a run.",
 
   // Prediction reuse (`services/evaluation/fingerprint.py`).
   predictionReuse:
@@ -52,6 +58,10 @@ export const EVALUATION_TERMS = {
     "Starts a new run for each selected run, replaying its own versions and pinned dataset versions with prediction reuse off. The selected runs are not changed; placebo comparison runs are skipped.",
   replay:
     "Starts a new run with this run's versions and pinned dataset versions. Prediction reuse follows the evaluation's setting, so earlier answers may be copied.",
+  resume:
+    "Finishes this run where it stopped: its answers are kept and only the entries left without one run again, with the versions and settings it started with. No new run is created.",
+  resumeBatch:
+    "Finishes the failed runs of this batch where they stopped: their answers are kept and only the entries left without one run again. No new run is created; placebo comparison runs are skipped.",
   rescore:
     "Scores this run's stored answers again with the evaluation's current scoring settings, and replaces its scores. The agent does not run again; the LLM judge, when enabled, calls its model again.",
   rescoreSelected:

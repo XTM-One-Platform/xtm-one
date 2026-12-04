@@ -25,6 +25,7 @@ TOOLS = {
     "update_fleet",
     "delete_fleet",
     "set_fleet_automations",
+    "reset_fleet",
     "set_fleet_members",
     "set_fleet_exposure",
     "share_fleet_workspace",

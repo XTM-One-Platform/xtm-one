@@ -6,6 +6,7 @@ import { CHAT_GENERAL_AGENT_PARAM, PROVIDER_DISPLAY_NAMES } from "@/lib/constant
 import { isPerIntegrationApiProvider } from "@/lib/tool-scope";
 import { generalAssistantStandIn } from "@/lib/general-assistant-stand-in";
 import { safeHttpUrl } from "@/lib/safe-url";
+import { displayTimeZone } from "@/lib/display-time-zone";
 import { exactCount, exactCurrency, formatCount, formatCurrency, isCompacted } from "@/lib/number-format";
 import type { Agent, Integration, LLMProvider, User } from "@/types";
 import { MODEL_INDEPENDENT } from "@/lib/constants";
@@ -203,6 +204,7 @@ export function formatDate(dateStr: string): string {
     month: "short",
     day: "numeric",
     year: "numeric",
+    timeZone: displayTimeZone(),
   });
 }
 
@@ -217,6 +219,7 @@ export function formatDateTime(dateStr: string): string {
     year: "numeric",
     hour: "numeric",
     minute: "2-digit",
+    timeZone: displayTimeZone(),
   });
 }
 
@@ -232,7 +235,7 @@ function toDate(value: string | Date): Date {
  * This is the single source of truth — do NOT inline toLocaleDateString calls.
  */
 export function formatShortDate(date: string | Date): string {
-  return toDate(date).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  return toDate(date).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: displayTimeZone() });
 }
 
 /**
@@ -242,7 +245,7 @@ export function formatShortDate(date: string | Date): string {
  * This is the single source of truth — do NOT inline toLocaleTimeString calls.
  */
 export function formatTime(date: string | Date): string {
-  return toDate(date).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" });
+  return toDate(date).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", timeZone: displayTimeZone() });
 }
 
 /**
@@ -252,7 +255,7 @@ export function formatTime(date: string | Date): string {
  * This is the single source of truth — do NOT inline toLocaleDateString calls with time options.
  */
 export function formatShortDateTime(date: string | Date): string {
-  return toDate(date).toLocaleDateString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  return toDate(date).toLocaleDateString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", timeZone: displayTimeZone() });
 }
 
 /**
@@ -692,6 +695,8 @@ export function resolveTemplateBindings(
  * Returns `null` while `agents` is still loading or when the General Assistant
  * is the resolved default.
  */
+const chatEligible = (a: Agent) => a.enabled && !a.disable_chat;
+
 function resolveDefaultChatAgent(
   user: User | null | undefined,
   agents: Agent[] | undefined,
@@ -699,7 +704,6 @@ function resolveDefaultChatAgent(
   linkedAgentId?: string | null,
 ): Agent | null {
   if (!agents) return null;
-  const chatEligible = (a: Agent) => a.enabled && !a.disable_chat;
   if (user?.default_agent_id) {
     const explicit = agents.find((a) => a.id === user.default_agent_id && chatEligible(a));
     if (explicit) return explicit;
@@ -715,6 +719,24 @@ function resolveDefaultChatAgent(
     );
   }
   return null;
+}
+
+/**
+ * What a new chat opens with when the user's own default agent cannot answer it
+ * any more (deleted, disabled, closed to chat or out of their agent list):
+ * `fallback` is that agent, `null` for the General Assistant. `null` when there
+ * is nothing to say (no default, a usable one, or agents still loading).
+ */
+export function unavailableDefaultChatAgent(
+  user: User | null | undefined,
+  agents: Agent[] | undefined,
+  isXtmOne: boolean,
+  linkedAgentId: string | null,
+): { fallback: Agent | null } | null {
+  const defaultId = user?.default_agent_id;
+  if (!defaultId || !agents) return null;
+  if (agents.some((a) => a.id === defaultId && chatEligible(a))) return null;
+  return { fallback: resolveDefaultChatAgent(user, agents, isXtmOne, linkedAgentId) };
 }
 
 /**
@@ -827,15 +849,18 @@ export function modelChoiceValue(
 /** The model picker's value for "run on the platform routing model". */
 export const ROUTING_MODEL_CHOICE = "__routing__";
 
-/** An agent's model picker value: the routing model, or its own model choice. */
+/** The model picker's value for "answer one choice question with the decision model". */
+export const DECISION_MODEL_CHOICE = "__decision__";
+
+/** An agent's model picker value: the routing or decision model, or its own model choice. */
 export function agentModelChoice(agent: {
   llm_model_source?: string | null;
   llm_model?: string | null;
   llm_provider_id?: string | null;
 }): string {
-  return agent.llm_model_source === "routing"
-    ? ROUTING_MODEL_CHOICE
-    : modelChoiceValue(agent.llm_model, agent.llm_provider_id);
+  if (agent.llm_model_source === "routing") return ROUTING_MODEL_CHOICE;
+  if (agent.llm_model_source === "decision") return DECISION_MODEL_CHOICE;
+  return modelChoiceValue(agent.llm_model, agent.llm_provider_id);
 }
 
 /**

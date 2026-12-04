@@ -3,7 +3,8 @@
 A CTEM case enters the loop two ways: ``ctem_case_loop.open_from_signal``
 (a signal the scope gate kept, recorded by a person, an agent, a listener or a
 source reader) and ``ctem_cases_store.create_manual_case`` (a person or
-``create_ctem_case`` splits issues out). A source recompute records signals; it
+``create_ctem_case`` splits issues out). ``ctem_case_demo.clone_case`` builds a
+demo copy outside the loop (#3475). A source recompute records signals; it
 never writes a case itself. This tripwire reads the backend source.
 """
 
@@ -18,6 +19,9 @@ APP = Path(__file__).resolve().parents[1] / "app"
 ALLOWED = {
     ("services/ctem_case_loop.py", "open_from_signal"),
     ("services/ctem_cases_store.py", "create_manual_case"),
+    # A demo copy (#3475): an administrator clones a case to stage a walkthrough;
+    # the copy carries demo=True and stays outside the loop.
+    ("services/ctem_case_demo.py", "clone_case"),
 }
 
 

@@ -30,6 +30,9 @@ import {
   instructionSummaryKey,
   integrationIds,
   overwritableCustomMembers,
+  capabilitiesSharingIntegration,
+  partiallyBoundIds,
+  removedIntegrationId,
   toggledIds,
   typeCounts,
   typeEditable,
@@ -50,6 +53,28 @@ function type(capability: string, state: FleetCapabilityType["state"], overrides
 }
 
 const INVENTORY = { key: "xtm_one_inventory", label: "XTM One inventory (built in)", always_on: true };
+
+describe("an integration shared by several capabilities (#3241)", () => {
+  it("names the one integration a toggle removed, none on an add", () => {
+    expect(removedIntegrationId(["i1", "i2"], ["i2"])).toBe("i1");
+    expect(removedIntegrationId(["i1"], ["i1", "i2"])).toBeNull();
+  });
+
+  it("lists the other capabilities the same members hold it on", () => {
+    const edr = type("edr_xdr", "connected", { members: [member("m1", { bound: [JIRA] }), member("m2", { bound: [JIRA] })] });
+    const siem = type("siem", "connected", { members: [member("m1", { bound: [JIRA] })] });
+    const scanner = type("scanner", "connected", { members: [member("m3", { bound: [JIRA] })] });
+    expect(capabilitiesSharingIntegration([edr, siem, scanner], "edr_xdr", ["m1", "m2"], "i1").map((t) => t.capability)).toEqual(["siem"]);
+    expect(capabilitiesSharingIntegration([edr, siem, scanner], "edr_xdr", ["m2"], "i1")).toEqual([]);
+  });
+
+  it("reads a choice some reachable members lack as partial, never a custom member's gap", () => {
+    const partial = type("edr_xdr", "partial", { choice: [JIRA], members: [member("m1", { bound: [JIRA] }), member("m2")] });
+    expect(partiallyBoundIds(partial)).toEqual(["i1"]);
+    const custom = type("edr_xdr", "connected", { choice: [JIRA], members: [member("m1", { bound: [JIRA] }), member("m2", { bound: [SNOW], custom: true })] });
+    expect(partiallyBoundIds(custom)).toEqual([]);
+  });
+});
 
 describe("capability types table (#1201)", () => {
   it("opens Capabilities and folds Fleet defaults by default", () => {
@@ -152,6 +177,7 @@ describe("capability types table (#1201)", () => {
       "vulnerability_intelligence",
       "asset_inventory",
       "siem",
+      "search_engine",
     ])
       expect(CAPABILITY_ICONS[capability]).toBeTruthy();
     expect(new Set(Object.values(CAPABILITY_ICONS)).size).toBe(Object.keys(CAPABILITY_ICONS).length);
@@ -181,6 +207,7 @@ describe("capability types table (#1201)", () => {
     "Vulnerability intelligence",
     "Asset inventory",
     "SIEM",
+    "Search engine",
   ];
   // 14 px body text: 7.2 px a character is above the measured average of the four catalogs.
   const textWidth = (text: string) => text.length * 7.2;

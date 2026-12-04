@@ -329,6 +329,38 @@ def test_one_live_frame_per_case_moved_ids_and_states_only() -> None:
     assert aev.case_frames([], at) == []
 
 
+def test_a_live_demo_copy_frame_is_marked_for_administrators_alone() -> None:
+    """#3528 review: a live demo copy moved by an OpenAEV result refreshes on administrators' channels only."""
+    from datetime import UTC, datetime
+
+    from app.services.ctem_loop_stream import ADMINS_ONLY
+
+    at = datetime(2026, 12, 3, 3, 30, tzinfo=UTC)
+    pending = [
+        (aev.CASE_VALIDATION_FINISHED, {"case_id": "copy", "state": "validating"}, "e1"),
+        (aev.CASE_VALIDATION_FINISHED, {"case_id": "prod", "state": "validating"}, "e2"),
+    ]
+    frames = {f["case_id"]: f for f in aev.case_frames(pending, at, {"copy"})}
+    assert frames["copy"].get(ADMINS_ONLY) == "1"
+    assert ADMINS_ONLY not in frames["prod"]
+
+
+async def test_route_names_the_live_demo_copies_it_moved(monkeypatch: pytest.MonkeyPatch) -> None:
+    copy = _case(validations=[{"provider": "openaev", "ref": "sim-1"}])
+    copy.demo = True
+    prod = _case(validations=[{"provider": "openaev", "ref": "sim-1"}])
+
+    async def _matching(_db: Any, _resource_id: str) -> list[Any]:
+        return [copy, prod]
+
+    monkeypatch.setattr(aev, "matching_cases", _matching)
+    demo_ids: set[str] = set()
+    out = await aev.route(
+        _Db(), "simulation_finished", _delivery("simulation_finished", "SIMULATION", "sim-1"), demo_ids=demo_ids
+    )
+    assert len(out) == 2 and demo_ids == {str(copy.id)}
+
+
 async def test_an_unverified_delivery_moves_nothing() -> None:
     assert (
         await aev.note_event("simulation_finished", _delivery("simulation_finished", "SIMULATION", "s"), verified=False)

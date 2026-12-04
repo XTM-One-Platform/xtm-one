@@ -16,7 +16,14 @@ from typing import Any
 
 import pytest
 
-from app.core.module_versions import RegisteredVersion, build_commit, version_answer
+from app.core.module_versions import (
+    SUPPORTED_MINIMUM,
+    RegisteredVersion,
+    build_commit,
+    parse_version,
+    supported_range_line,
+    version_answer,
+)
 from app.integrations.providers.opencrq import build_tools as build_opencrq_tools
 from app.integrations.providers.opencrq import frameworks as opencrq_frameworks
 from app.integrations.providers.opencti import access as opencti_access
@@ -41,6 +48,39 @@ def test_build_commit_reads_the_dev_suffix_only() -> None:
     assert build_commit("3.261118.0") is None
     assert build_commit("") is None
     assert build_commit(None) is None
+
+
+def test_parse_version_reads_dev_and_v_prefixed_builds() -> None:
+    assert parse_version("7.261119.0-dev.d736806") == (7, 261119, 0)
+    assert parse_version("v6.9") == (6, 9, 0)
+    assert parse_version("unknown") is None
+    assert parse_version(None) is None
+
+
+@pytest.mark.parametrize("module", ["OpenCTI", "OpenAEV", "OpenCRQ"])
+def test_every_module_has_a_supported_minimum_xtm_one_owns(module: str) -> None:
+    """#2997: the range is XTM One's knowledge, so platform_version is judged, never not run."""
+    floor = SUPPORTED_MINIMUM[module.lower()]
+    assert parse_version(floor) is not None
+    assert "is within the supported range" in supported_range_line(module, floor)
+
+
+def test_a_version_below_the_floor_is_behind_the_supported_range() -> None:
+    assert "is behind the supported range" in supported_range_line("OpenCTI", "6.9.29")
+    assert "is behind the supported range" in supported_range_line("OpenAEV", "2.3.5")
+    assert "is within the supported range" in supported_range_line("OpenCTI", "7.261127.0")
+
+
+def test_an_unreadable_version_is_not_judged() -> None:
+    line = supported_range_line("OpenCRQ", "")
+    assert "no version read to judge it against" in line
+    assert "within" not in line and "behind" not in line
+    assert supported_range_line("Other", "1.0.0") == "XTM One holds no supported range for Other."
+
+
+def test_version_answer_judges_the_registered_version_against_the_range() -> None:
+    out = version_answer("OpenCTI", 'OpenCTI version: {"version": "6.9.4"}', "6.9.4", _registered("6.9.4"))
+    assert 'version "6.9.4" is behind the supported range' in out
 
 
 def test_disagreement_names_both_and_infers_no_direction() -> None:
@@ -121,6 +161,7 @@ async def test_opencrq_tool_keeps_the_live_value_in_its_quarantine(monkeypatch: 
     assert out.index("0.261120.0-dev.80b87cb") < end
     assert 'registered "0.261121.0-dev.dd18c51"' in out[end:]
     assert "live answer above (a fallback)" in out[end:]
+    assert "is within the supported range" in out[end:]
 
 
 @pytest.mark.asyncio

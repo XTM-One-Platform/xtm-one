@@ -58,6 +58,14 @@ class DecisionAnswer(BaseModel):
     surface: Annotated[str | None, Field(max_length=40)] = None
 
 
+class DelegationGrant(BaseModel):
+    #: ``fleet`` or ``workspace``: whose decisions the agent may answer.
+    scope_type: Annotated[str, Field(max_length=20)]
+    scope_id: Annotated[str, Field(max_length=64)]
+    delegate_agent_id: Annotated[str, Field(max_length=64)]
+    note: Annotated[str, Field(max_length=500)] = ""
+
+
 class LinkAnswer(BaseModel):
     #: The free answer of a ``text`` link; with an option link, what goes with it.
     text: Annotated[str | None, Field(max_length=8000)] = None
@@ -129,6 +137,66 @@ async def answer(
         decisions=body.decisions,
         surface=body.surface,
     )
+
+
+@router.get("/delegations")
+async def list_decision_delegations(
+    agent_id: Annotated[str | None, Query(max_length=64)] = None,
+    include_revoked: bool = False,
+    _admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    """The decision delegations (#2878): which agent answers which scope's decisions, for whom."""
+    from app.services import decision_delegation as delegation
+
+    try:
+        rows = await delegation.list_delegations(db, delegate_agent_id=agent_id, include_revoked=include_revoked)
+    except delegation.DelegationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"delegations": [delegation.serialize(r) for r in rows]}
+
+
+@router.post("/delegations", status_code=201)
+async def grant_decision_delegation(
+    body: DelegationGrant,
+    admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    _agentic_gate: None = Depends(require_agentic_ai),
+) -> dict[str, Any]:
+    """Let an agent answer a fleet's or a workspace's decisions on the caller's behalf; audited, revocable."""
+    from app.services import decision_delegation as delegation
+
+    try:
+        row = await delegation.grant(
+            db,
+            admin,
+            scope_type=body.scope_type,
+            scope_id=body.scope_id,
+            delegate_agent_id=body.delegate_agent_id,
+            note=body.note,
+        )
+    except delegation.DelegationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    await db.commit()
+    return delegation.serialize(row)
+
+
+@router.delete("/delegations/{delegation_id}")
+async def revoke_decision_delegation(
+    delegation_id: str,
+    admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    _agentic_gate: None = Depends(require_agentic_ai),
+) -> dict[str, Any]:
+    """End a decision delegation; the row stays for the audit."""
+    from app.services import decision_delegation as delegation
+
+    try:
+        row = await delegation.revoke(db, admin, delegation_id)
+    except delegation.DelegationError as exc:
+        raise HTTPException(status_code=404 if "no such" in str(exc) else 400, detail=str(exc)) from exc
+    await db.commit()
+    return delegation.serialize(row)
 
 
 async def _answered_by_name(db: AsyncSession, row: Decision) -> str | None:

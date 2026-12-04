@@ -19,8 +19,10 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
+
 from app.services import hitl_resume_clock as clock
-from app.services.builtin_tools.prompting import format_datetime_prompt
+from app.services.builtin_tools.prompting import TIME_QUOTING_RULE, format_datetime_prompt
 from app.services.schedule_overlap import wall_time_refusal
 
 T0 = datetime(2026, 11, 24, 4, 0, tzinfo=UTC)
@@ -60,7 +62,33 @@ def test_the_wall_time_leaves_the_pause_out() -> None:
     assert wall_time_refusal(_run(), effective_timeout=600, now=now) is not None
 
 
-def test_the_prompt_clock_is_restamped_with_its_local_line() -> None:
+class _FrozenClock(datetime):
+    """``datetime`` whose ``now`` is the instant a test sets: the prompt clock
+    reads ``datetime.now(UTC)`` at call time, so a test that let the real clock
+    run failed whenever "now" printed like the stale stamp (the 01:00 UTC minute)."""
+
+    instant = T0
+
+    @classmethod
+    def now(cls, tz=None):  # type: ignore[override]
+        return cls.instant if tz is None else cls.instant.astimezone(tz)
+
+
+@pytest.fixture
+def frozen_now(monkeypatch):
+    """Sets the instant ``format_datetime_prompt`` reads as now."""
+    import datetime as datetime_module
+
+    monkeypatch.setattr(datetime_module, "datetime", _FrozenClock)
+
+    def _set(instant: datetime) -> None:
+        _FrozenClock.instant = instant
+
+    _set(T0)
+    return _set
+
+
+def test_the_prompt_clock_is_restamped_with_its_local_line(frozen_now) -> None:
     stale = (
         "persona\n\nCurrent date and time (UTC): Monday, November 23, 2026 at 01:00 UTC\n"
         "User's local time (Europe/Paris): Monday, November 23, 2026 at 02:00\n\nRun context"
@@ -68,20 +96,45 @@ def test_the_prompt_clock_is_restamped_with_its_local_line() -> None:
     fresh = clock.restamp_prompt_clock(stale)
     assert "November 23, 2026 at 01:00" not in fresh
     assert "November 23, 2026 at 02:00" not in fresh
-    expected = format_datetime_prompt("Europe/Paris").lstrip("\n")
-    # Minute granularity: the line written now equals a fresh one.
-    assert expected.split("\n")[0][:40] in fresh
-    assert "User's local time (Europe/Paris): " in fresh
-    assert fresh.startswith("persona\n\n") and fresh.endswith("\n\nRun context")
-    assert fresh.count("Current date and time (UTC): ") == 1
+    # T0 is Tuesday 24 November 2026, 04:00 UTC, 05:00 in Paris.
+    assert fresh == (
+        "persona\n\nCurrent date and time (UTC): Tuesday, November 24, 2026 at 04:00 UTC\n"
+        "User's local time (Europe/Paris): Tuesday, November 24, 2026 at 05:00\n"
+        f"{TIME_QUOTING_RULE}\n\nRun context"
+    )
 
 
 def test_a_prompt_without_clock_is_unchanged() -> None:
     assert clock.restamp_prompt_clock("no clock here") == "no clock here"
 
 
-def test_a_utc_only_clock_is_restamped() -> None:
+@pytest.mark.parametrize(
+    "now",
+    [
+        T0,
+        # The stale stamp's own minute on another day: the case that failed in
+        # the merge queue when the suite ran at 01:00 UTC.
+        datetime(2026, 12, 2, 1, 0, 16, tzinfo=UTC),
+    ],
+    ids=["another-time", "same-minute-another-day"],
+)
+def test_a_utc_only_clock_is_restamped(frozen_now, now) -> None:
+    frozen_now(now)
     stale = "x\nCurrent date and time (UTC): Monday, November 23, 2026 at 01:00 UTC\ny"
     fresh = clock.restamp_prompt_clock(stale)
-    assert "at 01:00 UTC" not in fresh
-    assert fresh.startswith("x\nCurrent date and time (UTC): ") and fresh.endswith("\ny")
+    assert "Monday, November 23, 2026" not in fresh
+    assert fresh == (
+        f"x\nCurrent date and time (UTC): {now.strftime('%A, %B %d, %Y at %H:%M UTC')}\n"
+        f"{TIME_QUOTING_RULE}\ny"
+    )
+
+
+def test_the_time_quoting_rule_is_restamped_once(frozen_now) -> None:
+    # Issue #2764: the rule line under the clock is replaced with it, never doubled.
+    frozen_now(T0 - timedelta(days=400))
+    stale = f"x{format_datetime_prompt('Europe/Paris')}\ny"
+    frozen_now(T0)
+    fresh = clock.restamp_prompt_clock(stale)
+    assert fresh != stale
+    assert fresh.count(TIME_QUOTING_RULE) == 1
+    assert fresh.startswith("x\nCurrent date and time (UTC): ") and fresh.endswith(f"\n{TIME_QUOTING_RULE}\ny")

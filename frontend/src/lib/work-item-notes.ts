@@ -102,6 +102,13 @@ export function splitDescription(description: string | null | undefined): SplitD
   return { notes, brief: paragraphs.slice(i).join("\n\n").trim() };
 }
 
+/** The first line of the newest stamped note of *description*; null when it has none (#2879). */
+export function newestNoteLine(description: string | null | undefined): string | null {
+  const newest = splitDescription(description).notes[0];
+  const line = newest?.body.split("\n").find((l) => l.trim())?.trim();
+  return line || null;
+}
+
 const CODE = /(```[\s\S]*?```|`[^`\n]*`|\[[^\]\n]*\]\([^)\n]*\))/g;
 const REPO_REF = /\b([A-Za-z0-9][\w.-]*\/[A-Za-z0-9][\w.-]*)#(\d+)\b/g;
 const SHA40 = /\b[0-9a-f]{40}\b/gi;

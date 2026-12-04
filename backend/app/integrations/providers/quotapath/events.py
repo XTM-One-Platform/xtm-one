@@ -23,6 +23,7 @@ from __future__ import annotations
 from typing import Any
 
 from ._client import QuotaPathClient
+from ._payouts import unresolved_payouts
 
 PROVIDER = "quotapath"
 
@@ -60,6 +61,7 @@ def payout_event(row: dict[str, Any], event_type: str) -> dict[str, Any]:
         "date": row.get("date") or row.get("deal_date"),
         "value": row.get("value"),
         "owed": row.get("owed"),
+        "earned": row.get("earned"),
         "kind": row.get("kind"),
         "updated_ts": row.get("updated_ts"),
     }
@@ -84,4 +86,7 @@ async def list_payouts(api_key: str, event_type: str, since: int | None) -> tupl
     rows, _, err = await QuotaPathClient(api_key).list_all(path, "list payouts for an event", params, max_rows=2000)
     if err and not rows:
         return [], err
+    if event_type == "payout_unresolved":
+        # Only what is still owed fires: a row paid in full or without an owed amount is not accrual.
+        return unresolved_payouts(rows)[0], None
     return [r for r in rows if isinstance(r, dict)], None

@@ -99,9 +99,9 @@ _XTM_ONE_DEFAULTS = BrandingDefaults(
 )
 
 _COPILOT_DEFAULTS = BrandingDefaults(
-    name="Filigran Copilot",
-    logo="/filigran-copilot.svg",
-    logo_light="/filigran-copilot-light.svg",
+    name="Filigran XTM One",
+    logo="/filigran-xtm-one.svg",
+    logo_light="/filigran-xtm-one-light.svg",
     emblem="/filigran-white.svg",
     emblem_light="/filigran-black.svg",
     description="Next-gen enterprise agentic AI platform by Filigran",
@@ -182,7 +182,7 @@ BRANDING_ASSET_KIND_TO_FIELD: dict[str, str] = {
 
 def mode_default_name() -> str:
     """Return the mode-aware fallback product name when DB branding is unset."""
-    return "XTM One" if app_settings.is_xtm_one else "Filigran Copilot"
+    return "XTM One" if app_settings.is_xtm_one else "Filigran XTM One"
 
 
 def _env_name() -> str | None:

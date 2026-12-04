@@ -222,14 +222,12 @@ person it runs as - the behaviour the per-user binding already promises
 scheduled run of an agent whose owner never connected their account has no
 credential, which the run says (below).
 
-**This is an exception to the run-time rule** (maintainer decision of
-2026-09-27): today a bound credential is "used by its runs as bound" - an
-assignment, a flow node, the widget never shadow anything
-(`shadow_invisible_bindings` runs only in `agent_chat` and
-`scheduled_work_item_runner`). In `per_user` mode the funnel substitutes the
-acting person's credential on every path, because lending the holder's
+**The run-time rule**: sharing an agent lends what it binds on every path -
+chats, assignments, flows, the widget, channels, A2A, scheduled work items and
+evaluations use the agent's bindings as bound, unless its owner withholds one
+(`Agent.integration_withholding`). In `per_user` mode the funnel substitutes
+the acting person's credential on every path, because lending the holder's
 account to a run acting as someone else is exactly what the mode refuses.
-`shared` mode keeps that rule unchanged. Needs the maintainers' agreement.
 
 ## Flows
 
@@ -323,15 +321,21 @@ the way not to add a third.)
   `format_unshared_oauth_prompt_note` and the reply's
   `unavailable_integrations` notice say "connect your account" and link to the
   integration page.
-- Lending through an agent (`Agent.integration_lending`, #8824): both
+- Lending through an agent: an agent lends every integration it binds unless
+  its owner withholds it (`Agent.integration_withholding`). Both
   `shadow_invisible_bindings` and `resolve_session_integration_bindings` take
-  `lent_ids` (`integration_credentials.lent_integration_ids(agent)`, the lent
-  ids the agent still binds) and `lent_owner_id` (the agent's owner). A lent
-  id is kept for a member who cannot see it when the row is still the
-  owner's and not `per_user`; nothing else reads lending, so the member's
-  Integrations list, pickers and bindings (`user_visible_filter`) are
-  unchanged. Written by `checked_integration_lending` (owner of the agent and
-  of every integration, each bound); an integration share
+  `lent_ids` (`integration_credentials.lent_ids_for(agent, person)`: what the
+  agent binds, less what it withholds, and only for a person it is shared
+  with - reaching it otherwise, as an administrator or through a handover,
+  lends nothing) and `lent_owner_id` (the agent's owner). A lent id is kept for a member who cannot see it when the row is
+  still the owner's and not `per_user`; nothing else reads lending, so the
+  member's Integrations list, pickers and bindings (`user_visible_filter`) are
+  unchanged. An assignment run drops a withheld binding of the agent for a
+  person who cannot see it (`drop_withheld_bindings`), and a pipeline pin of a
+  withheld integration follows the chat's rule. Written by
+  `checked_integration_withholding` (any id, bound yet or not; whoever may
+  edit the agent withholds, only its owner lends a bound one again, and an
+  unbound withheld id stays withheld across unbinding); an integration share
   (`shared_group_ids`) is a separate, wider grant.
 - An assignment run whose acting user has no credential records the same
   entry on the run (the run view shows it), and the run continues without

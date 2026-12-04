@@ -43,6 +43,7 @@ import { timeAgo } from "@/lib/utils";
 
 import { authorKind, restoredLabel, versionAuthorLabel, versionNoteText } from "./fleet-documentation";
 import { Spinner } from "@filigran/design-system";
+import { displayTimeZone } from "@/lib/display-time-zone";
 
 export function FleetDocumentationHistoryDialog({
   fleetId,
@@ -122,7 +123,7 @@ function HistoryList({
   if (history.isError || !history.data) {
     return <RefusalAlert message={t_i18n("The version history could not be read. Try again in a moment.")} detail={history.error?.message} />;
   }
-  const absolute = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
+  const absolute = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short", timeZone: displayTimeZone() });
   const restoring = restore.isPending ? restore.variables?.version : undefined;
 
   return (

@@ -34,12 +34,13 @@ from __future__ import annotations
 import ipaddress
 import logging
 import uuid
+from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
-from sqlalchemy import select
+from sqlalchemy import Text, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_surface_observation import CtemSurfaceObservation
@@ -93,7 +94,8 @@ class Observation:
 
 @dataclass(frozen=True)
 class ReadCoverage:
-    """What one provider query read in a pass: its scope, pages, records and whether it hit its bound."""
+    """What one provider query read in a pass: its scope, pages, records, whether it hit its bound,
+    and whether it failed (``error``: the provider's answer), which leaves its scope unread."""
 
     provider: str
     scope: str
@@ -101,9 +103,17 @@ class ReadCoverage:
     pages: int
     records: int
     truncated: bool = False
+    failed: bool = False
+    error: str = ""
+    #: The records the provider says the query matches (0: it states none), #3079.
+    total: int = 0
+    #: What ended the read (#3079): ``provider_end`` (the provider has no more),
+    #: ``empty_page`` (a page came back empty before the stated total) or ``bound``
+    #: (the page bound stopped it with records left); empty when not stated.
+    stop: str = ""
 
     def as_dict(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "provider": self.provider,
             "scope": self.scope,
             "kind": self.kind,
@@ -111,6 +121,14 @@ class ReadCoverage:
             "records": self.records,
             "truncated": self.truncated,
         }
+        if self.total:
+            out["total"] = self.total
+        if self.stop:
+            out["stop"] = self.stop
+        if self.failed:
+            out["failed"] = True
+            out["error"] = self.error[:300]
+        return out
 
 
 @dataclass(frozen=True)
@@ -138,6 +156,7 @@ class Baseline:
     last_seen_at: datetime
     signalled: tuple[str, ...] = ()
     ip: str = ""
+    dns_target: str = ""
 
 
 @dataclass(frozen=True)
@@ -167,15 +186,23 @@ def read_key(provider: str, scope: str) -> str:
     return f"{provider}|{scope}"
 
 
+def unread_scopes(coverage: Iterable[ReadCoverage]) -> list[str]:
+    """The scopes (owned domains, ranges) a failed query left unread in this pass."""
+    return list(dict.fromkeys(c.scope for c in coverage if c.failed))
+
+
 def read_statuses(coverage: Iterable[ReadCoverage]) -> dict[str, str]:
-    """The status of each read of a pass: ``truncated`` when a query hit its page bound,
-    ``empty`` when its queries answered nothing, else ``complete``."""
+    """The status of each read of a pass: ``failed`` when a query of its scope failed,
+    ``truncated`` when a query hit its page bound, ``empty`` when its queries answered
+    nothing, else ``complete``."""
     grouped: dict[str, list[ReadCoverage]] = {}
     for item in coverage:
         grouped.setdefault(read_key(item.provider, item.scope), []).append(item)
     out: dict[str, str] = {}
     for key, items in grouped.items():
-        if any(i.truncated for i in items):
+        if any(i.failed for i in items):
+            out[key] = "failed"
+        elif any(i.truncated for i in items):
             out[key] = "truncated"
         elif sum(i.records for i in items) == 0:
             out[key] = "empty"
@@ -266,14 +293,81 @@ def in_scope(host: str, ip: str, domains: Iterable[str], ranges: Iterable[str]) 
     return bool(_owned_domain(host, domains) or (ip and _in_ranges(ip, ranges)) or _in_ranges(host, ranges))
 
 
-def _declared(profile: Any) -> dict[str, Any]:
-    """The profile's assets by every key a host can match (name, external id)."""
-    out: dict[str, Any] = {}
+class _Declared(dict[str, Any]):
+    """The profile's assets by every exact key a host can match, plus the bare hostnames (#2840).
+
+    ``by`` names the identity field each exact key came from; ``hostnames`` holds the bare
+    ``hostname`` of each asset, matched by :func:`declared_match` only against an observed name
+    under one of ``domains`` (the owned domains), never across domains on a first label alone.
+    """
+
+    def __init__(self, domains: Iterable[str] = ()) -> None:
+        super().__init__()
+        self.by: dict[str, str] = {}
+        self.hostnames: dict[str, Any] = {}
+        self.domains: list[str] = list(domains)
+
+    def add(self, key: str, asset: Any, by: str) -> None:
+        if key and key not in self:
+            self[key] = asset
+            self.by[key] = by
+
+
+def _ip_keys(value: object) -> list[str]:
+    from app.services.organization_asset_identity import normalize_identifier
+
+    keys = [host_key(value), normalize_identifier("ip", value)]
+    return [k for i, k in enumerate(keys) if k and k not in keys[:i]]
+
+
+def _declared(profile: Any) -> _Declared:
+    """The profile's assets by every key a host can match: name, external id, FQDN, IP (#2840).
+
+    The first asset holding a key keeps it. A bare ``hostname`` is kept apart (see :class:`_Declared`).
+    """
+    from app.services.organization_asset_identity import normalize_identifier
+
+    out = _Declared(getattr(profile, "owned_domains", []) or [])
     for asset in getattr(profile, "assets_exposure", []) or []:
-        for key in (host_key(asset.name), host_key(asset.external_id)):
-            if key:
-                out.setdefault(key, asset)
+        out.add(host_key(asset.name), asset, "name")
+        out.add(host_key(asset.external_id), asset, "external_id")
+        out.add(normalize_identifier("fqdn", getattr(asset, "fqdn", "")), asset, "fqdn")
+        for ip in getattr(asset, "ip", None) or []:
+            for key in _ip_keys(ip):
+                out.add(key, asset, "ip")
+        raw = getattr(asset, "hostname", "") or ""
+        # #2837: a hostname key only from a bare name, never the first label of an FQDN.
+        if raw and not normalize_identifier("fqdn", raw):
+            bare = normalize_identifier("hostname", raw)
+            if bare:
+                out.hostnames.setdefault(bare, asset)
     return out
+
+
+def declared_match(declared: dict[str, Any], host: str, ip: str = "") -> tuple[Any, str]:
+    """The declared asset an observed *host* (and its *ip*) is, with the key kind that matched.
+
+    ``(None, "")`` when none. An IP key matches only an observed name under an owned domain of
+    the index, or the address itself: another name a provider reports on a declared address
+    (reverse DNS of a shared hosting IP, another tenant's name) stays foreign. A bare hostname
+    matches only a name whose first label equals it and that lies under an owned domain.
+    """
+    by = getattr(declared, "by", {})
+    domains = getattr(declared, "domains", [])
+    key = host_key(host)
+    if key and key in declared:
+        return declared[key], by.get(key, "name")
+    # The address itself, or a name under an owned domain; any other name on the address stays foreign.
+    if ip and key and (key in _ip_keys(ip) or _owned_domain(key, domains)):
+        for ip_key in _ip_keys(ip):
+            if ip_key in declared:
+                return declared[ip_key], by.get(ip_key, "ip")
+    hostnames = getattr(declared, "hostnames", {})
+    if key and "." in key and hostnames and _owned_domain(key, domains):
+        asset = hostnames.get(key.split(".", 1)[0])
+        if asset is not None:
+            return asset, "hostname"
+    return None, ""
 
 
 def diff(
@@ -287,6 +381,7 @@ def diff(
     statuses: dict[str, str] | None = None,
     withheld: dict[str, str] | None = None,
     out_of_scope: dict[str, str] | None = None,
+    unread: Iterable[str] = (),
 ) -> list[Finding]:
     """The differences between this pass, the previous one and the profile (no I/O).
 
@@ -297,6 +392,9 @@ def diff(
     A host that is neither declared nor :func:`in_scope` raises nothing on any path: it
     lands in *out_of_scope* (host to IP) and is named as ``shared_ip_names`` in the
     evidence of the owned hosts on the same IP.
+
+    *unread* names the scopes (owned domains, ranges) a failed query left unread: a
+    baseline host under one of them is not aged into path 6 ``unseen`` by this pass.
     """
     surface = getattr(profile, "attack_surface", None)
     stale_days = int(getattr(surface, "stale_after_days", 14) or 14)
@@ -309,7 +407,7 @@ def diff(
     foreign: dict[str, str] = {}
     for obs in observations:
         name = host_key(obs.host)
-        if not name or name in declared or (obs.ip and host_key(obs.ip) in declared):
+        if not name or declared_match(declared, name, obs.ip)[0] is not None:
             continue
         if not in_scope(name, obs.ip, domains, ranges):
             foreign.setdefault(name, obs.ip)
@@ -347,7 +445,7 @@ def diff(
         seen.add(host)
         if host in foreign:
             continue
-        asset = declared.get(host) or (declared.get(host_key(obs.ip)) if obs.ip else None)
+        asset, declared_by = declared_match(declared, host, obs.ip)
         before = baseline.get(host)
         owned = _owned_domain(host, domains)
         # path 6: a name that resolves to nothing, or an owned name pointing outside the owned ranges.
@@ -381,7 +479,7 @@ def diff(
                         host,
                         f"{asset.name} is declared not internet-facing and answers",
                         "answers",
-                        _evidence(obs, asset=asset.name, declared_internet_facing="no"),
+                        _evidence(obs, asset=asset.name, declared_by=declared_by, declared_internet_facing="no"),
                     )
                 )
             if before is not None:
@@ -395,7 +493,13 @@ def diff(
                                 + (f" ({port.product})" if port.product else "")
                                 + ", not seen by the previous pass",
                                 f"port:{port.key}",
-                                _evidence(obs, asset=asset.name, new_port=port.key, previous_ports=list(before.ports)),
+                                _evidence(
+                                    obs,
+                                    asset=asset.name,
+                                    declared_by=declared_by,
+                                    new_port=port.key,
+                                    previous_ports=list(before.ports),
+                                ),
                             )
                         )
             continue
@@ -437,10 +541,17 @@ def diff(
 
     # path 6: a host an earlier pass saw that no longer appears for N days.
     limit = now - timedelta(days=stale_days)
+    unread = list(unread)
+    unread_domains = [s for s in unread if "/" not in s]
+    unread_ranges = [s for s in unread if "/" in s]
     for host, before in baseline.items():
         if host in seen or before.last_seen_at > limit:
             continue
-        if host not in declared and not in_scope(host, before.ip, domains, ranges):
+        if _owned_domain(host, unread_domains) or (
+            unread_ranges and (_in_ranges(before.ip, unread_ranges) or _in_ranges(host, unread_ranges))
+        ):
+            continue  # its scope was not read by this pass: unseen proves nothing
+        if declared_match(declared, host, before.ip)[0] is None and not in_scope(host, before.ip, domains, ranges):
             continue
         days = max(stale_days, (now - before.last_seen_at).days)
         found.append(
@@ -472,7 +583,7 @@ def _still_holding(signalled: list[str], obs: Observation) -> list[str]:
     marker = f":{SOURCE}:{host_key(obs.host)}:"
     kept: list[str] = []
     for key in signalled:
-        if key == REARM_NEW_HOST:  # consumed by the pass that saw the host again (#2578)
+        if key.startswith(REARM_PREFIX):  # consumed by the pass that saw the host again (#2578, #2634)
             continue
         detail = key.split(marker, 1)[1] if marker in key else ""
         if detail.startswith("port:") and detail not in open_ports:
@@ -504,7 +615,12 @@ def _as_baseline(row: CtemSurfaceObservation) -> Baseline:
     ports = tuple(f"{p.get('port')}/{p.get('transport') or 'tcp'}" for p in (row.ports or []) if isinstance(p, dict))
     seen = row.last_seen_at if row.last_seen_at.tzinfo else row.last_seen_at.replace(tzinfo=UTC)
     return Baseline(
-        host=row.host, ports=ports, last_seen_at=seen, signalled=tuple(row.signalled or []), ip=row.ip or ""
+        host=row.host,
+        ports=ports,
+        last_seen_at=seen,
+        signalled=tuple(row.signalled or []),
+        ip=row.ip or "",
+        dns_target=row.dns_target or "",
     )
 
 
@@ -524,7 +640,7 @@ async def _previous_pass(db: AsyncSession, organization_id: uuid.UUID) -> Previo
     return PreviousPass(at=at, statuses={str(k): str(v) for k, v in (row.statuses or {}).items()})
 
 
-def _kept_for_path(excluded: dict[str, set[tuple[str, str]]], path: str, providers: Iterable[str]) -> bool:
+def _kept_for_path(excluded: dict[str, set[tuple[str, ...]]], path: str, providers: Iterable[str]) -> bool:
     """Whether a finding seen by *providers* is recorded on *path*: at least one of them is not excluded
     from it (#1445). A host no provider of the pass is named for keeps the old behaviour."""
     off = excluded.get(path, set())
@@ -546,14 +662,13 @@ async def run_pass(
     Answers the counts and the case events to raise after the commit
     (``ctem_case_loop.publish_pending``) under ``pending``.
     """
-    from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals
-
     at = now or datetime.now(UTC)
     domains = list(getattr(profile, "owned_domains", []) or [])
     ranges = list(getattr(profile, "address_ranges", []) or [])
     observations = await reader.observe(domains, ranges)
     coverage = reader_coverage(reader)
     statuses = read_statuses(coverage)
+    unread = unread_scopes(coverage)
     previous = await _previous_pass(db, organization_id)
     rows = await _baseline(db, organization_id)
     withheld: dict[str, str] = {}
@@ -568,6 +683,7 @@ async def run_pass(
         statuses=statuses,
         withheld=withheld,
         out_of_scope=out_of_scope,
+        unread=unread,
     )
 
     for obs in observations:
@@ -591,13 +707,83 @@ async def run_pass(
 
     from app.services.ctem_signal_sources import parse_excluded
 
-    # The providers an administrator took off a path (#1445): a finding only they saw records nothing there.
-    excluded = parse_excluded(profile)
     seen_by = {host_key(obs.host): list(obs.providers or [reader.provider]) for obs in observations}
+    counts: dict[str, Any] = {"observed": len(observations), "recorded": 0}
+    pending = await _record_findings(
+        db,
+        organization_id=organization_id,
+        findings=findings,
+        rows=rows,
+        provider=reader.provider,
+        at=at,
+        excluded=parse_excluded(profile),
+        seen_by=seen_by,
+        counts=counts,
+    )
+    counts["new_host_withheld"] = len(withheld)
+    if withheld:
+        # #2969: why path 7 stayed quiet, per reason (read_truncated, no_previous_pass, ...).
+        counts["new_host_withheld_by_reason"] = dict(Counter(withheld.values()).most_common())
+    counts["out_of_scope"] = len(out_of_scope)
+    if unread:
+        counts["unread_scopes"] = len(unread)
+    # #3079: every withheld host is named with its reason, and every undeclared in-scope baseline
+    # host no drift holds is listed (baseline_unraised): the re-raise brings those back, a quiet
+    # pass never hides them.
+    if withheld:
+        counts["new_host_withheld_hosts"] = dict(sorted(withheld.items())[:HOST_LIST_CAP])
+    unraised = sorted(
+        f.host
+        for f in _unraised_baseline(
+            rows,
+            profile,
+            at=at,
+            domains=domains,
+            ranges=ranges,
+            found={f.host for f in findings},
+            skip=set(withheld),
+        )
+    )
+    counts["baseline_unraised"] = len(unraised)
+    if unraised:
+        counts["baseline_unraised_hosts"] = unraised[:HOST_LIST_CAP]
+    db.add(
+        CtemSurfacePass(
+            organization_id=organization_id,
+            at=at,
+            provider=reader.provider[:40],
+            observed=len(observations),
+            coverage=[c.as_dict() for c in coverage][:200],
+            statuses=statuses,
+            counts=counts,
+            previous_at=previous.at if previous else None,
+        )
+    )
+    await db.flush()
+    return {"counts": counts, "pending": pending, "statuses": statuses}
+
+
+async def _record_findings(
+    db: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    findings: list[Finding],
+    rows: dict[str, CtemSurfaceObservation],
+    provider: str,
+    at: datetime,
+    excluded: dict[str, set[tuple[str, ...]]],
+    seen_by: dict[str, list[str]],
+    counts: dict[str, int],
+) -> Any:
+    """Record each finding as an outside-lens signal and hold its key on the host row; the case
+    events to publish after the commit. *counts* gains ``recorded``, ``excluded`` and one count per path."""
+    from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals
+
     pending = ctem_case_loop.PendingEvents()
-    counts: dict[str, int] = {"observed": len(observations), "recorded": 0}
+    counts.setdefault("recorded", 0)
     for finding in findings:
-        if not _kept_for_path(excluded, finding.trigger_path, seen_by.get(finding.host) or reader.provider.split("+")):
+        # The providers an administrator took off a path (#1445): a finding only they saw records nothing there.
+        if not _kept_for_path(excluded, finding.trigger_path, seen_by.get(finding.host) or provider.split("+")):
             counts["excluded"] = counts.get("excluded", 0) + 1
             continue
         signal, created = await ctem_signals.record_signal(
@@ -605,7 +791,7 @@ async def run_pass(
             organization_id=organization_id,
             signal=ctem_signals.SignalInput(
                 trigger_path=finding.trigger_path,
-                source_provider=reader.provider,
+                source_provider=provider,
                 subject_kind="asset",
                 subject_ref=finding.host,
                 lens="outside",
@@ -615,7 +801,7 @@ async def run_pass(
                 evidence={
                     **finding.evidence,
                     "reason": finding.reason,
-                    ctem_signals.SOURCE_KEY_EVIDENCE: f"{reader.provider}:pass",
+                    ctem_signals.SOURCE_KEY_EVIDENCE: f"{provider}:pass",
                 },
                 dedupe_key=finding.dedupe_key,
             ),
@@ -633,22 +819,438 @@ async def run_pass(
             row.signalled = list(dict.fromkeys([*(row.signalled or []), finding.dedupe_key]))
         counts["recorded"] += 1
         counts[finding.trigger_path] = counts.get(finding.trigger_path, 0) + 1
-    counts["new_host_withheld"] = len(withheld)
-    counts["out_of_scope"] = len(out_of_scope)
-    db.add(
-        CtemSurfacePass(
-            organization_id=organization_id,
-            at=at,
-            provider=reader.provider[:40],
-            observed=len(observations),
-            coverage=[c.as_dict() for c in coverage][:200],
-            statuses=statuses,
-            counts=counts,
-            previous_at=previous.at if previous else None,
-        )
+    return pending
+
+
+# ── the purge re-raise (#2634) ──────────────────────────────────────────────
+
+#: The prefix of a re-arm mark: ``rearm:`` and the key of the signal the purge deleted
+#: (``REARM_NEW_HOST`` is the older, host-level form of the new-host mark).
+REARM_PREFIX = "rearm:"
+#: The paths whose held keys the purge re-arms and a resync may re-raise from the baseline.
+REARMED_PATHS: tuple[str, ...] = ("surface_drift", "new_exposure")
+#: The ``origin`` evidence of a finding raised again from the baseline (#2815): machine provenance
+#: for the audit, never a word of the subject.
+REARM_ORIGIN = "baseline_reraise"
+
+
+def rearm_mark(dedupe_key: str) -> str:
+    """The mark the purge leaves for one deleted pass signal (#2634)."""
+    return f"{REARM_PREFIX}{dedupe_key}"[:240]
+
+
+def held_findings(row: Baseline, declared: dict[str, Any]) -> list[Finding]:
+    """The findings the last committed pass held on *row* and the purge re-armed (no I/O, #2634).
+
+    A new-host mark raises the drift again unless the host is declared now; a port mark raises
+    its path's port finding again (a declared host's port is ``new_exposure``, an undeclared
+    host's ``surface_drift``). Keys of other paths are recomputed by every pass, never re-raised here.
+
+    #2815: each reason is worded exactly as a normal pass words the same finding; where it came
+    from is machine evidence only (``origin`` and ``baseline_pass_at``, never drawn on screen).
+    """
+    asset, declared_by = declared_match(declared, row.host, row.ip)
+    base: dict[str, Any] = {
+        "source": SOURCE,
+        "hostnames": [row.host],
+        "ports": list(row.ports),
+        "origin": REARM_ORIGIN,
+        "baseline_pass_at": row.last_seen_at.isoformat(),
+    }
+    if row.ip:
+        base["ips"] = [row.ip]
+    out: list[Finding] = []
+    marker = f":{SOURCE}:{row.host}:"
+    for mark in row.signalled:
+        if not mark.startswith(REARM_PREFIX):
+            continue
+        key = mark.removeprefix(REARM_PREFIX)
+        if mark == REARM_NEW_HOST or (key.startswith("surface_drift:") and key.endswith(":new_host")):
+            if asset is None:
+                out.append(
+                    Finding(
+                        "surface_drift",
+                        row.host,
+                        "a host neither declared nor seen by an earlier pass",
+                        "new_host",
+                        {**base, "baseline": "absent"},
+                    )
+                )
+            continue
+        path = key.split(":", 1)[0]
+        detail = key.split(marker, 1)[1] if marker in key else ""
+        if path not in REARMED_PATHS or not detail.startswith("port:"):
+            continue
+        port = detail.removeprefix("port:")
+        if asset is not None and path == "new_exposure":
+            reason = f"{asset.name} answers on {port}, not seen by the previous pass"
+            evidence = {**base, "asset": asset.name, "declared_by": declared_by, "new_port": port}
+            out.append(Finding(path, row.host, reason, detail, evidence))
+        elif asset is None and path == "surface_drift":
+            reason = f"an undeclared host answers on {port}, not seen by the previous pass"
+            out.append(Finding(path, row.host, reason, detail, {**base, "new_port": port}))
+    return list({f.dedupe_key: f for f in out}.values())
+
+
+async def reraise_held(db: AsyncSession, *, now: datetime | None = None) -> dict[str, Any] | None:
+    """Raise again, from the stored baseline, what the last committed pass held when a purge
+    deleted it (#2634); the caller commits. Run by the purge resync after its own pass, for the
+    marks that pass left (it did not complete: a provider read failed, no credential; or it did
+    not see the host this time): the outside paths are not left empty while the undeclared hosts
+    the last pass saw still exist. Each re-raised key replaces its mark, so the next pass that
+    sees the host dedupes on it. ``None`` when the pass is off.
+    """
+    from app.services import organization_context as org_context
+    from app.services.ctem_signal_sources import parse_excluded
+    from app.services.organizations import get_primary
+
+    primary = await get_primary(db)
+    if primary is None:
+        return None
+    _row, profile = await org_context.current_profile(db, primary.id)
+    if not profile.attack_surface.enabled:
+        return None
+    at = now or datetime.now(UTC)
+    rows = await _baseline(db, primary.id)
+    declared = _declared(profile)
+    # #2969: every undeclared, in-scope host the latest pass saw comes back too, not only the held keys.
+    from_baseline = await baseline_findings(db, primary.id, profile, rows=rows)
+    findings: list[Finding] = list(from_baseline)
+    for row in rows.values():
+        marks = [k for k in row.signalled or [] if k.startswith(REARM_PREFIX)]
+        if not marks:
+            continue
+        found = held_findings(_as_baseline(row), declared)
+        findings.extend(found)
+        restored = {f.detail.removeprefix("port:") for f in found if f.detail.startswith("port:")}
+        known = {f"{p.get('port')}/{p.get('transport') or 'tcp'}" for p in row.ports or [] if isinstance(p, dict)}
+        extra = []
+        for key in sorted(restored - known):
+            number, _, transport = key.partition("/")
+            extra.append(
+                {"port": int(number) if number.isdigit() else number, "transport": transport or "tcp", "product": ""}
+            )
+        if extra:
+            row.ports = [*(row.ports or []), *extra]
+        row.signalled = [k for k in row.signalled or [] if not k.startswith(REARM_PREFIX)]
+    findings = list({f.dedupe_key: f for f in findings}.values())
+    counts: dict[str, Any] = {"recorded": 0, "held": len(findings), "baseline": len(from_baseline)}
+    pending = await _record_findings(
+        db,
+        organization_id=primary.id,
+        findings=findings,
+        rows=rows,
+        provider=_baseline_provider(rows),
+        at=at,
+        excluded=parse_excluded(profile),
+        seen_by={},
+        counts=counts,
     )
     await db.flush()
-    return {"counts": counts, "pending": pending, "statuses": statuses}
+    return {"counts": counts, "pending": pending}
+
+
+def _baseline_provider(rows: dict[str, CtemSurfaceObservation]) -> str:
+    return next((r.source_provider for r in rows.values() if r.source_provider), "attack_surface")
+
+
+def baseline_drift(row: Baseline, declared: dict[str, Any], domains: list[str], ranges: list[str]) -> Finding | None:
+    """The path 7 drift of one baseline host that holds no new-host key (no I/O, #2969).
+
+    A host joins the baseline silently when its new-host signal is withheld (no previous pass,
+    a partial read, a provider date) or when a purge deleted its signal before re-arm marks
+    existed: ``diff`` then treats it as known forever. Raised again only when it is in scope,
+    undeclared, resolves (a dangling name is path 6) and holds neither its key nor a mark; the
+    reason is worded as a normal pass words it (#2815), its origin is machine evidence only.
+    A host that holds any drift key or mark already is on path 7 and is left as it is.
+    """
+    # A host already on path 7 (a held drift key, a new-host mark, a port mark of a drift the
+    # purge deleted) is left to the pass and to ``held_findings``: one drift per host, never two.
+    if REARM_NEW_HOST in row.signalled or any(
+        k.removeprefix(REARM_PREFIX).startswith("surface_drift:") for k in row.signalled
+    ):
+        return None
+    if not (row.ip or row.dns_target or row.ports):
+        return None
+    if not in_scope(row.host, row.ip, domains, ranges) or declared_match(declared, row.host, row.ip)[0] is not None:
+        return None
+    evidence: dict[str, Any] = {
+        "source": SOURCE,
+        "hostnames": [row.host],
+        "ports": list(row.ports),
+        "baseline": "absent",
+        "origin": REARM_ORIGIN,
+        "baseline_pass_at": row.last_seen_at.isoformat(),
+    }
+    if row.ip:
+        evidence["ips"] = [row.ip]
+    if row.dns_target:
+        evidence["dns_target"] = row.dns_target
+    return Finding(
+        "surface_drift", row.host, "a host neither declared nor seen by an earlier pass", "new_host", evidence
+    )
+
+
+#: Hosts a pass record names per list (#3079): the counts stay whole, the names are capped.
+HOST_LIST_CAP = 200
+
+
+def _unraised_baseline(
+    rows: dict[str, CtemSurfaceObservation],
+    profile: Any,
+    *,
+    at: datetime,
+    domains: list[str],
+    ranges: list[str],
+    found: set[str],
+    skip: set[str] | None = None,
+) -> list[Finding]:
+    """The baseline hosts this pass saw that hold no drift although undeclared and in scope (#3079).
+
+    What :func:`reraise_baseline` would raise now: a host absorbed into the baseline silently
+    (withheld by an earlier pass, or its signal purged). Hosts raised by this pass (*found*) and
+    *skip* are left out. No I/O.
+    """
+    declared = _declared(profile)
+    out: list[Finding] = []
+    for host, row in rows.items():
+        if host in found or (skip and host in skip):
+            continue
+        base = _as_baseline(row)
+        if base.last_seen_at < at:
+            continue
+        drift = baseline_drift(base, declared, domains, ranges)
+        if drift is not None:
+            out.append(drift)
+    return out
+
+
+async def baseline_findings(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    profile: Any,
+    *,
+    rows: dict[str, CtemSurfaceObservation] | None = None,
+) -> list[Finding]:
+    """The drifts of the baseline hosts the latest committed pass saw (:func:`baseline_drift`).
+    Empty before the first committed pass. Pure reads."""
+    latest = await _previous_pass(db, organization_id)
+    if latest is None:
+        return []
+    rows = rows if rows is not None else await _baseline(db, organization_id)
+    declared = _declared(profile)
+    domains = list(getattr(profile, "owned_domains", []) or [])
+    ranges = list(getattr(profile, "address_ranges", []) or [])
+    out: list[Finding] = []
+    for row in rows.values():
+        base = _as_baseline(row)
+        if base.last_seen_at < latest.at:
+            continue  # not seen by the latest pass: path 6 ages it, it is not raised as present
+        found = baseline_drift(base, declared, domains, ranges)
+        if found is not None:
+            out.append(found)
+    return out
+
+
+def excluded_by(host: str, patterns: Iterable[str]) -> str:
+    """The first pattern of *patterns* (shell wildcards, whole lower-case name) *host* matches, or ``""`` (#3097)."""
+    from fnmatch import fnmatchcase
+
+    name = str(host or "").strip().lower().rstrip(".")
+    for pattern in patterns:
+        wanted = str(pattern or "").strip().lower()
+        if wanted and fnmatchcase(name, wanted):
+            return wanted
+    return ""
+
+
+async def _first_pass_at(db: AsyncSession, organization_id: uuid.UUID) -> datetime | None:
+    """When the first committed pass ran: the hosts it saw seeded the baseline (#3097)."""
+    at = await db.scalar(select(func.min(CtemSurfacePass.at)).where(CtemSurfacePass.organization_id == organization_id))
+    if at is None:
+        return None
+    return at if at.tzinfo else at.replace(tzinfo=UTC)
+
+
+def _withheld_reasons(passes: Iterable[CtemSurfacePass]) -> dict[str, str]:
+    """The reason each host was withheld by a pass, the newest pass first (#3079 names them)."""
+    out: dict[str, str] = {}
+    for row in passes:
+        named: Any = (row.counts or {}).get("new_host_withheld_hosts") or {}
+        if isinstance(named, dict):
+            for host, why in named.items():
+                out.setdefault(str(host), str(why))
+    return out
+
+
+#: Hosts one re-raise answer names per page (#3097); ``offset`` reads the next page.
+RERAISE_PAGE = 200
+
+
+async def reraise_baseline(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    *,
+    dry_run: bool = True,
+    now: datetime | None = None,
+    offset: int = 0,
+) -> dict[str, Any]:
+    """Raise the baseline delta as drifts, dated now (#2969, scoped by #3097). The caller commits
+    and publishes ``pending``; *dry_run* answers the decision of every candidate and writes nothing.
+
+    A candidate is an undeclared, in-scope baseline host the latest pass saw that holds no drift
+    key (:func:`baseline_findings`). It is raised only when it joined the baseline after the first
+    committed pass (withheld by a later pass, or absorbed): a host the first pass seeded is the
+    known baseline. A host matching ``attack_surface.excluded_hosts`` is excluded with its pattern.
+    The answer pages the whole decision list by *offset* (``RERAISE_PAGE`` per page).
+    """
+    from app.services import organization_context as org_context
+    from app.services.ctem_signal_sources import parse_excluded
+
+    _profile_row, profile = await org_context.current_profile(db, organization_id)
+    surface = getattr(profile, "attack_surface", None)
+    patterns = list(getattr(surface, "excluded_hosts", None) or [])
+    rows = await _baseline(db, organization_id)
+    candidates = await baseline_findings(db, organization_id, profile, rows=rows)
+    seeded_at = await _first_pass_at(db, organization_id)
+    passes = await list_passes(db, organization_id, limit=MAX_PASSES)
+    withheld = _withheld_reasons(passes)
+    findings: list[Finding] = []
+    decisions: list[dict[str, str]] = []
+    excluded_by_reason: Counter[str] = Counter()
+    withheld_by_reason: Counter[str] = Counter()
+    known = 0
+    for finding in sorted(candidates, key=lambda f: f.host):
+        row = rows.get(finding.host)
+        first = getattr(row, "first_seen_at", None)
+        if first is not None and first.tzinfo is None:
+            first = first.replace(tzinfo=UTC)
+        pattern = excluded_by(finding.host, patterns)
+        if pattern:
+            excluded_by_reason[pattern] += 1
+            decisions.append({"host": finding.host, "decision": "excluded", "reason": pattern})
+        elif seeded_at is not None and first is not None and first <= seeded_at:
+            known += 1
+            decisions.append({"host": finding.host, "decision": "known", "reason": "seeded_by_first_pass"})
+        else:
+            why = withheld.get(finding.host) or "absorbed"
+            withheld_by_reason[why] += 1
+            findings.append(finding)
+            decisions.append({"host": finding.host, "decision": "raise", "reason": why})
+    start = max(int(offset or 0), 0)
+    page = decisions[start : start + RERAISE_PAGE]
+    following = start + len(page)
+    reads: list[dict[str, Any]] = []
+    if passes:
+        for c in passes[0].coverage or []:
+            if isinstance(c, dict):
+                reads.append(
+                    {k: c[k] for k in ("provider", "scope", "total", "records", "stop", "truncated") if k in c}
+                )
+    answer: dict[str, Any] = {
+        "dry_run": dry_run,
+        "hosts_found": len(findings),
+        "hosts": [d["host"] for d in decisions if d["decision"] == "raise"][:RERAISE_PAGE],
+        "totals": {
+            "candidates": len(candidates),
+            "raise": len(findings),
+            "known": known,
+            "excluded": sum(excluded_by_reason.values()),
+            "excluded_by_reason": dict(excluded_by_reason.most_common()),
+            "raise_by_reason": dict(withheld_by_reason.most_common()),
+        },
+        "excluded_hosts": patterns,
+        "latest_pass_reads": reads,
+        "decisions": page,
+        "offset": start,
+        "next_offset": following if following < len(decisions) else None,
+    }
+    if dry_run:
+        return answer
+    counts: dict[str, Any] = {"recorded": 0}
+    pending = await _record_findings(
+        db,
+        organization_id=organization_id,
+        findings=findings,
+        rows=rows,
+        provider=_baseline_provider(rows),
+        at=now or datetime.now(UTC),
+        excluded=parse_excluded(profile),
+        seen_by={},
+        counts=counts,
+    )
+    await db.flush()
+    return {**answer, "recorded": counts["recorded"], "excluded": counts.get("excluded", 0), "pending": pending}
+
+
+def empty_reads(statuses: dict[str, str]) -> list[str]:
+    """The scopes a pass read ``empty`` (the provider answered no host at all for them), from its
+    ``provider|scope`` statuses (#2634: an owned domain the provider knows nothing of)."""
+    return sorted({key.split("|", 1)[-1] for key, state in (statuses or {}).items() if state == "empty"})
+
+
+async def quiet_reasons(
+    db: AsyncSession, organization_id: uuid.UUID, *, resync_running: bool = False
+) -> dict[str, dict[str, Any]]:
+    """Why the attack-surface pass raised nothing on each of its paths (#2634): read from the latest
+    committed pass and the baseline, for the source rows of an empty path. Pure reads.
+
+    Each reason is data the screen words in the reader's language (UX round 1 on #2654): ``code``
+    (resync_queued, a ``no_pass_reason`` code, empty_read, rearmed, baseline, withheld,
+    no_undeclared_host or nothing_new; frontend quiet-reason.ts words each one), ``at`` (the
+    last pass, ISO 8601), ``count`` and ``scopes`` when the code needs them, and ``empty_scopes``:
+    the scopes the provider answered nothing for on a pass that still read hosts.
+    *resync_running*: a purge resync is replaying its routes; its pass runs after them.
+    """
+    paths = ("new_exposure", "stale_asset", "surface_drift")
+    if resync_running:
+        return {p: {"code": "resync_queued"} for p in paths}
+    latest = await list_passes(db, organization_id, limit=1)
+    if not latest:
+        code, _sentence = await no_pass_reason(db, organization_id)
+        return {p: {"code": code} for p in paths}
+    last = latest[0]
+    counts = dict(last.counts or {})
+    if all(counts.get(path) for path in paths):
+        return {}
+    when = last.at.isoformat() if last.at else None
+    # Counted in SQL: the baseline rows (ports, signalled) are never loaded for a count (review on #2654).
+    armed = int(
+        await db.scalar(
+            select(func.count())
+            .select_from(CtemSurfaceObservation)
+            .where(
+                CtemSurfaceObservation.organization_id == organization_id,
+                cast(CtemSurfaceObservation.signalled, Text).like(f'%"{REARM_PREFIX}%'),
+            )
+        )
+        or 0
+    )
+    empty = empty_reads(dict(last.statuses or {}))
+    out: dict[str, dict[str, Any]] = {}
+    for path in paths:
+        if counts.get(path):
+            continue
+        reason: dict[str, Any] = {"at": when}
+        if empty and not counts.get("observed"):
+            reason.update(code="empty_read", scopes=list(empty))
+        elif armed:
+            reason.update(code="rearmed", count=armed)
+        elif path == "surface_drift" and last.previous_at is None:
+            reason["code"] = "baseline"
+        elif path == "surface_drift" and counts.get("new_host_withheld"):
+            reason.update(code="withheld", count=int(counts["new_host_withheld"]))
+            by_reason = counts.get("new_host_withheld_by_reason")
+            if isinstance(by_reason, dict) and by_reason:
+                reason["reasons"] = {str(k): int(v) for k, v in by_reason.items()}
+        elif path == "surface_drift":
+            reason["code"] = "no_undeclared_host"
+        else:
+            reason["code"] = "nothing_new"
+        if empty and counts.get("observed"):
+            reason["empty_scopes"] = list(empty)
+        out[path] = reason
+    return out
 
 
 # ── the pass summaries and the one-off repair (#1498) ───────────────────────
@@ -689,20 +1291,27 @@ async def why_no_pass(db: AsyncSession, organization_id: uuid.UUID) -> str:
     reason names the first step the schedule stops at (off, no scope, no provider, no reader),
     else says that no pass has completed yet, with what makes one write nothing (#2331).
     """
+    _code, sentence = await no_pass_reason(db, organization_id)
+    return sentence
+
+
+async def no_pass_reason(db: AsyncSession, organization_id: uuid.UUID) -> tuple[str, str]:
+    """``why_no_pass`` as a code the screen words (pass_off, no_scope, no_provider,
+    provider_unreadable, no_pass_completed) and the sentence agents and the API read (#2634)."""
     from app.services import organization_context as org_context
 
     _row, profile = await org_context.current_profile(db, organization_id)
     surface = profile.attack_surface
     if not surface.enabled:
-        return "the attack surface pass is turned off in the organization profile (attack_surface.enabled)"
+        return "pass_off", "the attack surface pass is turned off in the organization profile (attack_surface.enabled)"
     if not (profile.owned_domains or profile.address_ranges):
-        return "the organization profile declares no owned domains and no address ranges to read"
+        return "no_scope", "the organization profile declares no owned domains and no address ranges to read"
     reader = await reader_for(db, profile)
     if isinstance(reader, str):
-        return reader
-    return (
+        return ("provider_unreadable" if declared_integrations(surface) else "no_provider"), reader
+    return "no_pass_completed", (
         "no pass has completed yet: a pass is recorded only when it completes (records exist since #1512, "
-        "none is deleted); a pass whose provider read failed records nothing and retries at the next tick"
+        "none is deleted); a pass whose provider read failed records nothing and is retried after a backoff"
     )
 
 
@@ -783,7 +1392,6 @@ _SHODAN_URL = "https://api.shodan.io"
 #: ``_SHODAN_SEARCH_PAGES`` per range; a query that hits its bound is a truncated read.
 _SHODAN_DNS_PAGES = 5
 _SHODAN_SEARCH_PAGES = 3
-_SHODAN_SEARCH_PAGE_SIZE = 100
 
 
 class ShodanSurfaceReader:
@@ -805,8 +1413,15 @@ class ShodanSurfaceReader:
 
         query = {**(params or {}), "key": self._key}
         async with egress_client(timeout=DEFAULT_TIMEOUT) as client:
-            resp, err = await safe_request(client, "get", f"{_SHODAN_URL}{path}", "Shodan", action, params=query)
-        if err or resp is None:
+            # 404 expected: Shodan answers it for a domain it holds no DNS data for.
+            resp, err = await safe_request(
+                client, "get", f"{_SHODAN_URL}{path}", "Shodan", action, params=query, expected_statuses={404}
+            )
+        if resp is not None and resp.status_code == 404:
+            return None  # "No information available for that domain": an empty read, not a failure
+        if resp is not None and resp.status_code in (401, 403):
+            raise SurfaceCredentialError(err or f"Shodan refused the credential to {action}")
+        if err or resp is None or not resp.is_success:
             raise SurfaceReadError(err or f"Shodan did not answer to {action}")
         try:
             return resp.json()
@@ -826,14 +1441,40 @@ class ShodanSurfaceReader:
                 hosts[key].reads.append(read)
             return hosts[key]
 
+        # Each query fails alone (#2613): a 5xx or a rate limit on one domain or range leaves
+        # that scope unread (``failed`` coverage) and the others are still read. A refused
+        # credential stops the read, and a read where every query failed fails the pass.
         for domain in domains:
-            await self._dns(domain, _host)
-            matches = await self._search(f"hostname:{domain}", domain)
+            try:
+                await self._dns(domain, _host)
+            except SurfaceCredentialError:
+                raise
+            except SurfaceReadError as exc:
+                self._failed(domain, "dns", exc)
+            try:
+                matches = await self._search(f"hostname:{domain}", domain)
+            except SurfaceCredentialError:
+                raise
+            except SurfaceReadError as exc:
+                self._failed(domain, "search", exc)
+                matches = []
             self._banners(matches, lambda name, d=domain: _host(name, d))
         for block in ranges:
-            matches = await self._search(f"net:{block}", block)
+            try:
+                matches = await self._search(f"net:{block}", block)
+            except SurfaceCredentialError:
+                raise
+            except SurfaceReadError as exc:
+                self._failed(block, "search", exc)
+                matches = []
             self._banners(matches, lambda name, b=block: _host(name, b))
+        if self.coverage and all(c.failed for c in self.coverage):
+            raise SurfaceReadError(self.coverage[0].error or "every Shodan query of the pass failed")
         return list(hosts.values())
+
+    def _failed(self, scope: str, kind: str, exc: Exception) -> None:
+        logger.warning("CTEM attack surface pass: the Shodan %s read of %s failed: %s", kind, scope, exc)
+        self.coverage.append(ReadCoverage(self.provider, scope, kind, 0, 0, failed=True, error=str(exc)))
 
     async def _dns(self, domain: str, host: Any) -> None:
         """Every page of ``/dns/domain`` up to the bound: records and listed subdomains."""
@@ -859,7 +1500,15 @@ class ShodanSurfaceReader:
             if not more:
                 break
         self.coverage.append(
-            ReadCoverage(self.provider, domain, "dns", pages, len(records) + len(set(subdomains)), truncated=more)
+            ReadCoverage(
+                self.provider,
+                domain,
+                "dns",
+                pages,
+                len(records) + len(set(subdomains)),
+                truncated=more,
+                stop="bound" if more else "provider_end",
+            )
         )
         named: set[str] = set()
         for record in records:
@@ -885,10 +1534,17 @@ class ShodanSurfaceReader:
                 host(name, domain).resolves = False
 
     async def _search(self, query: str, scope: str) -> list[dict[str, Any]]:
-        """Every page of the host search up to the bound; truncated when matches remain."""
+        """Every page of the host search while matches remain, up to the bound (#2969).
+
+        A short page does not end the read: Shodan answers fewer than a full page while its
+        ``total`` says more remain, so the next page is read until ``total`` is reached, a page
+        comes back empty or the bound stops it. Only a read the bound stopped with matches left
+        is truncated.
+        """
         matches: list[dict[str, Any]] = []
         total = 0
         pages = 0
+        stopped_by_bound = False
         for page in range(1, _SHODAN_SEARCH_PAGES + 1):
             params: dict[str, Any] = {"query": query, "minify": "false"}
             if page > 1:
@@ -901,10 +1557,23 @@ class ShodanSurfaceReader:
                 total = max(total, int(data.get("total") or 0))
             except (TypeError, ValueError):
                 total = max(total, len(matches))
-            if len(batch) < _SHODAN_SEARCH_PAGE_SIZE or len(matches) >= total:
+            if not batch or len(matches) >= total:
                 break
-        truncated = len(matches) < total
-        self.coverage.append(ReadCoverage(self.provider, scope, "search", pages, len(matches), truncated=truncated))
+        else:
+            stopped_by_bound = True
+        truncated = stopped_by_bound and len(matches) < total
+        # #3079: what ended the read is named, so a short read says whether Shodan or the bound stopped it.
+        if len(matches) >= total:
+            stop = "provider_end"
+        elif truncated:
+            stop = "bound"
+        else:
+            stop = "empty_page"
+        self.coverage.append(
+            ReadCoverage(
+                self.provider, scope, "search", pages, len(matches), truncated=truncated, total=total, stop=stop
+            )
+        )
         return matches
 
     @staticmethod
@@ -1065,6 +1734,10 @@ class SurfaceReadError(RuntimeError):
     """The provider could not be read; the pass records nothing and keeps the baseline."""
 
 
+class SurfaceCredentialError(SurfaceReadError):
+    """The provider refused the credential (401, 403): no other query of the pass can succeed."""
+
+
 #: The reader of each supported provider, built from the integration's credential.
 READERS: dict[str, Any] = {"shodan": ShodanSurfaceReader, "gti": GtiAsmSurfaceReader}
 
@@ -1190,7 +1863,7 @@ async def pass_due(cadence_hours: int) -> bool:
 
 
 async def release_pass_slot() -> None:
-    """Give the slot back after a pass that did not complete, so the next tick retries it."""
+    """Give the slot back at once (the purge resync runs the pass now, whatever the backoff)."""
     try:
         from app.core.redis import redis_client
 
@@ -1200,9 +1873,48 @@ async def release_pass_slot() -> None:
         logger.debug("CTEM attack surface pass slot not released: Redis unavailable")
 
 
+#: The consecutive passes that did not complete, and the retry backoff they set (#2613):
+#: 5 minutes after the first, doubling, never past the cadence window.
+_FAILURES_KEY = "ctem:attack-surface:failures"
+_BACKOFF_FIRST_SECONDS = 300
+
+
+def backoff_seconds(failures: int, cadence_hours: int) -> int:
+    """The wait before the next try after *failures* passes in a row did not complete."""
+    step: int = _BACKOFF_FIRST_SECONDS * (1 << max(0, min(failures, 20) - 1))
+    return max(1, min(step, max(1, cadence_hours) * 3600))
+
+
+async def back_off_pass_slot(cadence_hours: int) -> int:
+    """Keep the slot for a backoff after a pass that did not complete, so the next ticks do
+    not retry it every minute (and spend provider credits on the same failure). Answers the
+    seconds kept (0 when Redis is unavailable: the next tick retries)."""
+    try:
+        from app.core.redis import redis_client
+
+        client = await redis_client()
+        failures = int(await client.incr(_FAILURES_KEY) or 1)
+        await client.expire(_FAILURES_KEY, max(1, cadence_hours) * 3600 * 2)
+        wait = backoff_seconds(failures, cadence_hours)
+        await client.set(_CADENCE_SLOT_KEY, "1", ex=wait)
+        return wait
+    except Exception:  # no Redis: nothing to keep, the next tick retries
+        logger.debug("CTEM attack surface pass backoff not kept: Redis unavailable")
+        return 0
+
+
+async def _clear_failures() -> None:
+    try:
+        from app.core.redis import redis_client
+
+        client = await redis_client()
+        await client.delete(_FAILURES_KEY)
+    except Exception:  # no Redis: no count to clear
+        logger.debug("CTEM attack surface pass failure count not cleared: Redis unavailable")
+
+
 async def scheduled_pass(db: AsyncSession) -> dict[str, Any] | None:
     """The tick's pass on the primary organization when its profile turned it on; ``None`` when off."""
-    from app.services import ctem_case_loop
     from app.services import organization_context as org_context
     from app.services.organizations import get_primary
 
@@ -1215,6 +1927,21 @@ async def scheduled_pass(db: AsyncSession) -> dict[str, Any] | None:
         return None
     if not await pass_due(surface.cadence_hours):
         return None
+    from app.services import ctem_pass_runs
+
+    # #3059: a start marker, then the end outcome with its timing and these settings.
+    return await ctem_pass_runs.track(
+        "attack_surface",
+        ctem_pass_runs.attack_surface_settings(profile),
+        _run_due_pass(db, primary.id, profile),
+    )
+
+
+async def _run_due_pass(db: AsyncSession, organization_id: uuid.UUID, profile: Any) -> dict[str, Any]:
+    """The pass once its slot is taken: read, diff, record, commit (:func:`scheduled_pass`)."""
+    from app.services import ctem_case_loop
+
+    surface = profile.attack_surface
     completed = False
     try:
         reader = await reader_for(db, profile)
@@ -1222,7 +1949,7 @@ async def scheduled_pass(db: AsyncSession) -> dict[str, Any] | None:
             logger.info("CTEM attack surface pass skipped: %s", reader)
             return {"skipped": reader}
         try:
-            result = await run_pass(db, organization_id=primary.id, profile=profile, reader=reader)
+            result = await run_pass(db, organization_id=organization_id, profile=profile, reader=reader)
         except SurfaceReadError as exc:
             await db.rollback()
             logger.warning("CTEM attack surface pass: provider read failed: %s", exc)
@@ -1230,10 +1957,13 @@ async def scheduled_pass(db: AsyncSession) -> dict[str, Any] | None:
         await db.commit()
         completed = True
     finally:
-        # The slot is kept only by a pass that committed: a skipped or failed
-        # pass (no credential yet, a provider 5xx or rate limit) retries next tick.
+        # A committed pass keeps the slot for the cadence window; a skipped or failed
+        # pass (no credential yet, a provider 5xx or rate limit) keeps it for a growing
+        # backoff instead, so it is retried in minutes, not at every tick (#2613).
         if not completed:
-            await release_pass_slot()
+            wait = await back_off_pass_slot(surface.cadence_hours)
+            logger.info("CTEM attack surface pass did not complete: next try in %s s", wait)
+    await _clear_failures()
     await ctem_case_loop.publish_pending(result["pending"])
     counts: dict[str, Any] = result["counts"]
     return counts

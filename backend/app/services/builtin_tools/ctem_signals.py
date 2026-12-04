@@ -35,15 +35,49 @@ from app.tools.base import CallableToolExecutor, ToolDefinition
 
 from ._shared import logger
 
-CTEM_SIGNAL_TOOL_NAMES: tuple[str, ...] = ("record_ctem_signal", "record_ctem_signals", "list_ctem_signals")
+CTEM_SIGNAL_TOOL_NAMES: tuple[str, ...] = (
+    "record_ctem_signal",
+    "record_ctem_signals",
+    "list_ctem_signals",
+    "list_ctem_signal_sources",
+)
 #: Rows one ``record_ctem_signals`` call takes; a sweep pages above it.
 MAX_BULK_SIGNALS = 100
 _SOURCE = "builtin:ctem_signals"
 #: #2171: what the gate reads of ``evidence``; any other key is stored but never reconciled.
 EVIDENCE_DESCRIPTION = (
     "Facts and a link. Matched keys (string or list): assets, hostnames, urls, ips; "
-    "software, products, cpe (CPE 2.3); cve, cves. Other keys are kept, never matched."
+    "software, products, cpe (CPE 2.3); cve, cves. Version facts: fixed_version, running_version, "
+    "affected_package, fixes [{product, fixed_version, running_versions}]. Other keys are text."
 )
+#: #2883: the version facts the case loop reads from ``evidence``; versions in any other key stay text.
+VERSION_FACT_KEYS: tuple[str, ...] = (
+    "fixed_version",
+    "running_version",
+    "installed_version",
+    "affected_package",
+    "fixes",
+)
+
+
+def facts_read(evidence: Any) -> list[str]:
+    """#2883: the evidence keys read as facts (gate and version keys holding a value), in order.
+
+    ``fixes`` counts only when one of its entries names a product and a fixed version.
+    """
+    from app.services.ctem_case_loop import signal_fixes_of
+    from app.services.ctem_scope_gate import evidence_read_keys
+
+    if not isinstance(evidence, dict):
+        return []
+    keys = list(evidence_read_keys(evidence))
+    for name in VERSION_FACT_KEYS:
+        if name == "fixes":
+            if signal_fixes_of(evidence):
+                keys.append(name)
+        elif evidence.get(name) not in (None, "", []):
+            keys.append(name)
+    return keys
 
 
 def evidence_hint(evidence: Any, decision: Any) -> str | None:
@@ -97,6 +131,79 @@ def _since(value: str) -> datetime | None:
 
 def _dump(payload: dict[str, Any]) -> str:
     return json.dumps(payload, ensure_ascii=False, default=str)
+
+
+def source_state(source: dict[str, Any]) -> str:
+    """One source's state word as the Signal sources page reads it (#2637): ``error`` first, then ``on``,
+    ``not_used_here``, ``off``, ``not_configured``, ``not_set_up``, else ``not_connected``."""
+    if source.get("error_count"):
+        return "error"
+    if source.get("bound"):
+        return "on"
+    if source.get("excluded"):
+        return "not_used_here"
+    if source.get("off"):
+        return "off"
+    if source.get("not_configured"):
+        return "not_configured"
+    if source.get("not_set_up"):
+        return "not_set_up"
+    return "not_connected"
+
+
+def signal_sources_report(
+    bound: Any,
+    trigger_path: str = "",
+    *,
+    activity: dict[str, dict[str, Any]] | None = None,
+    by_source: dict[str, dict[str, dict[str, Any]]] | None = None,
+    quiet: dict[str, dict[str, Any]] | None = None,
+    evaluations: dict[str, dict[str, Any] | None] | None = None,
+) -> dict[str, Any]:
+    """Every trigger path with its status and its sources' state, each error with its reason, last
+    attempt and fix (#2637): the same status and text the Signal sources page reads. Pure.
+
+    With *activity* (``ctem_signals.activity_by_path``), each path also carries ``count_30d``,
+    ``last_signal_at``, ``quiet_reason`` (from *quiet*) and ``silent_reason`` (with *evaluations*),
+    and with *by_source* each source its own ``count_30d`` and ``last_signal_at``: the page's reads.
+    """
+    from app.services.ctem_signal_sources import PATH_SOURCES, path_sources, path_status
+    from app.services.ctem_signals import silent_reason, source_activity
+
+    paths: list[dict[str, Any]] = []
+    for path in PATH_SOURCES:
+        if trigger_path and path != trigger_path:
+            continue
+        sources = path_sources(path, bound)
+        seen = [source_activity(path, s, by_source) if by_source is not None else {} for s in sources]
+        row: dict[str, Any] = {
+            "path": path,
+            "status": path_status(sources),
+            "sources_in_error": sum(int(s.get("error_count") or 0) for s in sources),
+            "sources": [
+                {
+                    "key": s["key"],
+                    "provider": s["provider"],
+                    "kind": s["kind"],
+                    "state": source_state(s),
+                    **({"errors": s["errors"]} if s.get("errors") else {}),
+                    **act,
+                }
+                for s, act in zip(sources, seen, strict=True)
+            ],
+        }
+        if activity is not None:
+            here = activity.get(path) or {}
+            row["count_30d"] = int(here.get("count_30d") or 0)
+            row["last_signal_at"] = here.get("last_signal_at")
+            if not row["count_30d"] and (quiet or {}).get(path):
+                row["quiet_reason"] = (quiet or {})[path]
+            judged = {"id": path, "status": row["status"], "count_30d": row["count_30d"]}
+            judged["last_signal_at"] = row["last_signal_at"]
+            judged["sources"] = [{**s, **act} for s, act in zip(sources, seen, strict=True)]
+            row["silent_reason"] = silent_reason(judged, (evaluations or {}).get(path))
+        paths.append(row)
+    return {"paths": paths}
 
 
 async def reader_scope(db: Any, user_id: uuid.UUID, *, agent_reach: bool = True) -> tuple[bool, dict[str, Any]]:
@@ -182,6 +289,20 @@ def hidden_note(hidden: int, *, on_case: bool = False) -> str:
     return f"{hidden} {noun}{where} that this run's person did not record; an administrator's run reads them."
 
 
+def run_recorder() -> tuple[str | None, str | None]:
+    """The agent and the run of the call in flight (#2971), from the scope the turn or run bound.
+
+    The engine and the chat turn bind it for every tool call (``frictions.binding_friction_scope``);
+    a call outside a run (a test, a script) records neither. ``(agent_id, run_id)``.
+    """
+    from app.services.frictions import current_friction_scope
+
+    scope = current_friction_scope()
+    if scope is None:
+        return None, None
+    return str(scope.agent_id), (str(scope.run_id) if scope.run_id else None)
+
+
 def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], CallableToolExecutor]:
     """The two signal tools, acting for *user_id*: an administrator lists the organization's signals.
 
@@ -249,6 +370,7 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
         results: list[dict[str, Any]] = []
         written: list[Any] = []
         pendings: list[Any] = []
+        agent_id, run_id = run_recorder()
         try:
             async with async_session() as db:
                 primary = await get_primary(db)
@@ -266,8 +388,18 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
                                 signal=_input(**raw),
                                 recorded_via="tool",
                                 recorded_by=str(scope),
+                                recorded_by_agent_id=agent_id,
+                                recorded_by_run_id=run_id,
                             )
                             pendings.append(await ctem_scope_gate_store.evaluate_after_record(db, row, created=created))
+                    except store.SignalIntakePausedError as exc:
+                        # #2821: kept for the replay at resume (no retry), or refused when it could not be kept.
+                        results.append(
+                            {"index": index, "kept": True, "code": exc.code}
+                            if exc.kept
+                            else {"index": index, "error": str(exc)}
+                        )
+                        continue
                     except store.SignalError as exc:
                         results.append({"index": index, "error": str(exc)})
                         continue
@@ -281,6 +413,7 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
                         "seen_count": row.seen_count,
                         "case_id": str(row.case_id) if row.case_id else None,
                     }
+                    result["facts_read"] = facts_read(raw.get("evidence"))
                     hint = evidence_hint(raw.get("evidence"), row.decision)
                     if hint:
                         result["hint"] = hint
@@ -294,14 +427,18 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
             logger.warning("CTEM signal bulk record failed", exc_info=True)
             return "Error: the signals could not be recorded right now. Say so; nothing was recorded."
         refused = sum(1 for r in results if "error" in r)
-        return _dump(
-            {
-                "recorded": len(results) - refused,
-                "created": sum(1 for r in results if r.get("created")),
-                "refused": refused,
-                "results": results,
-            }
-        )
+        kept = sum(1 for r in results if r.get("kept"))
+        answer: dict[str, Any] = {
+            "recorded": len(results) - refused - kept,
+            "created": sum(1 for r in results if r.get("created")),
+            "refused": refused,
+            "results": results,
+        }
+        if kept:
+            # #2821: intake was briefly busy; these rows are recorded automatically once it reopens.
+            answer["kept"] = kept
+            answer["kept_detail"] = store.INTAKE_KEPT_DETAIL
+        return _dump(answer)
 
     async def _record(
         trigger_path: str = "",
@@ -322,6 +459,7 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
 
         if scope is None:
             return "No user: no signal can be recorded."
+        agent_id, run_id = run_recorder()
         try:
             observed = datetime.fromisoformat(observed_at.replace("Z", "+00:00")) if observed_at else None
         except ValueError:
@@ -348,6 +486,8 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
                     ),
                     recorded_via="tool",
                     recorded_by=str(scope),
+                    recorded_by_agent_id=agent_id,
+                    recorded_by_run_id=run_id,
                 )
                 from app.services import ctem_case_loop, ctem_scope_gate_store
 
@@ -355,11 +495,21 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
                 await db.commit()
                 await ctem_case_loop.publish_pending(pending)
                 await publish_signal_update(db, row)
-                answer: dict[str, Any] = {"created": created, "signal": signals.to_dict(row)}
+                answer: dict[str, Any] = {
+                    "created": created,
+                    "signal": signals.to_dict(row),
+                    "facts_read": facts_read(evidence),
+                }
                 hint = evidence_hint(evidence, row.decision)
                 if hint:
                     answer["hint"] = hint
                 return _dump(answer)
+        except signals.SignalIntakePausedError as exc:
+            # #2820: neutral (its code and delay are in the text); never the operation behind it.
+            # #2821: a kept signal is recorded at resume, so the agent files nothing; else it retries.
+            if exc.kept:
+                return _dump({"created": False, "kept": True, "code": exc.code, "detail": str(exc)})
+            return f"Refused: {exc}"
         except signals.SignalError as exc:
             return f"Refused: {exc}. Nothing was recorded."
         except Exception:
@@ -375,6 +525,8 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
         signal_id: str = "",
         source_provider: str = "",
         since: str = "",
+        reason_code: str = "",
+        cve: str = "",
     ) -> str:
         from app.core.database import async_session
         from app.services import ctem_signals as signals
@@ -393,6 +545,8 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
             lens=lens or None,
             source_provider=source_provider or None,
             since=since_at,
+            reason_code=reason_code or None,
+            cve=cve or None,
         )
         try:
             async with async_session() as db:
@@ -447,10 +601,55 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
             logger.warning("CTEM signal list failed", exc_info=True)
             return "Error: the signals could not be read right now. Say so; do not guess them."
 
+    async def _source_activity(db: Any) -> dict[str, Any]:
+        """The page's activity reads under the reader's scope (#3042), ``{}`` with no organization."""
+        from datetime import timedelta
+
+        from app.services import ctem_signal_purge
+        from app.services import ctem_signals as signals
+        from app.services.ctem_attack_surface import quiet_reasons
+        from app.services.ctem_inventory_staleness import last_outcome
+        from app.services.organizations import get_primary
+
+        primary = await get_primary(db)
+        if primary is None or scope is None:
+            return {}
+        whole, _block = await reader_scope(db, scope)
+        reader = None if whole else str(scope)
+        since = datetime.now(UTC) - timedelta(days=30)
+        job = await ctem_signal_purge.read_status() or {}
+        replaying = job.get("state") == "running" and bool(job.get("resync"))
+        return {
+            "activity": await signals.activity_by_path(db, organization_id=primary.id, recorded_by=reader, since=since),
+            "by_source": await signals.activity_by_source(
+                db, organization_id=primary.id, recorded_by=reader, since=since
+            ),
+            "quiet": await quiet_reasons(db, primary.id, resync_running=replaying),
+            "evaluations": {"stale_asset": await last_outcome()},
+        }
+
+    async def _list_sources(trigger_path: str = "") -> str:
+        from app.core.database import async_session
+        from app.services.ctem_signal_sources import PATH_SOURCES, bound_sources
+
+        if scope is None:
+            return "No user: there are no signal sources to read."
+        if trigger_path and trigger_path not in PATH_SOURCES:
+            return f"Refused: trigger_path is one of {', '.join(PATH_SOURCES)}."
+        try:
+            async with async_session() as db:
+                bound = await bound_sources(db, scope)
+                seen = await _source_activity(db)
+            return _dump(signal_sources_report(bound, trigger_path, **seen))
+        except Exception:
+            logger.warning("CTEM signal sources list failed", exc_info=True)
+            return "Error: the signal sources could not be read right now. Say so; do not guess their state."
+
     executor = CallableToolExecutor()
     executor.register("record_ctem_signal", _record)
     executor.register("record_ctem_signals", _record_many)
     executor.register("list_ctem_signals", _list)
+    executor.register("list_ctem_signal_sources", _list_sources)
     path_enum = {"type": "string", "enum": list(TRIGGER_PATHS)}
     lens_enum = {"type": "string", "enum": list(LENSES)}
     definitions = [
@@ -465,7 +664,11 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
                 "properties": {
                     "trigger_path": path_enum,
                     "source_provider": {"type": "string", "description": "Who saw it, or 'manual'."},
-                    "subject_kind": {"type": "string", "enum": list(SUBJECT_KINDS)},
+                    "subject_kind": {
+                        "type": "string",
+                        "enum": list(SUBJECT_KINDS),
+                        "description": "relevant_threat takes threat only; a CVE on a running product is new_vulnerability.",
+                    },
                     "subject_ref": {"type": "string", "description": "Stable key: host, IP, URL, CPE, CVE, account."},
                     "lens": lens_enum,
                     "source_external_id": {"type": "string"},
@@ -505,7 +708,21 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
                     "signal_id": {"type": "string"},
                     "source_provider": {"type": "string"},
                     "since": {"type": "string", "description": "ISO-8601, on last seen."},
+                    "reason_code": {"type": "string", "description": "The gate decision's reason_code."},
+                    "cve": {"type": "string"},
                 },
+                "required": [],
+            },
+            source=_SOURCE,
+        ),
+        ToolDefinition(
+            name="list_ctem_signal_sources",
+            description=(
+                "Trigger paths: status, 30-day activity, silent_reason; sources: state, errors (Signal sources page)."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {"trigger_path": path_enum},
                 "required": [],
             },
             source=_SOURCE,

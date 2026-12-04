@@ -120,18 +120,19 @@ def _kept(cutoff: datetime) -> list[Any]:
 async def cascade_before_run_delete(db: AsyncSession, run_ids: Sequence[uuid.UUID]) -> None:
     """What every deletion of runs does before its DELETE: files, executions, background tasks.
 
-    The file attachments of the runs and their stored objects are deleted, the
+    The file attachments of the runs and their stored objects are deleted (a file
+    a live object still names - a deck's picture - is detached and kept), the
     orchestration executions still pending or running are cancelled, and the
     background tasks spawned under the runs are cancelled. Flushes, never commits.
     """
-    from app.services.file_cleanup import delete_file_attachments
+    from app.services.file_cleanup import delete_run_files
     from app.services.orchestration_engine import cancel_executions_for_runs
     from app.services.sub_agent import mark_sub_agent_tasks_cancelled_for_runs
 
     ids = [rid for rid in run_ids if rid is not None]
     if not ids:
         return
-    await delete_file_attachments(db, assignment_run_id=ids)
+    await delete_run_files(db, ids)
     await cancel_executions_for_runs(db, ids)
     await mark_sub_agent_tasks_cancelled_for_runs(db, ids)
 

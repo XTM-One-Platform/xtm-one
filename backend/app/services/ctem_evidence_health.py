@@ -218,6 +218,9 @@ async def run_pass(
 
     at = now or datetime.now(UTC)
     gaps: dict[str, Gap] = {}
+    # #3202: the assets OpenCRQ read with a first measurement booked, and those still never measured.
+    measured: set[str] = set()
+    unmeasured: set[str] = set()
     scenarios = (await reader.scenarios())[:MAX_SCENARIOS]
     for scenario in scenarios:
         if not scenario.get("id"):
@@ -225,6 +228,9 @@ async def run_pass(
         health = await reader.evidence_health(str(scenario["id"]), max_age_days)
         for gap in gaps_of(scenario, health):
             gaps.setdefault(gap.dedupe_key, gap)
+        seen, never = measured_assets(health)
+        measured |= seen
+        unmeasured |= never
 
     from app.services.ctem_signal_sources import excluded_sources, is_excluded
 
@@ -232,6 +238,9 @@ async def run_pass(
     excluded = await excluded_sources(db, organization_id)
     pending = ctem_case_loop.PendingEvents()
     counts: dict[str, int] = {"scenarios": len(scenarios), "recorded": 0, "new": 0}
+    # The gaps by OpenCRQ state (never_measured, attested_only, expired, ...), new or already
+    # recorded: what a read of the last outcome counts per bucket (#3042).
+    by_state: dict[str, int] = {}
     batch = 0
     for gap in gaps.values():
         if is_excluded(excluded, gap.trigger_path, PROVIDER, "pass"):
@@ -262,6 +271,7 @@ async def run_pass(
             now=at,
         )
         counts["recorded"] += 1
+        by_state[gap.state] = by_state.get(gap.state, 0) + 1
         if not created:
             continue
         counts["new"] += 1
@@ -277,7 +287,37 @@ async def run_pass(
         if checkpoint is not None and batch >= COMMIT_BATCH:
             await checkpoint(pending)
             pending, batch = ctem_case_loop.PendingEvents(), 0
-    return {"counts": counts, "pending": pending}
+    # #3202: an asset measured for the first time leaves its first-measurement case; the last one resolves it.
+    first = await ctem_case_loop.close_first_measured(
+        db,
+        organization_id=organization_id,
+        measured_asset_ids=measured - unmeasured,
+        provider=PROVIDER,
+        events=pending,
+        now=at,
+    )
+    if first:
+        counts["first_measured"] = first
+    return {"counts": counts, "by_state": by_state, "pending": pending}
+
+
+def measured_assets(health: dict[str, Any]) -> tuple[set[str], set[str]]:
+    """``(measured, never_measured)``: the supporting asset ids of one evidence health answer (pure, #3202).
+
+    Measured: a state other than ``never_measured`` (OpenCRQ booked a measurement, current or
+    not). Only ids are read, never a name, so a marked row closes a member without being named.
+    """
+    measured: set[str] = set()
+    never: set[str] = set()
+    for asset in health.get("assets") or ():
+        if not isinstance(asset, dict):
+            continue
+        asset_id = str(asset.get("supportingAssetId") or "")
+        state = str(asset.get("state") or "")
+        if not asset_id or not state:
+            continue
+        (never if state == "never_measured" else measured).add(asset_id)
+    return measured, never
 
 
 # ── the OpenCRQ reader ──────────────────────────────────────────────────
@@ -323,9 +363,11 @@ class OpenCrqEvidenceReader:
 async def reader_for(db: AsyncSession, profile: Any) -> OpenCrqEvidenceReader | str:
     """The reader of the declared OpenCRQ integration, or the reason there is none.
 
-    The credential is the integration owner's, as the attack surface pass and the
-    CTEM ticketing sync do: an administrator declared it in the profile, and the
-    token only reads the evidence health of the tenant's risk scenarios.
+    The pass reads as ``evidence_health.run_as_user_id`` when an administrator
+    picked one (#2739): that user's OpenCRQ connection, markings and rights,
+    checked first by ``module_run_as.integration_refusal``; a user who cannot
+    use the integration is the reason, never another user picked instead.
+    Unset, the credential is the integration owner's, as before.
     """
     from app.integrations.providers.opencrq._common import _headers, _resolve_tenant
     from app.models.integration import Integration
@@ -343,8 +385,15 @@ async def reader_for(db: AsyncSession, profile: Any) -> OpenCrqEvidenceReader | 
         return "the declared evidence health integration no longer exists"
     if integration.provider != PROVIDER:
         return f"{integration.provider} is not an OpenCRQ integration"
-    owner = str(integration.user_id) if integration.user_id else None
-    token = await _get_token(db, integration_id, PROVIDER, user_id=owner, integ=integration)
+    run_as = (getattr(settings, "run_as_user_id", None) or "").strip()
+    if run_as:
+        refusal = await run_as_refusal(db, settings, str(integration.id))
+        if refusal:
+            return refusal
+        acting = run_as
+    else:
+        acting = str(integration.user_id) if integration.user_id else ""
+    token = await _get_token(db, integration_id, PROVIDER, user_id=acting or None, integ=integration)
     base_url, sep, api_token = str(token or "").partition("||")
     base_url = base_url.strip().rstrip("/")
     if not sep or not base_url or not api_token.strip():
@@ -391,6 +440,16 @@ def resolve_pass(settings: Any, connected: Any) -> tuple[str, str]:
     return (PASS_ON, ids[0]) if len(ids) == 1 else (PASS_OFF, "")
 
 
+async def run_as_refusal(db: AsyncSession, settings: Any, integration_id: str) -> str | None:
+    """Why the picked run-as user cannot read *integration_id*, or ``None`` (none picked, or it can; #2739)."""
+    from app.services import module_run_as
+
+    run_as = (getattr(settings, "run_as_user_id", None) or "").strip()
+    if not run_as or not integration_id:
+        return None
+    return await module_run_as.integration_refusal(db, run_as, integration_id)
+
+
 async def connected_integration_ids(db: AsyncSession) -> list[str]:
     """The ids of the connected OpenCRQ integrations of the platform (the pass is organization-wide)."""
     from sqlalchemy import select
@@ -409,6 +468,35 @@ async def connected_integration_ids(db: AsyncSession) -> list[str]:
 
 
 _CADENCE_SLOT_KEY = "ctem:evidence-health:pass"
+#: The last pass's outcome, kept for the reads (``last_outcome``), as the inventory evaluation keeps its own.
+_LAST_KEY = "ctem:evidence-health:last"
+_LAST_SECONDS = 30 * 24 * 3600
+
+
+async def _keep(outcome: dict[str, Any]) -> None:
+    try:
+        import json
+
+        from app.core.redis import redis_client
+
+        client = await redis_client()
+        await client.set(_LAST_KEY, json.dumps(outcome, default=str), ex=_LAST_SECONDS)
+    except Exception:  # no Redis: the read says the pass has no kept outcome
+        logger.debug("CTEM evidence health outcome not kept: Redis unavailable")
+
+
+async def last_outcome() -> dict[str, Any] | None:
+    """The last pass's outcome (``at``, ``recorded``, ``new``, ``by_state``, or ``skipped``), or ``None``."""
+    try:
+        import json
+
+        from app.core.redis import redis_client
+
+        raw = await (await redis_client()).get(_LAST_KEY)
+        value = json.loads(raw) if raw else None
+    except Exception:
+        return None
+    return value if isinstance(value, dict) else None
 
 
 async def pass_due(cadence_hours: int) -> bool:
@@ -437,9 +525,9 @@ async def scheduled_pass(db: AsyncSession) -> dict[str, Any] | None:
     """The tick's pass on the primary organization; ``None`` when off (:func:`resolve_pass`).
 
     A declared integration is read as declared (:func:`reader_for` checks it);
-    with none declared, the connected OpenCRQ integrations decide.
+    with none declared, the connected OpenCRQ integrations decide. The run's start, end,
+    duration, settings and state are kept by ``ctem_pass_runs.track`` (#3059).
     """
-    from app.services import ctem_case_loop
     from app.services import organization_context as org_context
     from app.services.organizations import get_primary
 
@@ -460,11 +548,26 @@ async def scheduled_pass(db: AsyncSession) -> dict[str, Any] | None:
         profile = profile.model_copy(update={"evidence_health": settings})
     if not await pass_due(settings.cadence_hours):
         return None
+    from app.services import ctem_pass_runs
+
+    # #3059: a start marker, then the end outcome with its timing and these settings.
+    return await ctem_pass_runs.track(
+        "evidence_health",
+        ctem_pass_runs.evidence_health_settings(settings),
+        _run_due_pass(db, primary.id, profile, settings),
+    )
+
+
+async def _run_due_pass(db: AsyncSession, organization_id: uuid.UUID, profile: Any, settings: Any) -> dict[str, Any]:
+    """The pass once its slot is taken: read, record, commit, keep the outcome (:func:`scheduled_pass`)."""
+    from app.services import ctem_case_loop
+
     completed = False
     try:
         reader = await reader_for(db, profile)
         if isinstance(reader, str):
             logger.info("CTEM evidence health pass skipped: %s", reader)
+            await _keep({"at": datetime.now(UTC).isoformat(), "recorded": 0, "skipped": reader})
             return {"skipped": reader}
 
         async def _checkpoint(pending: Any) -> None:
@@ -475,7 +578,7 @@ async def scheduled_pass(db: AsyncSession) -> dict[str, Any] | None:
         try:
             result = await run_pass(
                 db,
-                organization_id=primary.id,
+                organization_id=organization_id,
                 reader=reader,
                 max_age_days=settings.max_age_days,
                 checkpoint=_checkpoint,
@@ -483,6 +586,7 @@ async def scheduled_pass(db: AsyncSession) -> dict[str, Any] | None:
         except EvidenceReadError as exc:
             await db.rollback()
             logger.warning("CTEM evidence health pass: OpenCRQ read failed: %s", exc)
+            await _keep({"at": datetime.now(UTC).isoformat(), "recorded": 0, "skipped": str(exc)})
             return {"skipped": str(exc)}
         await db.commit()
         completed = True
@@ -493,4 +597,5 @@ async def scheduled_pass(db: AsyncSession) -> dict[str, Any] | None:
             await release_pass_slot()
     await ctem_case_loop.publish_pending(result["pending"])
     counts: dict[str, Any] = result["counts"]
+    await _keep({"at": datetime.now(UTC).isoformat(), **counts, "by_state": result.get("by_state") or {}})
     return counts

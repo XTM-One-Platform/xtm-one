@@ -1425,7 +1425,6 @@ async def read_case_view(db: AsyncSession, user_id: str, vertical: str, members:
     cached: it judges only these members.
     """
     from app.services.ctem_cases_view import ViewerView
-    from app.services.organizations import get_primary
 
     vertical = normalize_vertical(vertical)
     out = SourceRead()
@@ -1452,13 +1451,27 @@ async def read_case_view(db: AsyncSession, user_id: str, vertical: str, members:
     for issue in opened:
         view.issues[issue.member_id] = issue
         view.open_ids.add(issue.member_id)
-    signal_ids = wanted.get("signal") or []
-    primary = await get_primary(db) if signal_ids else None
-    if primary is not None:
-        for issue in await _signal_members(db, organization_id=primary.id, user_id=user_id, ids=signal_ids):
-            view.issues[issue.member_id] = issue
-            view.open_ids.add(issue.member_id)
+    for issue in await signal_member_issues(db, user_id, wanted.get("signal") or []):
+        view.issues[issue.member_id] = issue
+        view.open_ids.add(issue.member_id)
     return view
+
+
+async def signal_member_issues(db: AsyncSession, user_id: str, ids: list[str]) -> list[rules.SourceIssue]:
+    """The signal members *ids* (bare signal ids) *user_id* may read, with their facts, read now (#2839).
+
+    What :func:`read_view` puts in ``view.issues`` for a signal on a case, for the given signals
+    only: a signal that joined a case after a cached view was built is read here, never empty.
+    No id, or no primary organization: nothing is read.
+    """
+    from app.services.organizations import get_primary
+
+    if not ids:
+        return []
+    primary = await get_primary(db)
+    if primary is None:
+        return []
+    return await _signal_members(db, organization_id=primary.id, user_id=user_id, ids=list(ids))
 
 
 def with_primary_assets(
@@ -1643,11 +1656,20 @@ async def _signal_members(
     if ids is not None:  # one case's signals (#1986)
         statement = statement.where(cast(CtemSignal.id, String).in_(ids))
     rows = (await db.execute(statement)).scalars().all()
-    from app.services.ctem_primary_assets import decision_primary_assets
+    from app.services.ctem_primary_assets import (
+        decision_assets,
+        decision_primary_assets,
+        decision_scope_kinds,
+        decision_unmatched_assets,
+        decision_unmatched_assets_more,
+    )
     from app.services.ctem_scope_gate import signal_cve_ids
 
     # #2396: each primary asset the gate decision reached, with its link basis (proven or inferred).
     reached = {s.id: decision_primary_assets(s.decision or {}) for s in rows}
+    # #2635: the inventory assets the gate matched, read from the decision at each view build, so the
+    # cases opened before this change count them too (no backfill, no purge).
+    matched = {s.id: decision_assets(s.decision or {}) for s in rows}
     # The CVE ids each signal names: enriched from OpenCTI like an OpenCTI issue (#2041).
     cves = {
         f"signal:{s.id}": found
@@ -1659,14 +1681,46 @@ async def _signal_members(
             source="signal",
             external_id=str(s.id),
             name=(s.subject_label or s.subject_ref or s.trigger_path)[:300],
-            assets=(s.subject_ref,) if s.subject_kind == "asset" else (),
+            assets=tuple(
+                dict.fromkeys(
+                    [*((s.subject_ref,) if s.subject_kind == "asset" and s.subject_ref else ()), *matched[s.id]]
+                )
+            ),
             primary_assets=tuple(j["name"] for j in reached[s.id]),
             inferred_primary_assets=tuple(j["name"] for j in reached[s.id] if j["basis"] == "inferred"),
+            scope_kinds=tuple(decision_scope_kinds(s.decision or {})),
+            # #2890: the hosts its evidence named that the inventory lacks, kept apart from the matched ones.
+            assets_not_in_inventory=tuple(decision_unmatched_assets(s.decision or {})),
+            assets_not_in_inventory_more=decision_unmatched_assets_more(s.decision or {}),
             first_seen_at=s.first_seen_at,
+            # #2755: the running version the signal itself reports judges its CVE, never "not reported".
+            installed_version=signal_running_version(s.evidence),
         )
         for s in rows
     ]
     return await _enrich_signals(db, user_id, issues, cves) if cves else issues
+
+
+def signal_running_version(evidence: Any) -> str | None:
+    """The running version(s) a signal's evidence reports, joined, else ``None`` (#2755, pure).
+
+    Read from ``running_version`` and ``installed_version`` (a string or a list each), and from
+    the ``running_versions`` of each ``fixes`` entry (#2883) when every product it names carries
+    them: a product without its running version leaves the signal unverified.
+    """
+    from app.services.ctem_case_loop import signal_fixes_of
+
+    if not isinstance(evidence, dict):
+        return None
+    values: list[Any] = []
+    for name in ("running_version", "installed_version"):
+        raw = evidence.get(name)
+        values.extend(raw if isinstance(raw, list) else [raw])
+    fixes = signal_fixes_of(evidence)
+    if fixes and all(f["running_versions"] for f in fixes):
+        values.extend(v for f in fixes for v in f["running_versions"])
+    found = list(dict.fromkeys(str(v).strip() for v in values if isinstance(v, (str, int, float)) and str(v).strip()))
+    return ", ".join(found)[:200] or None
 
 
 def enrich_signal_issues(

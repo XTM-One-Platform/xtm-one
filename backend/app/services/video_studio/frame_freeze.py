@@ -528,7 +528,13 @@ class Shown:
         cls, document: dict, fps: float, rate: float, *, offset: float = 0.0, owners: FrameOwners | None = None
     ) -> Shown:
         """For a video of *fps* read at *rate*, starting *offset* seconds into *document*."""
-        owners = owners if owners is not None else FrameOwners.of({**document, "fps": fps})
+        if owners is None:
+            timed = {**document, "fps": fps}
+            if float(document.get("fps") or 0.0) != float(fps):
+                # The document's frame count is at its own rate: at *fps* it is counted again from its length, else
+                # every frame past it would read as the scene at its count's time (issue #3108).
+                timed.pop("frames", None)
+            owners = FrameOwners.of(timed)
         scenes = tuple(scene for scene in document.get("scenes") or [] if isinstance(scene, dict))
         return cls(owners, scenes, round(offset * owners.fps), max(1, round(owners.fps / rate)))
 
@@ -734,6 +740,16 @@ class Checkpoint:
             logger.warning("Frozen-picture watch: its place not kept in %s: %s", self.path, exc)
 
 
+def checkpoint_key(drawn: str, *, fps: float, size: tuple[int, int], offset: float) -> str:
+    """The :attr:`Checkpoint.key` of a watch of the video encoded from *drawn* (``compositor.drawing_digest``) at
+    *fps*, *size* and *offset*, under this release's checks (``quality.QUALITY_REPORT_VERSION``): a watch kept by
+    another version of the checks is never resumed, its frames judged again by this one (a watch kept before its
+    double images kept their neighbours was never read again at full size, #3204)."""
+    from app.services.video_studio.quality import QUALITY_REPORT_VERSION
+
+    return f"{drawn}|{fps}|{size[0]}x{size[1]}|{offset}|v{QUALITY_REPORT_VERSION}"
+
+
 def _restore(
     kept: dict,
     watch: FreezeWatch,
@@ -761,6 +777,10 @@ def _restore(
     if doubles is not None:
         # A watch kept by an older release kept none: its frames are not judged again for a double image.
         doubles.restore([hit for hit in kept.get("doubles") or [] if isinstance(hit, list) and hit and hit[0] < at])
+        doubles.restore_excused(
+            [e for e in kept.get("doubles_excused") or [] if isinstance(e, list) and e and e[0] < at]
+        )
+        doubles.restore_around([a for a in kept.get("doubles_around") or [] if isinstance(a, list) and a and a[0] < at])
     if empties is not None:
         # A watch kept by an older release kept none: its frames are not judged again for an empty canvas.
         empties.restore([hit for hit in kept.get("empties") or [] if isinstance(hit, list) and hit and hit[0] < at])
@@ -792,6 +812,8 @@ def _kept_state(
         kept["lumas"] = [None if math.isnan(value) else round(value, 2) for value in lumas[:at]]
     if doubles is not None:
         kept["doubles"] = doubles.kept(at)
+        kept["doubles_excused"] = doubles.kept_excused(at)
+        kept["doubles_around"] = doubles.kept_around(at)
     if empties is not None:
         kept["empties"] = empties.kept(at)
     if chrome is not None:
@@ -810,6 +832,34 @@ async def _store_checkpoint(checkpoint: Checkpoint, budget: float) -> None:
         raise
     except Exception as exc:
         logger.info("Frozen-picture watch: its place not stored beside the render: %s", format_exception_message(exc))
+
+
+def full_size_frames(video_path: str, *, fps: float) -> Callable[[list[int]], Awaitable[dict[int, Any]]]:
+    """A reader of frames of *video_path* (numbered at *fps*) as grey pictures at its own size up to
+    ``double_frames.CONFIRM_WIDTH`` (``encoder.extract_frames``): what ``double_frames.confirm`` reads a double image
+    at."""
+
+    async def read(numbers: list[int]) -> dict[int, Any]:
+        import tempfile
+
+        from PIL import Image
+
+        from app.services.video_studio import encoder
+        from app.services.video_studio.double_frames import CONFIRM_WIDTH
+
+        out: dict[int, Any] = {}
+        with tempfile.TemporaryDirectory(prefix="double-confirm-") as folder:
+            paths = await encoder.extract_frames(video_path, numbers, fps=fps, out_dir=folder)
+            for number, path in paths.items():
+                with Image.open(path) as picture:
+                    grey = picture.convert("L")
+                    if grey.width > CONFIRM_WIDTH:
+                        size = (CONFIRM_WIDTH, max(2, round(grey.height * CONFIRM_WIDTH / grey.width)))
+                        grey = grey.resize(size, Image.Resampling.BOX)
+                    out[number] = np.asarray(grey, dtype=np.float32)
+        return out
+
+    return read
 
 
 def _seek(frame: int, rate: float) -> float:
@@ -831,6 +881,7 @@ async def check_frames(
     budget: float = WINDOW_BUDGET_SECONDS,
     checkpoint: Checkpoint | None = None,
     owners: FrameOwners | None = None,
+    full_size: Callable[[list[int]], Awaitable[dict[int, Any]]] | None = None,
 ) -> FrameCheck:
     """The rendered *video_path* watched for frozen pictures; *offset*: where it starts in *document* (a preview).
 
@@ -842,7 +893,9 @@ async def check_frames(
     once more, with no window, when it ends: the render's progress through its check. *duration* is
     the MP4's length, the *document*'s by default. A window not judged within *budget* seconds is left unjudged
     (``unjudged`` in the summary: its time range, its scenes, why) and the watch goes on from the next one. With a
-    *checkpoint*, what was judged is kept after each window and a watch of the same video resumes from it.
+    *checkpoint*, what was judged is kept after each window and a watch of the same video resumes from it. Each frame
+    read as a double image is read again at the render's own size (*full_size*: frames of the MP4 by number,
+    :func:`full_size_frames` by default) before it is a finding (``double_frames.confirm``).
     """
     from app.services.video_studio import encoder
 
@@ -947,11 +1000,16 @@ async def check_frames(
 
     dipped = brightness_dip.findings(lumas, rate, document, offset=offset, shown=scenes)
     findings.extend(dipped)
-    # A recording frame drawn as two pictures at once: read on the same frames.
+    # A recording frame drawn as two pictures at once: read on the same frames, each hit read again at full size.
     from app.services.video_studio import double_frames
 
-    doubled = double_frames.findings(doubles.hits, rate, document, offset=offset, shown=scenes)
+    if doubles.hits:
+        reader = full_size if full_size is not None else full_size_frames(video_path, fps=fps)
+        await double_frames.confirm(doubles, reader, rate=rate, fps=fps)
+    doubled = double_frames.findings(doubles.hits, rate, document, offset=offset, shown=scenes, excused=doubles.excused)
     findings.extend(doubled)
+    # The frames read as a mix that are one picture (an overlay's fade, a drifting hold): said, never a finding.
+    double_excused = double_frames.excused(doubles.excused, rate, document, offset=offset, shown=scenes)
     # A recording's canvas left near empty past a beat, the cursor alone moving: read on the same frames.
     from app.services.video_studio import near_empty
 
@@ -967,6 +1025,8 @@ async def check_frames(
         summary["brightness_dips"] = len(dipped)
     if doubled:
         summary["double_images"] = len(doubled)
+    if double_excused:
+        summary["double_images_excused"] = double_excused
     if emptied:
         summary["near_empty"] = len(emptied)
     if flickered:

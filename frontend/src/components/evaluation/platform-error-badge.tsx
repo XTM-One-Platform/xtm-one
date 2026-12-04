@@ -22,7 +22,7 @@ import { PLATFORM_ERROR_BADGE_CONFIG } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 
 /**
- * The entries of a run the platform could not run. They are left out of every
+ * The entries of a run the platform could not run, or whose model calls it refused. They are left out of every
  * headline, so its scores are computed over fewer entries than a run that ran them all:
  * shown wherever runs are listed or compared, never only on the run page.
  */
@@ -40,7 +40,7 @@ export function PlatformErrorBadge({
     <InfoLabel
       className="inline-flex shrink-0"
       content={t_i18n(
-        "The platform could not run the agent on {count} entries. They are left out of every headline, so this run's scores are computed without them.",
+        "The platform could not run the agent, or refused some of its model calls, on {count} entries. They are left out of every headline, so this run's scores are computed without them.",
         { count },
       )}
     >

@@ -36,7 +36,11 @@ def test_an_option_text_at_its_room_is_kept_whole() -> None:
     assert option.label == "l" * 120 and option.residual_risk == residual
 
 
-def _full_option(**figures: float | str) -> dict[str, object]:
+#: A source per figure (#2935).
+_SOURCED = {name: "scenario run A" for name in ("cost", "expected_loss_before", "expected_loss_after")}
+
+
+def _full_option(**figures: object) -> dict[str, object]:
     """An option with every text field at its room (#2179)."""
     texts = {name: "w " * (limit // 2) for name, limit in rd.TEXT_LIMITS.items()}
     return {"key": "A", **texts, "preapproved": True, **figures}
@@ -44,10 +48,18 @@ def _full_option(**figures: float | str) -> dict[str, object]:
 
 @pytest.mark.parametrize(
     "figures",
-    [{}, {"cost": 1_000_000_000, "expected_loss_before": 9_000_000_000, "expected_loss_after": 100_000}],
+    [
+        {},
+        {
+            "cost": 1_000_000_000,
+            "expected_loss_before": 9_000_000_000,
+            "expected_loss_after": 100_000,
+            "sources": _SOURCED,
+        },
+    ],
     ids=["not-priced", "priced"],
 )
-def test_an_option_whose_composed_effect_overflows_is_refused_with_its_length(figures: dict[str, float]) -> None:
+def test_an_option_whose_composed_effect_overflows_is_refused_with_its_length(figures: dict[str, object]) -> None:
     with pytest.raises(rd.DecisionInputError) as refused:
         rd.parse_options([_full_option(**figures)])
     message = str(refused.value)
@@ -57,10 +69,18 @@ def test_an_option_whose_composed_effect_overflows_is_refused_with_its_length(fi
 @pytest.mark.parametrize("currency", ["", "EUR"])
 @pytest.mark.parametrize(
     "figures",
-    [{}, {"cost": 1_000_000_000, "expected_loss_before": 9_000_000_000, "expected_loss_after": 100_000}],
+    [
+        {},
+        {
+            "cost": 1_000_000_000,
+            "expected_loss_before": 9_000_000_000,
+            "expected_loss_after": 100_000,
+            "sources": _SOURCED,
+        },
+    ],
     ids=["not-priced", "priced"],
 )
-def test_an_accepted_option_reads_its_effect_whole(figures: dict[str, float], currency: str) -> None:
+def test_an_accepted_option_reads_its_effect_whole(figures: dict[str, object], currency: str) -> None:
     option = _full_option(**figures)
     # Shorten the residual risk until the composed line fits: the largest option parse_options accepts.
     while True:
@@ -80,14 +100,14 @@ def test_an_unpriced_option_says_why() -> None:
         [
             {"key": "A", "label": "Close as not relevant", "not_priced_reason": "case not relevant (40/100)"},
             {"key": "B", "label": "Upgrade"},
-            {"key": "C", "label": "Priced", "cost": 100},
+            {"key": "C", "label": "Priced", "cost": 100, "sources": {"cost": "treatment plan C"}},
         ]
     )
     ask = rd.decision_ask("Chrome", options, "A", figures=True, reason="the gate waits")
     effects = [o["effect"] for o in ask["options"]]
     assert effects[0] == "not priced: case not relevant (40/100)"
     assert effects[1] == f"not priced: {rd.NOT_PRICED_DEFAULT}"
-    assert "cost 100" in effects[2] and "not priced" not in effects[2]
+    assert "cost 100" in effects[2] and "expected loss not priced before, not priced after" in effects[2]
     assert all("cost unknown" not in e for e in effects[:2])
 
 

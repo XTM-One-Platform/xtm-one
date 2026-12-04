@@ -62,7 +62,7 @@ def run_as_refusal(missing: list[str]) -> str:
     """The English line of a run-as user who cannot reach a registered module."""
     names = ", ".join(_label(p) for p in missing)
     return (
-        f"This user has no access to {names}: Platform Health runs the module checks as this user. "
+        f"This user has no access to {names}: Platform Health runs the agentic checks as this user. "
         f"Give them access to {names}, or pick a user who has it."
     )
 

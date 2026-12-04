@@ -79,6 +79,46 @@ Its three pages, tabs of the integration shown to the people who manage it:
 
 The integration's `Overview` says whether the platform runs on it: the provider it feeds and its models, or, for an administrator, what is missing and a link to the `Models` page that creates it. Adding an OpenRouter provider in `Settings > AI Models` while a company-managed OpenRouter integration holding its API key feeds none points there too, so the key is not entered a second time.
 
+### Abliteration
+
+The Abliteration integration connects an Abliteration organization - OpenAI- and Anthropic-compatible models with policies you control. It takes an **Admin API key** (Abliteration Console > Admin API keys), the organization's management credential, and optionally a **Project API key** (`ak_...`), which runs models and lists them but is refused on the Administration API. An Admin API key carries explicit permissions: grant `billing:read` for the usage and the dashboard, and the others for the tabs you use (`spend_limits:read` / `:write`, `projects:read`, `project_api_keys:read` / `:create` / `:revoke`, `policies:read`). A part of a page the key may not read says which permission is missing. `Test connection` checks both keys.
+
+For the people who manage the integration, it adds:
+
+- `Usage` - the organization's prepaid balance and standing, what it spent this month against its monthly spend limit (set, changed or removed here), the cost per day over 7, 30 or 90 days (in total, per project or per line item) and the requests and tokens per model.
+- `Projects` - each project with its cost over the last 30 days and its own monthly spend limit, and, for the project you pick, its API keys: create one (shown once, never stored by the platform) or revoke one.
+- `Policies` - the organization's policies and their state (draft, monitoring, enforcing, paused). They are written, tested and published in the Abliteration Console.
+- `Models` - the models the Project API key may use, with their price per million tokens and context window. An administrator uses it to feed the platform's **Abliteration LLM provider**, as with OpenRouter: offer the models you want, mark the default one, and create the provider - or link an Abliteration provider made in `Settings > AI Models`. The provider runs on the **Project API key**, never the Admin API key (Abliteration refuses it for inference): it keeps a copy of it, replaced whenever the Project API key is replaced in the integration, and the context window of every newly offered model is taken from the catalog. Only a company-managed integration with a Project API key can feed the platform provider.
+
+Creating and revoking keys and changing spend limits is for the holder of the account: an administrator for a company-managed integration, its owner otherwise. Each change is recorded in the audit log.
+
+The integration also ships a ready-made **dashboard**: on its `Overview`, `Create in the Dashboard Studio` makes it your own dashboard - balance, month-to-date spend against the limit, cost per day and per project, tokens and requests per model, projects and policies - reading this integration with each viewer's own access (see [Custom dashboards](../custom-dashboards.md#dashboards-shipped-with-an-integration)). Its read tools can also be given to an agent. The integration's `Overview` says whether the platform runs on it, as for OpenRouter.
+
+### MeraGPT
+
+The MeraGPT integration connects a MeraGPT account - small models that each do one job: typed decisions (`decider-1`), field extraction (`extractor-1`), restyling (`restyler-1`) and search fan-out (`fanout-1`). It takes the account's **API key** (`mg-live-...`, created at meragpt.com/dashboard/keys and shown once). `Test connection` checks the key without spending any credit.
+
+For the people who manage the integration, it adds:
+
+- `Models` - the catalog: what each model does, whether it is a **decision** model (it answers typed questions with probabilities, on TypeSafe's System One API, and has no chat form) or a **chat** model (it answers OpenAI-compatible chat completions, reading the last user message as its input; it calls no tools), its context window, output cap and price per million tokens. An administrator uses it to feed the platform's **MeraGPT LLM provider**: offer the models you want, mark the default one, and create the provider - or link a MeraGPT provider made in `Settings > AI Models`. The provider keeps a copy of the integration's API key, replaced whenever the key is replaced here. Only chat models are offered: a decision model has no chat form, so it is never a model the chat or an agent runs on. The provider serves it all the same: a flow's `Classify` node and the platform's Decision Model (see [Settings](../../administration/settings.md)) find it through the provider. Only a company-managed integration can feed the platform provider.
+- `Requests` - look up a request the key made by the id MeraGPT answered with (its `id`, or the `X-Request-Id` header): its model, status, latency, input and output tokens, cost, and for a restyle which paragraphs were rewritten. Never the request's text.
+
+MeraGPT is prepaid and publishes no balance or usage API: the spend per day, model and key is read in its own dashboard (meragpt.com/dashboard).
+
+The integration ships a ready-made **dashboard** of its models and prices - available, decision and chat models, context windows, output caps, input and output prices, the full catalog - created from its `Overview` like Abliteration's (see [Custom dashboards](../custom-dashboards.md#dashboards-shipped-with-an-integration)). Its read tools can also be given to an agent.
+
+### OVHcloud AI Endpoints
+
+The OVHcloud AI Endpoints integration connects an OVHcloud Public Cloud project to AI Endpoints - open models (gpt-oss, Qwen, Mistral, Llama, DeepSeek...) and embedding models (`bge-m3`, `Qwen3-Embedding-8B`...) hosted by OVHcloud in Europe behind one OpenAI-compatible API. It takes an AI Endpoints **API key** (Public Cloud project > `AI` > `AI Endpoints` > `API keys`, shown once; a project in Discovery mode, without a payment method, cannot use the service). It is a different integration from **OVHcloud**, which reads the account's infrastructure through the OVHcloud API. `Test connection` checks the key without spending anything.
+
+For the people who manage the integration, it adds:
+
+- `Models` - the catalog: each model's vendor, its kind, context window, output cap and price per million tokens, and the date OVHcloud added it. OVHcloud's listing names no model type, so the kind is read from what the model reads and writes: a **chat** model writes text, an **embedding** model reads text and writes none, and a speech, image or text-to-speech model has no text window at all. An administrator uses it to feed the platform's **OVHcloud AI Endpoints LLM provider**: offer the chat models you want, mark the default one, and create the provider - or link an OVHcloud AI Endpoints provider made in `Settings > AI Models`. The provider keeps a copy of the integration's API key, replaced whenever the key is replaced here, and the context window of every newly offered model is taken from the catalog. Only chat models are offered; the provider's embedding models are picked in `Settings > AI Models > Embeddings`. Only a company-managed integration can feed the platform provider.
+
+OVHcloud publishes no usage or key-management API for AI Endpoints: the calls and tokens per model are read in the project's `AI Endpoints > Metrics` tab, and keys are created and revoked there. A key allows 400 requests per minute per model.
+
+The integration ships a ready-made **dashboard** of its models and prices - chat and embedding models, vendors, context windows, output caps, input and output prices, the full catalog - created from its `Overview` like Abliteration's (see [Custom dashboards](../custom-dashboards.md#dashboards-shipped-with-an-integration)). Its read tool can also be given to an agent. The integration's `Overview` says whether the platform runs on it, as for OpenRouter.
+
 ### LM Studio
 
 The LM Studio integration connects an LM Studio server (0.4 or later). When the platform can reach the server - an LM Studio on the same machine or the same network - leave `Route through relay` on `Direct`: the platform calls the server itself. When it cannot, route the integration through a relay group, and every request leaves from a relay installed next to the server (see [Relays](relays.md)). It takes the **server URL** as the platform, or the relay, reaches it (for example `http://gpu-host:1234`, or `http://host.docker.internal:1234` for an LM Studio running on the machine that hosts the platform's containers; a `/v1` suffix is removed) and, only when *Require Authentication* is on in LM Studio's server settings, an **API token** (masked, never shown again). The integration is connected as soon as its server URL is set. `Test Connection` lists the server's models, on the integration's route.
@@ -177,6 +217,7 @@ An agent can see who is in a Teams chat and change the members of a group chat, 
 - A one-on-one chat cannot take new members (Microsoft Teams does not allow it): the agent is told so and nothing changes. Start a group chat with `create_microsoft_chat` instead.
 - Adding and removing are writes: a read-only binding of the integration offers only the listing. A Teams channel Scope(s) removes all three tools, like the other chat tools.
 - They need the delegated permission `ChatMember.ReadWrite`, which the integration now requests. On an integration authorized before, an administrator adds it to the app registration (API permissions, then consent) and the integration is re-authorized (`Re-authorize` on its page); until then Microsoft refuses and the answer names the permission.
+- **Renaming the chat.** `update_microsoft_chat` changes the name (topic) of an existing group or meeting chat, exactly as given, emoji included. The answer is the name Microsoft reports after the change. A one-on-one chat has no name and is refused without any change. It is a write, withheld on a read-only binding and removed by a Teams channel Scope(s); it needs the delegated permission `Chat.ReadWrite`, which the integration already requests, and a refusal names it.
 
 ### Microsoft 365: deleting Teams messages
 
@@ -393,6 +434,7 @@ A DocuSign integration lets an agent send a PDF or Word file of the conversation
 - **Following.** `get_docusign_envelope` reports the status (sent, delivered, completed, declined, voided) and every recipient's progress; `list_docusign_envelopes` lists what changed since a date; `resend_docusign_envelope` nudges the signers still pending; `void_docusign_envelope` cancels a sent envelope with a reason.
 - **The signed copy.** `download_docusign_document` brings the signed PDF (every document combined, or one of them, the certificate of completion on request) into the conversation as a file you can download or forward to another tool. Like every download, it asks for approval unless the tool is whitelisted.
 - **Templates.** `list_docusign_templates` and `create_docusign_envelope_from_template` fill a template's roles with named signers.
+- **Who is connected.** `get_docusign_user` names the signed-in user (name, email, user id), the account the integration uses and the user's other accounts. **Test connection** on the integration page names the same user and account.
 - **Read-only bindings** keep the status, listing, template and download tools; the sending, voiding and resending tools are withheld.
 - **Real-time events with DocuSign Connect (optional).** Without it, envelope events arrive within 15 minutes. With it, within seconds. In DocuSign Admin > Integrations > Connect, add a custom configuration:
   - **URL to publish**: the integration's webhook URL, shown on the integration page (`https://<your platform>/api/hooks/integrations/<integration id>`).
@@ -576,8 +618,28 @@ A GIPHY integration lets a conversational agent answer with a GIF or a sticker w
 - **Telling the agent when.** Bind the integration to the agent and say in its instructions when a GIF fits, for instance "end a resolved incident with a celebration GIF" or "only use a GIF when the user asks for one". Without one, the agent judges by itself when a GIF fits.
 - **What the agent can do.** Search GIFs or stickers by words, ask for the single best GIF for a phrase or a feeling, draw a random GIF for a tag, or list the trending ones.
 - **Content rating.** Every search asks GIPHY for GIFs rated G by default; the agent can go up to PG-13 when its instructions ask for it, never to R.
-- **Where it shows.** The GIF appears in the web chat, and as an image in Microsoft Teams, Slack, Telegram, Discord and Google Chat. WhatsApp takes only JPEG and PNG pictures, so a GIF reaches it as a link.
+- **Where it shows.** The GIF appears in the web chat, and as an image in the replies of a Microsoft Teams bot and in Slack, Telegram, Discord and Google Chat. WhatsApp takes only JPEG and PNG pictures, so a GIF reaches it as a link.
+- **Teams messages posted as a Microsoft account.** In a message the agent posts with a Microsoft Teams message tool of the Microsoft integration, a Markdown GIF line shows the picture alone, and so does a GIF in the Teams reply of an agent account. The GIPHY tools ask the agent to post an [Adaptive Card](#gif-card-for-teams) with its message tools, which adds the title, the GIPHY attribution and the link.
 - **A GIF library of your own.** A knowledge base can hold your favourite GIFs as a list of GIPHY links with when to use each one; an agent that reads it can answer with one of them, shown the same way, even without the integration.
+
+#### GIF card for Teams
+
+Pass this card as the `card` argument of a Microsoft Teams message tool, such as `send_microsoft_chat_message`. Replace the three placeholders: the title of the GIF, the URL of its image line (the `giphy-downsized.gif` rendition when GIPHY has one) and the URL of its GIPHY page.
+
+```json
+{
+  "type": "AdaptiveCard",
+  "version": "1.4",
+  "body": [
+    { "type": "TextBlock", "text": "<GIF title>", "weight": "Bolder", "wrap": true },
+    { "type": "Image", "url": "<GIF image URL>", "altText": "<GIF title>" },
+    { "type": "TextBlock", "text": "Powered by GIPHY", "isSubtle": true, "size": "Small" }
+  ],
+  "actions": [
+    { "type": "Action.OpenUrl", "title": "View on GIPHY", "url": "<GIF page URL>" }
+  ]
+}
+```
 
 ### SecurityScorecard: ratings, factors and findings
 
@@ -703,13 +765,17 @@ This works for every OAuth integration, OpenAPI ones included. Through the API, 
 
 ## Lending your integrations through a shared agent
 
-An agent you share with groups or people can be bound to your personal integrations. You choose, per agent, what the people it is shared with get when they chat with it:
+An agent you share with groups or people can be bound to your personal integrations. Sharing the agent lends them: the people it is shared with act with your connected accounts everywhere the agent runs for them - their chats, the assignments and flows they run, channels, scheduled work items and evaluations - under its persona, guardrails and tool scoping. The integration stays yours: it is not listed on their Integrations page, they cannot bind it to their own agents or use it in their own chats, and they never see the credential. In a chat it shows in their session tools as `<owner>'s <provider>, through this agent`, and they may pick their own integration of the provider instead. The share confirmation says what it lends. You choose, per agent and per integration:
 
-- **Use my integrations through this agent.** The agent runs with your connected accounts in their chats too, under its persona, guardrails and tool scoping. The integration stays yours: it is not listed on their Integrations page, they cannot bind it to their own agents or use it in their own chats, and they never see the credential. Assignments, flows, the web widget and channels already act with the agent's integrations.
-- **Switch to per-user.** When they chat, members use their own connected integration of the same provider; your account stays for the agent's assignments and flows. An imported OpenAPI integration cannot switch: each one is its own API.
+- **Lent to the people this agent is shared with** (the agent's settings, one switch per integration, on by default). Turn one off to withhold it: in their chats the people the agent is shared with then use their own connected integration of the same provider, and the assignment runs they start go without it, saying so; your account stays for your own runs and for what acts as you (the public link, anonymous channels, A2A partners). The share confirmation offers the same switch, `Don't lend it through this agent`. Anyone who can edit the agent may withhold an integration; only you lend it again.
+- **Switch to per-user.** Every person, on every path, uses their own connected integration of the same provider. An imported OpenAPI integration cannot switch: each one is its own API.
 - **Share the integration itself** (from the integration's page, see above) is a different grant: it becomes theirs to use everywhere, not only through this agent.
 
-Through the API, an agent's owner lends with `lent_integration_ids` on `PUT /api/v1/agents/{id}`: only the owner, only their own integrations, only ones the agent binds (`[]` lends nothing). The agent reports it as `integration_lending` (the ids, who set it and when). Binding a new personal integration does not lend it until the owner chooses again; unbinding one stops lending it.
+Through the API, `withheld_integration_ids` on `PUT /api/v1/agents/{id}` sets what an agent withholds: only ones the agent binds (`[]` withholds nothing); leaving out one already withheld lends it again, which only the agent's owner may. The agent reports it as `integration_withholding` (the ids, who set it and when). Unbinding an integration drops it from the withholding.
+
+An agent sets it with the platform tools: `update_agent` (or `create_agent`) with `integration_lending='false'` withholds every personal integration of the owner the agent binds (company-managed and per-user integrations are never lent), `'true'` withholds none (only the owner, once one is withheld), blank leaves it as it is. `get_agent` shows the lending (what is withheld, who set it and when) and `list_agents` with `detail='full'` shows it per agent. A copy of an agent (`clone_agent`, a fleet export or apply, a catalog install) never carries the withholding: it starts lending, as in the settings page. A fleet health check (`get_fleet_health`) reports a shared member whose owner withholds a personal integration it binds (`shared_agent_without_lending`); only the owner lends it again.
+
+An agent another agent consults, delegates to or transfers to uses its own lending for the person in the chat: the desk runs with its owner's integrations for that person unless its owner withholds them.
 
 ## Sharing a personal credential, everywhere
 

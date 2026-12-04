@@ -34,11 +34,17 @@ _PROMETHEUS_TOKEN_MIN_LENGTH = 16
 # are merged on top of this (not replacing it wholesale), so overriding just
 # one key via env still leaves the other on its built-in default.
 #
-# Names the images backend/sandbox/build-image.sh builds as `<image>:<version>`,
-# or the published xtmone/sandbox-* images retagged. The version is the one of
-# backend/sandbox/published-images.json (check-published-images.py holds them
-# together); a merge that bumps it there publishes it (sandbox-image-pin.yml).
-_OPENSANDBOX_DEFAULT_IMAGES = {"python": "sandbox-python:0.9", "nodejs": "sandbox-nodejs:0.9"}
+# Names the published images, so that a deployment runs them with no
+# OPENSANDBOX_IMAGES. The OpenSandbox server pulls an image only when the
+# container engine does not have it: an image that
+# backend/sandbox/build-image.sh builds under the same name runs instead. The
+# version is the one of backend/sandbox/published-images.json
+# (check-published-images.py holds them together); a merge that bumps it there
+# publishes it (sandbox-image-pin.yml).
+_OPENSANDBOX_DEFAULT_IMAGES = {
+    "python": "docker.io/xtmone/sandbox-python:0.9",
+    "nodejs": "docker.io/xtmone/sandbox-nodejs:0.9",
+}
 
 # Default per-pod reconciler heartbeat path. Derived from the platform temp dir
 # so it resolves to ``/tmp/reconciler_heartbeat`` on Linux containers
@@ -171,6 +177,48 @@ def parse_trusted_origins(v: object, env_var_name: str, example: str) -> list[st
     # dict.fromkeys: de-duplicate, order preserved, so the startup warning
     # lists each origin once.
     return list(dict.fromkeys(parsed))
+
+
+def parse_host_proxies(v: object, env_var_name: str) -> dict[str, str]:
+    """Parse comma-separated ``host=proxy_url`` pairs into ``{host: proxy_url}``.
+
+    The host is an exact name, in the ASCII form httpx connects to (lowercase,
+    IDNA): no scheme, port, path or wildcard. The proxy is an ``http`` or
+    ``https`` URL with a host. A malformed entry RAISES, like
+    :func:`parse_trusted_origins`: a host the operator meant to route and that
+    is silently absent would be connected to directly instead.
+    """
+    if v is None or v == "":
+        return {}
+    example = "api.internal.example=http://proxy.internal.example:3128"
+    if isinstance(v, dict):
+        raw = [f"{host}={proxy}" for host, proxy in v.items()]
+    elif isinstance(v, str):
+        raw = v.split(",")
+    elif isinstance(v, list | tuple):
+        raw = [str(item) for item in v]
+    else:
+        raise ValueError(f"{env_var_name} must be comma-separated host=proxy_url pairs, e.g. {example}")
+    parsed: dict[str, str] = {}
+    for item in raw:
+        entry = str(item).strip()
+        if not entry:
+            continue
+        host, separator, proxy = (part.strip() for part in entry.partition("="))
+        try:
+            host = host.encode("idna").decode("ascii").lower()
+        except UnicodeError:
+            host = ""
+        if not separator or not host or any(char in host for char in ":/*@?#[] "):
+            raise ValueError(f"{env_var_name} entry {entry!r} is not host=proxy_url, e.g. {example}")
+        parts = urlsplit(proxy)
+        if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
+            # The proxy URL may carry credentials: only the host is named.
+            raise ValueError(
+                f"{env_var_name} entry for {host!r} needs an http or https proxy URL with a host, e.g. {example}"
+            )
+        parsed[host] = proxy
+    return parsed
 
 
 #: Bounds on the certificates an administrator adds to the web fetch trust
@@ -339,7 +387,7 @@ class Settings(BaseSettings):
 
     # --- Platform mode ---
     # "xtm_one"     = XTM One (default, open, EE-gated via registered platforms)
-    # "copilot"     = Filigran Copilot (enterprise license required)
+    # "copilot"     = Filigran XTM One (enterprise license required)
     # "dev"         = Copilot behavior + XTM One seed (dev/testing)
     # "ai_disabled" = platform shell: nothing seeded, no AI schedulers, no
     #                 provider traffic. A default only — the resolved answer
@@ -1198,6 +1246,12 @@ class Settings(BaseSettings):
     # queue above still bounds how many of those become runs. Clamped to
     # ``>= 1`` at use time. A throttled delivery gets HTTP 429 + ``Retry-After``.
     webhook_requests_per_minute: int = 60
+    # The connections of the signal inbox drain's own engine (#2584), never the
+    # web pool: an OpenCTI catch-up waits on these, the UI does not.
+    ctem_signal_intake_db_pool_size: int = 4
+    # How many entities a purge resync gates at once (#3139), across every route it
+    # reads at the same time; each holds one web pool connection. Clamped to 1..20.
+    ctem_signal_resync_concurrency: int = 12
     # Event matching of integration-event and webhook triggers. A
     # trigger saved before exact matching existed keeps its prefix match
     # (``pull_request`` also fires on ``pull_request_review``) until a person
@@ -1414,22 +1468,22 @@ class Settings(BaseSettings):
     # fail and still report).
     assignment_stale_reference_pause_after: int = 3
 
-    # --- Model prices source + git-backed sync ---
-    # Optional override for the model-prices source file used by
-    # ``services.tracing.price_loader``. When empty, the loader uses:
-    #   - ``MODEL_PRICES_GIT_SYNC_TARGET_PATH`` if git sync is enabled
-    #   - otherwise the versioned seed file ``app/data/model_prices.json``.
+    # --- Model prices source + LiteLLM model catalog sync ---
+    # Optional override for the native model-prices seed file used by
+    # ``services.tracing.price_loader`` at boot. Empty: ``app/data/model_prices.json``.
     model_prices_source_path: str = ""
-    # Enable periodic pull of LiteLLM's model pricing/context map from the
-    # configured URL into a local JSON file.
+    # LiteLLM's model map (model_prices_and_context_window.json) is not shipped:
+    # the scheduler reads it from a GitHub file on its first tick and every
+    # interval (``app.llm.model_catalog``). True: also sync its prices into
+    # llm_model_prices on each read.
     model_prices_git_sync_enabled: bool = False
-    # Raw JSON URL to pull. Empty uses the built-in LiteLLM staging URL.
+    # The GitHub file read when the administrator names none in Settings
+    # (``https://github.com/<owner>/<repo>/blob/<ref>/<path>`` or its raw URL).
+    # Empty: LiteLLM's own file.
     model_prices_git_sync_url: str = ""
-    # Local file path receiving pulled JSON payloads.
-    model_prices_git_sync_target_path: str = ""
-    # Pull cadence in minutes (autonomous tick runs every 60s).
+    # Read cadence in minutes (autonomous tick runs every 60s).
     model_prices_git_sync_interval_minutes: int = 360
-    # HTTP timeout for each pull attempt.
+    # HTTP timeout for each read.
     model_prices_git_sync_timeout_secs: int = 30
 
     # --- Tracing local flush pipeline ---
@@ -1657,9 +1711,10 @@ class Settings(BaseSettings):
     # on PATH.
     video_studio_ffmpeg_path: str = ""
     video_studio_ffprobe_path: str = ""
-    # The longest recording, and the longest video a render produces.
+    # The longest recording, and the longest video a render produces: 45 min,
+    # a long-form film drawn in scene ranges past one worker's wall (#3253).
     video_studio_max_take_seconds: int = 300
-    video_studio_max_video_seconds: int = 1200
+    video_studio_max_video_seconds: int = 2700
     # Renders and recordings one worker runs at a time (each holds Chromium
     # and ffmpeg); clips only wait on a provider, so more of them run. 0 = this
     # worker draws no whole render nor scene range: scene previews only.
@@ -1769,10 +1824,26 @@ class Settings(BaseSettings):
     # "Keep" on a recording or a shot exempts it. 0 = kept forever.
     video_studio_media_retention_days: int = 30
     video_studio_unused_media_retention_days: int = 14
+    # A ready recording no video places, not kept, is deleted (row and files)
+    # this many hours after it was made: the takes an agent rejected while it
+    # iterates on a scene. 0 = left to the retention above.
+    video_studio_unplaced_recording_hours: int = 24
     # The editor's figure stills: a still is deleted this many days
     # after it was drawn; one a video still shows is drawn again by the next
     # save or preview that finds it missing. 0 = kept forever.
     video_studio_figure_still_retention_days: int = 30
+    # The render cache (``video_studio/render_cache.py``: music beds, insert tracks, frames): an object is deleted
+    # this many hours after it was stored, never while a render or a scene preview started before it still runs;
+    # a render that misses one makes it again. 0 = kept forever.
+    video_studio_render_cache_retention_hours: int = 48
+    # The voice cache (narration takes and their transcript check records): a narration's takes are deleted
+    # this many days after they were spoken, unless the current spec of a video edited within that window speaks
+    # them. 0 = kept forever.
+    video_studio_voice_cache_retention_days: int = 7
+    # A ready recording's keyframes archive and pacing chunks (what an exact repair reads): deleted this many days
+    # after it finished, never while a repair of it is queued or running; a later repair works from its MP4.
+    # 0 = kept for the recording's life.
+    video_studio_take_keyframes_retention_days: int = 7
 
     # --- Check files ---
     # The pictures a tool makes for the agent to look at (frames, region
@@ -2134,6 +2205,19 @@ class Settings(BaseSettings):
     # variable, when set, wins and locks the field.
     mcp_server_trusted_origins: Annotated[list[str], NoDecode] = []
 
+    # Hosts the platform reaches through an HTTP proxy of their own, and only
+    # them (``app.core.egress.host_proxy_mounts``): a service reachable only
+    # through a forwarding proxy, while every other request keeps its usual
+    # path (direct, or HTTP(S)_PROXY). The platform never resolves these
+    # names, the proxy does: list only hosts whose proxy restricts where it
+    # connects. Used by every client ``egress_client`` builds (integrations,
+    # OAuth token requests); the web page fetches (web_fetch, knowledge base
+    # crawl) never go through a proxy.
+    #
+    # Comma-separated host=proxy_url pairs, exact host names:
+    #   OUTBOUND_HOST_PROXIES=api.internal.example=http://proxy.internal.example:3128
+    outbound_host_proxies: Annotated[dict[str, str], NoDecode] = {}
+
     # Treat real loopback as confirmed encrypted
     # (``core/utils.py::is_secure_transport``). A deployment federated with
     # itself reaches its own card over plain http from 127.0.0.1 and sends no
@@ -2265,7 +2349,7 @@ class Settings(BaseSettings):
     smtp_username: str = ""
     smtp_password: str = ""
     smtp_from: str = ""  # falls back to smtp_username when empty
-    smtp_from_name: str = "Filigran Copilot"
+    smtp_from_name: str = "Filigran XTM One"
     # Two distinct transport modes — don't conflate them:
     #   smtp_use_tls  → implicit TLS/SSL, encrypted from the first byte (port 465).
     #   smtp_starttls → connect in plaintext, then upgrade via STARTTLS (port 587).
@@ -2515,7 +2599,7 @@ class Settings(BaseSettings):
     # Primarily useful for self-hosted collectors and integration testing.
     telemetry_endpoint: str = ""
 
-    # --- Prompt / persona / agent-config / skill versioning ---
+    # --- Prompt / persona / agent-config / skill / custom tool versioning ---
     # Retention applies uniformly to ALL versioned snapshot types:
     #   - ``prompt_versions`` (per prompt_id)
     #   - ``prompt_versions`` rows that snapshot agent personas
@@ -2523,7 +2607,8 @@ class Settings(BaseSettings):
     #   - ``agent_config_versions`` (per (agent_id, field_name) — covers
     #     temperature / max_iterations / reasoning_effort / etc.)
     #   - ``skill_versions`` (per skill_id)
-    # All four pathways call ``_enforce_retention`` with this value, so a
+    #   - ``custom_tool_versions`` (per tool_id)
+    # All five pathways call ``_enforce_retention`` with this value, so a
     # single knob keeps history bounded across the whole versioning
     # surface.  Locked versions are NEVER pruned regardless of N.
     # 0 = unlimited history, N > 0 = keep latest N versions per series.
@@ -2618,6 +2703,10 @@ class Settings(BaseSettings):
     #   - The same for a watchlist signal (re-decided by the gate on every new
     #     sighting).
     ctem_signal_watchlist_retention_days: int = 90
+    #   - The same for an unmatched (``to_validate``) signal; within the window it
+    #     is also the bound of the profile-change re-decision (``recheck_parked``),
+    #     an older one is decided again at its next sighting.
+    ctem_signal_unmatched_retention_days: int = 30
 
     # --- Workset lifecycle ---
     # A workset is a WORKSPACE, not a deliverable: a scoped corpus an agent
@@ -2921,6 +3010,27 @@ class Settings(BaseSettings):
     # Empty = no floor. A runner below this is refused at connect and told to
     # self-update. Format: MAJOR.YYMMDD.SEQ.
     runner_min_supported_version: str = ""
+    # --- Fine-tuning (#3428, dev-docs/training.md) ---
+    # The trainer image runners install and run jobs in. A runner pulls
+    # ``<trainer_image>:<version>`` (or ``@<digest>`` when one is set), checks
+    # the digest, the version label and a GPU preflight, and keeps the version
+    # it replaces for rollback. The version is TRAINER_VERSION when set, else
+    # the one the release baked into the image, else this platform's
+    # APP_VERSION.
+    trainer_image: str = "docker.io/xtmone/trainer"
+    trainer_version: str = ""
+    # Baked into the image by the release (dev-docs/training.md > Trainer
+    # package), not an operator setting: TRAINER_VERSION overrides it.
+    trainer_release_version: str = ""
+    trainer_image_digest: str = ""
+    # A job never starts on a trainer below this version (empty = the expected
+    # version itself: a runner must be up to date to start a job).
+    trainer_min_version: str = ""
+    # Install the expected version on every runner with the trainer, between
+    # jobs, without anyone clicking Update.
+    trainer_auto_update: bool = True
+    # A running job whose runner sent nothing for this long is failed.
+    training_stale_after_seconds: int = 900
     # Directory holding the embedded runner distribution: installers, signed
     # self-update artifacts, bare-binary archives, install scripts and the
     # VERSION marker. Populated at image build time by the release workflow's
@@ -3047,6 +3157,16 @@ class Settings(BaseSettings):
     # cold-starts, same as leaving this unset. Empty by default — this is a
     # k8s-specific opt-in, not something every deployment needs.
     opensandbox_k8s_pool_names: Annotated[dict[str, str], NoDecode] = {}
+    # k8s-only: whether a create for a key bound to a Pool (above) may leave its
+    # Pool for a direct create (#9503) when the Pool has no pod to give or its
+    # poolRef create times out (HTTP 504). A direct pod comes from the server's
+    # own template: it escapes the Pool's poolMax, placement, nodeSelector and
+    # tolerations. False keeps every Pool-bound key on its Pool, as the
+    # toolchain-* keys always are: a starved or slow Pool then fails the create
+    # with a readable error and no pod is started. Keys with no Pool binding
+    # are unaffected. True by default (unchanged behaviour); the helm-xtm-suite
+    # chart sets it false for customer deployments.
+    opensandbox_direct_fallback_enabled: bool = True
     # k8s-only: the namespace the OpenSandbox server creates its BatchSandboxes
     # and Pool pods in. Set, the worker's pool reaper
     # (services/sandbox_pool_reaper.py) deletes there, every minute and at once
@@ -3076,7 +3196,8 @@ class Settings(BaseSettings):
     # OpenSandbox container (formatted as ``NetworkRule.target`` values, e.g.
     # ``"api.example.com,10.0.0.1,*.internal.corp"``).  Empty by default —
     # all egress is denied unless explicitly listed here.  Applied to both
-    # custom-tool sandboxes (JS + Python) and the code-interpreter sandbox.
+    # custom-tool sandboxes (JS + Python) and the code-interpreter sandbox,
+    # never to a pooled one: its egress is the cluster policy on the Pool (#3781).
     opensandbox_network_allow: str = ""
     # Outbound internet for the OpenSandbox code interpreter (one-shot runs and
     # the session kernel) and nothing else: on, its container is created under
@@ -3085,9 +3206,9 @@ class Settings(BaseSettings):
     # link-local and CGNAT ranges (``_sandbox_selector.OPEN_EGRESS_DENY``), and
     # its import hook gives back the HTTP stack (socket, http, urllib, requests,
     # httpx, aiohttp); the escape primitives stay blocked. The local code
-    # interpreter shares the backend's network and is never opened. The
-    # deployment's network policy of the code interpreter's Pool stays the
-    # packet-level floor. Off (the default): every egress denied, as before.
+    # interpreter shares the backend's network and is never opened. On a
+    # pooled key only the import hook changes: the Pool's cluster policy is
+    # its network (#3781). Off (the default): every egress denied, as before.
     code_interpreter_open_egress: bool = False
     # Read-only npm and PyPI mirror proxy of the command and service containers
     # (sandbox_run_command, sandbox_start_service): its host joins their egress
@@ -4143,6 +4264,11 @@ class Settings(BaseSettings):
         # Same normalisation and refusal of a malformed entry: it widens the
         # MCP server URL policy.
         return parse_trusted_origins(v, "MCP_SERVER_TRUSTED_ORIGINS", "http://mcp.internal:8080")
+
+    @field_validator("outbound_host_proxies", mode="before")
+    @classmethod
+    def _parse_outbound_host_proxies(cls, v: object) -> dict[str, str]:
+        return parse_host_proxies(v, "OUTBOUND_HOST_PROXIES")
 
     @field_validator("mcp_server_url_policy")
     @classmethod

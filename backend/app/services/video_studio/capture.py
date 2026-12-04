@@ -135,9 +135,12 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from app.core.utils import format_exception_message
 from app.services.browser_profiles.browser import (
+    ACTION_TIMEOUT_MS,
+    NAVIGATION_TIMEOUT_MS,
     ProfileBrowser,
     StorageReset,
     TargetPolicy,
@@ -147,11 +150,12 @@ from app.services.browser_profiles.browser import (
     seed_storage_script,
 )
 from app.services.browser_profiles.profiles import ProfileSnapshot
-from app.services.video_studio import canvas_alone, page_settle, pointer, take_state
+from app.services.video_studio import canvas_alone, narration_cues, page_settle, pointer, take_state
 from app.services.video_studio.spec import (
     LOCATOR_ACTIONS,
     MIN_VIEWPORT_WIDTH,
     POINTER_ACTIONS,
+    TAB_ACTIONS,
     TYPING_DELAY_MS,
     NodeTarget,
     PageReset,
@@ -919,6 +923,26 @@ class _Screencast:
             },
         )
 
+    async def switch(self, cdp: Any, width: int, height: int) -> None:
+        """Record the tab *cdp* is a session of from now on (#2856): the screencast of the tab left stops, the new
+        tab's starts on the same clock, so its frames follow on in one take."""
+        if self._stopped:
+            return
+        with contextlib.suppress(Exception):  # the tab left may already be closed
+            await self._cdp.send("Page.stopScreencast")
+        self._cdp = cdp
+        cdp.on("Page.screencastFrame", self._on_frame)
+        await cdp.send(
+            "Page.startScreencast",
+            {
+                "format": "jpeg",
+                "quality": _SCREENCAST_QUALITY,
+                "maxWidth": width,
+                "maxHeight": height,
+                "everyNthFrame": 1,
+            },
+        )
+
     async def stop(self) -> None:
         if not self._stopped:
             self._stopped = True
@@ -1200,6 +1224,109 @@ class _Recorder:
         #: the same node tries that place first (``pointer.remembered``); forgotten on a step of :data:`_VIEW_MOVERS`
         #: or a page changed.
         self.confirmed: dict[str, tuple[tuple[float, float], int]] = {}
+        #: The take's browser tabs in opening order (#2856), all of one context so a session carries across them; the
+        #: one recorded is :attr:`page`. A tab a step opens is followed (:meth:`follow_new_tab`).
+        self.tabs: list[Any] = [rb.page]
+        #: The tabs the context opened since the last step read them (its ``page`` event).
+        self.opened: list[Any] = []
+        #: The screencast's frame size, which a tab switched to is recorded at.
+        self.frame_size = (round(vw), round(vh))
+
+    def watch_tabs(self, frame_size: tuple[int, int]) -> None:
+        """Note every tab the context opens from now on (a ``target=_blank`` link, ``window.open``)."""
+        self.frame_size = frame_size
+        self.rb.context.on("page", self._on_page)
+
+    def _on_page(self, page: Any) -> None:
+        """The context's ``page`` event: a Python function, since Playwright tags its handler (a builtin cannot be), and
+        reading :attr:`opened` at each call, which :meth:`follow_new_tab` rebinds."""
+        self.opened.append(page)
+
+    async def _switch_to(self, page: Any) -> None:
+        """Record *page* from now on: brought to front, its screencast taking over on the take's clock."""
+        self.page = page
+        self.rb.page = page
+        self.confirmed.clear()
+        with contextlib.suppress(Exception):  # a tab already in front
+            await page.bring_to_front()
+        if self.screen is not None:
+            cdp = await self.rb.context.new_cdp_session(page)
+            await self.screen.switch(cdp, *self.frame_size)
+
+    async def _tab_titles(self) -> list[str]:
+        """What each open tab's strip shows: its title, else its host."""
+        titles = []
+        for tab in self.tabs:
+            title = ""
+            with contextlib.suppress(Exception):  # a tab still loading
+                title = await tab.title()
+            titles.append(str(title or urlsplit(str(tab.url)).netloc or "New tab")[:80])
+        return titles
+
+    async def tab_state(self) -> dict[str, Any]:
+        """The open tabs and the one in front, as a tab step's event keeps them (the frame's tab strip)."""
+        return {"tabs": await self._tab_titles(), "tab_index": self.tabs.index(self.page)}
+
+    async def follow_new_tab(self) -> dict[str, Any]:
+        """Follow the tab the step just played opened, if any: recorded from now on once its page loaded; what the
+        step's event keeps of it (``tab_opened``)."""
+        if not self.opened:  # read after the step's settle: the context's page event came with the click
+            return {}
+        page, self.opened = self.opened[-1], []
+        page.set_default_timeout(ACTION_TIMEOUT_MS)
+        page.set_default_navigation_timeout(NAVIGATION_TIMEOUT_MS)
+        self.tabs.append(page)
+        await self._switch_to(page)
+        await self.settle()
+        return {"tab_opened": {"index": len(self.tabs) - 1, "url": page.url}, **await self.tab_state()}
+
+    async def pick_tab(self, step: TakeStep) -> Any:
+        """The open tab a ``switch_tab`` names (its index, or the first whose address or title holds the text);
+        ``None`` when none does."""
+        if step.tab is not None:
+            return self.tabs[step.tab] if step.tab < len(self.tabs) else None
+        titles = await self._tab_titles()
+        for tab, title in zip(self.tabs, titles, strict=True):
+            if step.url_contains and step.url_contains in str(tab.url):
+                return tab
+            if step.title_contains and step.title_contains.casefold() in title.casefold():
+                return tab
+        return None
+
+    async def _tab_step(self, index: int, step: TakeStep, t0: float) -> None:
+        """Play a ``switch_tab`` (the tab named brought to front, as it was left: no reload) or a ``close_tab`` (the
+        tab in front closed, the one opened before it recorded again)."""
+        if step.action == "switch_tab":
+            target = await self.pick_tab(step)
+            if target is None:
+                listed = "; ".join(
+                    f"{i}: {title} ({tab.url})"
+                    for i, (tab, title) in enumerate(zip(self.tabs, await self._tab_titles(), strict=True))
+                )
+                raise TakeError(f"Step {index} (switch_tab) names no open tab. The open tabs: {listed}.")
+        else:
+            if len(self.tabs) < 2:
+                raise TakeError(f"Step {index} (close_tab): the take has one tab open, which it records; none closed.")
+            closing = self.page
+            closed_index = self.tabs.index(closing)
+            self.tabs.remove(closing)
+            # The tab opened before the closed one (the first when the closed one was), not the last open (#2870).
+            target = self.tabs[max(closed_index - 1, 0)]
+            with contextlib.suppress(Exception):  # a tab its page closed already
+                await closing.close()
+        ta = self.now()
+        if target is not self.page:
+            await self._switch_to(target)
+        await asyncio.sleep(0.2)  # the tab in front paints its first frame
+        self.events.append(
+            self._event(index, step, t0=t0, ta=ta, t1=self.now(), url=target.url, **await self.tab_state())
+        )
+
+    def tab_words(self) -> str:
+        """Which tab a step looked in, when the take has more than one open: what a failure names."""
+        if len(self.tabs) < 2:
+            return ""
+        return f" in tab {self.tabs.index(self.page)} of {len(self.tabs)} ({self.page.url})"
 
     def now(self) -> float:
         return time.time() - self.t_start
@@ -1502,6 +1629,8 @@ class _Recorder:
         animations move over (``motion``). Every step keeps the spans the page asked to move over (``painting``,
         :meth:`painting`). Its ``url`` is where the page is once it played (:func:`current_url`)."""
         since = await self._motion_clock() if step.action in MOTION_ACTIONS else None
+        # A tab opened before this step (``window.open`` from a script) is never attributed to it (#2870).
+        self.opened.clear()
         await self._play(index, step)
         if self.events and self.events[-1].get("step") == index:
             self.events[-1]["url"] = await current_url(self.page)
@@ -1516,6 +1645,38 @@ class _Recorder:
             self.events[-1]["painting"] = spans
         if self.events and self.events[-1].get("step") == index and (drawn := await self.page_frames()) is not None:
             self.events[-1]["page_frames"] = drawn
+        if (
+            getattr(self.script, "hide", None)
+            and self.events
+            and self.events[-1].get("step") == index
+            and (hidden := await self.hidden()) is not None
+        ):
+            self.events[-1]["hidden"] = hidden
+        if self.events and self.events[-1].get("step") == index and (notices := await self.notices()) is not None:
+            self.events[-1]["notices"] = notices
+
+    async def notices(self) -> list[dict] | None:
+        """The application's warning and error notices left visible once a step played (``app_notices``, #3390):
+        ``[{variant, x, y, w, h}]``; ``None`` when none shows or the page did not answer (navigating)."""
+        from app.services.video_studio.app_notices import NOTICES_JS, notices_record
+
+        try:
+            read = await self.page.evaluate(NOTICES_JS)
+        except Exception as exc:  # navigating: read again at the next step
+            logger.debug("Notices not read: %s", format_exception_message(exc))
+            return None
+        return notices_record(read)
+
+    async def hidden(self) -> dict | None:
+        """How many elements the take's ``hide`` selectors match on the page once a step played (the stylesheet of
+        :func:`_init_script` hides them), and when one first matched, in seconds of the take: ``{count, first}``.
+        ``None``: not read (navigating)."""
+        try:
+            read = await self.page.evaluate("() => window.__xtmHidden ? window.__xtmHidden() : null")
+        except Exception as exc:  # navigating: read again at the next step
+            logger.debug("Hidden elements not read: %s", format_exception_message(exc))
+            return None
+        return hidden_record(read, self.t_start)
 
     async def _play(self, index: int, step: TakeStep) -> None:
         page = self.page
@@ -1543,11 +1704,15 @@ class _Recorder:
         if action == "marker":
             self.events.append(self._event(index, step, t0=t0, ta=t0, t1=t0))
             return
+        if action in TAB_ACTIONS:
+            await self._tab_step(index, step, t0)
+            return
         if action == "press":
             await page.keyboard.press(step.key or "Enter")
             ta = self.now()
             await self.settle()
-            self.events.append(self._event(index, step, t0=t0, ta=ta, t1=self.now()))
+            followed = await self.follow_new_tab()
+            self.events.append(self._event(index, step, t0=t0, ta=ta, t1=self.now(), **followed))
             return
         if action == "scroll" and not (step.selector or step.role or step.text):
             await self._scroll(step)
@@ -1616,6 +1781,8 @@ class _Recorder:
             await page.mouse.click(point_x, point_y, click_count=2 if action == "double_click" else 1, delay=70)
             t1 = self.now()
             await self.settle()
+            # A click that opened a browser tab (a target=_blank link, window.open): the take follows it.
+            tab.update(await self.follow_new_tab())
             self.events.append(
                 self._event(
                     index,
@@ -1922,6 +2089,8 @@ class _Recorder:
                     t1 = self.now()
         if wrong_menu is None:
             await self.settle()
+            # A pointer click that opened a browser tab: the take follows it, as after an ordinary click (#2870).
+            logged.update(await self.follow_new_tab())
         if target is not None and target.logged:
             logged["target"] = target.logged
         if target is not None and target.located:
@@ -2310,21 +2479,83 @@ def _box_payload(box: dict | None) -> dict | None:
 
 
 def _page_css(script: TakeScript) -> str:
+    """The take's page stylesheet: its ``redact`` selectors blurred, its ``hide`` ones removed, its ``freeze`` ones
+    with their animations paused and transitions off. Each rule holds for any element matching it at any time."""
     rules = []
     if script.redact:
         rules.append(f"{', '.join(script.redact)} {{ filter: blur(10px) saturate(0.6) !important; }}")
     if script.hide:
         rules.append(f"{', '.join(script.hide)} {{ display: none !important; visibility: hidden !important; }}")
+    if script.freeze:
+        rules.append(
+            f"{', '.join(script.freeze)} {{ animation-play-state: paused !important; transition: none !important; }}"
+        )
     return "\n".join(rules)
 
 
-def _init_script(css: str) -> str:
+#: The id of the take's page stylesheet (:func:`_init_script`); ``__xtm`` so the settle watch ignores it.
+PAGE_STYLE_ID = "__xtm_video_studio"
+
+
+def hidden_record(read: Any, t_start: float) -> dict | None:
+    """A step's ``hidden`` from ``window.__xtmHidden()`` (*read*): ``{count, first}``, *first* the take's second an
+    element first matched a ``hide`` selector (``None`` before any did). ``None`` for a read that is no such answer."""
+    if not isinstance(read, dict) or not isinstance(read.get("hidden"), int | float):
+        return None
+    first = read.get("first")
+    return {
+        "count": int(read["hidden"]),
+        "first": round(float(first) / 1000 - t_start, 3) if isinstance(first, int | float) else None,
+    }
+
+
+def hidden_words(events: list[dict] | None) -> str:
+    """What a take's notes say of its ``hide`` selectors: ``hide: 3 element(s) hidden at step 2 (first at 1.42 s), 0 at
+    step 3``; empty where no step read them."""
+    said, first = [], None
+    for event in events or []:
+        hidden = event.get("hidden") if isinstance(event, dict) else None
+        if not isinstance(hidden, dict) or not isinstance(hidden.get("count"), int):
+            continue
+        said.append(f"{hidden['count']} at step {event.get('step')}")
+        if first is None and isinstance(hidden.get("first"), int | float):
+            first = float(hidden["first"])
+    if not said:
+        return ""
+    since = f" (first matched at {first:.2f} s)" if first is not None else " (none matched)"
+    return "hide: element(s) hidden " + ", ".join(said) + since
+
+
+def _init_script(css: str, hide: list[str] | tuple[str, ...] = ()) -> str:
+    """The take's page stylesheet put in at the document's very start (before its scripts and before its head exists,
+    on the root element) and put back whenever the page removes it or empties its head, so a ``hide`` or ``redact``
+    selector reaches every element matching it later (a loading placeholder rendered after the start, #3372). With
+    *hide*, ``window.__xtmHidden()`` answers ``{hidden, first}``: how many elements match those selectors now, and when
+    (ms since the epoch) one first matched."""
     return (
-        "(() => { const css = " + json.dumps(css) + ";"
-        " const apply = () => { if (document.getElementById('__xtm_video_studio')) return;"
-        " const style = document.createElement('style'); style.id = '__xtm_video_studio'; style.textContent = css;"
-        " (document.head || document.documentElement).appendChild(style); };"
-        " if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', apply); else apply(); })();"
+        "(() => { if (window.__xtmPageStyle) return; window.__xtmPageStyle = true;"
+        " const css = "
+        + json.dumps(css)
+        + ", id = "
+        + json.dumps(PAGE_STYLE_ID)
+        + ", hide = "
+        + json.dumps(", ".join(hide))
+        + ";"
+        " const apply = () => { const root = document.documentElement; if (!root) return;"
+        " let style = document.getElementById(id);"
+        " if (style && style.textContent === css) return;"
+        " if (!style) { style = document.createElement('style'); style.id = id; }"
+        " style.textContent = css; (document.head || root).appendChild(style); };"
+        " apply();"
+        " new MutationObserver(() => { if (!document.getElementById(id)) apply(); })"
+        ".observe(document, { childList: true, subtree: true });"
+        " document.addEventListener('DOMContentLoaded', apply);"
+        " let first = null;"
+        " window.__xtmHidden = () => { if (!hide) return null; let n = 0;"
+        " try { n = document.querySelectorAll(hide).length; } catch (e) { return null; }"
+        " if (n && first === null) first = performance.timeOrigin + performance.now();"
+        " return { hidden: n, first }; };"
+        " })();"
     )
 
 
@@ -2477,6 +2708,11 @@ async def record_take(
         (script.viewport.width, script.viewport.height), float(script.pixel_ratio), script.browser_zoom or 100
     )
     options = profile.options if profile else {}
+    from app.services.video_studio import app_notices
+
+    if app_notices.hides_notices(options):
+        # The profile hides the application's warning and error notices in every take it records (#3390).
+        script = app_notices.with_notices_hidden(script)
     notes: list[str] = []
     signed_in: bool | None = None
     captured: dict = {}
@@ -2513,7 +2749,10 @@ async def record_take(
     ) as rb:
         css = _page_css(script)
         if css:
-            await rb.context.add_init_script(_init_script(css))
+            await rb.context.add_init_script(_init_script(css, script.hide))
+        if script.reduced_motion:
+            # The OS asks for reduced motion: a page reading the media query drops its decorative animations.
+            await rb.page.emulate_media(reduced_motion="reduce")
         await rb.context.add_init_script(_CANVAS_CONTEXT_JS)
         # Every document the take opens notes what moves from its start and when its DOM last changed:
         # a step that navigates included.
@@ -2595,6 +2834,8 @@ async def record_take(
         captured["opened"] = opened
         await screencast.start(frame_w, frame_h)
         recorder.t_start = screencast.t_start
+        # A tab a step opens is followed: the screencast moves to it on the same clock (#2856).
+        recorder.watch_tabs((frame_w, frame_h))
         # What its page copies of its canvases, drained while it records: timed on the screencast's clock.
         tap = (
             canvas_alone.Tap(
@@ -2614,11 +2855,20 @@ async def record_take(
         await rb.page.mouse.move(recorder.x, recorder.y)
         await asyncio.sleep(0.5)
         truncated_at: int | None = None
+        # Narration-paced: a cue's step waits until the cue before it is said (#3390).
+        pacer = (
+            narration_cues.CuePacer(script.narration_cues, script.narration_speed) if script.narration_cues else None
+        )
         try:
             total = len(script.steps)
             for index, step in enumerate(script.steps):
                 if progress:
                     await progress(10 + int(70 * index / max(total, 1)), f"Step {index + 1}/{total}: {step.action}")
+                held_for_cue: list[float] | None = None
+                if pacer is not None and (wait := pacer.wait_before(index, recorder.now())) > 0:
+                    hold_from = recorder.now()
+                    await asyncio.sleep(min(wait, max(0.0, max_seconds - hold_from)))
+                    held_for_cue = [round(hold_from, 3), round(recorder.now(), 3)]
                 started = recorder.now()
                 if started >= max_seconds:
                     truncated_at = index
@@ -2629,6 +2879,11 @@ async def record_take(
                     async with bound:
                         await recorder.run_step(index, step)
                         await recorder.log_canvases(index)
+                    if pacer is not None and recorder.events and recorder.events[-1].get("step") == index:
+                        last = recorder.events[-1]
+                        if held_for_cue is not None:
+                            last["cue_hold"] = held_for_cue
+                        pacer.shown(index, float(last.get("ta", last.get("t0")) or started))
                 except TakeError:
                     raise
                 except Exception as exc:
@@ -2687,7 +2942,9 @@ async def record_take(
                         )
                     # How long the step ran before it failed, from the end of the step before: the gap a failed take
                     # is read for, its action log ending there.
-                    ran = f" (after {failed_at - started:.1f} s, at {failed_at:.1f} s of the take)"
+                    ran = (
+                        f" (after {failed_at - started:.1f} s, at {failed_at:.1f} s of the take{recorder.tab_words()})"
+                    )
                     failed = StepFailedError(
                         f"Step {index} ({step.action} {label}) failed{ran}: {message}{offered}",
                         step=index,
@@ -2701,7 +2958,10 @@ async def record_take(
                         failed.attached.append((name, f"step {index}: the canvas read for {label}"))
                     raise failed from exc
             if truncated_at is None:
-                await asyncio.sleep(script.end_hold_ms / 1000)
+                end_wait = pacer.wait_at_end(recorder.now()) if pacer is not None else 0.0
+                await asyncio.sleep(
+                    max(script.end_hold_ms / 1000, min(end_wait, max(0.0, max_seconds - recorder.now())))
+                )
             else:
                 notes.append(truncation_note(script, truncated_at, max_seconds))
         except StepFailedError as failed:
@@ -2730,6 +2990,9 @@ async def record_take(
             captured["off_scale_dropped"] = capture_rate.dropped_runs(screencast.dropped, recorder.events)
             if said := capture_rate.dropped_words(captured["off_scale_dropped"]):
                 notes.append(said)
+        # How many elements each step found its hide selectors hiding, and since when (#3372).
+        if said := hidden_words(recorder.events):
+            notes.append(said)
         captured.update(await _drawn(rb, gl))
         storage_state = None
         after = None

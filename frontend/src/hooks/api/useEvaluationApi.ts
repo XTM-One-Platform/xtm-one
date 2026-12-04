@@ -13,7 +13,7 @@ distributed under the License is distributed on an "AS IS" BASIS,
 WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 */
 
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 import { useMutation, useQuery, useQueryClient, useQueries } from "@tanstack/react-query";
 import { API_BASE, api, getToken } from "@/lib/api";
 import { REFETCH_INTERVAL_FAST, REFETCH_INTERVAL_STANDARD, DEFAULT_CHART_RANGE } from "@/lib/constants";
@@ -22,14 +22,17 @@ import { evaluationRunPollTier } from "@/lib/held";
 import { entityListKey, entityListPath } from "@/lib/entity-list-scope";
 import { useEntityListScope } from "@/hooks/useEntityListScope";
 import { withDerivedMetrics } from "@/lib/evaluation-compare";
+import { toggledColumns } from "@/lib/evaluation-activity-columns";
 import type {
   AgentTagsResponse,
+  AnswerSheetEntry,
   AvailableModel,
   BundleReview,
   CreateEvaluationRequest,
   EntityListOptions,
   Evaluation,
   EvaluationChartResponse,
+  EvaluationCostSummary,
   EvaluationComparison,
   MetricCatalogEntry,
   EvaluationDetail,
@@ -82,20 +85,23 @@ async function authorizedApiFetch(path: string, init: RequestInit = {}): Promise
 // Evaluation CRUD
 // ---------------------------------------------------------------------------
 
-/** Search agents across the platform for the evaluation agent pickers (admin-only,
- *  no per-user filtering). The server filters and caps results at 10.
+/** Search the agents an evaluation may run, for the evaluation agent pickers
+ *  (admin-only): the ones its owner may evaluate - their own, shared with them,
+ *  company-managed. With *evaluationId*, that evaluation's owner's; without
+ *  (a new evaluation), the caller's. The server filters and caps results at 10.
  *
  *  `throwOnError: false`: the picker says a failed search in its list
  *  rather than handing the page to its ErrorBoundary. It is the only reader. */
-export function useEvaluationAgents(search?: string, excludeIds?: string[]) {
+export function useEvaluationAgents(search?: string, excludeIds?: string[], evaluationId?: string) {
   const params = new URLSearchParams();
   if (search) params.set("search", search);
   if (excludeIds?.length) params.set("exclude_ids", excludeIds.join(","));
+  if (evaluationId) params.set("evaluation_id", evaluationId);
   const qs = params.toString();
   return useQuery<
     { id: string; name: string; slug: string | null; icon: string; is_company_managed: boolean; enabled: boolean }[]
   >({
-    queryKey: ["evaluation-agents", search ?? "", excludeIds ?? []],
+    queryKey: ["evaluation-agents", search ?? "", excludeIds ?? [], evaluationId ?? ""],
     queryFn: () => api.get(`/evaluations/agents/all${qs ? `?${qs}` : ""}`),
     throwOnError: false,
   });
@@ -148,6 +154,54 @@ export function useUpdateEvaluation() {
       qc.invalidateQueries({ queryKey: ["evaluation-datasets", id] });
     },
   });
+}
+
+/**
+ * Shows or hides a score column of an evaluation's Activity tab, for everyone who opens
+ * the evaluation. A pick shows at once: the evaluation's cached copy takes it before the
+ * server answers, and the next pick starts from it, even one made before the page renders
+ * again. The saves run one at a time, in the order made, each with the whole list, so the
+ * last is the one kept; the evaluation is read again once the last one settles.
+ */
+export function useToggleActivityColumn(id: string, onError: (error: Error) => void) {
+  const qc = useQueryClient();
+  const queryKey = ["evaluation", id];
+  const mutationKey = ["evaluation-activity-columns", id];
+  // The columns the server last kept: what the cache goes back to when the last save of
+  // a run fails, even if reading the evaluation again fails too. Not each save's previous
+  // value, which would hide a later pick still on its way.
+  const kept = useRef<string[] | null>(null);
+  const onlySaveInFlight = () => qc.isMutating({ mutationKey }) === 1;
+  const setColumns = (columns: string[] | null) =>
+    qc.setQueryData<EvaluationDetail>(queryKey, (old) => (old ? { ...old, activity_columns: columns } : old));
+  const save = useMutation<unknown, Error, string[]>({
+    mutationKey,
+    scope: { id: `evaluation-activity-columns:${id}` },
+    meta: { suppressGlobalErrorToast: true },
+    mutationFn: (columns) => api.put(`/evaluations/${id}`, { activity_columns: columns }),
+    // Synchronous, so a pick made right after this one reads it.
+    onMutate: (columns) => {
+      if (onlySaveInFlight()) kept.current = qc.getQueryData<EvaluationDetail>(queryKey)?.activity_columns ?? null;
+      void qc.cancelQueries({ queryKey });
+      setColumns(columns);
+    },
+    onSuccess: (_data, columns) => {
+      kept.current = columns;
+    },
+    onError: (error) => {
+      if (onlySaveInFlight()) setColumns(kept.current);
+      onError(error);
+    },
+    onSettled: () => (onlySaveInFlight() ? qc.invalidateQueries({ queryKey }) : undefined),
+  });
+  /**
+   * `shown`: the columns the tab shows now, the family's defaults when none was picked;
+   * `offered`: the columns it offers, once the family's catalogue is in.
+   */
+  return (key: string, shown: readonly string[], offered?: readonly string[]) => {
+    const current = qc.getQueryData<EvaluationDetail>(queryKey)?.activity_columns ?? shown;
+    save.mutate(toggledColumns(current, key, offered));
+  };
 }
 
 export function useDeleteEvaluation() {
@@ -237,6 +291,79 @@ export function useRemoveEvaluationAgent() {
       evaluationId: string;
       agentId: string;
     }) => api.delete(`/evaluations/${evaluationId}/agents/${agentId}`),
+    onSuccess: (_d, { evaluationId }) => {
+      qc.invalidateQueries({ queryKey: ["evaluation", evaluationId] });
+      qc.invalidateQueries({ queryKey: ["evaluations"] });
+    },
+  });
+}
+
+/** What a new external subject (#2508) is: fixed once created, but for its name. */
+export interface NewBareModel {
+  /** `imported_answers` takes no system prompt or temperature: nothing runs it. */
+  kind?: "bare_model" | "imported_answers";
+  name: string;
+  /** Blank: no system message, as a person typing in a chat. */
+  systemPrompt?: string;
+  /** Absent: the vendors' default, 1.0. */
+  temperature?: number | null;
+}
+
+/** Add a bare model to the evaluation: it runs once per model, beside the agents. */
+export function useAddBareModel() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ evaluationId, subject }: { evaluationId: string; subject: NewBareModel }) =>
+      api.post(`/evaluations/${evaluationId}/external-subjects`, {
+        kind: subject.kind ?? "bare_model",
+        name: subject.name,
+        system_prompt: subject.systemPrompt?.trim() ? subject.systemPrompt : null,
+        temperature: subject.temperature ?? null,
+      }),
+    onSuccess: (_d, { evaluationId }) => {
+      qc.invalidateQueries({ queryKey: ["evaluation", evaluationId] });
+      qc.invalidateQueries({ queryKey: ["evaluations"] });
+    },
+  });
+}
+
+/** The entries an import of answers can answer (#2508): each prompt and its files' names. */
+export function useAnswerSheet(evaluationId: string, subjectId: string, enabled: boolean) {
+  return useQuery<AnswerSheetEntry[]>({
+    queryKey: ["evaluation-answer-sheet", evaluationId, subjectId],
+    queryFn: () => api.get(`/evaluations/${evaluationId}/external-subjects/${subjectId}/answer-sheet`),
+    enabled,
+  });
+}
+
+/** Import answers collected outside the platform as one run; its scoring starts in the background. */
+export function useImportAnswers() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      evaluationId,
+      subjectId,
+      label,
+      answers,
+    }: {
+      evaluationId: string;
+      subjectId: string;
+      label: string;
+      answers: { dataset_id: string; position: number; answer: string }[];
+    }) => api.post(`/evaluations/${evaluationId}/external-subjects/${subjectId}/answers`, { label, answers }),
+    onSuccess: (_d, { evaluationId }) => {
+      qc.invalidateQueries({ queryKey: ["evaluation-runs", evaluationId] });
+      qc.invalidateQueries({ queryKey: ["evaluation", evaluationId] });
+    },
+  });
+}
+
+/** Remove a bare model from the evaluation; its runs stay, as an agent's do. */
+export function useRemoveBareModel() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ evaluationId, subjectId }: { evaluationId: string; subjectId: string }) =>
+      api.delete(`/evaluations/${evaluationId}/external-subjects/${subjectId}`),
     onSuccess: (_d, { evaluationId }) => {
       qc.invalidateQueries({ queryKey: ["evaluation", evaluationId] });
       qc.invalidateQueries({ queryKey: ["evaluations"] });
@@ -372,14 +499,21 @@ export function useEvaluationRuns(
     refetchInterval?: number | false;
     /** Leave a placebo comparison's runs out, on the server, so they never fill the page. */
     excludeComparisons?: boolean;
+    /** Quality metrics whose figure each completed run carries (`metric_values`, `metric_counts`). */
+    metricKeys?: readonly string[];
+    /** Each finished run carries its estimated LLM cost (`llm_cost`). */
+    includeCost?: boolean;
   },
 ) {
   const exclude = !!options?.excludeComparisons;
+  const metricKeys = options?.metricKeys ?? [];
+  const metricParams = metricKeys.map((key) => `&metric_keys=${encodeURIComponent(key)}`).join("");
+  const includeCost = !!options?.includeCost;
   return useQuery<EvaluationRun[]>({
-    queryKey: ["evaluation-runs", evaluationId, limit, offset, exclude],
+    queryKey: ["evaluation-runs", evaluationId, limit, offset, exclude, metricKeys.join(","), includeCost],
     queryFn: () =>
       api.get(
-        `/evaluations/${evaluationId}/runs?limit=${limit}&offset=${offset}${exclude ? "&exclude_comparisons=true" : ""}`,
+        `/evaluations/${evaluationId}/runs?limit=${limit}&offset=${offset}${exclude ? "&exclude_comparisons=true" : ""}${metricParams}${includeCost ? "&include_cost=true" : ""}`,
       ),
     enabled: !!evaluationId,
     refetchInterval: options?.refetchInterval,
@@ -581,6 +715,23 @@ export function useSetAgentBaseline() {
   });
 }
 
+/** Designate a bare model (#2508) as the evaluation's baseline; `subjectId=null` clears it. */
+export function useSetBareModelBaseline() {
+  const qc = useQueryClient();
+  return useMutation<
+    { evaluation_id: string; baseline_external_subject_id: string | null },
+    Error,
+    { evaluationId: string; subjectId: string | null }
+  >({
+    mutationFn: ({ evaluationId, subjectId }) =>
+      api.put(`/evaluations/${evaluationId}/baseline`, { external_subject_id: subjectId }),
+    onSuccess: (_data, { evaluationId }) => {
+      qc.invalidateQueries({ queryKey: ["evaluation", evaluationId] });
+      qc.invalidateQueries({ queryKey: ["evaluation-run-search"] });
+    },
+  });
+}
+
 /** Replace an agent's evaluation-scoped tag set. */
 export function useSetAgentTags() {
   const qc = useQueryClient();
@@ -678,6 +829,7 @@ export function useDeleteEvaluationRun() {
     meta: { suppressGlobalErrorToast: true },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["evaluation-runs"] });
+      qc.invalidateQueries({ queryKey: ["evaluation-cost-summary"] });
       // A placebo comparison's run takes its comparison with it.
       qc.invalidateQueries({ queryKey: ["placebo-comparisons"] });
     },
@@ -705,6 +857,20 @@ export function useReplayEvaluationRun(options?: { onSuccess?: (newRun: Evaluati
       qc.invalidateQueries({ queryKey: ["evaluation-runs"] });
       qc.invalidateQueries({ queryKey: ["evaluations"] });
       options?.onSuccess?.(newRun);
+    },
+  });
+}
+
+/** Finishes failed runs where they stopped (`POST /evaluations/{id}/resume-runs`): the same runs, back to pending. */
+export function useResumeEvaluationRuns() {
+  const qc = useQueryClient();
+  return useMutation<EvaluationRun[], Error, { evaluationId: string; runIds: string[] }>({
+    mutationFn: ({ evaluationId, runIds }) =>
+      api.post(`/evaluations/${evaluationId}/resume-runs`, { run_ids: runIds }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["evaluation-run"] });
+      qc.invalidateQueries({ queryKey: ["evaluation-runs"] });
+      qc.invalidateQueries({ queryKey: ["evaluations"] });
     },
   });
 }
@@ -740,6 +906,7 @@ export function useDeleteAllEvaluationRuns() {
     onSuccess: (_d, evaluationId) => {
       qc.invalidateQueries({ queryKey: ["evaluation-runs"] });
       qc.invalidateQueries({ queryKey: ["evaluation-chart"] });
+      qc.invalidateQueries({ queryKey: ["evaluation-cost-summary", evaluationId] });
       qc.invalidateQueries({ queryKey: ["evaluations"] });
       qc.invalidateQueries({ queryKey: ["placebo-comparisons", evaluationId] });
     },
@@ -761,6 +928,20 @@ export function useEvaluationChart(evaluationId: string, range: string = DEFAULT
     queryKey: ["evaluation-chart", evaluationId, range],
     queryFn: () => api.get(`/evaluations/${evaluationId}/chart?range=${encodeURIComponent(range)}`),
     enabled: !!evaluationId,
+  });
+}
+
+/**
+ * The Overview's cost cards: the estimated LLM cost of every finished run, and the last
+ * finished batch's against the one before. Polled at the standard pace, so a batch that
+ * finishes while the Overview is open moves the cards.
+ */
+export function useEvaluationCostSummary(evaluationId: string) {
+  return useQuery<EvaluationCostSummary>({
+    queryKey: ["evaluation-cost-summary", evaluationId],
+    queryFn: () => api.get(`/evaluations/${evaluationId}/cost-summary`),
+    enabled: !!evaluationId,
+    refetchInterval: REFETCH_INTERVAL_STANDARD,
   });
 }
 
@@ -791,7 +972,8 @@ export function useEvaluationAvailableModels(evaluationId: string | undefined, o
   });
 }
 
-/** The same catalog for a family, before an evaluation exists: the creation screen. */
+/** The same catalog for a family: the creation screen, before an evaluation exists, and
+ *  the Activity tab, whose columns follow the evaluation's current family. */
 export function useFamilyMetricCatalog(family: string | null | undefined) {
   return useQuery<MetricCatalogEntry[]>({
     queryKey: ["evaluation-family-metric-catalog", family],

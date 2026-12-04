@@ -111,7 +111,7 @@ from app.models.video_studio import (
     VideoTake,
 )
 from app.services.video_studio import worker_class as worker_class_of
-from app.services.video_studio.quality import check_video_quality, format_quality_report
+from app.services.video_studio.quality import check_video_quality, format_findings_listing, format_quality_report
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult
 from app.tools.tool_events import VIDEO_SAVED_EVENT, emit_tool_event
 
@@ -657,9 +657,10 @@ def render_list_line(
 SPEC_PAGE_CHARS = 12000
 #: The parts of a video ``get_video`` answers with, all by default.
 GET_VIDEO_FIELDS = ("spec", "scenes", "voiceover", "music", "renders")
-#: The parts shown only when asked: the studio requests made on the video (``studio_feedback``) and the
-#: revision history (``revisions.list_revisions``).
-GET_VIDEO_ASKED_FIELDS = ("feedback", "revisions")
+#: The parts shown only when asked: the studio requests made on the video (``studio_feedback``), the
+#: revision history (``revisions.list_revisions``) and every current quality finding, read only
+#: (``quality.format_findings_listing``, issue #3533).
+GET_VIDEO_ASKED_FIELDS = ("feedback", "revisions", "findings")
 _SCENE_RANGE = re.compile(r"(\d+)\s*-\s*(\d*)")
 
 
@@ -863,6 +864,17 @@ def _validated(plan: Any, *, clip_id: str | None = None, cooling: Any = None) ->
     )
 
 
+#: ``temporary`` of create_video, record_browser_demo and generate_video_clip (``video_studio.temporary``, #3409).
+_TEMPORARY_PROPERTY = {"description": "Throwaway: true = deleted in 6 h, or an ISO-8601 time"}
+
+
+def _temporary_line(row: Any) -> str:
+    """The line get_video shows for a throwaway video (``video_studio.temporary.expiry_line``)."""
+    from app.services.video_studio.temporary import expiry_line
+
+    return expiry_line(row.expires_at)
+
+
 #: The status of a ``generate_video_clip`` call refused on its arguments before anything reached a provider.
 INVALID_PARAMETERS = "invalid_parameters"
 
@@ -926,7 +938,8 @@ def _template_text(applied: Any) -> str:
         lines.append(
             f"It adds the scenes {', '.join(applied.added_scenes)} around yours (not in the spec you edit: their "
             "length and kicker are template_scenes: {intro: {duration, kicker, align}, outro: {duration, kicker}}; "
-            "each card's duration is at least what its words take to read, the quality check below saying it)."
+            "each card's duration is at least what its words take to read, the quality check below saying it; "
+            "template_scenes: {intro: false} drops the opening card for a cold open, outro: false the closing one)."
         )
     lines.extend(f"- {note}" for note in applied.notes)
     return "\n".join(lines) + "\n"
@@ -1135,6 +1148,7 @@ def build_video_studio_tools(
         color_scheme: str | None = None,
         locale: str | None = None,
         timezone: str | None = None,
+        hide_app_notices: bool | None = None,
         keepalive_minutes: int | None = None,
         description: str | None = None,
         sign_in_timeout_seconds: int | None = None,
@@ -1151,6 +1165,7 @@ def build_video_studio_tools(
             destination,
             repoint_problem,
             serialize_profile,
+            updated_browser_options,
         )
 
         async with async_session() as session:
@@ -1169,6 +1184,11 @@ def build_video_studio_tools(
             options = {
                 k: v for k, v in (("color_scheme", color_scheme), ("locale", locale), ("timezone", timezone)) if v
             }
+            if hide_app_notices is not None:
+                # False clears it (``app_notices.HIDE_OPTION``, #3390).
+                options["hide_app_notices"] = "true" if hide_app_notices else ""
+            if options and profile is not None:
+                options = updated_browser_options(profile.browser_options, options)
             try:
                 fields = clean_fields(
                     name=name or (profile.name if profile else ""),
@@ -1612,6 +1632,8 @@ def build_video_studio_tools(
         browser_zoom: int | None = None,
         redact: Any = None,
         hide: Any = None,
+        freeze: Any = None,
+        reduced_motion: bool | None = None,
         pace: str | None = None,
         color_scheme: str | None = None,
         local_storage: Any = None,
@@ -1627,10 +1649,19 @@ def build_video_studio_tools(
         reset_state: Any = None,
         from_recording_id: str | None = None,
         worker_class: str | None = None,
+        narration_cues: Any = None,
+        narration_speed: float | None = None,
+        temporary: Any = None,
     ) -> ToolResult:
         from app.services.browser_profiles.profiles import load_usable_profile, resolved_snapshot
         from app.services.video_studio import jobs, take_preflight, take_script
+        from app.services.video_studio import temporary as video_temporary
         from app.services.video_studio.spec import VideoSpecError, parse_take_script, validate_take_script
+
+        try:
+            expiry = video_temporary.resolve_expiry(temporary)
+        except video_temporary.ExpiryError as exc:
+            return _result(str(exc), error=True)
 
         given: dict[str, Any] = {
             "profile_id": profile_id,
@@ -1640,6 +1671,8 @@ def build_video_studio_tools(
             "browser_zoom": browser_zoom,
             "redact": _json(redact),
             "hide": _json(hide),
+            "freeze": _json(freeze),
+            "reduced_motion": reduced_motion,
             "pace": pace,
             "color_scheme": color_scheme,
             "local_storage": _json(local_storage),
@@ -1654,6 +1687,8 @@ def build_video_studio_tools(
             "scene": scene,
             "insert": insert,
             "worker_class": worker_class_of.normalized(worker_class),
+            "narration_cues": _json(narration_cues),
+            "narration_speed": narration_speed,
         }
         steps = _json(steps)
         if str(from_recording_id or "").strip():
@@ -1666,11 +1701,13 @@ def build_video_studio_tools(
             profile_id, start_url = given.get("profile_id"), given.get("start_url")
             viewport, pixel_ratio, browser_zoom = given.get("viewport"), given.get("pixel_ratio"), given.get("browser_zoom")
             redact, hide, pace, color_scheme = given.get("redact"), given.get("hide"), given.get("pace"), given.get("color_scheme")
+            freeze, reduced_motion = given.get("freeze"), given.get("reduced_motion")
             local_storage = given.get("local_storage")
             settle_ms, end_hold_ms = given.get("settle_ms"), given.get("end_hold_ms")
             record_sign_in, fps, fps_fallback = given.get("record_sign_in"), given.get("fps"), given.get("fps_fallback")
             reset_state, target_render = given.get("reset_state"), given.get("target_render")
             video_id, scene, insert = given.get("video_id"), given.get("scene"), given.get("insert")
+            narration_cues, narration_speed = given.get("narration_cues"), given.get("narration_speed")
         if steps is None:
             return _result("Give the steps, or from_recording_id to record a take again from its script.", error=True)
         # A worker class asked: refused before anything is stored or charged unless a running recording worker is of it.
@@ -1685,6 +1722,8 @@ def build_video_studio_tools(
             ("browser_zoom", browser_zoom),
             ("redact", _json(redact)),
             ("hide", _json(hide)),
+            ("freeze", _json(freeze)),
+            ("reduced_motion", reduced_motion),
             ("pace", pace),
             ("color_scheme", color_scheme),
             ("local_storage", _json(local_storage)),
@@ -1694,6 +1733,8 @@ def build_video_studio_tools(
             ("fps", fps),
             ("fps_fallback", fps_fallback),
             ("reset_state", _json(reset_state)),
+            ("narration_cues", _json(narration_cues)),
+            ("narration_speed", narration_speed),
         ):
             if value is not None:
                 raw[key] = value
@@ -1740,6 +1781,10 @@ def build_video_studio_tools(
                 if isinstance(sized, ToolResult):
                     return sized
                 script, sized_text = sized
+            if video_id:
+                # The selectors the video forbids (``quality.forbid``) hidden in every take recorded for it (#3390).
+                script, forbid_text = await _with_forbidden_hidden(session, user, script, str(video_id))
+                sized_text = "\n".join(text for text in (sized_text, forbid_text) if text)
             take_name = (name or "Demo recording").strip()
             submitted = take_script.submitted(steps, given)
             existing = await same_take(
@@ -1760,6 +1805,7 @@ def build_video_studio_tools(
                     # As given, once refused scripts (a credential typed) are out: what get_video_recording reads back.
                     submitted_script=submitted,
                 )
+                take.expires_at = expiry
                 if target_render:
                     # Made for a screen insert: held to the insert capture floor once recorded (``insert_floor``).
                     from app.services.video_studio import insert_floor
@@ -1786,6 +1832,8 @@ def build_video_studio_tools(
         await jobs.wake()
         rows = await jobs.wait_for("take", [take_id], timeout=_wait_budget(240.0), told_to=conversation_uuid)
         result = await _take_result(rows[0] if rows else None, include_sheet=True)
+        if expiry_said := video_temporary.expiry_line(expiry):
+            sized_text = f"{sized_text}\n{expiry_said}" if sized_text else expiry_said
         if sized_text:
             result.content = f"{sized_text}\n{result.content}"
         return result
@@ -1824,6 +1872,28 @@ def build_video_studio_tools(
                 return _result(f"No recording `{recording_id}` you can read to record again.", error=True)
             script = take_script.source_script(getattr(take, "submitted_script", None), take.script, take.profile_id)
             return {"name": take.name, "script": script}
+
+    async def _with_forbidden_hidden(session, user, script: dict, video_id: str) -> tuple[dict, str]:
+        """*script* with the selectors video *video_id* forbids (``forbidden_content.selectors_for``) added to its
+        ``hide``, and the words that say so; unchanged when the video cannot be opened or forbids none."""
+        from app.services.video_studio import forbidden_content
+        from app.services.video_studio.projects import load_visible_project
+        from app.services.video_studio.spec import MAX_SELECTORS, VideoSpecError, parse_video_spec
+
+        project = await load_visible_project(session, video_id, user)
+        if project is None:
+            return script, ""
+        try:
+            selectors = forbidden_content.selectors_for(parse_video_spec(project.spec or {}))
+        except (VideoSpecError, ValueError):
+            return script, ""
+        hide = list(script.get("hide") or [])
+        added = [selector for selector in selectors if selector not in hide][: max(MAX_SELECTORS - len(hide), 0)]
+        if not added:
+            return script, ""
+        return {**script, "hide": [*hide, *added]}, (
+            f"Hidden as video `{video_id}` forbids (quality.forbid): {', '.join(added)}."
+        )
 
     async def _sized_for_render(
         session: Any,
@@ -2039,6 +2109,7 @@ def build_video_studio_tools(
         repair: bool = False,
         include_script: bool = True,
         window: str = "",
+        video_id: str = "",
     ) -> ToolResult:
         from app.services.video_studio import jobs, take_window
         from app.services.video_studio.projects import can_read_project_asset
@@ -2068,7 +2139,45 @@ def build_video_studio_tools(
             result.content = f"{result.content}\nCapture records over {span[0]:g}-{span[1]:g} s:\n{block}"
         if include_script:
             result.content = f"{result.content}\n{_script_words(take)}"
+        if str(video_id or "").strip():
+            result.content = f"{result.content}\n{await _steps_in_video(str(take.id), str(video_id).strip())}"
         return result
+
+    async def _steps_in_video(take_id: str, video_id: str) -> str:
+        """When each step of the recording *take_id* is on screen in each scene of *video_id* placing it, in seconds of
+        that scene (after its trim, its pauses and its speed): what a narration cue's ``at_seconds`` reads (#3371)."""
+        from app.services.video_studio import projects
+        from app.services.video_studio.spec import parse_video_spec
+
+        async with async_session() as session:
+            user = await _user(session, user_id)
+            project = await projects.load_visible_project(session, video_id, user) if user is not None else None
+            if project is None:
+                return f"Steps in video `{video_id}`: no video you can open."
+            try:
+                applied = await projects.effective_spec(session, project, user)
+                placed = await projects.measured_plan(session, applied.spec, user)
+            except (ValueError, projects.VideoSpecError) as exc:
+                return f"Steps in video `{video_id}`: the video could not be planned ({exc})."
+        spec = parse_video_spec(applied.spec)
+        starts = {s.get("id"): float(s.get("start") or 0.0) for s in placed.plan.document.get("scenes") or []}
+        scenes = {}
+        for scene in spec.scenes:
+            sid = scene.id or ""
+            if scene.type != "recording" or scene.take_id != take_id or sid not in placed.plan.step_windows:
+                continue
+            at = starts.get(sid, 0.0)
+            scenes[sid] = [
+                {**w.as_dict(), "on_screen_from": round(w.start - at, 3), "on_screen_to": round(w.end - at, 3)}
+                for w in placed.plan.step_windows[sid]
+            ]
+        if not scenes:
+            return f"Steps in video `{video_id}`: no scene of it places this recording."
+        block = json.dumps(scenes, ensure_ascii=False, separators=(",", ":"))
+        return (
+            f"Steps on screen in video `{video_id}`, seconds of each scene placing it (narration_cues at_step lands a "
+            f"cue on on_screen_from):\n{block}"
+        )
 
     async def _window_frames(capture: dict | None, start: float, end: float) -> dict:
         """The take's frames over ``[start, end]`` from its frame list (``take_window.window_frames``), or why not."""
@@ -2446,10 +2555,17 @@ def build_video_studio_tools(
         reference_fit: str | None = None,
         accept_attempt: str | None = None,
         restore_take: str | None = None,
+        temporary: Any = None,
         **_ignored: Any,
     ) -> ToolResult:
         from app.models.video_studio import VideoClip
         from app.services.video_studio import jobs, provider_cooling
+        from app.services.video_studio import temporary as video_temporary
+
+        try:
+            expiry = video_temporary.resolve_expiry(temporary)
+        except video_temporary.ExpiryError as exc:
+            return _invalid_parameters(str(exc).rstrip("."))
 
         if accept_attempt and restore_take:
             return _invalid_parameters("give accept_attempt or restore_take, not both")
@@ -2577,7 +2693,8 @@ def build_video_studio_tools(
                         cooling = await provider_cooling.cooling_of(plan.config.id, model=plan.request.model)
                         return _validated(plan, cooling=cooling)
                     clip = await clip_providers.queue_clip(session, user, plan, conversation_id=conversation_uuid)
-                    label, said = plan.label, plan.notes
+                    clip.expires_at = expiry
+                    label, said = plan.label, [*plan.notes, *filter(None, [video_temporary.expiry_line(expiry)])]
             except clip_providers.ClipError as exc:
                 hint = " (video_studio_capabilities lists the video models you can use)" if exc.about_model else ""
                 return _invalid_parameters(f"{str(exc).rstrip('. ')}{hint}", clip_id=str(clip_id) if clip_id else None)
@@ -3093,6 +3210,7 @@ def build_video_studio_tools(
         margin_seconds: Any = None,
         extend: bool | None = None,
         pad: bool | None = None,
+        cue: Any = None,
         **_ignored: Any,
     ) -> ToolResult:
         from app.models.video_studio import VideoMusic
@@ -3101,6 +3219,7 @@ def build_video_studio_tools(
         from app.services.video_studio import music as music_tracks
         from app.services.video_studio.projects import (
             can_manage_project,
+            cue_span,
             load_visible_project,
             planned_seconds,
             render_music_line,
@@ -3123,6 +3242,14 @@ def build_video_studio_tools(
                 "with refit: true and video_id, without extend.",
                 error=True,
             )
+        cue_number: int | None = None
+        if cue is not None:
+            try:
+                cue_number = int(cue)
+            except (TypeError, ValueError):
+                return _result("cue is the 1-based number of a music cue of the video (music.cues).", error=True)
+            if not video_id:
+                return _result("cue composes one music cue of a video: give video_id.", error=True)
         if not refit and not music_id and not (prompt or "").strip():
             return _result(
                 "A track needs a prompt describing it: genre, mood, instruments, tempo, how it evolves.", error=True
@@ -3141,20 +3268,33 @@ def build_video_studio_tools(
                 project = await load_visible_project(session, video_id, user)
                 if project is None or not await can_manage_project(session, project, user):
                     return _result(f"No video `{video_id}` you can edit.", error=True)
+            span: tuple[float, float, float] | None = None
+            cue_entry: dict[str, Any] = {}
+            if cue_number is not None and project is not None:
+                try:
+                    span = await cue_span(session, project, user, cue_number)
+                except VideoSpecError as exc:
+                    return _result(str(exc), error=True)
+                cue_entry = dict((project.spec or {})["music"]["cues"][cue_number - 1])
             try:
                 if refit:
-                    # The video's own AI track, composed again in place at its length now.
-                    playing = dict((project.spec or {}).get("music") or {})
+                    # The video's own AI track (or its cue's), composed again in place at its length now.
+                    playing = cue_entry or dict(((project.spec if project else None) or {}).get("music") or {})
                     mid = safe_uuid(str(playing.get("music_id") or ""))
                     row = await session.get(VideoMusic, mid) if mid else None
                     if row is None or row.user_id != user.id:
+                        which = f"music cue {cue_number}" if span is not None else "the video"
                         return _result(
-                            f"Video `{video_id}` plays no AI track of yours: refit composes the video's AI track "
-                            "again at its length (generate_music with video_id and a prompt composes one).",
+                            f"Video `{video_id}`: {which} plays no AI track of yours: refit composes it again at its "
+                            "length (generate_music with video_id and a prompt composes one).",
                             error=True,
                         )
-                    planned_now = await planned_seconds(session, project, user)
-                    rendered_now = await rendered_seconds(session, project)
+                    if span is not None:
+                        # A cue's range plays as long as a video would: its start to its end, the crossfade after.
+                        planned_now, rendered_now = music_tracks.cue_seconds(span[:2], span[2]), None
+                    elif project is not None:
+                        planned_now = await planned_seconds(session, project, user)
+                        rendered_now = await rendered_seconds(session, project)
                     take = row.duration_ms / 1000 if row.duration_ms else None
                     own = (row.model, row.provider)
                     if pad:
@@ -3223,16 +3363,23 @@ def build_video_studio_tools(
                         negative_prompt=negative_prompt,
                     )
                 else:
-                    seconds = duration_seconds or (
-                        music_tracks.fitted_seconds(
-                            music_tracks.video_seconds(
-                                await planned_seconds(session, project, user), await rendered_seconds(session, project)
-                            ),
-                            margin,
+                    if span is not None:
+                        seconds = duration_seconds or music_tracks.fitted_seconds(
+                            music_tracks.cue_seconds(span[:2], span[2]), margin
                         )
-                        if project is not None
-                        else 60
-                    )
+                    else:
+                        seconds = duration_seconds or (
+                            music_tracks.fitted_seconds(
+                                music_tracks.video_seconds(
+                                    await planned_seconds(session, project, user),
+                                    await rendered_seconds(session, project),
+                                ),
+                                margin,
+                            )
+                            if project is not None
+                            else 60
+                        )
+                    motif = cue_entry.get("motif_music_id")
                     row, label = await music_tracks.start_music(
                         session,
                         user,
@@ -3244,7 +3391,13 @@ def build_video_studio_tools(
                         negative_prompt=negative_prompt,
                         conversation_id=conversation_uuid,
                         name=name,
+                        motif_music_id=motif,
                     )
+                    if span is not None:
+                        said.append(
+                            f"Music cue {cue_number} plays {span[0]:.0f}-{span[1]:.0f} s: composed at {seconds} s "
+                            "(its range, the next cue's crossfade and the margin)."
+                        )
             except music_tracks.MusicError as exc:
                 return _result(f"{exc} (video_studio_capabilities lists the music models you can use).", error=True)
             if project is not None and refit:
@@ -3270,12 +3423,20 @@ def build_video_studio_tools(
                     said.append(line)
             elif project is not None:
                 spec = dict(project.spec or {})
-                levels = {
-                    k: v
-                    for k, v in dict(spec.get("music") or {}).items()
-                    if k in ("volume", "ducking", "duck_db", "start", "loop", "ending", "fade_in", "fade_out")
-                }
-                spec["music"] = {**levels, "music_id": str(row.id)}
+                if span is not None and cue_number is not None:
+                    # The cue takes the track; the score's other cues and its levels stay.
+                    scored = dict(spec["music"])
+                    cues = [dict(c) for c in scored["cues"]]
+                    kept = {k: v for k, v in cues[cue_number - 1].items() if k not in ("track", "file_id", "prompt")}
+                    cues[cue_number - 1] = {**kept, "music_id": str(row.id)}
+                    spec["music"] = {**scored, "cues": cues}
+                else:
+                    levels = {
+                        k: v
+                        for k, v in dict(spec.get("music") or {}).items()
+                        if k in ("volume", "ducking", "duck_db", "start", "loop", "ending", "fade_in", "fade_out")
+                    }
+                    spec["music"] = {**levels, "music_id": str(row.id)}
                 try:
                     await save_spec(
                         session, user=user, raw=spec, project=project, conversation_id=conversation_uuid, via="agent"
@@ -3442,7 +3603,16 @@ def build_video_studio_tools(
 
                 info = await encoder.probe(path)
             except Exception as exc:
-                return _result(f"The voice-over failed: {format_exception_message(exc)}", error=True)
+                # The platform's speech fallback speaks a preview its model could not (#3020).
+                fallen = await _preview_on_fallback(exc, target, user.id, spoken_text, style, speed, path, lexicon)
+                if fallen is None:
+                    return _result(f"The voice-over failed: {format_exception_message(exc)}", error=True)
+                failed_model = target.model
+                target, chosen, notes, info = fallen
+                voice = None
+                from app.llm.media_fallback import served_note
+
+                notes = [*notes, f"The preview was {served_note(target.model, failed_model)}."]
             readings, checked = await _heard_back(spoken_text, path, lexicon, transcriber, unheard)
             row = (
                 None
@@ -3480,9 +3650,48 @@ def build_video_studio_tools(
         audio = f"[[FILE:{row.id}]]" if row is not None else "the audio not attached (transcript_only)"
         return _result(
             f"Voice-over preview ({label}, {target.model}, voice {chosen or 'default'}, {info.duration:.1f} s): "
-            f"{audio}. " + "".join(f"{note} " for note in notes) + advice + said + f"\n{checked}",
+            f"{audio}. "
+            + "".join(f"{note} " for note in notes)
+            + advice
+            + said
+            + f"\n{checked}"
+            # The accent facts a render states (issue #3087): a preview line is spoken with no language pinned and
+            # is one narration, so no accent comparison runs on it.
+            + "\nNarration language pinned: none (a preview line is spoken without one; a render pins the video's). "
+            "Accent: not compared (one line; a render compares every narration).",
             files=[FileRef.from_attachment(row)] if row is not None else None,
         )
+
+    async def _preview_on_fallback(
+        failure: BaseException, failed: Any, uid: Any, text: str, style: Any, speed: Any, path: str, lexicon: Any
+    ) -> tuple[Any, Any, list[Any], Any] | None:
+        """The preview spoken on the platform's speech fallback after *failure*: ``(target, voice, notes, probe)``."""
+        from app.llm.media_fallback import SPEECH, is_fallback_failure, resolve_fallback
+        from app.services.video_studio import encoder
+
+        if not is_fallback_failure(failure):
+            return None
+        async with async_session() as session:
+            found = await resolve_fallback(
+                session, SPEECH, user_id=uid, failed_model=failed.model, failed_provider_id=failed.config.id
+            )
+        if found is None:
+            return None
+        fallback = voice_providers.detached(found[1])
+        try:
+            chosen, notes = await voice_providers.synthesize(
+                fallback,
+                text=text,
+                voice=fallback.voice,
+                style=style,
+                speed=float(speed or 1.0),
+                out_path=path,
+                lexicon=lexicon,
+            )
+            return fallback, chosen, list(notes), await encoder.probe(path)
+        except Exception as exc:
+            logger.warning("Speech fallback %s failed too: %s", fallback.model, format_exception_message(exc))
+            return None
 
     async def _transcriber(session: Any, uid: Any) -> tuple[Any, str | None]:
         """What hears a preview back, or why nothing does."""
@@ -3576,8 +3785,10 @@ def build_video_studio_tools(
             files.append(FileRef.from_attachment(row))
         return files
 
-    async def _create_or_edit(video_id: str | None, spec: Any, operations: Any) -> ToolResult:
+    async def _create_or_edit(video_id: str | None, spec: Any, operations: Any, *, expiry: Any = None) -> ToolResult:
+        """Create or edit a video; *expiry*: a new throwaway video's ``expires_at`` (``temporary`` of create_video)."""
         from app.services.audit import log_audit
+        from app.services.video_studio import temporary as video_temporary
         from app.services.video_studio.projects import (
             apply_operations,
             can_manage_project,
@@ -3635,6 +3846,8 @@ def build_video_studio_tools(
                 )
                 return _result(str(exc) + f"\nFix the fields named and call again.{shown}", error=True, files=frames)
             saved = result.project
+            if project is None and expiry is not None:
+                saved.expires_at = expiry
             if result.unchanged:
                 # Nothing was written: no revision, no audit entry, no preview out of date.
                 change_text = ("\nChanges asked: " + "; ".join(changes)) if changes else ""
@@ -3696,6 +3909,8 @@ def build_video_studio_tools(
             )
         if result.notes or still_notes:
             change_text += "\n" + "\n".join([*result.notes, *still_notes])
+        if expiry_said := video_temporary.expiry_line(expiry if project is None else None):
+            change_text += "\n" + expiry_said
         render_text = (
             f"Render it with render_video(video_id='{vid}') once the quality check is clean."
             if report.findings
@@ -3714,8 +3929,14 @@ def build_video_studio_tools(
             + VIDEO_MARKER.format(id=vid)
         )
 
-    async def _create_video(spec: Any = None) -> ToolResult:
-        return await _create_or_edit(None, spec, None)
+    async def _create_video(spec: Any = None, temporary: Any = None) -> ToolResult:
+        from app.services.video_studio import temporary as video_temporary
+
+        try:
+            expiry = video_temporary.resolve_expiry(temporary)
+        except video_temporary.ExpiryError as exc:
+            return _result(str(exc), error=True)
+        return await _create_or_edit(None, spec, None, expiry=expiry)
 
     async def _edit_video(video_id: str = "", spec: Any = None, operations: Any = None) -> ToolResult:
         return await _create_or_edit(video_id, spec, operations)
@@ -3843,11 +4064,15 @@ def build_video_studio_tools(
             if captions.ids:
                 notes += f"\nCaptions of the latest render: `{captions.ids[0]}` ([[FILE:{captions.ids[0]}]])."
         whole = parts == set(GET_VIDEO_FIELDS)
-        quality_text = (
-            format_quality_report(await check_video_quality(project.id, user.id, expected_revision=project.revision))
-            if "spec" in parts
-            else ""
+        report = (
+            await check_video_quality(project.id, user.id, expected_revision=project.revision)
+            if parts & {"spec", "findings"} and user is not None
+            else None
         )
+        quality_text = format_quality_report(report) if report is not None and "spec" in parts else ""
+        if report is not None and "findings" in parts:
+            # Every finding, none cut at the save's eight: read only, nothing saved or dismissed.
+            quality_text += ("\n" if quality_text else "") + format_findings_listing(report)
         spec_text = (
             spec_page(project.spec or {}, str(project.id), selected=selected, fields=parts)
             if parts & {"spec", "scenes", "voiceover", "music"}
@@ -3876,6 +4101,7 @@ def build_video_studio_tools(
         return _result(
             f"Video **{project.title}** (`{project.id}`), revision {project.revision}, about "
             f"{_fmt_seconds(project.estimated_duration_ms)}.\n"
+            + (f"{_temporary_line(project)}\n" if getattr(project, "expires_at", None) else "")
             + (f"{template_text}{sharing_text}\n" if whole or "spec" in parts else "")
             + spec_text
             + (f"{quality_text}\n" if quality_text else "")
@@ -4180,6 +4406,51 @@ def build_video_studio_tools(
             item.action == render_cleanup.ACTION_REFUSE for item in outcome.plan.items
         )
         return _result(render_cleanup.answer_text(outcome), error=refused_only)
+
+    async def _delete_recordings(
+        recording_ids: Any = None,
+        select: Any = None,
+        older_than_hours: Any = None,
+        dry_run: Any = False,
+    ) -> ToolResult:
+        from app.services.audit import log_audit
+        from app.services.file_cleanup import purge_storage_objects
+        from app.services.video_studio import recording_cleanup
+
+        try:
+            ask = recording_cleanup.Ask.parse(
+                recording_ids=recording_ids, select=select, older_than_hours=older_than_hours, dry_run=dry_run
+            )
+        except recording_cleanup.CleanupError as exc:
+            return _result(f"{exc} Nothing was deleted.", error=True)
+        try:
+            async with async_session() as session:
+                user = await _user(session, user_id)
+                if user is None:
+                    return _result("No user to delete recordings for. Nothing was deleted.", error=True)
+                outcome = await recording_cleanup.run(session, user, ask)
+                if outcome.deleted:
+                    await log_audit(
+                        session,
+                        user=user,
+                        action="delete",
+                        entity_type="video_take",
+                        entity_id=None,
+                        entity_name=f"{outcome.deleted} recording(s)",
+                        summary=f"Deleted {outcome.deleted} recording(s) through an agent",
+                        details={
+                            "recording_ids": [i.recording_id for i in outcome.items if i.action == "delete"],
+                            "via_agent": True,
+                        },
+                    )
+                await session.commit()
+        except Exception as exc:
+            logger.error("delete_video_recordings failed: %s", format_exception_message(exc), exc_info=True)
+            return _result("Failed to delete the recordings. Nothing was deleted.", error=True)
+        if outcome.storage_keys:
+            await purge_storage_objects(outcome.storage_keys)
+        refused_only = not ask.dry_run and not outcome.deleted and bool(outcome.refused or outcome.unknown)
+        return _result(recording_cleanup.answer_text(outcome), error=refused_only)
 
     async def _delete_video(video_id: str = "", confirm: Any = False, **_kw: object) -> ToolResult:
         """Delete a video the user OWNS, for good: the Studio's Delete, through the same service.
@@ -4624,6 +4895,8 @@ def build_video_studio_tools(
                     # What each screen insert's compositing measured - its colours at its light -, its
                     # crops' file ids among them.
                     "inserts": insert_reports(checks) or None,
+                    # What placing its narration kept of the take and what the tail gate heard (#3106).
+                    "narrations": (checks or {}).get("narrations") or None,
                 },
             }
             link = f" [[FILE:{outcome['file_id']}]]" if outcome["file_id"] else ""
@@ -5177,6 +5450,7 @@ def build_video_studio_tools(
         ("share_video", _share_video),
         ("set_video_public_link", _set_public_link),
         ("delete_video_renders", _delete_renders),
+        ("delete_video_recordings", _delete_recordings),
         ("delete_video", _delete_video),
         ("render_video", _render),
         ("render_video_scene", _render_scene),
@@ -5274,16 +5548,23 @@ _STEP_SCHEMA = {
                 "highlight",
                 "pause",
                 "marker",
+                "switch_tab",
+                "close_tab",
             ],
         },
+        "tab": {
+            "type": "integer",
+            "description": "switch_tab: index from 0; new tabs followed.",
+        },
+        "url_contains": {"type": "string", "description": "switch_tab: or title_contains."},
+        "title_contains": {"type": "string"},
         "at": {
             "type": "object",
             "properties": {"x": {"type": "number"}, "y": {"type": "number"}, "in": {"type": "string"}},
             "required": ["x", "y"],
             "description": (
-                "click / double_click / right_click / hover / drag / wheel on a point instead of an element (a spot "
-                "of a canvas graph): CSS px of the window, or with in (a selector) on that element - a value up to 1 "
-                "a share of its box ({x: 0.5, y: 0.5, in: 'canvas'} is its centre), larger CSS px from its corner."
+                "Pointer actions on a point: CSS px of the window, or with in (a selector) of an "
+                "element - up to 1 a share of its box ({x: 0.5, y: 0.5, in: 'canvas'}: its centre)."
             ),
         },
         "node": {
@@ -5324,12 +5605,12 @@ _STEP_SCHEMA = {
         },
         "nth": {"type": "integer", "description": "Which match (0 = first)."},
         "url": {"type": "string", "description": "goto: the URL."},
-        "key": {"type": "string", "description": "press: Enter, Tab, Escape, ArrowDown, Control+K..."},
+        "key": {"type": "string", "description": "press: Enter, Escape, Control+K..."},
         "value": {
             "type": "string",
             "description": (
-                "select: the option to choose - a native select element's value or label, else the name of the "
-                "option a combobox's list shows (typed into an editable one first when it is not listed)."
+                "select: the option - a select's value or label, else the name a combobox lists (typed into an "
+                "editable one when not listed)."
             ),
         },
         "seconds": {
@@ -5380,7 +5661,7 @@ _STEP_SCHEMA = {
                 "it settled. Default true after a click that opened another page or switched a tab, else false."
             ),
         },
-        "label": {"type": "string", "description": "How the step is named in the action log and callouts."},
+        "label": {"type": "string", "description": "Its name in the action log and callouts."},
         "zoom": {"type": "boolean", "description": "false keeps the automatic camera from zooming on this step."},
         "reset_state": _reset_state_schema(
             "goto: the page it opens starts from a clean state - its origin's localStorage and sessionStorage cleared "
@@ -5441,7 +5722,9 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
         "narrated as a product manager would - presets where the spec leaves them unset: recordings with idle.mode cut, camera pace dynamic and "
         "move_seconds 0.5, end_hold_ms 300 and fit both ways; auto transitions at the dynamic pace; statements "
         "revealed word by word; the save's quality check says the pace: words a minute, scene lengths, still screen "
-        "under the voice), format: {aspect_ratio 16:9|9:16|1:1|4:5, fps?}, theme: {mode "
+        "under the voice), quality? {dismissed? [{kind pace|demo_*, scene_id}] (advisories kept: hidden until that scene "
+        "changes), longest_scene_seconds? (pace bound; 45 s in a demo, else 20), forbid? [{text|selector, "
+        "scenes?, reason}] (refused at save)}, format: {aspect_ratio 16:9|9:16|1:1|4:5, fps?}, theme: {mode "
         "dark|light, background aurora|gradient|mesh|grid|mosaic|solid, accent?, accent_2?, logo_file_id?, watermark? (unset: the "
         "template's corner), motion? {personality precise|calm|energetic|cinematic|playful (how every card, statement, "
         "overlay and motion scene moves; unset, the template's), speed? 0.5-2, title? lines|words|letters, logo? "
@@ -5455,7 +5738,7 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
         "platform's), voice? (one of its voices), style? (how the voice speaks, or a preset: energetic|calm), speed "
         "(0.7-1.3), pronunciations? [{text: "
         "'SaaS', say: 'sass', ipa?, match? exact|word|case_insensitive, apply_to? voice|captions|both}] (over the "
-        "platform's pronunciation lexicon; the captions keep the written words)}, music?: "
+        "platform's lexicon), language? (en: pinned), accent? (british...)}, music?: "
         "{ONE source - track (a built-in track from music_library: composed for this video, its length and its "
         "scene changes; needs no provider), music_id (an AI track, generate_music) or file_id (an uploaded sound) - "
         "or prompt (an AI track composed for the video when it is saved: genre, mood, instruments, tempo, "
@@ -5467,7 +5750,8 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
         "template_scenes? {intro?: {duration?, kicker?, align? left|center}, outro?: {duration?, kicker?}} (the cards "
         "the template adds, which are not in the spec: their length - at least what their words take to read, each "
         "save's quality check states each card's minimum - and kicker, null for none; where the opening card sets "
-        "its title, the closing card always centred)}, references? [{id, file_id (a crop of the prop from the scene that "
+        "its title, the closing card always centred; false: no card)}, "
+        "references? [{id, file_id (a crop of the prop from the scene that "
         "got it right - save_video_frame with a region - or the character's portrait), label ('the branded rug'), kind "
         "prop|character, description? (what must stay the same, for a prompt: 'navy quilted rug, teal piping')}] (the "
         "recurring props and characters the AI shots must keep across scenes: a clip scene names them in consistency, "
@@ -5536,7 +5820,7 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
         "finding only a shot made again with a flat screen fixes - a flat one seen at an angle is drawn in its "
         "perspective, never a finding -, and an insert running past its clip's loop seam (extend_mode loop) says "
         "where the seam falls]): "
-        "title {title, subtitle?, kicker?, duration, style aurora|minimal|spotlight|split}; "
+        "title {title, subtitle?, kicker?, duration, style aurora|minimal|spotlight|split|brand}; "
         "statement {lines [1-4 short lines, revealed one after the other], kicker?, figure? (a number counted up: "
         "'6,000+'), secondary? [smaller lines: a proof point, a translation], chips? [pill labels], reveal "
         "lines|words|together, align center|left, duration, show_logo?, backdrop? {clip_id (an AI shot), file_id "
@@ -5552,8 +5836,8 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
         "click_effect}, frame {style window|none, url_bar, fill? (true: "
         "drawn edge to edge - no margin, bar, corner or halo - for a scene whose UI must be read; a template locking "
         "the frame leaves it open)}, "
-        "highlights [{at_step, duration}], extend_mode? zoom (the default: a recording shorter than its narration "
-        "gives back its compressed pauses, then drifts in slowly)|hold (keep the pauses, freeze its last frame)}; slide {presentation_id, slide (1-based), duration, motion, chrome? (false: "
+        "highlights [{at_step, duration}], extend_mode? zoom (default: a recording shorter than its narration "
+        "gives its pauses back, drifts in)|hold (freeze its last frame), keep_tail_seconds? (end at real speed)}; slide {presentation_id, slide (1-based), duration, motion, chrome? (false: "
         "without the deck's footer, logo and slide number)}; figure {ONE block drawn alone on the template's "
         "palette and built in step by step - an architecture's zones and nodes, a process flow's steps, a timeline's "
         "items, a roadmap's phases, a chart's series, a diagram's nodes appear in order, edges draw, series grow; "
@@ -5672,6 +5956,10 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
                     "color_scheme": {"type": "string", "enum": ["light", "dark"]},
                     "locale": {"type": "string"},
                     "timezone": {"type": "string"},
+                    "hide_app_notices": {
+                        "type": "boolean",
+                        "description": "Hide the app's warning and error notices in every take.",
+                    },
                     "keepalive_minutes": {
                         "type": "integer",
                         "description": (
@@ -5819,8 +6107,8 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
                 "ratio for the insert's saved quad at that render quality, keeping the page's layout; a save refuses "
                 "a recording too soft for its quad at the quality the video is made for - ultra before its first "
                 "render - naming the window and pixel ratio to record it at). "
-                "Steps run with human pacing (the cursor glides, typing has a natural rhythm, scrolling is smooth); the "
-                "action log of every step (its element's box, the cursor path) drives the automatic camera, cursor "
+                "Steps run with human pacing; each step's "
+                "log drives the camera, cursor "
                 "and callouts at production. With profile_id the session is checked before step 1 (the "
                 "check_browser_profile_session probe): when start_url does not render the signed-in application, a "
                 "profile that can sign in by itself (credentials and a TOTP secret, or a saved identity-provider "
@@ -5860,16 +6148,16 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
                 "window and pixel ratio that sustain it. On a deployment with no GPU worker, a 60 fps take of a page drawing canvases steps on "
                 "their transitions: record it at fps 30 (or fps_fallback: fps); its answer says so. A wait after a click "
                 "that opened a page or switched a tab holds until the page settled "
-                "(until_settled); the answer flags a wait, pause or highlight that holds on a page still loading (a "
-                "progress indicator, an empty canvas): 'step 5 holds on a loading page for 2.1 s' - record it again "
-                "before placing it. "
+                "(until_settled); the answer flags a wait, pause or highlight that holds on a page still loading "
+                "('step 5 holds on a loading page for 2.1 s'): record it again before placing it. "
                 "A script estimated past 90% of the recording's time limit is refused before launch, naming the step "
                 "that crosses it and where to split it; a take that still reaches the limit is kept, ready (truncated "
                 "at step N). A step typing into a password field or typing a stored credential is refused: the "
                 "profile signs in by itself. redact "
-                "blurs elements in every frame, hide removes them (cookie banners). Waits for the recording; "
+                "blurs elements in every frame, hide removes them (late ones too), freeze stops their animations. "
+                "Waits for the recording; "
                 "returns its action log and a contact sheet to check. from_recording_id records a NEW take from a "
-                "recording's script (its steps and parameters as submitted, get_video_recording's script block): "
+                "recording's script: "
                 "every argument given overrides what it copies (an explicit viewport, pixel_ratio or browser_zoom "
                 "replaces a copied target_render sizing); the recording it copies is untouched."
             ),
@@ -5906,6 +6194,8 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
                     },
                     "redact": {"type": "array", "items": {"type": "string"}},
                     "hide": {"type": "array", "items": {"type": "string"}},
+                    "freeze": {"type": "array", "items": {"type": "string"}},
+                    "reduced_motion": {"type": "boolean"},
                     "pace": {"type": "string", "enum": ["fast", "natural", "slow"]},
                     "color_scheme": {"type": "string", "enum": ["light", "dark"]},
                     "local_storage": {
@@ -5913,7 +6203,7 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
                         "additionalProperties": {"type": "string"},
                         "description": (
                             "localStorage keys of the start URL's origin (at most 20), set before its scripts run and "
-                            "kept by the page reset: an app's own theme, e.g. the Copilot web app light: "
+                            "kept by the page reset: an app's own theme, e.g. the XTM One web app light: "
                             '{"copilot-theme": "light"}.'
                         ),
                     },
@@ -5954,6 +6244,7 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
                         ),
                     },
                     "video_id": {"type": "string", "description": "With target_render: the video whose insert it is."},
+                    "temporary": _TEMPORARY_PROPERTY,
                     "from_recording_id": {
                         "type": "string",
                         "description": (
@@ -5979,6 +6270,12 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
                             "insert N); needed when the scene has several."
                         ),
                     },
+                    "narration_cues": {
+                        "type": "array",
+                        "items": {"type": "object"},
+                        "description": "Scene cues [{text, at_step}]: steps wait on them.",
+                    },
+                    "narration_speed": {"type": "number"},
                 },
             },
             source=_SOURCE,
@@ -6017,6 +6314,7 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
                         "type": "boolean",
                         "description": "false keeps the answer short.",
                     },
+                    "video_id": {"type": "string", "description": "Adds step on-screen times per scene."},
                 },
                 "required": ["recording_id"],
             },
@@ -6108,6 +6406,7 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
             input_schema={
                 "type": "object",
                 "properties": {
+                    "temporary": _TEMPORARY_PROPERTY,
                     "clip_id": {
                         "type": "string",
                         "description": (
@@ -6729,14 +7028,12 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
                 "at that video's length and becomes its music (the levels kept); without, use it as music: "
                 "{music_id}. Compose it LAST, once every shot is made: shots come out longer than asked and "
                 "narrations lengthen scenes. With video_id and refit: true, the video's AI track is composed again "
-                "in place at the video's length now (the video keeps it; the save and get_video say when the "
-                "music ends or loops before the video); add extend: true to keep the take the author approved and "
-                "compose only its ending again, as its continuation, or pad: true to hold its last chord to the "
-                "video's length with no model call (a take up to 8 s short). Never name an artist or a song: the "
-                "providers refuse it. "
-                "Uses the platform's music model unless you name another from video_studio_capabilities. Runs for "
-                "up to a few minutes in the background. With music_id, a failed track is generated again in place. "
-                "A built-in track (music_library) needs no model at all."
+                "in place at the video's length now; add extend: true to keep the approved take and compose only "
+                "its ending again, or pad: true to hold its last chord (a take up to 8 s short, no model call). A "
+                "long video can play a score (music.cues): cue composes one cue at its scene range. Never name an "
+                "artist or a song. Uses the platform's music model unless you name another from "
+                "video_studio_capabilities; runs a few minutes in the background. With music_id, a failed track "
+                "is generated again in place. A built-in track (music_library) needs no model."
             ),
             input_schema={
                 "type": "object",
@@ -6791,6 +7088,10 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
                             "length, then fade it out - no model call, no credits - for a take at most 8 s short "
                             "(margin_seconds adds to the length, none by default). A failed pad leaves the take playing."
                         ),
+                    },
+                    "cue": {
+                        "type": "integer",
+                        "description": "With video_id: the 1-based music.cues entry composed (or refit) at its range.",
                     },
                 },
             },
@@ -6848,7 +7149,11 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
         ToolDefinition(
             name="create_video",
             description="Create a video project from a timeline spec (validated, references checked). " + spec_help,
-            input_schema={"type": "object", "properties": {"spec": {"type": "object"}}, "required": ["spec"]},
+            input_schema={
+                "type": "object",
+                "properties": {"spec": {"type": "object"}, "temporary": _TEMPORARY_PROPERTY},
+                "required": ["spec"],
+            },
             source=_SOURCE,
         ),
         ToolDefinition(
@@ -6876,7 +7181,7 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
                 "A video's spec, revision, renders, scenes whose preview holds, sharing and public link. A long "
                 f"spec shows whole scenes up to {SPEC_PAGE_CHARS} characters, the rest named: scenes picks ids, "
                 "numbers or ranges ('18-24'); fields picks parts (spec: all; scenes, voiceover, music: those keys; "
-                "renders; opt-in feedback: your studio requests, revisions: history); revision: the spec then."
+                "renders; opt-in: studio feedback, revision history, all findings); revision: the spec then."
             ),
             input_schema={
                 "type": "object",
@@ -6998,6 +7303,24 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
                     },
                 },
                 "required": ["video_id"],
+            },
+            source=_SOURCE,
+        ),
+        ToolDefinition(
+            name="delete_video_recordings",
+            description=(
+                "Delete your rejected takes with their files: recording_ids, or select: unplaced (your ready recordings "
+                "no video places, not kept, older than older_than_hours). Refused by id: a take a video places, one "
+                "recording, one a repair uses. dry_run lists and deletes nothing. Unplaced takes also go after 24 h."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "recording_ids": {"type": "array", "items": {"type": "string"}},
+                    "select": {"type": "string", "enum": ["unplaced"]},
+                    "older_than_hours": {"type": "number"},
+                    "dry_run": {"type": "boolean"},
+                },
             },
             source=_SOURCE,
         ),

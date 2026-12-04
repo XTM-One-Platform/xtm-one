@@ -193,7 +193,20 @@ chain.
 - `contract_output_element_rule`: the regex applied to the output.
 - `contract_output_element_regex_groups`: maps a capture group index
   (`regex_group_index_values`, e.g. `$1`) to the finding field
-  (`regex_group_field`, e.g. `username`).
+  (`regex_group_field`, e.g. `username`). Not optional: OpenAEV keeps a match
+  only through its groups, so an element without one records no finding. The
+  tool gives a single-value type (`text`, `number`, `port`, `ipv4`, `ipv6`,
+  `username`, `computer`, ...) one group `$1` by itself (wrapping a rule that
+  has no capturing group); a multi-field type (`credentials`, `cve`,
+  `portscan`, `vulnerability`, `share`, `password_policy`) needs each field
+  mapped (`cve`: `id`, `host`, `severity`), else the write is refused.
+  Each group is named after a field of that type, never after the type: a
+  `cve` element whose group field is `cve` fills nothing, OpenAEV drops the
+  match and scores the host "Not vulnerable". So a CVE check prints the id,
+  the host and the severity on its finding line, e.g.
+  `FINDING CVE-2026-1234 HOST=%COMPUTERNAME% SEVERITY=high`, parsed by
+  `FINDING (CVE-\S+) HOST=(\S+) SEVERITY=(\w+)` with
+  `"fields": {"id": 1, "host": 2, "severity": 3}`.
 - `contract_output_element_is_finding`: `true` when the element should become a
   finding.
 

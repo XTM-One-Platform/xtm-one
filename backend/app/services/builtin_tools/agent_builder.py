@@ -1202,7 +1202,9 @@ def _search_section_excerpts(
     return excerpts
 
 
-def _iter_run_search_sections(run, *, hide_parent: bool = False) -> list[tuple[str, str]]:
+def _iter_run_search_sections(
+    run, *, hide_parent: bool = False, include_messages: bool = True
+) -> list[tuple[str, str]]:
     """Return ``(label, text)`` pairs covering a run's full searchable content.
 
     This is the single place that defines what "search inside a run" means:
@@ -1211,6 +1213,9 @@ def _iter_run_search_sections(run, *, hide_parent: bool = False) -> list[tuple[s
     cross-run ``list_runs`` search cannot afford to scan.
     *hide_parent*: the caller may not open the run's parent, so the payload
     keys naming it are not scanned (``without_hidden_parent``).
+    *include_messages*: False when the caller may not read the run's tool
+    calls and results (``run_transcript_readable``), so the conversation
+    log is not scanned (#3494).
     """
     import json as _json
 
@@ -1253,6 +1258,8 @@ def _iter_run_search_sections(run, *, hide_parent: bool = False) -> list[tuple[s
             }
         if value:
             sections.append((label, _dump(value)))
+    if not include_messages:
+        return sections
     for i, msg in enumerate(getattr(run, "messages", None) or []):
         if isinstance(msg, dict):
             role = msg.get("role") or "?"
@@ -1384,7 +1391,7 @@ def _human_input_history_lines(run: Any) -> list[str]:
     return lines
 
 
-def _search_run_content(run, search: str, *, hide_parent: bool = False) -> str:
+def _search_run_content(run, search: str, *, hide_parent: bool = False, include_messages: bool = True) -> str:
     """Grep a single run's full content and format a bounded excerpt report."""
     from app.services.assignment_helpers import _UNTRUSTED_TRIGGER_TYPES
     from app.services.content_safety import wrap_untrusted
@@ -1400,7 +1407,7 @@ def _search_run_content(run, search: str, *, hide_parent: bool = False) -> str:
     needle_lower = search.lower()
     total = 0
     parts: list[str] = []
-    for label, text in _iter_run_search_sections(run, hide_parent=hide_parent):
+    for label, text in _iter_run_search_sections(run, hide_parent=hide_parent, include_messages=include_messages):
         if total >= _RUN_SEARCH_MAX_TOTAL:
             parts.append(
                 f"\n(Stopped after {_RUN_SEARCH_MAX_TOTAL} matches — "
@@ -1429,11 +1436,15 @@ def _search_run_content(run, search: str, *, hide_parent: bool = False) -> str:
             )
         parts.append(section_body)
     if not parts:
+        log = (
+            "and the full conversation log"
+            if include_messages
+            else "not the conversation log: only an admin or the run's own user may read it"
+        )
         return (
             f"No matches for `{search}` in this run (searched result "
             "summary, error, human-input exchange and history, trigger payload, "
-            "trigger context, actions taken, and the full conversation "
-            "log). The run likely never touched what you are looking for "
+            f"trigger context, actions taken, {log}). The run likely never touched what you are looking for "
             "— try other candidate runs, or conclude that no run handled "
             "this item."
         )
@@ -2351,6 +2362,81 @@ def _arg_provided(raw: object) -> bool:
     return True
 
 
+#: What update_agent says when integration_lending is not a yes or a no.
+INTEGRATION_LENDING_VALUE_ERROR = (
+    "integration_lending takes 'true' (lend the owner's personal integrations the agent binds to the "
+    "people it is shared with, through this agent only: the default) or 'false' (withhold them all); "
+    "blank leaves it unchanged."
+)
+#: What update_agent says when 'false' finds nothing to withhold.
+INTEGRATION_LENDING_NOTHING_TO_WITHHOLD = (
+    "Nothing to withhold: the agent binds none of its owner's personal integrations (company-managed and "
+    "per-user integrations are never lent)."
+)
+
+
+async def _apply_integration_lending(db: AsyncSession, agent: Any, actor_id: Any, raw: object) -> str | None:
+    """Write ``Agent.integration_withholding`` from the agent tools'
+    ``integration_lending`` field, or the refusal to return, nothing written.
+
+    'false' withholds every integration :func:`lendable_integration_ids`
+    names; 'true' withholds nothing, by the REST update's rule
+    (:func:`checked_integration_withholding`: lending a withheld one again is
+    the agent's owner's alone). Blank leaves it: an id stays withheld when its
+    binding goes, so rebinding it never lends it again.
+    """
+    from datetime import UTC, datetime
+
+    from fastapi import HTTPException
+
+    from app.services.integration_credentials import (
+        checked_integration_withholding,
+        lendable_integration_ids,
+    )
+
+    if not _arg_provided(raw):
+        return None
+    value = _parse_lending_bool(raw)
+    if value is None:
+        return INTEGRATION_LENDING_VALUE_ERROR
+    wanted: list[str] = []
+    if not value:
+        lendable = await lendable_integration_ids(db, agent)
+        if not lendable:
+            return INTEGRATION_LENDING_NOTHING_TO_WITHHOLD
+        # Added to what is already withheld: withholding never lends one again.
+        current = getattr(agent, "integration_withholding", None) or {}
+        wanted = sorted(set(lendable) | set(current.get("integration_ids") or []))
+    try:
+        agent.integration_withholding = await checked_integration_withholding(
+            actor_id=actor_id,
+            agent_owner_id=agent.user_id,
+            current=getattr(agent, "integration_withholding", None),
+            integration_ids=wanted,
+            bindings=agent.integration_bindings,
+            now_iso=datetime.now(UTC).isoformat(),
+        )
+    except HTTPException as exc:
+        return str(exc.detail)
+    return None
+
+
+def _parse_lending_bool(raw: object) -> bool | None:
+    """'true' / 'false' (any case, or a native bool) as a bool; anything else None.
+
+    Its own name: ``_parse_bool_arg(raw, label)`` is the module's tri-state
+    parser and a second definition under that name would shadow it.
+    """
+    if isinstance(raw, bool):
+        return raw
+    text = str(raw).strip().lower()
+    if text in ("true", "yes", "on", "1"):
+        return True
+    if text in ("false", "no", "off", "0"):
+        return False
+    return None
+
+
 def _parse_optional_json_arg(
     raw: object, label: str
 ) -> tuple[dict | None, str | None, bool]:
@@ -3066,6 +3152,7 @@ def build_agent_builder_tool(
         integration_template_read_only: str = "",
         integration_signatures: object = "",
         integration_live_writes: object = "",
+        integration_lending: str = "",
         handover_agent_ids: str = "",
         handover_types: str = "",
         handover_conditions: str = "",
@@ -3124,6 +3211,7 @@ def build_agent_builder_tool(
                 "integration_template_read_only": integration_template_read_only,
                 "integration_signatures": integration_signatures,
                 "integration_live_writes": integration_live_writes,
+                "integration_lending": integration_lending,
                 "handover_agent_ids": handover_agent_ids,
                 "handover_types": handover_types,
                 "handover_conditions": handover_conditions,
@@ -4271,7 +4359,7 @@ def build_agent_builder_tool(
         if status == "completed":
             return f"{label} completed. The agent answered:\n\n{result.get('result') or '(no output)'}"
         if status in ("failed", "cancelled", "incomplete"):
-            return f"{label} {status}: {result.get('error') or 'no error recorded'}"
+            return f"{label} {status}: {result.get('error') or result.get('stop_detail') or 'no error recorded'}"
         return f"{label} is still {status}. Call run_agent_once(task_id='{tid}') to keep waiting for its answer."
 
     # ── list_integration_tools ────────────────────────────────────────
@@ -4945,6 +5033,37 @@ def build_agent_builder_tool(
                     return "None"
                 return ", ".join(groups) + " (add the group to builtin_tool_ids, or drop the entry)"
 
+            # Lending: sharing the agent lends the owner's personal
+            # integrations it binds; what the owner withholds (names only when
+            # the caller sees the row) and who set it when.
+            from app.services.integration_credentials import withheld_integration_ids
+
+            _withheld_ids = sorted(withheld_integration_ids(agent))
+            _withholding_raw = getattr(agent, "integration_withholding", None) or {}
+            _withholding_by = ""
+            if _withheld_ids and safe_uuid(_withholding_raw.get("set_by")):
+                from app.models.user import User
+
+                _by_row = (
+                    await _db.execute(
+                        select(User.full_name, User.email).where(User.id == safe_uuid(_withholding_raw.get("set_by")))
+                    )
+                ).first()
+                if _by_row is not None:
+                    _withholding_by = _by_row[0] or _by_row[1] or ""
+
+            def _fmt_integration_lending() -> str:
+                if not _withheld_ids:
+                    return "on: every personal integration of the owner it binds is lent (integration_lending='false' withholds them)"
+                named = ", ".join(
+                    f"`{i}` ({integ_names[i]})" if i in integ_names else f"`{i}`" for i in _withheld_ids
+                )
+                who = _withholding_by or str(_withholding_raw.get("set_by") or "unknown")
+                return (
+                    f"{len(_withheld_ids)} withheld: {named}; set by {who} at "
+                    f"{_withholding_raw.get('set_at') or 'unknown'}"
+                )
+
             def _fmt_integration_bindings() -> str:
                 if not raw_bindings:
                     return "None"
@@ -5118,6 +5237,8 @@ def build_agent_builder_tool(
                 *(
                     ["  • LLM model source: platform routing model"]
                     if _g("llm_model_source", None) == "routing"
+                    else ["  • LLM model source: decision model (answers config.decision's labels only)"]
+                    if _g("llm_model_source", None) == "decision"
                     else []
                 ),
                 f"  • LLM model: {_g('llm_model', None) or 'Inherit (platform/user default)'}",
@@ -5147,6 +5268,7 @@ def build_agent_builder_tool(
                 f"  • MCP servers: {_fmt_named(mcp_id_list, mcp_names)}",
                 f"  • Custom tools: {_fmt_named(ct_id_list, ct_names)}",
                 f"  • Integration bindings: {_fmt_integration_bindings()}",
+                f"  • Integration lending: {_fmt_integration_lending()}",
                 f"  • Integration template bindings: {_fmt_list(_g('integration_template_bindings', None))}",
                 f"  • Integration template read-only: {_fmt_list(_g('integration_template_read_only', None))}",
                 f"  • Built-in tools: {_fmt_list([describe_builtin_tool_id(t) for t in (_g('builtin_tool_ids', None) or [])] or None)}",
@@ -5551,6 +5673,13 @@ def build_agent_builder_tool(
                     lines.append(f"  Integrations: {'; '.join(entries)}")
                 else:
                     lines.append("  Integrations: None")
+                # What the owner withholds from the people it is shared with.
+                from app.services.integration_credentials import withheld_integration_ids
+
+                _withheld = withheld_integration_ids(a)
+                lines.append(
+                    f"  Integration lending: on, {len(_withheld)} withheld" if _withheld else "  Integration lending: on"
+                )
 
                 kb_ids = [
                     str(k)
@@ -5656,6 +5785,7 @@ def build_agent_builder_tool(
         integration_template_read_only: str = "",
         integration_signatures: object = "",
         integration_live_writes: object = "",
+        integration_lending: str = "",
         handover_agent_ids: str = "",
         handover_types: str = "",
         handover_conditions: str = "",
@@ -5850,16 +5980,16 @@ def build_agent_builder_tool(
                     )
             # Refused before anything is written, like the REST body's Literal.
             _model_source = (llm_model_source or "").strip().lower()
-            if _model_source not in ("", "routing", "none", "clear"):
+            if _model_source not in ("", "routing", "decision", "none", "clear"):
                 return (
                     "Invalid llm_model_source: use 'routing' to run the agent on "
-                    "the platform routing model, or 'none' to return it to its "
-                    "own model."
+                    "the platform routing model, 'decision' to make it a decision "
+                    "agent, or 'none' to return it to its own model."
                 )
-            # On the routing model the agent keeps no model of its own, so a
-            # model passed with it would be dropped once written;
+            # On the routing or decision source the agent keeps no model of its
+            # own, so a model passed with it would be dropped once written;
             # 'none'/'clear' empties a field and agrees with the source.
-            if _model_source == "routing":
+            if _model_source in ("routing", "decision"):
                 _own_model = [
                     _name
                     for _name, _val in (
@@ -5870,9 +6000,14 @@ def build_agent_builder_tool(
                     if (_val or "").strip().lower() not in ("", "none", "clear")
                 ]
                 if _own_model:
+                    _runs_on = (
+                        "the platform routing model"
+                        if _model_source == "routing"
+                        else "a decision model (config.decision.model, or the platform's)"
+                    )
                     return (
-                        "llm_model_source 'routing' runs the agent on the platform "
-                        "routing model, which keeps no model of its own: leave "
+                        f"llm_model_source '{_model_source}' runs the agent on "
+                        f"{_runs_on}, which keeps no model of its own: leave "
                         f"{', '.join(_own_model)} empty, or leave llm_model_source "
                         "empty to pick the agent's own model."
                     )
@@ -6031,7 +6166,9 @@ def build_agent_builder_tool(
             # so a chosen model is never ignored behind it. On the routing
             # model the agent keeps no model of its own.
             if _model_source:
-                agent.llm_model_source = "routing" if _model_source == "routing" else None
+                agent.llm_model_source = (
+                    _model_source if _model_source in ("routing", "decision") else None
+                )
                 updated.append("llm_model_source")
             elif (
                 getattr(agent, "llm_model_source", None)
@@ -6410,6 +6547,18 @@ def build_agent_builder_tool(
                     )
                 updated.append("integration_live_writes")
 
+            # Integration lending: 'false' withholds every lendable
+            # integration the agent binds after this call, 'true' withholds
+            # none, by the rule of the REST update
+            # (checked_integration_withholding: lending again is the owner's
+            # alone; set_by and set_at stamped).
+            _lending_err = await _apply_integration_lending(_db, agent, uid, integration_lending)
+            if _lending_err:
+                await _db.rollback()
+                return _lending_err
+            if _arg_provided(integration_lending):
+                updated.append("integration_lending")
+
             # ── Remaining config options (full parity with REST PUT /agents) ──
             # Every editable field on the agent is reachable here so the builder
             # can configure ANY option, not just the original handful. Each
@@ -6681,6 +6830,21 @@ def build_agent_builder_tool(
                             return _refusal
                     setattr(agent, _jf_name, _jv)
                     updated.append(_jf_name)
+
+            # A decision agent decides between config.decision's labels: the
+            # REST update's check, refused before anything is committed.
+            if {"config", "llm_model_source"} & set(updated):
+                from app.services.decision_agent import (
+                    DecisionConfigError,
+                    is_decision_agent,
+                    parse_decision_config,
+                )
+
+                if is_decision_agent(agent):
+                    try:
+                        parse_decision_config(agent.config)
+                    except DecisionConfigError as exc:
+                        return f"Error: {exc}"
 
             # shared_group_permissions — per-group access map. The pair goes
             # through ``normalize_group_grants``, the REST routes' writer:
@@ -8895,13 +9059,20 @@ def build_agent_builder_tool(
     async def _partner_list_runs(
         agent_id: str, assignment_id: str, status: str, search: str, scope: str, limit: int, offset: int
     ) -> str | None:
+        from app.a2a.partner_owner_reads import audit_partner_read, list_owner_runs, partner_owner_id
         from app.a2a.partner_runs import list_partner_runs
         from app.a2a.partner_scope import current_partner
 
         partner = current_partner()
         if partner is None:
             return None
+        owner_id = await partner_owner_id(partner)
         if assignment_id or (search or "").strip() or (scope or "visible").strip().lower() != "visible":
+            if owner_id is not None:
+                return (
+                    "In a partner task, list_runs lists the runs the owner sees: "
+                    "filter by agent_id or status, without assignment_id, search or scope."
+                )
             return (
                 "In a partner task, list_runs lists the runs of your own tasks only: "
                 "filter by agent_id or status, without assignment_id, search or scope."
@@ -8917,9 +9088,14 @@ def build_agent_builder_tool(
         status = (status or "").strip().lower()
         if status and status not in _run_status_vocabulary():
             return f"Invalid status `{status}`. Use one of: {', '.join(_run_status_vocabulary())}."
+        if owner_id is not None:
+            # #2638: the exposure lends the owner's read scope, each read audited.
+            await audit_partner_read(partner, owner_id, "list_runs", str(agent_uuid or ""))
+            return await list_owner_runs(owner_id, agent_id=agent_uuid, status=status, limit=limit, offset=offset)
         return await list_partner_runs(partner, agent_id=agent_uuid, status=status, limit=limit, offset=offset)
 
     async def _partner_get_run(run_id: str) -> str | None:
+        from app.a2a.partner_owner_reads import audit_partner_read, get_owner_run, partner_owner_id
         from app.a2a.partner_runs import get_partner_run
         from app.a2a.partner_scope import current_partner
 
@@ -8930,6 +9106,11 @@ def build_agent_builder_tool(
         run_uuid, id_err = _validate_id_arg(run_id, "run_id")
         if run_uuid is None:
             return id_err
+        owner_id = await partner_owner_id(partner)
+        if owner_id is not None:
+            # #2638: the owner's read scope, never the admin bypass.
+            await audit_partner_read(partner, owner_id, "get_run", str(run_uuid))
+            return await get_owner_run(owner_id, run_uuid)
         return await get_partner_run(partner, run_uuid)
 
     # ── list_runs ─────────────────────────────────────────────────────
@@ -9286,7 +9467,11 @@ def build_agent_builder_tool(
     async def _get_run(run_id: str, search: str = "") -> str:
         from sqlalchemy import select
 
-        from app.api.v1.helpers import openable_parent_runs, run_visible_filter
+        from app.api.v1.helpers import (
+            openable_parent_runs,
+            run_transcript_readable,
+            run_visible_filter,
+        )
         from app.core.database import async_session as _builder_session
         from app.models.agent import Agent
         from app.models.assignment import Assignment, AssignmentRun
@@ -9346,8 +9531,17 @@ def build_agent_builder_tool(
             # detail view below deliberately does not dump — and return
             # bounded excerpts instead of the whole record.
             if search and search.strip():
+                # The conversation log of a company-managed run is scanned
+                # only for an admin or its run-as user (#3494, #3495).
+                transcript = run_transcript_readable(run, uid, is_admin=False)
+                if not transcript:
+                    caller = await _load_caller_user_for_builder(_db, uid)
+                    transcript = agent_tool_admin_bypass(caller)
                 return _search_run_content(
-                    run, search.strip(), hide_parent=not parent_shown
+                    run,
+                    search.strip(),
+                    hide_parent=not parent_shown,
+                    include_messages=transcript,
                 )
 
             agent_name = None
@@ -11590,6 +11784,7 @@ def build_agent_builder_tool(
     ) -> str:
         from app.core.database import async_session as _builder_session
         from app.models.custom_tool import CustomTool
+        from app.services.custom_tool_versioning import record_custom_tool_version
 
         disabled = _custom_tools_disabled()
         if disabled:
@@ -11632,6 +11827,7 @@ def build_agent_builder_tool(
             )
             _db.add(tool)
             try:
+                await record_custom_tool_version(_db, tool, author_id=uid)
                 await _db.commit()
             except Exception:
                 logger.exception(
@@ -11658,6 +11854,7 @@ def build_agent_builder_tool(
     ) -> str:
         from app.core.database import async_session as _builder_session
         from app.models.custom_tool import CustomTool
+        from app.services.custom_tool_versioning import record_custom_tool_version
 
         disabled = _custom_tools_disabled()
         if disabled:
@@ -11702,6 +11899,8 @@ def build_agent_builder_tool(
                 synced_err := await source_managed_custom_tool_error(_db, tool)
             ):
                 return f"{synced_err}."
+            # A tool without history keeps what this edit replaces.
+            await record_custom_tool_version(_db, tool, author_id=None)
 
             updated: list[str] = []
             # Free-text fields: whitespace-only = "leave unchanged", stored
@@ -11731,6 +11930,7 @@ def build_agent_builder_tool(
             if not updated:
                 return "No fields to update. Provide at least one field."
             try:
+                await record_custom_tool_version(_db, tool, author_id=uid)
                 await _db.commit()
             except Exception:
                 logger.exception(
@@ -14613,12 +14813,10 @@ def build_agent_builder_tool(
                     "llm_model_source": {
                         "type": "string",
                         "description": (
-                            "'routing' runs the agent on the platform routing "
-                            "model (the administrator's lightweight model) and "
-                            "drops its own model - for a narrow, repeated "
-                            "decision a small model handles well; 'none' returns "
-                            "it to its own model. Choosing llm_model also leaves "
-                            "the routing model."
+                            "'routing': the platform routing model (small, for "
+                            "narrow repeated decisions); 'decision': a decision "
+                            "agent, answering only a decision model's pick among "
+                            "config.decision.choices; 'none': its own model."
                         ),
                         "default": "",
                     },
@@ -14886,6 +15084,14 @@ def build_agent_builder_tool(
                             "Live writes per binding, for integrations that offer "
                             "it: JSON {integration id or provider key: "
                             "'on'|'off'|'inherit'}, merged."
+                        ),
+                        "default": "",
+                    },
+                    "integration_lending": {
+                        "type": "string",
+                        "description": (
+                            "'true' (default) lends the owner's personal integrations it binds to the "
+                            "people it is shared with; 'false' withholds them; only the owner re-lends."
                         ),
                         "default": "",
                     },

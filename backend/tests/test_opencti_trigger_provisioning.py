@@ -28,6 +28,7 @@ class FakeOpenCTI:
         self.triggers: dict[str, dict] = {}
         self.playbooks: dict[str, dict[str, Any]] = {}
         self.calls: list[str] = []
+        self.notifier_patches: list[list[dict[str, Any]]] = []
         self._next = 0
 
     def _id(self) -> str:
@@ -70,14 +71,24 @@ class FakeOpenCTI:
                 "playbook": {
                     "id": v["id"],
                     "name": p["name"],
+                    "description": p.get("description"),
                     "playbook_running": p["running"],
                     "playbook_definition": definition,
                 }
             }, None
         if op == "XtmPlaybookAdd":
             pid = self._id()
-            self.playbooks[pid] = {"name": v["input"]["name"], "nodes": [], "running": False}
+            self.playbooks[pid] = {
+                "name": v["input"]["name"],
+                "description": v["input"].get("description"),
+                "nodes": [],
+                "running": False,
+            }
             return {"playbookAdd": {"id": pid}}, None
+        if op == "XtmPlaybookPatch":
+            for e in v["input"]:
+                self.playbooks[v["id"]][e["key"]] = e["value"][0]
+            return {"playbookFieldPatch": {"id": v["id"]}}, None
         if op == "XtmNodeAdd":
             nid = self._id()
             i = v["input"]
@@ -107,9 +118,20 @@ class FakeOpenCTI:
             return {"notifier": dict(n, id=v["id"]) if n else None}, None
         if op == "XtmNotifierAdd":
             nid = self._id()
-            self.notifiers[nid] = {"name": v["input"]["name"], "notifier_configuration": v["input"]["notifier_configuration"]}
+            self.notifiers[nid] = {
+                "name": v["input"]["name"],
+                "description": v["input"].get("description"),
+                "notifier_configuration": v["input"]["notifier_configuration"],
+            }
             return {"notifierAdd": {"id": nid}}, None
         if op == "XtmNotifierPatch":
+            self.notifier_patches.append(v["input"])
+            # OpenCTI notifierEdit validates both keys read from the edit input, absent = '' (#2632).
+            given = {e["key"]: e["value"][0] for e in v["input"]}
+            if given.get("notifier_connector_id", "") != prov.WEBHOOK_CONNECTOR_ID:
+                return {}, "GraphQL error in 'XtmNotifierPatch': Invalid notifier connector"
+            if not given.get("notifier_configuration"):
+                return {}, "GraphQL error in 'XtmNotifierPatch': This configuration is invalid"
             for e in v["input"]:
                 self.notifiers[v["id"]][e["key"]] = e["value"][0]
             return {"notifierFieldPatch": {"id": v["id"]}}, None
@@ -117,12 +139,26 @@ class FakeOpenCTI:
             t = self.triggers.get(v["id"])
             if not t:
                 return {"triggerKnowledge": None}, None
-            return {"triggerKnowledge": {"id": v["id"], "name": t["name"], "event_types": t["event_types"],
-                                         "filters": t["filters"], "notifiers": [{"id": n} for n in t["notifiers"]]}}, None
+            return {
+                "triggerKnowledge": {
+                    "id": v["id"],
+                    "name": t["name"],
+                    "description": t.get("description"),
+                    "event_types": t["event_types"],
+                    "filters": t["filters"],
+                    "notifiers": [{"id": n} for n in t["notifiers"]],
+                }
+            }, None
         if op == "XtmTriggerAdd":
             tid = self._id()
             i = v["input"]
-            self.triggers[tid] = {"name": i["name"], "event_types": i["event_types"], "filters": i["filters"], "notifiers": i["notifiers"]}
+            self.triggers[tid] = {
+                "name": i["name"],
+                "description": i.get("description"),
+                "event_types": i["event_types"],
+                "filters": i["filters"],
+                "notifiers": i["notifiers"],
+            }
             return {"triggerKnowledgeLiveAdd": {"id": tid}}, None
         if op == "XtmTriggerPatch":
             for e in v["input"]:
@@ -156,6 +192,89 @@ def test_spec_is_normalised_and_named():
     assert spec["entity_types"] == ["Intrusion-Set", "Report"]
     assert spec["event_types"] == ["create"]
     assert prov.object_name(spec) == "XTM One - Threat response - New threats"
+    # #2583: every provisioned object names its kind last; the notifier is named like its trigger.
+    assert prov.object_name(spec, "trigger") == "XTM One - Threat response - New threats - Trigger"
+    assert prov.object_name(spec, "notifier") == "XTM One - Threat response - New threats - Notifier"
+
+
+def test_the_description_names_the_instance_fleet_path_and_assignment():
+    spec = {**prov.read_provision_spec(SPEC_CONFIG), "origin": {"assignment": "Watch", "assignment_id": "a1"}}
+    text = prov.object_description(spec, "trigger")
+    assert "Fleet: Threat response. Path: New threats. Kind: Trigger." in text
+    assert "Assignment: Watch (a1)." in text
+    assert text.startswith("Provisioned by XTM One (http")
+    # #2583.1: the last line says what an edit does and where to turn the object off.
+    assert text.endswith("Edits are reverted; turn it off in XTM One.")
+
+
+@pytest.mark.asyncio
+async def test_a_recheck_renames_the_objects_in_place_keeping_their_ids():
+    """#2583: objects provisioned under the old name are renamed on the next recheck, never recreated."""
+    gql = FakeOpenCTI(labels={"ai": "label-ai"})
+    spec = prov.read_provision_spec(SPEC_CONFIG)
+    gql.notifiers["n-old"] = {"name": "XTM One - Threat response - New threats", "notifier_configuration": ""}
+    gql.triggers["t-old"] = {
+        "name": "XTM One - Threat response - New threats",
+        "event_types": ["create"],
+        "filters": "{}",
+        "notifiers": ["n-old"],
+    }
+    state = await prov.reconcile(gql, spec, {"notifier_id": "n-old", "trigger_id": "t-old"}, url=URL, secret="s")
+    assert state["status"] == "provisioned", state
+    assert (state["notifier_id"], state["trigger_id"]) == ("n-old", "t-old")
+    assert gql.notifiers["n-old"]["name"] == "XTM One - Threat response - New threats - Notifier"
+    assert gql.triggers["t-old"]["name"] == "XTM One - Threat response - New threats - Trigger"
+    assert "Kind: Trigger." in gql.triggers["t-old"]["description"]
+
+
+@pytest.mark.asyncio
+async def test_a_description_only_recheck_sends_the_connector_and_the_full_configuration() -> None:
+    """#2632: OpenCTI validates the connector and configuration on every notifier patch."""
+    gql = FakeOpenCTI(labels={"ai": "label-ai"})
+    spec = prov.read_provision_spec(SPEC_CONFIG)
+    assert spec is not None
+    first = await prov.reconcile(gql, spec, None, url=URL, secret="s")
+    assert first["status"] == "provisioned", first
+    notifier_id = first["notifier_id"]
+    config = gql.notifiers[notifier_id]["notifier_configuration"]
+    gql.notifiers[notifier_id]["description"] = "an older description line"
+    again = await prov.reconcile(gql, spec, first, url=URL, secret="s")
+    assert again["status"] == "provisioned", again
+    assert again["notifier_id"] == notifier_id
+    [patch] = gql.notifier_patches
+    sent = {e["key"]: e["value"] for e in patch}
+    assert sent["notifier_connector_id"] == [prov.WEBHOOK_CONNECTOR_ID]
+    assert sent["notifier_configuration"] == [config]
+    assert "description" in sent and "name" not in sent
+
+
+@pytest.mark.asyncio
+async def test_a_refused_notifier_patch_names_the_fields_and_is_retried_at_the_next_pass() -> None:
+    """#2632: the row names the patched fields and OpenCTI's answer; an error state is due again."""
+    gql = FakeOpenCTI(labels={"ai": "label-ai"})
+    spec = prov.read_provision_spec(SPEC_CONFIG)
+    assert spec is not None
+    first = await prov.reconcile(gql, spec, None, url=URL, secret="s")
+    gql.notifiers[first["notifier_id"]]["name"] = "renamed in OpenCTI"
+
+    async def refusing(query: str, variables: dict[str, Any] | None = None) -> tuple[dict[str, Any], str | None]:
+        if "XtmNotifierPatch" in query:
+            return {}, "GraphQL error in 'XtmNotifierPatch': Invalid notifier connector"
+        answer: tuple[dict[str, Any], str | None] = await gql(query, variables)
+        return answer
+
+    state = await prov.reconcile(refusing, spec, first, url=URL, secret="s")
+    assert state["status"] == "error"
+    assert state["error"].startswith("notifier patch of name refused: ")
+    assert "Invalid notifier connector" in state["error"]
+    assert prov.due_for_check(state, datetime.now(UTC))
+
+
+def test_notifier_edit_input_keeps_one_connector_and_configuration_entry() -> None:
+    edits = [{"key": "name", "value": ["n"]}, {"key": "notifier_configuration", "value": ["old"]}]
+    sent = prov.notifier_edit_input(edits, "new")
+    assert [e["key"] for e in sent] == ["name", "notifier_connector_id", "notifier_configuration"]
+    assert sent[-1]["value"] == ["new"]
 
 
 @pytest.mark.parametrize(
@@ -255,7 +374,7 @@ async def test_reconcile_creates_then_is_idempotent():
     assert len(octi.notifiers) == 1 and len(octi.triggers) == 1
     trigger = octi.triggers[state["trigger_id"]]
     assert trigger["notifiers"] == [state["notifier_id"]]
-    assert trigger["name"] == "XTM One - Threat response - New threats"
+    assert trigger["name"] == "XTM One - Threat response - New threats - Trigger"
 
     octi.calls.clear()
     again = await prov.reconcile(octi, spec, state, url=URL, secret="s")
@@ -368,7 +487,8 @@ def test_delivery_carries_the_entity_not_only_its_id():
 
 CONTEXT_CONFIG = {
     "provider": "opencti",
-    "provision": {"fleet": "Threat response", "purpose": "PIR threats", "entity_types": ["Report"],
+    # Intrusion-Set: a Report is never flagged in a PIR, its PIR score filter is refused (#2583 point 3).
+    "provision": {"fleet": "Threat response", "purpose": "PIR threats", "entity_types": ["Intrusion-Set"],
                   "organization_context": ["pir_ids"], "pir_min_score": 20},
 }
 
@@ -591,7 +711,7 @@ async def test_reconcile_pir_playbook_creates_a_running_playbook_then_is_idempot
     assert state["mode"] == "pir_playbook"
     assert not octi.triggers and len(octi.notifiers) == 1
     playbook = octi.playbooks[state["playbook_id"]]
-    assert playbook["running"] and playbook["name"] == "XTM One - Threat response - PIR flags"
+    assert playbook["running"] and playbook["name"] == "XTM One - Threat response - PIR flags - Playbook"
     entry, notify = playbook["nodes"]
     assert (entry["component_id"], notify["component_id"]) == (prov.PIR_ENTRY_COMPONENT, prov.NOTIFIER_COMPONENT)
     assert notify["parent"] == entry["id"]

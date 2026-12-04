@@ -101,7 +101,7 @@ from app.services.event_bus import AGENT_CHAT_RESPONSE, event_bus
 from app.services.failure_causes import PipelineToolFailedError
 from app.services.frictions import binding_friction_scope, current_friction_scope
 from app.services.frictions import make_scope as make_friction_scope
-from app.services.health.identity import health_delegation_owner_id
+from app.services.health.identity import health_delegation_owner_id, is_health_agent
 from app.services.health.sandbox.turns import intercepted_agent_turn
 from app.services.health.turns import health_turn_scoped
 from app.services.integration_user_credentials import connected_for_clause
@@ -134,6 +134,7 @@ from app.tools.base import (
     ScopedToolExecutor,
     ToolCall,
     ToolDefinition,
+    ToolResult,
     inlined_user_message_file_ids,
 )
 
@@ -662,12 +663,20 @@ async def _load_pipeline_tool_standalone(
     element_scope: dict | None = None,
     *,
     company_automation: bool = False,
+    for_no_one: bool = False,
 ) -> tuple[list[ToolDefinition], object] | None:
     """:func:`_load_pipeline_tool_unbound`, its executor kept behind the turn's
     interceptor: a stage's tool runs outside the composite, and a sandbox run or
     a dry-run must still answer its write (#8255)."""
     loaded = await _load_pipeline_tool_unbound(
-        db, tool_ref, user_id, agent, scope_headers, element_scope, company_automation=company_automation
+        db,
+        tool_ref,
+        user_id,
+        agent,
+        scope_headers,
+        element_scope,
+        company_automation=company_automation,
+        for_no_one=for_no_one,
     )
     if loaded is None:
         return None
@@ -684,6 +693,7 @@ async def _load_pipeline_tool_unbound(
     element_scope: dict | None = None,
     *,
     company_automation: bool = False,
+    for_no_one: bool = False,
 ) -> tuple[list[ToolDefinition], object] | None:
     """Load a single pipeline tool from its ref, bypassing agent bindings.
 
@@ -691,7 +701,9 @@ async def _load_pipeline_tool_unbound(
     Returns ``(definitions, executor)`` or ``None`` on failure. An integration
     tool is built under the run's ``element_scope``: the pipeline
     stage feeds it the user's message, so it is bounded like the agent.
-    *company_automation* is :func:`run_agent_chat`'s, for the per-user fallback.
+    *company_automation* is :func:`run_agent_chat`'s, for the per-user fallback;
+    *for_no_one* too: with no person, the pinned integration is judged for
+    ``integration_credentials.NO_ONE`` instead of kept as the owner's own run.
     """
     source = tool_ref.get("source", "")
     tool_name = tool_ref.get("tool_name", "")
@@ -751,23 +763,25 @@ async def _load_pipeline_tool_unbound(
 
         # The pinned integration is the agent's own binding: the owner, and
         # everyone the agent is shared with, load it as bound (sharing an agent
-        # lends what it binds; maintainer decision of 2026-09-27, #2568). Anyone
-        # else - an administrator evaluating an agent nobody shared with them
-        # (#683) - loads it only when they may use it as a direct binding
-        # (visible to them, or lent by the agent); otherwise the fallback below
-        # picks one of theirs.
-        from app.services.integration_credentials import normalize_acting_user_id
+        # lends what it binds), unless the owner withholds it. Anyone else -
+        # an administrator evaluating an agent nobody shared with them - and a
+        # withheld pin load it only when the person may use it as a direct
+        # binding (visible to them, or lent by the agent); otherwise the
+        # fallback below picks one of theirs.
+        from app.services.integration_credentials import NO_ONE, normalize_acting_user_id, withheld_integration_ids
 
-        _acting = normalize_acting_user_id(user_id)
+        _acting = normalize_acting_user_id(user_id) or (NO_ONE if for_no_one else None)
         _owner = normalize_acting_user_id(getattr(agent, "user_id", None))
         _shared_pin = False
         if integ is not None and _acting is not None and _acting != _owner:
             from app.api.v1.helpers import get_user_group_ids
 
             _acting_groups = await get_user_group_ids(db, _acting)
-            _shared_pin = _agent_shared_with(agent, _acting, _acting_groups)
+            _shared_pin = _agent_shared_with(agent, _acting, _acting_groups) and str(
+                integ.id
+            ) not in withheld_integration_ids(agent)
             if not _shared_pin:
-                from app.services.integration_credentials import lent_integration_ids
+                from app.services.integration_credentials import lent_ids_for
                 from app.services.integration_tools import shadow_invisible_bindings
 
                 _pinned = {provider: str(integ.id)}
@@ -777,7 +791,7 @@ async def _load_pipeline_tool_unbound(
                     {},
                     acting_user_id=str(_acting),
                     user_group_ids=_acting_groups,
-                    lent_ids=lent_integration_ids(agent),
+                    lent_ids=await lent_ids_for(db, agent, _acting, _acting_groups),
                     lent_owner_id=_owner,
                 )
                 if not _pinned:
@@ -887,8 +901,7 @@ async def _load_pipeline_tool_unbound(
                 reason=(
                     "the pipeline tool ref's pinned integration, for the owner's own run"
                     if _owner_run_pin
-                    else "the pipeline tool ref's pinned integration, lent with the agent shared with the person "
-                    "(maintainer decision of 2026-09-27)"
+                    else "the pipeline tool ref's pinned integration, lent with the agent shared with the person"
                     if _shared_pin
                     else "the pinned integration the person may use, else one picked through template_candidate_filter"
                 ),
@@ -957,6 +970,11 @@ async def _load_pipeline_tool_unbound(
             from app.services.builtin_tools import build_fimi_analytics_composite
 
             defs, executor = build_fimi_analytics_composite()
+            return (defs, executor) if defs else None
+        if tool_name == "ctem_relevance_score":
+            from app.services.builtin_tools.ctem_relevance import build_ctem_relevance_score_tool
+
+            defs, executor = build_ctem_relevance_score_tool()
             return (defs, executor) if defs else None
         logger.warning("Pipeline: unsupported builtin tool '%s'", tool_name)
         return None
@@ -1715,10 +1733,51 @@ def bound_messaging_platforms(agent: Agent) -> set[str]:
     return integrations | bots
 
 
+async def _reprompt_for_schema(
+    loop_kwargs: dict[str, Any],
+    structured_output: dict[str, Any] | None,
+    count_usage: Callable[..., None],
+    corrective: str,
+    answer: str,
+) -> str | None:
+    """The one corrective call of an answer off its output schema (#2765).
+
+    The turn's model, with no tools, sees the turn's messages, its own answer
+    and the error list, and answers again; the call is counted in the turn's
+    trace like the mandatory-transfer routing call.
+    """
+    from app.tools.agent_loop import _resolve_effective_max_tokens
+
+    llm = loop_kwargs["llm"]
+    model = loop_kwargs.get("model")
+    max_tokens = loop_kwargs.get("max_tokens") or _resolve_effective_max_tokens(llm, model)
+    extra: dict[str, Any] = {}
+    if structured_output:
+        extra["structured_output"] = structured_output
+    if loop_kwargs.get("reasoning_effort"):
+        extra["reasoning_effort"] = loop_kwargs["reasoning_effort"]
+    retry = await llm.chat(
+        messages=[
+            *loop_kwargs["messages"],
+            ChatMessage(role="assistant", content=answer),
+            ChatMessage(role="user", content=corrective),
+        ],
+        tools=None,
+        model=model,
+        temperature=loop_kwargs.get("temperature", 0.7),
+        max_tokens=max_tokens,
+        **extra,
+    )
+    if retry.usage:
+        count_usage(retry.usage, retry.model)
+    return retry.content or None
+
+
 async def _run_helper_turn(*args: Any, **kwargs: Any) -> tuple[str, str | None]:
     """Run an in-process helper agent (consult, transfer) and keep its ledger.
 
-    The helper gets its own ``loop_outcome_out``; its ledger is recorded on the
+    The helper gets its own ``loop_outcome_out`` (the caller's, when it passes
+    one to read the helper's outcome); its ledger is recorded on the
     caller's trace, current at this call, whatever the helper's outcome — a helper
     that fails part-way still made its calls. Passing the output dict changes
     nothing the helper does.
@@ -1726,7 +1785,9 @@ async def _run_helper_turn(*args: Any, **kwargs: Any) -> tuple[str, str | None]:
     from app.services.langfuse_tracing import get_current_trace_ctx
 
     caller_trace = get_current_trace_ctx()
-    outcome: dict[str, Any] = {}
+    outcome: dict[str, Any] = kwargs.pop("loop_outcome_out", None)
+    if outcome is None:
+        outcome = {}
     try:
         return await run_agent_chat(*args, loop_outcome_out=outcome, **kwargs)
     finally:
@@ -1742,6 +1803,16 @@ def _coalesced_trace_metadata(context: dict[str, Any] | None) -> dict[str, Any]:
         "coalesced_count": context["coalesced_count"],
         "coalesced_message_ids": [str(i) for i in ids][:50] if isinstance(ids, list) else [],
     }
+
+
+def hands_down_no_one(agent: Any, user_id: str, *, for_no_one: bool) -> bool:
+    """Whether a turn of *agent* for *user_id* hands its consults and transfers
+    no one (``run_agent_chat``'s *for_no_one*), never the peer owner's own turn.
+
+    A turn judged as no one does; so does a Platform Health turn with no
+    person, whoever started it (a task, a chat turn).
+    """
+    return for_no_one or (not is_valid_uuid(user_id) and is_health_agent(agent))
 
 
 @known_secrets_scoped("conversation_id")
@@ -1899,6 +1970,12 @@ async def run_agent_chat(
     advisory_consult_specialists: bool = False,
     persona_override: str | None = None,
     session_output_schema: dict[str, Any] | None = None,
+    # True when ``session_output_schema`` is a caller's per-call schema
+    # (consult, background task), which reaches only an agent that opted in
+    # (``accept_caller_output_format``); False for a flow's or the platform's
+    # schema, which replaces the format by design. A transfer hands a caller's
+    # schema on only to a target that opted in too.
+    session_output_schema_from_caller: bool = False,
     temperature_override: float | None = None,
     reasoning_effort_override: str | None = None,
     guardrails_override: str | None = None,
@@ -1954,6 +2031,11 @@ async def run_agent_chat(
     # (``integration_tools.template_candidate_filter``). Every other turn,
     # an agent a run hands work to included, is checked like any user's.
     company_automation: bool = False,
+    # The turn is handed down by a run that acts for no person (a Platform
+    # Health run's consult or transfer): not the agent's owner's own turn, so
+    # its integrations are judged for ``integration_credentials.NO_ONE``, who
+    # is lent nothing, instead of used as the owner's.
+    for_no_one: bool = False,
     # ``{provider: integration id}`` this turn uses for a provider whatever the
     # agent binds (``integration_tools.pin_bindings``): an agent account's turn
     # acts as the account it operates, so its tools of that provider
@@ -2092,6 +2174,10 @@ async def run_agent_chat(
         Tuple of (response_text, new_agent_id or None).
         If new_agent_id is set, the caller should re-bind the conversation.
     """
+    # The turn's own scope dict, never its caller's: a provider writes into it
+    # the context the runs this turn delegates to inherit (the OpenCTI draft the
+    # turn works in, #2688), and every delegation path forwards this dict.
+    scope_headers = dict(scope_headers) if scope_headers else {}
     # The run's ledger (``run_ledger``): an early exit, before any model
     # call, reports this empty one; the turn's ``finally`` replaces it with the
     # calls its trace recorded, on every exit including a raise.
@@ -2115,6 +2201,9 @@ async def run_agent_chat(
     # no memory, and the evaluation's prompt guard and tool approval
     # settings.
     _evaluation_chain = evaluation_mode or evaluation_chain
+    # Only a turn with no person of its own is judged as no one.
+    _for_no_one = for_no_one and not is_valid_uuid(user_id)
+    _hands_down_no_one = hands_down_no_one(agent, user_id, for_no_one=_for_no_one)
     # The prompt guard runs as in chat unless this turn belongs to an
     # evaluation whose setting is off: the evaluated turn, or a consult
     # or transfer it makes. Always true outside an evaluation.
@@ -2270,7 +2359,12 @@ async def run_agent_chat(
     # Runs inside evaluations too: a model-independent agent produces
     # its deterministic output without a chat model, so its single collapsed
     # run is genuinely model-independent.
-    if agent.skip_llm:
+    # A decision agent takes the same path: its turn is one choice question to
+    # a decision model (``decision_agent``), answered in place of PREPARE.
+    from app.services.decision_agent import is_decision_agent
+
+    _decision_agent = is_decision_agent(agent)
+    if agent.skip_llm or _decision_agent:
 
         _skip_output: str | None = None
         # Set when any pipeline stage refuses/fails so the failure is surfaced
@@ -2326,14 +2420,46 @@ async def run_agent_chat(
                 }
             )
 
+        # DECISION stage (a decision agent, in place of PREPARE)
+        if _decision_agent:
+            from app.services.decision_agent import DECISION_FAILED_CODE, run_decision_turn
+
+            _dec_input = (
+                handover_context.get("source_agent_response", "")
+                if handover_context
+                else ""
+            ) or user_message
+            _dec_t0 = time.perf_counter()
+            _dec_turn = await run_decision_turn(db, agent, state=_dec_input, user_id=user_id)
+            _dec_t1 = time.perf_counter()
+            _record_skip_tool(
+                "decision",
+                "decision_model",
+                _dec_t0,
+                _dec_t1,
+                ToolResult(
+                    tool_call_id=f"decision-{uuid.uuid4().hex[:8]}",
+                    content=_dec_turn.content,
+                    is_error=_dec_turn.error,
+                ),
+                _dec_input,
+            )
+            _skip_output = _dec_turn.content
+            if _dec_turn.error:
+                _pipeline_errored = True
+                _error_code = DECISION_FAILED_CODE
+                # Refused before the model was asked: no billable work ran.
+                _refund_safe = not _dec_turn.model_called
+                logger.warning("Decision agent turn failed: %s", _dec_turn.content)
         # PREPARE stage
-        if agent.prepare_tool_ref:
+        elif agent.prepare_tool_ref:
             try:
                 _prep_ref = agent.prepare_tool_ref
                 _prep_tool_name = _prep_ref.get("tool_name", "")
                 _prep_loaded = await _load_pipeline_tool_standalone(
                     db, _prep_ref, user_id, agent, scope_headers, element_scope=_element_scope,
                     company_automation=company_automation,
+                    for_no_one=_for_no_one,
                 )
                 if _prep_loaded:
                     _prep_defs, _prep_exec = _prep_loaded
@@ -2406,6 +2532,7 @@ async def run_agent_chat(
                 _fin_loaded = await _load_pipeline_tool_standalone(
                     db, _fin_ref, user_id, agent, scope_headers, element_scope=_element_scope,
                     company_automation=company_automation,
+                    for_no_one=_for_no_one,
                 )
                 if _fin_loaded:
                     _fin_defs, _fin_exec = _fin_loaded
@@ -2549,8 +2676,12 @@ async def run_agent_chat(
     # An evaluation run measures the models it runs: no call of its
     # chain goes to another model, by failover or by budget downgrade. A model
     # that fails fails its call: the evaluated turn's fails the entry, and a
-    # run with no entry left to score ends failed.
-    _model_pinned = _evaluation_chain
+    # run with no entry left to score ends failed. The same holds for a turn
+    # an evaluation's run reaches outside its chain, as a flow's agent node
+    # (``pinned_models``).
+    from app.llm.provider_access import models_pinned
+
+    _model_pinned = _evaluation_chain or models_pinned()
 
     if (
         prebuilt_llm is not None
@@ -3349,6 +3480,14 @@ async def run_agent_chat(
         _effective_output_format, _effective_output_schema = effective_output_contract(
             agent.output_format, agent.output_schema, session_output_schema
         )
+
+        def _transfer_contract_refusal(target: Any) -> str | None:
+            """Why *target* may not take this turn over under its contract, else None."""
+            from app.services.output_format import caller_schema_transfer_refusal
+
+            if not session_output_schema_from_caller:
+                return None
+            return caller_schema_transfer_refusal(target, session_output_schema)
         # A transfer makes this agent's answer the chat message: an HTML
         # agent answers that chat in the Markdown it renders.
         _effective_output_format = chat_handover_output_format(
@@ -3509,8 +3648,16 @@ async def run_agent_chat(
                 _cap_parts.append(f"{len(agent.mcp_server_ids)} MCP server(s)")
             if agent.custom_tool_ids:
                 _cap_parts.append(f"{len(agent.custom_tool_ids)} custom tool(s)")
-            if agent.builtin_tool_ids:
-                _cap_parts.append(f"built-in tools: {', '.join(agent.builtin_tool_ids)}")
+            # Only the groups this turn can call (#2677).
+            from app.services.code_interpreter import callable_builtin_tool_ids
+
+            _callable_builtins = callable_builtin_tool_ids(
+                agent.builtin_tool_ids,
+                deny_list=getattr(agent, "tool_deny_list", None),
+                allowed_map=getattr(agent, "builtin_allowed_tools", None),
+            )
+            if _callable_builtins:
+                _cap_parts.append(f"built-in tools: {', '.join(_callable_builtins)}")
             if agent.knowledge_base_ids:
                 _cap_parts.append(f"{len(agent.knowledge_base_ids)} knowledge base(s)")
             _capabilities = (
@@ -3929,17 +4076,92 @@ async def run_agent_chat(
         # to shave 100-200 ms off the setup phase.
         from app.models.integration import Integration
 
-        # Prepare UUID lists upfront
-        integ_uuids = (
-            [
-                uuid.UUID(iid)
-                for ids in agent.integration_bindings.values()
-                for iid in ids
-                if iid
-            ]
-            if agent.integration_bindings
-            else []
+        # Who may use which bound credential is decided once, for every run
+        # that builds an agent's integration tools for a person; resolved
+        # here so the "Connected integrations" block lists the template
+        # bindings resolved for this person too (#2939), and reused for the
+        # integration tools below.
+        from app.services.integration_tools import (
+            DIRECT_BINDING_ORIGIN,
+            resolve_agent_integration_bindings,
         )
+
+        _resolved_bindings = await resolve_agent_integration_bindings(
+            db,
+            agent,
+            None if is_anonymous_user else user_id,
+            company_automation=company_automation,
+            scope_headers=scope_headers,
+            inherited_template_picks=inherited_template_picks,
+            for_no_one=_for_no_one,
+        )
+        # The account each provider the turn pins (an agent account's,
+        # ``pin_bindings``) is bound to, within the providers it may use.
+        _turn_pins: dict[str, str] = (
+            {
+                _provider: _integration
+                for _provider, _integration in pinned_integrations.items()
+                if allowed_integration_providers is None or _provider in allowed_integration_providers
+            }
+            if pinned_integrations and not is_anonymous_user
+            else {}
+        )
+        # What is listed is what the turn will hold: the resolution, pinned
+        # as the tools below are. The pinned account replaces the template
+        # pick it gives way to, and a pin the person may not use leaves the
+        # provider unlisted, its direct bindings included.
+        # Which pins the person may use is read once, for the list and the
+        # tools; a refused pin is logged when the tools are pinned.
+        _listed_slots = dict(_resolved_bindings.bindings)
+        _listed_origins = dict(_resolved_bindings.origins)
+        _usable_pins: set[tuple[str, uuid.UUID]] = set()
+        if _turn_pins:
+            from app.services.integration_tools import pin_bindings, usable_pinned_integrations
+
+            _usable_pins = await usable_pinned_integrations(db, _turn_pins, acting_user_id=user_id)
+            await pin_bindings(
+                db,
+                _listed_slots,
+                _listed_origins,
+                _turn_pins,
+                acting_user_id=user_id,
+                used_providers=list(agent.integration_template_bindings or []),
+                usable=_usable_pins,
+                log_refused=False,
+            )
+        # The person's own integrations the resolution picked (a template
+        # binding, or the provider of a direct binding withheld from them)
+        # and the pinned accounts, listed beside the direct ones. Not when the
+        # session selection replaces the bindings or the turn is narrowed to
+        # other providers: those tools are not built. An unresolved template
+        # keeps its missing-integration warning below.
+        _template_resolved: dict[str, str] = (
+            {
+                _slot: _iid
+                for _slot, _iid in _listed_slots.items()
+                if _listed_origins.get(_slot) != DIRECT_BINDING_ORIGIN
+                and (
+                    allowed_integration_providers is None
+                    or _slot.split("#", 1)[0] in allowed_integration_providers
+                )
+                and is_valid_uuid(_iid)
+            }
+            if session_integration_ids is None
+            else {}
+        )
+
+        # The direct bindings this turn's resolution keeps for its person:
+        # what the agent withholds from them, or what its owner lost, is
+        # never listed (its name, URL and description included).
+        _direct_resolved: list[tuple[str, str]] = [
+            (_slot.split("#", 1)[0], _iid)
+            for _slot, _iid in _listed_slots.items()
+            if _listed_origins.get(_slot) == DIRECT_BINDING_ORIGIN and is_valid_uuid(_iid)
+        ]
+
+        # Prepare UUID lists upfront
+        integ_uuids = [uuid.UUID(_iid) for _provider, _iid in _direct_resolved]
+        integ_uuids.extend(uuid.UUID(_iid) for _iid in _template_resolved.values())
         kb_ids = all_kb_ids
         kb_uuids = [uuid.UUID(k) for k in kb_ids] if kb_ids else []
         h_ids: list[uuid.UUID] = []
@@ -4071,7 +4293,13 @@ async def run_agent_chat(
         from app.services.integration_tools import get_integration_public_url
 
         integration_names = []
-        if agent.integration_bindings:
+        # Direct bindings the turn resolved first, then the template bindings
+        # resolved above, each as (provider, integration id).
+        _listed_bindings: list[tuple[str, str]] = list(_direct_resolved)
+        _listed_bindings.extend(
+            (_slot.split("#", 1)[0], _iid) for _slot, _iid in _template_resolved.items()
+        )
+        if _listed_bindings:
             # The agent builds its links from the URL listed here: a platform
             # reached on an internal URL is listed on its registered one.
             _internally_reached = await platforms_reached_internally(
@@ -4082,33 +4310,31 @@ async def run_agent_chat(
                     if integ.auth_type == "platform_managed"
                 ],
             )
-            for provider, integ_ids in agent.integration_bindings.items():
-                if not integ_ids:
-                    continue
-                ids = integ_ids if isinstance(integ_ids, list) else [integ_ids]
-                for iid in ids:
-                    integ = integ_map.get(iid)
-                    if integ:
-                        desc_part = f": {integ.description}" if integ.description else ""
-                        public_url = get_integration_public_url(
-                            integ, _internally_reached.get(str(integ.id))
-                        )
-                        # Wrap the URL in angle brackets so:
-                        #   1. Markdown renders it as an autolink (clickable).
-                        #   2. Any URL content that *did* slip past the validator
-                        #      in ``get_integration_public_url`` (newlines,
-                        #      brackets, control chars) cannot break out of the
-                        #      surrounding prompt-block syntax.
-                        # ``get_integration_public_url`` already rejects URLs
-                        # containing characters that would themselves break out
-                        # of ``<>``; the wrap is belt-and-braces.
-                        url_part = f" [URL: <{public_url}>]" if public_url else ""
-                        route = PROVIDER_CATALOG.get(provider, {}).get("entity_link_route")
-                        if public_url and route:
-                            url_part += f" [entity link: <{public_url}{route}>]"
-                        integration_names.append(
-                            f"- {integ.name} ({provider}){url_part}{desc_part}"
-                        )
+            _seen_integrations: set[str] = set()
+            for provider, iid in _listed_bindings:
+                integ = integ_map.get(iid)
+                if integ and iid not in _seen_integrations:
+                    _seen_integrations.add(iid)
+                    desc_part = f": {integ.description}" if integ.description else ""
+                    public_url = get_integration_public_url(
+                        integ, _internally_reached.get(str(integ.id))
+                    )
+                    # Wrap the URL in angle brackets so:
+                    #   1. Markdown renders it as an autolink (clickable).
+                    #   2. Any URL content that *did* slip past the validator
+                    #      in ``get_integration_public_url`` (newlines,
+                    #      brackets, control chars) cannot break out of the
+                    #      surrounding prompt-block syntax.
+                    # ``get_integration_public_url`` already rejects URLs
+                    # containing characters that would themselves break out
+                    # of ``<>``; the wrap is belt-and-braces.
+                    url_part = f" [URL: <{public_url}>]" if public_url else ""
+                    route = PROVIDER_CATALOG.get(provider, {}).get("entity_link_route")
+                    if public_url and route:
+                        url_part += f" [entity link: <{public_url}{route}>]"
+                    integration_names.append(
+                        f"- {integ.name} ({provider}){url_part}{desc_part}"
+                    )
             if integration_names:
                 system_parts.append(
                     "\nConnected integrations:\n" + "\n".join(integration_names)
@@ -4132,6 +4358,12 @@ async def run_agent_chat(
                     "use it with {id} replaced by the entity ID. In every other "
                     "case where no verified link is available, reference the "
                     "resource by name without a hyperlink."
+                )
+                # An integration whose tools are offered through load_tools is
+                # connected even before its group is loaded (#2939).
+                system_parts.append(
+                    "An integration group offered through load_tools is connected: "
+                    "load it before concluding that integration is unavailable."
                 )
 
         # When several messaging platforms are bound, add an explicit
@@ -4997,6 +5229,13 @@ async def run_agent_chat(
             )
             composite.add_tools(sx_defs, sx_exec)
 
+        # --- Decision model questions (built-in, opt-in) ---
+        if "decision" in agent_builtin_tool_ids:
+            from app.services.builtin_tools import build_decide_tool
+
+            dc_defs, dc_exec = build_decide_tool(user_id)
+            composite.add_tools(dc_defs, dc_exec)
+
         # --- Skill loader (built-in, IMPLICIT when skills are attached) ---
         # Deliberately not in ``builtin_tool_ids``: the catalog in the system
         # prompt tells the model to call ``load_skill``, so a user who forgot to
@@ -5117,6 +5356,14 @@ async def run_agent_chat(
                 acting_admin=bool(getattr(user_record, "is_admin", False)),
             )
             composite.add_tools(wi_defs, wi_exec)
+            # An administrator's decision delegation offers its answer tool (#2878).
+            from app.services.builtin_tools.decision_delegate import (
+                build_decision_delegate_tools,
+                holds_delegation,
+            )
+
+            if await holds_delegation(db, agent.id):
+                composite.add_tools(*build_decision_delegate_tools(str(agent.id)))
 
         # --- Cross-run shared-state tools (built-in, opt-in) ---
         if "shared_state" in agent_builtin_tool_ids:
@@ -5379,18 +5626,8 @@ async def run_agent_chat(
             composite.add_tools(ch_defs, ch_exec)
 
         # --- Integration tools (built-in tools powered by bound integrations) ---
-        # Who may use which bound credential is decided once, for every run
-        # that builds an agent's integration tools for a person.
-        from app.services.integration_tools import resolve_agent_integration_bindings
-
-        _resolved_bindings = await resolve_agent_integration_bindings(
-            db,
-            agent,
-            None if is_anonymous_user else user_id,
-            company_automation=company_automation,
-            scope_headers=scope_headers,
-            inherited_template_picks=inherited_template_picks,
-        )
+        # ``_resolved_bindings``: resolved once above, before the prompt's
+        # "Connected integrations" block (#2939).
         effective_bindings: dict[str, str] = _resolved_bindings.bindings
         binding_origin_map: dict[str, str] = _resolved_bindings.origins
 
@@ -5406,7 +5643,7 @@ async def run_agent_chat(
         # restricted to what the chatting user may see and use.
         if session_integration_ids is not None and not is_anonymous_user:
             from app.services.integration_credentials import (
-                lent_integration_ids,
+                lent_ids_for,
                 resolve_session_integration_bindings,
                 session_integrations_withheld,
             )
@@ -5416,7 +5653,7 @@ async def run_agent_chat(
                 user_id,
                 session_integration_ids,
                 refused=_unshared_oauth_bindings,
-                lent_ids=lent_integration_ids(agent),
+                lent_ids=await lent_ids_for(db, agent, user_id),
                 lent_owner_id=agent.user_id,
                 # A company-managed agent uses company-managed integrations
                 # only, in every run type: a person's own integration named in
@@ -5433,20 +5670,17 @@ async def run_agent_chat(
             binding_origin_map = {
                 _provider: "session_override" for _provider in effective_bindings
             }
-        if pinned_integrations and not is_anonymous_user:
+        if _turn_pins:
             from app.services.integration_tools import pin_bindings
 
             _pinned = await pin_bindings(
                 db,
                 effective_bindings,
                 binding_origin_map,
-                {
-                    _provider: _integration
-                    for _provider, _integration in pinned_integrations.items()
-                    if allowed_integration_providers is None or _provider in allowed_integration_providers
-                },
+                _turn_pins,
                 acting_user_id=user_id,
                 used_providers=list(agent.integration_template_bindings or []),
+                usable=_usable_pins,
             )
             _withheld_integration_bindings = [
                 entry
@@ -6030,6 +6264,9 @@ async def run_agent_chat(
                                 )
 
                         _consult_msgs: list = []
+                        # The consulted turn's outcome: a schema violation it
+                        # could not correct is named in the answer (#2765).
+                        _consult_outcome: dict[str, Any] = {}
                         start_ts = datetime.now(UTC)
                         # This consult's own id on its frames: two consults of
                         # one agent at once are two consults on screen too.
@@ -6086,7 +6323,9 @@ async def run_agent_chat(
                                 question,
                                 allow_handover=_nested_handover,
                                 allowed_handover_types=_nested_types,
+                                for_no_one=_hands_down_no_one,
                                 session_output_schema=_call_schema,
+                                session_output_schema_from_caller=True,
                                 max_iterations_override=(
                                     PARENT_CONSULT_MAX_ITERATIONS if _asks_parent else None
                                 ),
@@ -6104,6 +6343,7 @@ async def run_agent_chat(
                                 },
                                 parent_run_id=_consult_run_id,
                                 messages_out=_consult_msgs,
+                                loop_outcome_out=_consult_outcome,
                                 on_event=_consult_on_event,
                                 # The consulted agent holds no thread of its
                                 # own, so an investigation it starts would be
@@ -6237,8 +6477,17 @@ async def run_agent_chat(
                             _return_text = consulted_text or ""
                             if _call_schema is not None:
                                 # The caller fixed the shape: the JSON answer
-                                # comes back whole, nothing appended to it.
-                                return f"[Response from {target.name}]:\n{_return_text}"
+                                # comes back whole, nothing appended to it. An
+                                # answer still off that shape says so on the
+                                # header line, before the JSON (#2765).
+                                _violation = ""
+                                if _consult_outcome.get("schema_errors"):
+                                    from app.services.structured_output import (
+                                        schema_violation_note,
+                                    )
+
+                                    _violation = f"[{schema_violation_note(_consult_outcome['schema_errors'], _consult_outcome.get('delivery_stop_reason'))}]\n"
+                                return f"[Response from {target.name}]:\n{_violation}{_return_text}"
                             # A cited answer says so, right where the model is
                             # about to write. On the first real run of the
                             # Deep Investigation Agent the consulting agent
@@ -6447,6 +6696,9 @@ async def run_agent_chat(
                     )
                     if _cycle_msg:
                         return _cycle_msg
+                    _contract_refusal = _transfer_contract_refusal(target)
+                    if _contract_refusal:
+                        return _contract_refusal
                     transfer_result["agent_id"] = str(target.id)
                     transfer_result["agent"] = target
                     transfer_result["reason"] = reason
@@ -7382,9 +7634,9 @@ async def run_agent_chat(
         # like the final-answer path — a turn that never delivers a
         # guardable segment never queries integrations or decrypts their
         # ``extra_config``.  Resolution derives from ``effective_bindings``
-        # — NOT ``integ_map``, which is frozen at the agent's direct
-        # bindings and misses integrations added by template resolution or
-        # swapped in by the web chat's ``session_integration_ids`` override — on a
+        # — NOT ``integ_map``, which holds what the turn's resolution listed
+        # and misses integrations swapped in by the web chat's
+        # ``session_integration_ids`` override or an account pin — on a
         # fresh short-lived session (the loop callback runs after the
         # request session released its pooled connection).  The
         # once-per-turn cache stays unresolved (``None``, not ``[]``) until
@@ -8001,6 +8253,8 @@ async def run_agent_chat(
                 on_event=_effective_on_event,
                 on_token=None if _mandatory_transfer_targets else _loop_on_token,
                 session_vars=_session_vars,
+                # The agent's opt-out of the $collected by-reference rule (#2686).
+                collected_free_text=bool((agent.config or {}).get("allow_collected_free_text")),
                 exit_tool_names=frozenset({"transfer_to_agent"}),
                 cancel_event=cancel_event,
                 steering_queue=steering_queue,
@@ -8548,17 +8802,45 @@ async def run_agent_chat(
             # repairing it would re-serialize a partial payload as a complete one.
             if response.content and not answer_cut_by_budget(response):
                 from app.services.structured_output import (
-                    deliver_json_answer_in_thread,
+                    SCHEMA_VIOLATION_STOP_REASON,
+                    deliver_json_answer_with_contract,
                 )
 
+                # A schema is a contract (#2765): an answer still off it after
+                # the repair gets one corrective re-prompt, and an answer still
+                # off it after that is delivered marked partial, never as a
+                # clean completion. A cancelled turn is not re-prompted.
+                _schema_reprompt = None
+                if (
+                    _effective_output_format == "json"
+                    and isinstance(_effective_output_schema, dict)
+                    and _effective_output_schema
+                    and not await _turn_was_cancelled(db, parent_run_id, cancel_event)
+                ):
+                    _schema_reprompt = functools.partial(
+                        _reprompt_for_schema,
+                        loop_kwargs,
+                        _structured_output_kwarg,
+                        _count_in_trace,
+                    )
                 # In a thread: repairing a large answer is CPU-bound and would
                 # block the worker's event loop (and its health probe).
-                response.content = await deliver_json_answer_in_thread(
+                _delivery = await deliver_json_answer_with_contract(
                     response.content,
                     _effective_output_format,
                     _effective_output_schema,
                     log_context=f"agent {agent.id}",
+                    reprompt=_schema_reprompt,
                 )
+                response.content = _delivery.content
+                if _delivery.schema_errors:
+                    # A payload a repair would have cut is output_invalid (#3376),
+                    # schema-less answers included; one off its schema is
+                    # schema_violation.
+                    response.stop_reason = _delivery.stop_reason or SCHEMA_VIOLATION_STOP_REASON
+                    if loop_outcome_out is not None:
+                        loop_outcome_out["schema_errors"] = list(_delivery.schema_errors)
+                        loop_outcome_out["delivery_stop_reason"] = response.stop_reason
 
             # ── Pipeline: FINALIZE stage ─────────────────────────────────
             # Not on a cancelled turn: this loads and runs a tool.
@@ -8666,6 +8948,13 @@ async def run_agent_chat(
                         user_id=user_id,
                         merge_usage=_count_in_trace,
                     )
+                if _mt_target and (_mt_refusal := _transfer_contract_refusal(_mt_target)):
+                    # The answer already holds the caller's contract: it is
+                    # delivered rather than handed to a target that opted out.
+                    logger.info(
+                        "Mandatory transfer to agent %s skipped: %s", _mt_target.id, _mt_refusal
+                    )
+                    _mt_target = None
                 if _mt_target:
                     transfer_result["agent_id"] = str(_mt_target.id)
                     transfer_result["agent"] = _mt_target
@@ -8711,6 +9000,25 @@ async def run_agent_chat(
                     logger.warning(
                         "Skipping post-loop transfer (cycle detected): %s",
                         _post_cycle_msg,
+                    )
+                    transfer_result.clear()
+
+            # A caller's schema is checked against the target as it is NOW:
+            # its owner may have turned the opt-in off since the tool (or
+            # the mandatory routing) accepted it, and the turn below runs on
+            # the row re-read from the database.
+            if transfer_result and session_output_schema_from_caller:
+                _fresh_target = (
+                    await db.execute(
+                        select(Agent).where(Agent.id == uuid.UUID(transfer_result["agent_id"]))
+                    )
+                ).scalar_one_or_none() or transfer_result["agent"]
+                _late_refusal = _transfer_contract_refusal(_fresh_target)
+                if _late_refusal:
+                    logger.info(
+                        "Skipping transfer to agent %s: %s",
+                        transfer_result["agent_id"],
+                        _late_refusal,
                     )
                     transfer_result.clear()
 
@@ -8840,6 +9148,7 @@ async def run_agent_chat(
                         history,
                         user_message,
                         allow_handover=_next_depth < _TRANSFER_MAX_DEPTH,
+                        for_no_one=_hands_down_no_one,
                         conversation_id=conversation_id,
                         handover_context={
                             "type": "transfer",
@@ -8875,6 +9184,14 @@ async def run_agent_chat(
                         cancel_event=cancel_event,
                         # Chained hops record their own occurrences too.
                         handovers_out=handovers_out,
+                        # The target's answer IS this turn's answer, so it
+                        # answers in this turn's output contract: a flow's
+                        # wired Structured output replaces the target's own
+                        # format as it replaced this agent's, and a caller's
+                        # per-call schema reaches a target that opted in
+                        # (``_transfer_contract_refusal`` refused any other).
+                        session_output_schema=session_output_schema,
+                        session_output_schema_from_caller=session_output_schema_from_caller,
                         # Parent request already metered — do not
                         # double-count the nested transfer (OBS-3).
                         meter_quota=False,
@@ -9160,13 +9477,17 @@ async def run_agent_chat(
                 )
 
                 # Resolve from the FINAL effective bindings, not
-                # ``integ_map`` (frozen at the direct bindings): a
-                # template-resolved or session-selected platform's
-                # absolute /dashboard links must be guarded too.
+                # ``integ_map`` (what the resolution listed): a
+                # session-selected or pinned platform's absolute
+                # /dashboard links must be guarded too.
+                # A structured JSON answer is guarded value by value, like a
+                # repaired assignment payload, within its schema (#3519).
                 result = await finalize_platform_links(
                     result,
                     lambda: collect_platform_link_bases(db, effective_bindings),
                     conversation_id=conversation_id,
+                    json_payload=_effective_output_format == "json",
+                    schema=_effective_output_schema if isinstance(_effective_output_schema, dict) else None,
                 )
 
             # ── Prompt guards on the answer ────────────────────

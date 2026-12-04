@@ -507,10 +507,14 @@ async def _apply(
     # Members: resolve, then create what is missing, then place them.
     resolved: dict[str, Agent] = {}
     created: set[str] = set()
+    # The references this platform could not resolve: a fleet row already
+    # naming one stays as it is (a partial apply leaves them out, never removes them).
+    unresolved_refs: list[tuple[str | None, uuid.UUID | None]] = []
     for member in body.get("members") or []:
         key = str(member["key"]).strip()
         agent, how = await _resolve_member(db, user, user_group_ids, key, member, plan)
         if agent is None:
+            unresolved_refs.append(_member_ref(key, member))
             continue
         resolved[key] = agent
         if how == "create":
@@ -519,10 +523,14 @@ async def _apply(
     rows = await fleet_members(db, fleet.id)
     homes = {r.agent_id: r for r in rows if r.role == FLEET_ROLE_MEMBER}
     wanted_ids = {a.id for a in resolved.values()}
+    kept_ids = wanted_ids | await _ids_named_by(db, Agent, set(homes) - wanted_ids, unresolved_refs)
 
-    if fleet.orchestrator_agent_id is not None and fleet.orchestrator_agent_id not in wanted_ids:
+    if fleet.orchestrator_agent_id is not None and fleet.orchestrator_agent_id not in kept_ids:
         await set_orchestrator(db, fleet, None)
     for agent_id, row in list(homes.items()):
+        if agent_id in kept_ids and agent_id not in wanted_ids:
+            plan.add("member", str(agent_id), "unchanged", "its reference is unresolved; kept as it is")
+            continue
         if agent_id not in wanted_ids:
             await remove_member(db, fleet, row.id)
             plan.add("member", str(agent_id), "remove", "not in the spec; the agent is kept")
@@ -577,9 +585,15 @@ async def _apply(
 
     orchestrator_key = body.get("orchestrator")
     target = resolved.get(str(orchestrator_key)) if orchestrator_key else None
-    if orchestrator_key and target is None:
-        plan.warnings.append(f"orchestrator '{orchestrator_key}' is not resolved; the fleet has none")
     wanted_orchestrator = target.id if target is not None else None
+    if orchestrator_key and target is None:
+        if fleet.orchestrator_agent_id is not None:
+            # Left out like any unresolved reference: the fleet keeps its
+            # current orchestrator (a member removed above no longer is one).
+            plan.warnings.append(f"orchestrator '{orchestrator_key}' is not resolved; the fleet keeps its current one")
+            wanted_orchestrator = fleet.orchestrator_agent_id
+        else:
+            plan.warnings.append(f"orchestrator '{orchestrator_key}' is not resolved; the fleet has none")
     if fleet.orchestrator_agent_id != wanted_orchestrator:
         await set_orchestrator(db, fleet, wanted_orchestrator)
         plan.add("fleet", fleet.slug, "update", "orchestrator")
@@ -738,6 +752,28 @@ async def _workspace_for(
     return workspace
 
 
+def _member_ref(key: str, member: dict[str, Any]) -> tuple[str | None, uuid.UUID | None]:
+    """The slug and id a spec member names its agent by (:func:`_resolve_member`)."""
+    agent_section = member.get("agent") or {}
+    ref = agent_section.get("ref") if isinstance(agent_section.get("ref"), dict) else None
+    return str((ref or {}).get("slug") or key), _safe_uuid((ref or {}).get("id")) if (ref or {}).get("id") else None
+
+
+async def _ids_named_by(
+    db: AsyncSession,
+    model: type[Agent] | type[Fleet],
+    candidates: set[uuid.UUID],
+    refs: list[tuple[str | None, uuid.UUID | None]],
+) -> set[uuid.UUID]:
+    """Which of *candidates* (agent or fleet ids) an unresolved reference names, by id or slug."""
+    if not candidates or not refs:
+        return set()
+    ref_ids = {i for _, i in refs if i is not None}
+    ref_slugs = {s for s, _ in refs if s}
+    rows = (await db.execute(select(model.id, model.slug).where(model.id.in_(candidates)))).all()
+    return {row_id for row_id, slug in rows if row_id in ref_ids or slug in ref_slugs}
+
+
 async def _resolve_member(
     db: AsyncSession,
     user: User,
@@ -879,6 +915,8 @@ async def _apply_connected(
     by_agent = {r.agent_id: r for r in rows if r.agent_id is not None}
     by_fleet = {r.target_fleet_id: r for r in rows if r.target_fleet_id is not None}
     kept: set[uuid.UUID] = set()
+    unresolved_agents: list[tuple[str | None, uuid.UUID | None]] = []
+    unresolved_fleets: list[tuple[str | None, uuid.UUID | None]] = []
     for link in body.get("connected") or []:
         # A setting absent from the entry inherits the fleet default (None).
         raw_instruction = link.get("collaboration_instruction")
@@ -908,6 +946,8 @@ async def _apply_connected(
             label = str(ref.get("slug") or ref.get("id"))
         if agent is None and target is None:
             plan.unresolved.append(f"connected '{label}' is not visible to you")
+            missing = (str(ref["slug"]) if ref.get("slug") else None, _safe_uuid(ref.get("id")))
+            (unresolved_agents if isinstance(link.get("agent"), dict) else unresolved_fleets).append(missing)
             continue
         row = by_agent.get(agent.id) if agent is not None else by_fleet.get(target.id)  # type: ignore[union-attr]
         if row is None:
@@ -928,8 +968,13 @@ async def _apply_connected(
             else:
                 plan.add("connected", label, "unchanged")
         kept.add(row.id)
+    # A link whose reference is unresolved stays as it is: hidden from this
+    # person is not absent from the spec.
+    kept_targets = await _ids_named_by(db, Agent, set(by_agent), unresolved_agents) | await _ids_named_by(
+        db, Fleet, set(by_fleet), unresolved_fleets
+    )
     for row in rows:
-        if row.id not in kept:
+        if row.id not in kept and (row.agent_id or row.target_fleet_id) not in kept_targets:
             await remove_member(db, fleet, row.id)
             plan.add("connected", str(row.agent_id or row.target_fleet_id), "remove")
 

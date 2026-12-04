@@ -78,6 +78,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.agent import Agent
 from app.models.fleet import Fleet, FleetMember
 from app.services.fleet_doc_findings import (
+    SETUP_FACETS,
     clean_findings,
     dismissal_print,
     dismissal_record,
@@ -87,6 +88,7 @@ from app.services.fleet_doc_findings import (
     lapsed_points,
     member_key,
     settled_dismissals,
+    unsettled,
     visible_findings,
     with_lapsed,
     with_restored,
@@ -523,6 +525,8 @@ def member_fingerprints(
             facet_key("", "config"): _print([*fleet_card, *fleet_tools, *fleet_rest]),
         }
     )
+    # The fleet's own setup without its card (#2920): a fleet wording edit lapses no setup dismissal.
+    prints.update({facet_key("", f): _print([*fleet_tools, *fleet_rest]) for f in SETUP_FACETS})
     for row in rows:
         if row.agent_id is None or row.role != "member":
             continue
@@ -576,6 +580,20 @@ def member_fingerprints(
             row.organization_scope,
         ]
         facets = {"card": _print(card), "tools": _print(tools), "config": _print([card, tools, rest])}
+        # The field each good-practice point is about (#2920): a persona or description wording edit lapses
+        # none of them, only a change of that field does.
+        handovers = [getattr(agent, "handover_agent_ids", None), getattr(agent, "handover_types", None)]
+        chat = [getattr(agent, "disable_chat", None)]
+        knowledge = [getattr(agent, "knowledge_base_ids", None), getattr(agent, "knowledge_base_permissions", None)]
+        facets.update(
+            {
+                "handovers": _print(handovers),
+                "chat": _print(chat),
+                "automations": _print(tools["automations"]),
+                "knowledge": _print(knowledge),
+                "setup": _print([tools, handovers, chat, knowledge, rest]),
+            }
+        )
         for name in (agent.name, getattr(agent, "slug", None)):
             if name:
                 prints[member_key(name)] = value
@@ -591,13 +609,15 @@ async def settle_dismissals(db: AsyncSession, fleet: Fleet) -> bool:
     """Move *fleet*'s holding dismissals of the former shape to their facet print, before a member edit (#12181).
 
     A dismissal recorded before #12099 compares the member's whole print, role label, parent and exposure
-    included: settled while it still holds, a role label, parent or exposure edit no longer lapses it.
+    included: settled while it still holds, a role label, parent or exposure edit no longer lapses it. A
+    good-practice dismissal stored on ``config`` (card included) moves to the field it is about (#2920),
+    so a persona wording edit no longer lapses it.
     Answers whether the documentation changed; the caller commits. No model call.
     """
     doc = getattr(fleet, "documentation", None)
     stored = doc if isinstance(doc, dict) and isinstance(doc.get("sections"), dict) else None
     records = [d for d in (stored or {}).get("dismissed_findings") or [] if isinstance(d, dict)]
-    if stored is None or not any(d.get("id") and not d.get("print_facet") for d in records):
+    if stored is None or not any(unsettled(d) for d in records):
         return False
     settled, changed = settled_dismissals(records, await current_member_fingerprints(db, fleet))
     if changed:

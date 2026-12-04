@@ -28,15 +28,16 @@ from __future__ import annotations
 import json
 import uuid
 from collections.abc import Mapping, Sequence
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import String, cast, func, select
+from sqlalchemy import String, case, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.organization_asset import (
     OrganizationAsset,
     OrganizationAssetSoftware,
+    OrganizationAssetSource,
     OrganizationSoftware,
     OrganizationSoftwareDependency,
     OrganizationSoftwareVersion,
@@ -49,6 +50,7 @@ from app.models.organization_asset_record import (
 )
 from app.services import organization_asset_store as store
 from app.services import organization_software_store as software_store
+from app.services.ctem_case_versions import keys_match, publisher_key
 from app.services.ctem_fixed_version import compare_versions
 
 #: Rows one page answers by default and at most.
@@ -61,6 +63,11 @@ MAX_BUCKETS = 100
 MAX_RANGE_VERSIONS = 5000
 #: How far a dependency walk goes (versions reached).
 MAX_WALK = software_store.MAX_WALK
+#: How many software one product name is read against at most before the match is decided (#2748).
+MAX_PRODUCT_CANDIDATES = 1000
+#: How many software a miss names as near matches (``similar_products``) and a hit names (``products_matched``).
+MAX_SIMILAR = 10
+MAX_PRODUCTS_NAMED = 20
 
 #: Fields an asset aggregation groups by: the asset's merged fields, plus ``source``.
 ASSET_GROUP_FIELDS: tuple[str, ...] = (
@@ -71,8 +78,14 @@ ASSET_GROUP_FIELDS: tuple[str, ...] = (
     "os_family",
     "environment",
     "owner",
+    "status",
     "source",
+    "last_seen_age",
 )
+#: The buckets of ``last_seen_age``: days since the newest sighting by any source, upper bound included.
+LAST_SEEN_AGE_BUCKETS: tuple[tuple[str, int], ...] = (("0-7d", 7), ("8-30d", 30), ("31-90d", 90))
+LAST_SEEN_OLDER = "over-90d"
+LAST_SEEN_NEVER = "never"
 #: Fields a software aggregation groups by.
 SOFTWARE_GROUP_FIELDS: tuple[str, ...] = ("software_type", "vendor", "origin", "cpe_state")
 
@@ -125,6 +138,7 @@ def _filters(
     subcategory: Sequence[str] | str = (),
     source: Sequence[str] | str = (),
     group: Sequence[str] | str = (),
+    status: Sequence[str] | str = (),
 ) -> dict[str, list[str]]:
     out: dict[str, list[str]] = {}
     for name, value in (
@@ -135,6 +149,7 @@ def _filters(
         ("subcategory", subcategory),
         ("source", source),
         ("group", group),
+        ("status", status),
     ):
         values = [value] if isinstance(value, str) else list(value or ())
         values = [str(v).strip() for v in values if str(v or "").strip()]
@@ -199,9 +214,10 @@ async def get_asset(
     """One asset by id, 8+ hex prefix or exact identifier, with its software page, groups and primary assets."""
     from app.services.ctem_primary_assets import asset_primary_assets
 
-    asset_id = await _resolve_asset(db, organization_id, asset)
-    if asset_id is None:
+    resolved = await _resolve_asset(db, organization_id, asset)
+    if resolved is None:
         return None
+    asset_id, match_kind, matches = resolved
     detail = await store.get_asset(
         db,
         organization_id,
@@ -213,17 +229,33 @@ async def get_asset(
         return None
     detail["groups"] = await _asset_groups(db, organization_id, asset_id)
     detail["primary_assets"] = await asset_primary_assets(db, organization_id, asset_id)
+    # How the asked value named it (#2803): an id, or the identifier tier that answered, and how many
+    # assets that tier holds, so a weak or shared reading is never read as an exact hit.
+    detail["match_kind"] = match_kind
+    if matches > 1:
+        detail["ambiguous"] = True
+        detail["matches"] = matches
     return detail
 
 
-async def _resolve_asset(db: AsyncSession, organization_id: uuid.UUID, ref: str) -> uuid.UUID | None:
+async def _resolve_asset(db: AsyncSession, organization_id: uuid.UUID, ref: str) -> tuple[uuid.UUID, str, int] | None:
+    """``(asset id, match_kind, matches)`` for *ref*: an id, an 8+ hex prefix or an identifier (#2803)."""
     text = str(ref or "").strip()
     if not text:
         return None
-    try:
-        return uuid.UUID(text)
-    except ValueError:
-        pass
+    if (exact := store.record_reference(text)) is not None:
+        # An asset id answers as is; a source record id (what the change log names) answers its merged asset (#2702).
+        is_asset = (
+            await db.execute(
+                select(OrganizationAsset.id).where(
+                    OrganizationAsset.organization_id == organization_id, OrganizationAsset.id == exact
+                )
+            )
+        ).first()
+        if is_asset is not None:
+            return exact, "id", 1
+        record_asset = (await store.assets_of_records(db, organization_id, [exact])).get(exact)
+        return (record_asset, "reference", 1) if record_asset is not None else None
     prefix = store.id_prefix(text)
     if prefix is not None:
         rows = (
@@ -237,17 +269,17 @@ async def _resolve_asset(db: AsyncSession, organization_id: uuid.UUID, ref: str)
             )
         ).all()
         if len(rows) == 1:
-            return uuid.UUID(str(rows[0][0]))
+            return uuid.UUID(str(rows[0][0])), "id", 1
     found = await store.find_assets_by_identifier(db, organization_id, [text])
     hit = found.get(text)
-    return uuid.UUID(hit["id"]) if hit else None
+    return (uuid.UUID(hit["id"]), str(hit["match_kind"]), int(hit["matches"])) if hit else None
 
 
 async def _asset_groups(db: AsyncSession, organization_id: uuid.UUID, asset_id: uuid.UUID) -> list[dict[str, str]]:
     grp, member, rec = OrganizationAssetGroup, OrganizationAssetGroupMember, OrganizationAssetRecord
     rows = (
         await db.execute(
-            select(grp.id, grp.name, grp.source)
+            select(grp.id, grp.name, grp.source, grp.external_id)
             .join(member, member.group_id == grp.id)
             .join(rec, rec.id == member.record_id)
             .where(grp.organization_id == organization_id, rec.asset_id == asset_id)
@@ -255,14 +287,54 @@ async def _asset_groups(db: AsyncSession, organization_id: uuid.UUID, asset_id: 
             .order_by(grp.name)
         )
     ).all()
-    return [{"id": str(gid), "name": str(name), "source": str(source)} for gid, name, source in rows]
+    return [
+        {"id": str(gid), "name": str(name), "source": str(source), "source_id": str(external_id)}
+        for gid, name, source, external_id in rows
+    ]
+
+
+async def group_source_id(
+    db: AsyncSession, group_ref: str, *, source: str, organization_id: uuid.UUID | None = None
+) -> str | None:
+    """The *source*'s own id of the inventory asset group *group_ref* names (its inventory id), else ``None`` (#2714).
+
+    A source module's tools take the source's id, never the inventory row id: this maps one to the
+    other for a group synced from *source*. *organization_id* defaults to the primary organization.
+    """
+    try:
+        group_id = uuid.UUID(str(group_ref or "").strip())
+    except ValueError:
+        return None
+    if organization_id is None:
+        from app.services.organization_context import current_version
+
+        organization_id = getattr(await current_version(db), "organization_id", None)
+        if not isinstance(organization_id, uuid.UUID):
+            return None
+    grp = OrganizationAssetGroup
+    value = (
+        await db.execute(
+            select(grp.external_id).where(
+                grp.organization_id == organization_id, grp.id == group_id, grp.source == source
+            )
+        )
+    ).scalar()
+    return str(value) if value else None
 
 
 async def lookup_assets(db: AsyncSession, organization_id: uuid.UUID, values: Sequence[str]) -> dict[str, Any]:
-    """The asset each value names (hostname, FQDN, IP, MAC, ``source:external_id`` or exact name)."""
+    """The asset each value names (hostname, FQDN, IP, MAC, ``source:external_id``, a record id or exact name).
+
+    Each found entry says its ``match_kind`` and ``ambiguous`` (#2803). An FQDN no asset holds is
+    ``not_found`` even when its first label is a hostname; those assets are listed under
+    ``possible_matches`` only, never answered.
+    """
     asked = [str(v).strip() for v in values if str(v or "").strip()][: store.MAX_LOOKUP_KEYS]
-    found = await store.find_assets_by_identifier(db, organization_id, asked)
-    return {"found": found, "not_found": [v for v in asked if v not in found]}
+    looked = await store.match_assets_by_identifier(db, organization_id, asked)
+    answer: dict[str, Any] = {"found": looked.found, "not_found": [v for v in asked if v not in looked.found]}
+    if looked.possible:
+        answer["possible_matches"] = looked.possible
+    return answer
 
 
 # ── Software ──────────────────────────────────────────────────────────────
@@ -349,6 +421,72 @@ async def _resolve_software(db: AsyncSession, organization_id: uuid.UUID, ref: s
     return rows[0][0] if len(rows) == 1 else None
 
 
+def _like_escape(text: str) -> str:
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+async def _software_named(
+    db: AsyncSession, organization_id: uuid.UUID, product: str, vendor: str
+) -> list[tuple[uuid.UUID, str]]:
+    """The software a product name stands for, ``(id, name)`` (#2748).
+
+    A software id (the id :func:`search_software` answers) names that software. A name matches
+    a software whose product key is the name, or by the rule a CTEM case reads
+    (``ctem_case_versions.keys_match``): behind its publisher (``thunderbird`` is vendor
+    ``Mozilla`` product ``Mozilla Thunderbird``) and without the trailing architecture, locale
+    and version qualifiers device inventories write (``Mozilla Thunderbird (x64 fr)``,
+    ``Oracle VirtualBox 7.2.6``). An edition word is not a qualifier: ``Mozilla Thunderbird ESR``
+    is not ``Mozilla Thunderbird``. One bounded read, then the match on the candidates.
+    """
+    soft = OrganizationSoftware
+    where: list[Any] = [soft.organization_id == organization_id]
+    if vendor.strip():
+        where.append(soft.vendor_key == _key(vendor))
+    text = product.strip()
+    try:
+        software_id = uuid.UUID(text)
+    except ValueError:
+        software_id = None
+    if software_id is not None:
+        by_id = (await db.execute(select(soft.id, soft.name).where(*where, soft.id == software_id))).all()
+        return [(row[0], str(row[1] or "")) for row in by_id]
+    key = _key(text)
+    needle = _like_escape(key)
+    rows = (
+        await db.execute(
+            select(soft.id, soft.name, soft.vendor, soft.product_key)
+            .where(
+                *where,
+                or_(
+                    soft.product_key == key,
+                    soft.product_key.like(needle + " %", escape="\\"),
+                    soft.product_key.like("% " + needle, escape="\\"),
+                    soft.product_key.like("% " + needle + " %", escape="\\"),
+                ),
+            )
+            .order_by(soft.name_key, soft.id)
+            .limit(MAX_PRODUCT_CANDIDATES)
+        )
+    ).all()
+    return [
+        (sid, str(name or ""))
+        for sid, name, row_vendor, product_key in rows
+        if product_key == key or keys_match(key, publisher_key(row_vendor), str(product_key or ""))
+    ]
+
+
+async def _similar_products(
+    db: AsyncSession, organization_id: uuid.UUID, product: str, vendor: str
+) -> list[dict[str, str]]:
+    """The software a name merely contains (:func:`search_software`), named when nothing matched (#2748)."""
+    if not product.strip():
+        return []
+    found = await software_store.list_software(
+        db, organization_id, q=product.strip(), vendor=vendor.strip(), limit=MAX_SIMILAR
+    )
+    return [{"id": str(item["id"]), "name": str(item["name"])} for item in found.items]
+
+
 def version_in_range(
     version: str,
     *,
@@ -397,8 +535,13 @@ async def find_assets_running(
     Windows hosts running X below Y" is one call. Each row carries the asset's criticality,
     internet_facing and os_family and the primary assets it supports (directly or through a group).
 
-    The software is named by *product* (and *vendor*) or by a product-level *cpe*. *version*
-    is an exact version; *min_version* / *max_version* a range (``1.2 <= v < 1.4`` by default).
+    The software is named by *product* (and *vendor*) or by a product-level *cpe*. *product*
+    may be a software id; a name also matches the product behind its publisher and without
+    the trailing architecture, locale and version qualifiers a device inventory writes
+    (``Mozilla Thunderbird (x64 fr)``, ``Oracle VirtualBox 7.2.6``), the software matched
+    named in ``products_matched``. A name that matches nothing answers the software it merely
+    contains in ``similar_products``, so a naming miss never reads as "nobody runs it" (#2748).
+    *version* is an exact version; *min_version* / *max_version* a range (``1.2 <= v < 1.4`` by default).
     Version comparison is semantic (``1.10`` > ``1.9``); a version that is not comparable
     (``unknown``, a build tag) is listed in ``uncomparable`` and never counted inside a range.
     With *through_dependencies*, an asset whose installed software needs a matching version
@@ -407,13 +550,26 @@ async def find_assets_running(
     if not (product.strip() or cpe.strip()):
         raise QueryError("name the software: product (and vendor), or a cpe")
     ver, soft = OrganizationSoftwareVersion, OrganizationSoftware
+    size, start = _limit(limit), _offset(offset)
     where = [ver.organization_id == organization_id, soft.organization_id == organization_id]
+    named: list[tuple[uuid.UUID, str]] = []
     if cpe.strip():
         where.append(soft.cpe == software_store.product_cpe(cpe.strip()))
     else:
-        where.append(soft.product_key == _key(product))
-        if vendor.strip():
-            where.append(soft.vendor_key == _key(vendor))
+        named = await _software_named(db, organization_id, product, vendor)
+        if not named:
+            return page(
+                [],
+                total=0,
+                offset=start,
+                limit=size,
+                versions_matched=0,
+                uncomparable=[],
+                truncated=False,
+                products_matched=[],
+                similar_products=await _similar_products(db, organization_id, product, vendor),
+            )
+        where.append(soft.id.in_([sid for sid, _name in named]))
     candidates = (
         await db.execute(
             select(ver.id, ver.version, soft.name)
@@ -447,12 +603,13 @@ async def find_assets_running(
             uncomparable.append(value)
         elif inside:
             matched.append(version_id)
-    size, start = _limit(limit), _offset(offset)
-    extra = {
+    extra: dict[str, Any] = {
         "versions_matched": len(matched),
         "uncomparable": sorted(set(uncomparable))[:50],
         "truncated": truncated,
     }
+    if named:
+        extra["products_matched"] = sorted({name for _sid, name in named})[:MAX_PRODUCTS_NAMED]
     if not matched:
         return page([], total=0, offset=start, limit=size, **extra)
     # Which matched version each reached version leads back to: the reverse dependency walk.
@@ -567,11 +724,19 @@ async def aggregate_inventory(
     entity: str = "assets",
     group_by: str = "category",
     query: str = "",
+    unseen_for_days: int | None = None,
+    now: datetime | None = None,
     **filters: Any,
 ) -> dict[str, Any]:
-    """Counts of assets (or software) per value of one field, computed by PostgreSQL."""
+    """Counts of assets (or software) per value of one field, computed by PostgreSQL.
+
+    ``last_seen_age`` buckets the assets by the days since their newest sighting by any source
+    (``never``: no source dated one). *unseen_for_days* keeps the assets no source has seen for
+    that many days, never-seen included: the stale assets.
+    """
     entity = (entity or "assets").strip().lower()
     field = (group_by or "").strip().lower()
+    at = now or datetime.now(UTC)
     if entity == "software":
         if field not in SOFTWARE_GROUP_FIELDS:
             raise QueryError(f"software group_by is one of: {', '.join(SOFTWARE_GROUP_FIELDS)}")
@@ -591,6 +756,29 @@ async def aggregate_inventory(
     if field not in ASSET_GROUP_FIELDS:
         raise QueryError(f"assets group_by is one of: {', '.join(ASSET_GROUP_FIELDS)}")
     where = store._asset_where(organization_id, q=str(query or ""), filters=_filters(**filters))
+    if unseen_for_days is not None:
+        try:
+            days = int(unseen_for_days)
+        except (TypeError, ValueError):
+            raise QueryError("unseen_for_days is a whole number of days") from None
+        if days < 0:
+            raise QueryError("unseen_for_days is 0 or more")
+        where.append(OrganizationAsset.id.not_in(_seen_since(organization_id, at - timedelta(days=days))))
+    if field == "last_seen_age":
+        newest = _newest_sighting(organization_id)
+        bucket = _age_bucket(newest.c.seen, at)
+        rows = (
+            await db.execute(
+                select(bucket, func.count())
+                .select_from(OrganizationAsset)
+                .outerjoin(newest, newest.c.asset_id == OrganizationAsset.id)
+                .where(*where)
+                .group_by(bucket)
+            )
+        ).all()
+        order = [label for label, _ in LAST_SEEN_AGE_BUCKETS] + [LAST_SEEN_OLDER, LAST_SEEN_NEVER]
+        counted = {str(v): int(c) for v, c in rows}
+        return _buckets([(b, counted[b]) for b in order if b in counted], entity, field)
     if field == "source":
         rec = OrganizationAssetRecord
         rows = (
@@ -602,6 +790,16 @@ async def aggregate_inventory(
                 .order_by(func.count(func.distinct(rec.asset_id)).desc(), rec.source)
             )
         ).all()
+        # One asset merged from several sources sits in one bucket per source: the
+        # total is the distinct asset count, never the bucket sum.
+        distinct = (
+            await db.execute(
+                select(func.count(func.distinct(rec.asset_id)))
+                .join(OrganizationAsset, OrganizationAsset.id == rec.asset_id)
+                .where(*where)
+            )
+        ).scalar() or 0
+        return _buckets(rows, entity, field, distinct_total=int(distinct))
     else:
         value = func.coalesce(store._field_value(field), "")
         rows = (
@@ -616,16 +814,46 @@ async def aggregate_inventory(
     return _buckets(rows, entity, field)
 
 
-def _buckets(rows: Sequence[Any], entity: str, field: str) -> dict[str, Any]:
+def _seen_since(organization_id: uuid.UUID, cutoff: datetime) -> Any:
+    """The assets one of whose sources saw them at or after *cutoff*."""
+    src = OrganizationAssetSource
+    return select(src.asset_id).where(src.organization_id == organization_id, src.last_seen_at >= cutoff)
+
+
+def _newest_sighting(organization_id: uuid.UUID) -> Any:
+    """Per asset, the newest ``last_seen_at`` of its sources (a subquery: ``asset_id``, ``seen``)."""
+    src = OrganizationAssetSource
+    return (
+        select(src.asset_id.label("asset_id"), func.max(src.last_seen_at).label("seen"))
+        .where(src.organization_id == organization_id)
+        .group_by(src.asset_id)
+        .subquery()
+    )
+
+
+def _age_bucket(seen: Any, at: datetime) -> Any:
+    """The ``last_seen_age`` bucket of a sighting column, as a SQL CASE."""
+    whens = [(seen.is_(None), LAST_SEEN_NEVER)]
+    whens += [(seen >= at - timedelta(days=days), label) for label, days in LAST_SEEN_AGE_BUCKETS]
+    return case(*whens, else_=LAST_SEEN_OLDER)
+
+
+def _buckets(rows: Sequence[Any], entity: str, field: str, *, distinct_total: int | None = None) -> dict[str, Any]:
+    """The bucket page; ``distinct_total`` marks a multi-valued field, whose buckets overlap."""
     kept = [{"value": str(v) if v not in (None, "") else "(not set)", "count": int(c)} for v, c in rows]
     other = sum(int(str(b["count"])) for b in kept[MAX_BUCKETS:])
-    return {
+    bucket_sum = sum(int(c) for _, c in rows)
+    out: dict[str, Any] = {
         "entity": entity,
         "group_by": field,
         "buckets": kept[:MAX_BUCKETS],
         "other": other,
-        "total": sum(b["count"] for b in kept),
+        "total": bucket_sum if distinct_total is None else distinct_total,
     }
+    if distinct_total is not None:
+        out["bucket_sum"] = bucket_sum
+        out["multi_valued"] = True
+    return out
 
 
 async def list_asset_groups(
@@ -646,7 +874,7 @@ async def list_asset_groups(
     counts = select(member.group_id, func.count().label("members")).group_by(member.group_id).subquery()
     rows = (
         await db.execute(
-            select(grp.id, grp.name, grp.source, func.coalesce(counts.c.members, 0))
+            select(grp.id, grp.name, grp.source, grp.external_id, func.coalesce(counts.c.members, 0))
             .outerjoin(counts, counts.c.group_id == grp.id)
             .where(*where)
             .order_by(grp.name_key, grp.id)
@@ -654,9 +882,16 @@ async def list_asset_groups(
             .limit(size)
         )
     ).all()
+    # source_id: the id the source module's own tools take (an OpenAEV asset_group_id), never ``id`` (#2714).
     items = [
-        {"id": str(gid), "name": str(name), "source": str(source), "members": int(members)}
-        for gid, name, source, members in rows
+        {
+            "id": str(gid),
+            "name": str(name),
+            "source": str(source),
+            "source_id": str(external_id),
+            "members": int(members),
+        }
+        for gid, name, source, external_id, members in rows
     ]
     return page(items, total=int(total), offset=start, limit=size)
 

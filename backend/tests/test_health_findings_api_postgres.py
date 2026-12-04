@@ -141,7 +141,7 @@ async def test_a_manager_sees_only_the_findings_of_the_agents_they_manage(xtm_on
     assert [card["module"] for card in overview["modules"]] == ["agents", "fleets"]
     assert overview["scope"] == "managed"
     assert [(item["subject_name"], item["severity"]) for item in listing["items"]] == [("Mine", "warning")]
-    assert module_only == {"items": [], "total": 0}
+    assert module_only == {"items": [], "total": 0, "tenants": []}
     assert history == []
 
 

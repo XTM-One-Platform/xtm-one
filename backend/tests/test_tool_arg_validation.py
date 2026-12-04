@@ -559,7 +559,10 @@ async def test_session_var_injected_call_skips_validation(_quiet_langfuse):
     )
     results = [m for m in messages if m.role == "tool" and m.tool_call_id == "c1"]
     assert len(results) == 1
-    assert results[0].content == "stored"
+    # The receipt of the by-reference resolution follows the tool's own text (#2686).
+    stored, _, receipt = results[0].content.partition("\n\nResolved by reference:\n")
+    assert stored == "stored"
+    assert "$collected" in receipt
 
 
 @pytest.mark.asyncio
@@ -675,7 +678,10 @@ async def test_scalar_session_injection_is_validated_and_native(_quiet_langfuse)
     assert executed == ["rule-0"]
     results = [m for m in messages if m.role == "tool" and m.tool_call_id == "c1"]
     assert len(results) == 1
-    assert results[0].content == "stored"
+    # The receipt of the by-reference resolution follows the tool's own text (#2686).
+    stored, _, receipt = results[0].content.partition("\n\nResolved by reference:\n")
+    assert stored == "stored"
+    assert "$collected" in receipt
 
 
 def _executor_with_named_items() -> tuple[CompositeToolExecutor, list]:

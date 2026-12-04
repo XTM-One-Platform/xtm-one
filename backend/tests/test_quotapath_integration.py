@@ -9,7 +9,7 @@ import pytest
 
 from app.api.v1.integration_catalog import PROVIDER_CATALOG, build_dummy_token
 from app.integrations.providers import quotapath
-from app.integrations.providers.quotapath import _client, _tools, events
+from app.integrations.providers.quotapath import _client, _payouts, _tools, events
 from app.services.integration_read_only import integration_tool_access, withhold_write_tools
 from app.services.integration_tools import PROVIDER_TOOLS
 from app.tools.base import CallableToolExecutor
@@ -98,6 +98,79 @@ PAYOUTS = {
             "date": "2026-10-02",
             "value": 200.0,
             "updated_ts": 102,
+        },
+    ],
+}
+
+#: ``ExternalUnresolved`` rows: value is what was paid, owed what is left, and the list carries noise.
+UNRESOLVED = {
+    "count": 6,
+    "next": None,
+    "previous": None,
+    "results": [
+        {
+            "target_user_name": "Ada Rep",
+            "target_user_email": "ada@example.com",
+            "plan_name": "AE 2026",
+            "path_name": "New ARR",
+            "deal_uuid": "d-1",
+            "deal_date": "2026-07-15",
+            "kind": "unresolved",
+            "value": 0,
+            "owed": 1000.0,
+            "updated_ts": 100,
+        },
+        {
+            "target_user_name": "Ada Rep",
+            "target_user_email": "ada@example.com",
+            "plan_name": "AE 2026",
+            "path_name": "New ARR",
+            "deal_uuid": "d-2",
+            "deal_date": "2026-08-01",
+            "kind": "partially_resolved",
+            "value": 300.0,
+            "owed": 200.0,
+            "updated_ts": 101,
+        },
+        {
+            "target_user_name": "Bob Rep",
+            "target_user_email": "bob@example.com",
+            "deal_uuid": "d-3",
+            "deal_date": "2026-05-02",
+            "kind": "partially_resolved",
+            "value": 900.0,
+            "owed": -150.0,
+            "updated_ts": 102,
+        },
+        {
+            "target_user_name": "Bob Rep",
+            "target_user_email": "bob@example.com",
+            "deal_uuid": "d-4",
+            "deal_date": "2026-11-02",
+            "kind": "unresolved",
+            "value": 0,
+            "owed": None,
+            "updated_ts": 103,
+        },
+        {
+            "target_user_name": "Bob Rep",
+            "target_user_email": "bob@example.com",
+            "deal_uuid": "d-5",
+            "deal_date": "2026-03-02",
+            "kind": "resolved",
+            "value": 400.0,
+            "owed": 0,
+            "updated_ts": 104,
+        },
+        {
+            "target_user_name": "Bob Rep",
+            "target_user_email": "bob@example.com",
+            "deal_uuid": "d-6",
+            "deal_date": "2026-02-02",
+            "kind": "partially_resolved",
+            "value": 400.0,
+            "owed": 0,
+            "updated_ts": 105,
         },
     ],
 }
@@ -289,7 +362,7 @@ async def test_commission_totals_refuse_a_bad_argument():
 
 
 async def test_payout_export_is_a_csv_file(quotapath_api):
-    quotapath_api({"/payout/unresolved/": PAYOUTS})
+    quotapath_api({"/payout/resolved/": PAYOUTS})
     stored: dict = {}
 
     async def persist(filename, data, content_type):
@@ -297,11 +370,55 @@ async def test_payout_export_is_a_csv_file(quotapath_api):
         return None
 
     _, executor = _tools_for(persist_file_fn=persist)
-    await _call(executor, "export_quotapath_payouts", status="unresolved")
-    assert stored["filename"].startswith("quotapath-unresolved-payouts-")
+    await _call(executor, "export_quotapath_payouts", status="resolved")
+    assert stored["filename"].startswith("quotapath-resolved-payouts-")
     assert stored["content_type"] == "text/csv"
     lines = stored["data"].decode().splitlines()
     assert lines[0].startswith("id,target_user_name") and len(lines) == 4
+
+
+def test_unresolved_keeps_only_what_is_owed_and_owed_is_earned_minus_paid():
+    kept, left_out = _payouts.unresolved_payouts(UNRESOLVED["results"])
+    assert [r["deal_uuid"] for r in kept] == ["d-1", "d-2"]
+    for row in kept:
+        assert row["kind"] in _payouts.UNRESOLVED_KINDS
+        assert row["owed"] > 0
+        assert row["owed"] == row["earned"] - row["paid"]
+    assert (kept[1]["paid"], kept[1]["earned"]) == (300.0, 500.0)
+    assert left_out == {"other_kind": 1, "nothing_owed": 2, "owed_missing": 1}
+    assert "4 row(s)" in _payouts.describe_left_out(left_out)
+    assert _payouts.describe_left_out({}) == ""
+
+
+async def test_unresolved_export_has_only_owed_rows_and_names_what_it_left_out(quotapath_api):
+    quotapath_api({"/payout/unresolved/": UNRESOLVED})
+    stored: dict = {}
+
+    async def persist(filename, data, content_type):
+        stored.update(data=data, filename=filename)
+        return None
+
+    _, executor = _tools_for(persist_file_fn=persist)
+    answer = await _call(executor, "export_quotapath_payouts", status="unresolved")
+    assert stored["filename"].startswith("quotapath-unresolved-payouts-")
+    lines = stored["data"].decode().splitlines()
+    header = lines[0].split(",")
+    assert {"owed", "paid", "earned", "kind"} <= set(header)
+    assert len(lines) == 3
+    assert "Left out 4 row(s)" in str(answer)
+
+
+async def test_unresolved_totals_sum_owed_and_earned_of_owed_rows_only(quotapath_api):
+    quotapath_api({"/payout/unresolved/": UNRESOLVED})
+    _, executor = _tools_for()
+    answer = await _call(executor, "get_quotapath_commission_totals", group_by="quarter", status="unresolved")
+    body = json.loads(answer.split("\n", 1)[1])
+    assert body["payouts_counted"] == 2
+    assert body["total_owed"] == 1200.0
+    assert body["groups"] == [
+        {"quarter": "2026-Q3", "value": 300.0, "owed": 1200.0, "earned": 1500.0, "payouts": 2, "deals": 2}
+    ]
+    assert body["left_out"] == {"other_kind": 1, "nothing_owed": 2, "owed_missing": 1}
 
 
 # --- events ---------------------------------------------------------------------
@@ -328,6 +445,14 @@ async def test_list_payouts_reads_from_the_cursor(quotapath_api):
     assert recorder.requests[0].url.params["updated_since"] == "1234"
     await events.list_payouts(KEY, "payout_unresolved", 1234)
     assert "updated_since" not in recorder.requests[-1].url.params
+
+
+async def test_the_unresolved_event_fires_only_on_owed_rows(quotapath_api):
+    quotapath_api({"/payout/unresolved/": UNRESOLVED})
+    rows, err = await events.list_payouts(KEY, "payout_unresolved", None)
+    assert err is None
+    assert [r["deal_uuid"] for r in rows] == ["d-1", "d-2"]
+    assert events.payout_event(rows[1], "payout_unresolved")["entity"]["earned"] == 500.0
 
 
 class _Redis:

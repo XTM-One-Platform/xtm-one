@@ -133,6 +133,19 @@ def test_record_resolution_appends_attributed_timestamped_entry():
     assert before <= responded_at <= after
 
 
+def test_record_resolution_names_the_actor_of_an_answer_on_behalf_only():
+    """#2891: a boot handoff or a delegate is the entry's actor; a click has none."""
+    user = _make_user()
+    run = _make_awaiting_run(user.id)
+    clicked = record_human_input_resolution(run, user, resolution="answered", response="yes")
+    handed = record_human_input_resolution(
+        run, user, resolution="answered", response="yes", acting_as="system:boot-handoff:k"
+    )
+    assert "actor" not in clicked
+    assert handed["actor"] == "system:boot-handoff:k"
+    assert handed["responded_by_id"] == str(user.id)
+
+
 def test_record_resolution_reassigns_list_and_preserves_prior_rounds():
     """Reassignment (not in-place mutation) is what makes SQLAlchemy's JSON
     change tracking persist the update; prior HITL rounds must survive."""

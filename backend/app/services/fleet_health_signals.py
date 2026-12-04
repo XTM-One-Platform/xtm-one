@@ -22,18 +22,28 @@ was read from, so one read tells a fleet orchestrator everything the seeded
 * ``assignment_failing``: an enabled assignment of a home member whose last
   :data:`FAILING_RUNS` judged runs all failed (a platform interruption is not
   judged, as in :func:`app.services.run_outcome.member_verdict`).
-* ``assignment_silent``: an enabled schedule assignment older than
-  :data:`SILENT_AFTER` that has not fired for that long.
+* ``assignment_silent``: an enabled schedule assignment one of whose cron slots
+  came due (past :data:`SILENT_GRACE`) since the later of its creation, its last
+  enable and its last recorded fire, with nothing recorded for it (#2723): a
+  monthly or yearly cron between two slots, or a schedule enabled again after
+  its slots, is not silent (:func:`missed_schedule_slots`).
 * ``orphaned_claim``: an open item claimed or in progress by a run that ended.
   The one SAFE fix: :func:`apply_safe_fixes` releases it with the platform's own
   sweep (``work_item.release_ended_run_claims``), scoped to those runs.
 * ``past_due``, ``blocked_without_blocker``: open items nothing will move.
+* ``decision_past_due``: an open decision (``needs_human``) past its due date. Its
+  card is the decision: the platform reminds its recipient once per due date
+  (:mod:`app.services.work_item_past_due`), so the fix is ``remind``, never a
+  second decision card about the first one.
 * ``not_picked_up``: an open, due item no inbox will take: no owner, an owner
   with no work-item inbox, or an owner whose inboxes all filter it out (its
   correlation prefix or priority), read with the dispatch's own rule
   (:func:`app.services.work_item_context.pickup_state`). An item its owner's
   enabled ``platform_event`` assignment hears on ``work_item.*`` events through a
   ``correlation_key`` filter is worked by that listener and left out.
+* ``answered_decision_unapplied``: an open, unclaimed item a person answered
+  :data:`UNAPPLIED_AFTER` ago or more that nothing applied, its owner having no
+  enabled automation taking it (:mod:`app.services.work_item_answer_consumers`, #3127).
 * ``decision_card_not_readable``: an open item waiting for a person whose ask
   is missing, incomplete or holds ids and timestamps
   (:func:`app.services.work_item_ask_backfill.card_unreadable`, #776).
@@ -55,6 +65,11 @@ was read from, so one read tells a fleet orchestrator everything the seeded
   (:func:`app.services.fleets.fleet_boundary_violations`).
 * ``cost_spike``: a member whose tokens of the last day are over
   :data:`SPIKE_FACTOR` times its own daily average of the week before.
+* ``shared_agent_without_lending``: a member shared with groups or people and
+  bound to its owner's personal integrations (not company-managed, not
+  per-user) it does not lend and that are not already shared with every group
+  and person it is shared with: those people run without them (#2719).
+  Lending is the owner's choice, never a safe fix.
 
 Reads only, on the caller's session and under the caller's visibility (the
 runs of ``run_visible_filter``, the work items and entries the caller may
@@ -77,14 +92,18 @@ from typing import Any
 from sqlalchemy import String, and_, cast, func, not_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.utils import next_cron_run, schedule_timezone
 from app.models.fleet import Fleet
 from app.services.fleet_health_dismissals import finding_id, split_findings
 from app.services.run_outcome import OUTCOME_FAILED, OUTCOME_OK, run_outcome
 
 #: Judged runs in a row that make an assignment failing.
 FAILING_RUNS = 3
-#: How long an enabled schedule may stay silent before it is reported.
-SILENT_AFTER = timedelta(days=14)
+#: How late a cron slot may be before its missing fire is reported: the
+#: scheduler's tick, a spread delay and a busy pool fit in it.
+SILENT_GRACE = timedelta(hours=1)
+#: Missed slots in a row from which the finding mentions deleting the assignment.
+SILENT_DELETE_HINT_SLOTS = 3
 #: A day's tokens over this many times the member's own daily average is a spike.
 SPIKE_FACTOR = 3.0
 #: Below this many tokens in the day no spike is reported, whatever the ratio.
@@ -93,9 +112,12 @@ SPIKE_MIN_TOKENS = 200_000
 MAX_EVIDENCE = 20
 
 #: How each kind is fixed: ``auto`` (the orchestrator applies it, safe and
-#: reversible), ``owner`` (the fleet's owner decides).
+#: reversible), ``owner`` (the fleet's owner decides), ``remind`` (the evidence
+#: is a person's open decision: its own card is the only decision and the
+#: platform reminds its recipient; never a new decision card about it).
 FIX_AUTO = "auto"
 FIX_OWNER = "owner"
+FIX_REMIND = "remind"
 FINDING_FIX: dict[str, str] = {
     "member_failing": FIX_OWNER,
     "member_disabled": FIX_OWNER,
@@ -103,17 +125,20 @@ FINDING_FIX: dict[str, str] = {
     "assignment_silent": FIX_OWNER,
     "orphaned_claim": FIX_AUTO,
     "past_due": FIX_OWNER,
+    "decision_past_due": FIX_REMIND,
     "not_picked_up": FIX_OWNER,
+    "answered_decision_unapplied": FIX_OWNER,
     "blocked_without_blocker": FIX_OWNER,
     "decision_card_not_readable": FIX_OWNER,
-    "decision_unseen": FIX_OWNER,
-    "decision_recipient_inactive": FIX_OWNER,
+    "decision_unseen": FIX_REMIND,
+    "decision_recipient_inactive": FIX_REMIND,
     "wait_cycle": FIX_OWNER,
     "blocked_chain_stalled": FIX_OWNER,
     "disabled_owner": FIX_OWNER,
     "oversize_state": FIX_OWNER,
     "handover_not_allowed": FIX_OWNER,
     "cost_spike": FIX_OWNER,
+    "shared_agent_without_lending": FIX_OWNER,
 }
 
 #: The recommendation each kind carries, one line.
@@ -121,12 +146,20 @@ FINDING_ADVICE: dict[str, str] = {
     "member_failing": "Open the member's last failed run and fix its cause before the next trigger.",
     "member_disabled": "Enable the member or remove it from the fleet.",
     "assignment_failing": "Read the last failed run of the assignment; fix it or pause the assignment.",
-    "assignment_silent": "Check the schedule and its gate; delete the assignment if its work is over.",
+    "assignment_silent": "A due slot did not fire: check the scheduler and the activation gate.",
     "orphaned_claim": "Released by the platform's claim sweep: the item goes back to its owner's inbox.",
     "past_due": "Move the due date or hand the item to someone who can finish it.",
+    "decision_past_due": (
+        "The decision's own card is the decision and its recipient was reminded: file no decision item about it; "
+        "mention it in the advisory with a link to the card."
+    ),
     "not_picked_up": (
         "Give it an owner whose work-item inbox takes its correlation key and priority, or widen that "
         "inbox; cancel it when nobody needs it."
+    ),
+    "answered_decision_unapplied": (
+        "A person answered and nothing applied it: enable the owner's fleet or its Gate answered listener "
+        "(the answer is applied once, at the enable), or hand the item to an agent whose inbox takes it."
     ),
     "blocked_without_blocker": (
         "Give it an owner and a blocker the platform releases (blocked_on, blocked_on_refs), or park it for a "
@@ -157,6 +190,10 @@ FINDING_ADVICE: dict[str, str] = {
         "expose it only when that is wanted."
     ),
     "cost_spike": "Read the member's runs of the day for a loop or an oversized read.",
+    "shared_agent_without_lending": (
+        "Its owner withholds these integrations, so the people it is shared with run without them: the owner "
+        "lends them again (update_agent integration_lending='true') or switches the binding to per-user."
+    ),
 }
 
 
@@ -207,11 +244,74 @@ def assignment_is_failing(runs: Sequence[tuple[str | None, str | None]]) -> bool
     return len(judged) >= FAILING_RUNS and all(o == OUTCOME_FAILED for o in judged[:FAILING_RUNS])
 
 
-def schedule_is_silent(*, created_at: datetime | None, last_triggered_at: datetime | None, now: datetime) -> bool:
-    """Whether an enabled schedule has not fired for :data:`SILENT_AFTER` (and is that old)."""
-    if created_at is None or created_at > now - SILENT_AFTER:
-        return False
-    return last_triggered_at is None or last_triggered_at < now - SILENT_AFTER
+def missed_schedule_slots(
+    *,
+    trigger_config: object,
+    created_at: datetime | None,
+    last_triggered_at: datetime | None,
+    resumed_at: datetime | None,
+    now: datetime,
+    cap: int = SILENT_DELETE_HINT_SLOTS,
+) -> int:
+    """The cron slots of an enabled schedule that came due with nothing recorded (#2723), at most *cap*.
+
+    The slots are those of ``trigger_config.cron`` (read in its ``timezone``,
+    :func:`app.core.utils.schedule_timezone`) after the later of *created_at*,
+    *resumed_at* (``schedule_resumed_at``, stamped each time the schedule is
+    enabled again) and *last_triggered_at* (stamped by every fire the scheduler
+    records: a run, a gate skip, a recorded missed window), and at or before
+    *now* minus :data:`SILENT_GRACE`. A slot while the schedule was disabled is
+    before its resume, so it never counts; a monthly or yearly cron between two
+    slots has none. No cron, or an unreadable one: 0 (the scheduler disables an
+    invalid cron itself).
+    """
+    config = trigger_config if isinstance(trigger_config, dict) else {}
+    cron = config.get("cron")
+    anchors = [v for v in (created_at, last_triggered_at, resumed_at) if isinstance(v, datetime)]
+    if not isinstance(cron, str) or not cron.strip() or not anchors:
+        return 0
+    zone, _ = schedule_timezone(config)
+    horizon = now - SILENT_GRACE
+    count = 0
+    slot = next_cron_run(cron, max(anchors), tz=zone)
+    while slot is not None and slot <= horizon and count < cap:
+        count += 1
+        slot = next_cron_run(cron, slot, tz=zone)
+    return count
+
+
+def schedule_is_silent(
+    *,
+    trigger_config: object,
+    created_at: datetime | None,
+    last_triggered_at: datetime | None,
+    resumed_at: datetime | None = None,
+    now: datetime,
+) -> bool:
+    """Whether an enabled schedule missed at least one due slot (:func:`missed_schedule_slots`)."""
+    return (
+        missed_schedule_slots(
+            trigger_config=trigger_config,
+            created_at=created_at,
+            last_triggered_at=last_triggered_at,
+            resumed_at=resumed_at,
+            now=now,
+            cap=1,
+        )
+        > 0
+    )
+
+
+def silent_summary(missed: Sequence[int]) -> str:
+    """The ``assignment_silent`` summary for schedules that missed *missed* slots each (capped)."""
+    summary = f"{len(missed)} schedule(s) missed a due slot with nothing recorded"
+    stuck = sum(1 for m in missed if m >= SILENT_DELETE_HINT_SLOTS)
+    if stuck:
+        summary += (
+            f"; {stuck} missed {SILENT_DELETE_HINT_SLOTS} or more slots in a row: once the scheduler and the gate "
+            "are ruled out, delete the assignment if its work is over"
+        )
+    return summary
 
 
 def is_cost_spike(*, today_tokens: int, week_tokens: int, week_days: int = 7) -> bool:
@@ -323,6 +423,7 @@ async def build_fleet_health_report(
     findings += await _shared_state_findings(db, fleet, ids, user_id=user_id)
     findings += await _handover_findings(db, fleet)
     findings += await _cost_findings(db, ids, run_scope=run_scope, now=now)
+    findings += await _lending_findings(db, ids)
     findings = with_ids(fleet.id, findings)
     active, dismissed = split_findings(findings, getattr(fleet, "health_dismissals", None), now)
 
@@ -359,18 +460,28 @@ async def _assignment_findings(
         return []
     rows = (
         await db.execute(
-            select(Assignment.id, Assignment.trigger_type, Assignment.created_at, Assignment.last_triggered_at).where(
-                Assignment.agent_id.in_(list(agent_ids)), Assignment.enabled.is_(True)
-            )
+            select(
+                Assignment.id,
+                Assignment.trigger_type,
+                Assignment.trigger_config,
+                Assignment.created_at,
+                Assignment.last_triggered_at,
+                Assignment.schedule_resumed_at,
+            ).where(Assignment.agent_id.in_(list(agent_ids)), Assignment.enabled.is_(True))
         )
     ).all()
     if not rows:
         return []
-    silent = [
-        aid
-        for aid, trigger, created, last in rows
-        if trigger == "schedule" and schedule_is_silent(created_at=created, last_triggered_at=last, now=now)
-    ]
+    missed_by: dict[uuid.UUID, int] = {}
+    for aid, trigger, config, created, last, resumed in rows:
+        if trigger != "schedule":
+            continue
+        missed = missed_schedule_slots(
+            trigger_config=config, created_at=created, last_triggered_at=last, resumed_at=resumed, now=now
+        )
+        if missed:
+            missed_by[aid] = missed
+    silent = list(missed_by)
     rank = (
         func.row_number()
         .over(
@@ -409,7 +520,7 @@ async def _assignment_findings(
         out.append(
             _finding(
                 "assignment_silent",
-                f"{len(silent)} schedule(s) silent for {SILENT_AFTER.days} days or more",
+                silent_summary(list(missed_by.values())),
                 silent,
             )
         )
@@ -458,13 +569,24 @@ async def _work_item_findings(
     )
     if orphaned:
         out.append(_finding("orphaned_claim", f"{len(orphaned)} item(s) held by a run that ended", orphaned))
-    past_due = (
-        (await db.execute(select(WorkItem.id).where(scope, WorkItem.due_at.isnot(None), WorkItem.due_at < now)))
-        .scalars()
-        .all()
-    )
+    overdue = (
+        await db.execute(
+            select(WorkItem.id, WorkItem.needs_human).where(scope, WorkItem.due_at.isnot(None), WorkItem.due_at < now)
+        )
+    ).all()
+    past_due = [wid for wid, human in overdue if not human]
     if past_due:
         out.append(_finding("past_due", f"{len(past_due)} open item(s) past their due date", past_due))
+    # A person's open decision past its due date: its card is the decision (remind, never a new card).
+    decisions_due = [wid for wid, human in overdue if human]
+    if decisions_due:
+        out.append(
+            _finding(
+                "decision_past_due",
+                f"{len(decisions_due)} open decision(s) past their due date, their recipients reminded",
+                decisions_due,
+            )
+        )
     stranded = await _not_picked_up(db, scope, now)
     if stranded:
         out.append(
@@ -473,6 +595,16 @@ async def _work_item_findings(
                 f"{len(stranded)} open item(s) no inbox will take: no owner, an owner with no work-item "
                 "inbox, or inboxes that filter them out",
                 stranded,
+            )
+        )
+    unapplied = await _answered_unapplied(db, scope, now)
+    if unapplied:
+        out.append(
+            _finding(
+                "answered_decision_unapplied",
+                f"{len(unapplied)} answered decision(s) open for {int(UNAPPLIED_AFTER.total_seconds() // 60)} "
+                "minutes or more that nothing applied: their owner has no enabled automation taking them",
+                unapplied,
             )
         )
     blocked = (
@@ -589,6 +721,8 @@ async def _decision_reach_findings(db: AsyncSession, scope: Any, now: datetime) 
     return out
 
 
+#: How long an answered, open, unclaimed decision waits before ``answered_decision_unapplied``.
+UNAPPLIED_AFTER = timedelta(minutes=15)
 #: Open items read per fleet for ``not_picked_up``, newest first.
 NOT_PICKED_UP_SCAN = 500
 #: The pickup states that mean nothing will ever take the item by itself.
@@ -636,6 +770,33 @@ async def _not_picked_up(db: AsyncSession, scope: Any, now: datetime) -> list[uu
     ]
     listeners = await _work_item_listeners(db, {row[1] for row in stranded if row[1]})
     return [row[0] for row in stranded if not _heard_by_listener(row[1], row[4], listeners)]
+
+
+async def _answered_unapplied(db: AsyncSession, scope: Any, now: datetime) -> list[uuid.UUID]:
+    """Open, unclaimed items whose answer nothing applied, answered :data:`UNAPPLIED_AFTER` ago or more (#3127).
+
+    The answer is ``unapplied`` (no consumer at answer time, not replayed since)
+    or a legacy answer on an item that did not move since it
+    (:func:`app.services.work_item_answer_consumers.unapplied_answer`).
+    """
+    from app.models.work_item import WorkItem
+    from app.services.work_item_answer_consumers import unapplied_answer
+
+    rows = (
+        await db.execute(
+            select(WorkItem.id, WorkItem.payload, WorkItem.last_activity_at)
+            .where(
+                scope,
+                WorkItem.status == "open",
+                WorkItem.claimed_by_agent_id.is_(None),
+                WorkItem.action_mode.is_(None),
+                WorkItem.last_activity_at < now - UNAPPLIED_AFTER,
+            )
+            .order_by(WorkItem.created_at.desc())
+            .limit(NOT_PICKED_UP_SCAN)
+        )
+    ).all()
+    return [wid for wid, payload, last in rows if unapplied_answer(payload, last_activity_at=last)]
 
 
 async def _work_item_listeners(db: AsyncSession, owners: set[uuid.UUID]) -> dict[uuid.UUID, list[Any]]:
@@ -792,6 +953,74 @@ async def _handover_findings(db: AsyncSession, fleet: Fleet) -> list[FleetFindin
             pairs,
         )
     ]
+
+
+async def _lending_findings(db: AsyncSession, ids: Sequence[uuid.UUID]) -> list[FleetFinding]:
+    """Shared members bound to their owner's personal integrations the owner withholds."""
+    from app.models.agent import Agent
+    from app.models.integration import Integration
+    from app.services.integration_credentials import (
+        PER_USER_CREDENTIAL_MODE,
+        canonical_integration_ids,
+        flatten_binding_ids,
+        lent_integration_ids,
+    )
+
+    if not ids:
+        return []
+    agents = (await db.execute(select(Agent).where(Agent.id.in_(list(ids))))).scalars().all()
+    wanted: list[tuple[Any, set[str]]] = []
+    for agent in agents:
+        if not (agent.shared_group_ids or agent.shared_user_ids) or agent.is_company_managed:
+            continue
+        unlent = canonical_integration_ids(flatten_binding_ids(agent.integration_bindings)) - lent_integration_ids(
+            agent
+        )
+        if unlent and agent.user_id is not None:
+            wanted.append((agent, unlent))
+    if not wanted:
+        return []
+    all_ids = sorted({i for _agent, unlent in wanted for i in unlent})
+    rows = (
+        await db.execute(
+            select(
+                Integration.id,
+                Integration.user_id,
+                Integration.shared_group_ids,
+                Integration.shared_user_ids,
+            ).where(
+                Integration.id.in_([uuid.UUID(i) for i in all_ids]),
+                Integration.is_company_managed.is_(False),
+                or_(Integration.credential_mode.is_(None), Integration.credential_mode != PER_USER_CREDENTIAL_MODE),
+            )
+        )
+    ).all()
+    by_id = {str(row[0]): row for row in rows}
+    pairs = [
+        f"{agent.id}:{iid}"
+        for agent, unlent in sorted(wanted, key=lambda kv: str(kv[0].id))
+        for iid in sorted(unlent)
+        if iid in by_id and by_id[iid][1] == agent.user_id and not _audience_holds(agent, by_id[iid])
+    ]
+    if not pairs:
+        return []
+    members = len({p.split(":", 1)[0] for p in pairs})
+    return [
+        _finding(
+            "shared_agent_without_lending",
+            f"{members} shared member(s) bound to {len(pairs)} personal integration(s) of their owner they do not lend",
+            pairs,
+        )
+    ]
+
+
+def _audience_holds(agent: Any, row: Any) -> bool:
+    """True when the integration *row* is already shared with every group and
+    person *agent* is shared with: they use it as their own, nothing to lend
+    (the rule of ``shared_agent_personal_integrations``, the settings banner)."""
+    groups = {str(g) for g in (agent.shared_group_ids or [])}
+    people = {str(u) for u in (agent.shared_user_ids or [])}
+    return groups <= {str(g) for g in (row[2] or [])} and people <= {str(u) for u in (row[3] or [])}
 
 
 #: Handovers named one by one in the summary (the evidence keeps every id).

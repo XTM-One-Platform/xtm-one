@@ -19,14 +19,16 @@ calls and their agents' tool calls). A listener's signal (recorded by
 from __future__ import annotations
 
 import hashlib
+import re
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import String, cast, func, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import defer
 
 from app.models.ctem_signal import INTAKES, LENSES, SIGNAL_STATES, SUBJECT_KINDS, TRIGGER_PATHS, CtemSignal
 
@@ -61,6 +63,31 @@ PATH_CATALOG: dict[str, tuple[str, str]] = {
     "blind_spot": ("Blind spot or coverage gap", "inside"),
 }
 
+#: The subject kinds a path takes (#2797); a path absent here takes any kind of SUBJECT_KINDS.
+#: Path 2 is a threat (an intrusion set, actor, campaign, malware or a sighted indicator): a CVE
+#: on a running product is path 1, where the case reads the fixed version and verifies the exposure.
+PATH_SUBJECT_KINDS: dict[str, tuple[str, ...]] = {
+    "relevant_threat": ("threat",),
+}
+#: Where a subject kind a path refuses belongs, named in the refusal (#2797).
+PATH_FOR_SUBJECT_KIND: dict[str, str] = {"vulnerability": "new_vulnerability"}
+
+
+def subject_kind_error(trigger_path: str, subject_kind: str) -> str | None:
+    """Why *subject_kind* does not fit *trigger_path*, naming the path it belongs to; None when it fits."""
+    allowed = PATH_SUBJECT_KINDS.get(trigger_path)
+    if allowed is None or subject_kind in allowed:
+        return None
+    message = f"trigger_path {trigger_path} takes subject_kind {' or '.join(allowed)}, not {subject_kind}"
+    target = PATH_FOR_SUBJECT_KIND.get(subject_kind)
+    if target and target != trigger_path:
+        message += (
+            f": record a {subject_kind} on {target} (a CVE exposure on a running product is"
+            f" {target}, name the threat in evidence)"
+        )
+    return message
+
+
 #: Product names of the providers a signal or a validation names by key (#1782); any other key reads as written.
 PROVIDER_NAMES: dict[str, str] = {
     "openaev": "OpenAEV",
@@ -81,12 +108,36 @@ class SignalError(ValueError):
     """A signal refused before anything is written; the message says which field and why."""
 
 
+#: The machine code of a refusal while intake is briefly paused (#2820): retry after ``INTAKE_RETRY_AFTER_SECONDS``.
+INTAKE_BUSY_CODE = "intake_busy"
+#: How long a refused caller waits before it records again (#2820).
+INTAKE_RETRY_AFTER_SECONDS = 60
+#: What a source or an agent is answered while intake is paused (#2528). Neutral on purpose (#2820): an agent
+#: copies it into a case note, so it never names the administrator operation behind it.
+INTAKE_PAUSED_DETAIL = (
+    f"Signal intake is busy; nothing was recorded. Retry in {INTAKE_RETRY_AFTER_SECONDS} seconds "
+    f"(code {INTAKE_BUSY_CODE})."
+)
+#: The same refusal when the signal was kept (#2821): the platform records it once intake reopens, no retry needed.
+INTAKE_KEPT_DETAIL = (
+    f"Signal intake is busy; the signal is kept and recorded automatically once intake reopens, "
+    f"usually within {INTAKE_RETRY_AFTER_SECONDS} seconds: do not retry it (code {INTAKE_BUSY_CODE})."
+)
+
+
 class SignalIntakePausedError(SignalError):
-    """An administrator's purge of every signal holds intake paused (#2528): nothing is recorded."""
+    """Intake is briefly paused (#2528, the destructive step of a purge): nothing is recorded, retry later.
 
+    ``code`` and ``retry_after`` are the machine-readable part (#2820).
+    """
 
-#: What a source is answered while a purge holds intake paused (#2528).
-INTAKE_PAUSED_DETAIL = "Signal intake is paused while an administrator purges every signal; nothing was recorded."
+    code = INTAKE_BUSY_CODE
+    retry_after = INTAKE_RETRY_AFTER_SECONDS
+
+    def __init__(self, detail: str = INTAKE_PAUSED_DETAIL, *, kept: bool = False) -> None:
+        super().__init__(INTAKE_KEPT_DETAIL if kept else detail)
+        #: True when the signal was kept for the replay at resume (#2821): the caller files nothing.
+        self.kept = kept
 
 
 @dataclass(frozen=True)
@@ -158,6 +209,9 @@ def normalize(inp: SignalInput) -> SignalInput:
         raise SignalError(f"lens must be one of: {', '.join(LENSES)}")
     if inp.subject_kind not in SUBJECT_KINDS:
         raise SignalError(f"subject_kind must be one of: {', '.join(SUBJECT_KINDS)}")
+    mismatch = subject_kind_error(inp.trigger_path, inp.subject_kind)
+    if mismatch:
+        raise SignalError(mismatch)
     provider = _clean(inp.source_provider, 40).lower()
     if not provider:
         raise SignalError("source_provider is required (the product or integration that saw it, or 'manual')")
@@ -196,6 +250,17 @@ def normalize(inp: SignalInput) -> SignalInput:
 PIR_EVIDENCE = "pir"
 PIR_FLOOR_EVIDENCE = "pir_floor_met"
 SOURCES_EVIDENCE = "xtm_sources"
+#: The integration a listener delivery came on (#3040), stamped by the recording point; every integration that saw
+#: the signal is kept in ``xtm_integrations``, so two integrations covering one organization stay one signal.
+INTEGRATION_EVIDENCE = "xtm_integration_id"
+INTEGRATIONS_EVIDENCE = "xtm_integrations"
+#: #3193: set on a signal the purge resync replayed from a listener source; the next live delivery drops it.
+REPLAY_EVIDENCE = "xtm_replay"
+#: #3162: the software versions OpenCTI related to the signal's CVE (one ``has`` relationship each), merged
+#: across sightings: the first :data:`SOFTWARE_VERSIONS_KEPT` kept, ``software_versions_total`` counting all.
+SOFTWARE_VERSIONS_EVIDENCE = "software_versions"
+SOFTWARE_VERSIONS_TOTAL_EVIDENCE = "software_versions_total"
+SOFTWARE_VERSIONS_KEPT = 50
 
 
 def _pir_score(entry: Any) -> float:
@@ -219,13 +284,43 @@ def _merge_pirs(stored: Any, incoming: Any) -> list[Any]:
     return [*merged.values(), *loose]
 
 
+def _seen_values(before: dict[str, Any], incoming: dict[str, Any], many: str, one: str) -> list[str]:
+    """Every distinct value of *many* (a list) and *one* (a scalar) in the stored then the incoming evidence. Pure."""
+    out: list[str] = []
+    for value in (*(before.get(many) or []), before.get(one), *(incoming.get(many) or []), incoming.get(one)):
+        if isinstance(value, str) and value and value not in out:
+            out.append(value)
+    return out
+
+
+def _merge_versions(before: dict[str, Any], incoming: dict[str, Any], merged: dict[str, Any]) -> None:
+    """#3162: the software versions of both sightings into *merged*, capped, with their running total.
+
+    The total counts the distinct versions the kept list saw plus every version past the cap a sighting
+    brought (a version past the cap seen twice counts twice: the total is a floor of the deliveries).
+    """
+    kept: list[str] = []
+    for value in (*(before.get(SOFTWARE_VERSIONS_EVIDENCE) or []), *(incoming.get(SOFTWARE_VERSIONS_EVIDENCE) or [])):
+        if isinstance(value, str) and value and value not in kept:
+            kept.append(value)
+    stored_total = before.get(SOFTWARE_VERSIONS_TOTAL_EVIDENCE)
+    stored_total = stored_total if isinstance(stored_total, int) and not isinstance(stored_total, bool) else 0
+    stored_kept = [v for v in before.get(SOFTWARE_VERSIONS_EVIDENCE) or [] if isinstance(v, str) and v]
+    added = [
+        v for v in incoming.get(SOFTWARE_VERSIONS_EVIDENCE) or [] if isinstance(v, str) and v and v not in stored_kept
+    ]
+    merged[SOFTWARE_VERSIONS_EVIDENCE] = kept[:SOFTWARE_VERSIONS_KEPT]
+    merged[SOFTWARE_VERSIONS_TOTAL_EVIDENCE] = max(stored_total, len(stored_kept)) + len(added)
+
+
 def merge_evidence(stored: dict[str, Any] | None, incoming: dict[str, Any]) -> dict[str, Any]:
     """The evidence a known signal keeps after a new sighting (#2543). Pure.
 
     The latest sighting's facts win, except what a sighting without PIR data must
     not erase: the PIR matches are merged by PIR id (highest score kept), the
-    relevance floor is never downgraded (stored or incoming), and every source key
-    that saw the signal is kept in ``xtm_sources``. Trimmed to :data:`MAX_EVIDENCE_CHARS`
+    relevance floor is never downgraded (stored or incoming), every source key
+    that saw the signal is kept in ``xtm_sources`` and every integration in
+    ``xtm_integrations`` (#3040). Trimmed to :data:`MAX_EVIDENCE_CHARS`
     (the lowest PIR scores first, then the incoming evidence alone with the floor).
     """
     before = dict(stored or {})
@@ -249,6 +344,13 @@ def merge_evidence(stored: dict[str, Any] | None, incoming: dict[str, Any]) -> d
         merged[SOURCES_EVIDENCE] = sources
     else:
         merged.pop(SOURCES_EVIDENCE, None)
+    if SOFTWARE_VERSIONS_EVIDENCE in before or SOFTWARE_VERSIONS_EVIDENCE in incoming:
+        _merge_versions(before, incoming, merged)
+    integrations = _seen_values(before, incoming, INTEGRATIONS_EVIDENCE, INTEGRATION_EVIDENCE)
+    if len(integrations) > 1:
+        merged[INTEGRATIONS_EVIDENCE] = integrations
+    else:
+        merged.pop(INTEGRATIONS_EVIDENCE, None)
     kept = merged.get(PIR_EVIDENCE)
     while len(repr(merged)) > MAX_EVIDENCE_CHARS and isinstance(kept, list) and len(kept) > 1:
         kept = sorted(kept, key=_pir_score, reverse=True)[:-1]
@@ -270,8 +372,13 @@ async def record_signal(
     recorded_via: str,
     recorded_by: str,
     now: datetime | None = None,
+    recorded_by_agent_id: str | None = None,
+    recorded_by_run_id: str | None = None,
 ) -> tuple[CtemSignal, bool]:
     """Record *signal* once per recorder and dedupe key; ``(row, created)``. The caller commits.
+
+    *recorded_by_agent_id* and *recorded_by_run_id* name the agent and the run that recorded it
+    through a tool (#2971): stored on the first sighting, never moved by a later one.
 
     The conflict scope holds the recorder: a caller never reaches, reads or
     overwrites a row another user or a listener recorded under the same key.
@@ -286,11 +393,22 @@ async def record_signal(
         raise SignalError(f"recorded_via must be one of: {', '.join(INTAKES)}")
     from app.services import ctem_signal_purge as purge
 
-    # #2528: every source records through here, so one check pauses them all during a purge;
-    # the purge job's own resync step records through its bypass.
-    if not purge.RESYNC_BYPASS.get() and await purge.intake_paused():
-        raise SignalIntakePausedError(INTAKE_PAUSED_DETAIL)
+    # #2528: every source records through here, so one check pauses them all while a purge deletes;
+    # #2820: the pause ends with the delete step, so live intake runs during the resync.
     clean = normalize(signal)
+    if not purge.RESYNC_BYPASS.get() and await purge.intake_paused():
+        # #2821: the refused signal is kept, normalized, and recorded once intake reopens.
+        from app.services import ctem_signal_refused
+
+        kept = await ctem_signal_refused.keep(
+            organization_id,
+            clean,
+            recorded_via=recorded_via,
+            recorded_by=_clean(recorded_by, 64) or SYSTEM_ACTOR,
+            recorded_by_agent_id=recorded_by_agent_id,
+            recorded_by_run_id=recorded_by_run_id,
+        )
+        raise SignalIntakePausedError(kept=kept)
     at = now or datetime.now(UTC)
     observed = clean.observed_at or at
     values = {
@@ -312,6 +430,8 @@ async def record_signal(
         "state": "new",
         "recorded_via": recorded_via,
         "recorded_by": _clean(recorded_by, 64) or SYSTEM_ACTOR,
+        "recorded_by_agent_id": _clean(recorded_by_agent_id, 64) or None,
+        "recorded_by_run_id": _clean(recorded_by_run_id, 64) or None,
         "created_at": at,
         "updated_at": at,
     }
@@ -364,11 +484,138 @@ async def record_signal(
     return stored, seen == 1
 
 
+_CVE_ID = re.compile(r"^CVE-\d{4}-\d{4,}$")
+
+
+def cve_condition(cve: str) -> Any:
+    """The signals that name *cve* (#2880): in their subject, label or evidence, as ``signal_cve_ids`` reads them.
+
+    *cve* is a CVE id (``CVE-2021-44228``, any case); anything else is a :class:`SignalError`.
+    One SQL condition, no scan in Python: ``subject_ref``, ``subject_label`` and the evidence
+    text are matched case-insensitively on the id followed by a non-digit, so CVE-2021-4422
+    never matches CVE-2021-44228.
+    """
+    wanted = str(cve or "").strip().upper()
+    if not _CVE_ID.match(wanted):
+        raise SignalError("cve must be a CVE id, e.g. CVE-2021-44228")
+    # The id, then the end of the text or any character that is not a digit.
+    pattern = f"{wanted}([^0-9]|$)"
+    return or_(
+        CtemSignal.subject_ref.op("~*")(pattern),
+        CtemSignal.subject_label.op("~*")(pattern),
+        cast(CtemSignal.evidence, String).op("~*")(pattern),
+    )
+
+
 def _visible(statement: Any, *, organization_id: uuid.UUID, recorded_by: str | None) -> Any:
     statement = statement.where(CtemSignal.organization_id == organization_id)
     if recorded_by is not None:
         statement = statement.where(CtemSignal.recorded_by == recorded_by)
     return statement
+
+
+#: The sorts the signal list takes (#3158), each a column of ``ctem_signals``; ``last_seen`` is the default.
+SIGNAL_SORTS: tuple[str, ...] = ("last_seen", "first_seen", "subject", "path", "source", "state", "case")
+#: The longest search term the list takes.
+MAX_SEARCH_CHARS = 200
+
+
+def _values(value: str | list[str] | tuple[str, ...] | None) -> list[str]:
+    """One value or several as a list of the non-blank ones (a filter that takes several values, #3158)."""
+    if value is None:
+        return []
+    items = [value] if isinstance(value, str) else list(value)
+    return [v.strip() for v in items if isinstance(v, str) and v.strip()]
+
+
+def search_condition(term: str) -> Any:
+    """The signals a search term finds (#3158): in the subject label or reference, the source, or the type label.
+
+    Case-insensitive substring, the fields the Signals table searched in the browser: the subject's
+    label and reference, the source key or its product name (:data:`PROVIDER_NAMES`), the trigger
+    path's label (:data:`PATH_CATALOG`). Path and product names are matched in Python, so the SQL
+    reads columns only.
+    """
+    wanted = term.strip()[:MAX_SEARCH_CHARS]
+    lowered = wanted.lower()
+    escaped = wanted.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    pattern = f"%{escaped}%"
+    conditions = [
+        CtemSignal.subject_label.ilike(pattern, escape="\\"),
+        CtemSignal.subject_ref.ilike(pattern, escape="\\"),
+        CtemSignal.source_provider.ilike(pattern, escape="\\"),
+    ]
+    paths = [path for path, (label, _lens) in PATH_CATALOG.items() if lowered in label.lower() or lowered in path]
+    if paths:
+        conditions.append(CtemSignal.trigger_path.in_(paths))
+    providers = [key for key, name in PROVIDER_NAMES.items() if lowered in name.lower()]
+    if providers:
+        conditions.append(CtemSignal.source_provider.in_(providers))
+    return or_(*conditions)
+
+
+def _sort_columns(sort: str | None, direction: str | None) -> list[Any]:
+    """The ORDER BY of a list sort (#3158), the id last so a page never repeats or skips a row.
+
+    Both columns run the same direction, so the ``(organization_id, <column>, id)`` indexes of
+    migration ``u3158sigidx1`` serve a backward scan for the newest-first default.
+    """
+    key = sort if sort in SIGNAL_SORTS else "last_seen"
+    descending = (direction or ("desc" if key in ("last_seen", "first_seen") else "asc")) == "desc"
+    column = {
+        "last_seen": CtemSignal.last_seen_at,
+        "first_seen": CtemSignal.first_seen_at,
+        "subject": func.lower(func.coalesce(CtemSignal.subject_label, CtemSignal.subject_ref)),
+        "path": CtemSignal.trigger_path,
+        "source": CtemSignal.source_provider,
+        "state": CtemSignal.state,
+        "case": CtemSignal.case_id.is_not(None),
+    }[key]
+    if descending:
+        return [column.desc(), CtemSignal.id.desc()]
+    return [column.asc(), CtemSignal.id.asc()]
+
+
+def _filtered(
+    statement: Any,
+    *,
+    trigger_paths: list[str],
+    source_providers: list[str],
+    lens: str | None,
+    case_id: uuid.UUID | None,
+    since: datetime | None,
+    reason_code: str | None,
+    cve: str | None,
+    q: str | None,
+) -> Any:
+    if cve and cve.strip():
+        statement = statement.where(cve_condition(cve))
+    if reason_code and reason_code.strip():
+        statement = statement.where(_reason_code_column() == reason_code.strip())
+    if trigger_paths:
+        statement = statement.where(CtemSignal.trigger_path.in_(trigger_paths))
+    if lens:
+        statement = statement.where(CtemSignal.lens == lens)
+    if case_id is not None:
+        # The signals that opened or joined one case (CTEM-03-UI #892: its "Opened by" card).
+        statement = statement.where(CtemSignal.case_id == case_id)
+    if source_providers:
+        statement = statement.where(CtemSignal.source_provider.in_([p.lower() for p in source_providers]))
+    if since is not None:
+        statement = statement.where(CtemSignal.last_seen_at >= since)
+    if q and q.strip():
+        statement = statement.where(search_condition(q))
+    return statement
+
+
+def _check_filters(state: str | None, trigger_paths: list[str], lens: str | None) -> None:
+    for name, values, allowed in (
+        ("state", [state] if state is not None else [], SIGNAL_STATES),
+        ("trigger_path", trigger_paths, TRIGGER_PATHS),
+        ("lens", [lens] if lens is not None else [], LENSES),
+    ):
+        if any(value not in allowed for value in values):
+            raise SignalError(f"{name} must be one of: {', '.join(allowed)}")
 
 
 async def list_signals(
@@ -377,55 +624,297 @@ async def list_signals(
     organization_id: uuid.UUID,
     recorded_by: str | None,
     state: str | None = None,
-    trigger_path: str | None = None,
+    trigger_path: str | list[str] | None = None,
     lens: str | None = None,
     case_id: uuid.UUID | None = None,
-    source_provider: str | None = None,
+    source_provider: str | list[str] | None = None,
     since: datetime | None = None,
     limit: int = 50,
     offset: int = 0,
-) -> tuple[list[CtemSignal], int, dict[str, int]]:
+    reason_code: str | None = None,
+    cve: str | None = None,
+    q: str | None = None,
+    sort: str | None = None,
+    direction: str | None = None,
+    compact: bool = False,
+) -> tuple[list[Any], int, dict[str, int]]:
     """One page of signals, newest sighting first, the total and the counts by state.
 
     ``recorded_by`` ``None`` reads the whole organization (an administrator);
     a user id reads only the signals recorded for that user. The counts are of
-    the same filters except ``state``. ``source_provider`` keeps one provider
-    (case-insensitive, as stored lower-case); ``since`` keeps the signals last
-    seen at or after it (#1782).
+    the same filters except ``state``. ``trigger_path`` and ``source_provider`` take one value
+    or several (any of them, #3158; the provider case-insensitive, as stored lower-case);
+    ``since`` keeps the signals last seen at or after it (#1782); ``reason_code`` keeps the
+    signals whose gate decision carries it (#2830); ``cve`` the signals that name that CVE
+    (:func:`cve_condition`, #2880); ``q`` a search (:func:`search_condition`); ``sort`` one of
+    :data:`SIGNAL_SORTS` and ``direction`` ``asc`` or ``desc`` (#3158). ``compact`` answers
+    :func:`to_row_dict` shapes instead of rows, the decision record and the evidence never loaded.
     """
-    for name, value, allowed in (
-        ("state", state, SIGNAL_STATES),
-        ("trigger_path", trigger_path, TRIGGER_PATHS),
-        ("lens", lens, LENSES),
-    ):
-        if value is not None and value not in allowed:
-            raise SignalError(f"{name} must be one of: {', '.join(allowed)}")
-    base = _visible(select(CtemSignal), organization_id=organization_id, recorded_by=recorded_by)
-    if trigger_path:
-        base = base.where(CtemSignal.trigger_path == trigger_path)
-    if lens:
-        base = base.where(CtemSignal.lens == lens)
-    if case_id is not None:
-        # The signals that opened or joined one case (CTEM-03-UI #892: its "Opened by" card).
-        base = base.where(CtemSignal.case_id == case_id)
-    if source_provider and source_provider.strip():
-        base = base.where(CtemSignal.source_provider == source_provider.strip().lower())
-    if since is not None:
-        base = base.where(CtemSignal.last_seen_at >= since)
+    paths = _values(trigger_path)
+    _check_filters(state, paths, lens)
+    base = _filtered(
+        _visible(select(CtemSignal), organization_id=organization_id, recorded_by=recorded_by),
+        trigger_paths=paths,
+        source_providers=_values(source_provider),
+        lens=lens,
+        case_id=case_id,
+        since=since,
+        reason_code=reason_code,
+        cve=cve,
+        q=q,
+    )
     counted = base.with_only_columns(CtemSignal.state, func.count()).group_by(CtemSignal.state)
     counts = {s: 0 for s in SIGNAL_STATES}
     for value, number in (await db.execute(counted)).all():
         counts[value] = int(number)
     page = base.where(CtemSignal.state == state) if state else base
     total = counts.get(state, 0) if state else sum(counts.values())
-    rows = (
-        await db.execute(
-            page.order_by(CtemSignal.last_seen_at.desc(), CtemSignal.id)
-            .limit(max(1, min(int(limit), MAX_PAGE)))
-            .offset(max(0, int(offset)))
+    order = _sort_columns(sort, direction)
+    page = page.order_by(*order).limit(max(1, min(int(limit), MAX_PAGE))).offset(max(0, int(offset)))
+    if compact:
+        # #3158: a list row never loads the decision record (up to ~75 KB with its related signals,
+        # primary assets and scope chains) nor the evidence; the few keys a row draws are read in SQL,
+        # on the page's ids alone: the JSON columns are parsed for the rows shown, never for the
+        # rows an OFFSET skips (448 ms at offset 2,000 of 10,000 signals when they were).
+        ids = page.with_only_columns(CtemSignal.id).scalar_subquery()
+        summary = [expression.label(name) for name, expression in _ROW_SUMMARY.items()]
+        statement = (
+            select(CtemSignal, *summary)
+            .options(defer(CtemSignal.decision), defer(CtemSignal.evidence))
+            .where(CtemSignal.id.in_(ids))
+            .order_by(*order)
         )
-    ).scalars()
+        found = (await db.execute(statement)).all()
+        shaped = [to_row_dict(record[0], dict(zip(_ROW_SUMMARY, record[1:], strict=True))) for record in found]
+        return shaped, total, counts
+    rows = (await db.execute(page)).scalars()
     return list(rows), total, counts
+
+
+#: The decision and evidence keys a list row draws (#3158), read in SQL so the row never carries the record.
+_ROW_SUMMARY: dict[str, Any] = {
+    "reason_code": CtemSignal.decision["reason_code"].as_string(),
+    "outcome": CtemSignal.decision["outcome"].as_string(),
+    "reason_params": CtemSignal.decision["reason_params"],
+    "decided_at": CtemSignal.decision["decided_at"].as_string(),
+    "incomplete": CtemSignal.decision["incomplete"].as_string(),
+    "lookup_retry": CtemSignal.decision["lookup_retry"].as_string(),
+    "threat_lookup": CtemSignal.decision[("reconcile", "threat_lookup")].as_string(),
+    "cve_lookup": CtemSignal.decision[("reconcile", "cve_lookup")].as_string(),
+    "link": CtemSignal.evidence["link"].as_string(),
+    "opencti_id": CtemSignal.evidence["opencti_id"].as_string(),
+}
+
+
+def _row_decision(summary: dict[str, Any]) -> dict[str, Any] | None:
+    """The decision a list row carries (#3158): what the state chip and the reason sentence read, nothing else."""
+    decision: dict[str, Any] = {}
+    for key in ("reason_code", "outcome", "decided_at", "lookup_retry"):
+        if summary.get(key) is not None:
+            decision[key] = summary[key]
+    params = summary.get("reason_params")
+    if isinstance(params, dict) and params:
+        decision["reason_params"] = params
+    incomplete = summary.get("incomplete")
+    if incomplete is not None:
+        decision["incomplete"] = str(incomplete).lower() == "true"
+    reconcile = {k: summary[k] for k in ("threat_lookup", "cve_lookup") if summary.get(k) is not None}
+    if reconcile:
+        decision["reconcile"] = reconcile
+    # No reason and no outcome: the gate has not decided (the row reads "Waiting for reconcile").
+    return decision or None
+
+
+def to_row_dict(signal: CtemSignal, summary: dict[str, Any]) -> dict[str, Any]:
+    """The compact shape of one signal in a list (#3158, ``view=row``): no decision record, no evidence body.
+
+    ``decision`` holds the keys the row's state chip and reason sentence read (``reason_code``,
+    ``outcome``, ``reason_params``, the OpenCTI lookup flags); ``evidence`` holds its ``link`` only.
+    The whole record is ``GET /ctem-signals/{id}`` (:func:`to_dict`).
+    """
+    evidence = {"link": summary["link"]} if summary.get("link") else {}
+    source: dict[str, Any] = {
+        "provider": signal.source_provider,
+        "name": provider_name(signal.source_provider),
+        "external_id": signal.source_external_id,
+    }
+    opencti = {OPENCTI_ID_EVIDENCE: summary["opencti_id"]} if summary.get("opencti_id") else None
+    entity_id = module_entity_id(signal.source_provider, signal.source_external_id, opencti)
+    if entity_id != signal.source_external_id:
+        source["entity_id"] = entity_id
+    return {
+        "id": str(signal.id),
+        "trigger_path": signal.trigger_path,
+        "trigger_path_label": PATH_CATALOG.get(signal.trigger_path, ("", ""))[0],
+        "lens": signal.lens,
+        "source": source,
+        "subject": {"kind": signal.subject_kind, "ref": signal.subject_ref, "label": signal.subject_label},
+        "observed_at": _iso(signal.observed_at),
+        "first_seen_at": _iso(signal.first_seen_at),
+        "last_seen_at": _iso(signal.last_seen_at),
+        "seen_count": signal.seen_count,
+        "evidence": evidence,
+        "state": signal.state,
+        "decision": _row_decision(summary),
+        "case_id": str(signal.case_id) if signal.case_id else None,
+        "recorded_via": signal.recorded_via,
+    }
+
+
+async def signal_facets(
+    db: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    recorded_by: str | None,
+    state: str | None = None,
+    trigger_path: str | list[str] | None = None,
+    source_provider: str | list[str] | None = None,
+    q: str | None = None,
+    lens: str | None = None,
+    case_id: uuid.UUID | None = None,
+    since: datetime | None = None,
+) -> dict[str, dict[str, int]]:
+    """The counts the Signals table's Filters panel draws, computed by the server (#3158).
+
+    ``trigger_path``: per trigger path, the signals of *state* under every filter but the path;
+    ``source``: per source provider, under every filter but the source (a faceted count: picking
+    a value with count N shows N rows); ``state``: per state, under the base filters alone (lens,
+    case, since), never the table's path, source or search, so the state tabs keep the totals they
+    showed. Three GROUP BY queries, no row read: complete at first paint whatever the volume.
+    """
+    paths = _values(trigger_path)
+    providers = _values(source_provider)
+    _check_filters(state, paths, lens)
+
+    def grouped(
+        column: Any,
+        *,
+        with_paths: bool,
+        with_providers: bool,
+        with_table: bool = True,
+        with_search: bool = True,
+    ) -> Any:
+        statement = _filtered(
+            _visible(select(column, func.count()), organization_id=organization_id, recorded_by=recorded_by),
+            trigger_paths=paths if with_paths else [],
+            source_providers=providers if with_providers else [],
+            lens=lens,
+            case_id=case_id,
+            since=since,
+            reason_code=None,
+            cve=None,
+            q=q if with_table and with_search else None,
+        )
+        if state and with_table:
+            statement = statement.where(CtemSignal.state == state)
+        return statement.group_by(column)
+
+    out: dict[str, dict[str, int]] = {"trigger_path": {}, "source": {}, "state": {s: 0 for s in SIGNAL_STATES}}
+    # Every source of the state is listed, at 0 when the path filter or the search keeps none of
+    # it, so the Filters panel dims it instead of dropping it (#2578, UX round 1 of #3165).
+    if paths or q:
+        for value, _number in (
+            await db.execute(
+                grouped(CtemSignal.source_provider, with_paths=False, with_providers=False, with_search=False)
+            )
+        ).all():
+            out["source"][str(value)] = 0
+    for value, number in (
+        await db.execute(grouped(CtemSignal.trigger_path, with_paths=False, with_providers=True))
+    ).all():
+        out["trigger_path"][str(value)] = int(number)
+    for value, number in (
+        await db.execute(grouped(CtemSignal.source_provider, with_paths=True, with_providers=False))
+    ).all():
+        out["source"][str(value)] = int(number)
+    for value, number in (
+        await db.execute(grouped(CtemSignal.state, with_paths=False, with_providers=False, with_table=False))
+    ).all():
+        out["state"][str(value)] = int(number)
+    return out
+
+
+#: The dimensions ``count_signals`` groups by (#2830).
+COUNT_DIMENSIONS: tuple[str, ...] = ("trigger_path", "state", "reason_code", "source", "decided_hour")
+
+
+def _reason_code_column() -> Any:
+    """The gate decision's ``reason_code`` as a text column (``NULL`` when the gate has not decided)."""
+    return CtemSignal.decision["reason_code"].as_string()
+
+
+def _decided_at_column() -> Any:
+    """When the gate wrote the signal's latest decision (``decision.decided_at``, ISO 8601), ``NULL`` before one."""
+    from sqlalchemy import DateTime
+
+    return cast(CtemSignal.decision["decided_at"].as_string(), DateTime(timezone=True))
+
+
+def _decided_hour_column() -> Any:
+    """The UTC hour of the latest gate decision (#3042): decisions per hour, by state and reason code."""
+    return func.date_trunc("hour", func.timezone("UTC", _decided_at_column()))
+
+
+async def count_signals(
+    db: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    recorded_by: str | None,
+    group_by: list[str] | tuple[str, ...],
+    state: str | None = None,
+    trigger_path: str | None = None,
+    source_provider: str | None = None,
+    reason_code: str | None = None,
+    since: datetime | None = None,
+    cve: str | None = None,
+    decided_since: datetime | None = None,
+) -> tuple[int, list[dict[str, Any]]]:
+    """The total and one row per combination of *group_by* (``COUNT_DIMENSIONS``), no signal rows (#2830).
+
+    Same visibility and filters as :func:`list_signals`; rows sorted by count, the largest first.
+    A signal the gate has not decided yet counts under ``reason_code`` ``None``. ``decided_hour``
+    and *decided_since* read the latest decision only (#3042): a signal decided twice counts once,
+    at its last decision; there is no transition history.
+    """
+    dimensions = list(dict.fromkeys(group_by))
+    unknown = [d for d in dimensions if d not in COUNT_DIMENSIONS]
+    if unknown or not dimensions:
+        raise SignalError(f"group_by takes one or more of: {', '.join(COUNT_DIMENSIONS)}")
+    for name, value, allowed in (("state", state, SIGNAL_STATES), ("trigger_path", trigger_path, TRIGGER_PATHS)):
+        if value is not None and value not in allowed:
+            raise SignalError(f"{name} must be one of: {', '.join(allowed)}")
+    columns = {
+        "trigger_path": CtemSignal.trigger_path,
+        "state": CtemSignal.state,
+        "reason_code": _reason_code_column(),
+        "source": CtemSignal.source_provider,
+        "decided_hour": _decided_hour_column(),
+    }
+    chosen = [columns[d] for d in dimensions]
+    statement = _visible(select(*chosen, func.count()), organization_id=organization_id, recorded_by=recorded_by)
+    if state:
+        statement = statement.where(CtemSignal.state == state)
+    if trigger_path:
+        statement = statement.where(CtemSignal.trigger_path == trigger_path)
+    if source_provider and source_provider.strip():
+        statement = statement.where(CtemSignal.source_provider == source_provider.strip().lower())
+    if reason_code and reason_code.strip():
+        statement = statement.where(_reason_code_column() == reason_code.strip())
+    if since is not None:
+        statement = statement.where(CtemSignal.last_seen_at >= since)
+    if cve and cve.strip():
+        statement = statement.where(cve_condition(cve))
+    if decided_since is not None:
+        statement = statement.where(_decided_at_column() >= decided_since)
+    rows: list[dict[str, Any]] = []
+    for record in (await db.execute(statement.group_by(*chosen))).all():
+        *values, number = record
+        named = dict(zip(dimensions, values, strict=True))
+        if isinstance(named.get("decided_hour"), datetime):
+            named["decided_hour"] = named["decided_hour"].replace(tzinfo=UTC).isoformat()
+        rows.append({**named, "count": int(number)})
+    rows.sort(key=lambda r: (-r["count"], [str(r[d]) for d in dimensions]))
+    return sum(r["count"] for r in rows), rows
 
 
 async def counts_by_path(
@@ -513,6 +1002,35 @@ async def activity_by_source(
     return out
 
 
+#: How long :func:`cached_activity_by_source` keeps one reader's answer (#3158).
+SOURCE_ACTIVITY_TTL_SECONDS = 60.0
+_source_activity_cache: dict[tuple[str, str | None], tuple[float, dict[str, dict[str, dict[str, Any]]]]] = {}
+
+
+async def cached_activity_by_source(
+    db: AsyncSession, *, organization_id: uuid.UUID, recorded_by: str | None, since: datetime
+) -> dict[str, dict[str, dict[str, Any]]]:
+    """:func:`activity_by_source`, kept :data:`SOURCE_ACTIVITY_TTL_SECONDS` per organization and reader (#3158).
+
+    That read parses the evidence JSON of every signal (``json_array_elements_text``); the
+    Signals page reads ``/ctem-signals/paths`` on every signal update, so with a listener
+    recording every few seconds it scanned the whole table about every 5 s. The source
+    activity it serves is a 30-day count: a minute late is never a wrong answer.
+    """
+    import time
+
+    key = (str(organization_id), recorded_by)
+    now = time.monotonic()
+    kept = _source_activity_cache.get(key)
+    if kept is not None and now - kept[0] < SOURCE_ACTIVITY_TTL_SECONDS:
+        return kept[1]
+    answer = await activity_by_source(db, organization_id=organization_id, recorded_by=recorded_by, since=since)
+    if len(_source_activity_cache) > 256:
+        _source_activity_cache.clear()
+    _source_activity_cache[key] = (now, answer)
+    return answer
+
+
 def source_activity(
     path: str, source: dict[str, Any], activity: dict[str, dict[str, dict[str, Any]]]
 ) -> dict[str, Any]:
@@ -576,17 +1094,71 @@ async def select_signals(
     state: str | None = None,
     trigger_path: str | None = None,
     limit: int = 2000,
+    after: uuid.UUID | None = None,
+    by_id: bool = False,
 ) -> list[CtemSignal]:
-    """The signals the reader may see, by id or by filter, newest sighting first (#1505 triage)."""
-    statement = _visible(select(CtemSignal), organization_id=organization_id, recorded_by=recorded_by)
+    """The signals the reader may see, by id or by filter, newest sighting first (#1505 triage).
+
+    *by_id* (or an *after* cursor) orders them by id instead, the ones after *after* only: a
+    page chain that a state change cannot reorder, so each signal is read once (#2838).
+    """
+    statement = _selection(
+        select(CtemSignal),
+        organization_id=organization_id,
+        recorded_by=recorded_by,
+        ids=ids,
+        state=state,
+        trigger_path=trigger_path,
+    )
+    if after is not None:
+        statement = statement.where(CtemSignal.id > after)
+    if by_id or after is not None:
+        statement = statement.order_by(CtemSignal.id)
+    else:
+        statement = statement.order_by(CtemSignal.last_seen_at.desc(), CtemSignal.id)
+    statement = statement.limit(max(1, int(limit)))
+    return list((await db.execute(statement)).scalars())
+
+
+async def count_selected(
+    db: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    recorded_by: str | None,
+    ids: list[uuid.UUID] | None = None,
+    state: str | None = None,
+    trigger_path: str | None = None,
+) -> int:
+    """How many signals :func:`select_signals` matches with no limit and no cursor (#2838 triage pages)."""
+    statement = _selection(
+        select(func.count()).select_from(CtemSignal),
+        organization_id=organization_id,
+        recorded_by=recorded_by,
+        ids=ids,
+        state=state,
+        trigger_path=trigger_path,
+    )
+    return int((await db.execute(statement)).scalar_one() or 0)
+
+
+def _selection(
+    statement: Any,
+    *,
+    organization_id: uuid.UUID,
+    recorded_by: str | None,
+    ids: list[uuid.UUID] | None,
+    state: str | None,
+    trigger_path: str | None,
+) -> Any:
+    """*statement* narrowed to the signals the reader may see that match the triage selection."""
+    statement = _visible(statement, organization_id=organization_id, recorded_by=recorded_by)
     if ids is not None:
         statement = statement.where(CtemSignal.id.in_(ids))
     if state:
         statement = statement.where(CtemSignal.state == state)
     if trigger_path:
         statement = statement.where(CtemSignal.trigger_path == trigger_path)
-    statement = statement.order_by(CtemSignal.last_seen_at.desc(), CtemSignal.id).limit(max(1, int(limit)))
-    return list((await db.execute(statement)).scalars())
+    return statement
 
 
 async def get_signal(
@@ -605,6 +1177,42 @@ def _iso(value: datetime | None) -> str | None:
     return value.isoformat() if value else None
 
 
+#: The evidence key that names the OpenCTI object a signal came from when its ``source_external_id`` is a
+#: composite dedupe key (path 11: ``<OpenCTI id>:<tracked organization id>``, one signal per organization).
+OPENCTI_ID_EVIDENCE = "opencti_id"
+
+
+def module_entity_id(provider: str | None, external_id: str | None, evidence: Any = None) -> str | None:
+    """The id of the signal's object in its source module, the one an "Open in <Module>" link opens.
+
+    ``source_external_id`` is a dedupe key: path 11 stores ``<OpenCTI id>:<tracked organization id>``, so
+    the OpenCTI id is the evidence ``opencti_id`` when recorded, else the part before the first colon of an
+    OpenCTI key (an OpenCTI internal id or a STIX id never holds one). Any other key is returned as it is.
+    """
+    value = (external_id or "").strip() or None
+    if (provider or "").lower() != "opencti":
+        return value
+    recorded = evidence.get(OPENCTI_ID_EVIDENCE) if isinstance(evidence, dict) else None
+    if isinstance(recorded, str) and recorded.strip():
+        return recorded.strip()
+    if value and ":" in value:
+        return value.split(":", 1)[0].strip() or None
+    return value
+
+
+def _source_shape(signal: CtemSignal) -> dict[str, Any]:
+    """The signal's source; ``entity_id`` only when the module object's id is not the key itself."""
+    shape: dict[str, Any] = {
+        "provider": signal.source_provider,
+        "name": provider_name(signal.source_provider),
+        "external_id": signal.source_external_id,
+    }
+    entity_id = module_entity_id(signal.source_provider, signal.source_external_id, signal.evidence)
+    if entity_id != signal.source_external_id:
+        shape["entity_id"] = entity_id
+    return shape
+
+
 def to_dict(signal: CtemSignal) -> dict[str, Any]:
     """The API and tool shape of one signal."""
     return {
@@ -612,11 +1220,7 @@ def to_dict(signal: CtemSignal) -> dict[str, Any]:
         "trigger_path": signal.trigger_path,
         "trigger_path_label": PATH_CATALOG.get(signal.trigger_path, ("", ""))[0],
         "lens": signal.lens,
-        "source": {
-            "provider": signal.source_provider,
-            "name": provider_name(signal.source_provider),
-            "external_id": signal.source_external_id,
-        },
+        "source": _source_shape(signal),
         "subject": {"kind": signal.subject_kind, "ref": signal.subject_ref, "label": signal.subject_label},
         "observed_at": _iso(signal.observed_at),
         "first_seen_at": _iso(signal.first_seen_at),
@@ -628,6 +1232,13 @@ def to_dict(signal: CtemSignal) -> dict[str, Any]:
         "decision": signal.decision,
         "case_id": str(signal.case_id) if signal.case_id else None,
         "recorded_via": signal.recorded_via,
+        # #2971: who recorded it (the user it was recorded for, the agent and the run of a tool call) and when.
+        "recorded_by": {
+            "user_id": signal.recorded_by,
+            "agent_id": signal.recorded_by_agent_id,
+            "run_id": signal.recorded_by_run_id,
+        },
+        "created_at": _iso(signal.created_at),
     }
 
 
@@ -727,6 +1338,45 @@ async def user_reads_signal(db: AsyncSession, user_id: str, signal_id: Any) -> b
     return user is not None and await ctem_access.group_right(db, uid) is not None
 
 
+#: Why a path that is on records nothing (#2642), the codes ``silent_reason`` answers.
+SILENT_REASONS: dict[str, str] = {
+    "never_evaluated": "The inventory has not been evaluated yet; it is evaluated daily",
+    "no_asset_past_threshold": "No asset is past the threshold and every synced asset still has its sync",
+    "upstream_sync_failed": "An inventory sync failed: the assets it owns are not judged stale until it reads again",
+    "inventory_truncated": "No evaluated asset is past the threshold, but the inventory is larger than one evaluation reads",
+    "listener_never_fired": "No source of this path has sent an event yet",
+}
+
+
+def silent_reason(row: dict[str, Any], evaluation: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    """Why a path that is on recorded no signal in 30 days, or ``None`` when it did or is not on (#2642).
+
+    *evaluation* is the last outcome of the path's own evaluation (``ctem_inventory_staleness.last_outcome``
+    for path 6): it tells a sync failure from an inventory with nothing past the threshold.
+    """
+    from app.services.ctem_signal_sources import LIVE_PATH_STATUSES
+
+    if row.get("status") not in LIVE_PATH_STATUSES or int(row.get("count_30d") or 0) > 0:
+        return None
+    if row["id"] == "stale_asset":
+        if not evaluation:
+            code = "never_evaluated"
+        elif int(evaluation.get("withheld_sync_failed") or 0) or int(evaluation.get("failed_syncs") or 0):
+            code = "upstream_sync_failed"
+        elif int(evaluation.get("truncated") or 0):
+            code = "inventory_truncated"
+        else:
+            code = "no_asset_past_threshold"
+        out: dict[str, Any] = {"code": code, "detail": SILENT_REASONS[code]}
+        if evaluation:
+            keys = ("at", "evaluated", "truncated", "stale_after_days", "failed_syncs", "withheld_sync_failed")
+            out["evaluation"] = {k: evaluation[k] for k in keys if k in evaluation}
+        return out
+    if not any(s.get("last_signal_at") for s in row.get("sources") or []) and not row.get("last_signal_at"):
+        return {"code": "listener_never_fired", "detail": SILENT_REASONS["listener_never_fired"]}
+    return None
+
+
 def path_catalog(
     counts: dict[str, dict[str, int]] | None = None,
     *,
@@ -734,8 +1384,13 @@ def path_catalog(
     activity: dict[str, dict[str, Any]] | None = None,
     by_source: dict[str, dict[str, dict[str, Any]]] | None = None,
     webhooks: dict[str, list[dict[str, Any]]] | None = None,
+    quiet: dict[str, dict[str, Any]] | None = None,
+    evaluations: dict[str, dict[str, Any] | None] | None = None,
 ) -> list[dict[str, Any]]:
     """The 12 trigger paths, with their default lens and whether a listener maps an event to them.
+
+    With *quiet* (``ctem_attack_surface.quiet_reasons``), a path with no signal in 30 days carries
+    ``quiet_reason``: why its pass raised nothing, as a code and its data (#2634).
 
     With *counts* (:func:`counts_by_path`), each path also carries its signals
     by state and ``configured``: a listener feeds it or it holds a signal. A
@@ -751,6 +1406,8 @@ def path_catalog(
     (``ctem_webhook_sources.path_sources_of``), each path also lists its signed webhook sources (#2506).
     Every path carries ``sources_enabled`` and ``sources_available``: its sources on, and its sources
     that could be on here (a source of a provider with no integration here never counts, #2506).
+    With *activity*, a path that is on with no signal in 30 days carries ``silent_reason``
+    (:func:`silent_reason`, #2642), read with its own evaluation in *evaluations*.
     """
     from app.services.ctem_signal_listeners import paths_with_listener
     from app.services.ctem_signal_sources import PATH_CAPABILITIES, PATH_DESCRIPTIONS, path_sources, path_status
@@ -783,5 +1440,9 @@ def path_catalog(
             seen = activity.get(path) or {}
             row["count_30d"] = int(seen.get("count_30d") or 0)
             row["last_signal_at"] = seen.get("last_signal_at")
+            # Why a path with no signal raised nothing, when its pass says it (#2634).
+            if not row["count_30d"] and (quiet or {}).get(path):
+                row["quiet_reason"] = (quiet or {})[path]
+            row["silent_reason"] = silent_reason(row, (evaluations or {}).get(path))
         out.append(row)
     return out

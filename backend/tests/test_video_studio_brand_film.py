@@ -840,39 +840,25 @@ def _narrated(voiceover: dict):
     )
 
 
-def test_a_style_the_platforms_model_ignores_is_spoken_by_one_of_its_provider_that_takes_it(monkeypatch):
+def test_a_style_the_platforms_model_ignores_is_said_and_the_model_kept(monkeypatch):
+    # Every video narrates with the platform's speech model (#3006): a style never moves it to another model.
     _speech_platform(monkeypatch, "tts-1-hd")
     spec = _narrated({"style": "A confident, cinematic brand voice."})
     target = asyncio.run(voice.resolve(None, USER_ID, spec.voiceover))
-    assert target.model == "gpt-4o-mini-tts" and target.voice == "alloy"
+    assert target.model == "tts-1-hd" and target.voice == "alloy"
     line = asyncio.run(voice.describe(None, USER_ID, spec))
-    assert line.startswith("Voice-over: gpt-4o-mini-tts on OpenAI (the platform's provider), voice alloy.")
-    assert "the platform's speech model, tts-1-hd, takes no delivery instruction, so gpt-4o-mini-tts" in line
-    # Without a style, the platform's model speaks as chosen.
-    assert asyncio.run(voice.resolve(None, USER_ID, _narrated({}).voiceover)).model == "tts-1-hd"
-
-
-def test_a_styled_model_that_lacks_the_platforms_voice_speaks_with_its_own_default(monkeypatch):
-    # An ElevenLabs voice id sent to an OpenAI model is refused (#713).
-    _speech_platform(monkeypatch, "eleven_multilingual_v2", _GatewaySpeechProvider(), voice="v-rachel")
-    target = asyncio.run(voice.resolve(None, USER_ID, _narrated({"style": "Warm and assured."}).voiceover))
-    assert (target.model, target.voice) == ("gpt-4o-mini-tts", None)
-
-
-@pytest.mark.parametrize(("own", "model"), [("v-clone", "eleven_multilingual_v2"), ("nova", "gpt-4o-mini-tts")])
-def test_a_videos_own_voice_moves_with_its_style_only_to_a_model_that_has_it(monkeypatch, own, model):
-    # The video's voice outranks its style: a model without it would refuse it (#713).
-    _speech_platform(monkeypatch, "eleven_multilingual_v2", _GatewaySpeechProvider(), voice="v-rachel")
-    target = asyncio.run(voice.resolve(None, USER_ID, _narrated({"style": "Warm.", "voice": own}).voiceover))
-    assert target.model == model
+    assert line.startswith("Voice-over: tts-1-hd on OpenAI (the platform's speech model")
+    assert "Its style is NOT applied: tts-1-hd takes no delivery instruction." in line
 
 
 def test_a_style_the_videos_own_model_ignores_is_said_at_save(monkeypatch):
+    # A video naming its own model keeps it, style or not (#3006).
     _speech_platform(monkeypatch, "gpt-4o-mini-tts")
     spec = _narrated({"model": "tts-1-hd", "style": "Warm and assured."})
     target = asyncio.run(voice.resolve(None, USER_ID, spec.voiceover))
     assert target.model == "tts-1-hd"
     line = asyncio.run(voice.describe(None, USER_ID, spec))
+    assert "(named by the video)" in line
     assert "Its style is NOT applied: tts-1-hd takes no delivery instruction" in line
 
 

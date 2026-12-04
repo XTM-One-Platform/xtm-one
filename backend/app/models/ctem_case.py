@@ -92,7 +92,19 @@ CASE_PRIORITIES: tuple[str, ...] = ("critical", "high", "medium", "low")
 #: ``signal``: a CTEM signal attached to the case (``external_id`` is its id).
 ISSUE_SOURCES: tuple[str, ...] = ("opencti", "openaev", "signal")
 #: How a resolved case was closed. ``dismissed``: a person answered a gate "reject and close" (#2252).
-RESOLUTION_KINDS: tuple[str, ...] = ("not_exposed", "mitigated", "fixed", "accepted_risk", "dismissed")
+#: ``not_relevant``: an agent closed it as out of scope (#2675). ``closed_by_decision``: resolved with
+#: no kind given and no passing validation, the default (#2675): a resolved case never has none.
+RESOLUTION_KINDS: tuple[str, ...] = (
+    "not_exposed",
+    "mitigated",
+    "fixed",
+    "accepted_risk",
+    "dismissed",
+    "not_relevant",
+    "closed_by_decision",
+)
+#: The kind of a case resolved with none given and no passing validation reference (#2675).
+DEFAULT_RESOLUTION_KIND = "closed_by_decision"
 #: Severity from the scope gate (P1 most urgent).
 CASE_SEVERITIES: tuple[str, ...] = ("P1", "P2", "P3")
 #: What a validation reference says.
@@ -177,6 +189,14 @@ class CtemCase(Base):
     #: written by the triage step from OpenCRQ: ``{origin, hops, reached, primary, at}``, replaced
     #: whole by each write; ``{}`` until the first read.
     attack_path: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    #: A demo copy (#3475): made by ``clone_ctem_case`` from another case, admin only. The loop,
+    #: its events, tickets, SLA, stall, counts and the default list skip it; a gate answer on it
+    #: is recorded and nothing runs; deleting it never sends signals back to the gate.
+    demo: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
+    #: A demo copy reset to a gate whose card was answered (#3528): from then on its own steps run
+    #: as in production (case runs, case events, OpenCTI and OpenAEV objects, validation results),
+    #: keyed by the copy alone. The sweeps, counts, signal matching and tickets still skip it.
+    demo_live: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)
 
@@ -227,6 +247,10 @@ class CtemCaseEvent(Base):
     #: | stalled (the case waited on nobody past the stall window: to ``nobody``, reason since when, #1736)
     #: | applied_change (a fix applied through an integration under ctem.production_change: from the
     #:   integration, to the kind, reason what was pushed, evidence ``{ids, rollback}`` as JSON, #2061)
+    #: | evidence_request (a fact scoping could not read: to ``open`` or ``answered``, reason what to
+    #:   confirm, evidence the assets, #2798)
+    #: | validation_window (a validation or re-test simulation launched: from the start, to the planned
+    #:   end, issue ``openaev:<simulation id>``, evidence the window as JSON, #3620)
     kind: Mapped[str] = mapped_column(String(20), nullable=False)
     #: The member id (``source:external_id``) an issue event is about, else ``None``.
     issue: Mapped[str | None] = mapped_column(String(220), nullable=True)

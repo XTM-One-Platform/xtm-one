@@ -74,6 +74,7 @@ def test_build_tools_surface_is_complete_and_unique():
         "list_github_secret_scanning_alerts",
         "list_github_repository_security_advisories",
         "get_github_repository_security_advisory",
+        "get_github_code_scanning_alert",
         "manage_github_release",
         # Org/enterprise membership & role governance tools.
         "get_github_org_membership",
@@ -107,7 +108,9 @@ def test_github_catalog_distinguishes_repository_and_global_advisories():
     assert "published or privately reported" in events["repository_advisory"]["description"]
     assert events["security_advisory"]["label"] == "Global security advisory"
     permissions = github["setup_guide"]["permissions"]
-    assert any(permission["scope"] == "Repository — Repository security advisories: Read" for permission in permissions)
+    assert any(
+        permission["scope"] == "Repository — Repository security advisories: Read & Write" for permission in permissions
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -977,6 +980,282 @@ async def test_repository_security_advisory_errors_preserve_404_and_hint_permiss
 
 
 @pytest.mark.asyncio
+async def test_report_github_private_vulnerability_posts_the_report_and_answers_the_ghsa():
+    fn = _get_fn(_executor(), "report_github_private_vulnerability")
+    captured: dict = {}
+
+    async def fake_request(client, method, url, provider, action, **kwargs):
+        captured.update(method=method, url=url, json=kwargs.get("json"))
+        return (
+            _mock_response(
+                {
+                    "ghsa_id": "GHSA-abcd-1234-efgh",
+                    "state": "triage",
+                    "severity": "high",
+                    "html_url": "https://github.com/octo/repo/security/advisories/GHSA-abcd-1234-efgh",
+                },
+                201,
+            ),
+            None,
+        )
+
+    with patch("app.integrations.providers.github._common.safe_request", side_effect=fake_request):
+        result = await fn(
+            repo="octo/repo",
+            summary="SSRF in webhook",
+            description="Details",
+            severity="HIGH",
+            cwe_ids=["cwe-918"],
+            vulnerabilities=[{"package": {"ecosystem": "NPM", "name": "demo"}, "vulnerable_version_range": "< 1.0.0"}],
+        )
+
+    assert captured["method"] == "post"
+    assert captured["url"].endswith("/repos/octo/repo/security-advisories/reports")
+    assert captured["json"] == {
+        "summary": "SSRF in webhook",
+        "description": "Details",
+        "severity": "high",
+        "cwe_ids": ["CWE-918"],
+        "vulnerabilities": [{"package": {"ecosystem": "npm", "name": "demo"}, "vulnerable_version_range": "< 1.0.0"}],
+    }
+    assert "GHSA: GHSA-abcd-1234-efgh" in result
+    assert "State: triage" in result
+    assert "get_github_repository_security_advisory" in result
+
+
+@pytest.mark.asyncio
+async def test_report_github_private_vulnerability_names_reporting_off():
+    fn = _get_fn(_executor(), "report_github_private_vulnerability")
+    err = "Error: GitHub resource not found while trying to privately report a vulnerability in octo/repo."
+    with patch(
+        "app.integrations.providers.github._common.safe_request",
+        new=AsyncMock(return_value=(_mock_response({}, 404), err)),
+    ):
+        result = await fn(repo="octo/repo", summary="s", description="d", severity="low")
+    assert "private vulnerability reporting is off on octo/repo" in result
+
+    forbidden = "Error: GitHub access denied while trying to privately report a vulnerability (403)"
+    with patch(
+        "app.integrations.providers.github._common.safe_request",
+        new=AsyncMock(return_value=(_mock_response({}, 403), forbidden)),
+    ):
+        result = await fn(repo="octo/repo", summary="s", description="d", severity="low")
+    assert forbidden in result
+    assert "Repository security advisories: Write" in result
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("kwargs", "needle"),
+    [
+        ({"severity": "high", "cvss_vector_string": "CVSS:3.1/AV:N"}, "not both"),
+        ({"severity": "urgent"}, "invalid severity"),
+        ({"cvss_vector_string": "AV:N/AC:L"}, "CVSS vector"),
+        ({"cwe_ids": ["918"]}, "invalid CWE id"),
+        ({"vulnerabilities": [{"package": {"ecosystem": "cobol"}}]}, "ecosystem"),
+        ({"summary": " "}, "required"),
+    ],
+)
+async def test_report_github_private_vulnerability_refuses_bad_input_before_any_call(kwargs, needle):
+    fn = _get_fn(_executor(), "report_github_private_vulnerability")
+    args = {"repo": "octo/repo", "summary": "s", "description": "d", **kwargs}
+    request = AsyncMock()
+    with patch("app.integrations.providers.github._common.safe_request", new=request):
+        result = await fn(**args)
+    assert result.startswith("Error:")
+    assert needle in result
+    request.assert_not_called()
+
+
+def test_report_github_private_vulnerability_is_a_write_withheld_on_read_only_bindings():
+    from app.services.integration_read_only import withhold_write_tools
+    from app.services.tool_classification import classify_tool_name
+
+    assert classify_tool_name("report_github_private_vulnerability")[0] == "write"
+    ex = _executor()
+    defs = build_tools("fake-token", ex)
+    assert next(d for d in defs if d.name == "report_github_private_vulnerability").writes is True
+    kept = withhold_write_tools(defs, ex, integration_label="GitHub")
+    names = {d.name for d in kept}
+    assert "report_github_private_vulnerability" not in names
+    assert "get_github_repository_security_advisory" in names
+
+
+@pytest.mark.asyncio
+async def test_report_github_private_vulnerability_points_an_admin_to_the_create_tool():
+    fn = _get_fn(_executor(), "report_github_private_vulnerability")
+    refused = (
+        "Error: GitHub access denied (403): You are not authorized to report advisories in this "
+        "repository via private vulnerability reporting"
+    )
+    with patch(
+        "app.integrations.providers.github._common.safe_request",
+        new=AsyncMock(return_value=(_mock_response({}, 403), refused)),
+    ):
+        result = await fn(repo="octo/repo", summary="s", description="d", severity="low")
+    assert refused in result
+    assert "create_github_repository_security_advisory" in result
+
+
+_DRAFT_ADVISORY = {
+    "ghsa_id": "GHSA-abcd-1234-efgh",
+    "state": "draft",
+    "severity": "high",
+    "summary": "SSRF in webhook",
+    "html_url": "https://github.com/octo/repo/security/advisories/GHSA-abcd-1234-efgh",
+}
+
+
+@pytest.mark.asyncio
+async def test_create_github_repository_security_advisory_posts_a_draft_and_answers_the_ghsa():
+    fn = _get_fn(_executor(), "create_github_repository_security_advisory")
+    captured: dict = {}
+
+    async def fake_request(client, method, url, provider, action, **kwargs):
+        captured.update(method=method, url=url, json=kwargs.get("json"))
+        return _mock_response(_DRAFT_ADVISORY, 201), None
+
+    with patch("app.integrations.providers.github._common.safe_request", side_effect=fake_request):
+        result = await fn(
+            repo="octo/repo",
+            summary="SSRF in webhook",
+            description="Details",
+            severity="HIGH",
+            cwe_ids=["cwe-918"],
+            cve_id="cve-2026-12345",
+            credits=[{"login": "finder", "type": "Reporter"}],
+        )
+
+    assert captured["method"] == "post"
+    assert captured["url"].endswith("/repos/octo/repo/security-advisories")
+    assert captured["json"] == {
+        "summary": "SSRF in webhook",
+        "description": "Details",
+        "severity": "high",
+        "cwe_ids": ["CWE-918"],
+        "cve_id": "CVE-2026-12345",
+        "credits": [{"login": "finder", "type": "reporter"}],
+        "vulnerabilities": [],
+    }
+    assert "GHSA: GHSA-abcd-1234-efgh" in result
+    assert "State: draft" in result
+    assert "get_github_repository_security_advisory" in result
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("tool", "kwargs", "needle"),
+    [
+        ("create", {"severity": "high", "cvss_vector_string": "CVSS:3.1/AV:N"}, "not both"),
+        ("create", {"cve_id": "2026-1"}, "invalid CVE id"),
+        ("create", {"credits": [{"login": "x", "type": "hero"}]}, "credits[0].type"),
+        ("create", {"description": " "}, "required"),
+        ("update", {"state": "published"}, "confirm_publish=true"),
+        ("update", {"state": "triage"}, "invalid state"),
+        ("update", {}, "nothing to update"),
+        ("update", {"ghsa_id": "GHSA-1"}, "invalid GHSA"),
+    ],
+)
+async def test_repository_security_advisory_writes_refuse_bad_input_before_any_call(tool, kwargs, needle):
+    if tool == "create":
+        fn = _get_fn(_executor(), "create_github_repository_security_advisory")
+        args = {"repo": "octo/repo", "summary": "s", "description": "d", **kwargs}
+    else:
+        fn = _get_fn(_executor(), "update_github_repository_security_advisory")
+        args = {"repo": "octo/repo", "ghsa_id": "GHSA-abcd-1234-efgh", **kwargs}
+    request = AsyncMock()
+    with patch("app.integrations.providers.github._common.safe_request", new=request):
+        result = await fn(**args)
+    assert result.startswith("Error:")
+    assert needle in result
+    request.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_update_github_repository_security_advisory_sends_only_the_given_fields():
+    fn = _get_fn(_executor(), "update_github_repository_security_advisory")
+    captured: dict = {}
+
+    async def fake_request(client, method, url, provider, action, **kwargs):
+        captured.update(method=method, url=url, json=kwargs.get("json"))
+        return _mock_response({**_DRAFT_ADVISORY, "state": "closed", "summary": "New"}, 200), None
+
+    with patch("app.integrations.providers.github._common.safe_request", side_effect=fake_request):
+        result = await fn(repo="octo/repo", ghsa_id="GHSA-ABCD-1234-EFGH", summary="New", state="Closed")
+
+    assert captured["method"] == "patch"
+    assert captured["url"].endswith("/repos/octo/repo/security-advisories/ghsa-abcd-1234-efgh")
+    assert captured["json"] == {"summary": "New", "state": "closed"}
+    assert "State: closed" in result
+    assert "Fields sent: state, summary." in result
+
+
+@pytest.mark.asyncio
+async def test_update_github_repository_security_advisory_publishes_only_when_confirmed():
+    fn = _get_fn(_executor(), "update_github_repository_security_advisory")
+    captured: dict = {}
+
+    async def fake_request(client, method, url, provider, action, **kwargs):
+        captured.update(json=kwargs.get("json"))
+        return _mock_response({**_DRAFT_ADVISORY, "state": "published"}, 200), None
+
+    with patch("app.integrations.providers.github._common.safe_request", side_effect=fake_request):
+        result = await fn(repo="octo/repo", ghsa_id="GHSA-abcd-1234-efgh", state="published", confirm_publish=True)
+    assert captured["json"] == {"state": "published"}
+    assert "State: published" in result
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status", "err", "needles"),
+    [
+        (
+            403,
+            "Error: GitHub access denied (403): Resource not accessible by integration",
+            ["lacks the advisory write permission", "Read and write"],
+        ),
+        (
+            403,
+            "Error: GitHub access denied (403): Must have admin rights to Repository.",
+            ["administrator or security manager", "Read and write"],
+        ),
+        (
+            404,
+            "Error: GitHub resource not found while trying to create a security advisory in octo/repo.",
+            ["administrator or security manager", "Read and write"],
+        ),
+        (
+            422,
+            "Error: GitHub validation failed (422): vulnerabilities: package name is required",
+            ["package name is required", "fix them and call again"],
+        ),
+    ],
+)
+async def test_create_github_repository_security_advisory_says_what_to_do_on_refusal(status, err, needles):
+    fn = _get_fn(_executor(), "create_github_repository_security_advisory")
+    with patch(
+        "app.integrations.providers.github._common.safe_request",
+        new=AsyncMock(return_value=(_mock_response({}, status), err)),
+    ):
+        result = await fn(repo="octo/repo", summary="s", description="d", severity="low")
+    assert err in result
+    for needle in needles:
+        assert needle in result
+
+
+def test_repository_security_advisory_writes_are_withheld_on_read_only_bindings():
+    from app.services.integration_read_only import withhold_write_tools
+
+    ex = _executor()
+    defs = build_tools("fake-token", ex)
+    by_name = {d.name: d for d in defs}
+    kept = {d.name for d in withhold_write_tools(defs, ex, integration_label="GitHub")}
+    for name in ("create_github_repository_security_advisory", "update_github_repository_security_advisory"):
+        assert by_name[name].writes is True
+        assert name not in kept
+
+
+@pytest.mark.asyncio
 async def test_manage_github_alert_secret_scanning_payload():
     fn = _get_fn(_executor(), "manage_github_alert")
     captured: dict = {}
@@ -1503,6 +1782,116 @@ async def test_security_alert_404_preserves_error_and_adds_hint():
         assert original in result
         assert hint in result
         assert "no alerts found" not in result
+
+
+# ---------------------------------------------------------------------------
+# Code scanning alerts of a pull request or ref, and one alert by number (#3359)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_code_scanning_list_reads_the_pull_request_ref_and_says_when_more_pages_exist():
+    fn = _get_fn(_executor(), "list_github_code_scanning_alerts")
+    captured: dict = {}
+
+    async def fake_request(client, method, url, provider, action, **kwargs):
+        captured["url"] = url
+        captured["params"] = kwargs.get("params") or {}
+        alert = {
+            "number": 42,
+            "state": "open",
+            "rule": {"description": "SQL injection", "security_severity_level": "high"},
+            "tool": {"name": "CodeQL"},
+            "most_recent_instance": {"location": {"path": "src/a.py", "start_line": 7}},
+        }
+        link = '<https://api.github.com/repositories/1/code-scanning/alerts?page=2>; rel="next"'
+        return _mock_response([alert], headers={"Link": link}), None
+
+    with patch("app.integrations.providers.github._common.safe_request", side_effect=fake_request):
+        result = await fn(repo="octo/repo", pr_number=10172)
+
+    assert captured["url"].endswith("/repos/octo/repo/code-scanning/alerts")
+    assert captured["params"]["ref"] == "refs/pull/10172/head"
+    assert captured["params"]["page"] == 1
+    assert "on refs/pull/10172/head" in result
+    assert "#42 [HIGH] SQL injection (CodeQL) at src/a.py:7 [open]" in result
+    assert "page=2" in result
+
+
+@pytest.mark.asyncio
+async def test_code_scanning_list_names_the_default_branch_and_refuses_a_bad_ref():
+    fn = _get_fn(_executor(), "list_github_code_scanning_alerts")
+    captured: dict = {}
+
+    async def fake_request(client, method, url, provider, action, **kwargs):
+        captured["params"] = kwargs.get("params") or {}
+        return _mock_response([]), None
+
+    with patch("app.integrations.providers.github._common.safe_request", side_effect=fake_request):
+        result = await fn(repo="octo/repo")
+    assert "ref" not in captured["params"]
+    assert "the default branch" in result
+
+    with patch("app.integrations.providers.github._common.safe_request", new_callable=AsyncMock) as req:
+        assert "invalid ref" in await fn(repo="octo/repo", ref="main..evil")
+        assert "not both" in await fn(repo="octo/repo", ref="main", pr_number=3)
+        req.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_get_code_scanning_alert_renders_state_most_recent_instance_and_instances():
+    fn = _get_fn(_executor(), "get_github_code_scanning_alert")
+    calls: list = []
+    alert = {
+        "number": 42,
+        "state": "fixed",
+        "fixed_at": "2026-12-01T10:00:00Z",
+        "created_at": "2026-11-30T10:00:00Z",
+        "updated_at": "2026-12-01T10:00:00Z",
+        "html_url": "https://github.com/octo/repo/security/code-scanning/42",
+        "rule": {"id": "py/sql-injection", "description": "SQL injection", "severity": "error"},
+        "tool": {"name": "CodeQL", "version": "2.20.0"},
+        "most_recent_instance": {
+            "ref": "refs/pull/10172/head",
+            "commit_sha": "abc123",
+            "state": "fixed",
+            "location": {"path": "src/a.py", "start_line": 7, "end_line": 9},
+            "message": {"text": "user input reaches a query"},
+        },
+    }
+    instances = [{"ref": "refs/pull/10172/head", "commit_sha": f"sha{i}", "state": "open"} for i in range(12)]
+
+    async def fake_request(client, method, url, provider, action, **kwargs):
+        calls.append((url, kwargs.get("params")))
+        return _mock_response(instances if url.endswith("/instances") else alert), None
+
+    with patch("app.integrations.providers.github._common.safe_request", side_effect=fake_request):
+        result = await fn(repo="octo/repo", alert_number=42, ref="refs/pull/10172/head")
+
+    assert calls[0][0].endswith("/repos/octo/repo/code-scanning/alerts/42")
+    assert calls[1][0].endswith("/repos/octo/repo/code-scanning/alerts/42/instances")
+    assert calls[1][1]["ref"] == "refs/pull/10172/head"
+    assert "Code scanning alert #42 in octo/repo: fixed" in result
+    assert "Fixed: 2026-12-01T10:00:00Z" in result
+    assert "ref refs/pull/10172/head; commit abc123; state fixed; src/a.py:7-9" in result
+    assert "sha9" in result and "sha10" not in result
+    assert "more instances exist" in result
+
+
+@pytest.mark.asyncio
+async def test_get_code_scanning_alert_404_says_not_found_or_not_enabled():
+    fn = _get_fn(_executor(), "get_github_code_scanning_alert")
+    not_found = "GitHub API error (404): Not Found"
+    with patch(
+        "app.integrations.providers.github._common.safe_request",
+        new=AsyncMock(return_value=(_mock_response({}, 404), not_found)),
+    ):
+        result = await fn(repo="octo/repo", alert_number=7)
+    assert not_found in result
+    assert "alert not found or code scanning not enabled" in result
+    with patch("app.integrations.providers.github._common.safe_request", new_callable=AsyncMock) as req:
+        assert "positive alert number" in await fn(repo="octo/repo", alert_number=0)
+        req.assert_not_called()
 
 
 # ---------------------------------------------------------------------------
@@ -2531,3 +2920,60 @@ async def test_list_github_prs_unfiltered_keeps_one_page_of_count():
     assert len(calls) == 1
     assert calls[0]["per_page"] == 5
     assert "Body text" in result
+
+
+# ---------------------------------------------------------------------------
+# search_github_issues: its matches are structured, so an activation check
+# skips the run when nothing matches
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_search_github_issues_with_no_match_lets_an_activation_check_skip_the_run():
+    from app.services.assignment_activation_check import condition_met, structured_result
+
+    fn = _get_fn(_executor(), "search_github_issues")
+    request = AsyncMock(return_value=(_mock_response({"items": [], "total_count": 0}), None))
+    with patch("app.integrations.providers.github._common.safe_request", request):
+        result = await fn(repo="acme/api", query="is:pr label:agent:auto-merge")
+
+    assert result.content == "No issues found."
+    data, readable = structured_result(result)
+    assert readable is True
+    assert condition_met(data, "non_empty") is False
+
+
+@pytest.mark.asyncio
+async def test_search_github_issues_structures_each_match():
+    from app.services.assignment_activation_check import condition_met, structured_result
+
+    item = {
+        "number": 42,
+        "title": "Fix the drawer",
+        "state": "open",
+        "user": {"login": "octocat"},
+        "labels": [{"name": "agent:auto-merge"}],
+        "assignees": [],
+        "pull_request": {"url": "https://api.github.com/repos/acme/api/pulls/42"},
+        "html_url": "https://github.com/acme/api/pull/42",
+        "body": "",
+    }
+    fn = _get_fn(_executor(), "search_github_issues")
+    request = AsyncMock(return_value=(_mock_response({"items": [item], "total_count": 1}), None))
+    with patch("app.integrations.providers.github._common.safe_request", request):
+        result = await fn(repo="acme/api", query="is:pr")
+
+    assert "#42 Fix the drawer" in result.content
+    assert result.structured == [
+        {
+            "number": 42,
+            "title": "Fix the drawer",
+            "state": "open",
+            "author": "octocat",
+            "labels": ["agent:auto-merge"],
+            "is_pull_request": True,
+            "url": "https://github.com/acme/api/pull/42",
+        }
+    ]
+    data, readable = structured_result(result)
+    assert readable is True and condition_met(data, "non_empty") is True

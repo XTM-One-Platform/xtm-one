@@ -109,6 +109,17 @@ class PlatformSettings(Base):
     # take failing a check of its frames. NULL or empty = none: every shot is
     # made on the default alone (``router.configured_video_fallbacks``).
     video_fallback_models: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # Media fallbacks (#3020): the model a generation is served by, once, when
+    # the model it runs on fails after its retries (provider error, rate limit
+    # or quota, model not served, provider unavailable). NULL = none: the
+    # failure is said as before (``router.media_fallback``).
+    image_fallback_provider_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    image_fallback_model: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    speech_fallback_provider_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    speech_fallback_model: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    speech_fallback_voice: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    music_fallback_provider_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    music_fallback_model: Mapped[str | None] = mapped_column(String(100), nullable=True)
 
     # Routing model – lightweight LLM for evaluating mandatory transfer
     # routing conditions.  When NULL, falls back to the platform default model.

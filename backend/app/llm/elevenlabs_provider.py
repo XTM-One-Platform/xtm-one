@@ -100,8 +100,20 @@ _CONDITIONING_MAX_MS = 30_000
 _PLAN_STYLES = 50
 #: The speech models that honour ``<phoneme>`` tags; the others skip the word, and read alias rules only.
 PHONEME_MODELS = frozenset({"eleven_flash_v2", "eleven_turbo_v2", "eleven_monolingual_v1"})
+#: The speech model families that ignore ``voice_settings.speed`` (eleven_v4 measured, #3402: 7.2 s at 0.7, 7.5 s at
+#: 1.0, 7.4 s at 1.3): the Video Studio time-stretches their takes instead.
+_SPEEDLESS_FAMILIES = ("eleven_v4",)
+
+
+def ignores_speed(model: str | None) -> bool:
+    """Whether ElevenLabs speech *model* ignores the speed it is asked (:data:`_SPEEDLESS_FAMILIES`)."""
+    return (model or "").lower().rsplit("/", 1)[-1].startswith(_SPEEDLESS_FAMILIES)
+
+
 #: The pronunciation dictionaries one request may refer to.
 _MAX_DICTIONARIES = 3
+#: The speech models that speak English only and take no ``language_code``.
+_MONOLINGUAL_MODELS = frozenset({"eleven_monolingual_v1", "eleven_english_sts_v2"})
 
 
 @dataclass(frozen=True)
@@ -225,6 +237,10 @@ class ElevenLabsProvider(BaseLLMProvider):
         """ElevenLabs takes no written delivery instruction: the voice carries the delivery."""
         return False
 
+    def speech_takes_speed(self, model: str) -> bool:
+        """Every ElevenLabs model but the v4 family applies ``voice_settings.speed``."""
+        return not ignores_speed(model)
+
     def speech_pronunciation(self, model: str) -> PronunciationSupport:
         """Inline IPA phonemes on the models that honour them; a pronunciation dictionary on every model."""
         if model in PHONEME_MODELS:
@@ -265,6 +281,9 @@ class ElevenLabsProvider(BaseLLMProvider):
             body["previous_text"] = request.previous_text[-_CONTEXT_CHARS:]
         if request.next_text:
             body["next_text"] = request.next_text[:_CONTEXT_CHARS]
+        if request.language and self.speech_takes_language(request.model):
+            # Pinned, a foreign word keeps the voice's phonetics: the model never switches language mid-line.
+            body["language_code"] = request.language
         if request.lexicons:
             body["pronunciation_dictionary_locators"] = [
                 {"pronunciation_dictionary_id": dictionary, "version_id": version}
@@ -281,6 +300,10 @@ class ElevenLabsProvider(BaseLLMProvider):
             )
         _raise_for(response)
         return SpeechResult(response.content, "audio/mpeg", voice, notes)
+
+    def speech_takes_language(self, model: str) -> bool:
+        """The multilingual ElevenLabs models take ``language_code``; the English-only v1 does not."""
+        return model.lower().rsplit("/", 1)[-1] not in _MONOLINGUAL_MODELS
 
     async def list_music_models(self) -> list[str]:
         return list(_MUSIC_MODELS)

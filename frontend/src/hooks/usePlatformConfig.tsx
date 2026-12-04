@@ -332,7 +332,7 @@ export function isXtmOneMode(mode: string | undefined | null): boolean {
 export function usePlatformName(fallback: string = ""): string {
   const config = usePlatformConfig();
   if (config?.platform_name) return config.platform_name;
-  if (config?.platform_mode === "copilot") return "Filigran Copilot";
+  if (config?.platform_mode === "copilot") return "Filigran XTM One";
   if (isXtmOneMode(config?.platform_mode)) return "XTM One";
   return fallback;
 }
@@ -375,7 +375,7 @@ export function platformLogoUrl(
   if (isXtmOneMode(config.platform_mode)) {
     return withBasePath(light ? "/xtp-one-light.svg" : "/xtp-one.svg");
   }
-  return withBasePath(light ? "/filigran-copilot-light.svg" : "/filigran-copilot.svg");
+  return withBasePath(light ? "/filigran-xtm-one-light.svg" : "/filigran-xtm-one.svg");
 }
 
 export function usePlatformLogoUrl(): string {

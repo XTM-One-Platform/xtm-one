@@ -24,18 +24,27 @@ import json as _json
 import logging
 import random
 from abc import ABC, abstractmethod
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from app.core.utils import format_exception_message
-from app.llm.decisions import ChoiceDecision, DecisionsNotSupportedError, decide_choice
+from app.llm.decisions import (
+    ChoiceDecision,
+    DecisionQuestion,
+    DecisionResult,
+    DecisionsNotSupportedError,
+    DecisionState,
+    decide,
+    decide_choice,
+)
 from app.llm.model_limits import known_context_window
 from app.tools.base import ToolCall, ToolDefinition
 
 if TYPE_CHECKING:
+    from app.llm.file_resolver import PayloadFilePlan
     from app.llm.video import ReferenceImageLimits, VideoCredits, VideoRequest
 
 logger = logging.getLogger(__name__)
@@ -973,6 +982,7 @@ async def build_openai_messages_async(
     provider_key: str = "openai",
     *,
     context_window: int | None = None,
+    file_plan: PayloadFilePlan | None = None,
 ) -> list[dict]:
     """Async version of build_openai_messages that resolves FileRef attachments.
 
@@ -984,9 +994,8 @@ async def build_openai_messages_async(
     The user-message attachments are resolved together, newest first, under
     one budget (``file_resolver.resolve_payload_files``): a share of
     *context_window* when the caller knows it, and never the same bytes
-    twice. OpenAI-shaped providers take no PDF natively, so here the budget
-    bounds the extracted TEXT of older attachments — the same accumulation,
-    in a different form.
+    twice. A native PDF goes as a ``file`` part; *file_plan* is that budget
+    when the caller already resolved it (:func:`build_openai_payload`).
     """
     import json as _json
 
@@ -999,9 +1008,10 @@ async def build_openai_messages_async(
         resolve_payload_files,
     )
 
-    file_plan = await resolve_payload_files(
-        messages, provider_key, context_window=context_window
-    )
+    if file_plan is None:
+        file_plan = await resolve_payload_files(
+            messages, provider_key, context_window=context_window
+        )
     oai_messages: list[dict] = []
     pending_tool_images: list = []
 
@@ -1096,11 +1106,24 @@ async def build_openai_messages_async(
                                         },
                                     }
                                 )
+                            elif resolved.content_type == "application/pdf":
+                                b64_data = _b64.b64encode(resolved.data).decode("ascii")
+                                content_parts.append(
+                                    {
+                                        "type": "file",
+                                        "file": {
+                                            # The stored name is a third party's text, and the
+                                            # gateway makes it Claude's document title: the id.
+                                            "filename": f"{file_ref.file_id}.pdf",
+                                            "file_data": f"data:application/pdf;base64,{b64_data}",
+                                        },
+                                    }
+                                )
                             else:
-                                # Defensive guard: OpenAI image_url accepts only image MIME types.
+                                # Defensive guard: only images and PDFs have a part here.
                                 # Log a warning to detect MIME config regressions.
                                 logger.warning(
-                                    "Non-image NativeFile reached OpenAI image_url path: file %s (%r)",
+                                    "Unsupported NativeFile reached the OpenAI builder: file %s (%r)",
                                     file_ref.file_id,
                                     str(resolved.content_type)[:100],
                                 )
@@ -1183,6 +1206,29 @@ async def build_openai_messages_async(
 
     _flush_tool_vision()
     return oai_messages
+
+
+async def build_openai_payload(
+    messages: list[ChatMessage],
+    provider_key: str,
+    *,
+    context_window: int | None = None,
+    max_pdf_bytes: int | None = None,
+) -> tuple[list[dict], int]:
+    """OpenAI-format messages and the page-based token estimate of their native PDFs.
+
+    Pass the estimate as ``native_document_tokens`` to the overflow check: a
+    ``file`` part is billed per page, which its bytes understate.
+    """
+    from app.llm.file_resolver import resolve_payload_files
+
+    plan = await resolve_payload_files(
+        messages, provider_key, context_window=context_window, max_pdf_bytes=max_pdf_bytes
+    )
+    oai_messages = await build_openai_messages_async(
+        messages, provider_key, context_window=context_window, file_plan=plan
+    )
+    return oai_messages, plan.native_pdf_tokens
 
 
 # ---------------------------------------------------------------------------
@@ -1951,31 +1997,39 @@ def declined_error(model: str | None, stop_details: object, usage: dict | None) 
     return error
 
 
-def overflow_friendly_message(exc: ContextOverflowError) -> str:
-    """User-facing message for chat contexts (streamed to the user)."""
-    if exc.is_tool_dominated:
-        return (
-            "This agent has too many tools configured for the AI model's "
-            "context window. An administrator may need to reduce the number "
-            "of bound tools or switch to a model with a larger context."
-        )
-    return (
+#: The chat text of a context overflow, by ``overflow_error_type``: what a
+#: person reads in a chat.
+OVERFLOW_FRIENDLY_MESSAGES: dict[str, str] = {
+    "tool_overflow": (
+        "This agent has too many tools configured for the AI model's "
+        "context window. An administrator may need to reduce the number "
+        "of bound tools or switch to a model with a larger context."
+    ),
+    "context_overflow": (
         "I'm sorry, the conversation has grown too large for the AI model "
         "to process. Please start a new conversation or ask a shorter question."
-    )
+    ),
+}
+#: The terse text of a context overflow, by ``overflow_error_type``: what a
+#: calling program reads in an API error body.
+OVERFLOW_API_MESSAGES: dict[str, str] = {
+    "tool_overflow": (
+        "This agent has too many tools for the model's context window. Reduce bound tools or use a larger model."
+    ),
+    "context_overflow": (
+        "This request exceeds the model's context window. Reduce the conversation length or attached content."
+    ),
+}
+
+
+def overflow_friendly_message(exc: ContextOverflowError) -> str:
+    """User-facing message for chat contexts (streamed to the user)."""
+    return OVERFLOW_FRIENDLY_MESSAGES[overflow_error_type(exc)]
 
 
 def overflow_api_message(exc: ContextOverflowError) -> str:
     """Terse message for OpenAI-compatible API error responses."""
-    if exc.is_tool_dominated:
-        return (
-            "This agent has too many tools for the model's context window. "
-            "Reduce bound tools or use a larger model."
-        )
-    return (
-        "This request exceeds the model's context window. "
-        "Reduce the conversation length or attached content."
-    )
+    return OVERFLOW_API_MESSAGES[overflow_error_type(exc)]
 
 
 def overflow_error_type(exc: ContextOverflowError) -> str:
@@ -2020,7 +2074,8 @@ class StreamUsageSink:
     each time it learns more (every count is cumulative, so a report replaces
     the last) and ``restart``s the sink when it opens a new attempt: an
     attempt it retries or fails over is re-sent, and only the attempt in
-    flight belongs to the call.
+    flight belongs to the call - unless it was billed without an answer (a
+    decline): the failover wrapper ``keep``s it, and it stays with the call.
 
     The caller reads it only when the call did not return, with ``take``,
     which hands the usage out once. A call that returns carries its usage in
@@ -2034,10 +2089,12 @@ class StreamUsageSink:
     is recorded under the model that produced its output, not the one asked.
     """
 
-    __slots__ = ("_on_first_output", "_served_model", "_settled", "_usage")
+    __slots__ = ("_kept", "_on_first_output", "_served_model", "_settled", "_usage")
 
     def __init__(self) -> None:
         self._usage: dict = {}
+        # ``(model, usage)`` of abandoned attempts billed anyway; ``restart`` leaves them.
+        self._kept: list[tuple[str | None, dict]] = []
         self._settled = False
         self._served_model: str | None = None
         self._on_first_output: Callable[[], None] | None = None
@@ -2070,6 +2127,15 @@ class StreamUsageSink:
             self._usage = {}
             self._served_model = None
 
+    def keep(self, usage: dict | None, model: str | None = None) -> None:
+        """The attempt in flight ended billed but unanswered (*model*'s decline
+        that consumed *usage*, else what it reported): it stays with the call
+        across the next ``restart``."""
+        if not self._settled:
+            if kept := usage or self._usage:
+                self._kept.append((model, dict(kept)))
+            self._usage = {}
+
     def note_served_model(self, model: str | None) -> None:
         """The attempt in flight is served with *model* (a failover fallback's)."""
         if not self._settled:
@@ -2094,12 +2160,95 @@ class StreamUsageSink:
         """The call returned: its usage travels in its response."""
         self._settled = True
         self._usage = {}
+        self._kept = []
 
     def take(self) -> dict:
-        """The aborted call's usage, once; ``{}`` when nothing was reported."""
-        usage = self._usage
+        """The aborted call's usage, kept attempts included, once; ``{}`` when nothing was reported."""
+        usage = usage_of_legs([*self._kept, (self._served_model, self._usage)]) if self._kept else self._usage
         self.settle()
         return usage
+
+
+#: Where a usage served by several legs (a run's calls, a failover's declined
+#: legs) keeps each one apart, as ``[{"model": ..., "usage": {...}}]``: legs
+#: reporting in two conventions (``input_tokens``, ``prompt_tokens``) read back
+#: as one once summed flat. Traces price each part at its own model.
+USAGE_PARTS_KEY = "usage_parts"
+
+
+def usage_parts(usage: dict | None) -> list[tuple[str | None, dict]] | None:
+    """``(model, usage)`` per part of *usage* (``USAGE_PARTS_KEY``), or ``None``.
+
+    ``None`` for a usage without parts and for anything malformed: its flat
+    keys are then read as they always were.
+    """
+    raw = usage.get(USAGE_PARTS_KEY) if isinstance(usage, dict) else None
+    if not isinstance(raw, list) or not raw:
+        return None
+    parts: list[tuple[str | None, dict]] = []
+    for part in raw:
+        if not isinstance(part, dict):
+            return None
+        model, part_usage = part.get("model"), part.get("usage")
+        if not isinstance(part_usage, dict) or not (model is None or isinstance(model, str)):
+            return None
+        parts.append((model, part_usage))
+    return parts
+
+
+def usage_of_legs(legs: Iterable[tuple[str | None, dict | None]]) -> dict:
+    """One usage over the legs that served it, ``(model, usage)`` each: the
+    flat sum, plus each leg apart (``USAGE_PARTS_KEY``) when there are several,
+    or one that names its model - which may not be the caller's."""
+    flat: dict = {}
+    parts: list[dict] = []
+    for model, usage in legs:
+        for part_model, part_usage in _parts_of(usage, model):
+            flat = _add_flat(flat, part_usage)
+            parts.append({"model": part_model, "usage": part_usage})
+    if len(parts) > 1 or (parts and parts[0]["model"]):
+        flat[USAGE_PARTS_KEY] = parts
+    return flat
+
+
+def add_usage(total: dict, usage: dict | None) -> dict:
+    """*total* plus *usage* as a new dict: counts added, a ``*_tokens_details``
+    breakdown key by key, anything else the latest; parts kept apart."""
+    if USAGE_PARTS_KEY in total or (usage and USAGE_PARTS_KEY in usage):
+        return usage_of_legs([(None, total), (None, usage)])
+    return _add_flat(total, usage)
+
+
+def usage_legs(usage: dict | None) -> list[dict]:
+    """Each leg's own usage: its parts (``USAGE_PARTS_KEY``), else *usage* itself."""
+    return [part for _, part in _parts_of(usage, None)]
+
+
+def _parts_of(usage: dict | None, model: str | None) -> list[tuple[str | None, dict]]:
+    if not usage:
+        return []
+    nested = usage_parts(usage)
+    if nested is not None:
+        return [(part_model or model, dict(part)) for part_model, part in nested]
+    return [(model, {key: value for key, value in usage.items() if key != USAGE_PARTS_KEY})]
+
+
+def _add_flat(total: dict, usage: dict | None) -> dict:
+    merged = dict(total)
+    for key, value in (usage or {}).items():
+        before = merged.get(key)
+        if isinstance(value, dict) and isinstance(before, dict):
+            merged[key] = _add_flat(before, value)
+        elif is_usage_count(value) and is_usage_count(before):
+            merged[key] = before + value
+        else:
+            merged[key] = value
+    return merged
+
+
+def is_usage_count(value: object) -> bool:
+    """A token count: a number, never a ``bool``."""
+    return isinstance(value, int | float) and not isinstance(value, bool)
 
 
 def usage_sink_of(kwargs: dict) -> StreamUsageSink | None:
@@ -2161,6 +2310,13 @@ class _LastStopReason:
             _task_stream_stop_reason.set(value)
 
 
+class ModelRetirement(NamedTuple):
+    """A model its provider is retiring: served until ``retires_at`` (RFC 3339), when known."""
+
+    retires_at: str | None
+    replacement: str | None
+
+
 class BaseLLMProvider(ABC):
     """Abstract base for LLM provider implementations."""
 
@@ -2172,6 +2328,8 @@ class BaseLLMProvider(ABC):
     # key and budget served a call. ``None`` for an instance built directly.
     provider_config_id: str | None = None
     provider_config_label: str | None = None
+    # The config row's ``available_models``, set by ``build_provider()``.
+    catalog_models: tuple[str, ...] = ()
 
     #: The one capability a provider serves when it serves no chat:
     #: ``"embedding"`` for an embedding server, ``"speech"`` for a voice
@@ -2187,6 +2345,9 @@ class BaseLLMProvider(ABC):
     #: the integration's console does, and the instance is built with its
     #: config's id (``router.provider_instance``) to read the integration through it.
     integration_fed_only: bool = False
+
+    #: Whether :meth:`model_retirements` can name any model (the AI Gateway).
+    reports_retirements: bool = False
 
     # Default chat model used by chat / chat_stream / chat_stream_with_tools
     # when no explicit model is provided.  Subclasses MUST set this to the
@@ -2324,6 +2485,20 @@ class BaseLLMProvider(ABC):
         """
         return self.max_tools
 
+    async def serves_chat_model(self, model: str) -> bool:
+        """Whether a chat call to *model* may succeed here, as far as known.
+
+        True unless the provider knows its catalog, as a gateway behind a policy.
+        """
+        return True
+
+    async def marked_decline_fallbacks(self, category: str, *, wait: bool = False) -> tuple[str, ...]:
+        """The models this provider ranks for a *category* decline, best first; none by default.
+
+        *wait* waits for a first listing when none was read yet; otherwise the one in hand answers.
+        """
+        return ()
+
     def _resolve_context_window(self, model: str | None) -> int:
         """The window the pre-flight check refuses *model*'s request against.
 
@@ -2438,7 +2613,8 @@ class BaseLLMProvider(ABC):
     ) -> tuple[int, int, int]:
         """Measure an OpenAI-format message list after file resolution.
 
-        Returns (text_chars, image_count, native_file_bytes).
+        Returns (text_chars, image_count, native_file_bytes). A PDF ``file``
+        part is not counted: callers pass its page cost as ``native_document_tokens``.
         """
         text_chars = 0
         image_count = 0
@@ -2631,6 +2807,31 @@ class BaseLLMProvider(ABC):
             headers=await self._decision_headers(model),
         )
 
+    async def decide(
+        self,
+        *,
+        model: str,
+        state: DecisionState,
+        questions: list[DecisionQuestion],
+    ) -> DecisionResult:
+        """Ask a decision model (CLM) typed *questions* about *state*, in one call.
+
+        Same client, format and headers as :meth:`decide_choice`.
+        """
+        client = getattr(self, "client", None)
+        if self.decisions_api is None or client is None:
+            raise DecisionsNotSupportedError(
+                f"The {self.provider_name} provider does not serve decision models."
+            )
+        return await decide(
+            client,
+            self.decisions_api,
+            model=model,
+            state=state,
+            questions=questions,
+            headers=await self._decision_headers(model),
+        )
+
     async def _decision_headers(self, model: str) -> dict[str, str]:
         """Headers a decision on *model* carries besides the client's own; none by default."""
         return {}
@@ -2648,6 +2849,10 @@ class BaseLLMProvider(ABC):
         upstreams, so the UI can show which models are enabled per provider.
         """
         return None
+
+    async def model_retirements(self) -> dict[str, ModelRetirement]:
+        """The models the provider says it is retiring, by id; none by default."""
+        return {}
 
     async def list_model_context_windows(self) -> dict[str, int] | None:
         """Optional: each model's context window, as the provider's listing reports it.
@@ -2873,6 +3078,12 @@ class BaseLLMProvider(ABC):
         """Whether speech *model* follows a written delivery instruction (``SpeechRequest.style``); ``None`` when unknown."""
         return None
 
+    def speech_takes_speed(self, model: str) -> bool:
+        """Whether speech *model* applies ``SpeechRequest.speed`` itself; ``True`` by default. A model that ignores it
+        gets its take time-stretched by the Video Studio instead (#3402)."""
+        del model
+        return True
+
     def speech_pronunciation(self, model: str):
         """How speech *model* can be told to say a word (``app.llm.speech.PronunciationSupport``).
 
@@ -2888,6 +3099,12 @@ class BaseLLMProvider(ABC):
         Only a provider whose ``speech_pronunciation`` says ``lexicon`` implements it.
         """
         raise NotImplementedError(f"{self.provider_name} keeps no pronunciation lexicon.")
+
+    def speech_takes_language(self, model: str) -> bool:
+        """Whether *model* takes the language its text is spoken in (``SpeechRequest.language``). ``False`` by
+        default: a provider says it for the models whose API pins one."""
+        del model
+        return False
 
     async def synthesize_speech(self, request):
         """Speak an ``app.llm.speech.SpeechRequest`` and return a ``SpeechResult``.

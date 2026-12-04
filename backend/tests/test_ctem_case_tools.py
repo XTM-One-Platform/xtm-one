@@ -55,6 +55,9 @@ class _Db:
     async def commit(self):
         self.commits += 1
 
+    async def flush(self):
+        return None
+
     def add(self, row):
         self.added.append(row)
 
@@ -433,18 +436,40 @@ async def test_the_ticket_sync_tool_goes_through_the_layer(env: SimpleNamespace,
 
     seen: dict = {}
 
-    async def _sync_one(db, case, *, create=False, events=None, base_url="", now=None):
-        seen.update(case=case.id, create=create)
+    async def _sync_one(
+        db, case, *, create=False, events=None, base_url="", now=None, by_person=False, preconditions=()
+    ):
+        seen.update(case=case.id, create=create, by_person=by_person, preconditions=list(preconditions))
         return {"connected": False, "reason": ctem_ticketing.NOT_CONNECTED, "settings": ctem_ticketing.SETTINGS_PATH}
+
+    async def _preconditions(_db, _case_id) -> list[str]:
+        return ["check the repository holds no secrets"]
 
     async def _publish(_pending) -> None:
         return None
 
+    answered: list[bool] = [False]
+
+    async def _mobilize_answered(_db, _case_id) -> bool:
+        return answered[0]
+
     monkeypatch.setattr(ctem_ticketing, "sync_one", _sync_one)
+    monkeypatch.setattr(ctem_ticketing, "mobilize_answered", _mobilize_answered)
+    monkeypatch.setattr(ctem_ticketing, "remediation_preconditions", _preconditions)
     monkeypatch.setattr(ctem_case_loop, "publish_pending", _publish)
     body = json.loads(await env.call("sync_ctem_case_ticket", case_id=str(env.case.id), create=True))
     assert body["connected"] is False and body["reason"] == ctem_ticketing.NOT_CONNECTED
-    assert seen == {"case": env.case.id, "create": True}
+    # #2947: the chosen option's preconditions travel to the ticket the create opens.
+    assert seen == {
+        "case": env.case.id,
+        "create": True,
+        "by_person": False,
+        "preconditions": ["check the repository holds no secrets"],
+    }
+    # #2901: a person answered the case's Mobilize decision, so the create is theirs.
+    answered[0] = True
+    await env.call("sync_ctem_case_ticket", case_id=str(env.case.id), create=True)
+    assert seen["by_person"] is True
     assert "No case" in await env.call("sync_ctem_case_ticket", case_id=str(uuid.uuid4()))
     _, other = env.tools_for(str(uuid.uuid4()))
     assert "No case" in await other("sync_ctem_case_ticket", case_id=str(env.case.id))
@@ -483,6 +508,7 @@ async def test_a_gate_pass_is_written_on_the_case_and_an_unknown_gate_is_refused
         ("ctem.accept_risk", "ctem:accept-risk:"),
         ("ctem.production_change", "ctem:production-change:"),
         ("ctem.close_without_retest", "ctem:close-without-retest:"),
+        ("ctem.scoping.not_relevant", "ctem:scoping-not-relevant:"),
     ],
 )
 async def test_a_waited_gate_needs_its_open_decision_item(
@@ -498,6 +524,9 @@ async def test_a_waited_gate_needs_its_open_decision_item(
         return set(open_keys)
 
     monkeypatch.setattr(ctem_gate_order, "open_gate_item_keys", _open)
+    if gate == "ctem.close_without_retest":
+        # #2798: the end-of-loop close is refused on a case still in scoping.
+        env.case.state = "validating"
     commits = env.db.commits
     refused = await env.call(
         "update_ctem_case", case_id=str(env.case.id), state="analyzing", gate={"key": gate, "outcome": "waited"}
@@ -516,6 +545,27 @@ async def test_a_waited_gate_needs_its_open_decision_item(
     assert "updated" in body
     written = [r for r in env.db.added if isinstance(r, CtemCaseEvent) and r.kind == "gate"]
     assert [(g.from_value, g.to_value) for g in written] == [(gate, "waited")]
+
+
+@pytest.mark.parametrize("outcome", ["waited", "passed_automatically"])
+async def test_close_without_retest_is_refused_on_a_case_still_in_scoping(
+    env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, outcome: str
+) -> None:
+    """#2798: a case in scoping closes through ctem.scoping.not_relevant; nothing is written."""
+    from app.services import ctem_gate_order
+
+    async def _open(_db: object, case_id: str) -> set[str]:
+        return {f"ctem:close-without-retest:{case_id}"}
+
+    monkeypatch.setattr(ctem_gate_order, "open_gate_item_keys", _open)
+    commits = env.db.commits
+    refused = await env.call(
+        "update_ctem_case",
+        case_id=str(env.case.id),
+        gate={"key": "ctem.close_without_retest", "outcome": outcome},
+    )
+    assert refused.startswith("Refused:") and "ctem.scoping.not_relevant" in refused
+    assert env.db.commits == commits and env.db.added == []
 
 
 async def test_a_pass_or_an_answer_needs_no_decision_item(
@@ -537,17 +587,72 @@ async def test_a_pass_or_an_answer_needs_no_decision_item(
         assert "updated" in body
 
 
+async def test_a_move_to_waiting_decision_needs_an_open_decision_of_the_case(
+    env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2782: an agent's bare move to waiting_decision rests on an open ctem:<x>:<case id> decision."""
+    from app.services import ctem_gate_order
+
+    open_keys: set[str] = set()
+
+    async def _open(_db: object, case_id: str) -> set[str]:
+        assert case_id == str(env.case.id)
+        return set(open_keys)
+
+    monkeypatch.setattr(ctem_gate_order, "open_gate_item_keys", _open)
+    commits = env.db.commits
+    refused = await env.call(
+        "update_ctem_case", case_id=str(env.case.id), state="waiting_decision", reason="needs the asset owner"
+    )
+    assert refused.startswith("Refused:") and "create_work_item" in refused and "nothing was written" in refused
+    assert env.db.commits == commits and env.db.added == []
+    # Another case's decision does not count.
+    open_keys.add(f"ctem:evidence:{uuid.uuid4()}")
+    assert (
+        await env.call("update_ctem_case", case_id=str(env.case.id), state="waiting_decision", reason="x")
+    ).startswith("Refused:")
+    open_keys.add(f"ctem:evidence:{env.case.id}")
+    body = json.loads(
+        await env.call("update_ctem_case", case_id=str(env.case.id), state="waiting_decision", reason="x")
+    )
+    assert "updated" in body
+
+
+_FIGURE_SOURCES = {"cost": "plan", "expected_loss_before": "scenario run", "expected_loss_after": "what-if"}
 _REMEDIATION_OPTIONS = [
-    {"key": "A", "label": "Disable HTTP/2", "cost": 6000, "expected_loss_before": 500, "expected_loss_after": 50},
-    {"key": "B", "label": "Upgrade", "cost": 45000, "expected_loss_before": 500, "expected_loss_after": 10},
+    {
+        "key": "A",
+        "label": "Disable HTTP/2",
+        "cost": 6000,
+        "expected_loss_before": 500,
+        "expected_loss_after": 50,
+        "sources": _FIGURE_SOURCES,
+    },
+    {
+        "key": "B",
+        "label": "Upgrade",
+        "cost": 45000,
+        "expected_loss_before": 500,
+        "expected_loss_after": 10,
+        "sources": _FIGURE_SOURCES,
+    },
 ]
 
 
 def _remediation_env(
     monkeypatch: pytest.MonkeyPatch, *, pin: str | None, threshold: float | None, opencrq: bool = True
 ) -> list[dict[str, Any]]:
-    """CTEM-17: the fleet catalog, the profile threshold, OpenCRQ access and the work item writer, faked."""
-    from app.services import fleet_autonomy, fleet_runs, organization_context, organization_context_opencrq
+    """CTEM-17: the fleet catalog, the profile threshold, OpenCRQ access and the work item writer, faked.
+
+    The case has no owning fleet here, so the gate reads the caller's home fleet (#3611).
+    """
+    from app.services import (
+        ctem_case_routing,
+        fleet_autonomy,
+        fleet_runs,
+        organization_context,
+        organization_context_opencrq,
+    )
     from app.services import work_item as work_item_module
 
     fleet_id = uuid.uuid4()
@@ -573,6 +678,10 @@ def _remediation_env(
         created.append(kw)
         return {"id": "item-1"}
 
+    async def _no_owner(_db: object, _case: object) -> dict[str, Any]:
+        return {"slug": "ctem-loop", "name": "CTEM loop", "active": False, "fleet_id": None}
+
+    monkeypatch.setattr(ctem_case_routing, "owner_view", _no_owner)
     monkeypatch.setattr(fleet_runs, "home_fleet_defaults_of", _homes)
     monkeypatch.setattr(fleet_autonomy, "fleet_autonomy_for_run", _autonomy)
     monkeypatch.setattr(organization_context_opencrq, "_opencrq_connection", _connection)
@@ -646,6 +755,108 @@ async def test_a_person_answer_is_written_on_the_case(env: SimpleNamespace, monk
     assert [(g.to_value, g.reason, g.evidence) for g in gates] == [("answered", "user-1", "B")]
 
 
+async def test_unsourced_figures_are_refused_before_any_gate_or_ticket(
+    env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2935 replay: a sourced loss before, an unsourced cost and loss after: refused, nothing written."""
+    created = _remediation_env(monkeypatch, pin=None, threshold=2000)
+    option = {
+        "key": "connect_scanner",
+        "label": "Connect a vulnerability scanner",
+        "cost": 1600,
+        "expected_loss_before": 1702,
+        "expected_loss_after": 1500,
+        "sources": {"expected_loss_before": "scenario runs"},
+    }
+    answer = await env.call(
+        "decide_ctem_case_remediation", case_id=str(env.case.id), options=[option], recommendation="connect_scanner"
+    )
+    assert answer.startswith("Refused: option connect_scanner gives cost, expected_loss_after with no source")
+    assert "not_priced_reason" in answer and answer.endswith("Nothing was changed.")
+    assert created == [] and env.db.added == [] and env.db.commits == 0
+
+
+# ── #2930: a failed remediation decision leaves a trace on the case ──
+
+
+async def test_a_failed_remediation_decision_writes_a_note_on_the_case(
+    env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.services import ctem_remediation_decision as decision_rules
+
+    created = _remediation_env(monkeypatch, pin="wait", threshold=None)
+
+    def _boom(*_args: object, **_kw: object) -> dict[str, Any]:
+        raise ValueError("ask.options is read by a person and holds a UUID")
+
+    monkeypatch.setattr(decision_rules, "decision_ask", _boom)
+    answer = await env.call(
+        "decide_ctem_case_remediation", case_id=str(env.case.id), options=_REMEDIATION_OPTIONS, recommendation="A"
+    )
+    assert answer.startswith("Error: the remediation decision could not be recorded")
+    assert "a note on the case says the decision is still owed" in answer
+    assert f"ctem:remediation:{env.case.id}" in answer
+    assert created == []
+    events = [r for r in env.db.added if isinstance(r, CtemCaseEvent)]
+    assert [e.kind for e in events] == ["note"]
+    assert events[0].case_id == env.case.id and events[0].actor == AGENT
+    assert "ctem.remediation.decision" in events[0].reason and "holds a UUID" in events[0].reason
+    assert env.db.commits == 1
+
+
+async def test_an_unexpected_failure_is_noted_by_its_class_only(
+    env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.services import ctem_remediation_decision as decision_rules
+
+    _remediation_env(monkeypatch, pin="wait", threshold=None)
+
+    def _boom(*_args: object, **_kw: object) -> dict[str, Any]:
+        raise RuntimeError("internal detail")
+
+    monkeypatch.setattr(decision_rules, "decision_ask", _boom)
+    answer = await env.call(
+        "decide_ctem_case_remediation", case_id=str(env.case.id), options=_REMEDIATION_OPTIONS, recommendation="A"
+    )
+    assert "(an unexpected error)" in answer
+    (note,) = [r for r in env.db.added if isinstance(r, CtemCaseEvent)]
+    assert "an unexpected error" in note.reason and "internal detail" not in note.reason
+
+
+async def test_a_failure_before_the_case_is_read_writes_nothing(
+    env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def _broken(_db: object) -> object:
+        raise RuntimeError("no organization")
+
+    monkeypatch.setattr("app.services.organizations.get_primary", _broken)
+    answer = await env.call(
+        "decide_ctem_case_remediation", case_id=str(env.case.id), options=_REMEDIATION_OPTIONS, recommendation="A"
+    )
+    assert answer.startswith("Error:") and answer.endswith("nothing was changed.")
+    assert env.db.added == [] and env.db.commits == 0
+
+
+def test_a_decision_filed_by_hand_under_the_remediation_key_shows_waiting_on_the_case_page() -> None:
+    """#2930: no gate event on the case, only the item keyed ctem:remediation:<case id>: the page shows it waits."""
+    from app.services import ctem_case_gate_records as gate_records
+
+    case_id = str(uuid.uuid4())
+    assert gate_records.item_keys(case_id)[f"ctem:remediation:{case_id}"] == "ctem.remediation.decision"
+    (record,) = gate_records.resolve(
+        [],
+        [
+            {
+                "gate": "ctem.remediation.decision",
+                "work_item_id": "item-1",
+                "decision": {"status": "open", "created_at": NOW, "ask": {"options": []}},
+            }
+        ],
+    )
+    assert record["key"] == "ctem.remediation.decision" and record["status"] == "waiting"
+    assert record["work_item_id"] == "item-1"
+
+
 # ── #2037: a duplicate is merged by the loop, never deleted ──
 
 
@@ -704,6 +915,6 @@ def test_a_case_names_the_simulations_its_derived_items_are_matched_on() -> None
 
 def test_delete_points_to_merge_for_duplicates(env: SimpleNamespace) -> None:
     described = {d.name: d.description for d in env.defs}
-    assert "reopens at the next reconcile" in described["delete_ctem_cases"]
+    assert "still matching: reopens" in described["delete_ctem_cases"]
     assert "merge duplicates" in described["delete_ctem_cases"]
     assert "never reopens" in described["merge_ctem_cases"]

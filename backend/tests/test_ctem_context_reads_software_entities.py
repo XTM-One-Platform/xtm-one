@@ -4,43 +4,85 @@
 
 A synced inventory (Intune, Defender, OpenAEV, SBOM) fills the software field
 of the context with no profile row typed, so the CTEM posture no longer reads
-it as missing.
+it as missing. #3164: the state is read by ``context_missing_fields``, which
+answers what ``missing_fields(software_profile(...))`` answered without
+building the profile (asset records, software matcher entries).
 """
 
 from __future__ import annotations
 
+import uuid
 from types import SimpleNamespace
 
 from app.api.v1 import ctem_metrics
 from app.services import organization_context as oc
+from app.services import organization_pirs
+
+ORG = uuid.uuid4()
 
 
-def _profile(software: list[dict[str, str]]) -> oc.OrganizationProfile:
-    return oc.parse_profile({"name": "Acme", "software": software})
+class _Result:
+    def __init__(self, row):
+        self._row = row
+
+    def first(self):
+        return self._row
+
+
+class _FakeDb:
+    """Answers the one Software existence read of ``context_missing_fields``."""
+
+    def __init__(self, has_software: bool):
+        self.has_software = has_software
+        self.reads = 0
+
+    async def execute(self, _statement):
+        self.reads += 1
+        return _Result((uuid.uuid4(),) if self.has_software else None)
+
+
+def _patch_profile(monkeypatch, raw: dict | None, organization_id=ORG):
+    async def _current_version(_db, _org=None):
+        if raw is None:
+            return None
+        return SimpleNamespace(organization_id=organization_id, profile=raw)
+
+    async def _overlay(_db, profile):
+        return profile
+
+    monkeypatch.setattr(oc, "current_version", _current_version)
+    monkeypatch.setattr(organization_pirs, "overlay_profile", _overlay)
 
 
 async def test_synced_software_fills_the_context_field(monkeypatch):
-    async def _software_profile(_db, _org=None):
-        return SimpleNamespace(organization_id=None), _profile([{"product": "Edge", "vendor": "Microsoft"}])
-
-    monkeypatch.setattr(oc, "software_profile", _software_profile)
-    out = await ctem_metrics._with_context(None, {"stages": []})
+    _patch_profile(monkeypatch, {"name": "Acme", "software": []})
+    out = await ctem_metrics._with_context(_FakeDb(has_software=True), {"stages": []})
     assert "software" not in out["context"]["missing_fields"]
 
 
-async def test_no_software_at_all_is_still_missing(monkeypatch):
-    async def _software_profile(_db, _org=None):
-        return SimpleNamespace(organization_id=None), _profile([])
+async def test_typed_software_fills_the_field_without_a_store_read(monkeypatch):
+    _patch_profile(monkeypatch, {"name": "Acme", "software": [{"product": "Edge", "vendor": "Microsoft"}]})
+    db = _FakeDb(has_software=False)
+    row, missing = await oc.context_missing_fields(db)
+    assert row is not None and "software" not in missing
+    assert db.reads == 0
 
-    monkeypatch.setattr(oc, "software_profile", _software_profile)
-    out = await ctem_metrics._with_context(None, {"stages": []})
+
+async def test_no_software_at_all_is_still_missing(monkeypatch):
+    _patch_profile(monkeypatch, {"name": "Acme", "software": []})
+    out = await ctem_metrics._with_context(_FakeDb(has_software=False), {"stages": []})
     assert "software" in out["context"]["missing_fields"]
 
 
 async def test_no_saved_profile_reads_missing(monkeypatch):
-    async def _software_profile(_db, _org=None):
-        return None, _profile([])
-
-    monkeypatch.setattr(oc, "software_profile", _software_profile)
-    out = await ctem_metrics._with_context(None, {"stages": []})
+    _patch_profile(monkeypatch, None)
+    out = await ctem_metrics._with_context(_FakeDb(has_software=True), {"stages": []})
     assert out["context"]["state"] == "missing"
+
+
+async def test_same_missing_fields_as_the_built_profile(monkeypatch):
+    """The read answers what missing_fields of the built profile answers (#3164)."""
+    raw = {"name": "Acme", "sector": "Finance", "regions": ["FR"], "software": []}
+    _patch_profile(monkeypatch, raw)
+    _row, missing = await oc.context_missing_fields(_FakeDb(has_software=False))
+    assert missing == oc.missing_fields(oc.parse_profile(raw))

@@ -1,4 +1,4 @@
-"""Filigran Copilot license validation.
+"""Filigran XTM One license validation.
 
 Validates X.509 PEM license certificates issued by the filigran-licenses
 application.  The same OID scheme (IANA enterprise number 62944) is shared

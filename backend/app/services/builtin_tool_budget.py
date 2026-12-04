@@ -141,7 +141,25 @@ from app.services.builtin_tool_groups import schema_chars
 #: get_platform_health in the health_orchestrator group (#2199): +433, total 493,833 on 25 Nov 2026.
 #: Raised to 494,700 for update_organization_sync in the organization_context group (partial
 #: update of a sync, opt-in and administrator-only, +~650 on 25 Nov 2026).
-TOTAL_SCHEMA_CHARS_CEILING = 494_700
+#: Raised to 495,450 for the CTEM administrator functions of the ctem group (#2830: purge read
+#: and start, a pass now, evaluate, counts, and the reason_code filter of list_ctem_signals,
+#: +2,115, opt-in on the agent, total 495,389 on 28 Nov 2026).
+#: Raised to 495,500 for the video spec's quality field on create_video (#3357: dismissed advisories and the
+#: longest scene, +138, total 495,484 on 1 Dec 2026).
+#: Raised to 495,600 for get_video_recording's video_id, each step's on-screen times in a scene (#3371: +82, total
+#: 495,566 on 1 Dec 2026).
+#: Raised to 496_800 for the decision group's ``decide`` tool (#3397: choice, score and predicate
+#: questions to the decision model, +1,153, opt-in on the agent, total 496,751 on 2 Dec 2026).
+#: Raised to 497_350 for the platform insights ``get_platform_storage_report`` tool (#3405: bytes
+#: of the object store per category and prefix with their owners, admins only, +505 after its
+#: description was cut to the essentials, total 497,305 on 2 Dec 2026).
+#: Raised to 498,100 for delete_video_recordings, record_browser_demo's narration_cues, save_browser_profile's
+#: hide_app_notices and the video spec's quality.forbid (#3390: +738 over #3405, on 2 Dec 2026).
+#: Raised to 498,350 for the ``temporary`` argument of create_video, record_browser_demo and
+#: generate_video_clip (#3409: throwaways the sweep deletes, +213, total 498,330 on 2 Dec 2026).
+#: Raised to 501_300 for the four GitHub dataset import tools (#3420: read a repository, preview
+#: and import a sandboxed conversion, admins only, evaluation on, +2,896 over #3409, on 2 Dec 2026).
+TOTAL_SCHEMA_CHARS_CEILING = 501_300
 
 #: Ceilings of the groups that carry one of their own (group id -> characters);
 #: generate_presentation, platform and coordination since the chat-reactivity
@@ -164,8 +182,9 @@ GROUP_SCHEMA_CHARS_CEILING: dict[str, int] = {
     # 147,600 with the three knowledge base sync-source tools (#469: 147,482 on 19 Nov 2026);
     # 147,650 with the ctem_read group in the agent builder's group list (#1337: 147,614 on 23 Nov 2026);
     # 147,700 with the ctem_repair group in that list (#1778: 147,663 on 24 Nov 2026);
-    # 148,100 with search_config_text, one read for a text across skills and configuration (#1759: about 147,980).
-    "platform": 148_100,
+    # 148,100 with search_config_text, one read for a text across skills and configuration (#1759: about 147,980);
+    # 150,900 with the four GitHub dataset import tools (#3420: +2,896, 150,779 on 2 Dec 2026).
+    "platform": 150_900,
     # 35,700 with list_programs and get_program_status (#10833: 35,547 on
     # 10 Nov 2026); 36,200 with the verdict release of blocked_on (#11214: 36,186 on
     # 11 Nov 2026); 36,600 with the shared state lifecycle arguments (#11696:
@@ -179,7 +198,11 @@ GROUP_SCHEMA_CHARS_CEILING: dict[str, int] = {
     # send_decision_card (#1156: 39,107 on 22 Nov 2026); 39,450 with list_my_notifications
     # (#2198: 39,401 on 25 Nov 2026).
     "coordination": 39_450,
-    "video_studio": 89_500,
+    # 89,700 with the video spec's quality field (#3357: 89,649 on 1 Dec 2026); 89,800 with get_video_recording's
+    # video_id, each step's on-screen times in a scene (#3371: 89,731 on 1 Dec 2026); 90,300 with
+    # delete_video_recordings (#3390: 90,261 on 2 Dec 2026); 90,500 with save_browser_profile's hide_app_notices
+    # (#3390: 90,409 on 2 Dec 2026); 90,750 with temporary on the three tools that make a throwaway (#3409: 90,723 on 2 Dec 2026).
+    "video_studio": 90_750,
 }
 
 #: Where the readout keeps the baseline it measures the delta against,

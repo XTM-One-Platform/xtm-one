@@ -40,7 +40,6 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import lru_cache, partial
-from pathlib import Path
 from typing import Any, ClassVar
 
 import openai
@@ -49,7 +48,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import decrypt_value
 from app.core.utils import format_exception_message
-from app.llm import video_served
+from app.llm import model_catalog, video_served
+from app.llm.abliteration_provider import AbliterationProvider
 from app.llm.anthropic_provider import AnthropicProvider
 from app.llm.attribution import (
     config_identity,
@@ -59,11 +59,13 @@ from app.llm.attribution import (
 from app.llm.azure_openai_provider import AzureOpenAIProvider
 from app.llm.base import (
     BaseLLMProvider,
+    ChatResponse,
     ContextOverflowError,
     ModelDeclinedError,
     StreamUsageSink,
     gateway_error_envelope,
     provider_max_tools,
+    usage_of_legs,
     usage_sink_of,
 )
 from app.llm.bedrock_provider import BedrockProvider
@@ -75,6 +77,7 @@ from app.llm.identity import set_llm_caller
 from app.llm.kling_provider import KlingProvider
 from app.llm.litellm_provider import LiteLLMProvider
 from app.llm.lmstudio_provider import LMStudioProvider
+from app.llm.meragpt_provider import MeraGPTProvider
 from app.llm.mistral_provider import MistralProvider
 from app.llm.model_capabilities import decline_fallback_models
 from app.llm.model_limits import resolve_provider_max_output_tokens
@@ -82,12 +85,14 @@ from app.llm.ollama_provider import OllamaProvider
 from app.llm.openai_compat import gateway_upstream_refusal
 from app.llm.openai_provider import OpenAIProvider
 from app.llm.openrouter_provider import OpenRouterProvider
+from app.llm.ovhcloud_ai_endpoints_provider import OVHcloudAIEndpointsProvider
 from app.llm.provider_access import (
     ProviderNotUsableError,
     ProviderRouting,
     bind_acting_user,
     ensure_not_excluded,
     is_restricted,
+    models_pinned,
     provider_routing,
     usable_model_ids,
 )
@@ -548,6 +553,31 @@ class FailoverLeg:
         }
 
 
+def _declined_legs(failures: list[tuple[str, Exception]]) -> list[tuple[str | None, dict]]:
+    """``(model, usage)`` of each declined leg of a failover: a decline is billed."""
+    legs: list[tuple[str | None, dict]] = []
+    for _, exc in failures:
+        if isinstance(exc, ModelDeclinedError):
+            legs.append((exc.model, exc.usage))
+        elif isinstance(exc, AllProvidersFailedError):  # a nested chain
+            legs.extend(exc.declined_legs)
+    return legs
+
+
+def _with_declined_legs(
+    failures: list[tuple[str, Exception]], model: str | None, usage: dict | None
+) -> dict | None:
+    """*usage* of the leg that answered, with the declined legs before it, each its own part."""
+    declined = _declined_legs(failures)
+    return usage_of_legs([*declined, (model, usage)]) if declined else usage
+
+
+def _keep_declined(usage_sink: StreamUsageSink | None, exc: Exception) -> None:
+    """A declined leg was billed: its usage stays on the call's sink past the next attempt."""
+    if usage_sink is not None and isinstance(exc, ModelDeclinedError):
+        usage_sink.keep(exc.usage, exc.model)
+
+
 class AllProvidersFailedError(Exception):
     """Raised when the primary provider and all fallbacks fail.
 
@@ -584,6 +614,9 @@ class AllProvidersFailedError(Exception):
         self.content_declined = any(leg.kind == "declined" for leg in self.legs) and all(
             leg.kind == "declined" for leg in self.legs[:-1]
         )
+        # A decline is billed: what every declined leg consumed.
+        self.declined_legs = _declined_legs(failures)
+        self.declined_usage = usage_of_legs(self.declined_legs)
         # The turn carried files and every leg refused the request itself: what the refusal said.
         self.input_rejected = _chain_input_rejection(failures) if carried_files else None
         providers = ", ".join(name for name, _ in failures)
@@ -930,6 +963,10 @@ PROVIDER_MAP = {
     "seedance": SeedanceProvider,
     "runway": RunwayProvider,
     "vertex_ai": VertexAIProvider,
+    # Model accounts an integration of the same name can also feed (``integration_llm_provider``).
+    AbliterationProvider.provider_name: AbliterationProvider,
+    MeraGPTProvider.provider_name: MeraGPTProvider,
+    OVHcloudAIEndpointsProvider.provider_name: OVHcloudAIEndpointsProvider,
     # Keyed by its own name: an integration of that name feeds it (``integration_fed_only``).
     LMStudioProvider.provider_name: LMStudioProvider,
 }
@@ -993,16 +1030,10 @@ _NON_CHAT_MODEL_MARKERS: tuple[str, ...] = (
     "stable-diffusion",
 )
 
-# Authoritative catalog (LiteLLM model-prices map) used to catch non-chat models
-# whose id carries no marker substring (e.g. ``databricks-bge-large-en`` =
-# embedding, ``jina-reranker-...`` = rerank). The chat-capable modes below are
-# the complement that must never be down-classified.
-_MODEL_CATALOG_PATH = (
-    Path(__file__).resolve().parents[1]
-    / "agents"
-    / "seed_data"
-    / "model_prices_and_context_window.json"
-)
+# Authoritative catalog (LiteLLM's model map, ``app.llm.model_catalog``) used to
+# catch non-chat models whose id carries no marker substring (e.g.
+# ``databricks-bge-large-en`` = embedding, ``jina-reranker-...`` = rerank). The
+# chat-capable modes below are the complement that must never be down-classified.
 _NON_CHAT_CATALOG_MODES: frozenset[str] = frozenset(
     {
         "embedding",
@@ -1064,7 +1095,6 @@ _LEGACY_COMPLETION_ONLY_MODELS: frozenset[str] = frozenset(
 )
 
 
-@lru_cache(maxsize=1)
 def _catalog_chat_classification() -> tuple[frozenset[str], frozenset[str]]:
     """Classify catalog model ids as non-chat for chat-capability checks.
 
@@ -1083,17 +1113,20 @@ def _catalog_chat_classification() -> tuple[frozenset[str], frozenset[str]]:
       re-exports the same basename as chat
       (``vercel_ai_gateway/openai/gpt-3.5-turbo-instruct``).
 
-    Fails open (empty sets) if the catalog is missing/unreadable.
+    Fails open (empty sets) while this process has read no catalog.
     """
-    try:
-        data = json.loads(_MODEL_CATALOG_PATH.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return frozenset(), frozenset()
+    return _chat_classification_of(model_catalog.generation())
+
+
+@lru_cache(maxsize=2)
+def _chat_classification_of(_generation: int) -> tuple[frozenset[str], frozenset[str]]:
+    """:func:`_catalog_chat_classification` of the catalog installed at *_generation*."""
+    data = model_catalog.entries()
     chat: set[str] = set()
     non_chat: set[str] = set()
     completion_only: set[str] = set()
     for key, val in data.items():
-        if not isinstance(val, dict):
+        if not isinstance(val, Mapping):
             continue
         key_lower = key.lower()
         ids = {key_lower, key.rsplit("/", 1)[-1].lower()}
@@ -1302,12 +1335,30 @@ def choose_provider_config(
     return max(listing or defaults or candidates, key=_config_recency_key)
 
 
+async def gateway_marked_fallback(
+    configs: Iterable[LLMProviderConfig], platform_settings: object
+) -> tuple[LLMProviderConfig, str] | None:
+    """The fallback model the first AI Gateway of *configs* marks, while none is set (#2596).
+
+    Read before :func:`resolve_configured_fallback`, which is sync, and passed to it as ``marked``.
+    A gateway that cannot be built (an unreadable vault key) marks none: it never fails the call.
+    """
+    if getattr(platform_settings, "fallback_model", None):
+        return None
+    try:
+        listed = await gateway_default(configs, "fallback")
+    except Exception:  # logged by gateway_default
+        return None
+    return (listed[0], listed[2]) if listed else None
+
+
 def resolve_configured_fallback(
     configs: list[LLMProviderConfig],
     platform_settings: object,
     *,
     current_model: str | None,
     routing: ProviderRouting | None = None,
+    marked: tuple[LLMProviderConfig, str] | None = None,
 ) -> tuple[str | None, LLMProviderConfig | None]:
     """Resolve the admin-configured fallback model and its owning config.
 
@@ -1333,8 +1384,16 @@ def resolve_configured_fallback(
     their usable configs, a provider granted to them first, and a model only
     other teams' providers offer is no fallback for them (not a
     misconfiguration, so not logged).
+
+    With nothing configured, *marked* (:func:`gateway_marked_fallback`) answers,
+    on the gateway that marks it.
     """
     configured = getattr(platform_settings, "fallback_model", None)
+    if not configured and marked is not None:
+        owner, model = marked
+        if model == current_model or (routing is not None and routing.is_reserved(model)):
+            return None, None
+        return model, owner
     if not configured or configured == current_model:
         return None, None
     if routing is not None:
@@ -1406,6 +1465,24 @@ def resolve_configured_fallback(
     return configured, owner
 
 
+async def platform_fallback_for(
+    db: AsyncSession, *, current_model: str | None, user_id: object = None
+) -> tuple[str | None, LLMProviderConfig | None]:
+    """:func:`resolve_configured_fallback` among the providers *user_id* may use, the gateway's mark included."""
+    from app.api.v1.platform_settings_helpers import get_platform_settings
+
+    configs = list((await db.execute(select_provider_configs())).scalars().all())
+    routing = await provider_routing(db, user_id, configs)
+    ps = await get_platform_settings(db)
+    return resolve_configured_fallback(
+        routing.usable,
+        ps,
+        current_model=current_model,
+        routing=routing,
+        marked=await gateway_marked_fallback(routing.team_first, ps),
+    )
+
+
 async def resolve_fallback_model_provider(
     db: AsyncSession,
     *,
@@ -1428,14 +1505,7 @@ async def resolve_fallback_model_provider(
     Never raises: a downgrade that cannot be prepared simply does not happen.
     """
     try:
-        from app.api.v1.platform_settings_helpers import get_platform_settings
-
-        configs = list((await db.execute(select_provider_configs())).scalars().all())
-        routing = await provider_routing(db, user_id, configs)
-        ps = await get_platform_settings(db)
-        model_id, owner = resolve_configured_fallback(
-            routing.usable, ps, current_model=current_model, routing=routing
-        )
+        model_id, owner = await platform_fallback_for(db, current_model=current_model, user_id=user_id)
         if not model_id or owner is None:
             return None
         return await _cached_provider(owner), model_id
@@ -1573,6 +1643,7 @@ def build_provider(config: LLMProviderConfig, *, api_key: str | None = None) -> 
     # Instances are cached one per config (``_get_cached_provider``), so the
     # identity of the row is safe to carry on the instance.
     provider.provider_config_id, provider.provider_config_label = config_identity(config)
+    provider.catalog_models = tuple(m for m in (getattr(config, "available_models", None) or []) if m)
     # Wire the CURATED default model onto the instance.  Every provider
     # class ships a hardcoded ``default_model`` fallback for ``model=None``
     # calls — and hardcoded model ids rot: when the vendor retires the
@@ -1873,7 +1944,10 @@ async def get_llm_for_user(
     back to alternative providers if the primary provider fails after
     exhausting retries. *failover* ``False`` returns the primary alone: a
     caller that must measure the model it names (an evaluation run) gets
-    that model's own error instead of another model's answer.
+    that model's own error instead of another model's answer. So does every
+    resolution inside :func:`~app.llm.provider_access.pinned_models` (the work
+    of an evaluation's run: its flow's LLM nodes, the agents it reaches),
+    whatever its caller asked.
 
     Returns:
         ``(provider_instance, resolved_model)`` — the model may be ``None``
@@ -2235,7 +2309,7 @@ async def get_llm_for_user(
             _all_configs=routing.team_first,
         )
 
-    if not failover:
+    if not failover or models_pinned():
         return provider, effective_model
 
     # Build failover chain lazily — store configs, build providers on demand.
@@ -2262,16 +2336,23 @@ async def get_llm_for_user(
     # which is why the wrapper is also created when there is no separate
     # fallback provider chain.
     configured_fallback_model, fallback_model_config = resolve_configured_fallback(
-        all_configs, ps, current_model=effective_model, routing=routing
+        all_configs,
+        ps,
+        current_model=effective_model,
+        routing=routing,
+        marked=await gateway_marked_fallback(routing.team_first, ps),
     )
 
     # A model whose declines another model of the same provider answers
-    # (``decline_fallback_models``) needs the wrapper even with no other
-    # provider configured.
+    # (``decline_fallback_models``, or one the provider marks) needs the
+    # wrapper even with no other provider configured. The marks are read first,
+    # whatever else wraps: a decline never waits for the listing, so an unread one marks none.
+    marks_decline_fallbacks = await _marks_decline_fallbacks(provider)
     if (
         fallback_configs
         or fallback_model_config is not None
         or decline_fallback_models(effective_model or getattr(provider, "default_model", None))
+        or marks_decline_fallbacks
     ):
         # The chain is built lazily and synchronously: a key in a vault is read now.
         prepared = await warm_referenced_providers(
@@ -2293,6 +2374,22 @@ async def get_llm_for_user(
 
 
 # ── Failover LLM Provider ───────────────────────────────────────────────────
+
+
+# The decline categories whose declines go first to the models a provider marks for them
+# (``marked_decline_fallbacks``, #3585): whatever else the gateway marks is ignored.
+MARKED_DECLINE_CATEGORIES = frozenset({"cyber"})
+
+
+async def _marks_decline_fallbacks(provider: BaseLLMProvider) -> bool:
+    """Whether *provider* marks a model for a :data:`MARKED_DECLINE_CATEGORIES` decline; never fails the call."""
+    for category in MARKED_DECLINE_CATEGORIES:
+        try:
+            if await provider.marked_decline_fallbacks(category, wait=True):
+                return True
+        except Exception as exc:
+            logger.warning("Marked decline fallbacks not read: %s", format_exception_message(exc))
+    return False
 
 
 class _WatchedTokens:
@@ -2393,6 +2490,9 @@ class FailoverLLMProvider(BaseLLMProvider):
         # (:meth:`_targets_after`). Later calls of this wrapper - one agent
         # run - go straight to it instead of being declined again.
         self._decline_routes: dict[str, str] = {}
+        # Requested model -> its decline fallbacks that declined in this run: a decline is
+        # billed, so one is not asked again (:meth:`_targets_after`).
+        self._failed_decline_fallbacks: dict[str, set[str]] = {}
         self.provider_name = primary.provider_name
         self.provider_config_id = getattr(primary, "provider_config_id", None)
         self.provider_config_label = getattr(primary, "provider_config_label", None)
@@ -2449,29 +2549,38 @@ class FailoverLLMProvider(BaseLLMProvider):
         requested = self._target_model(self.primary, model)
         return self._decline_routes.get(requested) if requested else None
 
-    def _targets_after(
+    async def _targets_after(
         self, exc: Exception, model: str | None, *, routed: str | None = None,
     ) -> tuple[list[tuple[BaseLLMProvider, str | None]], int]:
         """The targets failover tries once the primary failed with *exc*, and
         how many of them, at the head, are decline fallbacks.
 
         A decline another model may answer (``failover_allowed``) is first
-        handed to the models the requested one declares
-        (:func:`decline_fallback_models`), on the primary's own provider, in
-        order - after *routed*, the one this call was sent to, when it
-        was; then comes the usual chain, without a target already tried.
+        handed, on the primary's own provider, to the models it marks for a
+        :data:`MARKED_DECLINE_CATEGORIES` decline, by rank, then to those the
+        requested one declares (:func:`decline_fallback_models`), in order -
+        without *routed*, the one this call was sent to, and those that declined
+        earlier in this run; one that provider does not serve is skipped
+        (:meth:`_served_decline_fallback`).
+        Then comes the usual chain, without a target already tried.
         """
         requested = self._target_model(self.primary, model)
         tried = {self._target_key(self.primary, routed or requested)}
         declined: list[tuple[BaseLLMProvider, str | None]] = []
         if isinstance(exc, ModelDeclinedError) and exc.failover_allowed:
-            models = decline_fallback_models(requested)
-            if routed in models:
-                models = models[models.index(routed) + 1:]
+            failed = self._failed_decline_fallbacks.get(requested or "", set())
+            if routed:
+                failed.add(routed)
+                self._failed_decline_fallbacks[requested or ""] = failed
+            marked = await self._marked_decline_fallbacks(exc)
+            models = dict.fromkeys((*marked, *decline_fallback_models(requested)))
             declined = [
                 (self.primary, fallback_model)
                 for fallback_model in models
-                if fallback_model != requested and self._can_chat(self.primary, fallback_model)
+                if fallback_model != requested
+                and fallback_model not in failed
+                and self._can_chat(self.primary, fallback_model)
+                and await self._served_decline_fallback(requested, fallback_model)
             ]
         tried |= {self._target_key(provider, m) for provider, m in declined}
         rest = [
@@ -2479,6 +2588,44 @@ class FailoverLLMProvider(BaseLLMProvider):
             if self._target_key(provider, m) not in tried
         ]
         return declined + rest, len(declined)
+
+    async def _marked_decline_fallbacks(self, exc: ModelDeclinedError) -> tuple[str, ...]:
+        """The models the primary's provider marks for *exc*'s category; a WARNING naming them."""
+        if exc.category not in MARKED_DECLINE_CATEGORIES:
+            return ()
+        try:
+            marked = await self.primary.marked_decline_fallbacks(exc.category)
+        except Exception as exc_read:
+            logger.warning("Marked decline fallbacks not read: %s", format_exception_message(exc_read))
+            return ()
+        if marked:
+            logger.warning(
+                "Model '%s' declined (category: %s); trying the models provider '%s' marks for it first: %s",
+                exc.model, exc.category, self.primary.provider_name, ", ".join(marked),
+            )
+        return marked
+
+    async def _served_decline_fallback(self, requested: str | None, fallback_model: str) -> bool:
+        """Whether the primary's provider serves *fallback_model*; a WARNING when not.
+
+        WARNING, not INFO: prod logs no INFO, and the fix is the admin's.
+        """
+        if await self.primary.serves_chat_model(fallback_model):
+            return True
+        logger.warning(
+            "Model '%s' declined; skipping decline fallback %s: provider '%s' does not serve it. "
+            "Add it to that provider's catalog (the gateway's issuer policy) to retry declines there.",
+            requested,
+            self._describe_target(self.primary, fallback_model),
+            self.primary.provider_name,
+        )
+        return False
+
+    def _decline_fallback_failed(self, model: str | None, fallback_model: str | None) -> None:
+        """Leave *fallback_model* out of *model*'s later declines in this run."""
+        requested = self._target_model(self.primary, model)
+        if requested and fallback_model:
+            self._failed_decline_fallbacks.setdefault(requested, set()).add(fallback_model)
 
     def _route_declined(self, model: str | None, fallback_model: str | None) -> None:
         """Send *model*'s later calls straight to the decline fallback that answered."""
@@ -2911,6 +3058,7 @@ class FailoverLLMProvider(BaseLLMProvider):
             )
         except Exception as exc:
             failures.append((self.primary.provider_name, exc))
+            _keep_declined(usage_sink_of(kwargs), exc)
             tried.append(self._primary_leg(model, routed))
             if self._is_non_failoverable(exc, self.primary):
                 logger.warning(
@@ -2918,7 +3066,7 @@ class FailoverLLMProvider(BaseLLMProvider):
                     self.primary.provider_name, method_name, routed or model, format_exception_message(exc),
                 )
                 raise
-            targets, declined = self._targets_after(exc, model, routed=routed)
+            targets, declined = await self._targets_after(exc, model, routed=routed)
             if (
                 watched is not None
                 and watched.emitted
@@ -2991,11 +3139,17 @@ class FailoverLLMProvider(BaseLLMProvider):
                 self._fallback_served(fallback, served_model)
                 if index < declined:
                     self._route_declined(model, fallback_model)
+                if isinstance(result, ChatResponse):
+                    # The answering model's response carries the whole call's usage.
+                    result.usage = _with_declined_legs(failures, served_model, result.usage) or {}
                 return result
             except Exception as fb_exc:
                 failures.append((fallback.provider_name, fb_exc))
+                _keep_declined(usage_sink_of(kwargs), fb_exc)
                 tried.append((self._config_of(fallback), served_model))
                 self._record_fallback_failure(fallback, fallback_model, fb_exc)
+                if index < declined and isinstance(fb_exc, ModelDeclinedError):
+                    self._decline_fallback_failed(model, fallback_model)
                 if self._is_non_failoverable(fb_exc, fallback):
                     # A request-caused error surfacing mid-chain (e.g. the
                     # primary failed transiently, then a fallback got the 413)
@@ -3090,6 +3244,7 @@ class FailoverLLMProvider(BaseLLMProvider):
             return
         except Exception as exc:
             failures.append((self.primary.provider_name, exc))
+            _keep_declined(usage_sink_of(kwargs), exc)
             tried.append(self._primary_leg(model, routed))
             if self._is_non_failoverable(exc, self.primary):
                 logger.warning(
@@ -3098,7 +3253,7 @@ class FailoverLLMProvider(BaseLLMProvider):
                     format_exception_message(exc),
                 )
                 raise
-            targets, declined = self._targets_after(exc, model, routed=routed)
+            targets, declined = await self._targets_after(exc, model, routed=routed)
             # Partial output already reached the caller: restarting the
             # stream on a fallback is only safe once the caller took it back,
             # never by concatenating two responses.
@@ -3164,6 +3319,7 @@ class FailoverLLMProvider(BaseLLMProvider):
                     yield chunk
                 self.last_stop_reason = getattr(fallback, "last_stop_reason", None)
                 self.last_usage = getattr(fallback, "last_usage", None)
+                self.last_usage = _with_declined_legs(failures, served_model, self.last_usage)
                 self.last_trace_metadata = getattr(fallback, "last_trace_metadata", None)
                 self.last_provider_extra = getattr(fallback, "last_provider_extra", None)
                 if not fallback_yielded:  # an empty answer is served too
@@ -3173,8 +3329,11 @@ class FailoverLLMProvider(BaseLLMProvider):
                 return
             except Exception as fb_exc:
                 failures.append((fallback.provider_name, fb_exc))
+                _keep_declined(usage_sink_of(kwargs), fb_exc)
                 tried.append((self._config_of(fallback), served_model))
                 self._record_fallback_failure(fallback, fallback_model, fb_exc)
+                if index < declined and isinstance(fb_exc, ModelDeclinedError):
+                    self._decline_fallback_failed(model, fallback_model)
                 if self._is_non_failoverable(fb_exc, fallback):
                     # Same rationale as ``_failover_call``: a request-caused
                     # error (413 payload size, context overflow) reproduces on
@@ -3490,13 +3649,85 @@ async def gateway_default(
     """The first AI Gateway of *configs* marking a default *kind* model, the last fallback (#746).
 
     Read from its listing at each resolution, never written to ``PlatformSettings``.
+    A gateway that cannot be read (an unreadable vault key) is skipped for the next
+    one (#3777); its error is raised only when no later gateway marks one.
     """
+    unread: Exception | None = None
     for config in configs:
         if config.provider != FiligranGatewayProvider.provider_name:
             continue
-        provider = await _cached_provider(config)
-        if model := await provider.marked_default_model(kind):
+        try:
+            provider = await _cached_provider(config)
+            model = await provider.marked_default_model(kind)
+        except Exception as exc:
+            logger.warning("Gateway %s default not read: %s", kind, format_exception_message(exc))
+            unread = unread or exc
+            continue
+        if model:
             return config, provider, model
+    if unread is not None:
+        raise unread
+    return None
+
+
+@dataclass(frozen=True, slots=True)
+class GatewayMark:
+    """What the AI Gateways of a config list mark for one type (#3778).
+
+    ``marked`` names *config* and *model*; ``none`` is no mark on a listing read;
+    ``unread`` is no mark found while a gateway's listing could not be read.
+    """
+
+    state: str
+    config: LLMProviderConfig | None = None
+    model: str | None = None
+
+
+async def gateway_mark(configs: Iterable[LLMProviderConfig], kind: str) -> GatewayMark | None:
+    """Like :func:`gateway_default`, but says why none marks: ``None`` when *configs* hold no gateway.
+
+    One gateway that cannot be read never hides the next one's mark.
+    """
+    unread = seen = False
+    for config in configs:
+        if config.provider != FiligranGatewayProvider.provider_name:
+            continue
+        seen = True
+        try:
+            provider = await _cached_provider(config)
+            model = await provider.marked_default_model(kind)
+        except Exception as exc:
+            logger.warning("Gateway %s default not read: %s", kind, format_exception_message(exc))
+            unread = True
+            continue
+        if model:
+            return GatewayMark("marked", config, model)
+        unread = unread or not getattr(provider, "listing_read", True)
+    if not seen:
+        return None
+    return GatewayMark("unread" if unread else "none")
+
+
+def admin_embedding_choice(ps: object, configs: list[LLMProviderConfig]) -> tuple[LLMProviderConfig, str] | None:
+    """The embedding config and model an admin stored, when it still resolves: by config id, then by provider.
+
+    A reference to a deleted config, or one with no model, is no choice. Shared
+    by :func:`get_embedding_provider` and the Settings in-use read.
+    """
+    model_set = getattr(ps, "embedding_model", None)
+    provider_id = getattr(ps, "embedding_provider_id", None)
+    if provider_id:
+        config = next((c for c in configs if c.id == provider_id), None)
+        if config:
+            model = model_set or config.default_model or ""
+            if model or config.provider in _EMBEDDING_MODEL_OPTIONAL_PROVIDERS:
+                return config, model
+    provider = getattr(ps, "embedding_provider", None)
+    if provider and (matching := [c for c in configs if c.provider == provider]):
+        config = newest_config(matching)
+        model = model_set or config.default_model or ""
+        if model or config.provider in _EMBEDDING_MODEL_OPTIONAL_PROVIDERS:
+            return config, model
     return None
 
 
@@ -3581,25 +3812,9 @@ async def get_embedding_provider(
 
     result = await db.execute(select_provider_configs())
     configs = list(result.scalars().all())
-    configs_by_provider: dict[str, list[LLMProviderConfig]] = {}
-    for cfg in configs:
-        configs_by_provider.setdefault(cfg.provider, []).append(cfg)
 
     def _admin_configured() -> tuple[LLMProviderConfig, str] | None:
-        if getattr(ps, "embedding_provider_id", None):
-            config = next((c for c in configs if c.id == ps.embedding_provider_id), None)
-            if config:
-                model = ps.embedding_model or config.default_model or ""
-                if model or config.provider in _EMBEDDING_MODEL_OPTIONAL_PROVIDERS:
-                    return config, model
-        if ps.embedding_provider:
-            matching = configs_by_provider.get(ps.embedding_provider, [])
-            if matching:
-                config = newest_config(matching)
-                model = ps.embedding_model or config.default_model or ""
-                if model or config.provider in _EMBEDDING_MODEL_OPTIONAL_PROVIDERS:
-                    return config, model
-        return None
+        return admin_embedding_choice(ps, configs)
 
     # 1. Admin-configured (UUID first)
     if (chosen := _admin_configured()) is not None:
@@ -3635,6 +3850,39 @@ async def get_embedding_provider(
         "they must explicitly set embedding_provider=custom_openai and embedding_model, because "
         "there is no default embedding model for custom_openai."
     )
+
+
+async def get_image_fallback_provider(
+    db: AsyncSession,
+    *,
+    user_id: object = None,
+    provider_id: object = None,
+    model: str,
+) -> tuple[BaseLLMProvider, str]:
+    """The provider and model of the image fallback (``PlatformSettings.image_fallback_model``, #3020).
+
+    Its provider config by id, else the newest config that lists *model*
+    among its image models. :class:`ValueError` when none is configured,
+    :class:`ProviderNotUsableError` when the person may not use it.
+    """
+    configs = list((await db.execute(select_provider_configs())).scalars().all())
+    if provider_id:
+        config = next((c for c in configs if str(c.id) == str(provider_id)), None)
+        if config is None:
+            raise ValueError("The image fallback's provider is no longer configured.")
+        await ensure_not_excluded(db, config, "Image generation", user_id)
+        return await _cached_provider(config), model
+    for config in reversed(configs):
+        try:
+            provider = await _cached_provider(config)
+            listed = await asyncio.wait_for(provider.list_image_models(), timeout=15)
+        except Exception as exc:
+            logger.info("Image models of %s not listed: %s", config.provider, format_exception_message(exc))
+            continue
+        if model in listed:
+            await ensure_not_excluded(db, config, "Image generation", user_id)
+            return provider, model
+    raise ValueError(f"No configured provider serves the image fallback {model}.")
 
 
 async def get_image_provider(
@@ -3709,18 +3957,23 @@ async def get_image_provider(
 _IMAGE_CATALOG_MODES = frozenset({"image_generation"})
 #: Catalog mode of the models that embed text.
 _EMBEDDING_CATALOG_MODES = frozenset({"embedding"})
+#: Catalog mode of the models that make videos.
+_VIDEO_CATALOG_MODES = frozenset({"video_generation"})
+#: Catalog mode of the text-to-speech models.
+_SPEECH_CATALOG_MODES = frozenset({"audio_speech"})
 
 
-@lru_cache(maxsize=4)
 def _catalog_models_in(modes: frozenset[str]) -> frozenset[str]:
     """Lowercased ids (full key + basename) the model catalog lists in one of *modes*."""
-    try:
-        data = json.loads(_MODEL_CATALOG_PATH.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return frozenset()
+    return _catalog_models_of(modes, model_catalog.generation())
+
+
+@lru_cache(maxsize=8)
+def _catalog_models_of(modes: frozenset[str], _generation: int) -> frozenset[str]:
+    """:func:`_catalog_models_in` for the catalog installed at *_generation*."""
     ids: set[str] = set()
-    for key, val in data.items():
-        if isinstance(val, dict) and val.get("mode") in modes:
+    for key, val in model_catalog.entries().items():
+        if isinstance(val, Mapping) and val.get("mode") in modes:
             ids.add(key.lower())
             ids.add(key.rsplit("/", 1)[-1].lower())
     return frozenset(ids)
@@ -3790,19 +4043,9 @@ _VIDEO_PROVIDERS = tuple(
 _VIDEO_MODEL_PREFIXES = ("sora-", "veo-", "gen3a_", "gen4_", "gen4-", "ray-2", "ray2")
 
 
-@lru_cache(maxsize=1)
 def _catalog_video_models() -> frozenset[str]:
     """Lowercased ids (full key + basename) the model catalog lists as ``video_generation``."""
-    try:
-        data = json.loads(_MODEL_CATALOG_PATH.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return frozenset()
-    ids: set[str] = set()
-    for key, val in data.items():
-        if isinstance(val, dict) and val.get("mode") == "video_generation":
-            ids.add(key.lower())
-            ids.add(key.rsplit("/", 1)[-1].lower())
-    return frozenset(ids)
+    return _catalog_models_in(_VIDEO_CATALOG_MODES)
 
 
 def is_video_model(model_id: str | None) -> bool:
@@ -4231,19 +4474,9 @@ _SPEECH_PROVIDERS = tuple(
 _SPEECH_MODEL_MARKERS = ("tts",)
 
 
-@lru_cache(maxsize=1)
 def _catalog_speech_models() -> frozenset[str]:
     """Lowercased ids (full key + basename) the model catalog lists as ``audio_speech``."""
-    try:
-        data = json.loads(_MODEL_CATALOG_PATH.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return frozenset()
-    ids: set[str] = set()
-    for key, val in data.items():
-        if isinstance(val, dict) and val.get("mode") == "audio_speech":
-            ids.add(key.lower())
-            ids.add(key.rsplit("/", 1)[-1].lower())
-    return frozenset(ids)
+    return _catalog_models_in(_SPEECH_CATALOG_MODES)
 
 
 def is_speech_model(model_id: str | None) -> bool:
@@ -4267,6 +4500,9 @@ class SpeechTarget:
     #: The admin's voice when this is the admin's model; ``None`` lets the
     #: caller's voice, else the provider's first voice, speak.
     voice: str | None = None
+    #: ``(a voice of another model, the voice of this one that speaks for it)``: a stored video's foreign voice
+    #: (``video_studio.voice.VOICE_COUNTERPARTS``, #3006).
+    replaces: tuple[str, str] | None = None
 
 
 def _speech_refusal(routing, config: LLMProviderConfig) -> ProviderNotUsableError:

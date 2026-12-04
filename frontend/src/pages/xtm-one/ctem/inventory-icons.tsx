@@ -122,10 +122,14 @@ export function CategoryMark({ category, subcategory, className }: { category?: 
 /** The glyphs of the sources without a brand mark (a person, a CSV file, the API, an agent, an SBOM). */
 const HAND_GLYPHS: Record<string, IconName> = { manual: "pencil", csv: "file-text", api: "code-xml", sbom: "file-text" };
 
-/** A source as its logo (a platform) or its glyph (a person, a file, the API, an agent), decorative. */
+/**
+ * A source as its logo (a platform) or its glyph (a person, a file, the API, an agent), decorative. A key
+ * with neither, a free-text provider, takes a neutral question-mark glyph, never the hand pencil of a
+ * person's entry (#2971).
+ */
 export function SourceLogo({ source, className }: { source: string; className?: string }) {
   const key = source.trim().toLowerCase();
   if (key.startsWith("agent:")) return <Icon name="bot" size={16} className={cn("shrink-0 text-default-secondary", className)} aria-hidden />;
   if (PROVIDER_LOGOS[key] || isPlatformSource(key)) return <ProviderLogo provider={key} decorative className={cn("h-4 w-4 shrink-0", className)} />;
-  return <Icon name={HAND_GLYPHS[key] ?? "pencil"} size={16} className={cn("shrink-0 text-default-secondary", className)} aria-hidden />;
+  return <Icon name={HAND_GLYPHS[key] ?? "circle-question-mark"} size={16} className={cn("shrink-0 text-default-secondary", className)} aria-hidden />;
 }

@@ -159,8 +159,8 @@ describe("Signals page", () => {
     const signals = Array.from({ length: 3 }, (_, i) => signal(i + 1));
     const post = vi.mocked(api.post);
     post.mockResolvedValue({ matched: 120, counts: { changed: 120, skipped: 0, discarded: 120 } });
-    // The page holds 3 rows; the state counts 120: "select all" reaches past the page.
-    renderPage("/ctem/signals?state=to_validate", { total: 3, counts: { to_validate: 120 }, signals });
+    // The page holds 3 rows; the server counts 120: "select all" reaches past the page.
+    renderPage("/ctem/signals?state=to_validate", { total: 120, counts: { to_validate: 120 }, signals });
     await screen.findAllByTestId("ctem-signal-row");
     fireEvent.click(screen.getAllByRole("checkbox", { name: "Select every row on this page" })[0]);
     const bar = await screen.findByTestId("ctem-signals-bulk-actions");
@@ -180,15 +180,14 @@ describe("Signals page", () => {
     expect(selectAllScope(new URLSearchParams("s_f_source=shodan"))).toBeNull();
     expect(selectAllScope(new URLSearchParams("s_q=host-1"))).toBeNull();
 
-    // 30 signals of the path, 2 of another: the page shows 25, "select all 30" names the path.
-    const signals = [
-      ...Array.from({ length: 30 }, (_, i) => signal(i + 1)),
-      ...Array.from({ length: 2 }, (_, i) => signal(i + 31, { trigger_path: "code_flaw", trigger_path_label: "Code flaw" })),
-    ];
+    // 30 signals of the path (the server's total under the filter), 2 of another: the server answers
+    // the first 25 of the path, "select all 30" names the path (#3158).
+    const signals = Array.from({ length: 25 }, (_, i) => signal(i + 1));
     const post = vi.mocked(api.post);
     post.mockResolvedValue({ matched: 30, counts: { changed: 30, skipped: 0, discarded: 30 } });
-    renderPage("/ctem/signals?state=to_validate&s_f_path=new_exposure", { total: 32, counts: { to_validate: 32 }, signals });
+    renderPage("/ctem/signals?state=to_validate&s_f_path=new_exposure", { total: 30, counts: { to_validate: 32 }, signals });
     await screen.findAllByTestId("ctem-signal-row");
+    expect(get).toHaveBeenCalledWith(expect.stringContaining("trigger_path=new_exposure"));
     fireEvent.click(screen.getAllByRole("checkbox", { name: "Select every row on this page" })[0]);
     const bar = await screen.findByTestId("ctem-signals-bulk-actions");
     fireEvent.click(within(bar).getByRole("button", { name: /select all 30/ }));
@@ -285,6 +284,44 @@ describe("Signals page", () => {
     // Once every row of the path is selected, the link is gone and one action is back inline.
     fireEvent.click(within(bar).getByRole("button", { name: /select all 8/ }));
     expect(within(screen.getByTestId("ctem-signals-bulk-actions")).getByTestId("ctem-signals-dismiss")).toBeTruthy();
+  });
+
+  // #3158: one page of compact rows from the server, its filters, search and sort sent, and the
+  // Filters panel's counts from the server's facets, every source listed whatever the page holds.
+  it("reads one page from the server with the table's filters and draws the server's facet counts", async () => {
+    const signals = [signal(1)];
+    get.mockImplementation(async (url: string) => {
+      if (url.startsWith("/ctem-signals/paths")) return { paths: PATHS };
+      return {
+        total: 1,
+        counts: { to_validate: 1 },
+        signals,
+        facets: {
+          trigger_path: { new_exposure: 1300, code_flaw: 4 },
+          source: { shodan: 1300, opencti: 5700, aikido: 4 },
+          state: { to_validate: 5000, watchlist: 2000 },
+        },
+      };
+    });
+    renderWithProviders(
+      <MemoryRouter initialEntries={["/ctem/signals?s_q=host&s_f_source=shodan&s_sort=subject:asc"]}>
+        <Routes>
+          <Route path="/ctem/signals" element={<CtemSignals />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await screen.findAllByTestId("ctem-signal-row");
+    const listCall = get.mock.calls.map(([url]) => String(url)).find((url) => url.startsWith("/ctem-signals?") && url.includes("view=row"));
+    const sent = new URLSearchParams(listCall!.split("?")[1]);
+    expect(sent.get("view")).toBe("row");
+    expect(sent.get("facets")).toBe("true");
+    expect(sent.get("limit")).toBe("25");
+    expect(sent.get("q")).toBe("host");
+    expect(sent.getAll("source_provider")).toEqual(["shodan"]);
+    expect(sent.get("sort")).toBe("subject");
+    expect(sent.get("direction")).toBe("asc");
+    // The state tabs count every signal of the server (facets.state), not the page.
+    expect(await screen.findByRole("radio", { name: /All.*7/ })).toBeTruthy();
   });
 
   it("says the sources are connected and nothing was seen when one is", async () => {

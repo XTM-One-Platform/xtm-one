@@ -137,6 +137,35 @@ so a desk counts only the done items that delivered its unit:
 | (none) | always (the #9285 behaviour) |
 | `pull_request_merged` | its `payload.pull_requests` names a merged pull request |
 | `result_contains:A\|B` | its completion result holds one of the texts, case-insensitive |
+| `ctem_case_decided` | its key is `<key>:case:<id>` and that CTEM case reached a decision (see below) |
+
+**CTEM cases taken to a decision (#3251).** The `ctem_case_decided` selector
+counts a case loop item under the unit of the case's own type,
+`ctem_case_decided_<trigger_path>` (12 built-in units, one per trigger path,
+plus the catch-all `ctem_case_decided`), never the declaration's unit. Their
+minutes are the sums of the catalog units the case goes through
+(`roi.CTEM_CASE_STEPS`: a vulnerability case 113 / 300 / 870 min, review 49;
+a threat case 140 / 370 / 870 min, review 61), labelled catalog assumptions.
+The count is read from the case row, never from result text: the case state is
+`remediating`, `validating`, `mitigated_watching`, `resolved` or
+`accepted_risk`; a merged-away case (row gone) counts 0; a case whose decision
+another item already recorded counts 0, so a case decided, reopened and
+decided again counts once. A case closed by a person or by a retired-asset
+resolve cancels its loop item (`ctem_case_delete.cancel_case_work`, #2494):
+that close is the decision, so the cancelled `<key>:case:<id>` item writes
+its record then (`count_decision`, `record_work_item_units(cancelled_by_close=True)`),
+and the backfill reads those cancelled items too; a delete never counts, and
+under any other selector a cancelled item never counts. The built-in CTEM loop fleet (`ctem-loop`) ships
+this declaration as its default (`roi_records.BUILTIN_FLEET_ROI_DECLARATIONS`):
+no row is written, the resolver falls back to it after every stored
+declaration, `GET /roi/declarations` answers it with origin "default", and a
+stored fleet declaration overrides it. The backfill reads the same rule; the
+fleet view keeps only records after `value_measured_since`.
+
+A delegated member run (an `AssignmentRun` with no assignment, ended by
+`sub_agent.update_assignment_run`) writes its run record too (#3251): before,
+only the engine's assignment runs did, so a member a loop delegates to (the
+Threat Relevance Analyst) recorded nothing live.
 
 A non-matching item writes no record; the retroactive pass recounts an
 existing record of an item that no longer matches to 0 units, its review kept.
@@ -1374,6 +1403,20 @@ only function that computes a figure.
 | `agent:<id>` | `agent_id = id`, every person | open to whoever sees the agent; totals, by class, by unit, by week; no person; k rule (12.5) | same plus "By person" when the setting is on (12.5) |
 | `fleet:<id>` | `fleet_id = id`, every person | open to whoever sees the fleet (`fleet_visible`); totals, by class, by unit, by agent of the fleet, by week; k rule | same plus "By person" when on |
 | `organization` | every fact | totals identical to the administrator's; by class, by unit, by week; by agent and by fleet for the objects he sees, the rest in "Other agents and fleets"; k rule | every row named; "By person" when on |
+
+Fleet scope and supervision (#2639). A fact's fleet is the fleet its run
+stamped, else its agent's HOME fleet (`fleet_runs.home_fleet_defaults_of`):
+an agent outside the fleet that only watches it (a supervisor: an agent whose
+`trace_supervision_target_agent_ids` names a home member,
+`roi_ledger.fleet_supervisors`) never adds a run, a minute or a cost to the
+fleet's hero, ROI, cost per run, list column or By agent. The fleet answer
+carries it apart as `figures.supervision` (`agents` and the totals of those
+agents, null when none, under the k rule for a non-administrator, never under
+`own_share_only`); the organization total still counts it, in its agent's row.
+Every answer states what its hero counts in `figures.basis`:
+`fleet_members`, `agent`, `mine` or `organization`. The fleet's Value tab says
+"This fleet's runs only. The organization total counts every agent." and,
+when `supervision` is set, the supervisors' count and cost on their own line.
 
 Every fact lands in exactly one row of every breakdown, so each breakdown sums
 to the hero without counting a fact twice. Each breakdown keeps its own

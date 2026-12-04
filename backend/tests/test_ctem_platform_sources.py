@@ -63,6 +63,28 @@ def test_a_source_never_switched_on_reads_off():
     assert sources.status_of(row) == ("off", None)
 
 
+def test_a_source_refused_for_a_missing_setting_reads_not_configured_never_error():
+    """#2637: nothing failed, a setting is missing: Not configured, with the reason and its fix."""
+    for reason in (
+        "no run-as user: switch it on again as an administrator",
+        "organization context: domains not filled (Settings > Organization); the source is not provisioned without them",
+    ):
+        row = SimpleNamespace(enabled=False, state={"status": "error", "error": reason})
+        assert sources.status_of(row) == ("not_configured", reason)
+    # A refusal of the source platform, or a deactivated run-as, stays an error.
+    row = SimpleNamespace(enabled=False, state={"status": "error", "error": "the run-as user is deactivated"})
+    assert sources.status_of(row)[0] == "error"
+
+
+def test_every_reason_names_its_fix():
+    """#2637: a source in error always says what fixes it, and when it was last tried."""
+    for code in (*sources.CONFIGURATION_CODES, "provider_error", "no_token", "run_as_inactive"):
+        assert sources.FIX_ACTIONS[code]["action"] and sources.FIX_ACTIONS[code]["route"].startswith("/")
+    detail = sources.error_detail("i-1", "boom", {"checked_at": "2026-11-27T15:00:00+00:00"}, enabled=True)
+    assert detail["reason_code"] == "provider_error" and detail["last_attempt_at"] == "2026-11-27T15:00:00+00:00"
+    assert detail["fix"] == sources.FIX_ACTIONS["provider_error"]["action"]
+
+
 async def test_enable_with_a_run_as_provisions_and_reads_connected(openaev):
     db = FakeDb()
     row = await sources.enable(
@@ -86,6 +108,29 @@ async def test_disable_deprovisions(openaev):
     assert row.enabled is False and row.state == {}
     assert not openaev.notifiers and not openaev.triggers
     assert sources.status_of(row) == ("off", None)
+
+
+async def test_changing_the_run_as_goes_on_when_the_old_identity_cannot_remove(openaev, monkeypatch):
+    """#2650 review: the old run-as is gone (the usual reason to change): the new user takes over."""
+    db = FakeDb()
+    old = uuid.uuid4()
+    row = await sources.enable(
+        db, provider="openaev", kind="listener", integration_id=INTEGRATION, run_as_user_id=RUN_AS, now=NOW
+    )
+    row.run_as_user_id = old
+
+    async def connection(_db, integration_id, user_id):
+        if user_id != RUN_AS:
+            return "the run-as user is deactivated or no longer exists: pick another run-as"
+        return openaev, str(integration_id), "s3cret"
+
+    monkeypatch.setattr(oaev, "integration_connection", connection)
+    row = await sources.enable(
+        db, provider="openaev", kind="listener", integration_id=INTEGRATION, run_as_user_id=RUN_AS, now=NOW
+    )
+    assert row.enabled is True and row.run_as_user_id == RUN_AS
+    assert sources.status_of(row) == ("connected", None)
+    assert len(openaev.notifiers) == 1, "never two sets: the new identity repairs the held objects"
 
 
 async def test_enable_is_refused_with_the_exact_reason_and_leaves_nothing(openaev):
@@ -372,7 +417,9 @@ async def test_a_holder_s_old_objects_go_only_once_the_source_delivers(row, stat
 def test_the_pir_playbook_source_reads_the_profile_pirs():
     spec = sources.PROVISIONED[("opencti", "pir_playbook")].spec()
     assert spec["mode"] == "pir_playbook" and spec["organization_context"] == ["pir_ids"]
-    assert "Vulnerability" in spec["entity_types"] and "Intrusion-Set" in spec["entity_types"]
+    # #2583 point 3: a vulnerability is never flagged in a PIR itself, so the flagged playbook omits it.
+    assert "Vulnerability" not in spec["entity_types"] and "Intrusion-Set" in spec["entity_types"]
+    assert spec["pir_relation"] == "flagged"
 
 
 @pytest.mark.parametrize(

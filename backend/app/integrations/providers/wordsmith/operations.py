@@ -244,7 +244,7 @@ GROUPS: tuple[Group, ...] = (
                 "create_review",
                 "POST",
                 "/reviews",
-                "Review a file against a playbook (operation).",
+                "Review files: playbook, instructions or counterparty_edits (operation).",
                 _R + "reviews/create-review",
             ),
             (
@@ -594,7 +594,13 @@ GROUPS: tuple[Group, ...] = (
                 _R + "tasks/update-task",
             ),
             ("delete_task", "DELETE", "/tasks/{task_id}", "Delete a task.", _R + "tasks/delete-task"),
-            ("add_comment", "POST", "/tasks/{task_id}/comments", "Comment on a task.", _R + "tasks/add-comment"),
+            (
+                "add_comment",
+                "POST",
+                "/tasks/{task_id}/comments",
+                "Comment on a task (no mention input: an @name stays plain text).",
+                _R + "tasks/add-comment",
+            ),
             (
                 "update_comment",
                 "PATCH",
@@ -994,6 +1000,125 @@ BODY_FIELDS: dict[str, dict[str, str]] = {
         "linked_items": "items of {type, id, role?, context?}",
         "draft": "true to create a draft task",
     },
+    "create_review": {
+        "type": "required: playbook, instructions or counterparty_edits",
+        "file_ids": "required, 1 to 10 DOCX or PDF file ids (counterparty_edits: one DOCX)",
+        "playbook_id": "required for playbook, optional for counterparty_edits, refused for instructions",
+        "instructions": "required for instructions, optional for counterparty_edits, refused for playbook",
+        "party": "your side as named in the document; required for counterparty_edits",
+        "wait": "seconds to wait, 0 to 20",
+        "callback_url": "HTTPS URL posted the finished operation",
+    },
+    "generate_redline": {
+        "finding_ids": "findings whose amendments to apply (default: every issue proposing one)",
+        "decisions": "counterparty_edits reviews: items of {finding_id, action, comment}",
+        "wait": "seconds to wait, 0 to 20",
+        "callback_url": "HTTPS URL posted the finished operation",
+    },
+    "update_task": {
+        "title": "short summary",
+        "description": "the instruction; null clears it",
+        "additional_context": "supplementary context; null clears it",
+        "assigned_to": "user id, email, name or me; null unassigns",
+        "assigned_agent": "agent id, name or shortcut; null detaches",
+        "assigned_team_id": "team id or name; null unassigns",
+        "matter_id": "matter id; null unfiles",
+        "status": "not_started, in_progress, waiting_on_external, completed or cancelled",
+        "priority": "no_priority, urgent, high, medium or low",
+        "complete_by": "ISO 8601 due date; null clears it",
+        "tags": "replaces the whole tag list",
+        "linked_items": "replaces the links: items of {type, id, role?, context?}",
+        "involved_people": "replaces the people involved: user ids, emails, names or me",
+        "archived": "true archives, false restores",
+        "draft": "false accepts a draft",
+    },
+    "add_comment": {
+        "content": "required, the comment text; no mention input, an @name stays plain text",
+        "file_ids": "ids of files already in Wordsmith",
+        "attachments": "up to 10 items of {upload_job_id} or {url}",
+    },
+    "reply_comment": {
+        "content": "required, the reply text; no mention input, an @name stays plain text",
+        "file_ids": "ids of files already in Wordsmith",
+        "attachments": "up to 10 items of {upload_job_id} or {url}",
+    },
+    "reply_thread": {
+        "content": "required, the reply sent to the requester",
+        "file_ids": "ids of files already in Wordsmith",
+        "attachments": "up to 10 items of {upload_job_id} or {url}",
+    },
+}
+
+#: Body fields an operation cannot go without.
+BODY_REQUIRED: dict[str, tuple[str, ...]] = {
+    "create_review": ("type", "file_ids"),
+    "add_comment": ("content",),
+    "reply_comment": ("content",),
+    "reply_thread": ("content",),
+}
+
+#: The query filters a list operation accepts, as its docs page defines them
+#: (read 30 Nov 2026, #3150): an unknown filter or enum value is refused
+#: before the call, since Wordsmith answers 400 "Invalid value in status".
+QUERY_FIELDS: dict[str, dict[str, str]] = {
+    "list_tasks": {
+        "query": "free text over title, description, context and comments",
+        "status": "one or more of not_started, in_progress, waiting_on_external, completed, cancelled",
+        "priority": "no_priority, urgent, high, medium or low",
+        "assigned_to": "user id, email, name or me",
+        "involving": "user id, email, name or me (assignee, creator or shared)",
+        "team_id": "task team id",
+        "assigned_team_id": "team id or name",
+        "assigned_team_ids": "several team ids or names, not with assigned_team_id",
+        "tags": "tag list",
+        "source_channel": "one or more of email, slack, teams, whatsapp, web_app, api, scheduled, agent",
+        "complete_by_from": "ISO 8601, due at or after",
+        "complete_by_to": "ISO 8601, due at or before",
+        "created_from": "ISO 8601, created at or after",
+        "created_to": "ISO 8601, created before",
+        "linked_type": "chat, review, report, task or contract, with linked_id",
+        "linked_id": "the linked item's id, with linked_type",
+        "matter_id": "matter id, not with without_matter",
+        "without_matter": "true for tasks filed in no matter",
+        "include": "thread and/or activity",
+        "cursor": "cursor of the previous page",
+        "limit": "page size, 1 to 100 (25 with include)",
+    },
+}
+
+TASK_STATUSES = ("not_started", "in_progress", "waiting_on_external", "completed", "cancelled")
+TASK_PRIORITIES = ("no_priority", "urgent", "high", "medium", "low")
+
+#: The accepted values of an enum field, body or query, per operation.
+FIELD_VALUES: dict[str, dict[str, tuple[str, ...]]] = {
+    "create_task": {"priority": TASK_PRIORITIES},
+    "create_review": {"type": ("playbook", "instructions", "counterparty_edits")},
+    "update_task": {"status": TASK_STATUSES, "priority": TASK_PRIORITIES},
+    "list_tasks": {
+        "status": TASK_STATUSES,
+        "priority": TASK_PRIORITIES,
+        "source_channel": ("email", "slack", "teams", "whatsapp", "web_app", "api", "scheduled", "agent"),
+        "linked_type": ("chat", "review", "report", "task", "contract"),
+        "include": ("thread", "activity"),
+    },
+}
+
+#: Enum filters that take several values joined by commas (or a list).
+MULTI_VALUED: frozenset[tuple[str, str]] = frozenset(
+    {("list_tasks", "status"), ("list_tasks", "source_channel"), ("list_tasks", "include")}
+)
+
+#: Cross-field rules the docs state, shown in the tool description; enforced
+#: by ``_cross_field_refusal`` in the provider module.
+FIELD_RULES: dict[str, str] = {
+    "create_review": (
+        "playbook needs playbook_id and refuses instructions; instructions needs instructions"
+        " and refuses playbook_id; counterparty_edits needs party."
+    ),
+    "generate_redline": "decisions or finding_ids, never both.",
+    "list_tasks": (
+        "linked_type and linked_id together; matter_id or without_matter; assigned_team_id or assigned_team_ids."
+    ),
 }
 
 #: Starts of long work: the request carries an ``Idempotency-Key`` so a retry

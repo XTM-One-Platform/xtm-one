@@ -1356,6 +1356,38 @@ async def _wait_for_step(secret: str, counter: int) -> None:
     await asyncio.sleep(totp.seconds_until(secret, counter) + 0.5)
 
 
+_OUTSIDE_FORM_JS = """(els, field) => {
+  const input = field ? document.querySelector(field) : null;
+  const form = input && input.form;
+  return els.findIndex((el) => {
+    if (form && form.contains(el)) return false;
+    const box = el.getBoundingClientRect();
+    const style = getComputedStyle(el);
+    return box.width > 0 && box.height > 0 && style.visibility !== "hidden" && style.display !== "none";
+  });
+}"""
+
+
+async def _confirm_beside_form(page: Any, snap: ProfileSnapshot, state: PageState) -> int | None:
+    """The index of a visible match of the profile's ``confirm_selector`` OUTSIDE *state*'s sign-in form.
+
+    A page offering a local password form and the profile's own button (an intermediate application's
+    "Continue with Corporate SSO") goes through the button. A match inside the form (its own submit button,
+    an identity provider's "Sign in" set as confirm_selector) is never taken for it. ``None``: no such match.
+    """
+    confirm = snap.login_config.get("confirm_selector")
+    if not isinstance(confirm, str) or not confirm:
+        return None
+    try:
+        index = await asyncio.wait_for(
+            page.locator(confirm).evaluate_all(_OUTSIDE_FORM_JS, state.password or state.username),
+            _READ_TIMEOUT_SECONDS,
+        )
+    except Exception:
+        return None
+    return index if isinstance(index, int) and index >= 0 else None
+
+
 async def _visible(page: Any, selector: str) -> bool:
     try:
         return await asyncio.wait_for(page.locator(selector).first.is_visible(), _READ_TIMEOUT_SECONDS)
@@ -1765,6 +1797,25 @@ async def _drive(
             await _type_code(page, state, code, snap)
             otp_attempts += 1
             submitted = True
+            flow.stage = STAGE_REDIRECT_CHAIN
+            flow.nav.bump()
+            await flow.after_action(state)
+            continue
+
+        # The profile's own button on a page that ALSO offers a local form: an intermediate application's
+        # "Continue with SSO" next to its own password form. The button wins on every page of the redirect chain;
+        # the local form is never filled there. The form's own submit button is never taken for it.
+        beside = (
+            await _confirm_beside_form(page, snap, state)
+            if (state.password or state.username) and done.get(f"confirm@{key}", 0) < 2
+            else None
+        )
+        if beside is not None:
+            done[f"confirm@{key}"] = done.get(f"confirm@{key}", 0) + 1
+            flow.record("confirm_clicked", url=state.url)
+            with contextlib.suppress(Exception):  # the page moved under the click
+                await page.locator(str(snap.login_config.get("confirm_selector"))).nth(beside).click(timeout=5_000)
+            left_app = left_app or not on_app
             flow.stage = STAGE_REDIRECT_CHAIN
             flow.nav.bump()
             await flow.after_action(state)

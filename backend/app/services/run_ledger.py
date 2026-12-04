@@ -36,6 +36,8 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from typing import Any, Literal, NotRequired, TypedDict
 
+from app.services.failure_causes import FailureDetermination
+
 #: Where a run hands its ledger back, in ``loop_outcome_out`` and in a delegated
 #: task's ``metadata_json``.
 LEDGER_KEY = "ledger"
@@ -79,6 +81,12 @@ IncompleteReason = Literal[
 #: the evaluation's wait then has no continuation to wait for.
 NO_CONTINUATION_KEY = "wait_continuation_not_spawned"
 
+#: ``metadata_json["outcome"]`` of an ``incomplete`` task whose loop stopped
+#: before its work was done for a reason other than waiting on its own tasks
+#: (the loop breaker, a failure brake, a cap, the budget; #2810): it starts no
+#: continuation and wakes its parent with the reason.
+STOPPED_UNFINISHED_OUTCOME = "stopped_unfinished"
+
 #: Where a run keeps the tasks it delegated within an evaluation's chain, on its
 #: root trace context. The spawn tool records each task as it creates it
 #: (``record_spawned_task``), so the ledger never reads a tool's name or output:
@@ -98,6 +106,10 @@ class LedgerCall(TypedDict, total=False):
     duration_ms: float
     outcome: Literal["success", "error", "timeout", "cancelled"]
     usage: dict[str, Any]
+    #: A failed model call's ``FailureCause`` value, when the classifier read it off
+    #: the exception's structure (a status code, a type: ``STRUCTURAL``), never off
+    #: its message. Absent on a call that succeeded or whose cause is a guess.
+    failure_cause: str
 
 
 class RunLedger(TypedDict, total=False):
@@ -176,6 +188,15 @@ def _tool_name(span: dict[str, Any]) -> str:
     return str(span.get("name") or "").removeprefix("tool:")
 
 
+def _structural_cause(span: dict[str, Any]) -> str | None:
+    """The cause ``langfuse_tracing`` stored on a failed generation, when structural."""
+    metadata = span.get("metadata") if isinstance(span.get("metadata"), dict) else {}
+    cause = metadata.get("failure_cause")
+    if isinstance(cause, str) and cause and metadata.get("failure_determination") == FailureDetermination.STRUCTURAL:
+        return cause
+    return None
+
+
 def calls_from_spans(spans: Iterable[object]) -> list[LedgerCall]:
     """The calls among *spans*, each a span as a dict (``local_spans``, or a stored
     ``LLMSpan`` row read into the same keys): model generations and tool calls."""
@@ -196,6 +217,8 @@ def calls_from_spans(spans: Iterable[object]) -> list[LedgerCall]:
             call["model"] = span.get("model") if isinstance(span.get("model"), str) else None
             if isinstance(span.get("usage_details"), dict):
                 call["usage"] = dict(span["usage_details"])
+            if call["outcome"] != "success" and (cause := _structural_cause(span)):
+                call["failure_cause"] = cause
         else:
             call["name"] = _tool_name(span)
         calls.append(call)

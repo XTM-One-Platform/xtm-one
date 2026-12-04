@@ -916,11 +916,12 @@ def _plain_message_html(message: str) -> str:
 
 def test_file_tools_and_plain_message_tools_share_one_conversion():
     """The file tools and the plain message tools convert their text with one function."""
-    from app.integrations.providers.microsoft import _mentions, files
+    from app.integrations.providers.microsoft import _cards, _mentions, files
     from app.services import teams_format
 
-    assert files.build_graph_chat_body is teams_format.build_graph_chat_body
-    assert _mentions.build_graph_chat_body is teams_format.build_graph_chat_body
+    assert files.build_chat_message is _cards.build_chat_message
+    assert _mentions.build_chat_message is _cards.build_chat_message
+    assert _cards.build_graph_chat_body is teams_format.build_graph_chat_body
 
 
 @pytest.mark.asyncio

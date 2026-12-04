@@ -424,7 +424,8 @@ def test_a_run_execution_has_an_attempt_for_its_first_run_and_every_resume(monke
     monkeypatch.setattr(settings, "orchestration_default_max_attempts", 8)
     assert assignment_run_resume.execution_max_attempts() == 8
     source = inspect.getsource(assignment_engine)
-    assert source.count("max_attempts=assignment_run_resume.execution_max_attempts()") == 3
+    # The first run, the retry run and the run queued once more after its deadline was lost to restarts (#3378).
+    assert source.count("max_attempts=assignment_run_resume.execution_max_attempts()") == 4
 
 
 def test_the_engine_fails_a_run_past_its_resumes_before_it_is_charged():
@@ -1051,7 +1052,7 @@ async def test_the_resume_records_the_run_s_completed_calls_and_a_generic_cause(
 
 def test_the_engine_reads_the_checkpoint_before_it_decides_the_resume():
     source = inspect.getsource(assignment_engine.execute_assignment_run)
-    loaded = source.index("_run_replay = await assignment_run_resume.load_replay(run.id, user_id=")
+    loaded = source.index("_run_replay = await assignment_run_resume.load_replay(")
     assert loaded < source.index("assignment_run_resume.resume_refused(")
     assert "replay=_run_replay," in source, "the replay is read once, and recorded by prepare_resume"
 

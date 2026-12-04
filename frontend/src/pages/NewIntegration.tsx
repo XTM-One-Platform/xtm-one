@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { platformOrigin } from "@/lib/base-path";
+import { safeReturnPath } from "@/lib/session";
 import { randomId } from "@/lib/random-id";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
@@ -58,6 +59,8 @@ export default function NewIntegration() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const providerKey = searchParams.get("provider");
+  // #3040: "Add an integration" on a CTEM signal source comes back to that source once the integration is created.
+  const returnTo = safeReturnPath(searchParams.get("return"));
   const { t_i18n } = useFormatter();
   const { data: catalog, isLoading } = useProviderCatalog("integration", true);
   const { data: authConfig } = useAuthConfig();
@@ -285,7 +288,7 @@ export default function NewIntegration() {
     ))) {
       return;
     }
-    create.mutate(payload, { onSuccess: () => { toast({ title: t_i18n("Integration created"), variant: "success" }); navigate("/integrations?vis=mine"); } });
+    create.mutate(payload, { onSuccess: () => { toast({ title: t_i18n("Integration created"), variant: "success" }); navigate(returnTo ?? "/integrations?vis=mine"); } });
   };
 
   if (selected) {

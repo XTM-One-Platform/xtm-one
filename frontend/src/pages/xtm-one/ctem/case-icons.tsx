@@ -32,7 +32,10 @@ export const CASE_SECTION_ICON = {
   remediation_decision: "scale",
   running_versions: "layers",
   treatment_plan: "wrench",
+  risk: "chart-column",
   validation: "shield-check",
+  scoping: "file-search",
+  closure: "rotate-ccw",
 } as const satisfies Record<string, IconName>;
 
 /** The icon of each kind of fact a decision or an event carries. */
@@ -49,6 +52,7 @@ export const CASE_FACT_ICON = {
   comment: "quote",
   channel: "message-square",
   decision: "external-link",
+  decisionInPlace: "maximize-2",
   state: "flag",
   meaning: "info",
   next: "signpost",
@@ -80,8 +84,10 @@ const CASE_EVENT_ICON: Readonly<Record<string, IconName>> = {
   retest_requested: "rotate-ccw",
   gate: "badge-check",
   treatment_plan: "wrench",
+  risk: "chart-column",
   threat_package: "package-check",
   applied_change: "send",
+  evidence_request: "file-search",
   scenario: "custom/openaev",
   run: "bot",
 };

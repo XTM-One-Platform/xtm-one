@@ -17,6 +17,8 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // each with its change against what it is compared with, and where its entity points go
 // (the near-miss kinds, the missing, spurious and duplicated objects) over those reports.
 
+import { MASKED_COST_VALUE, MaskedCost } from "@/components/ui/masked-cost";
+import { useCostDataAvailability } from "@/hooks/useCostDataAvailability";
 import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { useFormatter } from "@/i18n";
 import { formatScore } from "@/lib/evaluation-bundle-review";
@@ -42,15 +44,24 @@ const METRIC_LABELS = {
   [RELATIONSHIP_F1]: "Relationship F1",
 } as const satisfies Record<RunMetric, string>;
 
+/** A duration: "45 s", "12 min". */
+function useTime() {
+  const { t_i18n } = useFormatter();
+  return (seconds: number | null) => {
+    const s = seconds ?? 0;
+    return s < 120 ? t_i18n("{count} s", { count: Math.round(s) }) : t_i18n("{count} min", { count: Math.round(s / 60) });
+  };
+}
+
 /** A cost and a duration: "$0.42 · 12 min". */
 function useCostTime() {
   const { t_i18n } = useFormatter();
   const { money } = useNumberFormat();
+  const time = useTime();
+  const costDataAvailable = useCostDataAvailability();
   return (f: Pick<RunFigures, "cost" | "seconds">) => {
-    const cost = f.cost ? money(f.cost) : t_i18n("no cost reported");
-    const s = f.seconds ?? 0;
-    const time = s < 120 ? t_i18n("{count} s", { count: Math.round(s) }) : t_i18n("{count} min", { count: Math.round(s / 60) });
-    return `${cost} · ${time}`;
+    const cost = !costDataAvailable ? MASKED_COST_VALUE : f.cost ? money(f.cost) : t_i18n("no cost reported");
+    return `${cost} · ${time(f.seconds)}`;
   };
 }
 
@@ -99,6 +110,8 @@ export function RunHead({ name, sub, figures, comparator }: { name: string; sub:
 export function RunKpis({ figures, comparator, judgeOn }: { figures: RunFigures; comparator: RunComparatorFigures | null; judgeOn: boolean }) {
   const { t_i18n } = useFormatter();
   const costTime = useCostTime();
+  const time = useTime();
+  const costDataAvailable = useCostDataAvailability();
   const none = figures.counted > 0 && figures.unreadable === figures.counted;
   const cmpOk = !!comparator && comparator.figures.unreadable < comparator.figures.counted;
   return (
@@ -123,7 +136,15 @@ export function RunKpis({ figures, comparator, judgeOn }: { figures: RunFigures;
       />
       <Tile
         label={t_i18n("Cost · time")}
-        value={costTime(figures)}
+        value={
+          costDataAvailable ? (
+            costTime(figures)
+          ) : (
+            <>
+              <MaskedCost /> · {time(figures.seconds)}
+            </>
+          )
+        }
         sub={
           comparator
             ? comparator.partial

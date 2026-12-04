@@ -88,7 +88,7 @@ def api(monkeypatch):
     async def _primary(_db):
         return SimpleNamespace(id=ORG)
 
-    async def _list(_db, *, organization_id, vertical):
+    async def _list(_db, *, organization_id, vertical, **_options):
         assert organization_id == ORG
         return [(seen.case, rows)]
 
@@ -128,7 +128,9 @@ def api(monkeypatch):
 
     monkeypatch.setattr(ctem_case_routing, "owner_view", _owner_view)
 
-    async def _gate_records(_db, _case_id, _history, *, viewer_id):
+    async def _gate_records(
+        _db: object, _case_id: str, _history: object, *, viewer_id: object, open_keys: object = None
+    ) -> list[dict[str, object]]:
         # The gate records read (#1518) is covered in test_ctem_case_gate_records; it opens its own
         # PostgreSQL session through work_item.list_work_items, which the unit shard does not have.
         return []
@@ -136,6 +138,22 @@ def api(monkeypatch):
     from app.services import ctem_case_gate_records_view
 
     monkeypatch.setattr(ctem_case_gate_records_view, "gate_records", _gate_records)
+
+    async def _other_decisions(
+        _db: object, _case_id: str, *, viewer_id: object, open_keys: object = None
+    ) -> list[dict[str, object]]:
+        # The open decisions outside the gate catalog (#2782) read work items as gate_records does.
+        return []
+
+    monkeypatch.setattr(ctem_case_gate_records_view, "other_decisions", _other_decisions)
+
+    async def _open_gate_item_keys(_db: object, _case_id: str) -> set[str]:
+        # The open decision keys (#1954), read once by the case read for both reads above (#3164).
+        return set()
+
+    from app.services import ctem_gate_order
+
+    monkeypatch.setattr(ctem_gate_order, "open_gate_item_keys", _open_gate_item_keys)
     # XTM One mode: the platform mode of the test settings already is xtm_one.
     monkeypatch.setattr(api_module, "_require_xtm_one", lambda: None)
 

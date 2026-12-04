@@ -8,7 +8,8 @@ than looked up by hand. Each model is answered from, in order:
 1. ``provider`` - the provider's own model listing
    (:meth:`BaseLLMProvider.list_model_context_windows`), the one source that
    knows a self-hosted or gateway model;
-2. ``catalog`` - the bundled LiteLLM snapshot (``max_input_tokens``);
+2. ``catalog`` - LiteLLM's model map read from GitHub (``app.llm.model_catalog``,
+   ``max_input_tokens``);
 3. ``family`` - the model-family table of :mod:`app.llm.model_limits`.
 
 A model none of them knows is returned without a window: the scan never

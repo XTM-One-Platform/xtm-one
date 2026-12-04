@@ -15,7 +15,7 @@ import { HeldBadge } from "@/components/ui/held-badge";
 import { IconMark } from "@/components/ui/icon-mark";
 import { InfoLabel, InfoTip } from "@/components/ui/info-tip";
 import { TagList } from "@/components/ui/tag-list";
-import { DataTable, tableSkeletonRowCount, type DataTableColumn, type DataTableFilter } from "@/components/ui/data-table";
+import { DataTable, rowLinesOf, tableSkeletonRowCount, type DataTableColumn, type DataTableFilter } from "@/components/ui/data-table";
 import { readTableState, storedPageSize } from "@/lib/data-table-state";
 import { renderWithProviders } from "@/testing/providers";
 
@@ -396,6 +396,13 @@ describe("DataTable", () => {
     expect(tableSkeletonRowCount(10, 1, 800)).toBe(10);
     expect(tableSkeletonRowCount(25, 2, 560)).toBe(10);
     expect(tableSkeletonRowCount(25, 1, 0)).toBe(25);
+  });
+
+  it("takes the two-line height only when a row draws a second line", () => {
+    const rows = [{ caption: null }, { caption: null }];
+    expect(rowLinesOf(rows, (r) => r.caption !== null)).toBe(1);
+    expect(rowLinesOf([...rows, { caption: "Matched on Software" }], (r) => r.caption !== null)).toBe(2);
+    expect(rowLinesOf([], () => true)).toBe(1);
   });
 
   it("never reads a total of 0 before a server page answered (UX r1 A1 on #11012)", () => {
@@ -908,6 +915,21 @@ describe("DataTable", () => {
     fireEvent.keyDown(first, { key: "Enter" });
     expect(screen.queryByText("Detail of Alpha mailbox")).toBeNull();
     expect(document.activeElement).toBe(first);
+  });
+
+  it("clamps an opened row to its cell, so a stale or rounded measured width never scrolls the table sideways (#2985)", () => {
+    renderWithProviders(
+      <MemoryRouter>
+        <OpeningTable />
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getAllByTestId("opening-row")[0]);
+    fireEvent.click(screen.getAllByTestId("opening-row")[1]);
+    const opened = screen.getAllByTestId("data-table-expanded-content");
+    expect(opened).toHaveLength(2);
+    // The width is measured after layout (an integer, one frame late on a resize); a 100% max width
+    // keeps the row inside its full-span cell whatever that measure says.
+    for (const row of opened) expect(row.style.maxWidth).toBe("100%");
   });
 
   it("asks a server page with the page size the user kept (UX round 3 on #10980, B1)", () => {

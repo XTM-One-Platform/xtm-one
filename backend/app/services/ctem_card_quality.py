@@ -1,0 +1,262 @@
+# SPDX-License-Identifier: Apache-2.0
+
+"""CTEM Cases: the quality barriers of a decision card an agent writes (#3024).
+
+A CTEM gate card (a work item ask keyed by a gate, ``ctem_gate_order.gate_of``)
+is how a person decides a case: it must be understood on its own, with no
+useless line. The barriers here refuse what lowers the quality of that
+decision, each with a message saying how to rewrite the card. They never read
+what an option does: reject and clean up, skip the validation, a ticket
+instead and do not run stay legitimate options (#3015); only how the card
+words them is checked.
+
+Checked on the ask as the agent wrote it, before the platform completes it
+(version match, assets, scenario lines), on an agent's tool write
+(``require_person_ask``), next to :func:`ctem_gate_order.refuse_run_pointer`:
+
+- an option label made of ids or keys (``do_not_run``, ``CVE-2024-1234``)
+  instead of words;
+- an internal field, tool or key name (``snake_case``, a code span) in the
+  question, the context, a label or an effect;
+- an option with no effect, or an effect that only repeats its label;
+- two options with the same or near-identical labels or effects;
+- options with no recommendation;
+- a context that repeats the question;
+- filler and plumbing text (``please note``, ``work item``, ``tool call``);
+- an acronym outside the common security vocabulary that the card never
+  spells out.
+
+The readability guard of every card (``decision_ask.unreadable_reasons``:
+UUIDs, hashes, timestamps, keys) and the run pointer refusal hold as before.
+Pure; no model call.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterator, Mapping
+from difflib import SequenceMatcher
+from typing import Any
+
+#: Two labels or effects at least this similar (normalized) are one option written twice.
+NEAR_DUPLICATE_RATIO = 0.9
+#: A context this similar to the question repeats it.
+REPEATED_CONTEXT_RATIO = 0.85
+
+_REFUSAL_TAIL = "nothing was written"
+
+#: A label token that is an id or a key rather than a word: it holds a digit, an
+#: underscore, a colon or a slash, or it is a dotted or dashed code.
+_ID_TOKEN = re.compile(r"^(?=.*[\d_:/])[\w.:/#-]+$|^[A-Za-z]+(?:[._][A-Za-z0-9]+)+$")
+#: An internal field, tool or key name: ``snake_case`` (two parts at least) or a code span.
+_SNAKE = re.compile(r"(?<![\w/.@-])[a-z][a-z0-9]*(?:_[a-z0-9]+)+(?![\w/@-])")
+_CODE_SPAN = re.compile(r"`[^`]+`")
+#: Filler a person skips and plumbing only the agent reads.
+_FILLER = re.compile(
+    r"\b(?:please note|note that|it is worth noting|it should be noted|as an ai|as a language model|"
+    r"work item|tool call|tool result|tool output|correlation key|"
+    r"this card (?:was|is) (?:generated|created|filed|sent))\b",
+    re.IGNORECASE,
+)
+#: An acronym: 3 to 6 capital letters standing alone.
+_ACRONYM = re.compile(r"(?<![\w&-])([A-Z]{3,6})(?![\w&-])")
+#: The words a security decision maker reads without a definition, and capitalised words that are not acronyms.
+_KNOWN_ACRONYM_WORDS = (
+    # vulnerability and threat vocabulary
+    "CVE CVSS EPSS KEV CWE CPE NVD CISA CTEM MITRE TTP TTPS IOC IOCS RCE SQL XSS CSRF SSRF LFI DOS DDOS APT "
+    "EDR XDR MDR SIEM SOAR SOC CERT CSIRT WAF IDS IPS DLP PAM IAM MFA SSO OTP PKI OWASP SBOM SAST DAST SCA "
+    "CIS PII RBAC ACL ACLS NTLM AES RSA SHA GPO XTM "
+    # infrastructure
+    "DNS TLS SSL HTTP HTTPS URL API APIS VPN SSH RDP SMB LDAP SAML TCP UDP ICMP NAT LAN WAN AWS GCP VM VMS "
+    "CPU RAM USB PDF CSV SAAS IAAS PAAS OS IOT OT ICS SCADA GPU SDK CLI UI SMS "
+    # governance, organisation, time
+    "SLA SLAS KPI ROI GDPR ISO NIST PCI DSS SOX HIPAA NIS DORA CEO CISO CIO CTO CFO COO RSSI HR IT ASAP FAQ "
+    "UTC GMT CET EST PST "
+    # currencies (ISO 4217, the ones a profile names most)
+    "EUR USD GBP CHF JPY AUD CAD SGD SAR AED CNY INR "
+    # capitalised words that are words
+    "NOT AND THE FOR ANY ALL YES OFF NEW NOW ONLY NEVER BEFORE AFTER LOW HIGH MEDIUM NONE DONE OPEN"
+)
+KNOWN_ACRONYMS: frozenset[str] = frozenset(_KNOWN_ACRONYM_WORDS.split())
+_PUNCT = re.compile(r"[^\w\s]")
+
+
+def _norm(text: object) -> str:
+    return " ".join(_PUNCT.sub(" ", str(text or "")).split()).casefold()
+
+
+def _similar(a: str, b: str) -> float:
+    return SequenceMatcher(None, a, b).ratio() if a and b else 0.0
+
+
+def _options(ask: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    return [o for o in ask.get("options") or [] if isinstance(o, Mapping)]
+
+
+def _texts(ask: Mapping[str, Any]) -> Iterator[tuple[str, str]]:
+    """``(field, text)`` of every text a person reads on the card."""
+    for field in ("question", "context"):
+        if isinstance(ask.get(field), str) and ask[field].strip():
+            yield field, ask[field]
+    for option in _options(ask):
+        key = option.get("key")
+        for field in ("label", "effect"):
+            if isinstance(option.get(field), str) and option[field].strip():
+                yield f"options[{key}].{field}", option[field]
+
+
+def _without_addresses(text: str) -> str:
+    from app.services.decision_ask import _ADDRESS
+
+    return _ADDRESS.sub(" ", text)
+
+
+def _refuse(field: str, problem: str, fix: str) -> None:
+    raise ValueError(
+        f"a CTEM decision card is read by a person: ask.{field} {problem}. {fix}. Every option kind stays "
+        f"allowed; only its wording is refused; {_REFUSAL_TAIL}"
+    )
+
+
+def id_label_problem(label: object) -> str:
+    """What is wrong with *label* when it is made of ids or keys only, else ``""``. Pure."""
+    text = str(label or "").strip()
+    tokens = [t.strip("()[],;") for t in text.split()]
+    tokens = [t for t in tokens if t]
+    if tokens and all(_ID_TOKEN.match(t) for t in tokens):
+        return f"is {text!r}, an id or a key, not words"
+    return ""
+
+
+def _check_labels(ask: Mapping[str, Any]) -> None:
+    for option in _options(ask):
+        problem = id_label_problem(option.get("label"))
+        if problem:
+            _refuse(
+                f"options[{option.get('key')}].label",
+                problem,
+                'Write the button as the action in plain words ("Run the validation now", "Open a ticket '
+                'instead"); ids and keys go in blocked_reason',
+            )
+
+
+def _check_internal_names(ask: Mapping[str, Any]) -> None:
+    # The question often carries the case's title as its source named it (a package
+    # such as python_dateutil): a name the question holds is the matter, not plumbing.
+    question = str(ask.get("question") or "")
+    for field, text in _texts(ask):
+        plain = _without_addresses(text)
+        found = _CODE_SPAN.search(plain) or next(
+            (m for m in _SNAKE.finditer(plain) if field == "question" or m.group(0) not in question), None
+        )
+        if field == "question" and found is not None and not found.group(0).startswith("`"):
+            found = None
+        if found:
+            _refuse(
+                field,
+                f"holds {found.group(0)!r}, an internal field, tool or key name",
+                "Say what it means in the reader's words; internal names go in blocked_reason",
+            )
+
+
+def _check_effects(ask: Mapping[str, Any]) -> None:
+    for option in _options(ask):
+        key = option.get("key")
+        effect = _norm(option.get("effect"))
+        if not effect:
+            _refuse(
+                f"options[{key}].effect",
+                "is missing",
+                "State what choosing the option does, concretely (what runs, what is written, what stays open)",
+            )
+        if effect == _norm(option.get("label")):
+            _refuse(
+                f"options[{key}].effect",
+                "repeats its label",
+                "State the concrete result of the option, not its name again",
+            )
+
+
+def _check_duplicates(ask: Mapping[str, Any]) -> None:
+    options = _options(ask)
+    for i, first in enumerate(options):
+        for second in options[i + 1 :]:
+            for field in ("label", "effect"):
+                a, b = _norm(first.get(field)), _norm(second.get(field))
+                if a and b and (a == b or _similar(a, b) >= NEAR_DUPLICATE_RATIO):
+                    _refuse(
+                        f"options[{second.get('key')}].{field}",
+                        f"is the same as option {first.get('key')}'s",
+                        "Merge the two options, or say in each what makes it a different choice",
+                    )
+
+
+def _check_recommendation(ask: Mapping[str, Any]) -> None:
+    if len(_options(ask)) >= 2 and not str(ask.get("recommendation") or "").strip():
+        _refuse(
+            "recommendation",
+            "is missing",
+            "Set ask.recommendation to the key of the one option you recommend and say why in its effect",
+        )
+
+
+def _check_context(ask: Mapping[str, Any]) -> None:
+    question, context = _norm(ask.get("question")), _norm(ask.get("context"))
+    if question and context and (context == question or _similar(question, context) >= REPEATED_CONTEXT_RATIO):
+        _refuse(
+            "context",
+            "repeats the question",
+            "Give what the reader needs to decide (what was found, on what, what each answer leads to), "
+            "or leave the context out",
+        )
+
+
+def _check_filler(ask: Mapping[str, Any]) -> None:
+    for field, text in _texts(ask):
+        found = _FILLER.search(_without_addresses(text))
+        if found:
+            _refuse(
+                field,
+                f"holds {found.group(0)!r}, filler or internal plumbing",
+                "Drop it: the card states the decision, the evidence and the effects only",
+            )
+
+
+def _check_acronyms(ask: Mapping[str, Any]) -> None:
+    texts = [(f, _without_addresses(t)) for f, t in _texts(ask)]
+    whole = " ".join(t for _, t in texts)
+    # The question names the case as its source did (a product, a vendor): checked from the context on.
+    question = str(ask.get("question") or "")
+    for field, text in texts:
+        if field == "question":
+            continue
+        for match in _ACRONYM.finditer(text):
+            acronym = match.group(1)
+            if acronym in KNOWN_ACRONYMS or re.search(rf"\b{acronym}\b", question):
+                continue
+            if re.search(rf"\(\s*{acronym}\s*\)|\b{acronym}\s*\(", whole):
+                continue
+            _refuse(
+                field,
+                f"uses {acronym!r}, an acronym the card never spells out",
+                f'Spell it out once on the card ("the full words ({acronym})") or use plain words',
+            )
+
+
+def refuse_low_quality(correlation_key: object, ask: object) -> None:
+    """``ValueError`` naming the field and the fix when a CTEM gate card would lower the decision's quality. Pure."""
+    from app.services.ctem_gate_order import gate_of
+
+    if gate_of(correlation_key) is None or not isinstance(ask, Mapping):
+        return
+    _check_labels(ask)
+    _check_internal_names(ask)
+    _check_effects(ask)
+    _check_duplicates(ask)
+    _check_recommendation(ask)
+    _check_context(ask)
+    _check_filler(ask)
+    _check_acronyms(ask)
+
+
+__all__ = ["KNOWN_ACRONYMS", "NEAR_DUPLICATE_RATIO", "REPEATED_CONTEXT_RATIO", "id_label_problem", "refuse_low_quality"]

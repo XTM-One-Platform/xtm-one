@@ -74,9 +74,11 @@ CTEM_LOOP_DOC: dict[str, str] = {
         "- **Gate answered**: a person answers a gate a case waits on; the loop goes on from that step, "
         "or stops on a rejection.\n"
         "- **Loop reminder due**: a reminder the loop set on a case is due; the person a gate still waits "
-        "on is reminded once.\n"
+        "on is reminded once, else the step the reminder carries is carried out and the loop goes on.\n"
         "- **Fleet run failed or orphaned**: a member's run failed or ended without finishing; the "
         "orchestrator reads the cause and moves the case on or names what releases it.\n"
+        "- **Fleet run left frictions undisposed**: a member's run ended with frictions undisposed; "
+        "each harness friction goes to the fleet's gaps register.\n"
         "- **New relevant threat** and **Threat activity flagged in a PIR**: the OpenCTI intake; each "
         "delivery records a relevant threat signal, with no run of its own.\n"
         "- **Threat signal recorded**: a threat signal an organization PIR flags at or above the policy "
@@ -88,8 +90,9 @@ CTEM_LOOP_DOC: dict[str, str] = {
         "Automations count; Pause all switches them off).\n"
         "- **Event refresh** and **Monthly board report**: a closed case refreshes the stages it "
         "touched; the board report on the 1st of the month.\n"
-        "- **PIR match created**: the Intelligence desk answers a PIR match in OpenCTI; with the "
-        "**Weekly PIR answer**, the **Half-year threat landscape** and the **Stale indicator clean-up**.\n"
+        "- **PIR match created** and **Report containing a PIR entity**: the Intelligence desk answers a "
+        "PIR match in OpenCTI; with the **Weekly PIR answer**, the **Half-year threat landscape**, "
+        "the **Stale indicator clean-up** and the **Follow-up due** that resumes an unfinished hunt package.\n"
         "- **Simulation finished**: the Validation desk sorts every result of an OpenAEV simulation; "
         "with the **Weekly validation plan**, the **Weekly coverage report** and its own re-tests.\n"
         "- **Scenario re-priced**, **Finding re-scored** and **Control validation ingested**: the Risk "
@@ -138,7 +141,7 @@ CTEM_THREAT_RESPONSE_DOC: dict[str, str] = {
         "- **Gate answered**: a person answers a gate the case waits on; the decision is written on the "
         "case and the loop goes on, or stops on a rejection.\n"
         "- **Loop reminder due**: a reminder set on a case is due; the person a gate still waits on is "
-        "reminded once."
+        "reminded once, else the step the reminder carries is carried out and the loop goes on."
     ),
     "flow": (
         "1. Relevance: below the threshold the case closes as not relevant, with the reason.\n"
@@ -307,10 +310,15 @@ OPENCTI_PIR_DESK_DOC: dict[str, str] = {
     "triggers": (
         "- **PIR match created**: an OpenCTI creation of a Report, an Intrusion Set, a Campaign or a "
         "Vulnerability flagged in one of the organization's PIRs.\n"
+        "- **Report containing a PIR entity**: an OpenCTI report created or updated that contains an "
+        "entity flagged in one of the organization's PIRs.\n"
         "- **Weekly PIR answer**: Mondays 07:00.\n"
         "- **Half-year threat landscape**: 1 January and 1 July, 08:00.\n"
+        "- **Follow-up due**: a hunt package or detection set a triage run left unfinished; it is resumed "
+        "from the staged draft and filed in the PIR case.\n"
         "- **Stale indicator clean-up**: the 1st of each month, 06:00.\n"
-        "- **Gate answered**: a person answers an indicator revocation; it is revoked or kept as decided."
+        "- **Gate answered**: a person answers an indicator revocation, a draft validation or a lost "
+        "standing case; it is applied or recorded as decided."
     ),
     "flow": (
         "1. Triage: the PIR Triage Analyst scores the new entity against each PIR, with the evidence "
@@ -516,7 +524,12 @@ GATE_OFFERED_TOOLS: dict[str, tuple[str, ...]] = {"ctem.analyst_review": ("apply
 #: through a bound integration (indicators pushed to the EDR in prevention mode, a rule
 #: deployed, a configuration changed, #2061) to ``ctem.production_change``, the OpenCRQ
 #: treatment plan writes to ``ctem.remediation.decision``, by the persona alone.
+#: ``ctem.scoping.not_relevant`` (#2798) closes a case at scoping when every relevance factor was read and
+#: the case is proven not affected; impact low, so it waits at Full human gates only.
+#: ``ctem.close_without_retest`` stays the end-of-loop close (a case past validation or remediation).
+CTEM_SCOPING_GATE = "ctem.scoping.not_relevant"
 CTEM_GATE_KEYS: tuple[str, ...] = (
+    CTEM_SCOPING_GATE,
     "ctem.validation.non_readonly",
     "ctem.analyst_review",
     "ctem.remediation.decision",
@@ -540,6 +553,7 @@ def _ctem_gates(*, launch_tools: bool, mobilize_action: str) -> list[dict[str, A
         return {"key": key, "action": action, "module": module, "approver": "Fleet manager", "impact": impact}
 
     return [
+        gate(CTEM_SCOPING_GATE, "Close at scoping as not relevant", "platform", "low"),
         gate(CTEM_VALIDATION_GATE, CTEM_VALIDATION_ACTION, "openaev", _LAUNCH_IMPACT if launch_tools else "high"),
         gate(
             "ctem.analyst_review",
@@ -618,7 +632,7 @@ CTEM_THREAT_RESPONSE_STRUCTURED: dict[str, Any] = {
             "module": "platform",
             "name": "Loop reminder due",
             "filter": "A reminder the loop set on a case is due",
-            "detail": "The person a gate still waits on is reminded once",
+            "detail": "The person a gate still waits on is reminded once, else the deferred step is carried out",
         },
     ],
     "steps": [
@@ -912,14 +926,24 @@ OPENCTI_PIR_DESK_STRUCTURED: dict[str, Any] = {
             "name": "PIR match created",
             "filter": "A report, intrusion set, campaign or vulnerability flagged in a PIR",
         },
+        {
+            "module": "opencti",
+            "name": "Report containing a PIR entity",
+            "filter": "A report that contains an entity flagged in a PIR",
+        },
+        {"module": "platform", "name": "Follow-up due", "filter": "An unfinished hunt package of the desk"},
         {"module": "schedule", "name": "Weekly PIR answer", "filter": "Mondays at 07:00"},
         {"module": "schedule", "name": "Half-year threat landscape", "filter": "1 January and 1 July at 08:00"},
         {"module": "schedule", "name": "Stale indicator clean-up", "filter": "The 1st of each month at 06:00"},
-        {"module": "platform", "name": "Gate answered", "filter": "A person answers an indicator revocation"},
+        {
+            "module": "platform",
+            "name": "Gate answered",
+            "filter": "A person answers an indicator revocation or a draft validation",
+        },
     ],
     "steps": [
         {"title": "Triage", "detail": "Scored against each PIR and the organization profile."},
-        {"title": "File", "detail": "Into the standing OpenCTI case of the PIR."},
+        {"title": "File", "detail": "Into the standing OpenCTI case of the PIR, staged in a draft."},
         {"title": "Hunt and detect", "detail": "Hunt package and detections for the top threats."},
         {"title": "Answer", "detail": "Weekly per PIR; a landscape report twice a year."},
         {"title": "Clean up", "detail": "Stale indicators re-checked, revocation proposed.", "gate": True},
@@ -952,6 +976,18 @@ OPENCTI_PIR_DESK_STRUCTURED: dict[str, Any] = {
             "basis": "One run per entity flagged in a PIR, under its daily cap",
             "runs_min": 0,
             "runs_max": 300,
+        },
+        {
+            "trigger": "Report containing a PIR entity",
+            "basis": "One run per report holding a PIR entity, under its daily cap",
+            "runs_min": 0,
+            "runs_max": 150,
+        },
+        {
+            "trigger": "Follow-up due",
+            "basis": "One run per hunt package a triage run left unfinished",
+            "runs_min": 0,
+            "runs_max": 30,
         },
         {"trigger": "Weekly PIR answer", "basis": "One run a week", "runs_min": 4, "runs_max": 5},
         {"trigger": "Half-year threat landscape", "basis": "Two runs a year", "runs_min": 0, "runs_max": 1},
@@ -1239,7 +1275,11 @@ CTEM_LOOP_STRUCTURED: dict[str, Any] = {
     "quota": [
         *CTEM_THREAT_RESPONSE_STRUCTURED["quota"],
         *CTEM_POSTURE_STRUCTURED["quota"],
-        *(q for q in OPENCTI_PIR_DESK_STRUCTURED["quota"] if q["trigger"] == "PIR match created"),
+        *(
+            q
+            for q in OPENCTI_PIR_DESK_STRUCTURED["quota"]
+            if q["trigger"] in ("PIR match created", "Report containing a PIR entity", "Follow-up due")
+        ),
         *(q for q in OPENAEV_DETECTION_DESK_STRUCTURED["quota"] if q["trigger"] == "Simulation finished"),
         *(
             q

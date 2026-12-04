@@ -296,12 +296,17 @@ async def test_the_outcome_is_logged_at_warning(monkeypatch, caplog) -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_lease_held_elsewhere_is_logged(monkeypatch, caplog) -> None:
+async def test_a_lease_held_elsewhere_is_logged_at_debug(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Every process but one finds the lease taken: said at DEBUG, never a warning per pod (#3767)."""
+
     async def held(release: dict[str, Any]) -> bool:
         return True
 
     monkeypatch.setattr(backfill, "_lease_held", held)
     release = {"version": f"9.9.9-{uuid.uuid4().hex[:6]}", "git_sha": "abc"}
-    with caplog.at_level(logging.WARNING, logger=backfill.__name__):
+    with caplog.at_level(logging.DEBUG, logger=backfill.__name__):
         assert await backfill.on_release_deployed(release, rewriter=_rewriter(CARD)) is None
-    assert any("another process ran it" in r.getMessage() for r in caplog.records)
+    said = [r for r in caplog.records if "another process ran it" in r.getMessage()]
+    assert said and all(r.levelno == logging.DEBUG for r in said)

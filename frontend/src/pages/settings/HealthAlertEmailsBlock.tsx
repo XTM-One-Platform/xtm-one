@@ -113,7 +113,7 @@ export function AlertEmailsBlock({ draft, editing, onChange }: BlockProps) {
         {!editing ? (
           // At rest (#10855): read tiles, never disabled controls.
           <SettingsReadGrid data-testid="health.read.alert-emails">
-            <SettingsReadField label={t_i18n("Send alert emails")} info={info.enabled} value={alerts.enabled ? t_i18n("On") : t_i18n("Off")} />
+            {!alerts.enabled && <SettingsReadField label={t_i18n("Send alert emails")} info={info.enabled} value={t_i18n("Off: turn it on in Status, at the top.")} wide />}
             {alerts.enabled && (
               <>
                 <SettingsReadField
@@ -133,14 +133,8 @@ export function AlertEmailsBlock({ draft, editing, onChange }: BlockProps) {
           </SettingsReadGrid>
         ) : (
           <>
-            <SettingsSwitchField
-              id={`${fieldId}-enabled`}
-              label={t_i18n("Send alert emails")}
-              helper={t_i18n("Emails the recipients below about health findings.")}
-              info={info.enabled}
-              checked={alerts.enabled}
-              onCheckedChange={(enabled) => set({ enabled })}
-            />
+            {/* The on/off switch is in the Status group at the top (#2961). */}
+            {!alerts.enabled && <SettingsReadField label={t_i18n("Send alert emails")} info={info.enabled} value={t_i18n("Off: turn it on in Status, at the top.")} />}
             {alerts.enabled && (
               <>
                 <SettingsField

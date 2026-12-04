@@ -271,7 +271,9 @@ records several sources hold on one thing into one canonical thing; the store of
   different numeric ids (`cloud_resource_id`, ranked above) never merge on the path.
 - Fields: each field keeps every source's value; the value shown follows a per-field precedence of source classes
   (`DEFAULT_PRECEDENCE`: endpoint manager and EDR for OS and software, OpenCRQ for criticality, OpenAEV for
-  exposure), customisable; `unknown` never wins over a known value; local fields come from hand sources only.
+  exposure, except a `code_repository`, whose `internet_facing` and `status` come from its source control system
+  first, `SUBCATEGORY_PRECEDENCE`, #2703), customisable (an organization precedence wins over both); `unknown`
+  never wins over a known value; local fields come from hand sources only.
 - Software: one entry per vendor, product and version across sources, with first and last seen; an unknown
   version is `unknown`, never empty.
 - Endpoint sources (`organization_context_microsoft`): Microsoft Intune (Graph v1.0 `managedDevices`, and beta
@@ -332,10 +334,16 @@ Read API (any signed-in user, primary organization, every list paginated, `limit
   and matched against every source record of the primary organization, then the asset's name. A key of the form
   `<source>:<external id>` (`openaev:<asset id>`) is a source reference: it is matched exactly on the source and
   external id of the records and, when found, wins over every weak reading of the same key, so a product that
-  imported the same OpenAEV asset finds it whatever its name or addresses. The answer holds one
-  item per key found: `{key, id, name, category, criticality, internet_facing, owner, matches, url}`, `url` the
-  asset's page `/ctem/inventory/assets/{id}`, `matches` the number of assets holding a weak key (the first by name
-  answers). The platforms call it with the user's own cross-platform token, so a user reads what the inventory list
+  imported the same OpenAEV asset finds it whatever its name or addresses. The readings are ranked, never
+  unioned (#2803, `organization_asset_store.MATCH_TIERS`): source reference or record id, then exact FQDN, exact
+  asset name, hostname, IP, MAC; the first tier holding an asset answers. A key that is an FQDN never falls back to
+  its bare first label (`kibana.b.example.com` never answers `kibana.a.example.com`): no asset holding the FQDN or
+  that name leaves it unanswered, and the inventory tool `lookup_assets` lists the hostname's assets under
+  `possible_matches` only. The answer holds one item per key found:
+  `{key, id, name, category, criticality, internet_facing, owner, matches, match_kind, ambiguous, url}`, `url` the
+  asset's page `/ctem/inventory/assets/{id}`, `matches` the number of assets of the answering tier (the first by
+  name answers), `ambiguous` true when it is more than one. `get_asset` answers the same `match_kind` (`id` for an
+  asset id or prefix) and `ambiguous`/`matches` when the tier is shared. The platforms call it with the user's own cross-platform token, so a user reads what the inventory list
   answers him.
 - The OpenAEV assets import reads `/api/endpoints/search` (endpoints with hostname, IPs and MACs), then
   `/api/assets/search` for the rest of the inventory (web applications, cloud resources, SaaS, network devices
@@ -614,8 +622,16 @@ repository): an inventory asset, never a primary asset.
   id, else the single ASSET whose record name, hostname, FQDN or URL host is the name (candidates count per merged
   asset, so a device Intune and OpenAEV both report is one match, linked through its smallest record id), else the
   single asset of the same loose name (apostrophes dropped, hyphen, underscore, dot and space one separator,
-  #1978); none or several assets are reported (`not_in_inventory`, `ambiguous`, the first 50 listed and the totals
-  in `not_in_inventory_count` and `ambiguous_count`), never created. A link already held by another record of the
+  #1978). #2832: between the OpenCRQ record and the name, any record (of any source) whose external id is the
+  OpenCRQ id; the link's derived name and hostname count as names; after the name, the `hostname` / `fqdn`
+  identity keys of `organization_asset_identifiers` (#2837: a name that normalises to an FQDN gives its `fqdn`
+  key alone, the `hostname` key comes from a bare name only, so `app.a.example.com` never matches the host `app`
+  of `app.b.example.com`); and the links still unplaced read their supporting asset
+  detail once (`supportingAssets.getSupportingAsset`, at most `MAX_DETAIL_READS` = 300 per sync) for its URL host,
+  `properties.hostname` / `fqdn` / `url`, then are planned again. None or several assets are reported
+  (`not_in_inventory`, `ambiguous`, the first 50 listed and the totals in `not_in_inventory_count` and
+  `ambiguous_count`; #2832: `unplaced`, the first 50 with `opencrq_id`, `reason` (`no_inventory_record`,
+  `several_assets`), the keys `tried` and an admin `hint`, and `unplaced_by_reason`), never created. A link already held by another record of the
   same asset is kept as it is. A manual link is never touched; a synced link a person removes through
   `PUT /primary-assets/{name}/links` becomes a tombstone the sync never adds back; a link OpenCRQ dropped is deleted
   at the next sync. The sync's run result carries the link summary under `links`. Migration `v1591pallinks01`.

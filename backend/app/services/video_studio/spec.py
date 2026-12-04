@@ -37,6 +37,7 @@ the cursor moves, how long a scene lasts for its narration) are computed by
 
 from __future__ import annotations
 
+import itertools
 import re
 import uuid
 from dataclasses import dataclass
@@ -46,7 +47,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 # ── Limits ────────────────────────────────────────────────────────────────
 
-MAX_SCENES = 60
+#: The most scenes a video holds: an end-to-end product film runs 80 to 120 (issue #3253).
+MAX_SCENES = 150
 MAX_STEPS = 200
 MAX_OVERLAYS_PER_SCENE = 12
 MAX_NARRATION_CHARS = 1500
@@ -244,8 +246,13 @@ _STEP_ACTIONS = frozenset(
         "highlight",
         "pause",
         "marker",
+        "switch_tab",
+        "close_tab",
     }
 )
+#: Steps that change which browser tab the take records (#2856): one context, so a tab opened by a step keeps the
+#: session; the take records whichever tab is in front.
+TAB_ACTIONS = frozenset({"switch_tab", "close_tab"})
 #: Steps that point at an element of the page.
 LOCATOR_ACTIONS = frozenset(
     {"click", "double_click", "right_click", "drag", "type", "hover", "select", "wait_for", "highlight"}
@@ -349,6 +356,8 @@ class TakeStep(_Strict):
         "highlight",
         "pause",
         "marker",
+        "switch_tab",
+        "close_tab",
     ]
     #: A CSS or Playwright selector (``text=``, ``role=``, ``#id``, ``.class``).
     selector: str | None = Field(None, max_length=500)
@@ -404,6 +413,11 @@ class TakeStep(_Strict):
     zoom: bool | None = None
     #: ``goto``: the page it opens starts from a clean state (:class:`PageReset`; ``true`` the default one).
     reset_state: bool | PageReset | None = None
+    #: ``switch_tab``: the tab brought to front, by its index in opening order (0: the take's first tab), or the
+    #: first open tab whose address or title holds ``url_contains`` / ``title_contains``.
+    tab: int | None = Field(None, ge=0, le=20)
+    url_contains: str | None = Field(None, min_length=1, max_length=500)
+    title_contains: str | None = Field(None, min_length=1, max_length=200)
 
     @property
     def wait_seconds(self) -> float:
@@ -462,7 +476,23 @@ class TakeStep(_Strict):
             raise ValueError("scroll needs by (pixels), to (top / bottom) or an element to scroll into view")
         if action == "marker" and not self.label:
             raise ValueError("marker needs a label")
+        picked = (self.tab is not None) + (self.url_contains is not None) + (self.title_contains is not None)
+        if picked and action != "switch_tab":
+            raise ValueError(
+                "tab, url_contains and title_contains go with a switch_tab: they name the tab it brings to front"
+            )
+        if action == "switch_tab" and picked != 1:
+            raise ValueError("switch_tab names one tab: tab (its index, 0 the first), url_contains or title_contains")
         return self
+
+
+class TakeCue(_Strict):
+    """One sentence the scene will say on a step of the take: the take holds before the next cue's step until it is
+    said (narration-paced recording, #3390)."""
+
+    text: str = Field(min_length=1, max_length=MAX_NARRATION_CHARS)
+    #: The step it is said on (index in ``steps``).
+    at_step: int = Field(ge=0, le=MAX_STEPS - 1)
 
 
 class TakeScript(_Strict):
@@ -490,8 +520,16 @@ class TakeScript(_Strict):
     local_storage: dict[str, str] = Field(default_factory=dict)
     #: Elements blurred in every frame (emails, tokens, customer names).
     redact: list[str] = Field(default_factory=list, max_length=MAX_SELECTORS)
-    #: Elements removed from the page (cookie banners, chat widgets).
+    #: Elements removed from the page (cookie banners, chat widgets, loading placeholders): a stylesheet present from
+    #: each document's start to its end, so an element matching later (a skeleton a list renders while it loads) is
+    #: hidden too; each step's action log says how many it found hidden (``hidden``).
     hide: list[str] = Field(default_factory=list, max_length=MAX_SELECTORS)
+    #: Elements whose CSS animations are paused and transitions turned off for the whole take (a decorative shimmer,
+    #: a pulse): they never drive the frame-rate gates.
+    freeze: list[str] = Field(default_factory=list, max_length=MAX_SELECTORS)
+    #: The OS asks for reduced motion (``prefers-reduced-motion: reduce``): a page that reads the media query drops its
+    #: decorative animations.
+    reduced_motion: bool = False
     #: Pause after each action so the page settles on screen.
     settle_ms: int = Field(600, ge=0, le=5000)
     #: Held at the end of the recording.
@@ -510,6 +548,12 @@ class TakeScript(_Strict):
     #: The page state the take starts from (:class:`PageReset`): what its saved session carried over from the
     #: takes before - the address's parameters, the origin's storage - cleared before step 1.
     reset_state: bool | PageReset = True
+    #: The scene's narration cues, each on its step (the scene's ``narration_cues`` with ``at_step``): before a cue's
+    #: step plays, the take holds until the cue before it is said at :attr:`narration_speed`, so each step lands when
+    #: its cue is spoken (``narration_cues.hold_before``, #3390).
+    narration_cues: list[TakeCue] | None = Field(None, min_length=1, max_length=24)
+    #: How fast the voice says :attr:`narration_cues` (the scene's ``narration_speed``, else the voice-over's).
+    narration_speed: float | None = Field(None, ge=0.5, le=2.0)
 
     @field_validator("local_storage")
     @classmethod
@@ -523,7 +567,7 @@ class TakeScript(_Strict):
                 raise ValueError(f"local_storage[{key!r}] is at most 4000 characters")
         return values
 
-    @field_validator("redact", "hide")
+    @field_validator("redact", "hide", "freeze")
     @classmethod
     def _selectors(cls, values: list[str]) -> list[str]:
         cleaned = [v.strip() for v in values if isinstance(v, str) and v.strip()]
@@ -538,6 +582,12 @@ class TakeScript(_Strict):
         (width, height), _ratio = zoomed_window(
             (self.viewport.width, self.viewport.height), float(self.pixel_ratio), self.browser_zoom or 100
         )
+        if self.narration_cues:
+            steps = [cue.at_step for cue in self.narration_cues]
+            if any(step >= len(self.steps) for step in steps):
+                raise ValueError(f"narration_cues: at_step is a step of the take, 0 to {len(self.steps) - 1}")
+            if any(later <= earlier for earlier, later in itertools.pairwise(steps)):
+                raise ValueError("narration_cues: one cue per step, in the order of the steps")
         for index, step in enumerate(self.steps):
             for name, point in (("at", step.at), ("to", step.to)):
                 if isinstance(point, StepPoint) and point.within is None and (point.x > width or point.y > height):
@@ -1208,7 +1258,9 @@ class TitleScene(_SceneBase):
     subtitle: str | None = Field(None, max_length=240)
     kicker: str | None = Field(None, max_length=80)
     duration: float = Field(4.0, ge=1.0, le=30.0)
-    style: Literal["aurora", "minimal", "spotlight", "split"] = "aurora"
+    #: ``brand``: the brand's own card - its logo at a fifth of the frame's width, its words and its
+    #: products row on the brand backdrop, nothing drawn around them.
+    style: Literal["aurora", "minimal", "spotlight", "split", "brand"] = "aurora"
     align: Literal["center", "left"] = "center"
     show_logo: bool = True
 
@@ -1286,9 +1338,35 @@ class Highlight(_Strict):
     duration: float = Field(2.0, ge=0.3, le=20.0)
 
 
+class NarrationCue(_Strict):
+    """One sentence of a recording scene's narration, tied to the step of the take it describes (#3371)."""
+
+    text: str = Field(min_length=1, max_length=MAX_NARRATION_CHARS)
+    #: The step of the take's action log it describes: said when that step's element shows on screen.
+    at_step: int | None = Field(None, ge=0, le=MAX_STEPS - 1)
+    #: Or a second of the scene (after its trim, its pauses and its speed).
+    at_seconds: float | None = Field(None, ge=0.0, le=3600.0)
+    #: ``start``: the cue starts on its step; ``end``: it ends there (said just before the screen it leads to).
+    align: Literal["start", "end"] = "start"
+
+    @model_validator(mode="after")
+    def _one_anchor(self) -> NarrationCue:
+        if (self.at_step is None) == (self.at_seconds is None):
+            raise ValueError("a narration cue is tied to one of at_step or at_seconds")
+        return self
+
+
+#: The most cues a recording scene's narration is cut into.
+MAX_NARRATION_CUES = 24
+
+
 class RecordingScene(_SceneBase):
     type: Literal["recording"]
     take_id: str
+    #: The narration said cue by cue, each on the step of the take it describes (#3371): one voice says them all
+    #: in one pass (``narration`` is their texts joined), each cue placed when its step shows. In place of a
+    #: ``narration`` written by hand.
+    narration_cues: list[NarrationCue] | None = Field(None, min_length=1, max_length=MAX_NARRATION_CUES)
     #: Seconds of the recording kept, from and to.
     trim_start: float = Field(0.0, ge=0.0, le=3600.0)
     trim_end: float | None = Field(None, ge=0.0, le=3600.0)
@@ -1303,6 +1381,10 @@ class RecordingScene(_SceneBase):
     #: Milliseconds of the recording kept after its last step ends: unset, all the recorder held there
     #: (``TakeScript.end_hold_ms``); a dynamic video (``VideoSpec.pace``) keeps 300.
     end_hold_ms: int | None = Field(None, ge=0, le=10000)
+    #: Seconds at the end of what the scene keeps of its take played in real time: never cut nor compressed by
+    #: ``idle``, nor sped up by ``speed``, so a state that appears late and animates is seen whole. Set, the scene
+    #: keeps its take to ``trim_end`` (``end_hold_ms`` is not applied). Unset: none.
+    keep_tail_seconds: float | None = Field(None, gt=0.0, le=10.0)
     #: How that time plays: ``zoom`` gives back the compressed pauses, then drifts in; ``hold``
     #: keeps the pauses as asked and freezes the frame. A recording does not loop: its cursor and address bar
     #: would jump back with it.
@@ -1321,6 +1403,24 @@ class RecordingScene(_SceneBase):
         if self.trim_end is not None and self.trim_end <= self.trim_start:
             raise ValueError("trim_end must be after trim_start")
         return self
+
+    @model_validator(mode="after")
+    def _cued_narration(self) -> RecordingScene:
+        if not self.narration_cues:
+            return self
+        said = cued_narration(self.narration_cues)
+        if len(said) > MAX_NARRATION_CHARS:
+            raise ValueError(f"the narration cues say {len(said)} characters, more than {MAX_NARRATION_CHARS}")
+        if self.narration is not None and self.narration != said:
+            raise ValueError("a recording scene says either narration or narration_cues, not both")
+        # The voice, the lexicon, the voice check and the captions read ``narration``: the cues said as one line.
+        self.narration = said
+        return self
+
+
+def cued_narration(cues: list[NarrationCue]) -> str:
+    """The line a scene's narration cues are said as: their texts, in order, one space apart."""
+    return " ".join(cue.text for cue in cues)
 
 
 class SlideScene(_SceneBase):
@@ -1797,7 +1897,9 @@ class OutroScene(_SceneBase):
     #: A URL or handle shown under it (``filigran.io``).
     url: str | None = Field(None, max_length=120)
     duration: float = Field(5.0, ge=1.0, le=30.0)
-    style: Literal["aurora", "minimal", "spotlight", "split"] = "aurora"
+    #: ``brand``: the brand's own card - its logo at a fifth of the frame's width, its words and its
+    #: products row on the brand backdrop, nothing drawn around them.
+    style: Literal["aurora", "minimal", "spotlight", "split", "brand"] = "aurora"
     show_logo: bool = True
 
 
@@ -2536,11 +2638,93 @@ class Voiceover(_Strict):
     #: Words the voice says differently from how they are written; the
     #: captions keep the written words.
     pronunciations: list[Pronunciation] = Field(default_factory=list, max_length=60)
+    #: The language the narration is spoken in (ISO 639-1, ``en``): pinned on every narration request of a model
+    #: that takes one, so a foreign name keeps the voice's phonetics. Unset: read from the narration text
+    #: (``voice.narration_language``).
+    language: str | None = Field(None, pattern=r"^[a-zA-Z]{2}$")
+    #: The accent the narration is meant to have (``british``, ``american``...): the save advises when the voice
+    #: chosen is labelled with another one in the voice catalogue.
+    accent: str | None = Field(None, max_length=40)
 
     @field_validator("provider_id", mode="before")
     @classmethod
     def _provider(cls, value: str | None) -> str | None:
         return _uuid_text(value, "provider_id")
+
+
+#: The most music cues one video plays (``Music.cues``).
+MAX_MUSIC_CUES = 24
+
+
+def _builtin_track(value: str | None) -> str | None:
+    """A built-in track's id as ``score.STYLES`` spells it; ``ValueError`` for none of them."""
+    if value is None:
+        return None
+    from app.services.video_studio.score import get_style, track_ids
+
+    style = get_style(value)
+    if style is None:
+        raise ValueError(f"no built-in track {value!r} (one of {', '.join(track_ids())})")
+    return style.id
+
+
+class MusicCue(_Strict):
+    """One cue of a score: a source played from its scene until the next cue (the last to the video's end).
+
+    One source, as :class:`Music` takes it: ``track``, ``music_id``, ``file_id``,
+    or ``prompt`` (an AI track the save composes at the length of the cue's
+    scene range). ``motif_music_id`` names the AI track of an earlier cue a
+    model that continues a clip carries the theme of. ``crossfade_s`` is how
+    long this cue comes in over the one before it, from its scene's start.
+    """
+
+    from_scene: str = Field(..., pattern=SCENE_ID_PATTERN)
+    track: str | None = Field(None, max_length=60)
+    music_id: str | None = None
+    file_id: str | None = None
+    prompt: str | None = Field(None, max_length=2000)
+    model: str | None = Field(None, max_length=120)
+    provider_id: str | None = None
+    motif_music_id: str | None = None
+    #: Seconds into the track the cue starts at (skips an intro).
+    start: float = Field(0.0, ge=0.0, le=600.0)
+    #: Repeat a track shorter than its range, crossfaded.
+    loop: bool = True
+    ending: Literal["fade", "natural"] = "fade"
+    #: The first cue's fade in from silence; the last cue's fade out at the video's end.
+    fade_in: float = Field(1.0, ge=0.0, le=10.0)
+    fade_out: float = Field(2.5, ge=0.0, le=15.0)
+    crossfade_s: float = Field(2.0, ge=0.0, le=10.0)
+
+    @field_validator("music_id", "file_id", "provider_id", "motif_music_id")
+    @classmethod
+    def _ids(cls, value: str | None, info) -> str | None:
+        return _uuid_text(value, info.field_name)
+
+    @field_validator("track")
+    @classmethod
+    def _track(cls, value: str | None) -> str | None:
+        return _builtin_track(value)
+
+    @model_validator(mode="after")
+    def _one_source(self) -> MusicCue:
+        sources = [name for name in ("track", "music_id", "file_id") if getattr(self, name)]
+        if len(sources) > 1:
+            raise ValueError(f"a music cue plays one source: {' or '.join(sources)}, not both")
+        if not sources and not self.prompt:
+            raise ValueError(f"music cue {self.from_scene!r} names no track, music_id, file_id or prompt")
+        return self
+
+    @property
+    def source(self) -> tuple[str, str] | None:
+        """``(kind, id)`` of what the cue plays; ``None`` for a prompt not composed yet."""
+        if self.track:
+            return "track", self.track
+        if self.music_id:
+            return "music", self.music_id
+        if self.file_id:
+            return "file", self.file_id
+        return None
 
 
 class Music(_Strict):
@@ -2580,6 +2764,8 @@ class Music(_Strict):
     ending: Literal["fade", "natural"] = "fade"
     fade_in: float = Field(1.0, ge=0.0, le=10.0)
     fade_out: float = Field(2.5, ge=0.0, le=15.0)
+    #: A score: cues that each play from their scene until the next one, in place of a single source.
+    cues: list[MusicCue] = Field(default_factory=list, max_length=MAX_MUSIC_CUES)
 
     @field_validator("music_id", "file_id", "provider_id")
     @classmethod
@@ -2589,14 +2775,7 @@ class Music(_Strict):
     @field_validator("track")
     @classmethod
     def _track(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        from app.services.video_studio.score import get_style, track_ids
-
-        style = get_style(value)
-        if style is None:
-            raise ValueError(f"no built-in track {value!r} (one of {', '.join(track_ids())})")
-        return style.id
+        return _builtin_track(value)
 
     @model_validator(mode="after")
     def _one_source(self) -> Music:
@@ -2607,6 +2786,15 @@ class Music(_Strict):
             raise ValueError(
                 f"music plays one source: {' or '.join(sources)}, not both (set the one to drop to null in the same edit)"
             )
+        if self.cues:
+            if sources or self.prompt:
+                raise ValueError(
+                    "music plays either cues or one source (track, music_id, file_id, prompt), not both: "
+                    "set the single source to null in the same edit"
+                )
+            scenes = [cue.from_scene for cue in self.cues]
+            if len(set(scenes)) != len(scenes):
+                raise ValueError("two music cues start at the same scene: one cue per from_scene")
         return self
 
     @property
@@ -2624,8 +2812,13 @@ class Music(_Strict):
 
     @property
     def plays(self) -> bool:
-        """A bed runs under the video: a source, or a track asked for that the save composes."""
-        return self.source is not None or (self.enabled and bool(self.prompt))
+        """A bed runs under the video: a source, cues, or a track asked for that the save composes."""
+        return self.source is not None or (self.enabled and (bool(self.prompt) or bool(self.cues)))
+
+    @property
+    def scored(self) -> bool:
+        """The video plays a score of cues (``cues``) rather than one source."""
+        return self.enabled and bool(self.cues)
 
 
 class Captions(_Strict):
@@ -2650,6 +2843,8 @@ class TemplateCard(_Strict):
     kicker: str | None = Field(None, max_length=80)
     #: Where the opening card sets its title, in place of the template's; the closing card is always centred.
     align: Literal["center", "left"] | None = None
+    #: ``false``: the template does not add this card at all (a cold open for ``intro``); unset or ``true``: it does.
+    enabled: bool | None = None
 
     @model_serializer(mode="wrap")
     def _keep_no_kicker(self, handler: Any) -> Any:
@@ -2666,6 +2861,14 @@ class TemplateScenes(_Strict):
     intro: TemplateCard | None = None
     outro: TemplateCard | None = None
 
+    @model_validator(mode="before")
+    @classmethod
+    def _bare_switch(cls, data: Any) -> Any:
+        # ``intro: false`` is the short form of ``intro: {enabled: false}`` (``true``: the card as the template adds it).
+        if not isinstance(data, dict):
+            return data
+        return {key: {"enabled": value} if isinstance(value, bool) else value for key, value in data.items()}
+
     @model_validator(mode="after")
     def _outro_centred(self) -> TemplateScenes:
         if self.outro is not None and self.outro.align is not None:
@@ -2675,6 +2878,71 @@ class TemplateScenes(_Strict):
 
 #: What a video reference is a picture of: a recurring prop or character its AI shots must keep.
 REFERENCE_KINDS = ("prop", "character")
+
+#: The quality findings an author may dismiss (``quality.dismissed``): advice only, never a finding the audience
+#: would see go wrong (``dense``, ``overloaded``), which no dismissal hides (``quality_dismiss``, issue #3357).
+DISMISSIBLE_FINDING_KINDS = ("pace", "demo_narration", "demo_camera", "demo_speed")
+MAX_DISMISSED_FINDINGS = 200
+
+
+class DismissedFinding(_Strict):
+    """An advisory its author saw and keeps on purpose: ``{kind: pace, scene_id: s07}``.
+
+    ``signature`` is written by the save (``quality_dismiss.stamp``): what the scene's take, trims and narration
+    were when it was dismissed. A scene changed since makes the advisory count again.
+    """
+
+    kind: Literal["pace", "demo_narration", "demo_camera", "demo_speed"]
+    scene_id: str = Field(pattern=SCENE_ID_PATTERN)
+    signature: str | None = Field(None, max_length=64)
+
+
+#: The most forbidden contents a video lists (``quality.forbid``).
+MAX_FORBIDDEN_CONTENTS = 20
+
+
+class ForbiddenContent(_Strict):
+    """A content the author removed and never wants back on screen (issue #3390, slice 4): ``{text: "Critical
+    finding", reason: "internal alert"}`` or ``{selector: "[data-notice-variant]", scenes: ["s03"]}``.
+
+    A ``text`` is read by OCR on the frames each recording scene keeps, at save (``forbidden_content``); a
+    ``selector`` is hidden in every take recorded for the video (``record_browser_demo`` with its ``video_id``), and
+    a scene playing a take recorded without it hidden is refused. ``scenes`` narrows it to those scenes.
+    """
+
+    text: str | None = Field(None, min_length=2, max_length=200)
+    selector: str | None = Field(None, min_length=1, max_length=300)
+    scenes: list[str] | None = Field(None, min_length=1, max_length=200)
+    reason: str = Field(min_length=1, max_length=200)
+
+    @model_validator(mode="after")
+    def _one_target(self) -> ForbiddenContent:
+        if (self.text is None) == (self.selector is None):
+            raise ValueError("a forbidden content names either a text or a selector")
+        return self
+
+    @field_validator("scenes")
+    @classmethod
+    def _scene_ids(cls, value: list[str] | None) -> list[str] | None:
+        if value is not None:
+            for scene_id in value:
+                if not re.fullmatch(SCENE_ID_PATTERN, scene_id):
+                    raise ValueError(f"scene id {scene_id!r} is not a scene id")
+        return value
+
+
+class QualitySettings(_Strict):
+    """``quality``: what the author decided about the save's quality check."""
+
+    #: What the author removed and never wants back on screen (:class:`ForbiddenContent`): refused at save.
+    forbid: list[ForbiddenContent] = Field(default_factory=list, max_length=MAX_FORBIDDEN_CONTENTS)
+
+    #: The advisories dismissed (:class:`DismissedFinding`): left out of the strip, the save's answer and the
+    #: primed fix prompt while their scene is unchanged.
+    dismissed: list[DismissedFinding] = Field(default_factory=list, max_length=MAX_DISMISSED_FINDINGS)
+    #: The longest a scene runs before the pace advisory names it; unset, 45 s for a demo (mostly recordings),
+    #: 20 s otherwise (``pace.longest_scene_bound``).
+    longest_scene_seconds: float | None = Field(None, ge=5.0, le=600.0)
 
 
 class VideoReference(_Strict):
@@ -2736,6 +3004,8 @@ class VideoSpec(_Strict):
     #: The recurring props and characters its AI shots must keep (:class:`VideoReference`): a clip scene names
     #: those it is held to in ``consistency``.
     references: list[VideoReference] = Field(default_factory=list, max_length=MAX_REFERENCES)
+    #: The author's decisions on the quality check (:class:`QualitySettings`): advisories dismissed, the longest scene.
+    quality: QualitySettings | None = None
 
     @field_validator("template_id")
     @classmethod
@@ -2762,6 +3032,23 @@ class VideoSpec(_Strict):
             elif scene.id in used:
                 raise ValueError(f"scene id {scene.id!r} is used twice")
             used.add(scene.id)
+        return self
+
+    @model_validator(mode="after")
+    def _music_cues_on_scenes(self) -> VideoSpec:
+        """Each music cue starts at a scene of the video, in the scenes' order."""
+        if self.music is None or not self.music.cues:
+            return self
+        order = {scene.id: index for index, scene in enumerate(self.scenes)}
+        unknown = [cue.from_scene for cue in self.music.cues if cue.from_scene not in order]
+        if unknown:
+            raise ValueError(
+                f"music.cues: from_scene names no scene of the video: {', '.join(repr(s) for s in unknown)} "
+                f"(the scenes: {', '.join(str(s) for s in order)[:400]})"
+            )
+        positions = [order[cue.from_scene] for cue in self.music.cues]
+        if positions != sorted(positions):
+            raise ValueError("music.cues are listed in the order of their scenes: the first cue's scene comes first")
         return self
 
     @model_validator(mode="after")
@@ -2898,6 +3185,14 @@ def referenced_ids(spec: dict) -> dict[str, set[str]]:
         refs["file"].add(music["file_id"])
     if music.get("music_id"):
         refs["music"].add(music["music_id"])
+    for cue in music.get("cues") or []:
+        if not isinstance(cue, dict):
+            continue
+        if cue.get("file_id"):
+            refs["file"].add(cue["file_id"])
+        for key in ("music_id", "motif_music_id"):
+            if cue.get(key):
+                refs["music"].add(cue[key])
     return refs
 
 
@@ -2959,8 +3254,9 @@ def insert_footage(spec: dict) -> dict[str, str]:
 INDEXED_ASSET_KINDS: tuple[str, ...] = ("take", "clip", "music", "file")
 #: The rule ``video_projects.asset_refs`` was written by (``asset_refs_version``): a row written by an older one is
 #: indexed again by the media retention (``retention.index_stale_refs``). 2: the files, the media the AI
-#: shots it plays are made from, and what its ready renders drew.
-ASSET_REFS_VERSION = 2
+#: shots it plays are made from, and what its ready renders drew. 3: what its current, newest-per-quality and kept
+#: ready whole renders drew only (``retention.pinning_renders``): a superseded render pins nothing.
+ASSET_REFS_VERSION = 3
 
 
 def asset_ref(kind: str, asset_id: object) -> str | None:
@@ -3054,6 +3350,23 @@ _MUSIC_SOURCE_WORDS = {
 _SOUND_REASON_WORDS = {"scene": " (its audio: {})", "video": "", "music": " (an AI shot under the music)", "auto": ""}
 
 
+def music_cue_ranges(spec: VideoSpec) -> str:
+    """Each music cue with the scenes it plays under and its source: ``cue 1 scenes intro to s4: the AI track `x```."""
+    music = spec.music
+    if music is None or not music.cues:
+        return ""
+    ids = [str(scene.id) for scene in spec.scenes]
+    parts: list[str] = []
+    for index, cue in enumerate(music.cues):
+        # Cues are in scene order, one per scene (``VideoSpec._music_cues_on_scenes``).
+        nxt = music.cues[index + 1].from_scene if index + 1 < len(music.cues) else None
+        last = ids[-1] if nxt is None else ids[ids.index(nxt) - 1]
+        span = cue.from_scene if last == cue.from_scene else f"{cue.from_scene} to {last}"
+        kind, ref = cue.source or ("prompt", "")
+        parts.append(f"cue {index + 1} scenes {span}: {_MUSIC_SOURCE_WORDS[kind].format(ref)}")
+    return "; ".join(parts)
+
+
 def sound_summary(spec: VideoSpec, silent: set[str] | frozenset[str] = frozenset()) -> str:
     """How *spec* sounds, for a tool result: what leads, the music, each clip's own sound.
 
@@ -3066,7 +3379,12 @@ def sound_summary(spec: VideoSpec, silent: set[str] | frozenset[str] = frozenset
     else:
         parts = ["the voice-over leads" if spec.voiceover.enabled else "the narration is captions only"]
     music = spec.music
-    if music is not None and music.plays:
+    if music is not None and music.scored:
+        level = f"music: a score of {len(music.cues)} cue(s) ({music_cue_ranges(spec)}) at {music.volume:g}"
+        if music.ducking and narrated and spec.voiceover.enabled:
+            level += f", {music.duck_db:g} dB down under the voice"
+        parts.append(level)
+    elif music is not None and music.plays:
         kind, ref = music.source or ("prompt", "")
         level = f"music: {_MUSIC_SOURCE_WORDS[kind].format(ref)} at {music.volume:g}"
         if music.ducking and narrated and spec.voiceover.enabled:

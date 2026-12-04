@@ -60,13 +60,14 @@ from __future__ import annotations
 
 import bisect
 import dataclasses
+import functools
 import itertools
 import math
 import re
 from dataclasses import dataclass, field
 from typing import Any, NamedTuple
 
-from app.services.video_studio import motion_design
+from app.services.video_studio import motion_design, narration_cues
 from app.services.video_studio.beats import MAX_SHIFT, BeatGrid
 from app.services.video_studio.figures import narrated_hold
 from app.services.video_studio.frame_owners import CUT_FRAMES, FrameOwners
@@ -184,7 +185,7 @@ _ZOOM_ACTIONS = {
 }
 _CLICK_ACTIONS = {"click", "double_click", "right_click", "drag", "select"}
 #: The actions the camera stays wide over: the page moves under them on its own (a wheel zooms its canvas).
-_WIDE_ACTIONS = {"goto", "scroll", "wheel"}
+_WIDE_ACTIONS = {"goto", "scroll", "wheel", "switch_tab", "close_tab"}
 
 
 # ── Media handed in by the renderer ───────────────────────────────────────
@@ -242,6 +243,12 @@ class ImageMedia:
 @dataclass
 class VoiceMedia:
     duration: float
+    #: A cued narration's take (#3371): how long each cue is said in it, measured on its voice
+    #: (``narration_cues.measured_cue_lengths``); ``None``: the cues share :attr:`duration` by their paced lengths.
+    cues: tuple[float, ...] | None = None
+    #: Each measured cue's silence after its last word, kept in its length (``narration_cues.measured_cues``):
+    #: the pause check reads where the voice stops, never the span (#3503). ``None``: unknown, read as 0.
+    tails: tuple[float, ...] | None = None
 
 
 @dataclass
@@ -507,6 +514,10 @@ def _event_active_windows(events: list[dict]) -> list[tuple[float, float]]:
         t1 = float(event.get("t1") or t0)
         if scrolled := _scroll_window(event):
             windows.append(scrolled)
+        # A hold a narration-paced take made so its cue is said (#3390): footage the voice covers, never compressed.
+        held = event.get("cue_hold")
+        if isinstance(held, list) and len(held) == 2 and float(held[1]) > float(held[0]):
+            windows.append((float(held[0]), float(held[1])))
         if action == "wait":
             continue
         if action == "pause":
@@ -592,8 +603,13 @@ def build_time_map(
     idle_speed: float,
     events: list[dict],
     fill_to: float = 0.0,
+    keep_tail: float = 0.0,
 ) -> list[tuple[float, float]]:
     """``[(output t, recording t), ...]`` from 0, for the kept part of a recording.
+
+    *keep_tail* (``RecordingScene.keep_tail_seconds``): the last seconds of the kept part play in real time, whatever
+    the idle mode and the scene's speed, so a state that appears late and animates (a toast, an "applying" state) is
+    seen whole; the pauses before it are still cut or compressed, and every point before it maps as without it.
 
     Whatever the idle mode, the wait of a skipped optional step is cut: the
     browser looked for an element that never came, and nothing happened.
@@ -627,7 +643,10 @@ def build_time_map(
                 segments.append((a, b, 1.0, False))
             cursor = max(cursor, b)
     skipped = [(max(a, start), min(b, end)) for a, b in _skipped_windows(events) if b > start and a < end]
-    segments = _relax_pauses(_cut_windows(segments, skipped), speed, fill_to)
+    segments = _cut_windows(segments, skipped)
+    if keep_tail > 0:
+        segments = _real_time_tail(segments, max(start, end - keep_tail), speed)
+    segments = _relax_pauses(segments, speed, fill_to)
     points: list[tuple[float, float]] = [(0.0, start)]
     out = 0.0
     for a, b, rate, _compressed in segments:
@@ -638,12 +657,74 @@ def build_time_map(
     return points
 
 
+def _real_time_tail(segments: list[_Segment], tail_from: float, speed: float) -> list[_Segment]:
+    """*segments* with everything from recording second *tail_from* on played in real time: never compressed nor
+    cut, and at a rate that undoes the scene's *speed*, so its output lasts what it lasted when it was recorded."""
+    out: list[_Segment] = []
+    for a, b, rate, compressed in segments:
+        if b <= tail_from:
+            out.append((a, b, rate, compressed))
+            continue
+        if a < tail_from:
+            out.append((a, tail_from, rate, compressed))
+            a = tail_from
+        out.append((a, b, 1.0 / speed, False))
+    return out
+
+
+def tail_window(points: list[tuple[float, float]], keep_tail: float | None) -> tuple[float, float] | None:
+    """``(start, end)`` in output seconds of the real-time tail a scene keeps (*keep_tail*, its
+    ``keep_tail_seconds``) on its time map *points*: footage that plays, never still screen; ``None`` without one."""
+    if not keep_tail or len(points) < 2:
+        return None
+    last_src = max(point[1] for point in points)
+    begin = map_inverse(points, max(points[0][1], last_src - float(keep_tail)))
+    end = map_inverse(points, last_src)
+    return (begin, end) if end > begin else None
+
+
 def with_hold(points: list[tuple[float, float]], hold: float) -> list[tuple[float, float]]:
     """The map extended by *hold* output seconds on its last recording frame."""
     if hold <= 0 or not points:
         return points
     last_out, last_src = points[-1]
     return [*points, (round(last_out + hold, 6), last_src)]
+
+
+def hold_at(points: list[tuple[float, float]], src: float, seconds: float) -> list[tuple[float, float]]:
+    """The map with *seconds* output seconds held on recording frame *src*, where the map first reaches it: held
+    frames, never slowed footage, everything after it played *seconds* later (#3390)."""
+    if seconds <= 0 or not points:
+        return points
+    at = map_inverse(points, src)
+    before = [point for point in points if point[0] < at - 1e-9]
+    after = [(round(px + seconds, 6), py) for px, py in points if px > at + 1e-9]
+    return [*before, (round(at, 6), src), (round(at + seconds, 6), src), *after]
+
+
+def _shown_at_recording(event: dict) -> float:
+    return float(event.get("ta", event.get("t0") or 0.0) or 0.0)
+
+
+def still_before_step(events: list[dict], step: int, *, floor: float) -> float | None:
+    """The recording second just before *step* starts moving, when the take shows a still picture there (no other
+    action, scroll or wait running into it) after *floor* (the trim): where a cue that overruns may hold the frame
+    rather than land late (#3390). ``None``: the step is not in the take, or motion runs into it."""
+    own = next((e for e in events if e.get("step") == step and e.get("ok", True)), None)
+    if own is None:
+        return None
+    mine = _event_active_windows([own])
+    if not mine:
+        return None
+    # The earlier of its motion and the moment its element shows: the held frame is the one before both.
+    begin = min(mine[0][0], _shown_at_recording(own))
+    if begin <= floor + 1e-6:
+        return None
+    for start, end in _event_active_windows(events):
+        if start <= begin <= end:
+            # The merged window holding the step starts before the step's own: motion runs into it.
+            return begin if start >= begin - 1e-6 else None
+    return None
 
 
 def filled_length(source: float, speed: float, need: float, *, stretch: bool = True) -> float:
@@ -668,9 +749,12 @@ SLOWEST_SPEED = 0.25
 
 def kept_end(take: TakeMedia, scene: Any = None) -> float | None:
     """Where a recording *scene* stops playing *take*: its ``trim_end``, and at most its ``end_hold_ms`` after
-    the take's last step ended - the hold the recorder kept beyond cut; ``None``: to the take's end."""
+    the take's last step ended - the hold the recorder kept beyond cut; ``None``: to the take's end. A scene keeping
+    a real-time tail (``keep_tail_seconds``) keeps what follows its last step: that tail is what it shows."""
     trim_end = getattr(scene, "trim_end", None)
     hold = getattr(scene, "end_hold_ms", None)
+    if getattr(scene, "keep_tail_seconds", None):
+        return trim_end
     ends = [float(e.get("t1") or e.get("ta") or e.get("t0") or 0.0) for e in take.events if e.get("ok", True)]
     if hold is None or not ends:
         return trim_end
@@ -697,6 +781,7 @@ def recording_seconds(take: TakeMedia, scene: Any = None, *, speed: float | None
         idle_speed=idle.speed,
         events=take.events,
         fill_to=fill_to,
+        keep_tail=float(getattr(scene, "keep_tail_seconds", None) or 0.0),
     )
     return float(points[-1][0])
 
@@ -841,7 +926,8 @@ def _camera_targets(
         ta = float(event.get("ta", t0))
         t1 = float(event.get("t1") or ta)
         before = event.get("url_before") or url  # a take recorded before it was logged: the previous step's
-        changes_page = bool(before and event.get("url") and event["url"] != before)
+        # A step that opened a browser tab shows another page, like a navigation (#2856).
+        changes_page = bool(before and event.get("url") and event["url"] != before) or bool(event.get("tab_opened"))
         url = event.get("url") or url
         if scrolled := _scroll_window(event):
             wide_over(*scrolled)
@@ -1236,6 +1322,22 @@ def plan_url_track(media: TakeMedia, time_map: list[tuple[float, float]]) -> lis
     return track
 
 
+def plan_tab_track(media: TakeMedia, time_map: list[tuple[float, float]]) -> list[list[Any]]:
+    """The tab strip a window frame draws (#2856): ``[output second, titles, index in front]`` at each step that
+    opened, switched or closed a browser tab; empty for a take of one tab, whose frame stays as it was."""
+    track: list[list[Any]] = []
+    for event in media.events:
+        tabs = event.get("tabs")
+        if not isinstance(tabs, list) or not tabs:
+            continue
+        t_out = max(0.0, map_inverse(time_map, float(event.get("ta") or event.get("t0") or 0.0)))
+        titles = [str(title)[:80] for title in tabs[:12]]
+        if not track:  # before the first tab step: the take's first tab alone
+            track.append([0.0, titles[:1], 0])
+        track.append([round(t_out, 4), titles, int(event.get("tab_index") or 0)])
+    return track
+
+
 def drawn_frame(frame: Any) -> dict:
     """How a recording scene's window is drawn: its ``frame``, or with ``fill`` edge to edge - no margin, window
     bar, corner or halo, the page scaled to cover the whole frame and the captions drawn over it
@@ -1429,6 +1531,12 @@ class TimelinePlan:
     #: ``scene id -> [[t0, t1, phrase], ...]``: the caption cues of its narration
     #: (:func:`caption_cues`, absolute), the subtitles shown while it is said.
     captions: dict[str, list[list[Any]]] = field(default_factory=dict)
+    #: ``scene id -> [PlacedCue, ...]`` of a recording scene said in narration cues (#3371), seconds of the video:
+    #: where the voice stem places each part of its one take (``stitch.Segment.pieces``).
+    narration_cues: dict[str, list[Any]] = field(default_factory=dict)
+    #: ``scene id -> [StepWindow, ...]`` of each recording scene, seconds of the video: when each step of its take
+    #: is on screen, what the narration-to-screen check compares the words with.
+    step_windows: dict[str, list[Any]] = field(default_factory=dict)
 
     def voice_windows(self, *, voiced: set[str] | None = None) -> list[tuple[float, float]]:
         """Where someone speaks: ``[(start, end)]``, in time order.
@@ -1963,6 +2071,24 @@ def _motion_payload(
     }
 
 
+def _place_cues(scene: Any, spec: VideoSpec, voice: VoiceMedia | None, windows: list, *, floor: float) -> list:
+    """Each narration cue of a recording *scene* placed on its step (#3371), seconds of the scene, none before *floor*
+    (the narration before it, the transition in): its length measured in the take when :attr:`VoiceMedia.cues` has
+    it, else its share of the take, else paced."""
+    texts = [cue.text for cue in scene.narration_cues]
+    speed = narration_speed(scene, spec)
+    anchors = [narration_cues.anchor_of(cue, windows) for cue in scene.narration_cues]
+    if voice is not None and voice.cues is not None and len(voice.cues) == len(texts):
+        # Measured from one cue's first word to the next one's: the take's own pause between them is in the length.
+        tails = list(voice.tails) if voice.tails is not None and len(voice.tails) == len(texts) else None
+        return narration_cues.place(
+            scene.narration_cues, anchors, list(voice.cues), earliest=floor, gap=0.0, tails=tails
+        )
+    paced = [estimate_narration_seconds(text, speed) for text in texts]
+    lengths = narration_cues.cue_lengths(paced, voice.duration if voice else None)
+    return narration_cues.place(scene.narration_cues, anchors, lengths, earliest=floor)
+
+
 def plan(spec: VideoSpec, media: PlanMedia, *, fps: int, theme: dict) -> TimelinePlan:
     """The frame-exact timeline of *spec* with its *media*."""
     width, height = design_size(spec.format.aspect_ratio)
@@ -1974,6 +2100,8 @@ def plan(spec: VideoSpec, media: PlanMedia, *, fps: int, theme: dict) -> Timelin
     clip_sound: dict[str, tuple[bool, str]] = {}
     cues: list[list[Any]] = []
     captions: dict[str, list[list[Any]]] = {}
+    cued_spans: dict[str, list[Any]] = {}
+    scene_steps: dict[str, list[Any]] = {}
     notes: list[str] = []
     cursor_t = 0.0  # end of the previous scene
     last_narration_end = 0.0
@@ -2184,6 +2312,7 @@ def plan(spec: VideoSpec, media: PlanMedia, *, fps: int, theme: dict) -> Timelin
             take = media.takes.get(scene.take_id)
             if take is None:
                 raise ValueError(f"recording {scene.take_id} of scene {scene.id} is not available")
+            cued = bool(getattr(scene, "narration_cues", None)) and bool(narration_text)
             time_map = build_time_map(
                 duration=take.duration,
                 trim_start=scene.trim_start,
@@ -2194,9 +2323,70 @@ def plan(spec: VideoSpec, media: PlanMedia, *, fps: int, theme: dict) -> Timelin
                 idle_speed=scene.idle.speed,
                 events=take.events,
                 # Only ``zoom`` gives the compressed pauses back to fill the scene; ``hold`` keeps them as asked.
-                fill_to=narration_need - scene.hold_end if scene.extend_mode == "zoom" else 0.0,
+                # A cued narration never moves the pauses: its cues are placed on the steps where they fall.
+                fill_to=narration_need - scene.hold_end if scene.extend_mode == "zoom" and not cued else 0.0,
+                keep_tail=float(scene.keep_tail_seconds or 0.0),
             )
             played = time_map[-1][0]
+            trimmed_from = float(getattr(scene, "trim_start", 0.0) or 0.0)
+            # Only the steps of the interval the scene keeps: a trimmed step never anchors a cue nor the sync check.
+            windows = narration_cues.step_windows(
+                take.events,
+                functools.partial(map_inverse, time_map),
+                played,
+                kept=(trimmed_from, kept_end(take, scene) or take.duration),
+            )
+            if cued:
+                cue_floor = max(narration_start - start, overlap * 0.6)
+                placed = _place_cues(scene, spec, voice, windows, floor=cue_floor)
+                # A cue said late over a still picture holds that picture until it is said (#3390): the frame before
+                # its step is held (never slowed footage) and every later step plays that much later.
+                refused: set[int] = set()
+                for _round in range(2 * len(placed)):
+                    late = next((c for c in placed if c.overrun > 0 and c.index not in refused), None)
+                    if late is None:
+                        break
+                    before = placed[late.collides_with] if late.collides_with is not None else None
+                    # Only a cue of an EARLIER step can be waited for: holding before the step both cues share moves both.
+                    earlier = before is not None and before.anchor is not None and late.anchor is not None
+                    earlier = earlier and before.anchor < late.anchor - 1e-6
+                    still = (
+                        still_before_step(take.events, late.step, floor=trimmed_from)
+                        if earlier and late.step is not None
+                        else None
+                    )
+                    if still is None:
+                        refused.add(late.index)
+                        continue
+                    held_map = hold_at(time_map, still, late.overrun)
+                    held_windows = narration_cues.step_windows(
+                        take.events,
+                        functools.partial(map_inverse, held_map),
+                        held_map[-1][0],
+                        kept=(trimmed_from, kept_end(take, scene) or take.duration),
+                    )
+                    held_placed = _place_cues(scene, spec, voice, held_windows, floor=cue_floor)
+                    if held_placed[late.index].overrun >= late.overrun - 0.05:
+                        # The hold did not bring the cue nearer its step: left as an overrun, said below.
+                        refused.add(late.index)
+                        continue
+                    notes.append(
+                        f"Scene {scene.id}: the still picture before step {late.step} is held {late.overrun:.1f} s so "
+                        f"narration cue {late.index + 1} lands on its step."
+                    )
+                    time_map, windows, placed = held_map, held_windows, held_placed
+                    played = time_map[-1][0]
+            scene_steps[scene.id or ""] = [
+                dataclasses.replace(w, start=w.start + start, end=w.end + start) for w in windows
+            ]
+            if cued:
+                notes.extend(narration_cues.overrun_notes(scene.id or "", placed))
+                narration_start = start + placed[0].start
+                narration_length = placed[-1].end - placed[0].start
+                narration_need = placed[-1].end + NARRATION_TAIL
+                cued_spans[scene.id or ""] = [
+                    dataclasses.replace(c, start=c.start + start, end=c.end + start) for c in placed
+                ]
             hold = scene.hold_end + max(0.0, narration_need - (played + scene.hold_end))
             time_map = with_hold(time_map, hold)
             length = time_map[-1][0]
@@ -2244,6 +2434,8 @@ def plan(spec: VideoSpec, media: PlanMedia, *, fps: int, theme: dict) -> Timelin
                     "frame": drawn_frame(scene.frame),
                 }
             )
+            if tabs := plan_tab_track(take, time_map):
+                payload["tabs"] = tabs
             if painted := slowed_sparse(take, time_map):
                 payload["painted"] = painted
             if scene.hold_end:
@@ -2354,8 +2546,16 @@ def plan(spec: VideoSpec, media: PlanMedia, *, fps: int, theme: dict) -> Timelin
             )
             last_narration_end = narration_start + narration_length
             if spec.captions.enabled:
-                shown = media.captions.get(scene.id or "", narration_text)
-                captions[scene.id or ""] = caption_cues(shown, narration_start, narration_length)
+                if scene.id in cued_spans:
+                    # Each cue's words shown while that cue is said (the lexicon is a voice matter on cues).
+                    captions[scene.id or ""] = [
+                        cue
+                        for part in cued_spans[scene.id or ""]
+                        for cue in caption_cues(part.text, part.start, part.end - part.start)
+                    ]
+                else:
+                    shown = media.captions.get(scene.id or "", narration_text)
+                    captions[scene.id or ""] = caption_cues(shown, narration_start, narration_length)
                 cues.extend(captions[scene.id or ""])
             if voice_on and voice is None:
                 notes.append(f"Scene {scene.id}: narration shown as captions only (no voice generated).")
@@ -2395,6 +2595,8 @@ def plan(spec: VideoSpec, media: PlanMedia, *, fps: int, theme: dict) -> Timelin
         narration_spans=narration_spans,
         clip_sound=clip_sound,
         captions=captions,
+        narration_cues=cued_spans,
+        step_windows=scene_steps,
     )
 
 
@@ -2527,7 +2729,7 @@ def estimate_plan(
     spec: VideoSpec,
     takes: dict[str, TakeMedia],
     clips: dict[str, ClipMedia] | None = None,
-    voices: dict[str, float] | None = None,
+    voices: dict[str, float | VoiceMedia] | None = None,
     *,
     place_inserts: bool = False,
     backdrops: dict[str, ClipMedia | ImageMedia] | None = None,
@@ -2535,16 +2737,21 @@ def estimate_plan(
 ) -> TimelinePlan:
     """:func:`plan` before the render's audio exists: what :func:`estimate_duration` measures.
 
-    *voices* are the narrations already spoken (``scene id -> seconds``): planned at that length, as the
-    render places them; the others at the reading pace (:func:`estimate_narration_seconds`). *place_inserts*
-    places every screen insert on a stand-in source, a quad left to the footage on :data:`STAND_IN_QUAD`:
+    *voices* are the narrations already spoken (``scene id -> seconds``, or a :class:`VoiceMedia` with each cue's
+    length measured in a take said in cues): planned at that length, as the render places them; the others at the
+    reading pace (:func:`estimate_narration_seconds`). *place_inserts* places every screen insert on a stand-in
+    source, a quad left to the footage on :data:`STAND_IN_QUAD`:
     when each comes in and goes, in its scene's seconds, before any source is read; *backdrops* (by scene id) are
     what plays behind the statements, which an estimate otherwise leaves out. *beats* are the music's
     (``beats.video_grid``): a ``beat_sync`` video's cuts land on them, each scene a little longer, as the
     render plans them.
     """
     media = PlanMedia(takes=takes, clips=dict(clips or {}), backdrops=dict(backdrops or {}), beats=beats)
-    media.voices = {scene_id: VoiceMedia(float(seconds)) for scene_id, seconds in (voices or {}).items() if seconds}
+    media.voices = {
+        scene_id: spoken if isinstance(spoken, VoiceMedia) else VoiceMedia(float(spoken))
+        for scene_id, spoken in (voices or {}).items()
+        if (spoken.duration if isinstance(spoken, VoiceMedia) else spoken)
+    }
     if place_inserts:
         spec = with_quads(spec, {}, stand_in=True)
         media.inserts = {key: ImageMedia(1, 1) for key in insert_sources(spec)}

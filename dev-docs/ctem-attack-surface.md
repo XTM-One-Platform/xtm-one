@@ -46,9 +46,11 @@ profile (`PROPOSABLE_EXPOSURE_PATHS` in
 ## 2. The pass
 
 `services/ctem_attack_surface.py`, called by the autonomous tick after the case
-sweep, at most once per cadence window (Redis slot `ctem:attack-surface:pass`). The slot is kept only by
-a pass that committed: a skipped pass (no credential yet) or a failed provider read gives it back, so the
-next tick retries.
+sweep, at most once per cadence window (Redis slot `ctem:attack-surface:pass`). A committed pass keeps
+the slot for the cadence window. A skipped pass (no credential yet) or a failed provider read keeps it
+for a backoff instead (#2613): 5 minutes after the first, doubling with each pass in a row that did not
+complete (`ctem:attack-surface:failures`), never past the cadence window; a committed pass clears the
+count. The purge resync (`resync_passes`) gives the slot back and runs the pass at once.
 
 1. Read: each declared provider's reader (section 2bis) gives one observation
    per public host (address, ports that answer, certificate names, DNS target,
@@ -56,7 +58,13 @@ next tick retries.
    joins them per host (ports and certificate names joined, a host resolves when
    any provider saw it resolve) and the evidence names the providers that saw it.
    Every declared reader must answer: one failed read fails the pass, because a
-   partial view would age the hosts only that provider sees into path 6.
+   partial view would age the hosts only that provider sees into path 6. Inside
+   the Shodan reader each query fails alone (#2613): a 404 on `/dns/domain` (a
+   domain Shodan holds no DNS data for) is an empty read; a 5xx or a rate limit
+   marks that scope's coverage `failed` and the other scopes are still read; a
+   refused credential (401, 403), or every query failing, fails the read. A
+   baseline host under a `failed` scope is not aged into path 6 `unseen` by that
+   pass, and the pass counts the scopes left unread (`unread_scopes`).
 2. Diff, in code (`diff`, a pure function): against the previous pass
    (`ctem_surface_observations`, one row per organization and host) and the
    profile.
@@ -98,8 +106,9 @@ shape the tests record, never approximated.
 A host missing from the baseline is only new when the previous pass could have
 seen it. Each reader records what each query read (`ReadCoverage`: provider,
 scope, kind, pages, records, `truncated` when the query hit its page bound);
-`read_statuses` gives each `<provider>|<scope>` read a status: `truncated`,
-`empty` (its queries answered nothing) or `complete`. The scope is the owned
+`read_statuses` gives each `<provider>|<scope>` read a status: `failed` (a
+query of the scope failed, #2613), `truncated`, `empty` (its queries answered
+nothing) or `complete`. The scope is the owned
 domain or range queried; GTI ASM reads per project, so its one read is `*`.
 
 Path 7 `new_host` is raised only when (`new_host_withheld`):
@@ -123,17 +132,24 @@ asset always counts). A provider also answers other names, such as the reverse
 DNS of a shared hosting IP: such a name raises nothing on any path (5, 6 or 7),
 is never stored in the baseline, is counted as `out_of_scope` in the pass
 summary, and is named in `shared_ip_names` in the evidence of the owned hosts on
-the same IP. The unseen check of path 6 reads the address a baseline host was
-last seen on, so a host in scope only through an owned range keeps it.
+the same IP. A declared asset is matched by name, external id, `fqdn`, bare
+`hostname` or one of its `ip` addresses (`declared_match`, #2840); the IP and
+hostname keys match only the address itself or a name under an owned domain,
+so another tenant's name on a declared address stays out of scope. The unseen
+check of path 6 reads the address a baseline host was last seen on, so a host
+in scope only through an owned range keeps it.
 
 Credit budget per pass (Shodan): up to `_SHODAN_DNS_PAGES` (5) pages of
 `/dns/domain` and `_SHODAN_SEARCH_PAGES` (3) pages of 100 matches of each host
 search, so at most 8 query credits per owned domain and 3 per range. GTI ASM
-keeps its 5 projects and 10 pages of 100.
+keeps its 5 projects and 10 pages of 100. A short search page does not end the
+read (#2969): the next page is read while `total` says matches remain, and a
+search is truncated only when the page bound stops it with matches left.
 
 Every committed pass is stored (`ctem_surface_passes`, `models/ctem_surface_pass.py`):
 time, provider label, hosts observed, the coverage list, the statuses, the counts
-per path (with `recorded`, `new_host_withheld` and `out_of_scope`) and the time of the pass it
+per path (with `recorded`, `new_host_withheld`, `new_host_withheld_by_reason` (#2969: the count per
+reason, which the path 7 quiet reason carries as `reasons`) and `out_of_scope`) and the time of the pass it
 compared with. An administrator reads the latest ones with
 `GET /api/v1/ctem-signals/attack-surface/passes?limit=N` (`truncated` true when
 a read hit its bound), so a pass that found nothing is still visible. No pass
@@ -148,6 +164,43 @@ hosts) discards the open path 7 `new_host` signals of the outside lens that carr
 no `previous_pass_at` (raised before this rule), with the verdict
 `false_positive` and reason code `partial_previous_read`. The hosts stay in the
 baseline; a signal that opened a case is left to the case step.
+
+Baseline re-raise (#2969): `POST /api/v1/ctem-signals/attack-surface/reraise-baseline`
+with `{"dry_run": false}` (administrators; `dry_run` true by default answers the
+hosts) raises as a path 7 drift, dated now, every baseline host the latest
+committed pass saw that is in scope, undeclared, resolves and holds no new-host
+key or mark (`baseline_findings`). A host joins the baseline silently when its
+new-host signal is withheld or an older purge deleted it before re-arm marks:
+without this, `diff` treats it as known forever. The purge resync's
+`reraise_held` runs the same selection beside the held marks. Agents run it
+through `run_ctem_pass` with `name: attack_surface_reraise` (#3079; `dry_run`
+answers the hosts; an administrator only, refused during a purge), which
+commits and publishes as the route does.
+
+Delta scope (#3097): of those candidates, `reraise_baseline` raises only the
+hosts that joined the baseline after the first committed pass (withheld by a
+later pass, reason read from its `new_host_withheld_hosts`, else `absorbed`);
+a host the first pass seeded is `known` (`seeded_by_first_pass`). A host
+matching `attack_surface.excluded_hosts` (shell wildcards on the whole
+lower-case name; default the review-host patterns `DEFAULT_EXCLUDED_HOSTS`,
+hosted tenants added by the administrator) is `excluded` with its pattern.
+The answer carries `totals` (candidates, raise, known, excluded, excluded and
+raise by reason), the latest pass's reads per scope (total, records, stop),
+and every host's decision and reason paged by `offset` (`RERAISE_PAGE`, 200;
+`next_offset` null on the last page). The route takes no offset and answers the
+first page; the agent passes `offset` to `run_ctem_pass`.
+
+What a pass keeps on its record (#3079): besides the counts, `counts` names
+`new_host_withheld_hosts` (host to its reason) and `baseline_unraised` with
+`baseline_unraised_hosts`: the undeclared, in-scope baseline hosts this pass saw
+that hold no drift and were neither raised nor withheld by it, which is what
+the re-raise would bring back now. A quiet pass therefore never hides a host
+absorbed into the baseline. Each name list is capped at `HOST_LIST_CAP` (200);
+the counts stay whole. Each `coverage` row of a host search carries `total`
+(the matches Shodan states) and `stop`: `provider_end` (nothing left),
+`empty_page` (a page came back empty before the stated total; not truncated)
+or `bound` (the page bound stopped it with matches left: `truncated`); a DNS
+row carries `stop` `provider_end` or `bound`.
 
 Agents read the passes through the `ctem` built-in group
 (`list_ctem_attack_surface_passes`, `dev-docs/ctem-cases.md` section 8.1); the
@@ -182,7 +235,8 @@ loop trace shows their evidence as raw lines.
 
 ## 4. Failures
 
-A provider read that fails records nothing and keeps the baseline; the next
-window retries. A missing or unsupported integration is skipped with its
+A provider read that fails records nothing and keeps the baseline; the next try
+comes after the backoff of section 2. A query that fails on one scope only
+leaves that scope unread and the pass commits on the others. A missing or unsupported integration is skipped with its
 reason in the log; the pass runs on the other declared integrations, and is
 skipped when none is left.

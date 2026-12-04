@@ -80,6 +80,7 @@ from app.services.mention_dispatch import (
     reply_metadata,
     run_on_own_session,
 )
+from app.services.run_ledger import STOPPED_UNFINISHED_OUTCOME
 from app.services.sub_agent_files import (
     attach_rows_to_message,
     format_result_files_section,
@@ -152,6 +153,7 @@ def format_parent_wake_prompt(
     result_text: str | None = None,
     error_text: str | None = None,
     result_files: list | None = None,
+    stop_detail: str | None = None,
 ) -> str:
     """Per-turn user text that resumes an idle parent. Not system-prompt text.
 
@@ -166,6 +168,9 @@ def format_parent_wake_prompt(
     resolves them.
     """
     outcome = "failed" if terminal_status == "failed" else "completed"
+    if terminal_status == "incomplete":
+        # Stopped before its work was done (#2810): the parent reads why.
+        outcome = f"stopped unfinished ({stop_detail})" if stop_detail else "stopped unfinished"
     raw = (error_text if outcome == "failed" else result_text) or ""
     body = raw.strip()
     truncated = len(body) > _PARENT_WAKE_RESULT_CHARS
@@ -206,19 +211,23 @@ def format_parent_wake_prompt(
 def should_wake_parent(task: SubAgentTask | None) -> bool:
     """True when a terminal child should resume its originating conversation.
 
-    Skip cancelled / delivery-suppressed / incomplete tasks, tasks with no
-    conversation, tasks already woken, and anything that is not
-    ``completed`` or ``failed``.
+    Skip cancelled / delivery-suppressed tasks, a wait-budget ``incomplete``
+    task (its continuation carries on), tasks with no conversation, tasks
+    already woken, and anything that is not ``completed`` or ``failed`` or
+    ``incomplete`` from a loop stopped unfinished (#2810: no continuation
+    follows it, so the parent must hear of it).
     """
     if task is None:
         return False
     if not getattr(task, "conversation_id", None):
         return False
-    if getattr(task, "status", None) not in ("completed", "failed"):
-        return False
     meta = getattr(task, "metadata_json", None) or {}
     if not isinstance(meta, dict):
         meta = {}
+    status = getattr(task, "status", None)
+    stopped_unfinished = status == "incomplete" and meta.get("outcome") == STOPPED_UNFINISHED_OUTCOME
+    if status not in ("completed", "failed") and not stopped_unfinished:
+        return False
     return not bool(meta.get("delivery_suppressed") or meta.get("parent_woken"))
 
 
@@ -444,6 +453,7 @@ async def _wake_parent_conversation(
             result_text=getattr(task_row, "result", None),
             error_text=getattr(task_row, "error", None),
             result_files=result_files,
+            stop_detail=(getattr(task_row, "metadata_json", None) or {}).get("stop_detail"),
         )
 
         conv_result = await db.execute(
@@ -792,7 +802,15 @@ async def resume_cut_turn(cut, *, on_start: Callable[[], None] | None = None) ->
             )
             return False
         run_as = str(conv.user_id) if conv.user_id else cut.user_id
-        resumed, replay = await turn_checkpoint.load_replay(db, conv_uuid, user_id=run_as)
+        from app.api.v1.chat import turn_offers_code_interpreter
+
+        # The resume note names attachments/ only when the resumed turn can call the code interpreter (#2677).
+        resumed, replay = await turn_checkpoint.load_replay(
+            db,
+            conv_uuid,
+            user_id=run_as,
+            code_interpreter=await turn_offers_code_interpreter(db, conv, run_as),
+        )
         checkpoint = turn_checkpoint.TurnCheckpoint(
             conv_uuid, turn_id=cut.turn_id, resumed=resumed, user_id=run_as
         )

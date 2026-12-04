@@ -511,8 +511,9 @@ class WorkspaceSession:
         return (
             f"{display(rel)} is not in this workspace, the one of {self.scope.label}: the workspace of {where}{more} "
             "holds it. Workspaces are not shared between conversations or runs (a background copy or a later run "
-            "starts with its own): hand a file over as a conversation file (sandbox_get_file, then its file_id) or a "
-            "work item attachment, or inline in the task text."
+            "starts with its own; only a one-off scheduled from a chat works in that chat's): hand a file over as a "
+            "conversation file (sandbox_get_file, then its file_id) or a work item attachment, or inline in the task "
+            "text."
         )
 
     async def read_entry(self, entry: ManifestEntry) -> tuple[ManifestEntry, bytes]:

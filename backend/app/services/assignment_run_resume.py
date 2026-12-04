@@ -97,8 +97,29 @@ HANDED_BACK_ERROR = (
     "iteration boundary, checkpointed, and runs again at once from that checkpoint."
 )
 
+#: ``trigger_context`` key of the time a run's graceful resumes were given back on its deadline (#3378):
+#: ``{"lost_seconds": total lost to the stops, "given_seconds": total given back, "count": credits}``.
+RESUME_CREDIT_KEY = "resume_credit"
+
+#: ``trigger_context`` key of a run queued again after its deadline was lost to restarts (#3378): the id of
+#: the run it replaces. A run carrying it is never queued again for the same reason.
+REQUEUED_AFTER_RESTARTS_KEY = "requeued_after_restarts"
+
+#: The opening words of a run whose deadline was reached after it had worked in earlier attempts (#3378).
+#: A ``run.failed`` listener tells it from a run that never ran by these words or by ``lost_to_restarts``.
+DEADLINE_LOST_TO_RESTARTS = "Assignment run lost its deadline to restarts"
+
+#: ``trigger_context`` key set on a run failed by :data:`DEADLINE_LOST_TO_RESTARTS`: ``{"resumes": N,
+#: "completed_calls": N}``. Read by the retry path and carried on its ``run.failed`` event (#3378).
+LOST_TO_RESTARTS_KEY = "lost_to_restarts"
+
+#: ``trigger_context`` key set on a delegated child run cancelled after its task had worked (#3574): its parent
+#: ended while it was running and its worker was lost. ``{"completed_calls": N}``, carried on its ``run.failed``
+#: event as ``partial`` true and ``completed_calls``, so a listener tells it from a task that never ran.
+CANCELLED_AFTER_WORK_KEY = "cancelled_after_work"
+
 #: The ``trigger_context`` keys this module writes; a retry run starts without them.
-RESUME_STATE_KEYS = (RESUMES_KEY, HANDED_BACK_KEY)
+RESUME_STATE_KEYS = (RESUMES_KEY, HANDED_BACK_KEY, RESUME_CREDIT_KEY)
 
 
 def execution_max_attempts() -> int:
@@ -244,7 +265,7 @@ def checkpoint_for(
     )
 
 
-async def load_replay(run_id: Any, *, user_id: Any = None) -> TaskReplay:
+async def load_replay(run_id: Any, *, user_id: Any = None, code_interpreter: bool = False) -> TaskReplay:
     """The checkpointed work of *run_id*'s lost attempt: read before the resume is decided.
 
     Its :attr:`TaskReplay.completed_calls` is the progress the streak reads
@@ -257,6 +278,7 @@ async def load_replay(run_id: Any, *, user_id: Any = None) -> TaskReplay:
         checkpoint_id(run_id),
         assignment_run_id=run_id if user_id else None,
         user_id=user_id,
+        code_interpreter=code_interpreter,
     )
 
 
@@ -375,6 +397,91 @@ def handed_back_attempt(trigger_context: dict[str, Any] | None) -> int | None:
         return None
     attempt = back.get("attempt")
     return attempt if isinstance(attempt, int) and not isinstance(attempt, bool) and attempt > 0 else None
+
+
+def resume_credit_seconds(trigger_context: dict[str, Any] | None) -> float:
+    """The seconds a run's deadline was given back for its graceful resumes (:data:`RESUME_CREDIT_KEY`)."""
+    credit = (trigger_context or {}).get(RESUME_CREDIT_KEY)
+    given = credit.get("given_seconds") if isinstance(credit, dict) else None
+    return float(given) if isinstance(given, (int, float)) and not isinstance(given, bool) and given > 0 else 0.0
+
+
+def with_resume_credit(trigger_context: dict[str, Any] | None, *, lost: float, given: float) -> dict[str, Any]:
+    """*trigger_context* with one more credit of a graceful resume added to :data:`RESUME_CREDIT_KEY`."""
+    context = dict(trigger_context or {})
+    credit = context.get(RESUME_CREDIT_KEY)
+    credit = dict(credit) if isinstance(credit, dict) else {}
+    credit["lost_seconds"] = round(float(credit.get("lost_seconds") or 0.0) + max(0.0, lost), 3)
+    credit["given_seconds"] = round(float(credit.get("given_seconds") or 0.0) + max(0.0, given), 3)
+    credit["count"] = int(credit.get("count") or 0) + 1
+    context[RESUME_CREDIT_KEY] = credit
+    return context
+
+
+def prior_work(trigger_context: dict[str, Any] | None) -> tuple[int, int]:
+    """``(resumes, completed tool calls)`` of the attempts before this one, read off the run's record.
+
+    A hand-back not yet resumed counts as one resume (its resume is recorded by the attempt that
+    takes it). The completed calls are the run's cumulative count the resumes recorded.
+    """
+    resumes = background_checkpoint.resumes_of(trigger_context)
+    pending = 1 if isinstance((trigger_context or {}).get(HANDED_BACK_KEY), dict) else 0
+    calls = 0
+    for resume in resumes:
+        value = resume.get(COMPLETED_CALLS_KEY)
+        if isinstance(value, int) and not isinstance(value, bool):
+            calls = max(calls, value)
+    return len(resumes) + pending, calls
+
+
+def deadline_lost_to_restarts_message(
+    trigger_context: dict[str, Any] | None, deadline_at: datetime | None
+) -> str | None:
+    """What a run that worked in earlier attempts and then met its deadline fails with, else ``None`` (#3378).
+
+    Never "before any model output" or "before it could run": the run did run. Names the resumes,
+    the tool calls completed before them and the time given back for the restarts, so the owner
+    knows partial work may be staged. ``None`` for a first attempt: its own words stay.
+    """
+    resumes, calls = prior_work(trigger_context)
+    if resumes <= 0:
+        return None
+    when = f" ({deadline_at.isoformat()})" if deadline_at is not None else ""
+    given = int(resume_credit_seconds(trigger_context))
+    return (
+        f"{DEADLINE_LOST_TO_RESTARTS}: its deadline{when} was reached after {resumes} resume(s) by worker "
+        f"restarts and {calls} tool call(s) completed in its earlier attempts ({given} s given back to its "
+        "deadline for the restarts). Partial work may be staged."
+    )
+
+
+def with_lost_to_restarts(trigger_context: dict[str, Any] | None) -> dict[str, Any]:
+    """*trigger_context* marked :data:`LOST_TO_RESTARTS_KEY`, with the resumes and calls of its earlier attempts."""
+    resumes, calls = prior_work(trigger_context)
+    return {**(trigger_context or {}), LOST_TO_RESTARTS_KEY: {"resumes": resumes, "completed_calls": calls}}
+
+
+def lost_to_restarts_of(trigger_context: Any) -> dict[str, int] | None:
+    """The :data:`LOST_TO_RESTARTS_KEY` record of a run, else ``None``."""
+    record = trigger_context.get(LOST_TO_RESTARTS_KEY) if isinstance(trigger_context, dict) else None
+    return record if isinstance(record, dict) else None
+
+
+def cancelled_after_work_of(trigger_context: Any) -> dict[str, int] | None:
+    """The :data:`CANCELLED_AFTER_WORK_KEY` record of a run, else ``None`` (#3574)."""
+    record = trigger_context.get(CANCELLED_AFTER_WORK_KEY) if isinstance(trigger_context, dict) else None
+    return record if isinstance(record, dict) else None
+
+
+def may_requeue_after_restarts(trigger_context: dict[str, Any] | None) -> bool:
+    """Whether a run whose deadline was lost to restarts is queued once more with a fresh budget.
+
+    Only a run that worked before a restart (:func:`prior_work`), and never one already queued
+    again for that reason (:data:`REQUEUED_AFTER_RESTARTS_KEY`): once per trigger.
+    """
+    if not isinstance(trigger_context, dict) or trigger_context.get(REQUEUED_AFTER_RESTARTS_KEY):
+        return False
+    return prior_work(trigger_context)[0] > 0
 
 
 def dead_letter_place(

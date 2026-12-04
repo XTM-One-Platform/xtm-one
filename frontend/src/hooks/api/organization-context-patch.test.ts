@@ -37,6 +37,7 @@ const CARDS: Record<string, RegExp> = {
   "../../pages/xtm-one/ctem/InventorySourcesCard.tsx": /fields: \{ asset_identity: /,
   "../../pages/xtm-one/ctem/loop/SignalPathSourcesSheet.tsx": /fields: next,/,
   "../../pages/xtm-one/ctem/CaseAttentionWeightsDialog.tsx": /fields: \{ case_attention: /,
+  "../../pages/xtm-one/ctem/ValidationSampleCard.tsx": /fields: \{ validation_sample_groups: next \}/,
   "../../pages/xtm-one/CtemGovernance.tsx": /fields: \{ posture_target: value \}/,
 };
 
@@ -50,6 +51,13 @@ for (const [path, fields] of Object.entries(CARDS)) {
     assert.doesNotMatch(card, /assets_exposure|asset_groups/);
   });
 }
+
+test("the OpenAEV asset group refresh runs the existing import with no filter and nothing removed (#3051)", () => {
+  const hooks = read("./useOrganizationContextApi.ts");
+  const body = hooks.slice(hooks.indexOf("export function useRefreshOpenAevAssetGroups"));
+  assert.match(body, /const apply = useApplyOrganizationImport\(\);/);
+  assert.match(body, /apply\.mutate\(\{ section: "asset_groups", source: "openaev", filters: \{\}, batch_type: "" \}, options\)/);
+});
 
 test("the settings list and policy cards patch their field; the asset rows are never written from settings", () => {
   const section = read("../../pages/settings/OrganizationSection.tsx");

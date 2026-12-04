@@ -272,6 +272,29 @@ def build_shared_state_tools(
     def _ns(key: str) -> str:
         return f"{_prefix}{key.strip()}"
 
+    # The home fleet's workspace of the acting agent (#3607), read once per
+    # build: its entries are filed there and read from there first, so a chat
+    # run of one person and a scheduled run of another share one row. Only a
+    # personal agent with no workspace of its own (no flow namespace, no filed
+    # conversation) uses it; a company-managed agent's entries already cross
+    # people.
+    home_cache: list[uuid.UUID | None] = []
+
+    async def _home() -> uuid.UUID | None:
+        if workspace_id is not None or _prefix or is_company_managed:
+            return None
+        if not home_cache:
+            from app.services import coordination_scope
+
+            found = None
+            try:
+                home = await coordination_scope.read_home_fleet(safe_uuid(agent_id) if agent_id else None)
+                found = home[3] if home else None
+            except Exception as exc:
+                logger.warning("home fleet of agent %s unreadable: %s", agent_id, format_exception_message(exc))
+            home_cache.append(found)
+        return home_cache[0]
+
     def _strip_ns(state: dict) -> dict:
         if _prefix and isinstance(state.get("key"), str):
             state = {**state, "key": state["key"].removeprefix(_prefix)}
@@ -1022,7 +1045,9 @@ def build_shared_state_tools(
             try:
                 found = await get_state(user_id=acting_user_id, key=name, reader=writer)
                 if found is None and _prefix and not name.startswith(_prefix):
-                    found = await get_state(user_id=acting_user_id, key=_ns(name), reader=writer)
+                    found = await get_state(
+                        user_id=acting_user_id, key=_ns(name), reader=writer, prefer_workspace_id=await _home()
+                    )
             except Exception as exc:
                 logger.warning("overflow key %s unreadable: %s", name, format_exception_message(exc))
                 found = None
@@ -1180,7 +1205,9 @@ def build_shared_state_tools(
         windowed = bool(path) or where is not None or offset is not None or max_chars is not None
         size = min(size if max_chars is not None else _READ_WINDOW_DEFAULT_CHARS, _READ_WINDOW_MAX_CHARS)
         try:
-            state = await get_state(user_id=acting_user_id, key=_ns(key), reader=writer)
+            state = await get_state(
+                user_id=acting_user_id, key=_ns(key), reader=writer, prefer_workspace_id=await _home()
+            )
         except Exception as exc:
             logger.error("get_shared_state tool failed: %s", format_exception_message(exc), exc_info=True)
             return "Error: failed to read the shared state. Please try again."
@@ -1262,6 +1289,7 @@ def build_shared_state_tools(
         update_json: str = "",
         archive_key: str = "",
         confirm_trim: bool = False,
+        archive_evict: bool = False,
         unset_keys: list[str] | None = None,
         from_workspace_path: str = "",
         lease: bool | None = None,
@@ -1367,6 +1395,8 @@ def build_shared_state_tools(
             )
         if confirm_trim is not None and not isinstance(confirm_trim, bool):
             return "Error: confirm_trim must be true or false. Nothing was written."
+        if archive_evict is not None and not isinstance(archive_evict, bool):
+            return "Error: archive_evict must be true or false. Nothing was written."
         if lease is not None and not isinstance(lease, bool):
             return "Error: lease must be true or false. Nothing was written."
         for field_name, field_value in (
@@ -1434,18 +1464,20 @@ def build_shared_state_tools(
                 )
             if drops:
                 line, expect_dropped = await _archive_dropped(
-                    key, target, parsed, guard_trim=not confirm_trim, path=value_path
+                    key, target, parsed, guard_trim=not confirm_trim, path=value_path, evict=bool(archive_evict)
                 )
                 if line.startswith("Error:"):
                     return line
                 archive_line += line
             if unsets:
-                line = await _archive_unset(key, target, parsed["update_json"], path=value_path)
+                line = await _archive_unset(
+                    key, target, parsed["update_json"], path=value_path, evict=bool(archive_evict)
+                )
                 if line.startswith("Error:"):
                     return line
                 archive_line += line
             if unset_keys:
-                line = await _archive_unset_keys(key, target, unset_keys, path=value_path)
+                line = await _archive_unset_keys(key, target, unset_keys, path=value_path, evict=bool(archive_evict))
                 if line.startswith("Error:"):
                     return line
                 archive_line += line
@@ -1467,6 +1499,7 @@ def build_shared_state_tools(
                 acting_agent_id=agent_id,
                 is_company_managed=is_company_managed,
                 workspace_id=workspace_id,
+                home_workspace_id=await _home(),
                 replace_value=replace,
                 writer=writer,
                 append=parsed["append_json"],
@@ -1564,7 +1597,13 @@ def build_shared_state_tools(
         return merged
 
     async def _archive_dropped(
-        key: str, archive_key: str, parsed: dict[str, Any], *, guard_trim: bool, path: str | None = None
+        key: str,
+        archive_key: str,
+        parsed: dict[str, Any],
+        *,
+        guard_trim: bool,
+        path: str | None = None,
+        evict: bool = False,
     ) -> tuple[str, dict[str, list[Any]] | None]:
         """Append what remove_json / keep_last_json drop to *archive_key*, before the write.
 
@@ -1588,7 +1627,9 @@ def build_shared_state_tools(
         if normalize_correlation_key(archive_key) == normalize_correlation_key(key):
             return "Error: archive_key must name another key than key. Nothing was written.", None
         try:
-            source = await get_state(user_id=acting_user_id, key=_ns(key), reader=writer)
+            source = await get_state(
+                user_id=acting_user_id, key=_ns(key), reader=writer, prefer_workspace_id=await _home()
+            )
             if _is_archive((source or {}).get("value")):
                 return (
                     f"Error: {key!r} is itself an archive; an archive is never archived into another "
@@ -1621,7 +1662,7 @@ def build_shared_state_tools(
         if not count:
             return "Archived: nothing (the call drops no item).\n", dropped
         try:
-            await upsert_state(
+            archived = await upsert_state(
                 user_id=acting_user_id,
                 key=_ns(archive_key),
                 value=None,
@@ -1629,18 +1670,33 @@ def build_shared_state_tools(
                 acting_agent_id=agent_id,
                 is_company_managed=is_company_managed,
                 workspace_id=workspace_id,
+                home_workspace_id=await _home(),
                 writer=writer,
                 append=dropped,
                 note=f"archived {count} item(s) dropped from {key}",
                 run_id=current_claim_holder(run_id),
                 archive=True,
+                archive_evict=evict,
             )
         except CompanyManagedWriteRefusedError as exc:
             return f"Error: the archive key {archive_key!r} refused the write ({exc}). Nothing was written.", None
         except ValueError as exc:
             return f"Error: archive {archive_key!r}: {exc}. Nothing was written.", None
         lists = ", ".join(f"{k} {len(v)}" for k, v in dropped.items())
-        return f"Archived {count} item(s) whole to `{archive_key}` (lists: {lists}) before the write.\n", dropped
+        return (
+            f"Archived {count} item(s) whole to `{archive_key}` (lists: {lists}) before the write"
+            f"{_evicted_tail(archived)}.\n",
+            dropped,
+        )
+
+    def _evicted_tail(archived: dict[str, Any]) -> str:
+        """The clause naming what an archive write evicted (#2859): an eviction is never silent."""
+        trimmed = archived.get("archive_trimmed")
+        if not trimmed:
+            return ""
+        chars = archived.get("archive_trimmed_chars")
+        size = f" ({chars} characters)" if chars else ""
+        return f"; the archive dropped its {trimmed} oldest item(s){size} to fit"
 
     def _has_unset(update: dict[str, Any] | None) -> bool:
         """True when an update_json carries at least one patch with ``unset``."""
@@ -1652,7 +1708,9 @@ def build_shared_state_tools(
             for p in (patches if isinstance(patches, list) else [patches])
         )
 
-    async def _archive_unset_keys(key: str, archive_key: str, unset_keys: list[str], *, path: str | None = None) -> str:
+    async def _archive_unset_keys(
+        key: str, archive_key: str, unset_keys: list[str], *, path: str | None = None, evict: bool = False
+    ) -> str:
         """Store the fields *unset_keys* removes under *archive_key*, before the write.
 
         The keys are read where the write removes them: under *path* when given,
@@ -1669,7 +1727,7 @@ def build_shared_state_tools(
             value_path = parse_value_path(path)
         except ValueError as exc:
             return f"Error: {exc}. Nothing was written."
-        source = await get_state(user_id=acting_user_id, key=_ns(key), reader=writer)
+        source = await get_state(user_id=acting_user_id, key=_ns(key), reader=writer, prefer_workspace_id=await _home())
         value = (source or {}).get("value") or {}
         if value_path:
             value = value_at_path(value, value_path) if isinstance(value, dict) else None
@@ -1684,7 +1742,7 @@ def build_shared_state_tools(
             "fields": fields,
         }
         try:
-            await upsert_state(
+            archived = await upsert_state(
                 user_id=acting_user_id,
                 key=_ns(archive_key),
                 value=None,
@@ -1692,11 +1750,13 @@ def build_shared_state_tools(
                 acting_agent_id=agent_id,
                 is_company_managed=is_company_managed,
                 workspace_id=workspace_id,
+                home_workspace_id=await _home(),
                 writer=writer,
                 append={"entries": [entry]},
                 note=f"archived {len(fields)} key(s) unset from {key}",
                 run_id=current_claim_holder(run_id),
                 archive=True,
+                archive_evict=evict,
             )
         except CompanyManagedWriteRefusedError as exc:
             return f"Error: the archive key {archive_key!r} refused the write ({exc}). Nothing was written."
@@ -1705,10 +1765,12 @@ def build_shared_state_tools(
         size = len(json.dumps(fields, default=str))
         return (
             f"Archived {len(fields)} key(s) ({', '.join(fields)}), {size} characters, to `{archive_key}` "
-            "(list entries) before the write.\n"
+            f"(list entries) before the write{_evicted_tail(archived)}.\n"
         )
 
-    async def _archive_unset(key: str, archive_key: str, update: dict[str, Any] | None, path: str | None = None) -> str:
+    async def _archive_unset(
+        key: str, archive_key: str, update: dict[str, Any] | None, path: str | None = None, evict: bool = False
+    ) -> str:
         """Store what an update's unset removes under *archive_key*, before the write.
 
         Answers the line the write's answer opens with, or an ``Error:`` line
@@ -1722,7 +1784,9 @@ def build_shared_state_tools(
         if normalize_correlation_key(archive_key) == normalize_correlation_key(key):
             return "Error: archive_key must name another key than key. Nothing was written."
         try:
-            source = await get_state(user_id=acting_user_id, key=_ns(key), reader=writer)
+            source = await get_state(
+                user_id=acting_user_id, key=_ns(key), reader=writer, prefer_workspace_id=await _home()
+            )
             retention = (source or {}).get("retention") or {}
             held = (source or {}).get("value") or {}
             if path:
@@ -1740,7 +1804,7 @@ def build_shared_state_tools(
         if not archived:
             return "Archived: nothing (no matched item held an unset field).\n"
         try:
-            await upsert_state(
+            written = await upsert_state(
                 user_id=acting_user_id,
                 key=_ns(archive_key),
                 value=None,
@@ -1748,11 +1812,13 @@ def build_shared_state_tools(
                 acting_agent_id=agent_id,
                 is_company_managed=is_company_managed,
                 workspace_id=workspace_id,
+                home_workspace_id=await _home(),
                 writer=writer,
                 append={"entries": archived},
                 note=f"archived {len(archived)} item(s) unset from {key}",
                 run_id=current_claim_holder(run_id),
                 archive=True,
+                archive_evict=evict,
             )
         except CompanyManagedWriteRefusedError as exc:
             return f"Error: the archive key {archive_key!r} refused the write ({exc}). Nothing was written."
@@ -1761,7 +1827,7 @@ def build_shared_state_tools(
         size = sum(len(json.dumps(a["fields"], default=str)) for a in archived)
         return (
             f"Archived {len(archived)} item(s), {size} characters, to `{archive_key}` "
-            "(list entries) before the write.\n"
+            f"(list entries) before the write{_evicted_tail(written)}.\n"
         )
 
     def _is_archive(value: object) -> bool:
@@ -1876,12 +1942,22 @@ def build_shared_state_tools(
         for s in states:
             entry_key = str(s.get("key"))
             key_counts[entry_key] = key_counts.get(entry_key, 0) + 1
+        # A personal row left beside the home fleet's filed row under one key
+        # (created before #3607): the filed row is the one every run reads.
+        home_ws = await _home()
+        filed_home = {
+            str(s.get("key"))
+            for s in states
+            if home_ws is not None and str(s.get("workspace_id") or "") == str(home_ws)
+        }
 
         def _row(s: dict) -> str:
             label = f" - {s['label']}" if s.get("label") else ""
             tags = [s.get("status") or "active"]
             if key_counts.get(str(s.get("key")), 0) > 1:
                 tags.append("duplicate key")
+                if str(s.get("key")) in filed_home and not s.get("workspace_id") and not s.get("is_company_managed"):
+                    tags.append("personal copy: the fleet workspace entry wins")
             if s.get("is_stale"):
                 tags.append("STALE")
             if s.get("over_soft_limit"):
@@ -1906,6 +1982,9 @@ def build_shared_state_tools(
             sized += f"; scope: {_scope_words(s)}"
             if s.get("owner_agent_id"):
                 sized += f"; owner agent {s['owner_agent_id']}"
+            # Two rows under one key read as one: the id tells them apart.
+            if key_counts.get(str(s.get("key")), 0) > 1 and s.get("id"):
+                sized += f"; id {s['id']}"
             return f"- `{s['key']}`{label} [{', '.join(tags)}]{sized}"
 
         blocks = [_row(s) for s in states]
@@ -1941,6 +2020,7 @@ def build_shared_state_tools(
                 note=note or None,
                 acting_agent_id=agent_id,
                 writer=writer,
+                prefer_workspace_id=await _home(),
             )
         except CompanyManagedWriteRefusedError as exc:
             return _refused(exc, key)
@@ -1965,7 +2045,7 @@ def build_shared_state_tools(
             return "Error: key is required."
         try:
             removed = await delete_state(
-                user_id=acting_user_id, key=_ns(key), writer=writer
+                user_id=acting_user_id, key=_ns(key), writer=writer, prefer_workspace_id=await _home()
             )
         except CompanyManagedWriteRefusedError as exc:
             return _refused(exc, key)
@@ -2029,14 +2109,14 @@ def build_shared_state_tools(
         ToolDefinition(
             name="set_shared_state",
             description=(
-                "Create or update the durable shared state of a key (marks it active). One "
+                "Create or update the durable shared state of a key. One "
                 "stable key per thing, no date in it (put 'as of' in `note`); retire it with "
                 "resolve_shared_state, never with a status in the value. value_json is merged "
                 "recursively (objects key by key, lists and scalars replace; replace=true "
                 "overwrites). path writes one sub-key alone under the entry's row lock. A list "
                 "under a top-level key changes with append_json / remove_json / update_json / "
                 "keep_last_json, applied on the server: never read and rewrite it. Name what ends "
-                "the entry at creation. Values and lists are capped. Answers a compact read-back."
+                "the entry at creation. Values and lists are capped."
             ),
             input_schema={
                 "type": "object",
@@ -2044,10 +2124,10 @@ def build_shared_state_tools(
                     "key": {"type": "string", "description": "Exact state key (any caller-chosen identifier)"},
                     "value_json": {"type": "string", "description": "A JSON object to merge in (nested objects merge key by key; lists and scalars replace); with path, any JSON value"},
                     "path": {"type": "string", "description": "Dot-separated sub-key value_json is written under alone, e.g. 'slice_state.P2' (created when missing, siblings kept; replace=true overwrites it alone); list ops and unset_keys apply under it"},
-                    "label": {"type": "string", "description": "Optional human-friendly label for the entry"},
+                    "label": {"type": "string", "description": "Optional human-friendly label"},
                     "note": {"type": "string", "description": "Log note (store-stamped)"},
                     "owner_agent_id": {"type": "string", "description": "UUID of the agent responsible for this state (defaults to you on first create)"},
-                    "replace": {"type": "boolean", "description": "Overwrite the whole value object (or, with path, that sub-key alone) instead of merging (default false)"},
+                    "replace": {"type": "boolean", "description": "Overwrite the value (with path, that sub-key alone) instead of merging"},
                     "append_json": {"type": "string", "description": "Top-level keys to lists of items to append (list created when missing; an item present is not added twice), e.g. {\"prs\": [{\"number\": 12}]}"},
                     "remove_json": {"type": "string", "description": "Top-level keys to lists of matches: drops each item equal to a match or carrying all its fields (where_json operators). Before append_json"},
                     "keep_last_json": {"type": "string", "description": "List keys to a count N: after removals and appends, only the newest N items stay, e.g. {\"runs\": 30}. Trimming more than appended needs confirm_trim"},
@@ -2056,6 +2136,7 @@ def build_shared_state_tools(
                     "update_json": {"type": "string", "description": "Patch matched list items in place: {\"gaps\": {\"match\": {\"slug\": \"x\"}, \"set\": {}, \"increment\": {\"count\": 1}, \"append\": {\"runs\": []}, \"unset\": [\"f\"]}}; match may be a list (any matches; one matching nothing refuses all). Applied after the removals, before the appends"},
                     "fold_json": {"type": "string", "description": "List keys to identity field(s) or {by, sum}: duplicates merge in the first"},
                     "archive_key": {"type": "string", "description": "Key that first receives what remove_json / keep_last_json / an unset drop"},
+                    "archive_evict": {"type": "boolean", "description": "Let the archive drop its oldest items to fit"},
                     "retention_json": {"type": "string", "description": "List policy per write: keep_last, max_chars, archive_key, archive_when, max_item_chars, overflow_key, keep_fields, roll_open; {} clears"},
                     "unset_keys": {"type": "array", "items": {"type": "string"}, "description": "Keys to remove (under path when given)"},
                     "hold": {"type": "string", "enum": ["take", "release"], "description": "Hold the entry as a lease (a branch lock): 'take' records this run as its holder (a live other holder answers held, not an error), taking it over once that run ended; 'release' frees it. The platform frees the hold of an ended run. Omit to keep the holder"},

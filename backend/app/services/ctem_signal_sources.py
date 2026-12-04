@@ -44,6 +44,7 @@ excluded map, so each recording point keeps reading one map.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any
@@ -51,13 +52,17 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+logger = logging.getLogger(__name__)
+
 #: The providers a scheduled pass reads, by the profile field that switches it on.
 ATTACK_SURFACE_PROVIDERS: tuple[str, ...] = ("shodan", "gti")
 EVIDENCE_HEALTH_PROVIDERS: tuple[str, ...] = ("opencrq",)
 
 #: ``webhook``: a generic signed webhook source an administrator creates on one path
 #: (``ctem_webhook_sources``, #2506); never in :data:`PATH_SOURCES`, read from its table.
-SOURCE_KINDS: tuple[str, ...] = ("listener", "pass", "pir_playbook", "webhook")
+#: ``cases_reader``: the scheduled cases recompute's reader of a provider's open issues (#2583 note of
+#: 27 Nov 2026), its own source so the row lists it and its switch stops it.
+SOURCE_KINDS: tuple[str, ...] = ("listener", "pass", "pir_playbook", "webhook", "cases_reader")
 #: A path's status (#2436, Sam 26 Nov 2026): read from its sources' on/off state, never from the
 #: integration connection alone: ``enabled`` (every source used on the path is on), ``partly_enabled``
 #: (some are), then ``error``, ``not_set_up``, ``off``, ``not_connected`` and ``agents_api``.
@@ -86,6 +91,21 @@ class BoundSources(set[tuple[str, str]]):
         self.not_set_up: set[tuple[str, str]] = set()
         #: Per provisioned source, the integrations on which it is in error (#2434, UX round 1 on #2442).
         self.error: dict[tuple[str, str], int] = {}
+        #: Per provisioned source in error, one entry per integration: its reason, last attempt and fix (#2637).
+        self.error_details: dict[tuple[str, str], list[dict[str, Any]]] = {}
+        #: The provisioned sources switched off after a refused enable for a missing setting (#2637):
+        #: Not configured, never Error.
+        self.not_configured: set[tuple[str, str]] = set()
+        #: Per provider, the integrations a source of that provider reads (#2736): set by
+        #: :func:`provider_integrations`, empty when the caller did not ask for them.
+        self.integrations: dict[str, list[dict[str, Any]]] = {}
+        #: Per source key, the integration ids an administrator took off that source (#2736).
+        self.excluded_integrations: dict[str, set[str]] = {}
+
+
+#: The integration id that stands for a provider's OAuth default app: the provider-level webhook
+#: route delivers on it, with no integration of its own (#2736).
+OAUTH_DEFAULT_INTEGRATION = "oauth_default"
 
 
 def source_key(provider: str, kind: str, name: str = "") -> str:
@@ -140,6 +160,8 @@ PATH_CAPABILITIES: dict[str, tuple[str, ...]] = {
 }
 
 _ATTACK_SURFACE = tuple((p, "pass") for p in ATTACK_SURFACE_PROVIDERS)
+#: The inventory evaluation of path 6 (#2642): XTM One's own records, on wherever XTM One runs.
+INVENTORY_PASS: tuple[str, str] = ("xtm_one", "pass")
 
 #: The sources of each path. Keep in step with ``ctem_signal_listeners.LISTENERS``
 #: (``test_ctem_signal_sources.py`` fails on a listener with no source row).
@@ -147,6 +169,7 @@ PATH_SOURCES: dict[str, tuple[Source, ...]] = {
     "new_vulnerability": (
         Source("opencti", "listener", "A vulnerability is created or updated, or linked to one of your assets"),
         Source("opencti", "pir_playbook", "The PIR playbook flags a vulnerability in one of your PIRs"),
+        Source("opencti", "cases_reader", "The cases recompute reads a vulnerability on your inventory software"),
         Source("github", "listener", "A security advisory is published on one of your repositories"),
     ),
     "relevant_threat": (
@@ -173,6 +196,7 @@ PATH_SOURCES: dict[str, tuple[Source, ...]] = {
     ),
     "proven_exploitable": (
         Source("openaev", "listener", "A finished simulation reached a high or very high criticality asset"),
+        Source("openaev", "cases_reader", "The cases recompute reads a CVE finding on one of your assets"),
     ),
     "new_exposure": (
         Source("openaev", "listener", "A reachability assertion failed: a target that should not answer answers"),
@@ -194,6 +218,8 @@ PATH_SOURCES: dict[str, tuple[Source, ...]] = {
             Source(p, k, "The attack-surface pass sees a name resolve to nothing or a host unseen")
             for p, k in _ATTACK_SURFACE
         ),
+        # #2642: the inventory as it stands, daily and at the resync of a purge (ctem_inventory_staleness).
+        Source("xtm_one", "pass", "The inventory evaluation finds an asset unseen past the threshold or no longer synced"),
     ),
     "surface_drift": (
         *(Source(p, k, "The attack-surface pass sees an undeclared host or a new port") for p, k in _ATTACK_SURFACE),
@@ -236,6 +262,11 @@ PIR_PATHS: dict[str, tuple[str, ...]] = {
     "new_vulnerability": ("Vulnerability",),
     "relevant_threat": ("Intrusion-Set", "Threat-Actor-Group", "Threat-Actor-Individual", "Campaign", "Malware"),
 }
+
+#: How each path's playbook reaches its entities (#2583 point 3): a threat is flagged in a PIR
+#: itself; a vulnerability never is, so it arrives when a new relationship links it to a flagged
+#: entity (``provision.pir_relation`` ``linked``, OpenCTI's ``create_rel``).
+PIR_PATH_RELATIONS: dict[str, str] = {"new_vulnerability": "linked", "relevant_threat": "flagged"}
 
 #: The OpenCTI ``pir_type`` values a path takes by default (#2436). OpenCTI offers threat PIRs today;
 #: a vulnerability PIR type is matched by name as soon as OpenCTI offers one.
@@ -299,6 +330,10 @@ def path_sources(path: str, bound: set[tuple[str, str]] | None) -> list[dict[str
     excluded = (getattr(bound, "excluded", None) or {}).get(path, set())
     not_set_up = getattr(bound, "not_set_up", None) or set()
     errors = getattr(bound, "error", None) or {}
+    details = getattr(bound, "error_details", None) or {}
+    not_configured = getattr(bound, "not_configured", None) or set()
+    integrations = getattr(bound, "integrations", None) or {}
+    excluded_integrations = getattr(bound, "excluded_integrations", None) or {}
     out: list[dict[str, Any]] = []
     for s in PATH_SOURCES.get(path, ()):
         pair = (s.provider, s.kind)
@@ -318,6 +353,10 @@ def path_sources(path: str, bound: set[tuple[str, str]] | None) -> list[dict[str
                 "not_set_up": pair not in known and pair in not_set_up,
                 # The integrations on which this provisioned source is in error (#2434).
                 "error_count": int(errors.get(pair, 0)),
+                # Per integration in error: its reason, last attempt and fix (#2637).
+                "errors": list(details.get(pair, [])),
+                # Switched off after a refused enable for a missing setting: Not configured, never Error (#2637).
+                "not_configured": pair not in known and pair in not_set_up and pair in not_configured,
                 "excluded": own in excluded,
                 # Bound before the exclusion: an excluded source of a connected provider still reads connected.
                 "available": pair in known,
@@ -326,6 +365,11 @@ def path_sources(path: str, bound: set[tuple[str, str]] | None) -> list[dict[str
                     other
                     for other, sources in PATH_SOURCES.items()
                     if other != path and any(o.key == s.key for o in sources)
+                ],
+                # #2736: each integration this source reads, by name, with its own state and switch.
+                "integrations": [
+                    {**i, "used": i["id"] not in excluded_integrations.get(s.key, set())}
+                    for i in integrations.get(s.provider, [])
                 ],
             }
         )
@@ -369,9 +413,232 @@ async def excluded_sources(db: AsyncSession, organization_id: Any) -> dict[str, 
         return parse_excluded(None)
 
 
+#: Seconds a read exclusion map is trusted by the recorders (#2583 point 7): a source switched off
+#: stops recording within this delay, and an excluded delivery is dropped with no database session.
+EXCLUSIONS_TTL_SECONDS = 30.0
+_exclusions_cache: tuple[float, Any, dict[str, set[tuple[str, ...]]]] | None = None
+
+
+def cached_exclusions() -> tuple[Any, dict[str, set[tuple[str, ...]]]] | None:
+    """The primary organization's id and its exclusion map as last read, while fresh; else ``None``."""
+    import time
+
+    cached = _exclusions_cache
+    if cached is None or time.monotonic() - cached[0] > EXCLUSIONS_TTL_SECONDS:
+        return None
+    return cached[1], cached[2]
+
+
+def remember_exclusions(organization_id: Any, excluded: dict[str, set[tuple[str, ...]]]) -> None:
+    """Keep the exclusion map just read for :data:`EXCLUSIONS_TTL_SECONDS`."""
+    import time
+
+    global _exclusions_cache
+    _exclusions_cache = (time.monotonic(), organization_id, excluded)
+
+
+def forget_exclusions() -> None:
+    """Drop the cached exclusion maps: the next delivery reads the profile again."""
+    global _exclusions_cache, _integration_exclusions_cache
+    _exclusions_cache = None
+    _integration_exclusions_cache = None
+
+
+def parse_excluded_integrations(profile: Any) -> dict[str, set[str]]:
+    """Per source key, the integration ids taken off it: ``signal_sources.excluded_integrations`` (#2736)."""
+    settings = getattr(profile, "signal_sources", None)
+    raw = getattr(settings, "excluded_integrations", None) or {}
+    return {key: set(ids) for key, ids in raw.items() if ids}
+
+
+async def excluded_integrations(db: AsyncSession, organization_id: Any) -> dict[str, set[str]]:
+    """The integrations taken off each source in the organization's current profile; ``{}`` on a read failure."""
+    from app.services import organization_context as org_context
+
+    try:
+        version = await org_context.current_version(db, organization_id)
+        return parse_excluded_integrations(org_context.parse_profile(version.profile if version else {}))
+    except Exception:  # a profile that cannot be read never stops a signal: every integration is used
+        return {}
+
+
+_integration_exclusions_cache: tuple[float, Any, dict[str, set[str]]] | None = None
+
+
+def cached_integration_exclusions() -> tuple[Any, dict[str, set[str]]] | None:
+    """The primary organization's id and its integration exclusions as last read, while fresh; else ``None``."""
+    import time
+
+    cached = _integration_exclusions_cache
+    if cached is None or time.monotonic() - cached[0] > EXCLUSIONS_TTL_SECONDS:
+        return None
+    return cached[1], cached[2]
+
+
+def remember_integration_exclusions(organization_id: Any, excluded: dict[str, set[str]]) -> None:
+    """Keep the integration exclusions just read for :data:`EXCLUSIONS_TTL_SECONDS`."""
+    import time
+
+    global _integration_exclusions_cache
+    _integration_exclusions_cache = (time.monotonic(), organization_id, excluded)
+
+
+def integration_excluded(
+    excluded: dict[str, set[str]], provider: str, kind: str, name: str, integration_id: str | None
+) -> bool:
+    """Whether the delivery of *integration_id* records nothing for the source ``provider:kind[:name]`` (#2736)."""
+    if not integration_id:
+        return False
+    return str(integration_id).lower() in excluded.get(source_key(provider, kind, name), set())
+
+
+#: Seconds between two writes of one integration's last delivery: a catch-up storm writes it once a minute.
+DELIVERY_WRITE_SECONDS = 60.0
+_delivery_written: dict[tuple[str, str], float] = {}
+
+
+async def note_delivery(provider: str, integration_id: str | None, *, session_factory: Any = None) -> bool:
+    """Stamp now as the last verified delivery of *integration_id* for *provider* (#2736); never raises.
+
+    Written at most once per :data:`DELIVERY_WRITE_SECONDS` per integration and pod, so a storm
+    of deliveries costs one upsert a minute. ``True`` when the row was written.
+    """
+    import time
+
+    if not integration_id:
+        return False
+    key = (provider, str(integration_id).lower())
+    now = time.monotonic()
+    last = _delivery_written.get(key)
+    if last is not None and now - last < DELIVERY_WRITE_SECONDS:
+        return False
+    _delivery_written[key] = now
+    from datetime import UTC, datetime
+
+    from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+    from app.core.database import async_session
+    from app.models.ctem_integration_delivery import CtemIntegrationDelivery
+
+    stamp = datetime.now(UTC)
+    statement = pg_insert(CtemIntegrationDelivery).values(
+        provider=key[0], integration_id=key[1], last_delivery_at=stamp
+    )
+    statement = statement.on_conflict_do_update(
+        index_elements=["provider", "integration_id"], set_={"last_delivery_at": stamp}
+    )
+    try:
+        async with (session_factory or async_session)() as db:
+            await db.execute(statement)
+            await db.commit()
+    except Exception:
+        logger.warning("CTEM signal sources: last delivery of %s %s not stored", provider, key[1], exc_info=True)
+        _delivery_written.pop(key, None)
+        return False
+    return True
+
+
+def forget_deliveries() -> None:
+    """Drop the per-pod write throttle of :func:`note_delivery` (tests)."""
+    _delivery_written.clear()
+
+
+async def last_deliveries(db: AsyncSession, providers: Any) -> dict[tuple[str, str], str]:
+    """``(provider, integration_id)`` to the ISO time of its last verified delivery (#2736)."""
+    from app.models.ctem_integration_delivery import CtemIntegrationDelivery
+
+    rows = (
+        await db.execute(
+            select(
+                CtemIntegrationDelivery.provider,
+                CtemIntegrationDelivery.integration_id,
+                CtemIntegrationDelivery.last_delivery_at,
+            ).where(CtemIntegrationDelivery.provider.in_(list(providers)))
+        )
+    ).all()
+    return {(provider, integration_id): at.isoformat() for provider, integration_id, at in rows}
+
+
+async def provider_integrations(db: AsyncSession, user_id: Any) -> dict[str, list[dict[str, Any]]]:
+    """Per provider of a signal source, the integrations its sources read, visible to the caller (#2736).
+
+    One entry each: ``id``, ``name``, ``status`` (the integration's), ``webhook_secret_set`` (a
+    delivery is trusted with a signal only when signed with it) and ``last_delivery_at`` (the ISO
+    time of its last verified delivery, :func:`note_delivery`; ``None`` before any). A provider
+    whose OAuth default app is configured also lists that app under
+    :data:`OAUTH_DEFAULT_INTEGRATION`: the provider-level webhook route delivers on it.
+    """
+    from app.api.v1.helpers import integration_visible_filter
+    from app.models.integration import Integration
+    from app.models.oauth_default import OAuthDefault
+    from app.services.trigger_provisioning import webhook_secret_state
+
+    providers = sorted({s.provider for sources in PATH_SOURCES.values() for s in sources})
+    rows = (
+        (
+            await db.execute(
+                select(Integration)
+                .where(Integration.provider.in_(providers), await integration_visible_filter(db, user_id))
+                .order_by(Integration.created_at)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    delivered = await last_deliveries(db, providers)
+    out: dict[str, list[dict[str, Any]]] = {}
+    for integration in rows:
+        state = await webhook_secret_state(integration)
+        out.setdefault(integration.provider, []).append(
+            {
+                "id": str(integration.id),
+                "name": integration.name,
+                "status": integration.status,
+                "webhook_secret_set": state.startswith("set"),
+                "last_delivery_at": delivered.get((integration.provider, str(integration.id).lower())),
+            }
+        )
+    defaults = (await db.execute(select(OAuthDefault).where(OAuthDefault.provider.in_(providers)))).scalars().all()
+    for default in defaults:
+        state = await webhook_secret_state(default)
+        out.setdefault(default.provider, []).append(
+            {
+                "id": OAUTH_DEFAULT_INTEGRATION,
+                "name": "OAuth default app",
+                "status": "connected",
+                "webhook_secret_set": state.startswith("set"),
+                "last_delivery_at": delivered.get((default.provider, OAUTH_DEFAULT_INTEGRATION)),
+            }
+        )
+    return out
+
+
 def is_excluded(excluded: dict[str, set[tuple[str, ...]]], path: str, provider: str, kind: str, name: str = "") -> bool:
     """Whether ``provider:kind`` (``provider:kind:name`` for a named source, #2436) is excluded from *path*."""
     return _key_tuple(source_key(provider, kind, name)) in excluded.get(path, set())
+
+
+def reader_excluded(excluded: dict[str, set[tuple[str, ...]]], path: str, provider: str) -> bool:
+    """Whether the cases recompute's reader of *provider* records nothing on *path*.
+
+    Off when its own ``provider:cases_reader`` source is excluded, or when the path is off for the
+    provider: every other source of that provider on the path excluded ("Not used here").
+    """
+    if is_excluded(excluded, path, provider, "cases_reader"):
+        return True
+    others = [s for s in PATH_SOURCES.get(path, ()) if s.provider == provider and s.kind != "cases_reader"]
+    return bool(others) and all(is_excluded(excluded, path, s.provider, s.kind, s.name) for s in others)
+
+
+def reader_pairs(connected: Any) -> set[tuple[str, str]]:
+    """The ``(provider, "cases_reader")`` sources bound for the connected *providers*.
+
+    The cases recompute reads a connected provider's open issues with nothing to set up in its
+    platform, so its reader is on as soon as the provider is connected; only an exclusion on a
+    path turns it off there ("Not used here"). It never reads Not set up (UX round 1 on #2592, B1).
+    """
+    readers = {s.provider for row in PATH_SOURCES.values() for s in row if s.kind == "cases_reader"}
+    return {(provider, "cases_reader") for provider in connected if provider in readers}
 
 
 def _connected_ids(rows: list[tuple[Any, str]]) -> dict[str, set[str]]:
@@ -425,6 +692,9 @@ async def bound_sources(db: AsyncSession, user_id: Any) -> BoundSources:
     ).all()
     connected = _connected_ids([(r[0], r[1]) for r in rows])
     bound = BoundSources((p, "listener") for p in connected)
+    bound.update(reader_pairs(connected))
+    # #2642: the inventory evaluation reads XTM One's own records: no integration, always on.
+    bound.add(INVENTORY_PASS)
 
     primary = await get_primary(db)
     if primary is not None:
@@ -432,6 +702,7 @@ async def bound_sources(db: AsyncSession, user_id: Any) -> BoundSources:
         version = await org_context.current_version(db, primary.id)
         profile = org_context.parse_profile(version.profile if version else {})
         bound.excluded = parse_excluded(profile)
+        bound.excluded_integrations = parse_excluded_integrations(profile)
         surface = profile.attack_surface
         ids = {i for i in [surface.integration, *surface.integrations] if i}
         for provider in ATTACK_SURFACE_PROVIDERS:
@@ -443,8 +714,15 @@ async def bound_sources(db: AsyncSession, user_id: Any) -> BoundSources:
         state, picked = evidence_health.resolve_pass(
             profile.evidence_health, await evidence_health.connected_integration_ids(db)
         )
+        # #2739: a run-as user who cannot read the integration is the pass's error, with its reason.
+        refusal = await evidence_health.run_as_refusal(db, profile.evidence_health, picked) if state == evidence_health.PASS_ON else None
         for provider in EVIDENCE_HEALTH_PROVIDERS:
-            if state == evidence_health.PASS_ON and picked in platform.get(provider, set()):
+            if refusal and picked in platform.get(provider, set()):
+                from app.services.ctem_platform_sources import error_detail
+
+                bound.error[(provider, "pass")] = 1
+                bound.error_details[(provider, "pass")] = [error_detail(picked, refusal, None, enabled=True)]
+            elif state == evidence_health.PASS_ON and picked in platform.get(provider, set()):
                 bound.add((provider, "pass"))
             elif state != evidence_health.PASS_NONE and platform.get(provider):
                 bound.off.add((provider, "pass"))
@@ -454,7 +732,14 @@ async def bound_sources(db: AsyncSession, user_id: Any) -> BoundSources:
     for pair in PROVISIONED_PAIRS:
         bound.discard(pair)
     turned_off: set[tuple[str, str]] = set()
-    provisioned = await provisioned_pairs(db, connected, errors=bound.error, turned_off=turned_off)
+    provisioned = await provisioned_pairs(
+        db,
+        connected,
+        errors=bound.error,
+        turned_off=turned_off,
+        details=bound.error_details,
+        not_configured=bound.not_configured,
+    )
     bound.update(provisioned)
     # A source an administrator switched off reads Off, as its switch does (#2436, Sam 26 Nov 2026).
     bound.off |= {pair for pair in turned_off if pair not in bound and pair not in bound.error}
@@ -494,6 +779,8 @@ async def provisioned_pairs(
     *,
     errors: dict[tuple[str, str], int] | None = None,
     turned_off: set[tuple[str, str]] | None = None,
+    details: dict[tuple[str, str], list[dict[str, Any]]] | None = None,
+    not_configured: set[tuple[str, str]] | None = None,
 ) -> set[tuple[str, str]]:
     """The provisioned sources on the caller's connected integrations: platform sources, then the
     assignments that still hold a provisioned trigger until the migration moves them (#2434).
@@ -502,10 +789,15 @@ async def provisioned_pairs(
     reads ``error`` (``ctem_platform_sources.status_of``: enabled and not provisioned, or a refused enable).
     *turned_off*, when given, receives the sources whose platform source exists switched off. An
     integration with a platform source row is read from that row alone: an assignment trigger left on
-    it never makes a source switched off read on (#2436, Sam 26 Nov 2026)."""
+    it never makes a source switched off read on (#2436, Sam 26 Nov 2026).
+
+    *details*, when given, receives per source in error one entry per integration: its reason, reason
+    code, last attempt and fix (``ctem_platform_sources.error_detail``, #2637). A source switched off
+    after a refused enable for a missing setting (``CONFIGURATION_CODES``) is never an error: it goes
+    to *not_configured* when given, and reads Not configured (#2637)."""
     from app.models.assignment import Assignment
     from app.models.ctem_signal_source import CtemSignalSource
-    from app.services.ctem_platform_sources import is_connected, status_of
+    from app.services.ctem_platform_sources import error_detail, is_connected, status_of
     from app.services.openaev_trigger_provisioning import STATE_KEY as OPENAEV_STATE_KEY
     from app.services.opencti_trigger_provisioning import STATE_KEY as OPENCTI_STATE_KEY
 
@@ -528,12 +820,20 @@ async def provisioned_pairs(
         if str(integration_id) not in connected.get(provider, set()):
             continue
         owned.add((provider, kind, str(integration_id)))
-        status = status_of(SimpleNamespace(enabled=enabled, state=state))[0]
+        status, reason = status_of(SimpleNamespace(enabled=enabled, state=state))
         if enabled and is_connected(state):
             out.add((provider, kind))
+        elif status == "not_configured":
+            # Switched off for a missing setting: Not configured, never Error (#2637).
+            if not_configured is not None:
+                not_configured.add((provider, kind))
         elif status == "error":
             if errors is not None:
                 errors[(provider, kind)] = errors.get((provider, kind), 0) + 1
+            if details is not None:
+                details.setdefault((provider, kind), []).append(
+                    error_detail(str(integration_id), reason, state, enabled=bool(enabled))
+                )
         elif not enabled and turned_off is not None:
             turned_off.add((provider, kind))
     configs = (

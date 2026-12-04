@@ -18,7 +18,7 @@
  * An observer of the case events (`trigger_config.role`, #2054) is never named.
  * Calls to action are DS buttons; no inline link in the secondary colour.
  */
-import { useState, type ComponentProps } from "react";
+import { useLayoutEffect, useRef, useState, type ComponentProps } from "react";
 import { useNavigate } from "react-router-dom";
 import { Icon } from "@filigran/design-system";
 import { AiDisabledTip } from "@/components/ui/ai-disabled";
@@ -42,7 +42,10 @@ import { timelineOutcome, type TimelineOutcome } from "@/lib/ctem-fleet-timeline
 import { workItemPath } from "@/lib/task-routes";
 import { cn } from "@/lib/utils";
 import { GATE_LABEL } from "./case-gates";
+import { focusGateDecision, gateDecisionDirection, useGateAnswerState, useGateDecisionItem } from "./CaseGateDecision";
 import type { CaseAutomation, CaseLoopWait, CaseWork } from "./case-workers";
+import { useOpenCaseDecision } from "./CaseDecisionDialog";
+import { caseCatchUpAsked, caseCatchUpHint, caseCatchUpLabel } from "./case-catch-up";
 
 interface CaseWorkCardProps {
   work: CaseWork;
@@ -342,6 +345,23 @@ function LoopRow({ testId, children }: { testId: string; children: React.ReactNo
 function LoopState({ wait, last, unknownAgent }: { wait: CaseLoopWait; last: CtemCaseRun | null; unknownAgent: string }) {
   const { t_i18n, intl } = useFormatter();
   const navigate = useNavigate();
+  const gateWait = wait.kind === "gate" ? wait : null;
+  // Readable, the decision's card is on this page (the waiting card or its section): point to it, never away.
+  // On the case page a decision opens over the case (#3021); elsewhere on the Work items screen.
+  const openDecision = useOpenCaseDecision();
+  const openWorkItem = (id: string) => (openDecision ? openDecision(id) : navigate(workItemPath(id)));
+  const { item: decisionInPage } = useGateDecisionItem({ work_item_id: gateWait?.workItemId ?? null }, !!gateWait?.workItemId);
+  // Answered and being applied (#2746): neither "Answer on this page" nor a link to a decision that is no longer open.
+  const answered = useGateAnswerState({ work_item_id: gateWait?.workItemId ?? null }, !!gateWait?.workItemId);
+  // The arrow points where the card is: the page's waiting card sits above this row, a section's card below.
+  const answerRef = useRef<HTMLButtonElement>(null);
+  const [answerDirection, setAnswerDirection] = useState<"up" | "down">("down");
+  const waitGate = gateWait?.gate ?? null;
+  useLayoutEffect(() => {
+    if (!waitGate || !decisionInPage) return;
+    const direction = gateDecisionDirection(waitGate, answerRef.current);
+    if (direction) setAnswerDirection(direction);
+  }, [waitGate, decisionInPage]);
   const outcome = last ? timelineOutcome(last.outcome, last.status) : null;
   const ended = last ? (last.completed_at ?? last.created_at) : null;
   return (
@@ -350,11 +370,34 @@ function LoopState({ wait, last, unknownAgent }: { wait: CaseLoopWait; last: Cte
         <LoopRow testId="ctem-case-work-gate">
           <span className="flex min-w-0 flex-col">
             <span className="content-compact text-default-secondary">{t_i18n("Waits for a decision")}</span>
-            <span className="font-medium content-base">{t_i18n(GATE_LABEL[wait.gate] ?? "A decision")}</span>
+            <span className="font-medium content-base">
+              {wait.title ? t_i18n("Waiting for: {decision}", { decision: wait.title }) : t_i18n(GATE_LABEL[wait.gate] ?? "A decision")}
+            </span>
           </span>
-          {wait.workItemId && (
-            <Button variant="outline" size="sm" className="gap-1.5" onClick={() => navigate(workItemPath(wait.workItemId!))}>
-              <Icon name="external-link" size={16} />
+          {wait.workItemId && decisionInPage && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="gap-1.5"
+              ref={answerRef}
+              data-testid="ctem-case-work-gate-answer"
+              data-direction={answerDirection}
+              onClick={() => {
+                if (!focusGateDecision(wait.gate)) openWorkItem(wait.workItemId!);
+              }}
+            >
+              <Icon name={answerDirection === "up" ? "arrow-up" : "arrow-down"} size={16} aria-hidden />
+              {t_i18n("Answer on this page")}
+            </Button>
+          )}
+          {answered && (
+            <span className="content-compact text-default-secondary" data-testid="ctem-case-work-gate-applying">
+              {t_i18n("Decision recorded. The loop is applying it.")}
+            </span>
+          )}
+          {wait.workItemId && !decisionInPage && !answered && (
+            <Button variant="outline" size="sm" className="gap-1.5" onClick={() => openWorkItem(wait.workItemId!)}>
+              <Icon name={openDecision ? "maximize-2" : "external-link"} size={16} aria-hidden />
               {t_i18n("Open the decision")}
             </Button>
           )}
@@ -406,9 +449,15 @@ function WorkedBy({ work, wait }: { work: Extract<CaseWork, { kind: "running" | 
           : t_i18n("Running since {since}", { since: intl.formatDate(run!.created_at, { dateStyle: "medium", timeStyle: "short" }) })
         : wait.kind === "gate"
           ? t_i18n("Waits for a person")
-          : wait.kind === "stage"
-            ? t_i18n(STAGE_WAIT_LABELS[wait.state])
-            : t_i18n("Waits for the next case event.");
+          : wait.kind === "catch_up"
+            ? caseCatchUpLabel(wait.reading, t_i18n)
+            : wait.kind === "stage"
+              ? t_i18n(STAGE_WAIT_LABELS[wait.state])
+              : t_i18n("Waits for the next case event.");
+  // A New case in the catch-up backlog (#2811): the estimated pass and the order rule, and the asks made with no run.
+  const catchUp = work.kind === "on" && wait.kind === "catch_up" ? wait.reading : null;
+  const catchUpHint = catchUp ? caseCatchUpHint(catchUp, t_i18n) : null;
+  const catchUpAsked = catchUp ? caseCatchUpAsked(catchUp, t_i18n) : null;
   return (
     <Card data-testid="ctem-case-work" data-state={work.kind}>
       <CardContent className="flex flex-col gap-4 p-4">
@@ -421,11 +470,21 @@ function WorkedBy({ work, wait }: { work: Extract<CaseWork, { kind: "running" | 
                 <MoreWorkers others={others} unknownAgent={unknownAgent} />
               </span>
               <span
-                className={work.kind === "failed" ? "content-compact text-feedback-error-primary" : "content-compact text-default-secondary"}
+                className={
+                  work.kind === "failed" || catchUp?.kind === "spent"
+                    ? cn("content-compact", work.kind === "failed" ? "text-feedback-error-primary" : "text-feedback-warning-primary")
+                    : "content-compact text-default-secondary"
+                }
                 data-testid="ctem-case-work-state"
+                data-catch-up={catchUp?.kind}
               >
                 {state}
               </span>
+              {catchUpHint && (
+                <span className="content-compact text-default-secondary" data-testid="ctem-case-work-catch-up">
+                  {catchUpAsked ? `${catchUpHint} ${catchUpAsked}.` : catchUpHint}
+                </span>
+              )}
             </span>
           </span>
           {run && (

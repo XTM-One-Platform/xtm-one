@@ -6,6 +6,7 @@ its oldest items instead of passing the hard limit; the archive retention
 sweep drops platform-archived items past ``shared_state_archive_retention_days``.
 """
 
+import random
 import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -114,6 +115,7 @@ async def test_an_archive_write_stamps_its_items_and_drops_the_oldest_past_the_h
         writer=COMPANY_AGENT,
         is_company_managed=True,
         archive=True,
+        archive_evict=True,
     )
     runs = out["value"]["runs"]
     assert value_size(out["value"]) <= 600
@@ -138,6 +140,7 @@ async def test_an_archive_write_never_drops_the_items_it_archives(monkeypatch, l
         writer=COMPANY_AGENT,
         is_company_managed=True,
         archive=True,
+        archive_evict=True,
     )
     assert [g["n"] for g in out["value"]["gaps"]] == [100, 101, 102, 103, 104]
     assert value_size(out["value"]) <= 900
@@ -160,6 +163,157 @@ async def test_an_archive_write_that_cannot_fit_is_refused_and_commits_nothing(m
             archive=True,
         )
     assert session.committed is False
+
+
+@pytest.mark.asyncio
+async def test_an_archive_write_that_would_evict_is_refused_by_default_and_commits_nothing(monkeypatch, limits):
+    """#2859: an explicit archive write never evicts what the archive holds silently."""
+    limits(0, 60_000)
+    first = {"source_key": "src", "fields": {"a": "x" * 49_000}, ARCHIVE_STAMP: "2026-11-27T00:00:00+00:00"}
+    session = _Session(_state({"entries": [first]}))
+    monkeypatch.setattr("app.core.database.async_session", lambda: session)
+    with pytest.raises(ValueError) as refused:
+        await shared_state_service.upsert_state(
+            user_id=str(uuid.uuid4()),
+            key="arc",
+            append={"entries": [{"source_key": "src", "fields": {"b": "y" * 21_000}}]},
+            writer=COMPANY_AGENT,
+            is_company_managed=True,
+            archive=True,
+        )
+    message = str(refused.value)
+    assert "hard limit 60000" in message and "1 oldest item(s)" in message
+    assert "archive_evict=true" in message and "new archive_key" in message
+    assert session.committed is False
+
+
+@pytest.mark.asyncio
+async def test_an_accepted_eviction_is_counted_and_noted_on_the_archive(monkeypatch, limits):
+    limits(0, 60_000)
+    first = {"source_key": "src", "fields": {"a": "x" * 49_000}, ARCHIVE_STAMP: "2026-11-27T00:00:00+00:00"}
+    state = _state({"entries": [first]})
+    session = _Session(state)
+    monkeypatch.setattr("app.core.database.async_session", lambda: session)
+    out = await shared_state_service.upsert_state(
+        user_id=str(uuid.uuid4()),
+        key="arc",
+        append={"entries": [{"source_key": "src", "fields": {"b": "y" * 21_000}}]},
+        writer=COMPANY_AGENT,
+        is_company_managed=True,
+        archive=True,
+        archive_evict=True,
+    )
+    assert out["archive_trimmed"] == 1
+    assert out["archive_trimmed_chars"] == value_size(first)
+    assert [e["fields"].keys() for e in out["value"]["entries"]] == [{"b": 0}.keys()]
+    note = state.notes[-1]["note"]
+    assert note.startswith("evicted 1 oldest item(s)") and "src 2026-11-27T00:00:00+00:00" in note
+
+
+class _FixedNow(datetime):
+    @classmethod
+    def now(cls, tz=None):
+        return datetime(2026, 12, 1, 12, 0, 0, 123456, tzinfo=tz or UTC)
+
+
+def _emptied_list_archive():
+    """An archive whose first eviction empties a list: one unstamped entry, stamped checks."""
+    entry = {"source_key": "src", "fields": {"a": "e" * 300}}
+    checks = [{"n": i, "text": "c" * 200, ARCHIVE_STAMP: f"2026-11-{10 + i:02d}T00:00:00+00:00"} for i in range(5)]
+    return entry, checks
+
+
+def _overflow_by_emptied_entry_plus_one(monkeypatch, limits, entry, checks, appended):
+    """Set the hard limit so the archive write overflows by exactly value_size(entry) + 1."""
+    monkeypatch.setattr(shared_state_service, "datetime", _FixedNow)
+    stamped = {**appended, ARCHIVE_STAMP: _FixedNow.now(UTC).isoformat()}
+    full = {"entries": [entry], "checks": [*checks, stamped]}
+    limits(0, value_size(full) - value_size(entry) - 1)
+
+
+@pytest.mark.asyncio
+async def test_an_eviction_that_empties_a_list_still_fits_the_hard_limit(monkeypatch, limits):
+    """#3342: the drop that empties a list saves no separator; the trim measures again."""
+    entry, checks = _emptied_list_archive()
+    appended = {"n": 100, "text": "a" * 200}
+    _overflow_by_emptied_entry_plus_one(monkeypatch, limits, entry, checks, appended)
+    hard = shared_state_service.settings.shared_state_value_hard_limit_chars
+    state = _state({"entries": [entry], "checks": list(checks)})
+    session = _Session(state)
+    monkeypatch.setattr("app.core.database.async_session", lambda: session)
+    out = await shared_state_service.upsert_state(
+        user_id=str(uuid.uuid4()),
+        key="arc",
+        append={"checks": [appended]},
+        writer=COMPANY_AGENT,
+        is_company_managed=True,
+        archive=True,
+        archive_evict=True,
+    )
+    assert session.committed is True
+    assert value_size(out["value"]) <= hard
+    assert out["value"]["entries"] == []
+    assert [c["n"] for c in out["value"]["checks"]] == [1, 2, 3, 4, 100]
+    assert out["archive_trimmed"] == 2
+    note = state.notes[-1]["note"]
+    assert note.startswith("evicted 2 oldest item(s)")
+    assert "src - " in note and "2026-11-10T00:00:00+00:00" in note
+
+
+@pytest.mark.asyncio
+async def test_an_eviction_that_empties_a_list_is_still_refused_without_archive_evict(monkeypatch, limits):
+    entry, checks = _emptied_list_archive()
+    appended = {"n": 100, "text": "a" * 200}
+    _overflow_by_emptied_entry_plus_one(monkeypatch, limits, entry, checks, appended)
+    session = _Session(_state({"entries": [entry], "checks": list(checks)}))
+    monkeypatch.setattr("app.core.database.async_session", lambda: session)
+    with pytest.raises(ValueError) as refused:
+        await shared_state_service.upsert_state(
+            user_id=str(uuid.uuid4()),
+            key="arc",
+            append={"checks": [appended]},
+            writer=COMPANY_AGENT,
+            is_company_managed=True,
+            archive=True,
+        )
+    assert "archive_evict=true" in str(refused.value)
+    assert session.committed is False
+
+
+def _random_archive(rng: random.Random) -> tuple[dict, dict[str, int]]:
+    value: dict = {}
+    appended: dict[str, int] = {}
+    for name in rng.sample(["checks", "entries", "runs", "gaps"], rng.randint(1, 4)):
+        items = []
+        for i in range(rng.randint(0, 40)):
+            item = {"n": i, "text": "x" * rng.randint(0, 120)}
+            if rng.random() < 0.8:
+                item[ARCHIVE_STAMP] = f"2026-11-{rng.randint(1, 28):02d}T00:00:00+00:00"
+            items.append(item)
+        fresh = rng.randint(0, 2)
+        items.extend({"n": 1000 + j, "text": "y" * rng.randint(0, 60)} for j in range(fresh))
+        value[name] = items
+        appended[name] = fresh
+    return value, appended
+
+
+def test_the_archive_trim_never_leaves_a_value_over_the_hard_limit(limits):
+    """#3342 property: whatever the archive, the trim fits the hard limit or raises."""
+    rng = random.Random(3342)  # noqa: S311 - a seeded test fixture, not cryptography
+    for _ in range(400):
+        value, appended = _random_archive(rng)
+        size = value_size(value)
+        hard = rng.randint(max(1, size // 3), size + 10) if size else 1
+        limits(0, hard)
+        fresh = {name: items[len(items) - appended[name] :] for name, items in value.items()}
+        try:
+            shared_state_service._trim_to_hard_limit(value, appended)
+        except ValueError as exc:
+            assert "cannot hold these items" in str(exc)
+            continue
+        assert value_size(value) <= hard
+        for name, items in fresh.items():
+            assert value[name][len(value[name]) - len(items) :] == items or not items
 
 
 def test_drop_archived_before_keeps_unstamped_and_recent_items():

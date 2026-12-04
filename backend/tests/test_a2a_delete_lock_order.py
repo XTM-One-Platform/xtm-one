@@ -152,7 +152,7 @@ def _stub_run_cleanup(monkeypatch, db: _Recorder) -> None:
         db.log.append("update sub_agent_tasks")
         return 0
 
-    monkeypatch.setattr("app.services.file_cleanup.delete_file_attachments", _files)
+    monkeypatch.setattr("app.services.file_cleanup.delete_run_files", _files)
     monkeypatch.setattr("app.services.orchestration_engine.cancel_executions_for_runs", _executions)
     monkeypatch.setattr("app.services.sub_agent.mark_sub_agent_tasks_cancelled_for_runs", _sub_agent_tasks)
 

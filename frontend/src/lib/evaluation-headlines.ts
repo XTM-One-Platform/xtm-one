@@ -313,7 +313,7 @@ const METRIC_REASON_LABELS = {
   configuration_error: "The expected answer or the scoring settings cannot be used.",
   extraction_failed: "The answer could not be extracted for scoring.",
   agent_run_failed: "The agent's run failed, so it gave no answer.",
-  platform_error: "The platform could not run the agent.",
+  platform_error: "The platform could not run the agent, or refused some of its model calls.",
   scoring_error: "Scoring failed on this entry; the answer and the judge's verdict are kept.",
 } as const;
 

@@ -171,15 +171,28 @@ _HIDDEN_KEY = (
 )
 
 
-async def _key_held_out_of_sight(db, uid: uuid.UUID | None, key: str) -> bool:
-    """Whether the user scope's unique ``(user_id, key)`` slot is taken by an
-    entry the agent's lookup could not reach (its owner agent keeps it out)."""
-    if uid is None:
+async def _key_held_out_of_sight(
+    db: AsyncSession, uid: uuid.UUID | None, key: str, owner_agent_id: uuid.UUID | None = None
+) -> bool:
+    """Whether a unique slot of *key* is taken by an entry the agent's lookup
+    could not reach (its owner agent keeps it out): the user scope's
+    ``(user_id, key)`` or the company-managed ``(owner_agent_id, key)``."""
+    slots = []
+    if uid is not None:
+        slots.append(SharedState.user_id == uid)
+    if owner_agent_id is not None:
+        slots.append(
+            and_(
+                SharedState.is_company_managed.is_(True),
+                SharedState.owner_agent_id == owner_agent_id,
+            )
+        )
+    if not slots:
         return False
     return (
         await db.execute(
             select(SharedState.id).where(
-                SharedState.user_id == uid,
+                or_(*slots),
                 SharedState.key == key,
                 SharedState.workspace_id.is_(None),
             )
@@ -319,7 +332,7 @@ def size_warning(value: object) -> str | None:
     )
 
 
-def _trim_to_hard_limit(value: dict, appended: dict[str, int]) -> int:
+def _trim_to_hard_limit(value: dict[str, Any], appended: dict[str, int], evicted: list[Any] | None = None) -> int:
     """Drop the oldest items an archive already held until *value* fits the hard limit.
 
     Used on an archive write, so an archive never outgrows the limit. Every
@@ -331,8 +344,10 @@ def _trim_to_hard_limit(value: dict, appended: dict[str, int]) -> int:
     the caller asked to keep). Answers the count dropped; raises ``ValueError``
     when the archive cannot fit without dropping what this write archives, so
     the archive write, and the write of the source behind it, are refused.
+    *evicted*, when given, receives every item dropped (#2859), so the caller
+    can refuse the eviction or report it.
     """
-    trimmed = _trim_archive_lists(value, appended)
+    trimmed = _trim_archive_lists(value, appended, evicted)
     hard = settings.shared_state_value_hard_limit_chars
     if not hard or hard <= 0:
         return trimmed
@@ -349,11 +364,19 @@ def _trim_to_hard_limit(value: dict, appended: dict[str, int]) -> int:
             candidates.append((stamp if isinstance(stamp, str) else "", name, index))
     candidates.sort()
     cut: dict[str, set[int]] = {}
-    for _stamp, name, index in candidates:
-        if excess <= 0:
+    position = 0
+    while True:
+        # Each drop is estimated as the item and its ", " separator; the drop
+        # that empties a list saves no separator, so the size is measured again
+        # after each pass and the next oldest items go until it really fits (#3342).
+        while excess > 0 and position < len(candidates):
+            _stamp, name, index = candidates[position]
+            position += 1
+            excess -= value_size(value[name][index]) + 2
+            cut.setdefault(name, set()).add(index)
+        excess = value_size(_without_indexes(value, cut)) - hard
+        if excess <= 0 or position >= len(candidates):
             break
-        excess -= value_size(value[name][index]) + 2
-        cut.setdefault(name, set()).add(index)
     if excess > 0:
         raise ValueError(
             "the archive cannot hold these items under the hard limit of "
@@ -361,15 +384,26 @@ def _trim_to_hard_limit(value: dict, appended: dict[str, int]) -> int:
             "nothing was written: archive fewer items per write, or to a new archive key"
         )
     for name, indexes in cut.items():
+        if evicted is not None:
+            evicted.extend(item for i, item in enumerate(value[name]) if i in indexes)
         value[name] = [item for i, item in enumerate(value[name]) if i not in indexes]
     return trimmed + sum(len(indexes) for indexes in cut.values())
 
 
-def _trim_archive_lists(value: dict[str, object], appended: dict[str, int]) -> int:
+def _without_indexes(value: dict[str, Any], cut: dict[str, set[int]]) -> dict[str, Any]:
+    """*value* with the items at the *cut* indexes of each list left out, key order kept."""
+    return {
+        name: [item for i, item in enumerate(items) if i not in cut[name]] if name in cut else items
+        for name, items in value.items()
+    }
+
+
+def _trim_archive_lists(value: dict[str, object], appended: dict[str, int], evicted: list[Any] | None = None) -> int:
     """Drop the oldest items of each archive list past ``shared_state_list_max_items``.
 
     An archive is bounded in items as well as in size (#11696): the items this
-    write archives are kept, the oldest ones before them go first.
+    write archives are kept, the oldest ones before them go first. *evicted*,
+    when given, receives the items dropped (#2859).
     """
     cap = settings.shared_state_list_max_items
     if not cap or cap <= 0:
@@ -380,8 +414,39 @@ def _trim_archive_lists(value: dict[str, object], appended: dict[str, int]) -> i
             continue
         keep = max(cap, min(len(items), appended.get(name, 0)))
         dropped += len(items) - keep
+        if evicted is not None:
+            evicted.extend(items[: len(items) - keep])
         value[name] = items[len(items) - keep :]
     return dropped
+
+
+def archive_eviction_refusal(size: int, evicted: Sequence[Any]) -> str:
+    """The refusal of an archive write that would evict what the archive already holds (#2859)."""
+    chars = sum(value_size(item) for item in evicted)
+    return (
+        f"the archive holds {size} characters; fitting this write under its caps "
+        f"(hard limit {settings.shared_state_value_hard_limit_chars} characters, "
+        f"{settings.shared_state_list_max_items} items per list) would evict its "
+        f"{len(evicted)} oldest item(s) ({chars} characters); nothing was written and the "
+        "source is untouched: archive to a new archive_key, or pass archive_evict=true to "
+        "accept the loss"
+    )
+
+
+def archive_eviction_note(evicted: Sequence[Any]) -> str:
+    """The archive's note naming each item an accepted eviction dropped (#2859)."""
+    parts = []
+    for item in evicted:
+        if isinstance(item, dict):
+            source = item.get("source_key") or "-"
+            at = item.get("archived_at") or item.get(ARCHIVE_STAMP) or "-"
+        else:
+            source, at = "-", "-"
+        parts.append(f"{source} {at} {value_size(item)} chars")
+    chars = sum(value_size(item) for item in evicted)
+    return (
+        f"evicted {len(evicted)} oldest item(s) ({chars} characters) to fit, archive_evict accepted: {'; '.join(parts)}"
+    )
 
 
 def compact_value(value: dict[str, object]) -> tuple[dict[str, object], int]:
@@ -2063,8 +2128,15 @@ def _visible_state_query(
     key: str,
     workspace_ids: Sequence[uuid.UUID] | None = None,
     reader: CompanyManagedWriter | None = None,
+    prefer_workspace_id: uuid.UUID | None = None,
 ):
     """Deterministic single-row lookup by key in the visible scope.
+
+    *prefer_workspace_id* is the workspace of the acting agent's home fleet
+    (#3607): a row filed there wins over the caller's own unfiled row, so every
+    run of a fleet member reads the one entry the fleet shares whatever person
+    it acts for, and an entry created before the filing is still found when no
+    filed one exists.
 
     A workspace-scoped read arrives with the namespaced key
     (``workspace:<id>:<key>``), so the namespace narrows it to one workspace
@@ -2096,6 +2168,8 @@ def _visible_state_query(
         # would render as ``user_id IS NULL`` and wrongly float an
         # anonymously-created row above a newer, identified-creator company-managed
         # row for the same key. Order by recency alone.
+        if prefer_workspace_id is not None:
+            return stmt.order_by(_home_first(prefer_workspace_id), SharedState.updated_at.desc()).limit(1)
         return stmt.order_by(SharedState.updated_at.desc()).limit(1)
     # ``case`` yields 0 for the caller's own rows and 1 otherwise (never NULL), so
     # the sort is total and own-first regardless of the DB's NULL-ordering default.
@@ -2106,13 +2180,27 @@ def _visible_state_query(
         # fleet's company-managed entry in the context that wrote it.
         managed_first = sa_case((SharedState.is_company_managed.is_(True), 0), else_=1)
         return stmt.order_by(managed_first, own_first, SharedState.updated_at.desc()).limit(1)
+    if prefer_workspace_id is not None:
+        return stmt.order_by(_home_first(prefer_workspace_id), own_first, SharedState.updated_at.desc()).limit(1)
     return stmt.order_by(own_first, SharedState.updated_at.desc()).limit(1)
 
 
+def _home_first(workspace_id: uuid.UUID) -> Any:
+    """0 for a row filed in *workspace_id*, 1 otherwise (never NULL): the home fleet's row first."""
+    return sa_case((SharedState.workspace_id == workspace_id, 0), else_=1)
+
+
 async def get_state(
-    *, user_id: str | None, key: str, reader: CompanyManagedWriter | None = None
+    *,
+    user_id: str | None,
+    key: str,
+    reader: CompanyManagedWriter | None = None,
+    prefer_workspace_id: uuid.UUID | None = None,
 ) -> dict | None:
     """Fetch a shared-state entry by its exact key (visible scope).
+
+    *prefer_workspace_id*: the acting agent's home fleet workspace, whose row
+    wins over the caller's own unfiled one (#3607, :func:`_visible_state_query`).
 
     *reader* is the agent reading (its tools): an entry whose owner agent keeps
     it out is not found, and the entry says whether that agent may change it
@@ -2126,9 +2214,8 @@ async def get_state(
     uid = safe_uuid(user_id) if user_id else None
     async with async_session() as db:
         readable, _writable = await _workspace_tiers(db, user_id)
-        state = (
-            await db.execute(_visible_state_query(uid, key, readable, reader))
-        ).scalars().first()
+        lookup = _visible_state_query(uid, key, readable, reader, prefer_workspace_id)
+        state = (await db.execute(lookup)).scalars().first()
         if state is None:
             return None
         if reader is None:
@@ -2474,6 +2561,7 @@ async def upsert_state(
     replace_value: bool = False,
     writer: CompanyManagedWriter,
     workspace_id: uuid.UUID | None = None,
+    home_workspace_id: uuid.UUID | None = None,
     append: dict | None = None,
     remove: dict | None = None,
     keep_last: dict | None = None,
@@ -2496,6 +2584,7 @@ async def upsert_state(
     archive_fit: bool = False,
     path_appends: Sequence[tuple[Sequence[str], list[Any]]] | None = None,
     unset_guard_chars: int | None = None,
+    archive_evict: bool = False,
 ) -> dict:
     """Create or update the shared-state entry for ``key`` (idempotent).
 
@@ -2516,6 +2605,13 @@ async def upsert_state(
     ``archive_dropped``. ``archive_fit`` marks that archive write: an archive
     at its cap drops its oldest entries, the rolled ones included, instead of
     refusing (:func:`fit_archive`).
+
+    Archive evictions (#2859): an explicit archive write (``archive`` without
+    ``archive_fit``) that would drop items the archive already holds, to fit
+    the hard limit or the list cap, is refused (:func:`archive_eviction_refusal`,
+    nothing written) unless ``archive_evict``; an accepted eviction is counted
+    in ``archive_trimmed`` and ``archive_trimmed_chars`` and named in the
+    archive's notes log (:func:`archive_eviction_note`).
 
     Lifecycle (#11696): ``lease`` marks the entry a lease (default: an entry
     CREATED by ``hold="take"`` is one); a lease entry is resolved when its
@@ -2588,6 +2684,16 @@ async def upsert_state(
     and the two must agree. Writing there needs the workspace's `config` tier,
     checked against the argument AND against the row actually written.
 
+    ``home_workspace_id`` is the workspace of the acting agent's home fleet
+    (#3607), used when no ``workspace_id`` is given: the lookup prefers the
+    row filed there, then the caller's own unfiled row (an entry created
+    before the filing keeps being updated in place), and a NEW personal entry
+    is filed there when the caller holds the workspace's `config` tier, so
+    every run of the fleet member reads and writes one row whatever person it
+    acts for. Without that tier the entry stays unfiled, as before: a default
+    the caller cannot use is never a refusal. A company-managed entry is never
+    filed by default (it is already shared across people).
+
     Raises :class:`CompanyManagedWriteRefusedError` when *writer* may not create a
     company-managed entry or the key resolves to a company-managed entry it may
     not modify - never a private copy under the same key, which would split
@@ -2613,6 +2719,10 @@ async def upsert_state(
         raise ValueError(
             "a workspace entry's key must be in that workspace's namespace"
         )
+    # The home fleet's workspace applies only when nothing else names one.
+    home = home_workspace_id if workspace_id is None and not is_company_managed else None
+    # Where a NEW row goes, decided per attempt against the write tier.
+    filed_into: uuid.UUID | None = workspace_id
     uid = safe_uuid(user_id) if user_id else None
     now = datetime.now(UTC)
     normalized_status = status if status in SHARED_STATE_STATUSES else None
@@ -2624,6 +2734,8 @@ async def upsert_state(
             for name, items in append.items()
         }
     archive_trimmed: list[int] = []
+    # What an archive write evicted from the archive, and its note (#2859).
+    archive_evicted: list[Any] = []
     policy_set = None if retention is None else retention_shape(retention)
     if policy_set and policy_set.get("archive_key") == key:
         raise ValueError("retention archive_key must name another key than the entry's own")
@@ -2813,6 +2925,7 @@ async def upsert_state(
             if unset_value is not None:
                 new_value = unset_value
         archive_trimmed.clear()
+        archive_evicted.clear()
         rolled_out.clear()
         held_open.clear()
         spilled_out.clear()
@@ -2840,11 +2953,12 @@ async def upsert_state(
         if new_value is not None:
             if archive and append:
                 appended_counts = {name: len(items) for name, items in append.items()}
-                archive_trimmed.append(
-                    fit_archive(new_value, appended_counts)
-                    if archive_fit
-                    else _trim_to_hard_limit(new_value, appended_counts)
-                )
+                if archive_fit:
+                    archive_trimmed.append(fit_archive(new_value, appended_counts))
+                else:
+                    archive_trimmed.append(_trim_to_hard_limit(new_value, appended_counts, archive_evicted))
+                    if archive_evicted and not archive_evict:
+                        raise ValueError(archive_eviction_refusal(value_size(state.value), archive_evicted))
             refusal = size_limit_refusal(
                 value_size(state.value),
                 new_value,
@@ -2895,7 +3009,11 @@ async def upsert_state(
                 hold_notes.append("lease released: entry resolved")
         entries = [
             {"at": now.isoformat(), "agent_id": acting_agent_id or None, "note": text[:2000]}
-            for text in (*hold_notes, *([note] if note else []))
+            for text in (
+                *hold_notes,
+                *([note] if note else []),
+                *([archive_eviction_note(archive_evicted)] if archive_evicted else []),
+            )
         ]
         if entries:
             log = list(state.notes or [])
@@ -2955,6 +3073,8 @@ async def upsert_state(
             out["size_warning"] = warning
         if archive_trimmed and archive_trimmed[0]:
             out["archive_trimmed"] = archive_trimmed[0]
+        if archive_evicted:
+            out["archive_trimmed_chars"] = sum(value_size(item) for item in archive_evicted)
         out.update(rolled_answer)
         out.update(spilled_answer)
         out.update(overflow_answer)
@@ -2972,6 +3092,18 @@ async def upsert_state(
             out["retention_unmatched"] = unmatched
         out["size_caps"] = size_caps(state.value)
         return out
+
+    def _side_filing(state: SharedState, target: str) -> tuple[uuid.UUID | None, uuid.UUID | None]:
+        """Where a retention side write (archive, overflow) of *state* is filed (#3607).
+
+        A row filed in a workspace through the home fleet carries a key outside
+        that workspace's namespace: its side keys are filed the same way, as a
+        home fleet default, never as a named workspace the key does not match.
+        """
+        filed = state.workspace_id
+        if filed is not None and _key_workspace(normalize_correlation_key(target)) is None:
+            return None, filed
+        return filed, None
 
     async def _write_overflow(state: SharedState) -> None:
         """Write the fields the policy moved out of the items to its overflow key, before the source commits (#12177).
@@ -2995,6 +3127,7 @@ async def upsert_state(
         target = base
         for part in range(1, OVERFLOW_RESOLVE_MAX_KEYS + 1):
             target = overflow_part_key(base, part)
+            side_workspace, side_home = _side_filing(state, target)
             try:
                 await upsert_state(
                     user_id=user_id,
@@ -3002,7 +3135,8 @@ async def upsert_state(
                     status=SHARED_STATE_ACTIVE_STATUS,
                     acting_agent_id=acting_agent_id,
                     is_company_managed=bool(state.is_company_managed),
-                    workspace_id=state.workspace_id,
+                    workspace_id=side_workspace,
+                    home_workspace_id=side_home,
                     writer=writer,
                     value={name: dict(items) for name, items in spilled_out.items()},
                     deep=True,
@@ -3044,13 +3178,15 @@ async def upsert_state(
             per_key.setdefault(target, []).append((at, entry["items"]))
         appended: dict[str, int] = {}
         for target, pairs in per_key.items():
+            side_workspace, side_home = _side_filing(state, target)
             written = await upsert_state(
                 user_id=user_id,
                 key=target,
                 status=SHARED_STATE_ACTIVE_STATUS,
                 acting_agent_id=acting_agent_id,
                 is_company_managed=bool(state.is_company_managed),
-                workspace_id=state.workspace_id,
+                workspace_id=side_workspace,
+                home_workspace_id=side_home,
                 writer=writer,
                 path_appends=pairs,
                 note=f"appended to {len(pairs)} overflowed field(s) of {key} by update",
@@ -3076,13 +3212,15 @@ async def upsert_state(
             rolled_answer["rolled_to"] = None
             return
         count = sum(len(items) for items in rolled_out.values())
+        side_workspace, side_home = _side_filing(state, target)
         archived = await upsert_state(
             user_id=user_id,
             key=target,
             status=SHARED_STATE_ACTIVE_STATUS,
             acting_agent_id=acting_agent_id,
             is_company_managed=bool(state.is_company_managed),
-            workspace_id=state.workspace_id,
+            workspace_id=side_workspace,
+            home_workspace_id=side_home,
             writer=writer,
             append={name: list(items) for name, items in rolled_out.items()},
             note=f"rolled {count} item(s) out of {key} by its retention policy",
@@ -3150,7 +3288,7 @@ async def upsert_state(
     ) -> dict | None:
         hold_notes.clear()  # a retry re-checks the hold on the row it finds
         state = (
-            await db.execute(_visible_state_query(uid, key, readable, writer))
+            await db.execute(_visible_state_query(uid, key, readable, writer, home))
         ).scalars().first()
         if state is not None:
             _refuse_scope_switch(state)
@@ -3162,7 +3300,7 @@ async def upsert_state(
             # it rather than persist dead state. (An anonymous caller updating
             # an EXISTING visible company-managed row is fine and is handled
             # above, where ``state`` is found.)
-            if uid is None and not is_company_managed and workspace_id is None:
+            if uid is None and not is_company_managed and filed_into is None:
                 raise ValueError(
                     "shared state must belong to a user or be company-managed; "
                     "an anonymous, non-company-managed entry would be invisible "
@@ -3182,7 +3320,7 @@ async def upsert_state(
                 )
             if (
                 vanished_scope is not None
-                and _scope_of(uid, bool(is_company_managed), workspace_id) != vanished_scope
+                and _scope_of(uid, bool(is_company_managed), filed_into) != vanished_scope
             ):
                 raise ValueError(
                     f"the shared state {key!r} this write was updating was deleted "
@@ -3198,7 +3336,7 @@ async def upsert_state(
                 label=(label or None),
                 value={},
                 notes=[],
-                workspace_id=workspace_id,
+                workspace_id=filed_into,
             )
             _apply(state)
             # Crystal-clear ownership: a brand-new entry defaults its owner to the
@@ -3213,14 +3351,17 @@ async def upsert_state(
             try:
                 await db.commit()
             except IntegrityError:
-                # A concurrent first-touch won the unique constraint - reload
-                # and apply our changes as an update instead.
+                # A concurrent first-touch won a unique index - the per-user
+                # one, or for a company-managed entry the per-owner-agent one
+                # whoever its creator - reload and apply our changes as an
+                # update of the winning row instead.
+                tried_owner = state.owner_agent_id if is_company_managed else None
                 await db.rollback()
                 state = (
-                    await db.execute(_visible_state_query(uid, key, readable, writer))
+                    await db.execute(_visible_state_query(uid, key, readable, writer, home))
                 ).scalars().first()
                 if state is None:
-                    if _narrows(writer) and await _key_held_out_of_sight(db, uid, key):
+                    if _narrows(writer) and await _key_held_out_of_sight(db, uid, key, tried_owner):
                         raise CompanyManagedKeyHiddenError(_HIDDEN_KEY) from None
                     raise
                 _refuse_scope_switch(state)
@@ -3259,6 +3400,7 @@ async def upsert_state(
             # Filing a new row needs the write tier: a create has no row yet for
             # the check in `_refuse_modify` to read.
             _refuse_workspace_write(workspace_id, writable)
+            filed_into = workspace_id if workspace_id is not None else (home if home in writable else None)
             answer = await _upsert_once(db, readable, writable)
             if answer is not None:
                 return answer
@@ -3278,8 +3420,12 @@ async def resolve_state(
     note: str | None = None,
     acting_agent_id: str | None = None,
     writer: CompanyManagedWriter,
+    prefer_workspace_id: uuid.UUID | None = None,
 ) -> dict | None:
     """Mark an existing visible entry ``resolved`` (terminal) with an optional note.
+
+    *prefer_workspace_id*: the acting agent's home fleet workspace, whose row
+    is resolved before the caller's own unfiled one (#3607).
 
     Returns the serialized entry, or ``None`` when no entry the caller may write
     exists for the key (resolve never *creates* an entry - that would be
@@ -3298,9 +3444,8 @@ async def resolve_state(
         # The WRITABLE workspace tier: a `read_only` grantee resolving state
         # other agents are acting on is the same escalation as writing it.
         _readable, writable = await _workspace_tiers(db, user_id)
-        state = (
-            await db.execute(_visible_state_query(uid, key, writable, writer))
-        ).scalars().first()
+        lookup = _visible_state_query(uid, key, writable, writer, prefer_workspace_id)
+        state = (await db.execute(lookup)).scalars().first()
         if state is None or await _gate_write(db, writer, state, "resolve") is None:
             return None
         state.status = SHARED_STATE_RESOLVED_STATUS
@@ -3890,9 +4035,16 @@ async def sweep_shared_state_lifecycle() -> dict[str, int]:
 
 
 async def delete_state(
-    *, user_id: str | None, key: str, writer: CompanyManagedWriter
+    *,
+    user_id: str | None,
+    key: str,
+    writer: CompanyManagedWriter,
+    prefer_workspace_id: uuid.UUID | None = None,
 ) -> bool:
     """Delete a shared-state entry the caller may write, by key. True when removed.
+
+    *prefer_workspace_id*: the acting agent's home fleet workspace, whose row
+    is deleted before the caller's own unfiled one (#3607).
 
     Raises :class:`CompanyManagedWriteRefusedError` for a company-managed entry
     *writer* may only read.
@@ -3907,9 +4059,8 @@ async def delete_state(
         # The WRITABLE workspace tier: removing work is the same escalation as
         # writing it.
         _readable, writable = await _workspace_tiers(db, user_id)
-        state = (
-            await db.execute(_visible_state_query(uid, key, writable, writer))
-        ).scalars().first()
+        lookup = _visible_state_query(uid, key, writable, writer, prefer_workspace_id)
+        state = (await db.execute(lookup)).scalars().first()
         if state is None or await _gate_write(db, writer, state, "delete") is None:
             return False
         await db.delete(state)

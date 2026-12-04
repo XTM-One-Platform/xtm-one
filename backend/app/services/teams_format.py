@@ -85,6 +85,14 @@ alphanumeric token that Markdown, the autolinker and the sanitizer all leave
 alone, and the token becomes the tag once the HTML is final. A mention the body
 does not place opens the message on a line of its own. Without
 ``mention_texts`` nothing changes: an ``<at>`` tag is stripped to its text.
+
+Images
+------
+The sanitizer allows no ``<img>``, so each image (Markdown or authored HTML)
+is written as its alt text and its address is dropped. A caller that can post a
+card passes ``images`` to :func:`build_graph_chat_body`: an image on a trusted
+media host (``channels.base.trusted_media_hosts``) then leaves the body and is
+handed back, to be shown by an Adaptive Card.
 """
 
 from __future__ import annotations
@@ -94,6 +102,7 @@ import logging
 import re
 import secrets
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlparse
 
@@ -1145,6 +1154,52 @@ def _markdown_to_html(text: str) -> str:
     )
 
 
+@dataclass(frozen=True)
+class MessageImage:
+    """An image of a message body that a card is to show."""
+
+    url: str
+    alt_text: str
+
+
+def _replace_images(html: str, taken: list[MessageImage] | None) -> str:
+    """*html* without ``<img>``: each one as its alt text, or moved into *taken*.
+
+    Moved when *taken* is given and the address is on a trusted media host, at
+    most ``MAX_EXTERNAL_CHANNEL_IMAGES`` addresses; any other address is
+    dropped, never fetched nor forwarded.
+    """
+    if "<img" not in html.lower():
+        return html
+    from app.channels.base import MAX_EXTERNAL_CHANNEL_IMAGES, is_trusted_media_url, trusted_media_hosts
+
+    soup = BeautifulSoup(html, "html.parser")
+    for tag in soup.find_all("img"):
+        url = str(tag.get("src") or "").strip()
+        alt = str(tag.get("alt") or "").strip()
+        parent = tag.parent
+        if taken is not None and is_trusted_media_url(url, trusted_media_hosts()):
+            known = any(image.url == url for image in taken)
+            if not known and len(taken) < MAX_EXTERNAL_CHANNEL_IMAGES:
+                taken.append(MessageImage(url=url, alt_text=alt))
+                known = True
+            if known:
+                tag.extract()
+                # A linked image keeps its link, on its alt text.
+                if parent is not None and parent.name == "a" and not parent.get_text(strip=True):
+                    parent.string = alt or url
+                elif (
+                    parent is not None
+                    and parent.name == "p"
+                    and not parent.get_text(strip=True)
+                    and parent.find(lambda child: child.name != "br") is None
+                ):
+                    parent.decompose()
+                continue
+        tag.replace_with(alt)
+    return soup.decode(formatter="html")
+
+
 def _sanitize(html: str) -> str:
     """Strip scripts / event handlers / unsafe URLs against the allow-list."""
     return nh3.clean(
@@ -1318,7 +1373,9 @@ def _plaintext_fallback(body: str) -> str:
 # ---------------------------------------------------------------------------
 
 
-def markdown_to_teams_html(body: str, *, assume_html: bool | None = None) -> str:
+def markdown_to_teams_html(
+    body: str, *, assume_html: bool | None = None, images: list[MessageImage] | None = None
+) -> str:
     """Normalize an agent-authored *body* into safe, Teams-renderable HTML.
 
     * Markdown (the common case) is converted to HTML with emphasis, headings,
@@ -1395,14 +1452,17 @@ def markdown_to_teams_html(body: str, *, assume_html: bool | None = None) -> str
             # re-spacing - the agent controls its own layout.
             return _sanitize(
                 _autolink_html(
-                    _strip_line_break_whitespace(_wellform_html(body), formatter="html")
+                    _strip_line_break_whitespace(_replace_images(_wellform_html(body), images), formatter="html")
                 )
             )
         html = _sanitize(
-            _markdown_to_html(
-                _linkify_markdown(
-                    _normalize_markdown_blocks(prose, list_break=_HTML_LIST_BREAK, escape_glued_hashes=True)
-                )
+            _replace_images(
+                _markdown_to_html(
+                    _linkify_markdown(
+                        _normalize_markdown_blocks(prose, list_break=_HTML_LIST_BREAK, escape_glued_hashes=True)
+                    )
+                ),
+                images,
             )
         )
         html = _apply_table_styles(html)
@@ -1509,6 +1569,7 @@ def build_graph_chat_body(
     content_type: str | None = None,
     *,
     mention_texts: Sequence[str] = (),
+    images: list[MessageImage] | None = None,
 ) -> dict[str, str]:
     """Build a Microsoft Graph ``chatMessage`` ``body`` dict - **always HTML**.
 
@@ -1527,12 +1588,15 @@ def build_graph_chat_body(
     where the body holds ``<at id="N">...</at>``, else on a first line of its
     own. Raises :class:`MentionPlacementError` when a marker names no mention,
     a mention is placed twice, or a name is empty.
+
+    With ``images``, the images on a trusted media host are moved out of the
+    body into that list, for the caller to show in a card.
     """
     assume_html = True if (content_type or "").strip().lower() == "html" else None
     if not mention_texts:
         return {
             "contentType": "html",
-            "content": markdown_to_teams_html(body, assume_html=assume_html),
+            "content": markdown_to_teams_html(body, assume_html=assume_html, images=images),
         }
     if any(not (text or "").strip() for text in mention_texts):
         raise MentionPlacementError("every mention needs a name to show")
@@ -1547,7 +1611,7 @@ def build_graph_chat_body(
             marked = f"<p>{line}</p>{marked}"
         else:
             marked = f"{line}\n\n{marked}"
-    html = markdown_to_teams_html(marked, assume_html=assume_html)
+    html = markdown_to_teams_html(marked, assume_html=assume_html, images=images)
     return {
         "contentType": "html",
         "content": _write_mention_tags(html, mention_texts, nonce),

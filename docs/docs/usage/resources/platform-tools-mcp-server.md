@@ -35,6 +35,12 @@ Everything the REST API and the UI offer for the objects you own or share:
 
 Every tool comes with a title and the standard MCP annotations: reads (`list_*`, `get_*`, `inspect_agent_traces`, `search_knowledge`) are marked read-only, `create_*` are marked not destructive, and `update_*`, `delete_*` and `trigger_assignment` (which starts an agent run) are marked destructive, which most clients ask you to confirm. These are hints for your client; your permissions decide what a call may do.
 
+### CTEM reads
+
+On an XTM One deployment (not in Copilot mode), a caller with a CTEM right (an administrator, or a group granting `view` or `decide`) also gets three reads: `list_ctem_cases`, `get_ctem_case` (the case with its fix, issues, assets, running versions, asset count, who opened it and why each empty section is empty) and `list_ctem_signals`. They answer exactly what the CTEM pages show that person. No CTEM write is offered here, and a read-only API key keeps the three reads.
+
+This is how an agent of another XTM One instance verifies a case directly instead of asking a CTEM agent: give a service account a CTEM `view` right, create a read-only API key for it, enable this server, then bind `https://<your-xtm-one>/mcp/xtm` as a remote MCP server of the reading agent with that key.
+
 ## Availability
 
 Off by default. Unlike the platform MCP servers, this one exposes *this instance's own* configuration surface, so an administrator has to enable it explicitly:
@@ -74,7 +80,7 @@ Each package already contains the endpoint URL, and the skill inside carries a t
 
 ### One package, one server
 
-The same three formats also package the [platform MCP servers](platform-mcp-servers.md) — OpenCTI, OpenAEV, OpenCRQ — for the platforms actually registered with XTM One. When more than one server is live, clicking a format asks which one you want; with only one there is nothing to ask and the download starts.
+The same three formats also package the [platform MCP servers](platform-mcp-servers.md) — OpenCTI, OpenAEV, OpenCRQ — for the platforms actually registered with XTM One. These packages do not need the platform tools server: with it switched off, **Install in your client** moves to the **Platform MCP Servers** card and offers the connected platforms only. When more than one server is live, clicking a format asks which one you want; with only one there is nothing to ask and the download starts.
 
 There is deliberately no "all of them" package. A client loads every tool definition of every server it connects to, and the four servers together currently come to more than two hundred tools — well past the point where tool selection degrades and every request carries the weight. Installing a second package stays available; it is your explicit choice rather than a default.
 

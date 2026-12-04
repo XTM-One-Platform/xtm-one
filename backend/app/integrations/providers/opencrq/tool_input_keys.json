@@ -460,6 +460,51 @@
       "closed": true
     }
   ],
+  "get_opencrq_crq_run_changes": [
+    {
+      "procedures": [
+        "aleChangeExplain.getRunChangeGroup"
+      ],
+      "fields": [
+        "category",
+        "firstRunId",
+        "from",
+        "kind",
+        "limit",
+        "offset",
+        "riskScenarioId",
+        "search",
+        "secondRunId",
+        "sort",
+        "to"
+      ],
+      "conditional": [],
+      "closed": true
+    },
+    {
+      "procedures": [
+        "aleChangeExplain.getRunChanges"
+      ],
+      "fields": [
+        "firstRunId",
+        "riskScenarioId",
+        "secondRunId",
+        "timeZone"
+      ],
+      "conditional": [],
+      "closed": true
+    },
+    {
+      "procedures": [
+        "crqIndicators.getRunHistory"
+      ],
+      "fields": [
+        "riskScenarioId"
+      ],
+      "conditional": [],
+      "closed": true
+    }
+  ],
   "get_opencrq_crq_what_if": [
     {
       "procedures": [
@@ -724,6 +769,20 @@
         "limit",
         "offset",
         "startedTo",
+        "statuses"
+      ],
+      "conditional": [],
+      "closed": true
+    },
+    {
+      "procedures": [
+        "jobs.listAllRuns"
+      ],
+      "fields": [
+        "finishedFrom",
+        "finishedTo",
+        "limit",
+        "offset",
         "statuses"
       ],
       "conditional": [],

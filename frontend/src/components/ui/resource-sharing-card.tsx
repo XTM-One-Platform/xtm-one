@@ -74,7 +74,9 @@ function pathLink(path: ResourceExposurePath): string | null {
 
 const NOTE_TEXT: Record<string, string> = {
   chat_uses_own_integration:
-    "In a chat, people who cannot see this integration use their own; the agent's runs, public link and channels use this one.",
+    "Its owner holds it through someone else's share: in a chat, people who cannot see it use their own; the agent's runs, public link and channels use this one.",
+  withheld_through_agent:
+    "Withheld from the people this agent is shared with: their chats use their own, and the runs they start go without it; only its public link, anonymous channels and A2A partners use this one.",
   variable_resolves_for_viewers_and_runs:
     "It resolves for people who can see it, and in runs acting as someone who can.",
   account_not_shared: "Shared without the connected account: they connect their own.",

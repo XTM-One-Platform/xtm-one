@@ -20,7 +20,7 @@ from app.llm.base import (
     BaseLLMProvider,
     ChatMessage,
     ChatResponse,
-    build_openai_messages_async,
+    build_openai_payload,
     parse_tool_arguments,
     retry_llm_call,
     usage_sink_of,
@@ -32,6 +32,7 @@ from app.llm.decisions import (
     release_decision_round,
     remember_decision_support,
 )
+from app.llm.file_resolver import native_file_key
 from app.llm.model_capabilities import build_openai_generation_params, uses_responses_api_with_tools
 from app.llm.openai_compat import (
     consume_openai_stream_with_tools,
@@ -182,13 +183,14 @@ class OpenAIProvider(OpenAISpeechMixin, OpenAIVideosMixin, BaseLLMProvider):
     ) -> ChatResponse:
         model = model or self.default_model
 
-        oai_messages = await build_openai_messages_async(
-            messages, "openai", context_window=self._resolve_context_window(model)
+        oai_messages, pdf_tokens = await build_openai_payload(
+            messages, native_file_key("openai", model), context_window=self._resolve_context_window(model)
         )
         text_chars, image_count, native_file_bytes = self._measure_oai_payload(oai_messages)
         self._check_resolved_overflow(
             text_chars=text_chars, image_count=image_count,
             native_file_bytes=native_file_bytes, tools=tools, model=model,
+            native_document_tokens=pdf_tokens,
         )
 
         if tools and uses_responses_api_with_tools(model):
@@ -296,13 +298,14 @@ class OpenAIProvider(OpenAISpeechMixin, OpenAIVideosMixin, BaseLLMProvider):
         if usage_sink is not None:
             usage_sink.restart()
 
-        api_messages = await build_openai_messages_async(
-            messages, "openai", context_window=self._resolve_context_window(model)
+        api_messages, pdf_tokens = await build_openai_payload(
+            messages, native_file_key("openai", model), context_window=self._resolve_context_window(model)
         )
         text_chars, image_count, native_file_bytes = self._measure_oai_payload(api_messages)
         self._check_resolved_overflow(
             text_chars=text_chars, image_count=image_count,
             native_file_bytes=native_file_bytes, tools=tools, model=model,
+            native_document_tokens=pdf_tokens,
         )
 
         extra_params: dict = {}
@@ -391,13 +394,14 @@ class OpenAIProvider(OpenAISpeechMixin, OpenAIVideosMixin, BaseLLMProvider):
         if usage_sink is not None:
             usage_sink.restart()
 
-        oai_messages = await build_openai_messages_async(
-            messages, "openai", context_window=self._resolve_context_window(model)
+        oai_messages, pdf_tokens = await build_openai_payload(
+            messages, native_file_key("openai", model), context_window=self._resolve_context_window(model)
         )
         text_chars, image_count, native_file_bytes = self._measure_oai_payload(oai_messages)
         self._check_resolved_overflow(
             text_chars=text_chars, image_count=image_count,
             native_file_bytes=native_file_bytes, tools=tools, model=model,
+            native_document_tokens=pdf_tokens,
         )
         if tools and uses_responses_api_with_tools(model):
             return await responses_chat(

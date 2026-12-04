@@ -195,6 +195,28 @@ async def test_a_platform_only_write_names_no_writer(landed):
     assert {d["actor_agent_id"] for d in landed.data} == {None}
 
 
+def _decision(**extra: object) -> SimpleNamespace:
+    return _item(status="blocked", needs_human=True, blocked_reason="decide", ask=None, **extra)
+
+
+def test_a_needs_human_item_created_in_a_run_names_that_run() -> None:
+    # The creation event names the run the row stores, as an update's event does (#2942).
+    run_id = uuid.uuid4()
+    item = _decision(origin_run_id=run_id)
+    events = wi.created_events(item, writer=wi.creating_writer(AGENT, item))
+    assert [name for name, _data in events] == ["work_item.needs_human"]
+    assert events[0][1]["actor_agent_id"] == str(AGENT)
+    assert events[0][1]["actor_run_id"] == str(run_id)
+
+
+def test_a_needs_human_item_created_outside_a_run_names_no_run() -> None:
+    item = _decision(origin_run_id=None, created_by_agent_id=None)
+    events = wi.created_events(item, writer=wi.creating_writer(None, item))
+    assert [name for name, _data in events] == ["work_item.needs_human"]
+    assert events[0][1]["actor_agent_id"] is None
+    assert events[0][1]["actor_run_id"] is None
+
+
 @pytest.mark.asyncio
 async def test_no_change_raises_nothing(landed):
     landed.row = _item(status="open")

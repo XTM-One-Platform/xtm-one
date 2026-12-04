@@ -118,10 +118,13 @@ def test_the_platform_checks_are_registered_on_the_engine() -> None:
         "xtm_one.maintenance_stalled",
         "xtm_one.version_behind",
         "xtm_one.certificate_expiry",
+        "xtm_one.ticketing_target",
     }
     daily = {"xtm_one.version_behind", "xtm_one.certificate_expiry"}
+    hourly = {"xtm_one.ticketing_target"}
     assert {c.interval for c in CHECKS if c.check_id in daily} == {platform_checks.DAILY_CHECK_INTERVAL}
-    assert {c.interval for c in CHECKS if c.check_id not in daily} == {platform_checks.PLATFORM_CHECK_INTERVAL}
+    assert {c.interval for c in CHECKS if c.check_id in hourly} == {platform_checks.TICKETING_CHECK_INTERVAL}
+    assert {c.interval for c in CHECKS if c.check_id not in daily | hourly} == {platform_checks.PLATFORM_CHECK_INTERVAL}
 
 
 @pytest.mark.asyncio
@@ -134,7 +137,7 @@ async def test_a_published_token_no_smtp_and_no_hub_open_their_findings() -> Non
             mp.setattr(registration_token, "registration_token_state", lambda: "published_default")
             mp.setattr(email, "is_email_configured", lambda: False)
             totals = await _pass(db, T0)
-        assert totals["checks"] == 19
+        assert totals["checks"] == 20
         found = await _open(db)
         assert set(found) == {"xtm_one.registration_token", "xtm_one.smtp", "xtm_one.hub_registration"}
         assert found["xtm_one.registration_token"].severity == "critical"
@@ -555,6 +558,42 @@ async def test_newer_releases_are_info_then_warning_and_resolve(monkeypatch: pyt
     monkeypatch.setattr(hub, "registration_platform_version", lambda: "0.0.0")
     released = ["9.9.9"]  # a local build has no release to compare
     assert await platform_checks.version_behind(None, T0) == []  # type: ignore[arg-type]
+
+
+@pytest.mark.asyncio
+async def test_a_ticketing_project_the_integration_cannot_use_is_a_finding(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#2887: an unreachable project or a missing create permission warns; a valid one or no target records nothing."""
+    from types import SimpleNamespace
+
+    from app.services import ctem_ticketing
+    from app.services import organization_context as oc
+
+    integration = str(uuid.uuid4())
+    declared: dict[str, Any] = {"ticketing": {"integration": integration, "project": "ITS"}}
+    verdict = ctem_ticketing.TargetCheck(ok=False, problem="Jira 404", fix_code="fix_ticketing_project")
+
+    async def current(db: AsyncSession) -> SimpleNamespace:
+        return SimpleNamespace(profile=declared)
+
+    async def check(db: AsyncSession, profile: Any) -> ctem_ticketing.TargetCheck:
+        return verdict
+
+    monkeypatch.setattr(oc, "current_version", current)
+    monkeypatch.setattr(ctem_ticketing, "check_target", check)
+    async with _temp_database("hpc_ticketing") as sessions, sessions() as db:
+        [found] = await platform_checks.ticketing_target(db, T0)
+        assert found.failing and found.subject == {"integration_id": integration, "project": "ITS"}
+        assert (found.severity, found.category) == ("warning", "configuration")
+
+        verdict = ctem_ticketing.TargetCheck(ok=True)
+        [passing] = await platform_checks.ticketing_target(db, T0)
+        assert not passing.failing
+
+        verdict = ctem_ticketing.TargetCheck(ok=None)  # Jira unreachable: nothing to judge
+        assert await platform_checks.ticketing_target(db, T0) == []
+
+        declared = {}
+        assert await platform_checks.ticketing_target(db, T0) == []
 
 
 def test_a_release_tag_core_is_read_whatever_its_prefix_or_suffix() -> None:

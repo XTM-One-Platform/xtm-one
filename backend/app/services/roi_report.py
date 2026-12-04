@@ -731,7 +731,20 @@ async def declared_subjects(db: AsyncSession, subject_type: str, ids: list[uuid.
         )
     ).all()
     declaring = await agents_declaring({aid for _fid, aid in members})
-    return own | {fid for fid, aid in members if aid in declaring}
+    from app.models.fleet import Fleet
+    from app.services.roi_records import BUILTIN_FLEET_ROI_DECLARATIONS
+
+    # A built-in fleet that ships a declaration (#3251) shows its zero figures too.
+    shipped = set(
+        (
+            await db.execute(
+                select(Fleet.id).where(
+                    Fleet.id.in_(ids), Fleet.is_builtin.is_(True), Fleet.slug.in_(list(BUILTIN_FLEET_ROI_DECLARATIONS))
+                )
+            )
+        ).scalars()
+    )
+    return own | shipped | {fid for fid, aid in members if aid in declaring}
 
 
 async def record_details(

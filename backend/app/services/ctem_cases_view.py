@@ -37,11 +37,12 @@ from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Any
 
 from sqlalchemy import select
 
-from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
+from app.models.ctem_case import CLOSED_STATES, CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.user import User
 from app.services import ctem_case_audit as audit
@@ -223,6 +224,8 @@ def _issue_json(issue: rules.SourceIssue) -> dict[str, Any]:
     out["assets"] = list(issue.assets)
     out["primary_assets"] = list(issue.primary_assets)
     out["inferred_primary_assets"] = list(issue.inferred_primary_assets)
+    out["scope_kinds"] = list(issue.scope_kinds)
+    out["assets_not_in_inventory"] = list(issue.assets_not_in_inventory)
     out["first_seen_at"] = issue.first_seen_at.isoformat() if issue.first_seen_at else None
     return out
 
@@ -232,6 +235,9 @@ def _issue_from_json(data: dict[str, Any]) -> rules.SourceIssue:
     data["assets"] = tuple(data.get("assets") or ())
     data["primary_assets"] = tuple(data.get("primary_assets") or ())
     data["inferred_primary_assets"] = tuple(data.get("inferred_primary_assets") or ())
+    data["scope_kinds"] = tuple(data.get("scope_kinds") or ())
+    data["assets_not_in_inventory"] = tuple(data.get("assets_not_in_inventory") or ())
+    data["assets_not_in_inventory_more"] = int(data.get("assets_not_in_inventory_more") or 0)
     seen = data.get("first_seen_at")
     data["first_seen_at"] = datetime.fromisoformat(seen) if seen else None
     # Typed facts (#2038); a view cached before it holds (version, outcome) pairs, read the same way.
@@ -292,13 +298,16 @@ async def _redis() -> Any | None:
 SIGNAL_SOURCE = "signal"
 
 
-async def signal_members(db: Any, user_id: str) -> set[str]:
+async def signal_members(db: Any, user_id: str, *, only: list[uuid.UUID] | None = None) -> set[str]:
     """The ``signal:<id>`` members *user_id* may read: every case-bound signal for an
     administrator or a CTEM view or decide right (``services/ctem_access.py``), else none
     (#2441: no CTEM without a right, the rule of ``GET /ctem-signals``).
 
     A case opened from a signal with no product issue (a path without a CVE) is
     then visible to whoever sees the signal that opened it, never to nobody.
+
+    With *only* (the signal ids of the one case a read renders, #3164), only those are read:
+    the same rule, never every case-bound signal of the organization for one case.
     """
     from app.services import ctem_access
 
@@ -307,6 +316,10 @@ async def signal_members(db: Any, user_id: str) -> set[str]:
     except (ValueError, TypeError):
         user = None
     query = select(CtemSignal.id).where(CtemSignal.case_id.is_not(None))
+    if only is not None:
+        if not only:
+            return set()
+        query = query.where(CtemSignal.id.in_(only))
     whole = bool(getattr(user, "is_admin", False)) or (
         user is not None and await ctem_access.group_right(db, user_id) is not None
     )
@@ -389,11 +402,55 @@ async def viewer_view(
     """
     async with timed("view"):
         view = await _product_view(db, user_id, vertical, fresh=fresh, members=members, stale_ok=stale_ok)
+    if members:
+        view = await _with_signal_facts(db, user_id, view, members)
     seen = set(view.issues) | set(view.unavailable)
+    # A one-case read (#3164) reads only that case's signal members: the rest are never rendered.
+    only = _signal_ids(members) if members else None
     async with timed("signals"):
-        signals = await signal_members(db, user_id) | await source_signal_members(db, seen)
+        signals = await signal_members(db, user_id, only=only)
+        # A list read whose viewer holds every case-bound signal needs no source match (#3164):
+        # a source signal member is a case-bound signal, already in the set (one to eight
+        # chunked queries over the seen issues saved on every list read).
+        if only is not None or not signals:
+            signals |= await source_signal_members(db, seen, only=only)
         details = await signal_details(db, signals)
     return replace(view, signals=signals, signal_details=details)
+
+
+def _signal_ids(members: list[str]) -> list[uuid.UUID]:
+    """The signal ids among *members* (``signal:<uuid>``), sorted; a malformed id is left out."""
+    prefix = f"{SIGNAL_SOURCE}:"
+    ids: set[uuid.UUID] = set()
+    for member in members:
+        if member.startswith(prefix):
+            try:
+                ids.add(uuid.UUID(member[len(prefix) :]))
+            except ValueError:
+                continue
+    return sorted(ids)
+
+
+async def _with_signal_facts(db: Any, user_id: str, view: ViewerView, members: list[str]) -> ViewerView:
+    """*view* with the facts of the signal members of *members* it lacks, read now (#2839).
+
+    A signal's facts (CVE, scores, assets, first seen) live in ``view.issues``, filled when the view
+    was built: a signal that joined the case after that (a cached or an older generation's view)
+    would render empty. The missing ones are read fresh into a copy; the cached view is never
+    changed, and nothing is read when no signal member is missing.
+    """
+    prefix = f"{SIGNAL_SOURCE}:"
+    missing = [m for m in members if m.startswith(prefix) and m not in view.issues]
+    if not missing:
+        return view
+    from app.services import ctem_cases_source as source
+
+    async with timed("signal-facts"):
+        fresh = await source.signal_member_issues(db, user_id, [m[len(prefix) :] for m in missing])
+    if not fresh:
+        return view
+    read = {issue.member_id: issue for issue in fresh}
+    return replace(view, issues={**view.issues, **read}, open_ids=view.open_ids | set(read))
 
 
 def _pivot_id(signal: Any, evidence: dict[str, Any]) -> str | None:
@@ -403,10 +460,13 @@ def _pivot_id(signal: Any, evidence: dict[str, Any]) -> str | None:
     source reader recorded it from an OpenAEV issue (``evidence.source_issue``): a listener delivery
     names a scenario or a run, which carries its own ``platform_url`` instead.
     """
+    from app.services.ctem_signals import module_entity_id
+
     external_id = (signal.source_external_id or "").strip() or None
     provider = (signal.source_provider or "").lower()
     if provider == "opencti":
-        return external_id
+        # A composite dedupe key (path 11: <OpenCTI id>:<organization id>) pivots to the OpenCTI id alone.
+        return module_entity_id(provider, external_id, evidence)
     if provider in ("openaev", "openbas") and evidence.get("source_issue"):
         return external_id
     return None
@@ -459,13 +519,27 @@ async def signal_details(db: Any, members: set[str]) -> dict[str, dict[str, Any]
     try:
         # The columns a row names, never whole ORM objects (#2232): every case-bound signal is read
         # on each list read, and building thousands of tracked instances blocked the event loop.
-        query = select(*(getattr(CtemSignal, name) for name in _DETAIL_COLUMNS)).where(CtemSignal.id.in_(ids))
+        # The evidence keys a row reads, never the whole evidence JSON (#3164): every case-bound
+        # signal is read on each list read, and the evidence of a signal runs to kilobytes.
+        evidence = [CtemSignal.evidence[key].as_string().label(f"evidence_{key}") for key in _DETAIL_EVIDENCE_KEYS]
+        query = select(*(getattr(CtemSignal, name) for name in _DETAIL_COLUMNS), *evidence).where(
+            CtemSignal.id.in_(ids)
+        )
         rows = (await db.execute(query)).all()
     except Exception:
         logger.info("CTEM cases: signal details unreadable", exc_info=True)
         return {}
     with timed_sync("signal-details"):
-        return {f"{SIGNAL_SOURCE}:{s.id}": signal_detail(s) for s in rows}
+        return {f"{SIGNAL_SOURCE}:{s.id}": signal_detail(_with_read_evidence(s)) for s in rows}
+
+
+def _with_read_evidence(row: Any) -> Any:
+    """*row* with ``evidence`` rebuilt from the keys :func:`signal_details` selected (a whole row as it is)."""
+    if getattr(row, "evidence", None) is not None or not hasattr(row, "_mapping"):
+        return row
+    read = {key: value for key in _DETAIL_EVIDENCE_KEYS if (value := getattr(row, f"evidence_{key}", None))}
+    fields = {name: getattr(row, name) for name in _DETAIL_COLUMNS}
+    return SimpleNamespace(**fields, evidence=read)
 
 
 #: The ``CtemSignal`` columns :func:`signal_detail` reads.
@@ -478,23 +552,26 @@ _DETAIL_COLUMNS = (
     "lens",
     "source_provider",
     "source_external_id",
-    "evidence",
     "first_seen_at",
 )
+
+#: The ``CtemSignal.evidence`` keys :func:`signal_detail` reads (the pivot link and the module id).
+_DETAIL_EVIDENCE_KEYS = ("link", "platform_url", "source_issue", "opencti_id")
 
 
 #: Issue ids per ``IN`` list of the source signal read (#1986): far under every engine's parameter cap.
 _SEEN_CHUNK = 900
 
 
-async def source_signal_members(db: Any, seen: set[str]) -> set[str]:
+async def source_signal_members(db: Any, seen: set[str], *, only: list[uuid.UUID] | None = None) -> set[str]:
     """The ``signal:<id>`` members a source reader recorded for issues this viewer sees (#1529).
 
     A signal of an OpenCTI or OpenAEV issue is recorded by the system; it is
     as visible as its issue (``evidence.source_issue``), never more. The issue
     ids are matched in SQL (#1986), not by loading every case-bound signal's evidence.
+    With *only* (one case's signal ids, #3164), only those signals are matched.
     """
-    if not seen:
+    if not seen or (only is not None and not only):
         return set()
     from app.services.ctem_source_signals import SOURCE_PATHS
 
@@ -508,6 +585,8 @@ async def source_signal_members(db: Any, seen: set[str]) -> set[str]:
                 CtemSignal.source_provider.in_(tuple(SOURCE_PATHS)),
                 issue.in_(wanted[start : start + _SEEN_CHUNK]),
             )
+            if only is not None:
+                query = query.where(CtemSignal.id.in_(only))
             out.update(f"{SIGNAL_SOURCE}:{signal_id}" for signal_id in (await db.execute(query)).scalars())
     except Exception:
         logger.info("CTEM cases: source signal members unreadable", exc_info=True)
@@ -619,17 +698,33 @@ async def _stale_view(
     A generation bump says the cases changed (a case opened, a signal joined one),
     not that the viewer's access did: their own source read of the older generation,
     still in its TTL (the age a same-generation hit may have), answers for the
-    members it already read or marked unavailable. A member it never judged (a
-    closed member, one restricted to this viewer) makes the read wait for the new
-    view, so nothing is shown that the view of today would not show.
+    members it judged: read, marked unavailable, or refused to this viewer by a
+    product that answered (Restricted, #3164). A member it never judged (one of a
+    case opened after it, a product that timed out, a capped read) makes the read
+    wait for the new view, so nothing is shown that the view of today would not show.
     """
     view = await _older_view(client, user_id, vertical, generation)
     if view is None or _age_seconds(view) > VIEW_TTL_SECONDS:
         return None
+    # A signal member is not judged by the older view (#2839): it may have joined the case after it,
+    # so its facts are absent there; :func:`viewer_view` reads the missing ones fresh.
     product = [m for m in members if not m.startswith(f"{SIGNAL_SOURCE}:")]
-    if not all(m in view.issues or m in view.unavailable for m in product):
+    if not all(_stale_judged(view, m) for m in product):
         return None
     return view
+
+
+def _stale_judged(view: ViewerView, member_id: str) -> bool:
+    """Whether the older *view* decided *member_id* for its viewer (#3164).
+
+    A member restricted to the viewer is in neither ``issues`` nor ``unavailable``: requiring
+    one of them sent every read of a case with a Restricted member to a scoped source read
+    while the generation moved (ctem.one, 675 ms per read). The view's ``judged`` set says it
+    was decided; a view cached before #2113 has none and keeps the strict test.
+    """
+    if view.judged is None:
+        return member_id in view.issues or member_id in view.unavailable
+    return view.judges(member_id)
 
 
 def _age_seconds(view: ViewerView) -> float:
@@ -711,14 +806,39 @@ async def _list_view(client: Any, user_id: str, vertical: str, generation: str) 
     raise ViewRebuildingError()
 
 
-def _revalidate(user_id: str, vertical: str, generation: str) -> asyncio.Task[None] | None:
-    """Build the view of *generation* in the background, once per view key on this worker."""
+#: How long the whole-view build a case read starts waits before it begins (#3164): the build of a
+#: 7k-signal view held the web loop while the same read's detail phases ran (ctem.one 281ee49, cold
+#: case read 10.9 s, each details phase 4 to 6 s); it now starts once that read has answered.
+CASE_READ_BUILD_DELAY_SECONDS = 3.0
+#: The wake-up of each build still in its case-read delay, by view key (a list read starts it at once).
+_build_wakes: dict[str, asyncio.Event] = {}
+
+
+def _revalidate(user_id: str, vertical: str, generation: str, *, delay: float = 0.0) -> asyncio.Task[None] | None:
+    """Build the view of *generation* in the background, once per view key on this worker.
+
+    *delay* (a case read, #3164) holds the start of the build so the read that started it
+    answers first; a list read waiting on the build passes none, and a call with no delay
+    wakes a build still in its delay, so the list's bounded wait never covers the sleep.
+    """
     key = _view_key(user_id, vertical, generation)
     if key in _revalidations:
+        if delay <= 0 and (wake := _build_wakes.get(key)) is not None:
+            wake.set()
         return _revalidations[key]
+    wake = asyncio.Event()
+    if delay > 0:
+        _build_wakes[key] = wake
 
     async def build() -> None:
         _timings.set(None)  # the request that started it has answered: its timings are closed
+        if delay > 0:
+            try:
+                await asyncio.wait_for(wake.wait(), timeout=delay)
+            except TimeoutError:
+                pass
+            finally:
+                _build_wakes.pop(key, None)
         client = await _redis()
         lock = _build_lock_key(user_id, vertical, generation)
         if not await _take_build_lock(client, lock):
@@ -795,15 +915,22 @@ async def _product_view(
             stale = await _stale_view(client, user_id, vertical, generation, members)
             if stale is not None:
                 mark("cache", "stale")
-                _revalidate(user_id, vertical, generation)
+                _revalidate(user_id, vertical, generation, delay=CASE_READ_BUILD_DELAY_SECONDS)
                 return stale
             key = _view_key(user_id, vertical, generation)
             if _build_locks.get(key) is None or key in _revalidations:
                 # No view to answer from and no request building one: read only this case's members and
                 # build the whole view in the background (#1986), never the whole world on the request.
+                case_key = _case_view_key(user_id, vertical, generation, members)
+                kept = await _cached_case_view(client, case_key)
+                if kept is not None:
+                    mark("cache", "case-hit")
+                    _revalidate(user_id, vertical, generation, delay=CASE_READ_BUILD_DELAY_SECONDS)
+                    return kept
                 mark("cache", "scoped")
                 scoped = await _case_view(db, client, user_id, vertical, members)
-                _revalidate(user_id, vertical, generation)
+                await _keep_case_view(client, case_key, scoped)
+                _revalidate(user_id, vertical, generation, delay=CASE_READ_BUILD_DELAY_SECONDS)
                 return scoped
         elif stale_ok:
             return await _list_view(client, user_id, vertical, generation)
@@ -877,6 +1004,36 @@ async def _case_view(db: Any, client: Any, user_id: str, vertical: str, members:
     await _seen_while_missing(client, user_id, vertical, view)
     view.unavailable &= set(members)
     return view
+
+
+def _case_view_key(user_id: str, vertical: str, generation: str, members: list[str]) -> str:
+    """The key of one viewer's scoped view of one case's *members* in *generation* (#3164)."""
+    digest = hashlib.blake2b("\n".join(sorted(set(members))).encode(), digest_size=12).hexdigest()
+    return f"ctem:cases:case-view:{user_id}:{vertical}:{generation}:{digest}"
+
+
+async def _cached_case_view(client: Any, key: str) -> ViewerView | None:
+    """The scoped view kept under *key*, or ``None``; a read error answers ``None``."""
+    try:
+        async with timed("redis"):
+            raw = await client.get(key)
+        return ViewerView.from_json(raw) if raw else None
+    except Exception:
+        logger.info("CTEM cases: case view unreadable for %s", key, exc_info=True)
+        return None
+
+
+async def _keep_case_view(client: Any, key: str, view: ViewerView) -> None:
+    """Keep a scoped case view for the next read of the same case (#3164), :data:`VIEW_TTL_SECONDS`.
+
+    Keyed by the viewer, the generation and the exact members it judged: a generation bump
+    or a member that joins the case gives another key, so it never answers for anything else.
+    It answers only the case read; the list and the visibility reads never take it.
+    """
+    try:
+        await client.set(key, view.to_json(), ex=VIEW_TTL_SECONDS)
+    except Exception:
+        logger.info("CTEM cases: case view not kept for %s", key, exc_info=True)
 
 
 async def forget_view(user_id: str, vertical: str) -> None:
@@ -976,6 +1133,25 @@ def _visible_issue(
         if issue is not None:  # #2396: the primary assets its gate decision reached, which the case counts
             out["primary_assets"] = list(issue.primary_assets)
             out["primary_asset_links"] = primary_asset_links(issue)
+            # #2635: the inventory assets its gate decision matched, so the case lists and counts them.
+            if issue.assets:
+                out["assets"] = list(issue.assets)
+            # #2890: the hosts its evidence named that the inventory lacks, never counted as matched assets.
+            if issue.assets_not_in_inventory:
+                out["assets_not_in_inventory"] = list(issue.assets_not_in_inventory)
+            if issue.assets_not_in_inventory_more:
+                out["assets_not_in_inventory_more"] = issue.assets_not_in_inventory_more
+            # #2755: the CVE facts its enrichment read, so the case's CVE rollups agree with its aggregates.
+            if issue.cve:
+                out.update(
+                    {
+                        "cve": issue.cve,
+                        "kev": issue.kev,
+                        "kev_cves": list(issue.kev_cves),
+                        "cvss": issue.cvss,
+                        "epss": issue.epss,
+                    }
+                )
         return out
     if issue is None:  # seen before, its product does not answer now
         return {"source": row.source, "external_id": row.external_id, "open": row.open, "details_unavailable": True}
@@ -1157,7 +1333,8 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
         agg = {**agg, **{key: None for key in FACT_AGGREGATES}}
     unavailable = sorted({r.source for r in visible if r.source != SIGNAL_SOURCE and _member_id(r) not in view.issues})
     # Kept and marked, never discarded (#2004): the running version is to validate first.
-    unverified = version_match.unverified_reason(details)
+    # A conclusive exposure or remediation check that recorded the running version clears it (#2980).
+    unverified = version_match.unverified_reason(details, case.validations)
     return {
         "id": str(case.id),
         "title": case.title,
@@ -1181,7 +1358,10 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
             "loop severity" if case.severity in SEVERITY_PRIORITY else "default policy, on the issues you can see"
         ),
         "issue_count": len(rows),
-        "open_issue_count": sum(1 for r in rows if r.open),
+        # A closed case works none of its members (#2675): those the source still reports open are
+        # counted apart, open at source under a case closed by decision, never as open issues.
+        "open_issue_count": 0 if case.state in CLOSED_STATES else sum(1 for r in rows if r.open),
+        "open_at_source_count": sum(1 for r in rows if r.open) if case.state in CLOSED_STATES else 0,
         "restricted_count": len(rows) - len(visible),
         # The open members read without their details, and whether the detail aggregates are
         # therefore unknown for this viewer (null, never 0).
@@ -1196,6 +1376,8 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
         "primary_asset_count": agg["primary_asset_count"],
         "inferred_primary_asset_count": agg["inferred_primary_asset_count"],
         "primary_asset_basis": PRIMARY_ASSET_BASIS,
+        # #2635: no asset and no primary asset matched: what put the case in scope (scope source kinds).
+        "opened_on": agg["opened_on"],
         "kev_count": agg["kev_count"],
         "max_cvss": agg["max_cvss"],
         "max_epss": agg["max_epss"],
@@ -1210,6 +1392,8 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
         "details_unavailable": unavailable,
         # The loop (#857): ids, enums, dates and references only, the same for every viewer.
         "trigger_path": case.trigger_path,
+        # A demo copy (#3475): listed only under the "Show demo cases" filter, outside the loop.
+        "demo": bool(getattr(case, "demo", False)),
         "severity": case.severity,
         "sla_due_at": case.sla_due_at.isoformat() if case.sla_due_at else None,
         "sla_breached_at": case.sla_breached_at.isoformat() if case.sla_breached_at else None,
@@ -1243,7 +1427,7 @@ def _event(row: CtemCaseEvent, view: ViewerView) -> dict[str, Any]:
     # A threat package's Grouping and coverage go to a viewer who reads OpenCTI only (#1115).
     # A validation scenario's name and OpenAEV link go to a viewer who reads OpenAEV only (#2468).
     hidden = (
-        (row.kind == "treatment_plan" and not view.opencrq)
+        (row.kind in ("treatment_plan", "risk") and not view.opencrq)
         or (row.kind == "threat_package" and not view.opencti)
         or (row.kind == "scenario" and not view.openaev)
     )
@@ -1355,6 +1539,65 @@ def treatment_plan_for(events: list[CtemCaseEvent], view: ViewerView) -> dict[st
     if not view.opencrq:
         return {"restricted": True, "at": plan["at"]}
     return {**plan, "restricted": False}
+
+
+def risk_of(events: list[CtemCaseEvent]) -> dict[str, Any] | None:
+    """The case's expected loss as risk quantification read it (#3068), from its ``risk`` events.
+
+    ``before`` is the first figure recorded before any treatment (the oldest ``priced`` or ``planned``
+    record), ``planned`` the newest plan's simulated after, ``after`` the newest re-priced figure once
+    the re-test passed; ``avoided`` is ``before - after`` when both are known in one currency. A
+    record in another currency than the first is left out, never added across currencies.
+    """
+    rows = sorted(
+        (e for e in events if e.kind == "risk" and e.at is not None and e.evidence),
+        key=lambda e: e.at,
+    )
+    records: list[dict[str, Any]] = []
+    for row in rows:
+        try:
+            record = json.loads(row.evidence or "{}")
+        except ValueError:
+            continue
+        if isinstance(record, dict):
+            records.append({**record, "at": row.at.isoformat()})
+    if not records:
+        return None
+    currency = records[0].get("currency")
+    same = [r for r in records if r.get("currency") == currency]
+    before = next((r["expected_loss_before"] for r in same if r.get("expected_loss_before") is not None), None)
+    planned = next(
+        (r for r in reversed(same) if r.get("stage") == "planned" and r.get("expected_loss_after") is not None),
+        None,
+    )
+    repriced = next(
+        (r for r in reversed(same) if r.get("stage") == "repriced" and r.get("expected_loss_after") is not None),
+        None,
+    )
+    after = repriced["expected_loss_after"] if repriced else None
+    newest = same[-1]
+    return {
+        "currency": currency,
+        "scenario_id": newest.get("scenario_id"),
+        "scenario_url": next((r["scenario_url"] for r in reversed(same) if r.get("scenario_url")), None),
+        "plan_id": next((r["plan_id"] for r in reversed(same) if r.get("plan_id")), None),
+        "expected_loss_before": before,
+        "expected_loss_planned": planned["expected_loss_after"] if planned else None,
+        "expected_loss_after": after,
+        "loss_avoided": before - after if before is not None and after is not None else None,
+        "repriced_at": repriced["at"] if repriced else None,
+        "history": same,
+    }
+
+
+def risk_for(events: list[CtemCaseEvent], view: ViewerView) -> dict[str, Any] | None:
+    """The case's risk figures as this viewer may read them (#3068): to a viewer who reads OpenCRQ only."""
+    risk = risk_of(events)
+    if risk is None:
+        return None
+    if not view.opencrq:
+        return {"restricted": True}
+    return {**risk, "restricted": False}
 
 
 def threat_package_of(events: list[CtemCaseEvent]) -> dict[str, Any] | None:
@@ -1568,11 +1811,17 @@ def hydrate(
         "issues": issues,
         # The issues' assets, then the hosts a validation ran on, each with its provenance (#2395).
         "assets": case_assets.merged_assets(issues, case_assets.attached_assets(case.validations)),
+        # #2890: the hosts its visible signals' evidence named that the inventory lacks, each once.
+        "assets_not_in_inventory": case_assets.not_in_inventory(issues),
+        # ...and how many more past the caps, so the list's total stays true (#2890).
+        "more_assets_not_in_inventory": case_assets.more_not_in_inventory(issues),
         # The running-versions record (#1694) is served by the case read's ``running_versions.history``.
         "history": [_event(e, view) for e in _served_history(events, history_page)],
         "exploitation": exploitation_for(case, view),
         "attack_path": attack_path_for(case, view),
         "treatment_plan": treatment_plan_for(events, view),
+        # Expected loss before, planned, after and avoided, in the currency read (#3068).
+        "risk": risk_for(events, view),
         "threat_package": threat_package_for(events, view, sla_due_at=case.sla_due_at),
         "scenario": case_scenario.scenario_for(events, view),
     }
@@ -1672,6 +1921,7 @@ def list_for_viewer(
     trigger paths, ``none`` the cases with no visible signal (#2556); like *state*,
     it narrows the page, not the counts by state. *owner_user_id* also keeps the
     cases a team owns when *owner_group_ids* (that person's groups) holds the team (#2577).
+    A demo case (#3475) is on the page when the caller listed it, never in the counts.
     """
     teams = {str(g) for g in owner_group_ids}
     if asset and asset.strip():
@@ -1681,6 +1931,9 @@ def list_for_viewer(
     rows = [s for s in (summary(c, members, view) for c, members in cases) if s is not None]
     counts: dict[str, int] = {}
     for row in rows:
+        # A demo copy (#3475) is listed under the filter but stays in no count.
+        if row.get("demo"):
+            continue
         counts[row["state"]] = counts.get(row["state"], 0) + 1
     if state:
         rows = [r for r in rows if r["state"] == state]
@@ -1825,6 +2078,11 @@ async def user_sees_case(db: Any, user_id: Any, case_id: Any, vertical: Any = No
     if found is None:
         return False
     case, rows, _events = found
+    if getattr(case, "demo", False):
+        # A demo copy (#3475), live (#3528) or not, is read by administrators alone: its events too.
+        role = (await db.execute(select(User.role).where(User.id == uuid.UUID(str(user_id))))).scalar_one_or_none()
+        if role != "admin":
+            return False
     # One case's members (#2092): an older view or that case's own read, never a whole
     # view build per event while a drain bumps the generation.
     members = [_member_id(r) for r in rows]

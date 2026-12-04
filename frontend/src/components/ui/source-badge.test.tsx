@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { screen } from "@testing-library/react";
 import { renderWithProviders } from "@/testing/providers";
 import { ModulePivotLink } from "./module-pivot-link";
-import { SourceBadge } from "./source-badge";
+import { SourceBadge, isUnknownSource } from "./source-badge";
 
 describe("SourceBadge", () => {
   it("draws the module's emblem next to its name", () => {
@@ -25,6 +25,42 @@ describe("SourceBadge", () => {
     const badge = screen.getByTestId("source-badge");
     expect(badge.textContent).toBe("Signal");
     expect(badge.querySelector("img, svg")).toBeNull();
+  });
+
+  it("marks an unknown free-text key with a neutral glyph, never an integration's look (#2971)", () => {
+    renderWithProviders(<SourceBadge source="some-tool" markUnknown />);
+    const badge = screen.getByTestId("source-badge");
+    expect(badge.textContent).toBe("some-tool");
+    expect(badge.getAttribute("data-unknown-source")).toBe("true");
+    expect(badge.querySelector("img")).toBeNull();
+    expect(badge.querySelector("svg")).not.toBeNull();
+  });
+
+  it("keeps a known integration's logo when unknown keys are marked (#2971)", () => {
+    renderWithProviders(<SourceBadge source="opencti" markUnknown />);
+    const badge = screen.getByTestId("source-badge");
+    expect(badge.getAttribute("data-unknown-source")).toBeNull();
+    expect(badge.querySelector("img")).not.toBeNull();
+  });
+
+  it("does not call manual an unknown source (#2971)", () => {
+    renderWithProviders(<SourceBadge source="manual" label="Manual" markUnknown />);
+    const badge = screen.getByTestId("source-badge");
+    expect(badge.getAttribute("data-unknown-source")).toBeNull();
+    expect(badge.querySelector("svg")).not.toBeNull();
+    expect(isUnknownSource("opencti")).toBe(false);
+  });
+
+  it("does not call api an unknown source and gives it its own glyph (#2972, UX r3 B1 on #2984)", () => {
+    renderWithProviders(<SourceBadge source="api" label="API" markUnknown />);
+    const badge = screen.getByTestId("source-badge");
+    expect(badge.textContent).toBe("API");
+    expect(badge.getAttribute("data-unknown-source")).toBeNull();
+    expect(badge.querySelector("img")).toBeNull();
+    expect(badge.querySelector("svg")).not.toBeNull();
+    expect(isUnknownSource("api")).toBe(false);
+    expect(isUnknownSource("manual")).toBe(false);
+    expect(isUnknownSource("zz-unknown-feed")).toBe(true);
   });
 
   it("draws its name through TruncatedText, with no native title (UX r1 B1 on #1358)", () => {

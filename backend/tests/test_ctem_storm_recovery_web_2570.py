@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import threading
 import uuid
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -42,7 +43,19 @@ def test_the_signal_source_webhook_queues_instead_of_recording() -> None:
 async def test_record_hands_a_delivery_to_its_recorders(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[str] = []
 
-    async def listeners(provider, event_key, payload, *, verified):
+    async def listeners(
+        provider: str,
+        event_key: str,
+        payload: Any,
+        *,
+        verified: bool,
+        session_factory: Any = None,
+        integration_id: str | None = None,
+    ) -> bool:
+        from app.core.database import intake_session
+
+        assert session_factory is intake_session  # #2584: never the web pool
+        assert integration_id == "i"  # #2736: the delivery's integration reaches the source filter
         calls.append(f"signal:{provider}")
         return True
 
@@ -123,7 +136,7 @@ async def test_drain_records_deletes_retries_and_drops(monkeypatch: pytest.Monke
     monkeypatch.setattr(inbox, "_delete", delete)
 
     counts = await inbox.drain()
-    assert counts == {"recorded": 1, "retried": 1, "dropped": 1}
+    assert counts == {"recorded": 1, "retried": 1, "dropped": 1, "coalesced": 0, "deferred": 0}
     assert deleted == [ok.id, last.id]  # the retried one stays for the next tick
 
 
@@ -142,22 +155,35 @@ async def test_only_a_ctem_case_event_is_checked_for_its_case(context: Any) -> N
         async def execute(self, _stmt):  # pragma: no cover - must not be reached
             raise AssertionError("no read for a delivery that is not about a CTEM case")
 
-    assert await ae._ctem_case_gone(_NoDb(), context) is False
+    assert await ae._ctem_case_gone(_NoDb(), SimpleNamespace(trigger_context=context, trigger_payload={})) is False
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("found", "gone"), [(None, True), (uuid.uuid4(), False)])
-async def test_a_ctem_case_event_of_a_deleted_case_is_gone(found: Any, gone: bool) -> None:
+@pytest.mark.parametrize("exists", [False, True])
+async def test_a_ctem_case_event_of_a_deleted_case_is_gone(monkeypatch: pytest.MonkeyPatch, exists: bool) -> None:
+    from app.services import ctem_cases_store as store
+
+    case_id = uuid.uuid4()
+
     class _Result:
-        def scalar_one_or_none(self):
-            return found
+        def scalars(self):
+            return self
+
+        def all(self):
+            # (id, demo) rows, as ctem_case_run_start._live_case_ids reads them (#3475).
+            return [(case_id, False)] if exists else []
 
     class _Db:
         async def execute(self, _stmt):
             return _Result()
 
-    context = {"type": "platform_event", "object_type": "ctem_case", "object_id": str(uuid.uuid4())}
-    assert await ae._ctem_case_gone(_Db(), context) is gone
+    async def _never_merged(*_a: Any, **_k: Any) -> None:
+        return None
+
+    monkeypatch.setattr(store, "merged_into", _never_merged)
+    context = {"type": "platform_event", "object_type": "ctem_case", "object_id": str(case_id)}
+    run = SimpleNamespace(trigger_context=context, trigger_payload={})
+    assert await ae._ctem_case_gone(_Db(), run) is not exists
 
 
 def test_the_purged_case_skip_runs_before_any_model_call() -> None:

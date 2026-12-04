@@ -60,7 +60,7 @@ async def test_two_deletions_of_one_run_lower_the_count_once(monkeypatch):
                 await release_first.wait()
             return 0
 
-        monkeypatch.setattr("app.services.file_cleanup.delete_file_attachments", _files)
+        monkeypatch.setattr("app.services.file_cleanup.delete_run_files", _files)
 
         async def _delete() -> str:
             async with scratch.sessions() as db:

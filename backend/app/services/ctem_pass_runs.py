@@ -1,0 +1,284 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The run state of each CTEM pass (#3059): a start marker, a heartbeat and the end outcome.
+
+Until #3059 a pass kept, at best, its end counts (``ctem_evidence_health.last_outcome``,
+``ctem_inventory_staleness.last_outcome``): no start time, no duration, no settings, and
+nothing at all when a restart cut it or for the lookup retry and new-signal recheck passes.
+
+Each pass named in :data:`PASS_NAMES` now goes through :func:`track`:
+
+- on start, its record is written ``state: running`` with ``started_at``, the ``settings``
+  it runs with (a snapshot of the profile, or the pass's constants) and its ``trigger``
+  (``schedule``, ``run_ctem_pass`` or ``purge_resync``, :func:`triggered_by`); a heartbeat
+  key is kept alive while it runs;
+- on end, the record is rewritten with ``finished_at``, ``duration_s`` and ``state``
+  ``completed``, ``skipped`` (the pass answered why it raised nothing) or ``failed``
+  (an error, or a cancellation past its budget), and its ``outcome`` (the counts).
+
+:func:`read` answers a ``running`` record whose heartbeat expired as ``interrupted``: its
+process ended before the pass did (a restart, a lost pod), and what it did is rolled back
+to its last committed batch. Records live in Redis for 30 days; without Redis nothing is
+kept and the reads answer ``None``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import logging
+import time
+from collections.abc import Awaitable, Iterator
+from contextvars import ContextVar
+from datetime import UTC, datetime
+from typing import Any
+
+logger = logging.getLogger(__name__)
+
+#: The passes whose runs are kept, as ``get_ctem_pass_outcomes`` names them.
+PASS_NAMES: tuple[str, ...] = (
+    "attack_surface",
+    "evidence_health",
+    "inventory_staleness",
+    "lookup_retry",
+    "new_signal_recheck",
+)
+#: What started a pass.
+TRIGGERS: tuple[str, ...] = ("schedule", "run_ctem_pass", "purge_resync")
+#: The end states; ``running`` while it works, ``interrupted`` when read after its process died.
+RUNNING, COMPLETED, SKIPPED, FAILED, INTERRUPTED = "running", "completed", "skipped", "failed", "interrupted"
+INTERRUPTED_NOTE = "cut by a restart: its process ended mid-pass, rolled back to the last committed batch"
+
+_KEY = "ctem:pass-run:{name}"
+_ALIVE_KEY = "ctem:pass-run:{name}:alive"
+#: How long a record is kept (the outcomes' own window).
+KEEP_SECONDS = 30 * 24 * 3600
+#: The heartbeat's lifetime; refreshed every third of it while the pass runs.
+HEARTBEAT_SECONDS = 60
+
+_trigger: ContextVar[str] = ContextVar("ctem_pass_trigger", default="schedule")
+
+
+@contextlib.contextmanager
+def triggered_by(trigger: str) -> Iterator[None]:
+    """Mark the passes run inside the block as started by *trigger* (one of :data:`TRIGGERS`)."""
+    token = _trigger.set(trigger if trigger in TRIGGERS else "schedule")
+    try:
+        yield
+    finally:
+        _trigger.reset(token)
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+async def _redis() -> Any:
+    from app.core.redis import redis_client
+
+    return await redis_client()
+
+
+async def _write(name: str, record: dict[str, Any]) -> None:
+    try:
+        await (await _redis()).set(_KEY.format(name=name), json.dumps(record, default=str), ex=KEEP_SECONDS)
+    except Exception:  # no Redis: the read says the pass has no run kept
+        logger.debug("CTEM pass run of %s not kept: Redis unavailable", name)
+
+
+async def _beat(name: str, started_at: str) -> None:
+    try:
+        await (await _redis()).set(_ALIVE_KEY.format(name=name), started_at, ex=HEARTBEAT_SECONDS)
+    except Exception:
+        logger.debug("CTEM pass heartbeat of %s not kept: Redis unavailable", name)
+
+
+async def _stop_beat(name: str) -> None:
+    try:
+        await (await _redis()).delete(_ALIVE_KEY.format(name=name))
+    except Exception:
+        logger.debug("CTEM pass heartbeat of %s not cleared: Redis unavailable", name)
+
+
+async def _heartbeat(name: str, started_at: str) -> None:
+    while True:
+        await asyncio.sleep(HEARTBEAT_SECONDS / 3)
+        await _beat(name, started_at)
+
+
+def state_of(outcome: Any) -> str:
+    """``skipped`` for an outcome that says why the pass raised nothing (``None`` or ``skipped``), else ``completed``."""
+    if outcome is None or (isinstance(outcome, dict) and outcome.get("skipped")):
+        return SKIPPED
+    return COMPLETED
+
+
+def _counts(outcome: Any) -> Any:
+    if isinstance(outcome, dict):
+        return {k: v for k, v in outcome.items() if k != "pending"}
+    return outcome
+
+
+async def track[T](name: str, settings: dict[str, Any], work: Awaitable[T]) -> T:
+    """Run *work* as pass *name*: its start marker, heartbeat and end outcome kept; its result answered.
+
+    An exception (a cancellation past the pass budget included) is kept as ``failed`` and raised again.
+    """
+    started = time.monotonic()
+    record: dict[str, Any] = {
+        "pass": name,
+        "state": RUNNING,
+        "trigger": _trigger.get(),
+        "started_at": _now().isoformat(),
+        "settings": settings,
+    }
+    await _beat(name, record["started_at"])
+    await _write(name, record)
+    beat = asyncio.ensure_future(_heartbeat(name, record["started_at"]))
+
+    async def _end(state: str, **fields: Any) -> None:
+        beat.cancel()
+        record.update(
+            state=state,
+            finished_at=_now().isoformat(),
+            duration_s=round(max(0.0, time.monotonic() - started), 3),
+            **fields,
+        )
+        await _write(name, record)
+        await _stop_beat(name)
+
+    try:
+        result = await work
+    except asyncio.CancelledError:
+        await _end(FAILED, error="cancelled past its budget; the rest waits for the next cycle")
+        raise
+    except Exception as exc:
+        await _end(FAILED, error=f"{type(exc).__name__}: {exc}"[:300])
+        raise
+    await _end(state_of(result), outcome=_counts(result))
+    return result
+
+
+async def read(name: str) -> dict[str, Any] | None:
+    """Pass *name*'s last run as kept, a ``running`` one without heartbeat read ``interrupted``; ``None`` if none."""
+    try:
+        client = await _redis()
+        raw = await client.get(_KEY.format(name=name))
+        record = json.loads(raw) if raw else None
+        if not isinstance(record, dict):
+            return None
+        if record.get("state") == RUNNING and not await client.get(_ALIVE_KEY.format(name=name)):
+            record = {**record, "state": INTERRUPTED, "note": INTERRUPTED_NOTE}
+    except Exception:
+        return None
+    return record
+
+
+async def read_all() -> dict[str, dict[str, Any] | None]:
+    """The last run of every pass of :data:`PASS_NAMES`."""
+    return {name: await read(name) for name in PASS_NAMES}
+
+
+# ── the settings each pass runs with ────────────────────────────────────
+
+
+def attack_surface_settings(profile: Any) -> dict[str, Any]:
+    surface = getattr(profile, "attack_surface", None)
+    first = getattr(surface, "integration", "") or ""
+    return {
+        "enabled": bool(getattr(surface, "enabled", False)),
+        "integrations": [i for i in (first, *(getattr(surface, "integrations", None) or ())) if i],
+        "cadence_hours": getattr(surface, "cadence_hours", None),
+        "stale_after_days": getattr(surface, "stale_after_days", None),
+        "owned_domains": len(getattr(profile, "owned_domains", None) or ()),
+        "address_ranges": len(getattr(profile, "address_ranges", None) or ()),
+    }
+
+
+def evidence_health_settings(settings: Any) -> dict[str, Any]:
+    return {
+        "enabled": getattr(settings, "enabled", None),
+        "integration": getattr(settings, "integration", None) or None,
+        "run_as_user_id": getattr(settings, "run_as_user_id", None) or None,
+        "max_age_days": getattr(settings, "max_age_days", None),
+        "cadence_hours": getattr(settings, "cadence_hours", None),
+    }
+
+
+def inventory_staleness_settings(profile: Any) -> dict[str, Any]:
+    from app.services.ctem_inventory_staleness import DEFAULT_STALE_DAYS, MAX_RECORDS
+
+    surface = getattr(profile, "attack_surface", None)
+    return {
+        "stale_after_days": int(getattr(surface, "stale_after_days", 0) or DEFAULT_STALE_DAYS),
+        "max_records": MAX_RECORDS,
+        "cadence_hours": 24,
+    }
+
+
+def lookup_retry_settings() -> dict[str, Any]:
+    from app.services import ctem_background_passes as passes
+    from app.services import ctem_scope_gate_store as store
+
+    return {
+        "batch": store.RECHECK_BATCH,
+        "attempts_max": store.LOOKUP_ATTEMPTS_MAX,
+        "budget_seconds": passes.PASS_BUDGET_SECONDS,
+    }
+
+
+def new_signal_recheck_settings() -> dict[str, Any]:
+    from app.services import ctem_background_passes as passes
+    from app.services import ctem_scope_gate_store as store
+
+    return {
+        "batch": store.RECHECK_NEW_BATCH,
+        "grace_minutes": int(store.UNDECIDED_GRACE.total_seconds() // 60),
+        "cadence_seconds": store.RECHECK_NEW_SECONDS,
+        "budget_seconds": min(store.RECHECK_NEW_BUDGET_SECONDS, passes.PASS_BUDGET_SECONDS),
+    }
+
+
+async def pass_settings(db: Any, name: str) -> dict[str, Any]:
+    """The settings pass *name* would run with now, read from the primary organization's profile."""
+    from app.services import ctem_evidence_health
+    from app.services import organization_context as org_context
+    from app.services.organizations import get_primary
+
+    if name == "lookup_retry":
+        return lookup_retry_settings()
+    if name == "new_signal_recheck":
+        return new_signal_recheck_settings()
+    primary = await get_primary(db)
+    if primary is None:
+        return {}
+    _row, profile = await org_context.current_profile(db, primary.id)
+    if name == "attack_surface":
+        return attack_surface_settings(profile)
+    if name == "inventory_staleness":
+        return inventory_staleness_settings(profile)
+    settings = profile.evidence_health
+    out = evidence_health_settings(settings)
+    if not (settings.integration or "").strip():
+        state, picked = ctem_evidence_health.resolve_pass(
+            settings, await ctem_evidence_health.connected_integration_ids(db)
+        )
+        out.update(integration=picked or None, resolved=state)
+    return out
+
+
+__all__ = [
+    "COMPLETED",
+    "FAILED",
+    "INTERRUPTED",
+    "PASS_NAMES",
+    "RUNNING",
+    "SKIPPED",
+    "TRIGGERS",
+    "pass_settings",
+    "read",
+    "read_all",
+    "state_of",
+    "track",
+    "triggered_by",
+]

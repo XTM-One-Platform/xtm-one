@@ -1,13 +1,15 @@
-"""The narration reaches the video, spoken by the model the video says, and is heard in the editor.
+"""The narration reaches the video, spoken by the platform's speech model, and is heard in the editor.
 
 - A render runs in a process of its own and an AI track in the worker: neither
   has a request's caller nor a service identity, so each is made as the person
   who asked for it - without it the Filigran AI Gateway cannot sign the speech
   request and every narration failed while the render still finished, silent.
-- ``voice.describe`` is the ``Voice-over:`` line of the tool results: the
-  speech model and the voice that will speak, whether it is the platform's or
-  the video's own, or why nothing will - known before any render.
-- A voice-over preview never pins the platform's speech model into the video.
+- A video narrates with the model it names among those allowed, else the
+  platform's, followed at each render without any re-render (#3006); a model
+  not allowed and a voice the speaking model lacks are refused at save, a
+  stored voice of another model is spoken by its counterpart, and
+  ``voice.describe`` (the ``Voice-over:`` line) says the model and the voice,
+  or why nothing speaks.
 - The editor's preview speaks from the render's own voice cache: a spoken
   narration plays at its measured length, a manager's draft has its missing
   narrations spoken in the background, once per narration.
@@ -121,19 +123,43 @@ def test_an_ai_track_is_composed_as_the_person_it_is_made_for(monkeypatch):
     assert marks[-1]["status"] == JOB_FAILED
 
 
-# ── What will speak the narration ─────────────────────────────────────────
+# ── What will speak the narration: the model the video names, else the platform's (#3006) ──
 
 
-def _target(config_id, model: str, label: str, voice_id: str | None = None):
-    return SimpleNamespace(
+def _target(config_id, model: str, label: str, voice_id: str | None = None, voices: tuple[str, ...] = ()):
+    listed = [SimpleNamespace(id=f"v-{name.lower()}", name=name) for name in voices]
+
+    class _Provider:
+        async def list_voices(self, _model):
+            return listed
+
+        def speech_takes_style(self, _model):
+            return False
+
+    from app.llm.router import SpeechTarget
+
+    return SpeechTarget(
+        provider=_Provider(),
         model=model,
-        config=SimpleNamespace(id=config_id, provider="filigran_gateway", display_name=label),
+        config=SimpleNamespace(id=config_id, provider="elevenlabs", display_name=label),
         voice=voice_id,
     )
 
 
-PLATFORM = _target(PLATFORM_ID, "gpt-4o-mini-tts", "Filigran AI Gateway", "marin")
-ELEVEN = _target(OTHER_ID, "eleven_multilingual_v2", "ElevenLabs")
+ELEVEN_VOICES = ("Brian", "Eric", "George", "Sarah", "Rachel")
+PLATFORM = _target(PLATFORM_ID, "eleven_v4", "ElevenLabs", "v-rachel", ELEVEN_VOICES)
+OPENAI = _target(OTHER_ID, "gpt-4o-mini-tts", "OpenAI", "marin", ("marin", "onyx", "nova"))
+
+
+def _platform(monkeypatch, target=PLATFORM, seen: list | None = None):
+    async def get_speech_provider(_db, **kwargs):
+        if seen is not None:
+            seen.append(kwargs)
+        if target is None:
+            raise ValueError("No speech model is available to you.")
+        return target
+
+    monkeypatch.setattr("app.llm.router.get_speech_provider", get_speech_provider)
 
 
 def _spec(voiceover: dict | None = None, narration: str | None = "Every alert, in context.") -> object:
@@ -141,51 +167,149 @@ def _spec(voiceover: dict | None = None, narration: str | None = "Every alert, i
     return parse_video_spec({"title": "Demo", "scenes": [scene], **({"voiceover": voiceover} if voiceover else {})})
 
 
-def _describe(monkeypatch, spec, *, chosen=PLATFORM, platform=PLATFORM, unavailable: str | None = None) -> str:
-    async def resolve(_db, _user_id, _voiceover):
-        if unavailable:
-            raise voice.VoiceUnavailableError(unavailable)
-        return chosen
-
-    async def get_speech_provider(_db, **_kwargs):
-        return platform
-
-    monkeypatch.setattr(voice, "resolve", resolve)
-    monkeypatch.setattr("app.llm.router.get_speech_provider", get_speech_provider)
-    return asyncio.run(voice.describe(object(), uuid.uuid4(), spec))
+def test_a_pinned_allowed_speech_model_is_honoured_at_render(monkeypatch):
+    seen: list = []
+    _platform(monkeypatch, OPENAI, seen=seen)
+    pinned = _spec({"provider_id": str(OTHER_ID), "model": "gpt-4o-mini-tts", "voice": "onyx"})
+    target = asyncio.run(voice.resolve(object(), uuid.uuid4(), pinned.voiceover))
+    assert target.model == "gpt-4o-mini-tts"
+    # The model the video names reaches the router, as an agent's own model does.
+    assert seen == [{"user_id": seen[0]["user_id"], "provider_id": str(OTHER_ID), "model": "gpt-4o-mini-tts"}]
 
 
-def test_a_video_that_names_no_speech_model_says_it_follows_the_platform(monkeypatch):
-    line = _describe(monkeypatch, _spec())
-    assert line == "Voice-over: gpt-4o-mini-tts on Filigran AI Gateway (the platform's speech model), voice marin."
+def test_a_video_naming_no_model_follows_the_default_and_its_change(monkeypatch):
+    seen: list = []
+    spec = _spec({"voice": "marin"})
+    _platform(monkeypatch, OPENAI, seen=seen)
+    assert asyncio.run(voice.resolve(object(), uuid.uuid4(), spec.voiceover)).model == "gpt-4o-mini-tts"
+    assert seen[0]["provider_id"] is None and seen[0]["model"] is None
+    _platform(monkeypatch, PLATFORM)
+    assert asyncio.run(voice.resolve(object(), uuid.uuid4(), spec.voiceover)).model == "eleven_v4"
 
 
-def test_a_video_with_its_own_speech_model_says_so_and_names_the_platform_s(monkeypatch):
-    spec = _spec({"provider_id": str(OTHER_ID), "model": "eleven_multilingual_v2", "voice": "Rachel"})
-    line = _describe(monkeypatch, spec, chosen=ELEVEN)
-    assert line.startswith("Voice-over: eleven_multilingual_v2 on ElevenLabs (named by the video; the platform's is ")
-    assert "gpt-4o-mini-tts on Filigran AI Gateway" in line and line.endswith(", voice Rachel.")
-    # Pinned to what the platform uses today: still the video's own choice.
-    pinned = _spec({"provider_id": str(PLATFORM_ID), "model": "gpt-4o-mini-tts"})
-    assert "(named by the video, the platform's speech model today)" in _describe(monkeypatch, pinned)
+def test_a_change_of_the_default_flags_no_render_and_renders_nothing():
+    # A render made stays as it is (#3006): no stale-render line, no narrated-on note to compare.
+    assert not hasattr(voice, "stale_render_line") and not hasattr(voice, "narrated_note")
+    assert "narrated_note" not in Path(render.__file__).read_text()
+
+
+def test_no_migration_strips_the_stored_speech_models():
+    versions = Path(__file__).resolve().parents[1] / "alembic/versions"
+    assert not list(versions.glob("v3006*"))
+
+
+@pytest.mark.parametrize(("foreign", "counterpart"), [("onyx", "v-brian"), ("echo", "v-eric"), ("nova", "v-sarah")])
+def test_a_stored_foreign_voice_is_spoken_by_its_counterpart(monkeypatch, foreign, counterpart):
+    _platform(monkeypatch)
+    spec = _spec({"voice": foreign})
+    target = asyncio.run(voice.resolve(object(), uuid.uuid4(), spec.voiceover))
+    assert target.replaces == (foreign, counterpart)
+    assert voice.spoken_voice(target, foreign) == counterpart
+    line = asyncio.run(voice.describe(object(), uuid.uuid4(), spec))
+    assert f"voice {counterpart}" in line and f"Its voice {foreign} is not one of eleven_v4" in line
+
+
+def test_a_voice_of_the_model_speaks_as_written(monkeypatch):
+    _platform(monkeypatch)
+    target = asyncio.run(voice.resolve(object(), uuid.uuid4(), _spec({"voice": "George"}).voiceover))
+    assert target.replaces is None and voice.spoken_voice(target, "George") == "George"
+
+
+def test_the_voice_over_line_says_whose_model_speaks(monkeypatch):
+    _platform(monkeypatch)
+    line = asyncio.run(voice.describe(object(), uuid.uuid4(), _spec()))
+    assert line.startswith("Voice-over: eleven_v4 on ElevenLabs (the platform's speech model, Settings > AI and models")
+    assert line.endswith(", voice v-rachel.")
+    _platform(monkeypatch, OPENAI)
+    pinned = asyncio.run(voice.describe(object(), uuid.uuid4(), _spec({"model": "gpt-4o-mini-tts"})))
+    assert pinned.startswith("Voice-over: gpt-4o-mini-tts on OpenAI (named by the video)")
 
 
 def test_a_narration_nothing_can_speak_says_why_before_the_render(monkeypatch):
-    line = _describe(
-        monkeypatch, _spec(), unavailable="No speech model is available to you. The narration is shown as captions."
-    )
+    _platform(monkeypatch, None)
+    line = asyncio.run(voice.describe(object(), uuid.uuid4(), _spec()))
     assert line == "Voice-over: No speech model is available to you. The narration is shown as captions."
 
 
 def test_no_voice_over_line_without_a_narration_to_speak(monkeypatch):
-    assert _describe(monkeypatch, _spec(narration=None)) == ""
-    assert _describe(monkeypatch, _spec({"enabled": False})) == ""
+    _platform(monkeypatch)
+    assert asyncio.run(voice.describe(object(), uuid.uuid4(), _spec(narration=None))) == ""
+    assert asyncio.run(voice.describe(object(), uuid.uuid4(), _spec({"enabled": False}))) == ""
 
 
-# ── A preview never pins the platform's model ─────────────────────────────
+# ── The save checks the model named and the voice against the model that speaks ──
+
+ALLOWED = [
+    {"model": "eleven_v4", "provider": "elevenlabs", "provider_id": str(PLATFORM_ID), "label": "ElevenLabs"},
+    {"model": "gpt-4o-mini-tts", "provider": "openai", "provider_id": str(OTHER_ID), "label": "OpenAI"},
+]
 
 
-def _preview_voiceover(monkeypatch, arguments: dict) -> str:
+def _check(monkeypatch, voiceover: dict, previous: dict | None = None):
+    targets = {str(PLATFORM_ID): PLATFORM, str(OTHER_ID): OPENAI}
+
+    async def get_speech_provider(_db, *, user_id=None, provider_id=None, model=None):
+        if provider_id is None:
+            return PLATFORM
+        if str(provider_id) not in targets:
+            raise ValueError("No speech provider with this id is configured.")
+        from dataclasses import replace
+
+        return replace(targets[str(provider_id)], model=model or targets[str(provider_id)].model)
+
+    async def list_speech_models_for(_db, *, user_id):
+        return ALLOWED
+
+    monkeypatch.setattr("app.llm.router.get_speech_provider", get_speech_provider)
+    monkeypatch.setattr("app.llm.router.list_speech_models_for", list_speech_models_for)
+    authored = {"title": "Demo", "scenes": [], "voiceover": voiceover}
+    return asyncio.run(voice.check_voiceover(object(), uuid.uuid4(), authored, previous=previous))
+
+
+def test_a_save_keeps_an_allowed_speech_model_with_one_of_its_voices(monkeypatch):
+    pinned = {"provider_id": str(OTHER_ID), "model": "gpt-4o-mini-tts", "voice": "onyx"}
+    saved, notes = _check(monkeypatch, pinned)
+    assert saved["voiceover"] == pinned and notes == []
+
+
+def test_a_save_refuses_a_speech_model_not_allowed_naming_the_allowed_ones(monkeypatch):
+    with pytest.raises(VideoSpecError) as unknown_provider:
+        _check(monkeypatch, {"provider_id": str(uuid.uuid4()), "model": "gpt-4o-mini-tts"})
+    [problem] = unknown_provider.value.problems
+    assert problem.path == "voiceover.model"
+    assert "gpt-4o-mini-tts cannot speak this video: No speech provider with this id is configured." in problem.message
+    assert "eleven_v4 on ElevenLabs" in problem.message and "gpt-4o-mini-tts on OpenAI" in problem.message
+    with pytest.raises(VideoSpecError) as unknown_model:
+        _check(monkeypatch, {"provider_id": str(OTHER_ID), "model": "tts-9"})
+    assert "tts-9 is not a speech model of OpenAI" in unknown_model.value.problems[0].message
+
+
+def test_a_stored_model_no_longer_allowed_is_kept_on_an_edit(monkeypatch):
+    stored = {"voiceover": {"provider_id": str(uuid.uuid4()), "model": "gone-tts", "voice": "Old"}}
+    saved, _notes = _check(monkeypatch, dict(stored["voiceover"], speed=1.1), previous=stored)
+    assert saved["voiceover"]["model"] == "gone-tts" and saved["voiceover"]["speed"] == 1.1
+
+
+def test_a_save_maps_a_foreign_voice_and_refuses_an_unknown_one(monkeypatch):
+    saved, notes = _check(monkeypatch, {"voice": "fable"})
+    assert saved["voiceover"] == {"voice": "George"}
+    assert notes == [
+        "voiceover.voice fable is not a voice of eleven_v4: replaced by George, its counterpart (same gender and register)."
+    ]
+    with pytest.raises(VideoSpecError) as refused:
+        _check(monkeypatch, {"voice": "Zelda"})
+    assert refused.value.problems[0].path == "voiceover.voice"
+    assert "Its voices: Brian, Eric, George, Sarah, Rachel." in refused.value.problems[0].message
+    # The voice is checked against the model the video names, not the default.
+    with pytest.raises(VideoSpecError) as foreign:
+        _check(monkeypatch, {"provider_id": str(OTHER_ID), "model": "gpt-4o-mini-tts", "voice": "Brian"})
+    assert "Brian is not a voice of gpt-4o-mini-tts" in foreign.value.problems[0].message
+
+
+# ── A preview speaks with the model named, else the platform's ───────────
+
+
+def _preview_voiceover(monkeypatch, arguments: dict):
     from app.services.builtin_tools import video_studio as tool
     from app.services.video_studio import assets, encoder
     from app.tools.base import ToolCall
@@ -199,8 +323,8 @@ def _preview_voiceover(monkeypatch, arguments: dict) -> str:
     async def find_user(_db, _user_id):
         return maker
 
-    async def resolve(_db, _user_id, wanted):
-        return ELEVEN if wanted.provider_id else PLATFORM
+    async def resolve(_db, _user_id, _wanted):
+        return PLATFORM
 
     async def synthesize(target, *, voice=None, out_path, **_kwargs):
         Path(out_path).write_bytes(b"RIFF")
@@ -221,24 +345,24 @@ def _preview_voiceover(monkeypatch, arguments: dict) -> str:
     monkeypatch.setattr(encoder, "probe", probe)
     monkeypatch.setattr(assets, "store_path", store_path)
     _definitions, executor = tool.build_video_studio_tools(None, str(maker.id))
-    result = asyncio.run(
+    return asyncio.run(
         executor.execute_tool(ToolCall(id="c1", name="preview_voiceover", arguments={"text": "Hello.", **arguments}))
     )
+
+
+def test_a_preview_on_the_platform_s_model_puts_only_the_voice_into_the_video(monkeypatch):
+    result = _preview_voiceover(monkeypatch, {"voice": "Brian"})
     assert not result.is_error, result.content
-    return result.content
+    assert 'set its voiceover {"voice": "Brian"}' in result.content
+    assert "the video follows the platform's speech model" in result.content
+    assert str(PLATFORM_ID) not in result.content
 
 
-def test_a_preview_on_the_platform_s_model_leaves_the_video_following_it(monkeypatch):
-    content = _preview_voiceover(monkeypatch, {})
-    assert "leave its voiceover provider_id, model and voice unset" in content
-    assert str(PLATFORM_ID) not in content
-
-
-def test_a_preview_puts_only_what_it_named_into_the_video(monkeypatch):
-    voice_only = _preview_voiceover(monkeypatch, {"voice": "cedar"})
-    assert 'set its voiceover {"voice": "cedar"}' in voice_only and "provider_id and model stay unset" in voice_only
-    own = _preview_voiceover(monkeypatch, {"provider_id": str(OTHER_ID), "model": "eleven_multilingual_v2"})
-    assert f'"provider_id": "{OTHER_ID}"' in own and '"model": "eleven_multilingual_v2"' in own
+def test_a_preview_on_a_named_speech_model_puts_that_model_into_the_video(monkeypatch):
+    # provider_id and model stay optional: named, they are heard and carried into the video (#3006).
+    result = _preview_voiceover(monkeypatch, {"provider_id": str(PLATFORM_ID), "model": "eleven_v4", "voice": "Brian"})
+    assert not result.is_error, result.content
+    assert f'"provider_id": "{PLATFORM_ID}", "model": "eleven_v4", "voice": "Brian"' in result.content
 
 
 # ── The editor hears the narration ────────────────────────────────
@@ -351,10 +475,10 @@ def test_the_preview_and_the_render_ask_the_voice_cache_for_the_same_narrations(
     assert asked == [
         f"video-studio/voice-cache/{voice.digest_of(PLATFORM, line, spec.voiceover, words)}.wav" for line in lines
     ]
-    # A narration that writes no lexicon term keeps the digest it had before the lexicon existed.
+    # A narration that writes no lexicon term keeps the digest it had before the lexicon existed (and before #3006).
     plain = voice.Line("s9", "Too much noise.", None, None)
     assert voice.digest_of(PLATFORM, plain, spec.voiceover, words) == voice.cache_digest(
-        "filigran_gateway", str(PLATFORM_ID), "gpt-4o-mini-tts", "marin", "Warm.", 1.0, "Too much noise.", None, None, "chain1"
+        "elevenlabs", str(PLATFORM_ID), "eleven_v4", "v-rachel", "Warm.", 1.0, "Too much noise.", None, None, "chain1"
     )
 
 

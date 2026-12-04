@@ -16,7 +16,7 @@ into production during the XTM One branding refactor:
 2. :func:`app.api.v1.platform_settings_helpers.get_platform_settings`
    used to initialise a brand-new ``PlatformSettings`` row from a hardcoded
    mode-default dict (``{"xtm_one": "XTM One", "copilot":
-   "Filigran Copilot"}``).  That silently froze the deployment-mode default
+   "Filigran XTM One"}``).  That silently froze the deployment-mode default
    into the database. This test pins the contract that a fresh singleton row
    leaves ``platform_name`` unset so the central branding resolver keeps
    authority.

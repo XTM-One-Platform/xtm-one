@@ -21,6 +21,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * read from the engine's store: no model call, nothing metered.
  */
 import { useMemo, useState, type ComponentProps } from "react";
+import type { IntlShape } from "react-intl";
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Icon, Textarea } from "@filigran/design-system";
 import { Badge } from "@/components/ui/badge";
@@ -54,6 +55,8 @@ import {
   checkRecommendation,
   checkTitle,
   evidenceLabel,
+  evidenceTime,
+  findingTenant,
   moduleCardSubtitle,
   periodLabel,
 } from "@/lib/health-modules";
@@ -116,11 +119,15 @@ function evidenceValue(value: unknown, t: Translate): string {
 }
 
 /** The evidence as translated label and value pairs. */
-function evidenceLines(finding: HealthFinding, t: Translate): [string, string][] {
+function evidenceLines(finding: HealthFinding, intl: Pick<IntlShape, "formatDate">, t: Translate): [string, string][] {
   const values = (finding.evidence?.values ?? {}) as Record<string, unknown>;
   // A quota period is a word to translate (UX round 2 B2 on #634: never "month" raw).
   const lines = Object.entries(values).map(
-    ([key, value]) => [evidenceLabel(key, t), key === "period" && typeof value === "string" ? periodLabel(value, t) : evidenceValue(value, t)] as [string, string],
+    ([key, value]) =>
+      [
+        evidenceLabel(key, t),
+        key === "period" && typeof value === "string" ? periodLabel(value, t) : key.endsWith("_at") ? evidenceTime(value, intl, t) : evidenceValue(value, t),
+      ] as [string, string],
   );
   const threshold = finding.evidence?.threshold;
   if (threshold !== undefined && threshold !== null) lines.push([evidenceLabel("threshold", t), evidenceValue(threshold, t)]);
@@ -247,8 +254,8 @@ function FindingDetail({
   onRestore: (finding: HealthFinding) => void;
   restoring: boolean;
 }) {
-  const { t_i18n } = useFormatter();
-  const lines = evidenceLines(finding, t_i18n);
+  const { t_i18n, intl } = useFormatter();
+  const lines = evidenceLines(finding, intl, t_i18n);
   return (
     <div className="space-y-3 px-1 py-2" data-testid="health-finding-detail">
       {finding.recommendation ? (
@@ -427,6 +434,15 @@ export function HealthOverviewTab() {
     resolved: resolvedFindings.data?.total ?? 0,
   };
   const rows = useMemo(() => findings.data?.items ?? [], [findings.data]);
+  // The tenant names of this view (#2992): the server's list, or the rows' own on an older backend; names only, never an id.
+  const tenants = useMemo(() => {
+    const names = new Set(findings.data?.tenants ?? []);
+    for (const finding of rows) {
+      const name = findingTenant(finding);
+      if (name) names.add(name);
+    }
+    return [...names].sort((a, b) => a.localeCompare(b));
+  }, [findings.data, rows]);
   const hidden = Math.max(0, (findings.data?.total ?? 0) - rows.length);
   const listsLoading = openFindings.isLoading || dismissedFindings.isLoading || resolvedFindings.isLoading;
   const nothingFound =
@@ -548,8 +564,22 @@ export function HealthOverviewTab() {
             },
           ]
         : []),
+      // Tenant (#2992): offered once the view holds a per-tenant OpenAEV or OpenCRQ finding.
+      ...(tenants.length
+        ? [
+            {
+              key: "tenant",
+              label: "Tenant",
+              values: (finding: HealthFinding) => {
+                const name = findingTenant(finding);
+                return name ? [name] : [];
+              },
+              options: tenants.map((name) => ({ value: name, label: name })),
+            },
+          ]
+        : []),
     ],
-    [t_i18n, modules, rows],
+    [t_i18n, modules, rows, tenants],
   );
 
   const toggle = (finding: HealthFinding) =>

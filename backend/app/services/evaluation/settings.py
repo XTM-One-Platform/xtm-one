@@ -92,6 +92,7 @@ EVALUATION_SETTINGS: tuple[str, ...] = (
     "reuse_default",
     "overall_quality_metrics",
     "overall_performance_metrics",
+    "activity_columns",
     # The placebo-controlled method: an import drops its ``skill``
     # targets, whose ids name skills of the exporting instance.
     "placebo_config",
@@ -123,8 +124,16 @@ EVALUATION_NOT_SETTINGS: tuple[str, ...] = (
 # What an agent's link to an evaluation carries besides the link itself.
 EVALUATION_AGENT_SETTINGS: tuple[str, ...] = ("tags", "is_baseline", "output_extractor")
 
-# ``flow_id`` names a flow subject (#8257): the subject itself, like ``agent_id``.
-EVALUATION_AGENT_NOT_SETTINGS: tuple[str, ...] = ("id", "evaluation_id", "agent_id", "flow_id", "created_at")
+# ``flow_id`` names a flow subject (#8257) and ``external_subject_id`` an external
+# subject (#2508): the subject itself, like ``agent_id``.
+EVALUATION_AGENT_NOT_SETTINGS: tuple[str, ...] = (
+    "id",
+    "evaluation_id",
+    "agent_id",
+    "flow_id",
+    "external_subject_id",
+    "created_at",
+)
 
 # The settings an update clears with an explicit ``null``: the nullable ones,
 # whose null means "none" or "the default" (no description, the platform's judge

@@ -65,6 +65,8 @@ export interface DecisionView {
   questionMarkdown?: boolean;
   /** Plain lines for the reader, one paragraph each (Markdown). */
   context?: readonly string[];
+  /** The whole context when the card's cap cut it (`ask.context_full`, #2800): folded under "Full context". */
+  fullContext?: string | null;
   options: readonly DecisionOption[];
   /** The key of the recommended option. */
   recommendation?: string | null;
@@ -104,12 +106,41 @@ export interface DecisionAnswered {
   waiting: string;
 }
 
+// The card marks the recommended option itself, from `recommendation` (J.1): a
+// label or an effect that carries the mark too shows a second recommendation
+// beside the pill (#2799, #2895). The pattern of `without_recommended_mark`
+// (backend/app/services/decision_ask.py): the word in parentheses or brackets,
+// opening the text, or closing it after a separator. The word in a sentence
+// ("the vendor's recommended patch") is not a mark.
+const MARK_WORD = String.raw`(?:recommended|recommand[ée]e?s?)`;
+const NOT_WORD = String.raw`[^\p{L}\p{N}_]`;
+const RECOMMENDED_MARK = new RegExp(
+  String.raw`[(\[]\s*${MARK_WORD}\s*[)\]]` +
+    String.raw`|^${NOT_WORD}*${MARK_WORD}(?![\p{L}\p{N}_])${NOT_WORD}*` +
+    String.raw`|[-\u2013\u2014:,;|/]\s*${MARK_WORD}${NOT_WORD}*$`,
+  "giu",
+);
+
 /**
- * The effect as the card shows it: a leading "Recommended:" an agent wrote
- * into the text is dropped, the tile carries its own pill (#842, J.1).
+ * *text* without its "recommended" markers: an ask stored before the write
+ * guard of #2799 still carries them (#2895). A text that is nothing but the
+ * mark is kept as written. Pure.
  */
+export function withoutRecommendedMark(text: string | null | undefined): string {
+  const raw = (text ?? "").trim();
+  const cleaned = raw.replace(RECOMMENDED_MARK, " ");
+  if (cleaned === raw) return raw;
+  return cleaned.split(/\s+/).filter(Boolean).join(" ") || raw;
+}
+
+/** The effect as the card shows it: without a "recommended" mark, the tile carries its own pill (#842, J.1). */
 export function effectText(effect: string | null | undefined): string {
-  return (effect ?? "").replace(/^\s*(?:\(recommended\)|recommended\s*[:.-])\s*/i, "").trim();
+  return withoutRecommendedMark(effect);
+}
+
+/** The option as the card shows it: label and effect without a "recommended" mark (#2895). Pure. */
+function shownOption(option: DecisionOption): DecisionOption {
+  return { ...option, label: withoutRecommendedMark(option.label) };
 }
 
 /**
@@ -254,12 +285,14 @@ export function DecisionCard({
   const [chosen, setChosen] = useState<string | null>(null);
   const [reason, setReason] = useState("");
   const textId = useId();
-  const options = orderedOptions(view.options, view.recommendation);
+  const options = orderedOptions(view.options.map(shownOption), view.recommendation);
   const confirming = options.find((o) => o.key === chosen) ?? null;
   const disabled = !canAnswer || pending;
   const freeTextMode = view.freeText ?? "auto";
   const textLabel = view.freeTextLabel ?? (options.length > 0 ? t_i18n("Or answer in your own words") : t_i18n("Your answer"));
   const context = (view.context ?? []).map((line) => line.trim()).filter(Boolean);
+  const fullContext = (view.fullContext ?? "").split("\n").map((line) => line.trim()).filter(Boolean);
+  const [fullContextOpen, setFullContextOpen] = useState(false);
   const links = view.links ?? [];
 
   const pick = (option: DecisionOption) => {
@@ -423,10 +456,24 @@ export function DecisionCard({
           ))}
         </ul>
       )}
-      {context.length > 0 && (
+      {context.length > 0 && !(fullContext.length > 0 && fullContextOpen) && (
+        // The open fold holds the whole text: the capped copy steps aside so nothing shows twice (#2800).
         <div data-testid={`${testId}-context`}>
           <ChatMarkdown content={context.join("\n\n")} className="chat-markdown content-compact text-default-secondary" remoteImages={false} />
         </div>
+      )}
+      {fullContext.length > 0 && (
+        // The card's cap cut the context: the whole text is one click away, never lost (#2800).
+        <details
+          data-testid={`${testId}-full-context`}
+          open={fullContextOpen}
+          onToggle={(e) => setFullContextOpen(e.currentTarget.open)}
+        >
+          <DisclosureSummary>{t_i18n("Full context")}</DisclosureSummary>
+          <div className="pt-2">
+            <ChatMarkdown content={fullContext.join("\n\n")} className="chat-markdown content-compact text-default-secondary" remoteImages={false} />
+          </div>
+        </details>
       )}
       {view.notice}
 
@@ -437,12 +484,12 @@ export function DecisionCard({
             <span className="min-w-0 break-words" data-testid={`${testId}-answered-line`}>
               {view.answered.by
                 ? t_i18n("Answered: {option} by {person}, {date}.", {
-                    option: view.answered.label,
+                    option: withoutRecommendedMark(view.answered.label),
                     person: view.answered.by,
                     date: formatShortDateTimeIntl(intl, view.answered.at),
                   })
                 : t_i18n("Answered: {option}, {date}.", {
-                    option: view.answered.label,
+                    option: withoutRecommendedMark(view.answered.label),
                     date: formatShortDateTimeIntl(intl, view.answered.at),
                   })}
             </span>

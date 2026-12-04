@@ -175,6 +175,9 @@ export const ANNOUNCEABLE_PROVIDERS: readonly string[] = [
   "custom_openai",
   "filigran_gateway",
   "lmstudio",
+  "abliteration",
+  "meragpt",
+  "ovhcloud_ai_endpoints",
 ];
 
 /**

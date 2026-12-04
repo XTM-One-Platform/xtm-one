@@ -75,6 +75,8 @@ const FLOATING: Record<string, number> = {
   "pages/flows/MapTab.tsx": 1,
   "pages/integration-detail/lmstudio/LMStudioModelsTab.tsx": 1,
   "pages/integration-detail/openrouter/OpenRouterModelsTab.tsx": 1,
+  // The sticky save bar of a Models tab that feeds a platform LLM provider (Abliteration, MeraGPT, OVHcloud AI Endpoints).
+  "pages/integration-detail/platform-provider/OfferedModelCell.tsx": 1,
   "pages/public/components.tsx": 2,
   "pages/settings/MCPEndpointSection.tsx": 1,
   "pages/settings/ModelPricingSection.tsx": 1,

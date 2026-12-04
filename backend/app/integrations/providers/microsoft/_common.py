@@ -138,6 +138,11 @@ async def _resolve_platform_file(
     file_id: str, file_context: FileContext | None
 ) -> tuple[tuple[bytes, str, str] | None, str | None]:
     """Resolve a platform ``file_id`` to bytes. Returns ``(resolved, error)``."""
+    if not (file_id or "").strip():
+        return None, (
+            "Error: give file_id (a file attached to or generated in this conversation) "
+            "or workspace_path (a file of the sandbox workspace). Nothing was sent."
+        )
     if file_context is None:
         return None, (
             "Error: no file context available — files can only be "

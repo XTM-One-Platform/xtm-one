@@ -87,6 +87,7 @@ import logging
 import re
 import uuid
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from sqlalchemy import select
@@ -196,6 +197,10 @@ class _Verdict:
     # again could help.
     error: str | None = None
     transient: bool = False
+    # The call budget refused the call (#2819). On a rolling budget the item
+    # waits for the window to replenish instead of failing; on a lifetime
+    # ceiling it fails, as before.
+    budget_refused: bool = False
 
     @property
     def ok(self) -> bool:
@@ -416,6 +421,9 @@ class _Outcome:
     wrote: bool = False
     # Set when the item was left `pending` on the promise of a retry.
     deferred_attempt: int | None = None
+    # Set when the item was left `pending` until a rolling budget replenishes
+    # (#2819): the pass that runs then is scheduled by `_process_one`.
+    budget_wait_until: datetime | None = None
 
 
 @dataclass
@@ -734,7 +742,53 @@ async def _process_one(
             # there must find this deferral owed its retry, not an unfinished
             # item whose attempt the rescue would count a second time.
             deferred[target.item_id] = outcome.deferred_attempt
+    if outcome.budget_wait_until is not None:
+        await _schedule_budget_resume_or_fail(target, document_id, outcome.budget_wait_until)
     return outcome
+
+
+# The least a resume after a spent budget waits: a pass that runs a moment
+# before the window rolls is refused again and schedules the next one.
+_BUDGET_RESUME_MIN_DELAY_SECONDS = 30
+
+
+async def _schedule_budget_resume_or_fail(target: _Target, document_id: uuid.UUID, resets_at: datetime) -> bool:
+    """Schedule the pass that summarises an item once its budget replenishes.
+
+    One job per document and window: its key names both, so the items of one
+    document deferred to the same window share it (SAQ refuses the same key
+    while it is scheduled, which `_schedule_pass` counts as scheduled). When
+    the queue is unreachable the item is failed with the budget's message,
+    the rule every deferral keeps: no row waits on nothing.
+    """
+    from app.core.database import async_session
+    from app.services.workset import fail_item
+
+    delay = int((resets_at - datetime.now(UTC)).total_seconds()) + 5
+    key = f"workset-budget-resume-{document_id}-{int(resets_at.timestamp())}"
+    if await _schedule_pass(document_id, key=key, delay=max(_BUDGET_RESUME_MIN_DELAY_SECONDS, delay)):
+        return True
+    logger.warning(
+        "Workset auto pass: could not schedule the resume of document %s after its budget window; failing item %s.",
+        document_id,
+        target.item_id,
+    )
+    async with async_session() as db:
+        pair = await _reload(db, target, lock=True)
+        if pair is not None and _still_needs_the_pass(pair[1]):
+            await fail_item(
+                db,
+                pair[0],
+                target.item_id,
+                error=(
+                    "The automatic summarisation budget was spent and no pass "
+                    "could be scheduled for when it replenishes. Summarise this "
+                    "item with workset_set_summary and workset_set_priority."
+                ),
+                max_attempts=_TERMINAL_ATTEMPTS,
+            )
+        await db.commit()
+    return False
 
 
 async def _record_verdict(
@@ -750,6 +804,18 @@ async def _record_verdict(
         await set_summary(
             db, workset, item.id, verdict.summary, source="auto", overwrite=False,
         )
+
+    if verdict.budget_refused and workset.processing == "auto":
+        from app.services.workset import budget_resets_at
+
+        resets = budget_resets_at(workset)
+        if resets is not None:
+            # A ROLLING budget (#2819): the refusal is temporary, so the item
+            # stays `pending` with the budget's message (which the coverage
+            # counts as deferred, not failed) and a pass is scheduled for the
+            # replenishment. No attempt is counted: nothing was tried.
+            item.error_message = verdict.error
+            return _Outcome(processed=True, budget_wait_until=resets)
 
     if not verdict.ok:
         attempt = (item.attempt_count or 0) + 1
@@ -1094,10 +1160,14 @@ async def _fail_any_stranded_row(
     branch firing means there is a bug to fix, not a document to re-ingest.
     """
     from app.models.workset import WORKSET_ITEM_PENDING_STATUS
-    from app.services.workset import fail_item
+    from app.services.workset import fail_item, waits_for_budget
 
     for workset, item in touched:
         if item.status != WORKSET_ITEM_PENDING_STATUS or item.id in deferred:
+            continue
+        if waits_for_budget(item):
+            # Deferred to a rolling budget's replenishment, its pass already
+            # scheduled (or the item failed when it could not be).
             continue
         logger.error(
             "Workset auto pass: item %s was left pending with no retry "
@@ -1155,13 +1225,13 @@ async def _prepare_call(db: AsyncSession, workset: Workset) -> _Prepared | _Verd
     # HERE, after the provider resolved, so a workset with no provider
     # configured is not charged for calls that were never made.
     #
-    # A refusal is terminal by construction: nothing about this item will make
-    # the corpus richer. The caller fails it with this message, which says how
-    # to finish it by hand — leaving it `pending` in `auto` mode, where nothing
-    # drains the queue, would be the permanent hang wearing a different hat.
+    # A refusal on a LIFETIME ceiling is terminal: the caller fails the item
+    # with this message, which says how to finish it by hand. On a ROLLING
+    # budget the caller defers it to the replenishment instead, with a pass
+    # scheduled for then (#2819) - never `pending` with nothing coming back.
     exhausted = await _charge_call(db, workset)
     if exhausted is not None:
-        return _Verdict(error=exhausted)
+        return _Verdict(error=exhausted, budget_refused=True)
     return _Prepared(llm=llm, model=model, settings=settings, workset_id=workset.id)
 
 
@@ -1249,7 +1319,12 @@ async def _summarise(
         )
         reply = (response.content or "").strip()
     except _RetryRefusedError as refused:
-        return _Verdict(error=refused.message)
+        from app.services.workset import SPENT_BUDGET_LEAD
+
+        return _Verdict(
+            error=refused.message,
+            budget_refused=refused.message.startswith(SPENT_BUDGET_LEAD),
+        )
     except Exception as exc:
         if reserving:
             # The database failed, not the model: the pass's rescue handles

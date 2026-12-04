@@ -417,6 +417,40 @@ async def test_the_kill_switch_refuses_to_schedule_but_lists(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_the_reschedule_tool_changes_notify_without_a_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#3003: notify alone keeps the time; nothing at all is refused before any write."""
+    monkeypatch.setattr(swi, "scheduling_enabled", lambda: True)
+    item_id = str(uuid.uuid4())
+    calls: list[dict[str, object]] = []
+
+    async def _paris(_user_id: str) -> str:
+        return PARIS
+
+    async def _reschedule(full_id: str, due: object, **kwargs: object) -> dict[str, object]:
+        calls.append({"id": full_id, "due": due, **kwargs})
+        return {"id": full_id, "title": "Silent check", "scheduled": {"notify": kwargs["notify"]}}
+
+    monkeypatch.setattr("app.services.builtin_tools.scheduling._timezone", _paris)
+    monkeypatch.setattr(swi, "reschedule_scheduled_work_item", _reschedule)
+    _, executor = _tools()  # type: ignore[no-untyped-call]
+    reschedule = executor.handler("reschedule_scheduled_work_item")
+    answer = await reschedule(work_item_id=item_id, notify=True)
+    assert calls[-1]["due"] is None and calls[-1]["notify"] is True
+    assert calls[-1]["escalate_to_user"] is None
+    assert f"(`{item_id}`) at its time" in answer and "bell" in answer
+    answer = await reschedule(work_item_id=item_id)
+    assert answer.startswith("Error: give due_at, notify or escalate_to_user")
+    assert len(calls) == 1
+
+
+def test_the_reschedule_tool_schema_needs_only_the_id() -> None:
+    definitions, _ = _tools()  # type: ignore[no-untyped-call]
+    tool = next(d for d in definitions if d.name == "reschedule_scheduled_work_item")
+    assert tool.input_schema["required"] == ["work_item_id"]
+    assert {"due_at", "notify", "escalate_to_user"} <= set(tool.input_schema["properties"])
+
+
+@pytest.mark.asyncio
 async def test_a_time_without_offset_reaches_the_model_as_an_error(monkeypatch):
     monkeypatch.setattr(swi, "scheduling_enabled", lambda: True)
 

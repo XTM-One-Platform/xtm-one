@@ -81,13 +81,19 @@ KIND_PHASE: dict[str, str] = {
     "exploitation": STAGE_PRIORITIZATION,
     "attack_path": STAGE_PRIORITIZATION,
     "threat_package": STAGE_PRIORITIZATION,
+    # A fact scoping could not read, asked on the case instead of a close (#2798).
+    "evidence_request": STAGE_PRIORITIZATION,
     "validation": STAGE_VALIDATION,
     # The OpenAEV scenario of the validation and its playability (#2468).
     "scenario": STAGE_VALIDATION,
     "source_event": STAGE_VALIDATION,
+    # The declared window of a validation or re-test run (#3620).
+    "validation_window": STAGE_VALIDATION,
     "retest_requested": STAGE_VALIDATION,
     "issue_closed": STAGE_VALIDATION,
     "treatment_plan": STAGE_REMEDIATION,
+    # The expected loss risk quantification read, before, planned and after the fix (#3068).
+    "risk": STAGE_REMEDIATION,
     "ticket": STAGE_REMEDIATION,
     "applied_change": STAGE_REMEDIATION,
     # A detection gap the detection desk proposed on the case, or its answer (#2393).
@@ -96,6 +102,7 @@ KIND_PHASE: dict[str, str] = {
 
 #: The phase a gate of the CTEM catalog (``builtin_fleet_docs.CTEM_GATE_KEYS``) belongs to.
 GATE_PHASE: dict[str, str] = {
+    "ctem.scoping.not_relevant": STAGE_PRIORITIZATION,
     "ctem.analyst_review": STAGE_PRIORITIZATION,
     "ctem.validation.non_readonly": STAGE_VALIDATION,
     "ctem.close_without_retest": STAGE_VALIDATION,

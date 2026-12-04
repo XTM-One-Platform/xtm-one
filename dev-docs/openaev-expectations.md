@@ -109,6 +109,13 @@ the type:
 - `VULNERABILITY`: silence = **success** ("Not vulnerable") - no scanner
   reported a finding, so the target defaults to clean.
 
+A command payload that declares `VULNERABILITY` therefore needs a finding
+parser of type `cve` or `vulnerability` (#3027): it is what settles the
+expectation from the output. Without one, a host the payload proved exposed
+is scored "Not vulnerable" at expiry. `manage_openaev_threat_arsenal` refuses
+such a `create` or `update` for every caller, and a `fork` whose copy lacks the
+finding fails its read-back.
+
 This is why `_fmt_expectation_row` calls out `Expired` sources explicitly: a
 `FAILED` detection may mean "the EDR missed it" *or* "no EDR was ever
 connected". Those are very different findings and the agent must not conflate
@@ -116,6 +123,14 @@ them. Defaults: 6 h technical, 24 h human.
 
 Parent rows are never force-failed by expiry - they are recomputed from their
 children.
+
+Consequence for a command action that declares `VULNERABILITY` (a version
+check that prints `RESULT=VULNERABLE`, #3027): only a finding of type `cve` or
+`vulnerability` settles the expectation from the output. Without such a parser
+the expectation expires as SUCCESS on every host, the exposed ones included.
+`manage_openaev_threat_arsenal` therefore refuses, for every caller, a `create`
+or `update` of a command action that declares `VULNERABILITY` and carries no
+`cve` / `vulnerability` finding, and a `fork` whose read-back copy has none.
 
 ## Hierarchy and validation modes
 

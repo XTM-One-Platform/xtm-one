@@ -36,6 +36,7 @@ from app.integrations.http import (
     RefreshFn,
     clip_text,
     is_not_found_error,
+    provider_error_detail,
     safe_request,
 )
 from app.integrations.http import (
@@ -193,7 +194,9 @@ def inject_targets_line(
     empty list is flagged. Ids asked by the
     write (*asked_asset_ids*, *asked_asset_group_ids*) and missing from the
     stored relations are named: OpenAEV drops an unknown id or an id of another
-    tenant without an error.
+    tenant without an error. Ids stored BEYOND a non-empty asked list are named
+    too: OpenAEV adds the asset groups of the tag rules matching a scenario's
+    tags on inject creation, which widens the scope the caller asked for.
     """
     if not inject_carries_relations(inject):
         return ""
@@ -210,6 +213,9 @@ def inject_targets_line(
     missing += [g for g in asked_asset_group_ids or [] if g not in groups]
     if missing:
         line += f" Not stored: {', '.join(missing)}; unknown id or another tenant."
+    added = extra_target_ids(inject, asked_asset_ids, asked_asset_group_ids)
+    if added:
+        line += f" Added by OpenAEV beyond those asked (tag rules of the scenario's tags): {', '.join(added)}."
     content = inject.get("inject_content")
     if not isinstance(content, dict) or not content.get("target_selector"):
         return line
@@ -227,6 +233,30 @@ def inject_targets_line(
             "is stored: the injector receives no target."
         )
     return line
+
+
+def extra_target_ids(
+    inject: Any,
+    asked_asset_ids: list[str] | None = None,
+    asked_asset_group_ids: list[str] | None = None,
+) -> list[str]:
+    """The ids an inject stores beyond a non-empty asked list, assets then groups.
+
+    An asked list that is None or empty asks for nothing in particular: no id
+    of that relation is extra.
+    """
+    if not inject_carries_relations(inject):
+        return []
+    out: list[str] = []
+    if asked_asset_ids:
+        out += [a for a in _relation_ids(inject.get("inject_assets"), "asset_id") if a not in asked_asset_ids]
+    if asked_asset_group_ids:
+        out += [
+            g
+            for g in _relation_ids(inject.get("inject_asset_groups"), "asset_group_id")
+            if g not in asked_asset_group_ids
+        ]
+    return out
 
 
 def _manual_content_targets(content: dict[str, Any]) -> list[str]:
@@ -567,9 +597,14 @@ def _is_payload_based_contract(item: dict) -> bool:
     """True when the contract/action is backed by a duplicable payload.
 
     Injector contracts: ``injector_contract_payload`` dict with ``payload_id``,
-    or ``injector_contract_payload_type`` set. Arsenal actions:
-    ``action_payload`` dict with ``payload_id``. Native injectors (NetExec,
-    Nmap, email, ...) have none of these and cannot be duplicated.
+    or ``injector_contract_payload_type`` set. Arsenal search rows:
+    ``action_payload`` dict with ``payload_id``. Arsenal full output (the
+    ``GET /api/threat_arsenals/{id}`` record, which carries no
+    ``action_payload``): the payload-only fields its mapper fills from the
+    payload (``action_source``, ``action_output_parsers``, ``command_*``,
+    ``dns_resolution_hostname``, ``file_drop_file``, ``executable_file``) and
+    leaves null for a native contract. Native injectors (NetExec, Nmap,
+    email, ...) have none of these and cannot be duplicated.
     """
     payload = item.get("injector_contract_payload")
     if not isinstance(payload, dict):
@@ -577,7 +612,22 @@ def _is_payload_based_contract(item: dict) -> bool:
     if isinstance(payload, dict) and payload.get("payload_id"):
         return True
     payload_type = item.get("injector_contract_payload_type")
-    return bool(isinstance(payload_type, str) and payload_type.strip())
+    if isinstance(payload_type, str) and payload_type.strip():
+        return True
+    if item.get("action_output_parsers") is not None:
+        return True
+    return any(item.get(field) for field in _FULL_OUTPUT_PAYLOAD_FIELDS)
+
+
+# Fields of ThreatArsenalActionFullOutput set only for a payload-backed action.
+_FULL_OUTPUT_PAYLOAD_FIELDS = (
+    "action_source",
+    "command_executor",
+    "command_content",
+    "dns_resolution_hostname",
+    "file_drop_file",
+    "executable_file",
+)
 
 
 def _without_providing_filter(filter_group: dict | None) -> dict | None:
@@ -719,6 +769,165 @@ def _fmt_group_index(value: object) -> str:
     if text.isdigit():
         return f"${text}$"
     return text
+
+
+#: Finding types OpenAEV extracts as ONE primitive value (its output processors
+#: of technical type Text or Number): every regex group of the element is
+#: concatenated into the value, so the group's field name is a label only.
+_PRIMITIVE_OUTPUT_TYPES = frozenset({"text", "number", "port", "ipv4", "ipv6", "action_output"})
+
+#: Object finding types whose OpenAEV processor validates a match on ONE field:
+#: a rule with no group can default that field to the whole capture.
+_SINGLE_FIELD_OUTPUT_TYPES = {
+    "username": "username",
+    "admin_username": "username",
+    "asreproastable_account": "username",
+    "kerberoastable_account": "username",
+    "sid": "sid",
+    "computer": "computer_name",
+    "file": "file_name",
+    "group": "group_name",
+    "delegation": "account",
+    "account_with_password_not_required": "account",
+}
+
+#: Object finding types whose OpenAEV processor needs SEVERAL fields to accept a
+#: match: no default is possible, the caller must map each field to a group.
+_MULTI_FIELD_OUTPUT_TYPES = {
+    "credentials": ('{"username": 1, "password": 2}', "username plus password or hash"),
+    "cve": ('{"id": 1, "host": 2, "severity": 3}', "id, host and severity"),
+    "portscan": ('{"host": 1, "port": 2, "service": 3}', "host, port and service"),
+    "password_policy": ('{"key": 1, "value": 2}', "key and value"),
+    "share": ('{"share_name": 1, "permissions": 2}', "share_name and permissions"),
+    "vulnerability": ('{"name": 1, "status": 2}', "name and status"),
+    "asset": (
+        '{"name": 1, "type": 2, "external_reference": 3}',
+        "name, type and external_reference",
+    ),
+}
+
+
+def _default_regex_groups(element: dict[str, Any], canonical: str, *, refuse_multi_field: bool = True) -> str | None:
+    """Give a finding element without regex groups the group OpenAEV needs.
+
+    OpenAEV (StructuredOutputUtils.buildStructuredJsonNode / extractValues)
+    keeps a regex match ONLY through the element's regex groups: with an empty
+    set every match is dropped and the inject records no finding, whatever the
+    output. So an ``is_finding`` element with no group is completed here: a
+    primitive type, or an object type validated on one field, gets one group
+    ``$1$`` (the rule is wrapped in one capturing group when it has none); an
+    object type that needs several fields is refused with the fields to map
+    when ``refuse_multi_field`` (a caller-authored ``findings`` entry); the
+    normalizer passes False, since a fork or an update carries the source
+    action's stored parsers, which this tool did not author. Returns an error
+    string, else ``None`` (the element is changed in place).
+    """
+    if element.get("contract_output_element_is_finding") is False:
+        return None
+    groups = element.get("contract_output_element_regex_groups")
+    if isinstance(groups, list) and groups:
+        return None
+    if canonical in _PRIMITIVE_OUTPUT_TYPES:
+        field = str(element.get("contract_output_element_key") or "").strip() or "value"
+    elif canonical in _SINGLE_FIELD_OUTPUT_TYPES:
+        field = _SINGLE_FIELD_OUTPUT_TYPES[canonical]
+    elif canonical in _MULTI_FIELD_OUTPUT_TYPES:
+        if not refuse_multi_field:
+            return None
+        example, needed = _MULTI_FIELD_OUTPUT_TYPES[canonical]
+        return (
+            f"output parser element typed '{canonical}' has no regex group: "
+            "OpenAEV keeps a match only through its groups, and a "
+            f"'{canonical}' finding needs {needed}. Map each field to its "
+            f"capture group with 'fields', e.g. \"fields\": {example}."
+        )
+    else:
+        return None
+    rule = element.get("contract_output_element_rule")
+    if not isinstance(rule, str) or not rule.strip():
+        return None
+    try:
+        has_group = re.compile(rule).groups > 0
+    except re.error:
+        return None
+    if not has_group:
+        wrapped = f"({rule})"
+        if len(wrapped) > 100:
+            return (
+                f"output parser element typed '{canonical}' has no capture "
+                "group, and wrapping its rule in one would pass OpenAEV's "
+                "100-character limit. Put the value you want in parentheses "
+                "in a shorter rule, e.g. RESULT=(\\w+)."
+            )
+        element["contract_output_element_rule"] = wrapped
+    element["contract_output_element_regex_groups"] = [{"regex_group_field": field, "regex_group_index_values": "$1$"}]
+    return None
+
+
+#: The fields OpenAEV's processor of each multi-field finding type reads, and
+#: the ones its ``validate`` requires (each tuple: at least one of its fields).
+#: StructuredOutputUtils.buildStructuredJsonNode fills a field only from the
+#: regex groups whose ``regex_group_field`` equals its key, so a group named
+#: anything else fills nothing and the match is dropped (#3078).
+_OBJECT_FINDING_FIELDS: dict[str, tuple[frozenset[str], tuple[tuple[str, ...], ...]]] = {
+    "cve": (frozenset({"asset_id", "id", "host", "severity"}), (("id",), ("host",), ("severity",))),
+    "credentials": (
+        frozenset({"asset_id", "username", "password", "hash", "host"}),
+        (("username",), ("password", "hash")),
+    ),
+    "portscan": (frozenset({"asset_id", "host", "port", "service"}), (("host",), ("port",), ("service",))),
+    "vulnerability": (
+        frozenset({"asset_id", "name", "status", "details", "host"}),
+        (("name",), ("status",)),
+    ),
+    "share": (frozenset({"asset_id", "share_name", "permissions", "host"}), (("share_name",), ("permissions",))),
+    "password_policy": (frozenset({"asset_id", "key", "value", "host"}), (("key",), ("value",))),
+}
+
+
+def _check_object_group_fields(element: dict[str, Any], canonical: str) -> str | None:
+    """Refuse a finding element whose groups never fill what OpenAEV validates.
+
+    A group field is matched case-insensitively and rewritten to OpenAEV's key;
+    a field the type does not know, or a required field no group fills, is
+    refused with the fields to map: OpenAEV would drop every match, record no
+    finding and, for ``cve``, score the vulnerability expectation "Not
+    vulnerable" on a vulnerable host (#3078). An element without any group, or
+    not a finding, is left to the caller. Returns an error string, else ``None``.
+    """
+    spec = _OBJECT_FINDING_FIELDS.get(canonical)
+    if spec is None or element.get("contract_output_element_is_finding") is False:
+        return None
+    groups = element.get("contract_output_element_regex_groups")
+    if not isinstance(groups, list) or not groups:
+        return None
+    known, required = spec
+    example, needed = _MULTI_FIELD_OUTPUT_TYPES[canonical]
+    filled: set[str] = set()
+    for grp in groups:
+        if not isinstance(grp, dict):
+            continue
+        raw = str(grp.get("regex_group_field") or "").strip()
+        field = raw.lower()
+        if field not in known:
+            return (
+                f"output parser element typed '{canonical}' maps a regex group to "
+                f"the field '{raw}', which OpenAEV's '{canonical}' finding does not "
+                f"have: the match would be dropped and no finding recorded. Name "
+                f"each group after a field ({', '.join(sorted(known))}); it needs "
+                f'{needed}, e.g. "fields": {example}.'
+            )
+        grp["regex_group_field"] = field
+        filled.add(field)
+    missing = [" or ".join(choice) for choice in required if not filled.intersection(choice)]
+    if missing:
+        return (
+            f"output parser element typed '{canonical}' fills no group for "
+            f"{', '.join(missing)}: OpenAEV drops a '{canonical}' match without "
+            f"{needed}, so no finding would be recorded. Capture each one in the "
+            f'rule and map it, e.g. "fields": {example}.'
+        )
+    return None
 
 
 def _lift_flat_parser_element(parser: dict) -> dict | None:
@@ -949,10 +1158,12 @@ def _normalize_output_parsers(body: dict) -> str | None:
                         "contract_output_element_rule is not a valid regex "
                         f"({exc}). Fix the capture pattern so it compiles."
                     )
-                # Regex groups are OPTIONAL (regexGroups defaults to an empty set),
-                # but any supplied group needs a non-blank field + index_values.
-                # Coerce a bare/int index (1) into OpenAEV's $1$ form so the model
-                # can pass the natural shape.
+                # OpenAEV keeps a match only through the regex groups (an empty
+                # set drops every match, so the inject records no finding): a
+                # missing group is defaulted or refused just below. Any supplied
+                # group needs a non-blank field + index_values. Coerce a bare/int
+                # index (1) into OpenAEV's $1$ form so the model can pass the
+                # natural shape.
                 groups = element.get("contract_output_element_regex_groups")
                 if isinstance(groups, list):
                     for grp in groups:
@@ -978,6 +1189,11 @@ def _normalize_output_parsers(body: dict) -> str | None:
                                 "'fields' map (e.g. {\"username\": 1})."
                             )
                         grp["regex_group_index_values"] = _fmt_group_index(gidx)
+                group_err = _default_regex_groups(
+                    element, canonical, refuse_multi_field=False
+                ) or _check_object_group_fields(element, canonical)
+                if group_err:
+                    return group_err
 
                 # Dead-branch guard: a finding element typed text/action_output but
                 # keyed as a real primitive (username, password, port, ...) never
@@ -1052,8 +1268,10 @@ def _expand_findings(findings: object) -> tuple[list[dict], str]:
         return [], (
             "findings must be a non-empty list of objects, each with a finding "
             "'type' (e.g. credentials, username, cve, ipv4, port) and a 'regex' "
-            "capture pattern, optionally 'fields' (a {primitive: capture-group-"
-            "index} map) and 'mode' (STDOUT/STDERR/READ_FILE, default STDOUT)."
+            "capture pattern, 'fields' (a {field: capture-group-index} map, "
+            "needed for multi-field types such as credentials or cve; a single "
+            "value defaults to group 1) and 'mode' (STDOUT/STDERR/READ_FILE, "
+            "default STDOUT)."
         )
     by_mode: dict[str, list[dict]] = {}
     mode_order: list[str] = []
@@ -1118,6 +1336,11 @@ def _expand_findings(findings: object) -> tuple[list[dict], str]:
                     )
         if groups:
             element["contract_output_element_regex_groups"] = groups
+        lowered = ftype.strip().lower()
+        canonical = _CONTRACT_OUTPUT_TYPE_ALIASES.get(lowered, lowered)
+        group_err = _default_regex_groups(element, canonical) or _check_object_group_fields(element, canonical)
+        if group_err:
+            return [], f"findings[{idx}]: {group_err}"
         if mode not in by_mode:
             by_mode[mode] = []
             mode_order.append(mode)
@@ -1368,7 +1591,7 @@ def _search_body(
 ) -> dict[str, Any]:
     body: dict[str, Any] = {"page": page, "size": size}
     if filter_group:
-        body["filterGroup"] = filter_group
+        body["filterGroup"] = _normalize_filter_group(filter_group)
     if text_search:
         body["textSearch"] = text_search
     return body
@@ -1397,6 +1620,42 @@ FILTER_OPERATORS = [
 
 FILTER_MODES = ["and", "or"]
 
+#: Operators whose values are alternatives (``x = A`` or ``x = B``). OpenAEV's
+#: ``Filter.mode`` defaults to ``and`` (openaev-model ``Filters.java``), so a
+#: filter sent with several values and no mode of its own combines them with
+#: AND and matches nothing (``x = A AND x = B``), with a 200 and a total of 0.
+#: The OpenAEV UI always sends ``mode: "or"`` on such a filter (xtm-one #3566).
+#: The negative operators are left alone: their values are combined with AND.
+OR_BY_DEFAULT_OPERATORS = frozenset({"eq", "contains", "starts_with", "ends_with"})
+
+
+def _normalize_filter_group(filter_group: Any) -> Any:
+    """Give every multi-value positive filter the UI's ``mode: "or"``, in place.
+
+    A filter that already carries a ``mode`` keeps it; a single-value filter
+    and a negative operator are unchanged. Nested groups
+    (``filters[].filterGroup``) are normalised too. Idempotent; returns the
+    group it was given.
+    """
+    if not isinstance(filter_group, dict):
+        return filter_group
+    for f in filter_group.get("filters") or []:
+        if not isinstance(f, dict):
+            continue
+        nested = f.get("filterGroup")
+        if isinstance(nested, dict):
+            _normalize_filter_group(nested)
+        values = f.get("values")
+        operator = str(f.get("operator") or "eq").lower()
+        if (
+            f.get("mode") is None
+            and isinstance(values, list)
+            and len(values) > 1
+            and operator in OR_BY_DEFAULT_OPERATORS
+        ):
+            f["mode"] = "or"
+    return filter_group
+
 
 def _validate_filter_group(filter_group: Any) -> str:
     """Validate a caller-supplied ``FilterGroup``. Returns ``""`` when valid.
@@ -1404,6 +1663,8 @@ def _validate_filter_group(filter_group: Any) -> str:
     Guards against OpenAEV's silent operator/mode coercion: an unknown operator
     would otherwise degrade to ``eq`` and quietly change the meaning of the
     query. Nested groups (``filters[].filterGroup``) are validated recursively.
+    A valid group is normalised in place (``_normalize_filter_group``), so every
+    caller sends a multi-value filter's values as alternatives (xtm-one #3566).
     """
     if filter_group is None:
         return ""
@@ -1432,6 +1693,13 @@ def _validate_filter_group(filter_group: Any) -> str:
                 f"the query would return the wrong rows with a 200. Use one of: "
                 f"{', '.join(FILTER_OPERATORS)}."
             )
+        filter_mode = f.get("mode")
+        if filter_mode is not None and str(filter_mode).lower() not in FILTER_MODES:
+            return (
+                f"Unknown filter mode '{filter_mode}' at filters[{idx}]. OpenAEV "
+                f"silently treats an unrecognised mode as 'and', which matches "
+                f"nothing on several values. Use one of: {', '.join(FILTER_MODES)}."
+            )
         if not f.get("key"):
             return (
                 f"filterGroup.filters[{idx}] is missing 'key'. Filter keys are "
@@ -1445,6 +1713,7 @@ def _validate_filter_group(filter_group: Any) -> str:
             nested_err = _validate_filter_group(nested)
             if nested_err:
                 return nested_err
+    _normalize_filter_group(filter_group)
     return ""
 
 
@@ -1549,6 +1818,46 @@ def _chosen_tenant_hint(scope: TenantScope) -> str:
     )
 
 
+#: The ``source`` of the organization inventory's rows synced from OpenAEV.
+INVENTORY_SOURCE = "openaev"
+
+
+async def inventory_group_source_id(group_ref: str) -> str | None:
+    """OpenAEV's id of the inventory asset group *group_ref* names, when it is one synced from OpenAEV (#2714).
+
+    ``list_asset_groups`` and an asset's groups answer the XTM One row id as ``id``; an agent that
+    passes it here would read a 404. Unreadable inventory (no database, no profile): ``None``.
+    """
+    text = str(group_ref or "").strip()
+    if not re.fullmatch(r"[0-9a-fA-F-]{36}", text):
+        return None
+    from app.core.database import async_session
+    from app.services.organization_inventory_query import group_source_id
+
+    try:
+        async with async_session() as db:
+            found = await group_source_id(db, text, source=INVENTORY_SOURCE)
+    except Exception:  # the inventory is a convenience: OpenAEV is read as asked without it
+        logger.debug("Inventory asset group unreadable for %s", text, exc_info=True)
+        return None
+    return found if found and found != text else None
+
+
+def asset_group_not_found(err: str, group_ref: str) -> str:
+    """An asset-group 404 that names the likely cause first: an XTM One inventory id (#2714).
+
+    The tenant the request went to is no cause of this 404 and is left out; the cross-tenant
+    note of a tenant-scoped path stays, after the id advice.
+    """
+    detail = err.split(_CHOSEN_TENANT_LEAD, 1)[0].strip()
+    return (
+        f"Asset group '{group_ref}' not found in OpenAEV. If this id comes from the organization "
+        "inventory (list_asset_groups, an asset's groups), it is the XTM One row id, not OpenAEV's: "
+        "pass that row's source_id, or find the group with search_openaev_asset_groups. "
+        f"({detail})"
+    )
+
+
 def _with_scope_hint(err: str | None, hint: str) -> str | None:
     """Append *hint* to *err* when *err* is a tenant-scope rejection or a not-found.
 
@@ -1601,6 +1910,7 @@ async def _api(
     tenant_id: str = "",
     retry_transient: bool = False,
     scoped: bool = True,
+    quote_server_error: bool = False,
 ) -> tuple[httpx.Response | None, str | None]:
     """Execute a single OpenAEV REST call.
 
@@ -1621,6 +1931,10 @@ async def _api(
     many times. Never set it on a non-idempotent mutation (a double-apply risk).
     A 5xx that still fails after the retry gets an anti-spin hint appended so the
     model does not immediately re-fire the same call.
+
+    Set *quote_server_error* on a write whose 5xx is OpenAEV refusing the body
+    (a full-replace PUT): the error quotes OpenAEV's answer instead of the
+    generic outage line (xtm-one #3092).
     """
     scope_hint = ""
     if not tenant_id and scoped:
@@ -1667,7 +1981,18 @@ async def _api(
             retry_statuses=(
                 _OPENAEV_TRANSIENT_RETRY_STATUSES if retry_transient else None
             ),
+            # An empty set opts in to the failed response, so a 5xx can be quoted.
+            expected_statuses=set() if quote_server_error else None,
         )
+    if (
+        err
+        and resp is not None
+        and resp.status_code >= 500
+        # A gateway or proxy outage (502/503/504) keeps the generic outage line:
+        # only OpenAEV's own refusal of the body is quoted.
+        and resp.status_code not in TRANSIENT_RETRY_STATUSES
+    ):
+        err = _server_refusal(resp, action) or err
     if err:
         err = _annotate_cross_tenant_404(_annotate_not_found(err), path)
         if retry_transient:
@@ -1834,6 +2159,18 @@ async def scoped_safe_request(
         )
     resp, err = await safe_request(client, method, url, provider, action, **kwargs)
     return resp, _with_scope_hint(_annotate_cross_tenant_404(err, url), hint)
+
+
+def _server_refusal(resp: httpx.Response, action: str) -> str:
+    """A 5xx quoted with OpenAEV's own answer, or empty when the body says nothing."""
+    detail = provider_error_detail(resp)
+    if not detail:
+        return ""
+    return (
+        f"Error: OpenAEV server error ({resp.status_code}) while trying to {action}. "
+        f"OpenAEV answered: {detail}. The same request fails the same way: change "
+        "what is sent before trying again."
+    )
 
 
 def _degrade_after_transient_retry(err: str) -> str:
@@ -2138,9 +2475,13 @@ def _fmt_asset(a: dict[str, Any], base_url: str = "", tag_names: dict[str, str] 
         value = a.get(key)
         if value is not None and value != "":
             lines.append(f"  {label}: {value}")
-    if "asset_internet_facing" in a and a["asset_internet_facing"] is None:
-        # Present but null: say so, so "not set" is never read as "not returned".
+    if a.get("asset_internet_facing") is None:
+        # OpenAEV serialises assets NON_NULL: an unset flag arrives absent, not null.
+        # Say so, so "not set" is never read as "not returned".
         lines.append("  Internet-facing: unset")
+    eol = a.get("endpoint_is_eol")
+    if isinstance(eol, bool):
+        lines.append(f"  End of life: {'yes' if eol else 'no'}")
     if a.get("asset_description"):
         lines.append(f"  Description: {a['asset_description'][:300]}")
     raw_tags = [t.get("tag_id") if isinstance(t, dict) else t for t in a.get("asset_tags") or []]
@@ -2248,8 +2589,9 @@ ASSET_GROUP_MEMBERS_MAX = 100
 def describe_filter_group(group: Any) -> str:
     """An OpenAEV ``FilterGroup`` as one readable line (``""`` when empty).
 
-    ``asset_name contains [web, db] AND (asset_tags eq [t1] OR ...)``: the
-    values of one filter are alternatives, the group's mode joins the filters.
+    ``asset_name contains [web, db] AND (asset_status in [INACTIVE, AGENTLESS] OR ...)``:
+    the values of one filter are alternatives unless its own mode is ``and``
+    (written ``all of``), the group's mode joins the filters.
     """
     if not isinstance(group, dict):
         return ""
@@ -2271,6 +2613,10 @@ def describe_filter_group(group: Any) -> str:
         values = [str(v) for v in (f.get("values") or [])]
         if operator in ("empty", "not_empty") or not values:
             parts.append(f"{key} {operator}")
+        elif len(values) > 1 and str(f.get("mode") or "").lower() == "and":
+            parts.append(f"{key} {operator} all of [{', '.join(values)}]")
+        elif len(values) > 1 and operator == "eq":
+            parts.append(f"{key} in [{', '.join(values)}]")
         else:
             parts.append(f"{key} {operator} [{', '.join(values)}]")
     return f" {mode} ".join(parts)
@@ -3117,6 +3463,11 @@ def _fmt_arsenal_action(a: dict, base_url: str = "", *, detailed: bool = False) 
     if expectations:
         families = sorted({expectation_result_type(str(x)) for x in expectations})
         lines.append(f"  Measures: {', '.join(families)}")
+    elif detailed and "action_expectations" not in a:
+        # An absent field is unknown, never "nothing" (xtm-one #3116).
+        lines.append(
+            "  Measures: unknown - the expectations were not returned; read the action back with action='get'."
+        )
     elif detailed:
         lines.append(
             "  Measures: nothing - this action declares no expectations, so "
@@ -3260,6 +3611,7 @@ __all__ = [
     "_fmt_vulnerability",
     "_headers",
     "_multi_contains_filter",
+    "_normalize_filter_group",
     "_openaev_tag_names",
     "_require_response",
     "_scope_path",

@@ -503,6 +503,91 @@ async def test_an_answer_stored_before_the_agent_became_a_json_producer_is_not_r
 
 
 @pytest.mark.integration
+async def test_a_reused_answer_without_a_step_timeline_is_priced_from_its_source_s_spans(monkeypatch):
+    """The source kept only trace ids: the reused entry records the same cost, not none."""
+    from sqlalchemy import select
+
+    from app.models.dataset import EvaluationDataset
+    from app.models.evaluation_metric import EvaluationMetric
+    from app.models.llm_trace import LLMTrace
+    from app.services.evaluation.aggregation import LLM_COST_KEY
+    from tests.evaluation_helpers import seed_provider
+    from tests.scratch_database import ALL_TABLES
+
+    trace_id = uuid.uuid4()
+
+    async def _agent(*_args, **_kwargs):
+        return "an answer", [str(trace_id)], None, []
+
+    async def _judge(*_args, **_kwargs):
+        return {
+            "score": 80.0,
+            "sub_scores": {k: 80 for k in ee.SUB_SCORE_WEIGHTS},
+            "evaluator_reasoning": "ok",
+            "is_judge_failure": False,
+        }
+
+    async def _price_rows(_db, _model_id):
+        return [{"input_price_per_1m": 1.0, "output_price_per_1m": 2.0, "currency": "USD"}]
+
+    monkeypatch.setattr(ee, "_execute_agent_llm_only", _agent)
+    monkeypatch.setattr(ee, "score_result", _judge)
+    monkeypatch.setattr(ee, "_build_run_price_rows", _price_rows)
+
+    async with scratch_database("reusecost", tables=ALL_TABLES, extensions=("vector",)) as db:
+        sm = db.sessions
+        async with sm() as s:
+            agent = Agent(name="Agent", slug=f"a-{uuid.uuid4().hex[:6]}")
+            evaluation = Evaluation(name="Eval", execution_mode="llm_only", reuse_default="on")
+            dataset = Dataset(name="ds")
+            s.add_all([agent, evaluation, dataset])
+            await s.flush()
+            await seed_provider(s, ["gpt-4o"])
+            s.add(EvaluationDataset(evaluation_id=evaluation.id, dataset_id=dataset.id))
+            s.add(DatasetEntry(dataset_id=dataset.id, position=0, input_prompt="Question", expected_answer="a"))
+            s.add(
+                LLMTrace(
+                    id=trace_id, source="evaluation", name="agent", started_at=datetime.now(UTC),
+                    input_tokens=1_000_000, output_tokens=500_000,
+                )
+            )
+            await s.commit()
+            agent_id, evaluation_id = agent.id, evaluation.id
+
+        async def _run() -> tuple[bool, float | None]:
+            async with sm() as s:
+                run = EvaluationRun(
+                    evaluation_id=evaluation_id,
+                    agent_id=agent_id,
+                    model_id="gpt-4o",
+                    trigger_reason="manual",
+                    status="pending",
+                )
+                s.add(run)
+                await s.commit()
+                run_id = run.id
+            async with sm() as s:
+                await ee.execute_evaluation_run(s, str(run_id))
+            async with sm() as s:
+                result = (
+                    await s.execute(select(EvaluationResult).where(EvaluationResult.run_id == run_id))
+                ).scalar_one()
+                cost = await s.scalar(
+                    select(EvaluationMetric.value).where(
+                        EvaluationMetric.result_id == result.id, EvaluationMetric.key == LLM_COST_KEY
+                    )
+                )
+                return result.is_reused, cost
+
+        fresh = await _run()
+        reused = await _run()
+
+    # 1M input tokens at $1 and 500k output tokens at $2 per 1M.
+    assert fresh == (False, pytest.approx(2.0))
+    assert reused == (True, pytest.approx(2.0))
+
+
+@pytest.mark.integration
 async def test_an_answer_is_judged_against_the_same_tools_fresh_reused_and_rescored(monkeypatch):
     """Reuse and rescore give the judge the tools the agent had, as the fresh pass did."""
     from sqlalchemy import select

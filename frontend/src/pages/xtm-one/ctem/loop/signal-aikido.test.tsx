@@ -11,7 +11,7 @@ import { MemoryRouter } from "react-router-dom";
 import type { CtemSignal } from "@/hooks/api/useCtemSignalsApi";
 import { api } from "@/lib/api";
 import { renderWithProviders } from "@/testing/providers";
-import { SignalTraceBody, aikidoFacts, signalProviderName } from "./SignalLoopTrace";
+import { SignalTraceBody, aikidoFacts, signalProviderName, signalSourcePhrase } from "./SignalLoopTrace";
 
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
@@ -62,9 +62,25 @@ afterEach(() => get.mockReset());
 
 describe("aikido signal facts", () => {
   it("names the source by its integration name when it is not a CTEM product", () => {
-    expect(signalProviderName("aikido")).toBe("Aikido Security");
-    expect(signalProviderName("opencti")).toBe("OpenCTI");
-    expect(signalProviderName("unknown-source")).toBe("unknown-source");
+    const t = (s: string) => s;
+    expect(signalProviderName("aikido", t)).toBe("Aikido Security");
+    expect(signalProviderName("opencti", t)).toBe("OpenCTI");
+    expect(signalProviderName("unknown-source", t)).toBe("unknown-source");
+  });
+
+  it("names a built-in source in words, translated, and keeps a free-text source as recorded (#2972)", () => {
+    const t = (s: string) => `fr:${s}`;
+    expect(signalProviderName("manual", t)).toBe("fr:Manual");
+    expect(signalProviderName("api", t)).toBe("fr:API");
+    expect(signalProviderName("red team notes", t)).toBe("red team notes");
+  });
+
+  it("phrases a built-in source as its own sentence, never 'From Manual' (#2972, UX B1)", () => {
+    const t = (s: string, values?: Record<string, string>) => `fr:${s.replace("{source}", values?.source ?? "")}`;
+    expect(signalSourcePhrase("manual", t)).toBe("fr:Recorded manually");
+    expect(signalSourcePhrase("api", t)).toBe("fr:From the API");
+    expect(signalSourcePhrase("opencti", t)).toBe("fr:From OpenCTI");
+    expect(signalSourcePhrase("red team notes", t)).toBe("fr:From red team notes");
   });
 
   it("reads the finding facts of an Aikido signal only", () => {
