@@ -1100,6 +1100,7 @@ PROVIDER_CATALOG = {
             "steps": [
                 "Enter the AI Gateway URL, the one the Filigran AI Gateway LLM provider uses (https).",
                 "Leave the API token empty when the gateway trusts this platform's identity: its operator registered this platform's URL as a trusted issuer. Each person then sees their own usage, and an admin the whole platform's.",
+                "For that identity to read usage, the gateway operator also enables usage reads for this platform's trusted issuer; the gateway allows it only when no other issuer signs with this platform's keys. An API token needs no such step.",
                 "When the gateway gave this platform an API token (gwt_...) instead, paste it. The gateway counts every call made with it as one caller, so the usage is the token's, shown to the people who manage the integration.",
                 "Make the integration company-managed so every user can open their own usage.",
             ],

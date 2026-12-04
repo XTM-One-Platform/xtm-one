@@ -17,6 +17,11 @@ Two credentials, as the LLM provider has:
 * an API token (``gwt_...``) set in the integration. The gateway counts every call made with it as
   one subject, the token itself, so there is no per-person view.
 
+A JWT reads usage only once a gateway operator enabled usage reads for this platform's trusted
+issuer, which the gateway allows only for an issuer whose signing keys no other issuer shares;
+until then the gateway answers ``403 policy_denied``, shown as ``usage_reads_off``. An API token
+needs no such step.
+
 The gateway URL is configuration, so every request connects through the pinned transport of the
 integration base URL policy (``integrations.base_url_policy``), and only over https: a bearer is
 never sent in the clear. A body is read in bounded raw chunks, an upstream failure is raised as
@@ -43,8 +48,12 @@ PROVIDER = "ai_gateway_usage"
 BASE_URL_FIELD = "base_url"
 TOKEN_FIELD = "api_token"  # noqa: S105 - a field name, not a secret
 
-#: The JWT ``scope`` the gateway asks of a platform-wide usage read.
+#: The JWT ``scope`` the gateway asks of a platform-wide usage read. Signed only into the JWT of
+#: that read (``api.v1.ai_gateway_usage._Gateway.bearer``), never into another this platform signs.
 ISSUER_USAGE_SCOPE = "gateway:usage:issuer"
+
+#: How the gateway words its ``policy_denied`` for an issuer without usage reads.
+_USAGE_READS_OFF = "usage reads are not enabled"
 
 _TIMEOUT = httpx.Timeout(30.0, connect=10.0)
 _MAX_BODY_BYTES = 4 * 1024 * 1024
@@ -53,6 +62,10 @@ _PUBLIC_MESSAGES = {
     "refused": (
         "The AI Gateway refused this platform's identity. A gateway operator must register this "
         "platform's URL as a trusted issuer, or the API token set here is wrong, expired or revoked."
+    ),
+    "usage_reads_off": (
+        "The AI Gateway does not let this platform read its usage yet. A gateway operator must enable "
+        "usage reads for this platform's trusted issuer."
     ),
     "scope_refused": "The AI Gateway refused the platform-wide usage read: upgrade the gateway.",
     "unsupported": "This AI Gateway does not report usage to its callers yet. Upgrade the gateway.",
@@ -199,9 +212,11 @@ async def get_usage_summary(base_url: str, bearer: str, *, platform_wide: bool, 
     try:
         data = await _get(base_url, path, bearer=bearer, action="usage summary", params={"from": since})
     except AIGatewayUsageError as exc:
-        # A JWT the gateway verified, refused only for the scope it lacks.
-        if platform_wide and exc.kind == "refused" and "policy_denied" in exc.detail:
-            raise AIGatewayUsageError("scope_refused", detail=exc.detail) from exc
+        # A JWT the gateway verified, then refused: usage reads are off for this platform's issuer
+        # (the only refusal of the own-usage route), or the platform-wide read lacks the scope.
+        if exc.kind == "refused" and "policy_denied" in exc.detail:
+            reads_off = not platform_wide or _USAGE_READS_OFF in exc.detail
+            raise AIGatewayUsageError("usage_reads_off" if reads_off else "scope_refused", detail=exc.detail) from exc
         raise
     if not isinstance(data, dict):
         raise AIGatewayUsageError("invalid_response", detail="summary is not an object")
