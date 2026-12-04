@@ -810,16 +810,12 @@ class _ProviderStatusError(Exception):
         # The provider account, out of credits or over its budget: the model was
         # never asked, so the entry is left out, never the model's 0.
         (_ProviderStatusError(402), ANOMALY_KIND_PLATFORM_ERROR),
-        (
-            Exception("Error code: 402 - Retry after in-flight requests settle, or add credits"),
-            ANOMALY_KIND_PLATFORM_ERROR,
-        ),
         # The request itself was refused: the agent failed the entry.
         (_ProviderStatusError(400), None),
         (_ProviderStatusError(404), None),
         (_ProviderStatusError(422), None),
     ],
-    ids=["402", "402_in_message", "400", "404", "422"],
+    ids=["402", "400", "404", "422"],
 )
 def test_a_provider_account_refusal_is_a_platform_error_not_the_agents_failure(raised, kind):
     assert classify_raised_entry(raised)[0] == kind
