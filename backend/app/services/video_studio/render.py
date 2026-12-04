@@ -4798,8 +4798,10 @@ async def _run_render(
 
         async def frame_progress(percent: int) -> None:
             nonlocal resumed_said
-            if not resumed_said and not scene_id and tracker.total:
-                # The frame a relaunched render's drawing resumed from: what the attempts before kept.
+            if not resumed_said and tracker.total:
+                # The frame a relaunched render's drawing resumed from: what the attempts before kept. A scene
+                # preview says it too, with its time to drawing again by stage, so a deploy's relaunches read by
+                # stage without waiting for a whole render; its frames drawn again stay a whole render's figure (#3452).
                 resumed_said = True
                 from app.services.video_studio.render_process import record_resumed_from
 
@@ -4808,7 +4810,11 @@ async def _run_render(
                 before = dict(timings)
                 before["other"] = max(0.0, time.monotonic() - began - sum(before.values()))
                 await record_resumed_from(
-                    render_id, tracker.kept, total=tracker.total, fps=float(fps or 0), stages=before
+                    render_id,
+                    tracker.kept,
+                    total=0 if scene_id else tracker.total,
+                    fps=float(fps or 0),
+                    stages=before,
                 )
             stage = tracker.status(percent)
             if watch is not None:
