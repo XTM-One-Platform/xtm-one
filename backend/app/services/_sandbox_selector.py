@@ -160,14 +160,15 @@ _SERVER_DETAIL_CHARS = 400
 _OPENSANDBOX_PROBE_TIMEOUT = 5  # seconds for one TCP connect probe
 _OPENSANDBOX_PROBE_RETRY_INTERVAL = 60.0
 
-# Every sandbox is created under a default-deny network policy, so the
-# OpenSandbox server starts an egress sidecar before the sandbox itself. On a
+# Every direct sandbox is created under a default-deny network policy (a pooled
+# one gets its Pool's cluster policy, #3781), so the OpenSandbox server starts an
+# egress sidecar before the sandbox itself. On a
 # cold Docker host (a dev machine after idle) that sidecar can lose its
 # startup race - "Egress sidecar container failed to start." - usually a
 # transient failure a second attempt clears (the server says the same for a
 # host that can never start it). Retried a bounded number of times, after a
 # pause drawn between 1x and 2x the delay so calls that failed together do not
-# retry together; the policy itself is never dropped (that would give the
+# retry together; a retry never drops the policy (that would give a direct
 # sandbox open egress).
 _EGRESS_SIDECAR_RETRIES = 1
 _EGRESS_SIDECAR_RETRY_DELAY_SECONDS = 1.5
