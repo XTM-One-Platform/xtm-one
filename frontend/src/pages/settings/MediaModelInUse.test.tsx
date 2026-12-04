@@ -136,9 +136,17 @@ describe("the speech card", () => {
     const { unmount } = speech({ speech_model: "tts-1-hd", speech_provider: "openai", speech_provider_id: null });
     expect(screen.queryByText(/Retires on/)).toBeNull();
     unmount();
-    state.listed = [state.listed[1], { ...state.listed[1], provider_id: "oa2", deprecated: true }];
-    speech({ speech_model: "tts-1-hd", speech_provider: "openai", speech_provider_id: null });
-    expect(screen.queryByText(/Retires on|Being retired/)).toBeNull();
+    // Two OpenAI configs list it: which one serves is not known here, in either order.
+    const openai = state.listed[1];
+    for (const listed of [
+      [openai, { ...openai, provider_id: "oa2", deprecated: true }],
+      [{ ...openai, provider_id: "oa2", deprecated: true }, openai],
+    ]) {
+      state.listed = listed;
+      const view = speech({ speech_model: "tts-1-hd", speech_provider: "openai", speech_provider_id: null });
+      expect(screen.queryByText(/Retires on|Being retired/)).toBeNull();
+      view.unmount();
+    }
   });
 
   it("reads a saved fallback's provider and retirement from one entry (#3766)", () => {

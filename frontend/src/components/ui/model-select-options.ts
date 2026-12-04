@@ -122,7 +122,8 @@ export function useModelSelectOptions(
 /**
  * A saved model's entry in its provider's listing, which carries the retirement
  * the pickers show (#3219, #3766). A legacy save has no provider id: then the
- * saved provider type's entry, else one listed without an id, never another provider's.
+ * saved provider type's entry, else one listed without an id, and none when
+ * several match, since which one serves is not known here.
  */
 export function listedModel(
   models: readonly AvailableModel[] | undefined,
@@ -133,5 +134,6 @@ export function listedModel(
   if (!model || !models) return null;
   const same = (m: AvailableModel) =>
     providerId ? m.provider_id === providerId : provider ? m.provider === provider : !m.provider_id;
-  return models.find((m) => m.model === model && same(m)) ?? null;
+  const matches = models.filter((m) => m.model === model && same(m));
+  return providerId || matches.length === 1 ? (matches[0] ?? null) : null;
 }
