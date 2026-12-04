@@ -44,11 +44,6 @@ const BOUNDARY_S = 0.5;
 
 let projectId = '';
 
-// Quarantined from the merge queue while #3677 makes the gate deterministic: it ejected #3629 twice and #3632 on
-// diffs with no video-studio change (merge_group runs 47207383381 and 47212417253). The nightly and main runs keep
-// measuring it with the evidence below; the quarantine is removed by the slice that closes #3677.
-test.skip(process.env.GITHUB_EVENT_NAME === 'merge_group', 'quarantined from the merge queue until #3677');
-
 test.beforeAll(async () => {
   projectId = await withAdmin(async (apiCtx, headers) => {
     const upload = await ok(
@@ -276,14 +271,23 @@ interface Metrics {
   rateWrites: number[];
   voiceDropouts: number[];
   bedDropouts: number;
+  /**
+   * The largest drift HELD over two consecutive samples (the smaller of the pair): the gap a viewer hears. The player
+   * moves a sound back to the playhead on its next animation frame once the gap passes SOUND_RESEEK_S (0.08 s,
+   * video-editor-model.ts), so a gap read once and gone at the next sample is the instant between a picture step and
+   * that frame, not a sound out of sync (#3677: nightly 47262079862 read 0.105 to 0.121 s once, never seeking).
+   */
   maxVoiceDriftS: number;
   maxBedDriftS: number;
-  /** Where each peak was read (picture time) and whether its sound was seeking then: the evidence of a red drift. */
+  /** Where each held peak was read (picture time) and whether its sound was seeking then. */
   maxVoiceDriftAt: { picture: number; seeking: boolean } | null;
   maxBedDriftAt: { picture: number; seeking: boolean } | null;
+  /** The largest drift read at one sample, recorded as evidence only. */
+  maxVoiceSpikeS: number;
+  maxBedSpikeS: number;
   /** Each stall: picture time, whether the page said the picture waits, and the page ms it lasted. */
   stallEvents: { picture: number; waits: boolean; ms: number }[];
-  /** Samples whose picture clock read nothing after the start (counted as stalls; recorded to tell them apart). */
+  /** Samples whose picture clock read nothing after the start (no stall by themselves: the next known read decides). */
   unknownSamples: number;
   played: number;
 }
@@ -306,6 +310,8 @@ function measure(name: string, from: number, pressed: number, samples: Sample[],
     maxBedDriftS: 0,
     maxVoiceDriftAt: null,
     maxBedDriftAt: null,
+    maxVoiceSpikeS: 0,
+    maxBedSpikeS: 0,
     stallEvents: [],
     unknownSamples: 0,
     played: 0,
@@ -314,6 +320,10 @@ function measure(name: string, from: number, pressed: number, samples: Sample[],
   let stalled = false;
   // The last sample whose picture clock read a time: the picture's advance is measured from it, on the page's clock.
   let known: Sample | null = null;
+  // The drift each lane read at the previous sample, kept only when that sample was read: a held drift needs both.
+  let lastVoice: { at: number; drift: number } | null = null;
+  let lastBed: { at: number; drift: number } | null = null;
+  let bedPausedAt = -2;
   for (let i = 0; i < samples.length; i++) {
     const s = samples[i];
     const picture = s.picture ?? -1;
@@ -329,12 +339,14 @@ function measure(name: string, from: number, pressed: number, samples: Sample[],
       continue;
     }
     const prev = samples[i - 1];
-    // Every scene of this film is a video: a picture clock that reads nothing is a picture that does not play, a stall.
+    // A picture clock that reads nothing at one sample says nothing of the picture: the next sample that reads a time
+    // is measured from the last known one, so a picture that did not play is a stall there (and a film that never
+    // reads again fails the window). #3677: one null read right after the start counted as a 263 ms stall.
     if (s.picture === null) m.unknownSamples += 1;
     const base = known ?? prev;
     const wall = (s.wall - base.wall) / 1000;
     const advanced = s.picture === null ? 0 : picture - (base.picture ?? picture);
-    const stall = s.pictureWaits || s.picture === null || advanced < wall * STALL_SHARE;
+    const stall = s.pictureWaits || (s.picture !== null && advanced < wall * STALL_SHARE);
     if (s.picture !== null) known = s;
     if (stall) {
       m.stalledMs += s.wall - prev.wall;
@@ -348,27 +360,37 @@ function measure(name: string, from: number, pressed: number, samples: Sample[],
       if (event) event.ms += Math.round(s.wall - prev.wall);
     }
     stalled = stall;
-    if (stall || s.line < 0) continue;
+    if (stall || s.picture === null || s.line < 0) continue;
     const line = lines[s.line];
     const offset = picture - line.start;
     if (offset > 0.2 && offset < line.seconds - 0.2) {
       if (!s.voice || s.voice.paused) m.voiceDropouts.push(Math.round(picture * 10) / 10);
       else {
         const drift = Math.abs(s.voice.time - offset);
-        if (drift > m.maxVoiceDriftS) {
-          m.maxVoiceDriftS = drift;
+        m.maxVoiceSpikeS = Math.max(m.maxVoiceSpikeS, drift);
+        const held = lastVoice?.at === i - 1 ? Math.min(drift, lastVoice.drift) : 0;
+        if (held > m.maxVoiceDriftS) {
+          m.maxVoiceDriftS = held;
           m.maxVoiceDriftAt = { picture: Math.round(picture * 100) / 100, seeking: s.voiceSeeking };
         }
+        lastVoice = { at: i, drift };
       }
     }
     if (m.firstMusicMs !== null) {
-      if (s.bedPaused) m.bedDropouts += 1;
-      else {
+      // A bed paused at two consecutive samples (a quarter second at least) is a dropout; one paused read is the
+      // frame the player resumes it on after a picture wait (#3677: one read in 13 attempts of nightly 47262079862).
+      if (s.bedPaused) {
+        if (bedPausedAt === i - 1) m.bedDropouts += 1;
+        bedPausedAt = i;
+      } else {
         const drift = Math.abs(s.bed - picture);
-        if (drift > m.maxBedDriftS) {
-          m.maxBedDriftS = drift;
+        m.maxBedSpikeS = Math.max(m.maxBedSpikeS, drift);
+        const held = lastBed?.at === i - 1 ? Math.min(drift, lastBed.drift) : 0;
+        if (held > m.maxBedDriftS) {
+          m.maxBedDriftS = held;
           m.maxBedDriftAt = { picture: Math.round(picture * 100) / 100, seeking: s.bedSeeking };
         }
+        lastBed = { at: i, drift };
       }
     }
   }
