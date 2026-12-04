@@ -3518,7 +3518,7 @@ def user_visible_filter[T: VisibilityQueryable](
     *,
     is_admin: bool = False,
 ):
-    """Return a SQLAlchemy filter clause for entities visible to a user.
+    """Return a SQLAlchemy filter clause for entities visible to a user (retest fixture).
 
     Visibility = own + user-shared + group-shared + company-managed, where the
     company-managed tier is skipped for entities narrowed via
