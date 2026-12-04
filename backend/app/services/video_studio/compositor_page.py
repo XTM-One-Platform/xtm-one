@@ -738,9 +738,14 @@ function readAhead(source, first) {
   const video = source.video;
   source.first = first;
   // A take a warm-up (`wake`) moved a frame or two past `first` is left there: no seek just before its scene.
+  // Its first prime always seeks, even when the element already stands at `first` (a take cut from 0:00): a
+  // video never seeked decodes no frame ahead, so its scene came in 0.15-0.33 s late on an empty layer and the
+  // warm-up, which waits for a decoded frame, skipped it (#3507, PLAYER-JITTER inFirstFrameS on 83ea9c1c).
+  source.seeked = false;
   source.prime = () => {
+    if (source.active || source.warming || !video.paused) return;
     const off = video.currentTime - first;
-    if (!source.active && !source.warming && video.paused && (off < -0.02 || off > 0.25)) video.currentTime = first;
+    if (!source.seeked || off < -0.02 || off > 0.25) { video.currentTime = first; source.seeked = true; }
   };
   source.want = (turn) => {
     if (source.active || buffers(video, first, first + PRIME_S)) return false;

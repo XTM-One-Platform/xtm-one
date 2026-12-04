@@ -66,6 +66,11 @@ def test_the_compositor_plays_media_in_preview_and_frames_in_a_render():
     wake = js[start : js.index("return source;", start)]
     assert "video.play()" in wake and "requestVideoFrameCallback(settle)" in wake
     assert "currentTime" not in wake
+    # A take built ahead is seeked once to its first frame even when it already stands there (#3507: a take cut
+    # from 0:00 was never seeked, decoded nothing ahead and came in late on an empty layer).
+    start = js.index("source.prime = () => {")
+    prime = js[start : js.index("source.want = ", start)]
+    assert "!source.seeked ||" in prime and "source.seeked = true;" in prime
     # A new document leaves no layer of the previous one: a render drops them at once, the preview once the
     # new frame is drawn (the browser tests of test_video_studio_preview_continuity.py).
     assert "if (media) S.retired.push(b.layer);" in js and "else b.layer.remove();" in js
