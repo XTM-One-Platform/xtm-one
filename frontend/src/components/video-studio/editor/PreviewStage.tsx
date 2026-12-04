@@ -509,7 +509,8 @@ export function PreviewStage({
       }
       return compositor.holds && !compositor.holds(t, ahead) ? "media" : null;
     };
-    // A sound follows the playhead at the transport's speed, moved only past a gap, stopped past its end.
+    // A sound follows the playhead at the transport's speed, moved only past a gap, stopped past its end. The leading
+    // sound is the playhead itself while it plays (`leadingSound`): its gap is zero.
     const follow = (sound: HTMLAudioElement, target: number) => {
       if (Number.isFinite(sound.duration) && target >= sound.duration) {
         if (!sound.paused) sound.pause();
@@ -591,11 +592,24 @@ export function PreviewStage({
       for (const voice of voices.values()) voice.pause();
     };
     const at = (now: number) => from + ((now - startedAt) / 1000) * rate;
+    // The sound that leads while the film plays on: the one soundtrack, else the bed, once it plays settled at its
+    // place. Like a browser's video player, the sound is the clock and the picture follows it: a sound chased by a
+    // picture clock that steps at each scene change (a take just started stands still, then catches up) was seeked
+    // about 8 times per boundary and paused while the take started, heard and seen as a half-second jitter at almost
+    // every scene change (#3507, 4 Dec 2026). Never seeked at a boundary: only by a seek of the playhead, Play or a stall.
+    const leadingSound = (): HTMLAudioElement | null => {
+      const sound = trackLiveRef.current ? trackNode.current : musicRef.current ? currentBed() : null;
+      if (!sound || sound.paused || sound.seeking || sound.ended || sound.readyState < 3) return null;
+      return Number.isFinite(sound.duration) && sound.currentTime >= sound.duration - 0.05 ? null : sound;
+    };
     let frame = 0;
     const tick = (now: number) => {
       if (Math.abs(playhead.get() - expected) > 0.05) {
-        // A seek: the gate reads the new place at once, and a bed that failed is tried again at once.
+        // A seek: the gate reads the new place at once, and a bed that failed is tried again at once. The leading
+        // sound goes there at once: it would otherwise carry the clock back to where it was.
         retryBedRef.current();
+        const lead = running ? leadingSound() : null;
+        if (lead) lead.currentTime = playhead.get();
         from = playhead.get();
         startedAt = now;
         expected = from;
@@ -651,9 +665,11 @@ export function PreviewStage({
         frame = requestAnimationFrame(tick);
         return;
       }
-      // A video on screen that cannot show its frame yet holds the clock and the sounds where they are: the
-      // picture is never left behind them. It goes on by itself; this is no stop of the gate.
-      if (compositor.pictureWaits?.()) {
+      const lead = leadingSound();
+      // A video on screen that cannot show its frame yet holds the clock and the sounds where they are, unless a
+      // sound leads: then the sound plays on and the picture joins it (`drive` moves a video past half a second).
+      // It goes on by itself; this is no stop of the gate.
+      if (!lead && compositor.pictureWaits?.()) {
         from = playhead.get();
         startedAt = now;
         expected = from;
@@ -663,10 +679,10 @@ export function PreviewStage({
         frame = requestAnimationFrame(tick);
         return;
       }
-      // While a video plays, the picture is the clock: the playhead reads its time, so a picture that loads or
-      // decodes slower than the wall clock takes the sound and the subtitles with it. A card or a still reads
-      // no time: the wall clock carries on from where the picture was.
-      const shown = compositor.clock?.() ?? null;
+      // The leading sound is the clock while it plays. Without one (no music, a sound still loading), a playing video
+      // is: the playhead reads its time, so a picture that loads or decodes slower than the wall clock takes the sound
+      // and the subtitles with it. A card or a still reads no time: the wall clock carries on from where it was.
+      const shown = lead ? lead.currentTime : (compositor.clock?.() ?? null);
       if (shown !== null) {
         from = shown;
         startedAt = now;
