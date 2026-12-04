@@ -298,7 +298,8 @@ Kubernetes node running a headless runner.
 
 ### Prepare the GPU machine
 
-1. Install Docker, the NVIDIA driver and the NVIDIA container toolkit.
+1. Install Docker, the NVIDIA driver (580 branch or later: the trainer runs on
+   CUDA 13) and the NVIDIA container toolkit.
 2. Enroll a headless runner on it and turn on its **Fine-tuning** capability.
 3. Open **Training > Trainer on runners** and click **Install**. The runner
    pulls the trainer image, checks its version, tests the GPUs, and keeps the
@@ -311,6 +312,20 @@ Kubernetes node running a headless runner.
 Models from gated Hugging Face repositories need `HF_TOKEN` in the runner's
 environment.
 
+If the machine also serves a model (vLLM on the same GPUs), a job cannot load
+next to it. Add to the runner's `config.json` the commands that stop the
+service before a job and start it again afterwards, each written as a list of
+arguments:
+
+```json
+"training_pause": {
+  "before": [["systemctl", "--user", "stop", "vllm"]],
+  "after": [["systemctl", "--user", "start", "vllm"]]
+}
+```
+
+The job page shows when the service was paused and resumed, and for how long.
+
 ### Train
 
 1. Click **New training job**, then pick:
@@ -318,7 +333,13 @@ environment.
       dataset teaches the model to answer with the bundle), or **DPO** to
       prefer the expected answer over the answers an evaluation run scored
       low;
-    - the base model (a Hugging Face id), LoRA or QLoRA (4-bit, less memory);
+    - the base model (a Hugging Face id), LoRA or QLoRA (4-bit, less memory).
+      A model published quantized, such as an FP8 release, trains with LoRA
+      as it is;
+    - for a mixture-of-experts model, the expert weights to train, if any:
+      left empty, the experts stay frozen and only the other layers learn;
+    - **Run the model repository's code** when the model ships its tokenizer
+      as code (Qwen4 does); allow it only for a repository you trust;
     - the share of entries held out for the evaluation, and the runner.
 2. Click **Start**. The job page shows live the loss (raw and smoothed), the
    evaluation loss, the learning rate, the gradient norm, the throughput, the

@@ -55,6 +55,7 @@ from app.services.evaluation.training.config import (
     check_method,
     check_scheduler,
     check_target_modules,
+    check_target_parameters,
     resolve_hyperparameters,
 )
 from app.services.evaluation.training.data import (
@@ -82,6 +83,8 @@ class TrainingJobCreate(BaseModel):
     adapter: str = "lora"
     lr_scheduler_type: str = "cosine"
     lora_target_modules: list[str] | str | None = None
+    lora_target_parameters: list[str] | None = None
+    trust_remote_code: bool = False
     hyperparameters: dict[str, Any] = Field(default_factory=dict)
     system_prompt: str | None = Field(default=None, max_length=20000)
     dataset_id: uuid.UUID
@@ -99,6 +102,8 @@ class TrainingJobUpdate(BaseModel):
     adapter: str | None = None
     lr_scheduler_type: str | None = None
     lora_target_modules: list[str] | str | None = None
+    lora_target_parameters: list[str] | None = None
+    trust_remote_code: bool | None = None
     hyperparameters: dict[str, Any] | None = None
     runner_id: uuid.UUID | None = None
 
@@ -161,6 +166,7 @@ async def create_job(body: TrainingJobCreate, user: User = Depends(require_admin
         adapter = check_adapter(body.adapter)
         scheduler = check_scheduler(body.lr_scheduler_type)
         targets = check_target_modules(body.lora_target_modules)
+        target_parameters = check_target_parameters(body.lora_target_parameters)
         hyperparameters = resolve_hyperparameters(body.hyperparameters)
     except TrainingConfigError as exc:
         raise _bad_request(exc) from exc
@@ -189,6 +195,8 @@ async def create_job(body: TrainingJobCreate, user: User = Depends(require_admin
         adapter=adapter,
         lr_scheduler_type=scheduler,
         lora_target_modules=targets,
+        lora_target_parameters=target_parameters,
+        trust_remote_code=body.trust_remote_code,
         hyperparameters=hyperparameters,
         system_prompt=body.system_prompt,
         dataset_id=dataset.id,
@@ -263,6 +271,10 @@ async def update_job(
             job.lr_scheduler_type = check_scheduler(body.lr_scheduler_type)
         if "lora_target_modules" in fields:
             job.lora_target_modules = check_target_modules(body.lora_target_modules)
+        if "lora_target_parameters" in fields:
+            job.lora_target_parameters = check_target_parameters(body.lora_target_parameters)
+        if "trust_remote_code" in fields and body.trust_remote_code is not None:
+            job.trust_remote_code = body.trust_remote_code
         if "hyperparameters" in fields:
             job.hyperparameters = resolve_hyperparameters({**(job.hyperparameters or {}), **(body.hyperparameters or {})})
     except TrainingConfigError as exc:
@@ -345,6 +357,7 @@ async def duplicate_job(job_id: uuid.UUID, user: User = Depends(require_admin), 
             field: getattr(source, field)
             for field in (
                 "method", "base_model", "adapter", "lr_scheduler_type", "lora_target_modules",
+                "lora_target_parameters", "trust_remote_code",
                 "hyperparameters", "system_prompt", "dataset_id", "dataset_version", "dataset_family",
                 "source_run_id", "dpo_max_score", "eval_ratio", "split_seed", "train_entry_ids",
                 "eval_entry_ids", "train_rows", "eval_rows", "runner_id",

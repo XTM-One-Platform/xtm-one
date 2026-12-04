@@ -23046,5 +23046,12 @@
   "agents and chat": "los agentes y el chat",
   "knowledge base embedding and semantic search": "el embedding de las bases de conocimiento y la búsqueda semántica",
   "No fallback model": "Ningún modelo de reserva",
-  "No speech model": "Ningún modelo de voz"
+  "No speech model": "Ningún modelo de voz",
+  "Expert weights": "Pesos de los expertos",
+  "Model repository code": "Código del repositorio del modelo",
+  "Allowed": "Permitido",
+  "Expert weights (MoE, optional)": "Pesos de los expertos (MoE, opcional)",
+  "Names separated by commas. A mixture-of-experts model keeps its experts frozen unless their weights are named here; the adapter then needs vLLM's MoE LoRA format to be served.": "Nombres separados por comas. Un modelo de mezcla de expertos mantiene sus expertos congelados salvo que sus pesos se nombren aquí; el adaptador debe servirse entonces con el formato LoRA MoE de vLLM.",
+  "Run the model repository's code": "Ejecutar el código del repositorio del modelo",
+  "Some models ship their tokenizer or architecture as Python code in their repository. It runs inside the trainer container on the runner: allow it only for a repository you trust.": "Algunos modelos incluyen su tokenizador o su arquitectura como código Python en su repositorio. Ese código se ejecuta dentro del contenedor del trainer en el runner: permítalo solo para un repositorio de confianza."
 }

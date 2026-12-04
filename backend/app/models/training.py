@@ -82,6 +82,10 @@ class TrainingJob(Base):
     adapter: Mapped[str] = mapped_column(String(10), nullable=False, default="lora")
     lr_scheduler_type: Mapped[str] = mapped_column(String(40), nullable=False, default="cosine")
     lora_target_modules: Mapped[list | str | None] = mapped_column(JSON, nullable=True)
+    # Fused MoE expert weights (3D parameters) to train, by name; None: none.
+    lora_target_parameters: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # Let the trainer run the model repository's own code (its tokenizer...).
+    trust_remote_code: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=sa.false())
     hyperparameters: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     system_prompt: Mapped[str | None] = mapped_column(Text, nullable=True)
 

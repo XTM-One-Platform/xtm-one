@@ -23046,5 +23046,12 @@
   "agents and chat": "agents and chat",
   "knowledge base embedding and semantic search": "knowledge base embedding and semantic search",
   "No fallback model": "No fallback model",
-  "No speech model": "No speech model"
+  "No speech model": "No speech model",
+  "Expert weights": "Expert weights",
+  "Model repository code": "Model repository code",
+  "Allowed": "Allowed",
+  "Expert weights (MoE, optional)": "Expert weights (MoE, optional)",
+  "Names separated by commas. A mixture-of-experts model keeps its experts frozen unless their weights are named here; the adapter then needs vLLM's MoE LoRA format to be served.": "Names separated by commas. A mixture-of-experts model keeps its experts frozen unless their weights are named here; the adapter then needs vLLM's MoE LoRA format to be served.",
+  "Run the model repository's code": "Run the model repository's code",
+  "Some models ship their tokenizer or architecture as Python code in their repository. It runs inside the trainer container on the runner: allow it only for a repository you trust.": "Some models ship their tokenizer or architecture as Python code in their repository. It runs inside the trainer container on the runner: allow it only for a repository you trust."
 }
