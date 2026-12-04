@@ -58,3 +58,11 @@ export const MeraGPTRequestsTab = lazy(() =>
 export const MeraGPTPlatformProviderCard = lazy(() =>
   import("./meragpt/MeraGPTModelsTab").then((m) => ({ default: m.MeraGPTPlatformProviderCard })),
 );
+export const OVHcloudAIEndpointsModelsTab = lazy(() =>
+  import("./ovhcloud-ai-endpoints/OVHcloudAIEndpointsModelsTab").then((m) => ({ default: m.OVHcloudAIEndpointsModelsTab })),
+);
+export const OVHcloudAIEndpointsPlatformProviderCard = lazy(() =>
+  import("./ovhcloud-ai-endpoints/OVHcloudAIEndpointsModelsTab").then((m) => ({
+    default: m.OVHcloudAIEndpointsPlatformProviderCard,
+  })),
+);

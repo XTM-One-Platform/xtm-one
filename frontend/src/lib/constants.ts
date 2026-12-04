@@ -290,6 +290,7 @@ export const PROVIDER_DISPLAY_NAMES: Record<string, string> = {
   lmstudio: "LM Studio",
   abliteration: "Abliteration",
   meragpt: "MeraGPT",
+  ovhcloud_ai_endpoints: "OVHcloud AI Endpoints",
 };
 
 /** Providers that serve one capability and never chat (the backend's `only_capability`). */
@@ -436,6 +437,7 @@ export const INTEGRATION_PROVIDER_NAMES: Record<string, string> = {
   abliteration: "Abliteration",
   meragpt: "MeraGPT",
   ovhcloud: "OVHcloud",
+  ovhcloud_ai_endpoints: "OVHcloud AI Endpoints",
   docusign: "DocuSign",
   google_a2a: "Google Agent Platform A2A",
   nova: "Nova Prompt Safety",
@@ -919,6 +921,7 @@ export const PROVIDER_LOGOS: Record<string, string> = assetPaths({
   abliteration: "/logos/abliteration.svg",
   meragpt: "/logos/meragpt.svg",
   ovhcloud: "/logos/ovhcloud.svg",
+  ovhcloud_ai_endpoints: "/logos/ovhcloud.svg",
   docusign: "/logos/docusign.svg",
   nova: "/logos/nova.svg",
   netsuite: "/logos/netsuite.svg",

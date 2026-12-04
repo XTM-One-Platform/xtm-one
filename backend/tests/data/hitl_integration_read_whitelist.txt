@@ -1486,6 +1486,7 @@ ovhcloud:list_ovhcloud_private_cloud_vms
 ovhcloud:list_ovhcloud_private_clouds
 ovhcloud:list_ovhcloud_vps
 ovhcloud:list_ovhcloud_vracks
+ovhcloud_ai_endpoints:ovhcloud_ai_endpoints_list_models
 pagerduty:get_pagerduty_incident
 pagerduty:get_pagerduty_log_entry
 pagerduty:get_pagerduty_user

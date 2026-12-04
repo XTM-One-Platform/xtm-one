@@ -780,6 +780,7 @@ ce:
   - frontend/src/pages/integration-detail/abliteration
   - frontend/src/pages/integration-detail/lmstudio
   - frontend/src/pages/integration-detail/meragpt
+  - frontend/src/pages/integration-detail/ovhcloud-ai-endpoints
   - frontend/src/pages/integration-detail/opencrq
   - frontend/src/pages/integration-detail/openrouter
   - frontend/src/pages/integration-detail/platform-provider

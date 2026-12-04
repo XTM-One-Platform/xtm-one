@@ -486,7 +486,7 @@ function SettingsPage() {
   );
   const allowedProvidersByMode: Record<AddProviderMode, string[]> = {
     reasoning: addableProviderKeys.filter((provider) => !SINGLE_CAPABILITY_PROVIDERS[provider]),
-    embedding: ["openai", "gemini", "azure_openai", "mistral", "bedrock", "ollama", "custom_openai", "litellm", "openrouter", "tei"],
+    embedding: ["openai", "gemini", "azure_openai", "mistral", "bedrock", "ollama", "custom_openai", "litellm", "openrouter", "ovhcloud_ai_endpoints", "tei"],
     image: ["openai", "gemini", "azure_openai"],
     all: addableProviderKeys,
   };
@@ -2017,6 +2017,9 @@ function SettingsPage() {
                   )}
                   {newProvider === "meragpt" && (
                     <p className="content-caption text-default-secondary">{t_i18n("Enter a MeraGPT API key (mg-live-...). Its small task models chat without tools; its decision model serves the flows' Classify nodes.")}</p>
+                  )}
+                  {newProvider === "ovhcloud_ai_endpoints" && (
+                    <p className="content-caption text-default-secondary">{t_i18n("Enter an OVHcloud AI Endpoints API key (Public Cloud project > AI Endpoints > API keys). Open models and embedding models hosted by OVHcloud in Europe.")}</p>
                   )}
                   {newProvider === "custom_openai" && (
                     <p className="content-caption text-default-secondary">{t_i18n("Works with vLLM, TGI, LocalAI, LM Studio, and any OpenAI-compatible endpoint.")}</p>

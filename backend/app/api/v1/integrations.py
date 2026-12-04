@@ -53,7 +53,8 @@ import app.integrations.providers.openapi
 import app.services.abliteration_llm_provider
 import app.services.lmstudio_llm_provider
 import app.services.meragpt_llm_provider
-import app.services.openrouter_llm_provider  # noqa: F401
+import app.services.openrouter_llm_provider
+import app.services.ovhcloud_ai_endpoints_llm_provider  # noqa: F401
 from app.api.deps import (
     AfterCommit,
     get_current_user,

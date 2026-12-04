@@ -129,6 +129,7 @@ from app.api.v1 import (
     openrouter,
     organization_context,
     organizations,
+    ovhcloud_ai_endpoints,
     panic,
     platform,
     platform_access_notices,
@@ -4445,6 +4446,10 @@ application.include_router(
 # The OpenRouter console: /api/v1/integrations/{id}/openrouter/...
 application.include_router(
     openrouter.router, prefix="/api/v1/integrations", tags=["integrations"]
+)
+# The OVHcloud AI Endpoints console: /api/v1/integrations/{id}/ovhcloud-ai-endpoints/...
+application.include_router(
+    ovhcloud_ai_endpoints.router, prefix="/api/v1/integrations", tags=["integrations"]
 )
 # The Supabase database access probe: /api/v1/integrations/{id}/supabase/probe
 application.include_router(
