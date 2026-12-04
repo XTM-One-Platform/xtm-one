@@ -585,7 +585,9 @@ function blinks(
       r.shots += 1;
       const t = thumbs[i];
       const inTransition = f >= b - edge && f <= b + tr.duration + edge;
-      if (!(tr.type === 'fade_black' && inTransition) && (mean(t) < 0.5 * floor || (flat && spread(t) < 2))) r.dark += 1;
+      // A fade to black is dark, and a flash a flat white burst, by design inside their transition.
+      const designed = inTransition && (tr.type === 'fade_black' || (tr.type === 'flash' && mean(t) >= floor));
+      if (!designed && (mean(t) < 0.5 * floor || (flat && spread(t) < 2))) r.dark += 1;
       if (!distinct || inTransition) return;
       const toOut = distance(t, before);
       const toIn = distance(t, after);

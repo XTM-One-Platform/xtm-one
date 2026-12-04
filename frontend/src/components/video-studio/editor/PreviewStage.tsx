@@ -76,8 +76,10 @@ import {
   followStep,
   formatTimecode,
   mediaHolds,
+  nextStartLatency,
   sameBedLoad as same,
   sceneJump,
+  soundStartAt,
   spokenOffsets,
   takeCueAt,
   takeSpan,
@@ -112,6 +114,10 @@ const GATE_EVERY_MS = 250;
 const CUE_GAP_S = 0.5;
 /** How long a sound sent to a target whose range is still missing waits before the gate sends it there again. */
 const CUE_RETRY_MS = 2000;
+/** How long a sound just started or moved is left to settle before its gap to the playhead is read again. */
+const SOUND_SETTLE_MS = 400;
+/** How far ahead of its line a narration not speaking yet is put at its first take second, paused. */
+const VOICE_PRIME_S = 1;
 
 /** What the compositor page installs (`compositor_page.PAGE_JS`). */
 interface Compositor {
@@ -511,15 +517,42 @@ export function PreviewStage({
     };
     // A sound follows the playhead at the transport's speed, moved only past a gap, stopped past its end. The leading
     // sound is the playhead itself while it plays (`leadingSound`): its gap is zero.
+    // A sound sent to play sounds a moment later (the browser's audio output): it is put that far ahead
+    // (`soundStartAt`), the latency measured on each start once it settled. A sound just started or moved is left
+    // to settle: read at once it still lags, and moving it again starts it again, so a narration coming in at a scene
+    // change was moved about ten times in a row, heard as half a second of jitter (#3507, 4 Dec 2026).
+    const soundStarted = new WeakMap<HTMLAudioElement, number>();
+    let latency: number | null = null;
     const follow = (sound: HTMLAudioElement, target: number) => {
       if (Number.isFinite(sound.duration) && target >= sound.duration) {
         if (!sound.paused) sound.pause();
         return;
       }
-      const step = followStep(sound, target, rate);
-      if (step.seek) sound.currentTime = target;
+      const now = performance.now();
+      const since = soundStarted.get(sound);
+      if (since !== undefined && !sound.paused) {
+        if (now - since < SOUND_SETTLE_MS || sound.seeking || sound.readyState < 3) return;
+        latency = nextStartLatency(latency, (latency ?? 0) + (target - sound.currentTime) / rate);
+        soundStarted.delete(sound);
+      }
+      const startAt = soundStartAt(target, latency, rate);
+      const step = followStep(sound, sound.paused ? startAt : target, rate);
+      if (step.seek) sound.currentTime = startAt;
       if (Math.abs(sound.playbackRate - step.rate) > 0.01) sound.playbackRate = step.rate;
       if (step.play) void sound.play().catch(() => undefined);
+      if (step.seek || step.play) soundStarted.set(sound, now);
+    };
+    // A narration about to speak stands at its first take second (ahead by the start latency) before its line comes
+    // in, so it comes in with a play and no seek.
+    const primeVoices = (t: number) => {
+      for (const line of spokenRef.current) {
+        if (line.start <= t || line.start - t > VOICE_PRIME_S) continue;
+        const voice = voices.get(line.scene_id);
+        const first = takeCueAt(line, 0);
+        if (!voice || first === null || !voice.paused || voice.seeking || voice.readyState < 1) continue;
+        const at = soundStartAt(first, latency, rate);
+        if (Math.abs(voice.currentTime - at) > 0.02) voice.currentTime = at;
+      }
     };
     let bed: HTMLAudioElement | null = null;
     let played: HTMLAudioElement | null = null;
@@ -554,6 +587,7 @@ export function PreviewStage({
         voice.volume = voiceLevelRef.current;
         follow(voice, offset);
       }
+      primeVoices(t);
     };
     // While the gate waits, each sound is sent to where the playhead stands (paused, one seek at a time), so a
     // seek target it has not loaded yet is asked for: the gate never waits on a range nothing requests.
