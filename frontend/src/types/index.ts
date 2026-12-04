@@ -620,6 +620,9 @@ export interface MediaModelsInUse {
   speech: AvailableModel | null;
   /** The chat model failover tries first: the saved one, else the AI Gateway's marked one. */
   fallback: AvailableModel | null;
+  /** The AI Gateway's marked image and speech fallbacks, while none is saved. */
+  image_fallback?: AvailableModel | null;
+  speech_fallback?: AvailableModel | null;
 }
 
 /** Why a provider that lists its decision models offered what it did. */
@@ -3659,7 +3662,7 @@ export interface CreatePromptRequest {
   access_restricted?: boolean;
 }
 
-interface VersionListItem {
+export interface VersionListItem {
   id: string;
   version_number: number;
   author_id: string | null;
@@ -3668,6 +3671,10 @@ interface VersionListItem {
   is_active: boolean;
   is_locked: boolean;
   created_at: string;
+}
+
+export interface VersionDetailResponse extends VersionListItem {
+  content: string;
 }
 
 export interface VersionListResponse {
@@ -5515,6 +5522,23 @@ interface ModelPricingExampleSource {
   exists: boolean;
 }
 
+/** LiteLLM's model map, read from a GitHub file (``app.llm.model_catalog``). */
+interface ModelCatalogSourceStatus {
+  /** The file an administrator chose; null: `default_source_url`. */
+  source_url: string | null;
+  default_source_url: string;
+  /** The raw URL the stored catalog was read from. */
+  fetched_from: string | null;
+  fetched_at: string | null;
+  model_count: number;
+  last_attempt_at: string | null;
+  /** Why the last scheduled read failed; cleared by the next read that succeeds. */
+  last_error: string | null;
+  /** Whether the scheduler also syncs the file's prices. */
+  periodic_price_sync: boolean;
+  interval_minutes: number;
+}
+
 export interface ModelPricingStatus {
   source_path: string;
   source_exists: boolean;
@@ -5523,6 +5547,7 @@ export interface ModelPricingStatus {
   detected_updated_at: string | null;
   detected_model_count: number;
   examples: ModelPricingExampleSource[];
+  catalog: ModelCatalogSourceStatus | null;
 }
 
 export interface ModelPricingSyncResult {
@@ -8967,6 +8992,32 @@ export interface MetricCatalogEntry {
    * measures of the answer, and validity checks or redundant views are opt-in.
    */
   default_contributor: boolean;
+}
+
+/** An evaluation run's estimated LLM cost (USD), judge left out. `total` is `null` when no
+ *  entry has a recorded cost, never 0; `priced_entries` below `entries` says it adds up part. */
+export interface EvaluationLlmCost {
+  total: number | null;
+  priced_entries: number;
+  entries: number;
+}
+
+/** A batch of runs as the Activity tab groups them (same minute, same trigger), all finished. */
+export interface EvaluationCostBatch {
+  started_at: string;
+  trigger_reason: string;
+  runs: number;
+  cost: EvaluationLlmCost;
+}
+
+/** `GET /evaluations/{id}/cost-summary`: every figure `null` when `masked`. */
+export interface EvaluationCostSummary {
+  masked: boolean;
+  total: EvaluationLlmCost | null;
+  /** The finished runs `total` adds up. */
+  runs: number;
+  last_batch: EvaluationCostBatch | null;
+  previous_batch: EvaluationCostBatch | null;
 }
 
 export interface EvaluationChartResponse {
@@ -16520,8 +16571,21 @@ export interface VideoPreviewMusic {
   volume: number;
   /** The ducking envelope, `[seconds, gain]` points, linear between them; `null` without ducking. */
   duck: [number, number][] | null;
-  source: "track" | "music" | "file" | null;
+  /** `score`: the video plays a score of cues (`music.cues`), joined as the render joins them. */
+  source: "track" | "music" | "file" | "score" | null;
   state: { state: "music" | "failed" | "none"; music_id?: string; progress?: number; error?: string } | null;
+  /** A score's cues, where each plays in the video (seconds); absent for a single source. */
+  cues?: { at: number; until: number }[];
+}
+
+/** The preview's one sound track (`preview._soundtrack`): every spoken narration and the bed, mixed as the render mixes them. */
+export interface VideoPreviewSoundtrack {
+  /** Answers 404 until the track is made. */
+  url: string;
+  /** What the track is mixed from, whatever its token: the player keeps its source while it is the same. */
+  key: string;
+  state: "ready" | "making" | "failed";
+  error: string | null;
 }
 
 /** One thing the audience would see go wrong: text covering text, past the frame, shrunk, read too fast. */
@@ -16706,6 +16770,8 @@ export interface VideoPreview {
   /** The voice-over: on, off, or no speech model for the reader (and why); its level against the music. */
   voice?: { state: "on" | "off" | "unavailable"; volume: number; error: string | null } | null;
   music: VideoPreviewMusic | null;
+  /** The narrations and the bed mixed as one track (#3507): the editor plays it alone once `ready`. */
+  soundtrack?: VideoPreviewSoundtrack | null;
   /** Ids of the scenes the template adds (its intro / outro). */
   template_scenes: string[];
   notes: string[];

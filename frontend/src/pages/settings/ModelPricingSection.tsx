@@ -44,6 +44,7 @@ import {
   useObservabilityConfig,
   useModelPricingStatus,
   useRepriceNullCostTraces,
+  useSyncModelCatalogSource,
   useSyncModelPricingFromSeed,
   useUpdateModelPricingRow,
 } from "@/hooks/api/useSettingsApi";
@@ -129,6 +130,7 @@ export function ModelPricingSection() {
 
   const { data: status, isLoading } = useModelPricingStatus();
   const syncFromSeed = useSyncModelPricingFromSeed();
+  const syncCatalog = useSyncModelCatalogSource();
   const importPayload = useImportModelPricingPayload();
   const repriceNullCosts = useRepriceNullCostTraces();
   const [RepriceConfirmEl, confirmReprice] = useConfirm();
@@ -137,6 +139,9 @@ export function ModelPricingSection() {
   const { data: observability } = useObservabilityConfig();
 
   const [selectedFileName, setSelectedFileName] = useState<string | null>(null);
+  // The GitHub file typed by the administrator; null: the stored one, shown as is.
+  const [catalogUrlDraft, setCatalogUrlDraft] = useState<string | null>(null);
+  const [catalogUrlError, setCatalogUrlError] = useState<string | null>(null);
   const [lastResult, setLastResult] = useState<ModelPricingSyncResult | null>(null);
   const [lastRepriceResult, setLastRepriceResult] = useState<ModelPricingRepriceResult | null>(null);
   // A price dated by its administrator applies from that date: the
@@ -169,7 +174,10 @@ export function ModelPricingSection() {
       .slice(0, 30);
   }, [editor.provider, providers]);
 
-  const inFlight = syncFromSeed.isPending || importPayload.isPending || repriceNullCosts.isPending;
+  const inFlight = syncFromSeed.isPending || syncCatalog.isPending || importPayload.isPending || repriceNullCosts.isPending;
+  const catalog = status?.catalog ?? null;
+  const storedCatalogUrl = catalog?.source_url ?? catalog?.default_source_url ?? "";
+  const catalogUrl = catalogUrlDraft ?? storedCatalogUrl;
   const savingRow = createRow.isPending || updateRow.isPending;
 
   const handleSyncDetectedSeed = () => {
@@ -194,6 +202,31 @@ export function ModelPricingSection() {
         },
         onError: (error) => {
           toast({ title: t_i18n("Model pricing sync failed"), description: error.message, variant: "error" });
+        },
+      },
+    );
+  };
+
+  // A new URL is saved by the backend only once the file it names was read.
+  const handleSyncCatalog = () => {
+    const url = catalogUrl.trim();
+    if (!url) {
+      setCatalogUrlError(t_i18n("Enter the URL of a GitHub file, e.g. https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json."));
+      document.getElementById(`${fieldId}-catalog-url`)?.focus();
+      return;
+    }
+    setCatalogUrlError(null);
+    syncCatalog.mutate(
+      { source_url: url === storedCatalogUrl ? null : url },
+      {
+        onSuccess: (result) => {
+          setLastResult(result);
+          setCatalogUrlDraft(null);
+          toast({ title: t_i18n("Model catalog synchronized"), description: result.message, variant: "success" });
+        },
+        onError: (error) => {
+          setCatalogUrlError(error.message);
+          toast({ title: t_i18n("Model catalog sync failed"), description: error.message, variant: "error" });
         },
       },
     );
@@ -487,6 +520,114 @@ export function ModelPricingSection() {
             <p className="content-compact text-default-secondary inline-flex items-center gap-1.5">
               <FileJson className="h-3.5 w-3.5" /> {t_i18n("Selected file: {name}", { name: selectedFileName })}
             </p>
+          ) : null}
+
+          {catalog ? (
+            <div className="space-y-3 rounded-sm border border-elevation-subtle-soft bg-elevation-hover px-3 py-3">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="space-y-1">
+                  <p className="content-compact font-medium">{t_i18n("LiteLLM model catalog")}</p>
+                  <p className="content-compact text-default-secondary">
+                    {t_i18n("Model types, context windows and prices, read from a GitHub file and refreshed every {count, plural, one {# minute} other {# minutes}}.", { count: catalog.interval_minutes })}
+                  </p>
+                </div>
+                {catalog.last_error ? (
+                  <Badge variant="destructive" className="content-caption">
+                    <CircleAlert className="h-3 w-3 mr-1" /> {t_i18n("Last read failed")}
+                  </Badge>
+                ) : catalog.fetched_at ? (
+                  <Badge variant="success" className="content-caption">
+                    <CheckCircle2 className="h-3 w-3 mr-1" /> {t_i18n("{count, plural, one {# model} other {# models}}", { count: catalog.model_count })}
+                  </Badge>
+                ) : (
+                  <Badge variant="outline" className="content-caption">{t_i18n("Not read yet")}</Badge>
+                )}
+              </div>
+
+              <SettingsField
+                id={`${fieldId}-catalog-url`}
+                label={t_i18n("GitHub file")}
+                helper={t_i18n("The file as GitHub shows it, or its raw URL. A new URL is saved once it is read.")}
+                info={t_i18n("LiteLLM's model_prices_and_context_window.json, or a fork of it. The router reads each model's type from it, the agents their context window and output limit, and Sync now also updates the non-custom prices. Only github.com and raw.githubusercontent.com files are read.")}
+                error={catalogUrlError ?? undefined}
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <Input
+                    id={`${fieldId}-catalog-url`}
+                    aria-labelledby={settingsFieldLabelId(`${fieldId}-catalog-url`)}
+                    aria-describedby={settingsFieldHintId(`${fieldId}-catalog-url`)}
+                    aria-invalid={catalogUrlError ? true : undefined}
+                    className="min-w-0 flex-1"
+                    type="url"
+                    spellCheck={false}
+                    value={catalogUrl}
+                    placeholder={catalog.default_source_url}
+                    onChange={(event) => {
+                      setCatalogUrlDraft(event.target.value);
+                      setCatalogUrlError(null);
+                    }}
+                    disabled={inFlight || aiOff}
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={handleSyncCatalog}
+                    disabled={inFlight || aiOff}
+                    className="gap-1.5"
+                    aria-busy={syncCatalog.isPending || undefined}
+                  >
+                    {syncCatalog.isPending && <Spinner size="sm" tone="inherit" />}
+                    {!syncCatalog.isPending && <RefreshCw className="h-3.5 w-3.5" />}
+                    {t_i18n("Sync now")}
+                  </Button>
+                  {catalog.source_url && catalogUrlDraft === null ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        setCatalogUrlDraft(catalog.default_source_url);
+                        setCatalogUrlError(null);
+                      }}
+                      disabled={inFlight || aiOff}
+                    >
+                      {t_i18n("Use the default file")}
+                    </Button>
+                  ) : null}
+                </div>
+              </SettingsField>
+
+              <div className="space-y-1 content-compact text-default-secondary">
+                {catalog.fetched_at ? (
+                  <p className="inline-flex flex-wrap items-center gap-1">
+                    {t_i18n("Last read {date} from", { date: formatDateTime(catalog.fetched_at) })}
+                    {catalog.fetched_from ? (
+                      <a
+                        href={catalog.fetched_from}
+                        target="_blank"
+                        rel="noreferrer noopener"
+                        className="inline-flex items-center gap-1 break-all underline"
+                      >
+                        {catalog.fetched_from}
+                        <ExternalLink className="h-3 w-3 shrink-0" />
+                      </a>
+                    ) : null}
+                  </p>
+                ) : null}
+                {catalog.last_error ? (
+                  <p className="text-feedback-error-primary">
+                    {catalog.last_attempt_at
+                      ? t_i18n("Read on {date} failed: {error}", { date: formatDateTime(catalog.last_attempt_at), error: catalog.last_error })
+                      : catalog.last_error}
+                  </p>
+                ) : null}
+                <p>
+                  {catalog.periodic_price_sync
+                    ? t_i18n("Each scheduled read also updates the non-custom prices.")
+                    : t_i18n("Scheduled reads keep the model types and limits current; prices change only with Sync now.")}
+                </p>
+              </div>
+            </div>
           ) : null}
 
           {status?.examples && status.examples.length > 0 ? (

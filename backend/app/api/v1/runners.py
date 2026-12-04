@@ -2029,7 +2029,8 @@ async def download_manifest(
     return await update_manifest(request, os_name, arch, current_version, flavor)
 
 
-@router.api_route("/dist/{asset}", methods=["GET", "HEAD"])
+@router.get("/dist/{asset}")
+@router.head("/dist/{asset}", include_in_schema=False)
 async def download_dist_asset(asset: str):
     """Serve one embedded distribution artifact by its stable name.
 
@@ -2064,7 +2065,8 @@ def _redirect_to_asset(asset: str) -> RedirectResponse:
     return RedirectResponse(url=with_base_path(f"/api/v1/runners/dist/{asset}"))
 
 
-@router.api_route("/download/{platform}/{fmt}", methods=["GET", "HEAD"])
+@router.get("/download/{platform}/{fmt}")
+@router.head("/download/{platform}/{fmt}", include_in_schema=False)
 async def download_runner_format(platform: str, fmt: str, arch: str = _DEFAULT_ARCH):
     """A specific artifact form.
 
@@ -2094,7 +2096,8 @@ async def download_runner_format(platform: str, fmt: str, arch: str = _DEFAULT_A
     return _redirect_to_asset(archive)
 
 
-@router.api_route("/download/{platform}", methods=["GET", "HEAD"])
+@router.get("/download/{platform}")
+@router.head("/download/{platform}", include_in_schema=False)
 async def download_runner(platform: str, arch: str = _DEFAULT_ARCH):
     """Redirect to the default one-click installer for a platform.
 

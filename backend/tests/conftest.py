@@ -292,6 +292,32 @@ def reap_loop_watchdogs() -> list[str]:
 
 
 @pytest.fixture(autouse=True)
+def _model_catalog_of_the_suite():
+    """The model catalog every test reads: the subset of LiteLLM's map the tests name.
+
+    Production reads it from GitHub (``app.llm.model_catalog``); here it is
+    installed before each test, so a test that installs another one (or none)
+    leaves no trace on the next.
+    """
+    from app.llm import model_catalog
+
+    model_catalog.install(_suite_catalog(), "suite-fixture")
+
+
+def _suite_catalog() -> dict:
+    global _SUITE_CATALOG
+    if _SUITE_CATALOG is None:
+        import json
+
+        path = Path(__file__).parent / "fixtures" / "model_catalog" / "litellm_subset.json"
+        _SUITE_CATALOG = json.loads(path.read_text(encoding="utf-8"))
+    return _SUITE_CATALOG
+
+
+_SUITE_CATALOG: dict | None = None
+
+
+@pytest.fixture(autouse=True)
 def _no_platform_event_dispatch(monkeypatch):
     """Keep platform event delivery out of the unit suite.
 
@@ -304,6 +330,11 @@ def _no_platform_event_dispatch(monkeypatch):
     from app.services import platform_events
 
     monkeypatch.setattr(platform_events, "_registered", True)
+    # A launch's window declaration (#3620) reads OpenAEV and the database: the OpenAEV fakes of the
+    # unit suite record every request, so it stays off unless the test of the window turns it on.
+    from app.services import ctem_validation_window
+
+    monkeypatch.setattr(ctem_validation_window, "ACTIVE", False)
     yield
 
 

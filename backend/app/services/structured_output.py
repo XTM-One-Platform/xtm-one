@@ -429,6 +429,10 @@ def _coerce_value(value: Any, prop_schema: dict) -> Any:
     if value is None:
         return value
     target = prop_schema.get("type")
+    if isinstance(target, list):
+        # A nullable type such as ["number", "null"] (#3763) coerces as its one non-null type.
+        concrete = [t for t in target if t != "null"]
+        target = concrete[0] if len(concrete) == 1 else None
     if target is None:
         return value
 

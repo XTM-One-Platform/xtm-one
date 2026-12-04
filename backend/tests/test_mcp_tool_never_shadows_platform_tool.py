@@ -5,7 +5,13 @@ tools (``get_agent``, ``list_agents``, ``load_skill``): replacing ours routed th
 agent's own reads to that instance.
 """
 
-from app.tools.base import CompositeToolExecutor, ToolDefinition
+import logging
+from typing import cast
+
+import pytest
+
+from app.tools import base as base_mod
+from app.tools.base import CompositeToolExecutor, ToolDefinition, ToolExecutor
 
 
 class _Executor:
@@ -57,3 +63,37 @@ def test_the_platform_resource_reader_still_replaces_a_server_tool():
     composite.add_tools([_tool("read_mcp_resource", "mcp:Wiki")], _Executor("server"))
     composite.add_tools([_tool("read_mcp_resource", "mcp:resources")], _Executor("platform"))
     assert composite.get_tool_source("read_mcp_resource") == "mcp:resources"
+
+
+def _bind_turn(names: list[str]) -> CompositeToolExecutor:
+    composite = CompositeToolExecutor()
+    composite.add_tools([_tool(n, "builtin") for n in names], cast(ToolExecutor, _Executor("builtin")))
+    composite.add_tools([_tool(n, "mcp:Other instance") for n in names], cast(ToolExecutor, _Executor("server")))
+    return composite
+
+
+def test_shadowed_server_tools_are_logged_once_per_server_not_per_tool_per_turn(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """#3767: the server is bound on every chat turn; ~90 warnings a turn was noise."""
+    monkeypatch.setattr(base_mod, "_SHADOWED_MCP_LOGGED", set())
+    caplog.set_level(logging.WARNING, logger=base_mod.logger.name)
+
+    for _ in range(3):
+        _bind_turn(["load_skill", "get_agent", "search_knowledge"])
+
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1
+    message = warnings[0].getMessage()
+    assert "3 MCP tool(s) of source mcp:Other instance" in message
+    assert "get_agent, load_skill, search_knowledge" in message
+
+
+def test_a_changed_shadowed_set_logs_again(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    monkeypatch.setattr(base_mod, "_SHADOWED_MCP_LOGGED", set())
+    caplog.set_level(logging.WARNING, logger=base_mod.logger.name)
+
+    _bind_turn(["get_agent"])
+    _bind_turn(["get_agent", "load_skill"])
+
+    assert len([r for r in caplog.records if r.levelno == logging.WARNING]) == 2

@@ -60,6 +60,7 @@ from app.core.egress import EgressRoute, egress_client, egress_route
 from app.core.utils import format_exception_message
 from app.models.custom_tool import CustomTool
 from app.models.custom_tool_source import CustomToolSource
+from app.services.custom_tool_versioning import record_custom_tool_version
 
 logger = logging.getLogger(__name__)
 
@@ -766,9 +767,15 @@ async def sync_source(db: AsyncSession, source: CustomToolSource) -> SyncReport:
         if tool is None:
             tool = CustomTool(enabled=True, hide_from_chat=bundle.manifest.hide_from_chat)
             db.add(tool)
+        else:
+            # A tool without history keeps what this commit replaces.
+            await record_custom_tool_version(db, tool, author_id=None)
         _apply(tool, source, bundle, sha)
         store_test_report(tool, tests)
         await db.flush()
+        await record_custom_tool_version(
+            db, tool, author_id=source.user_id, commit_message=f"Synced from {source.name} at {sha[:12]}"
+        )
         (report.created if created else report.updated).append(
             {**entry, "tool_id": str(tool.id), "tests": tests["status"]}
         )

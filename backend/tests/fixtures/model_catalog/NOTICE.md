@@ -1,15 +1,18 @@
-# Third-party content: LiteLLM model prices
+# Third-party content: LiteLLM model map (test subset)
 
-`model_prices_and_context_window.json` is a copy of the LiteLLM model price and
-context window table. XTM One reads it to seed the price of each model
-(`app/services/tracing/price_loader.py`) and the output and context limits of
-the models it lists (`app/llm/model_limits.py`).
+`litellm_subset.json` holds the `mode` and token-limit fields of the entries of
+LiteLLM's `model_prices_and_context_window.json` that the backend tests name.
+`tests/conftest.py` installs it as the model catalog (`app/llm/model_catalog.py`)
+for every test, so the router's model classification and the token-limit chains
+answer as they do in production, without reaching GitHub.
 
 | | |
 | --- | --- |
-| Used in | `seed_data/model_prices_and_context_window.json` |
+| Used in | `tests/fixtures/model_catalog/litellm_subset.json` |
 | Upstream | <https://github.com/BerriAI/litellm> (`model_prices_and_context_window.json`) |
 | Licence | MIT (below) |
+
+A test that needs another model adds its entry here, copied from upstream.
 
 ```
 MIT License

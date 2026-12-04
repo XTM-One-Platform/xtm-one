@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 
 import { Badge } from "@/components/ui/badge";
+import { ModelRetirementNote } from "@/components/ui/model-retirement";
 import { useFormatter } from "@/i18n";
 import { providerDisplayName } from "@/lib/utils";
 import type { AvailableModel, LLMProvider } from "@/types";
@@ -41,6 +42,7 @@ export function FallbackModelSummary({
               ? t_i18n("Tried first on failover: {provider}", { provider })
               : t_i18n("Failover uses other configured providers' own default models")}
           </span>
+          <ModelRetirementNote model={automatic} />
         </div>
       </div>
       {automatic ? <Badge variant="secondary" className="content-caption">{t_i18n("Automatic")}</Badge> : null}

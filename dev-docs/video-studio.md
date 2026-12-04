@@ -2903,20 +2903,29 @@ own, said. A `#rrggbb` is keyed as written.
   adds `occluded` past `OCCLUDED_SHARE`) and the tile nearest a scene's
   `duplicate_logo` (`insert_sweep.SCENE_FINDINGS`). `QUALITY_REPORT_VERSION` 37.
   - **Seconds, not minutes (issue #3451).** `brand_marks_on` computes the
-    frame's spectra once per padded FFT shape and shares them across every
-    size tried (`logos._FrameSpectra`, the same scores as `_correlation` and
-    `_colour_correlation`), and screens each coarse size on the frame at half
-    size first: a size scoring `MARK_HALF_MARGIN` under its bar there is not
-    matched in full (`_screened_out`; sizes under `MARK_HALF_MIN_WIDTH` and
-    the refined sizes always are). The pass reads a scene the page can never
-    draw a brand over (`page_draws_brand` false, no brand overlay) on its first
-    sample only, for its footage note; reads up to `DUPLICATE_LOGO_WORKERS`
-    samples at once within `resources.cpu_budget()` (`_read_logo_sample` in
-    threads); keeps each sample's verdict on the worker's disk under
-    `render_cache.ROOT/duplicate-logo`, keyed by the frame's pixels, the marks
-    and how it is read (`DUPLICATE_LOGO_CACHE_VERSION`), so a preview or render
-    reading the same frame again takes it; and says its time left from its own
-    pace once `SAMPLES_PACE_MIN` samples are read (`ReadbackWhere.count_samples`).
+    frame's spectra once, at one FFT shape for every size (the frame's own at a
+    fast length: only the places where the mark fits whole are kept, which a
+    circular correlation of the frame's length never wraps into), and shares
+    them across every size tried (`logos._FrameSpectra`, the same scores as
+    `_correlation` and `_colour_correlation`). The marks' own spectra are kept
+    for the whole pass (`logos.MarkTemplates`, up to `MARK_TEMPLATE_BYTES`), not
+    recomputed for every sample. Every size, coarse or refined, is screened on
+    the frame at a quarter then half size first (`MARK_SCREEN_FACTORS`): a size
+    scoring `MARK_HALF_MARGIN` under its bar there is not matched in full
+    (`_screened_out`; sizes under `MARK_HALF_MIN_WIDTH` at that size always
+    are). The pass reads a scene the page can never draw a brand over
+    (`page_draws_brand` false, no brand overlay) on its first sample only, for
+    its footage note; reads up to `DUPLICATE_LOGO_WORKERS` samples at once
+    within `resources.cpu_budget()` only while it pays (`render._SamplePace`: one
+    sample alone, then a batch together, the batches kept only when each sample
+    costs under `DUPLICATE_LOGO_TOGETHER_GAIN` of one alone; on a worker whose
+    FFT threads contend, four at once were slower than one, the cause of the
+    reopened #3451 at about 1.5 s a sample); keeps each sample's verdict on the
+    worker's disk under `render_cache.ROOT/duplicate-logo`, keyed by the frame's
+    pixels, the marks and how it is read (`DUPLICATE_LOGO_CACHE_VERSION`), so a
+    preview or render reading the same frame again takes it; and says its time
+    left from its own pace once `SAMPLES_PACE_MIN` samples are read
+    (`ReadbackWhere.count_samples`).
   - **Every frame read, said (dev:video-render-wide-insert-gate).** The frame
     server audits every frame of a matted insert it draws (never only the
     first, middle and last, which are the 100 % crops kept): the gates above
@@ -3260,8 +3269,19 @@ asks for): each recording scene's `idle.mode cut`, `camera.pace dynamic`,
 `camera.move_seconds 0.5` and `end_hold_ms 300` (`timeline.kept_end`: the
 take's hold after its last step cut, read by `build_time_map`'s two callers),
 the `auto` transitions' `pace dynamic`, a statement's `reveal words`; `fit:
-auto` then also speeds a recording longer than its narration (below). A
-scene's own `narration_speed` (0.7-1.3) is said over `voiceover.speed`
+auto` then also speeds a recording longer than its narration (below).
+
+**A real-time tail (`keep_tail_seconds`, #3752).** A recording scene that
+ends on a state appearing late and animating (a toast, an "applying" state)
+sets `keep_tail_seconds` (0-10): `build_time_map(keep_tail=)` plays the last
+N seconds of what the scene keeps at rate `1 / speed` (`_real_time_tail`),
+never cut nor compressed, while the pauses before it are still cut; the map
+before the tail is unchanged, so cues on earlier steps do not move. Set,
+`kept_end` ignores `end_hold_ms` (the tail is what follows the last step),
+and `pace.dead_air_in` / `still_under` read `timeline.tail_window` as
+motion. Unset, every map is as before.
+
+A scene's own `narration_speed` (0.7-1.3) is said over `voiceover.speed`
 (`voice.Line.speed`, `voice.line_speed`: the request digest keys on it, the
 voice check's slower retry on the speed it said); a speech model that
 ignores the speed it is asked (`speech_takes_speed` False: the ElevenLabs
@@ -9504,7 +9524,26 @@ checks again that the reader may use the source, then serves
 cache of the API, `FileResponse` byte ranges). `GET /music/library` gives
 each built-in track an audition URL (32 s with its default arc). The editor
 (`MusicSettings.tsx`) applies the duck points to the `<audio>` element's
-volume (`duckGainAt`). A clip scene's payload carries `preview_sound`
+volume (`duckGainAt`). The preview also carries `soundtrack` (#3507 slice 3a):
+`preview._soundtrack` builds `preview_soundtrack.Inputs` (every spoken
+narration by its voice-cache digest, planned start and laid cue pieces; the bed,
+its source file, level, dip and duck windows) and starts mixing it in the
+background (`preview_soundtrack.warm`): the render's `stitch.stitch`,
+`music.make_bed` and `encoder.mix_audio` at 128k, kept in `render_cache` kind
+`preview-soundtracks` under the digest of those inputs, so any worker serves it
+and an unchanged revision is mixed once. `{url, key, state: making | ready |
+failed, error}`; `null` while a narration is being spoken or an AI track is
+composed, or with nothing to hear. `GET /video-studio/soundtrack/{token}` (JWT
+scope `video_studio_soundtrack`, `media.mint_soundtrack_token`) serves it with
+byte ranges and never mixes: 404 until made. A clip's own sound is not in it
+(the compositor page plays it). The editor plays it alone once ready (#3507
+slice 3b): `PreviewStage` mounts one `video.editor.soundtrack` `<audio>`
+(`preload="auto"`, its URL held by its key across token renewals) when
+`soundtrack.state` is `ready`; once it can play, it is the one sound the playing
+loop follows to the playhead and the load gate reads, and the separate bed and
+narration elements leave the page. While it is being mixed, when it failed, and
+again if it stops answering (its error asks for a new plan), the separate
+elements play as before. A clip scene's payload carries `preview_sound`
 (`{plays, reason}`, the reason being `clip_sound_choice`'s, or `silent`; a shot
 not made yet shows what will decide) and, when it plays, `preview_audio`
 (`{volume, duck}`: the clip's envelope under the paced narration, which the

@@ -6,7 +6,7 @@ import { act, fireEvent, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { renderWithProviders } from "@/testing/providers";
-import type { VideoPreview, VideoPreviewMusic } from "@/types";
+import type { VideoPreview, VideoPreviewMusic, VideoPreviewSoundtrack } from "@/types";
 
 import { PreviewStage, Transport, type TransportState } from "./PreviewStage";
 import { BED_RETRY_EVERY_MS, BED_RETRY_MS, bedBackoff, bedSource } from "./video-editor-model";
@@ -565,6 +565,75 @@ describe("PreviewStage across the editor's plans", () => {
     } finally {
       vi.restoreAllMocks();
     }
+  });
+
+  describe("the one soundtrack (#3507)", () => {
+    const track = (state: "ready" | "making" | "failed", token = "1"): VideoPreviewSoundtrack => ({
+      url: `/soundtrack/tok-${token}`,
+      key: "mix-1",
+      state,
+      error: null,
+    });
+    const withTrack = (state: "ready" | "making" | "failed", token = "1"): VideoPreview => ({
+      ...plan({ token, music: bed(token) }),
+      soundtrack: track(state, token),
+    });
+
+    it("plays the separate bed and narrations while the soundtrack is being mixed", async () => {
+      mount(withTrack("making"));
+      await settle();
+      expect(screen.queryByTestId("video.editor.soundtrack")).toBeNull();
+      expect(screen.getByTestId("video.editor.music")).toBeTruthy();
+      expect(screen.getByTestId("video.editor.voice")).toBeTruthy();
+    });
+
+    it("hands every sound to the soundtrack once it can play, and back to the separate ones when it stops answering", async () => {
+      const { onSourceLost } = mount(withTrack("ready"));
+      await settle();
+      const sound = screen.getByTestId("video.editor.soundtrack") as HTMLAudioElement;
+      expect(sound.getAttribute("src")).toBe("/soundtrack/tok-1");
+      // Loading: the separate sounds stay until it can play.
+      expect(screen.getByTestId("video.editor.music")).toBeTruthy();
+      fireEvent.canPlay(sound);
+      expect(screen.queryByTestId("video.editor.music")).toBeNull();
+      expect(screen.queryByTestId("video.editor.voice")).toBeNull();
+      // Its token ran out: the separate sounds are back at once, and a new plan is asked for.
+      fireEvent.error(sound);
+      expect(screen.getByTestId("video.editor.music")).toBeTruthy();
+      expect(screen.getByTestId("video.editor.voice")).toBeTruthy();
+      expect(onSourceLost).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps the soundtrack's URL across newer tokens of the same mix", async () => {
+      const { update } = mount(withTrack("ready"));
+      await settle();
+      update(withTrack("ready", "2"));
+      expect(screen.getByTestId("video.editor.soundtrack").getAttribute("src")).toBe("/soundtrack/tok-1");
+    });
+
+    it("plays the soundtrack alone at the playhead, never pulling its speed", async () => {
+      const clock = drive();
+      try {
+        const playhead = createPlayhead();
+        const { compositor, play } = mount(withTrack("ready"), playhead);
+        await settle();
+        const sound = screen.getByTestId("video.editor.soundtrack") as HTMLAudioElement;
+        Object.defineProperty(sound, "readyState", { configurable: true, value: 4 });
+        fireEvent.canPlay(sound);
+        const played = vi.mocked(HTMLMediaElement.prototype.play);
+        play(withTrack("ready"));
+        await settle();
+        clock.step(16);
+        expect(compositor.setPlaying).toHaveBeenLastCalledWith(true);
+        clock.step(500);
+        expect(played.mock.contexts).toContain(sound);
+        expect(sound.playbackRate).toBe(1);
+        expect(Math.abs(sound.currentTime - playhead.get())).toBeLessThan(0.3);
+      } finally {
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+      }
+    });
   });
 
   it("asks for a new plan when the compositor loses a source", async () => {

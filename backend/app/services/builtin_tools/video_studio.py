@@ -938,7 +938,8 @@ def _template_text(applied: Any) -> str:
         lines.append(
             f"It adds the scenes {', '.join(applied.added_scenes)} around yours (not in the spec you edit: their "
             "length and kicker are template_scenes: {intro: {duration, kicker, align}, outro: {duration, kicker}}; "
-            "each card's duration is at least what its words take to read, the quality check below saying it)."
+            "each card's duration is at least what its words take to read, the quality check below saying it; "
+            "template_scenes: {intro: false} drops the opening card for a cold open, outro: false the closing one)."
         )
     lines.extend(f"- {note}" for note in applied.notes)
     return "\n".join(lines) + "\n"
@@ -5749,7 +5750,8 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
         "template_scenes? {intro?: {duration?, kicker?, align? left|center}, outro?: {duration?, kicker?}} (the cards "
         "the template adds, which are not in the spec: their length - at least what their words take to read, each "
         "save's quality check states each card's minimum - and kicker, null for none; where the opening card sets "
-        "its title, the closing card always centred)}, references? [{id, file_id (a crop of the prop from the scene that "
+        "its title, the closing card always centred; false: no card)}, "
+        "references? [{id, file_id (a crop of the prop from the scene that "
         "got it right - save_video_frame with a region - or the character's portrait), label ('the branded rug'), kind "
         "prop|character, description? (what must stay the same, for a prompt: 'navy quilted rug, teal piping')}] (the "
         "recurring props and characters the AI shots must keep across scenes: a clip scene names them in consistency, "
@@ -5834,8 +5836,8 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
         "click_effect}, frame {style window|none, url_bar, fill? (true: "
         "drawn edge to edge - no margin, bar, corner or halo - for a scene whose UI must be read; a template locking "
         "the frame leaves it open)}, "
-        "highlights [{at_step, duration}], extend_mode? zoom (the default: a recording shorter than its narration "
-        "gives back its compressed pauses, then drifts in slowly)|hold (keep the pauses, freeze its last frame)}; slide {presentation_id, slide (1-based), duration, motion, chrome? (false: "
+        "highlights [{at_step, duration}], extend_mode? zoom (default: a recording shorter than its narration "
+        "gives its pauses back, drifts in)|hold (freeze its last frame), keep_tail_seconds? (end at real speed)}; slide {presentation_id, slide (1-based), duration, motion, chrome? (false: "
         "without the deck's footer, logo and slide number)}; figure {ONE block drawn alone on the template's "
         "palette and built in step by step - an architecture's zones and nodes, a process flow's steps, a timeline's "
         "items, a roadmap's phases, a chart's series, a diagram's nodes appear in order, edges draw, series grow; "

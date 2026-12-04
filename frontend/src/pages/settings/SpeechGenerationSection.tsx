@@ -23,6 +23,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { EnvLockBadge } from "@/components/ui/env-lock-badge";
 import { Input } from "@/components/ui/input";
+import { ModelRetirementNote } from "@/components/ui/model-retirement";
 import { ModelListRefreshing, ModelSelect } from "@/components/ui/model-select";
 import { SearchableSelect, type SelectOption } from "@/components/ui/searchable-select";
 import { SettingsField, settingsFieldHintId } from "@/components/ui/settings-form";
@@ -88,8 +89,8 @@ export function SpeechGenerationSection({
   }, [envLocked]);
   const options: AvailableModel[] = speechModels ?? [];
   const current = gaConfig?.speech_model || null;
-  // With none saved, the model speech really runs on (a built-in or AI Gateway default).
-  const { data: inUse } = useMediaModelsInUse(!!gaConfig && !current);
+  // With none saved, the model speech really runs on (a built-in or AI Gateway default), and the marked fallback.
+  const { data: inUse } = useMediaModelsInUse(!!gaConfig && (!current || !gaConfig.speech_fallback_model));
   const automatic = !current ? inUse?.speech ?? null : null;
   const draftChoice = parseModelChoice(draft || "");
   const draftMatch = draftChoice.model
@@ -192,11 +193,13 @@ export function SpeechGenerationSection({
                         })
                       : t_i18n("A voice generator such as ElevenLabs speaks first, else the first provider with a built-in speech model.")}
                 </span>
+                <ModelRetirementNote model={automatic} />
                 <MediaFallbackSummary
                   model={gaConfig?.speech_fallback_model}
                   providerId={gaConfig?.speech_fallback_provider_id}
                   providers={providers}
                   models={options}
+                  inUse={inUse?.speech_fallback}
                 />
               </div>
             </div>

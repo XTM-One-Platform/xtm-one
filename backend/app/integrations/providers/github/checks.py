@@ -357,13 +357,19 @@ def required_contexts(rules: Any, protection: Any) -> frozenset[str]:
     return frozenset(contexts)
 
 
+#: What GitHub answers a protection read on a branch without it (404) or for a token without the admin read (403).
+_ABSENT_PROTECTION_STATUSES = frozenset({403, 404})
+
+
 async def read_required_contexts(
     client: Any, headers: dict[str, str], owner: str, name: str, branch: str
 ) -> frozenset[str]:
     """The required status checks of a branch, rulesets and classic protection.
 
     A read that fails (no rule, no protection, no permission) adds nothing:
-    a tool built on it never fails on it.
+    a tool built on it never fails on it. A branch without classic protection
+    answers 404 and a token without the admin read 403 on every call: both are
+    expected, so they are not logged as a warning (#3767).
     """
     rules: Any = None
     protection: Any = None
@@ -375,6 +381,7 @@ async def read_required_contexts(
         f"get effective rules for {branch} in {owner}/{name}",
         headers=headers,
         params={"per_page": _CI_PAGE_SIZE},
+        expected_statuses=set(_ABSENT_PROTECTION_STATUSES),
     )
     if not err and resp is not None:
         rules = resp.json()
@@ -385,6 +392,7 @@ async def read_required_contexts(
         _PROVIDER,
         f"get required status checks of {branch} in {owner}/{name}",
         headers=headers,
+        expected_statuses=set(_ABSENT_PROTECTION_STATUSES),
     )
     if not err and resp is not None:
         protection = resp.json()

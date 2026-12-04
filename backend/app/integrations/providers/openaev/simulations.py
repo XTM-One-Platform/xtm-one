@@ -54,6 +54,7 @@ from ._common import (
     _simulation_inject_status_lines,
     _simulation_state_lines,
     _with_scope_hint,
+    aev_ui_url,
     json_answer,
     simulation_results_answer,
     tool_client,
@@ -584,6 +585,23 @@ def register(
             "remove_teams, enable_players, disable_players."
         )
 
+    async def _read_json(path: str) -> Any:
+        resp, err = await _api(base_url, headers, "get", path, "read launch window")
+        return resp.json() if not err and resp is not None else None
+
+    async def _declare_window(sim_id: str, requested_id: str, launched_id: str, sample: list[str]) -> None:
+        """#3620: declare the run's window (``ctem_case.validation_started``); never fails the launch."""
+        from app.services import ctem_validation_window
+
+        await ctem_validation_window.declare(
+            _read_json,
+            simulation_id=sim_id,
+            scenario_id=requested_id,
+            launched_scenario_id=launched_id,
+            sample_asset_ids=sample,
+            platform_url=aev_ui_url(base_url, "exercise", sim_id),
+        )
+
     async def manage_openaev_scenario(
         action: str = "",
         scenario_id: str = "",
@@ -614,6 +632,7 @@ def register(
                     "Nothing was launched."
                 )
             prefix = ""
+            requested_id = scenario_id
             if sample or chosen:
                 copy_id, sample_note = await _sample_copy(
                     scenario_id, list(dict.fromkeys(sample)), list(dict.fromkeys(chosen))
@@ -656,6 +675,7 @@ def register(
                 if isinstance(sim, dict):
                     name = name or sim.get("exercise_name")
                     status = status or sim.get("exercise_status")
+            await _declare_window(str(sim_id), requested_id, launched_id, sample)
             return prefix + (
                 f"Launched scenario {scenario_id}. Running simulation created: "
                 f"{name or '(name not read)'} (id: {sim_id}, status: "

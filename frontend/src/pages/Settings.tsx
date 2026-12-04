@@ -314,7 +314,9 @@ function SettingsPage() {
     isFetching: refreshingImageModels,
     refetch: refetchImageModels,
   } = useAvailableImageModels();
-  const { data: mediaModelsInUse } = useMediaModelsInUse(!!gaConfig && (!gaConfig.image_model || !gaConfig.fallback_model));
+  const { data: mediaModelsInUse } = useMediaModelsInUse(
+    !!gaConfig && (!gaConfig.image_model || !gaConfig.fallback_model || !gaConfig.image_fallback_model),
+  );
   const testEmbeddingModel = useTestEmbeddingModel();
   const { data: gaIntegrations } = useIntegrations();
   const { data: gaMcpServers } = useMCPServers();
@@ -1774,6 +1776,7 @@ function SettingsPage() {
                       providerId={gaConfig?.image_fallback_provider_id}
                       providers={providers}
                       models={availableImageModels ?? []}
+                      inUse={mediaModelsInUse?.image_fallback}
                     />
                   </ImageModelSummary>
                   {imageEditing && (
