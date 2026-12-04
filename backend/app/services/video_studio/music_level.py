@@ -47,7 +47,6 @@ never a refused render.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import math
 import tempfile
@@ -486,8 +485,17 @@ async def bed_loudness(bed: Any, file_id: object | None) -> list[tuple[float, fl
 
 async def measure_planned(planned: PlannedMusic, *, timeout: float = SAVE_MEASURE_TIMEOUT_SECONDS) -> MusicLevel | None:
     """How *planned* will play (:func:`measure`); ``None`` when its bed could not be prepared in *timeout* seconds."""
+    from app.services.video_studio import render_cache
+
     try:
-        blocks = await asyncio.wait_for(bed_loudness(planned.bed, planned.file_id), timeout=timeout)
+        # Measured to its end and kept when the save stops waiting: the next check reads it instead of preparing
+        # the bed again (the loudness of a long score was otherwise never kept and made again by every check).
+        blocks = await render_cache.made_once(
+            CACHE_KIND,
+            planned.bed.digest(),
+            lambda: bed_loudness(planned.bed, planned.file_id),
+            timeout=timeout,
+        )
     except Exception as exc:  # the render measures it again: a save is never held up by its music
         logger.info("The music of a saved video was not measured: %s", format_exception_message(exc))
         return None
