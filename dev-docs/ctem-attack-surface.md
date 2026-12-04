@@ -95,11 +95,55 @@ shape the tests record, never approximated.
 | Provider | Reader | What it reads | Limits |
 |---|---|---|---|
 | Shodan (`shodan`) | `ShodanSurfaceReader` | `GET /dns/domain/{domain}` paged on `more` (records and listed subdomains), `GET /shodan/host/search` on `hostname:` and `net:` paged on `total` (banners: address, port, transport, product, certificate CN) | Up to 5 DNS pages and 3 search pages per query (section 2quater); a query at its bound is a truncated read. |
+| Censys (`censys`) | `CensysSurfaceReader` | Censys Platform API v3 (not the legacy Search API v2): `POST /v3/global/search/query` with CenQL `host.dns.names` or `host.services.cert.names` per owned domain and `host.ip` per range, paged on `next_page_token` up to `total_hits` (hosts: address, names, services, `scan_time`, TLS); one bulk `POST /v3/global/asset/certificate` for the CA keys of the presented chains. Token `organization_id\|\|personal_access_token` (the id bills the organization's credits). | Up to 3 search pages of 100 per query and 1,000 chain certificates per pass; a query at its bound is a truncated read; a failed chain read leaves the chains unknown. No unresolved name: path 6 comes from Shodan only. |
 | Google Threat Intelligence ASM (`gti`) | `GtiAsmSurfaceReader` | `GET /asm/projects`, then per project `GET /asm/search/entities/type:Intrigue::Entity::IpAddress` (in-scope IP entities: `summary.ports.tcp/udp`, `summary.resolutions`), kept when a resolution is under an owned domain or the address is in an owned range | Up to 5 projects and 10 pages of 100 per pass. ASM lists no unresolved name: path 6 "resolves to nothing" comes from Shodan only. Needs the ASM module on the license. |
 | SecurityScorecard | not supported | | Scores and findings per issue type, no host inventory with open ports. |
 | SOCRadar | not supported | | The ASM digital asset list (`GET /company/{id}/asm`) carries names, source and monitoring state, no address and no open ports. |
 | DomainTools | not supported | | DNS and WHOIS history, no open ports; the registrar's view, not the reachable surface. |
 | Rapid7 | not supported | | InsightVM assets are the inside scan of managed assets, not the outside view. |
+
+## 2quinquies. TLS crypto posture and drift (#3832)
+
+`services/ctem_surface_crypto.py` reads the TLS posture a provider states per port
+(`Port.tls`, a `TlsPosture`): protocol versions, the key exchange group the
+server picked, the post-quantum groups it accepts, the leaf key type and size,
+the signature algorithm and the CA keys of the presented chain (an ECDSA P-256
+authority is flagged `ca_p256`). Shodan: the banner's `ssl` block (`versions`,
+a leading `-` for a refused one; `cert.pubkey`, `cert.sig_alg`; the chain PEMs
+parsed for their keys); it names no group. Censys: `tls.versions`,
+`tls.key_exchange_group`, `tls.pqc_groups`, `cert.parsed` and the chain keys of
+the bulk certificate read. Two providers on one port complete each other.
+
+The key exchange class is passive and never more than the source says:
+`pqc_hybrid` when the source states an ML-KEM or Kyber group, `classical` when
+it states none (Censys returned `pqc_groups`, or the service answers no TLS 1.3,
+which every hybrid group needs), else `unknown`, a blind spot the OpenAEV TLS
+readiness injector closes with a handshake.
+
+The posture is stored on the observation's port (`ports[].tls`) and is the
+baseline of the next pass. Rules, no noise:
+
+- A port's first crypto read joins the baseline silently, and the first pass
+  raises nothing.
+- A regression on a known port is a signal: a lower protocol version accepted
+  (`tls_version:<v>`), a weaker leaf key by NIST SP 800-57 strength
+  (`leaf_key:<label>`), a weaker signature hash (`signature:<alg>`), a new ECDSA
+  P-256 authority (`ca_p256`), a post-quantum key exchange gone
+  (`kex_classical`, flagged `quantum_vulnerable`). A field one pass did not
+  state is no change.
+- A new host whose source states a classical-only key exchange raises
+  `classical_only` (flagged `quantum_vulnerable`) with its path 7 new-host
+  signal; an `unknown` one raises nothing.
+- Path 7 (surface drift) for an undeclared host, path 5 (new exposure) for a
+  declared asset that may answer.
+
+The signal key's detail is `crypto:<port>:<change>`; it is held while the change
+still describes the port and released once fixed, so a later regression raises
+again. A `quantum_vulnerable` signal is filed by the case loop under the
+cryptography migration of its subject (#3824). The full inventory is never a
+signal: the pass counts it in `counts.crypto` (`tls_services`,
+`classical_only`, `pqc_hybrid_stated`, `unknown_key_exchange`, `ca_p256`,
+`classical_only_hosts`), the input of the post-quantum readiness work.
 
 ## 2quater. Read completeness and the pass summary (#1498)
 

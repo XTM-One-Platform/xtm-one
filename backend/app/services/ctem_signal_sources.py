@@ -55,7 +55,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 logger = logging.getLogger(__name__)
 
 #: The providers a scheduled pass reads, by the profile field that switches it on.
-ATTACK_SURFACE_PROVIDERS: tuple[str, ...] = ("shodan", "gti")
+ATTACK_SURFACE_PROVIDERS: tuple[str, ...] = ("shodan", "censys", "gti")
 EVIDENCE_HEALTH_PROVIDERS: tuple[str, ...] = ("opencrq",)
 
 #: ``webhook``: a generic signed webhook source an administrator creates on one path
