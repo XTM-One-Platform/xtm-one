@@ -65,6 +65,7 @@ The root `AGENTS.md` keeps one line per entry, because every agent session loads
 | `/api/v1/skills` | Agent skill CRUD, refresh from URL (incl. private-GitHub URLs via `source_integration_id` / `source_ref`) |
 | `/api/v1/prompts` | Prompt CRUD, company-managed toggle |
 | `/api/v1/investigation-packs` | Built Deep Investigation packs: CRUD, sharing, versions (list, get, restore), built-in packs to duplicate (`/builtin`, `/from-builtin/{slug}`), what the builder offers (`/catalog`), plan preview for the caller (`/preview`), one round with the builder's assistant (`/assist`). Behind `DEEP_INVESTIGATION` |
+| `/api/v1/login-history` | One's own last successful sign-ins, and the number shown (`/settings`, admin); Enterprise Edition |
 | `/api/v1/audit-logs` | Audit trail with search and filtering (admin) |
 | `/api/v1/api-keys` | Personal API keys (`fcp-...`) of the caller: list, create (scopes, expiry, per-key limits), `PATCH` (only the fields sent change), delete, and `GET /policy` (the surfaces this deployment serves, the maximum lifetime, the bounds). Creating, changing and deleting are audited. Every check of a key is `services/api_key_access.py` |
 | `/api/v1/admin/api-keys` | Every personal API key of the platform (admin): `GET` with owner, scopes, expiry, last use and quota use (`status`, `issue` = `no_expiry` / `full_scope` / `beyond_max_lifetime`, `search`, `limit` / `offset`), `POST /{id}/revoke` (audited `revoke`, the owner notified in the bell; an `ADMIN_TOKEN` key is refused) |

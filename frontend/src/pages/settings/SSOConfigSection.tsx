@@ -1,4 +1,17 @@
-// SPDX-License-Identifier: Apache-2.0
+/*
+Copyright (c) 2025-2026 Filigran SAS
+
+This file is part of the XTM One Enterprise Edition ("EE") and is
+licensed under the XTM One Enterprise Edition License (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    https://github.com/XTM-One-Platform/xtm-one/blob/main/LICENSE
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+*/
 
 import { useId, useState } from "react";
 import { IconButton, Spinner } from "@filigran/design-system";
@@ -37,6 +50,7 @@ import { Switch } from "@/components/ui/switch";
 import { TagInput } from "@/components/ui/tag-input";
 import { COPY_FEEDBACK_DELAY } from "@/lib/constants";
 import { useSSOConfig, useTestOidcDiscovery, useUpdateSSOConfig } from "@/hooks/api/useSettingsApi";
+import { useAgenticAIEnabled } from "@/hooks/usePlatformConfig";
 import { useFormatter } from "@/i18n";
 import { missingRequiredSsoFields, type SsoRequiredField } from "./sso-required-fields";
 
@@ -99,6 +113,7 @@ function payloadOf(c: SSOConfig) {
 // ---------------------------------------------------------------------------
 export function SSOConfigSection() {
   const { t_i18n } = useFormatter();
+  const licensed = useAgenticAIEnabled();
   const { data: ssoConfig } = useSSOConfig();
   const allowedDomainList = ssoConfig?.allowed_domain_list ?? [];
   const updateSSO = useUpdateSSOConfig();
@@ -250,6 +265,11 @@ export function SSOConfigSection() {
         </div>
       </CardHeader>
       <CardContent className="space-y-6">
+        {!licensed && (
+          <p className="content-compact text-default-secondary" data-testid="settings.sso-requires-ee">
+            {t_i18n("Single sign-on requires Enterprise Edition. Without a license no provider is offered and password sign-in stays on.")}
+          </p>
+        )}
         {/* ─── Status Overview ─── */}
         {!editing && ssoConfig && (
           <div className="space-y-3">
@@ -430,7 +450,7 @@ export function SSOConfigSection() {
                 <SettingsGroupTitle icon={Globe}>
                   {t_i18n("OpenID Connect (OIDC)")}
                 </SettingsGroupTitle>
-                <Switch aria-label={t_i18n("OpenID Connect (OIDC)")} checked={oidcEnabled} onCheckedChange={setOidcEnabled} />
+                <Switch aria-label={t_i18n("OpenID Connect (OIDC)")} checked={oidcEnabled} onCheckedChange={setOidcEnabled} disabled={!licensed && !oidcEnabled} />
               </div>
 
               {oidcEnabled && (
@@ -589,7 +609,7 @@ export function SSOConfigSection() {
                 <SettingsGroupTitle icon={Shield}>
                   SAML 2.0
                 </SettingsGroupTitle>
-                <Switch aria-label="SAML 2.0" checked={samlEnabled} onCheckedChange={setSamlEnabled} />
+                <Switch aria-label="SAML 2.0" checked={samlEnabled} onCheckedChange={setSamlEnabled} disabled={!licensed && !samlEnabled} />
               </div>
 
               {samlEnabled && (

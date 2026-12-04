@@ -3572,9 +3572,11 @@ async def _run_trace_storage_maintenance(db: AsyncSession) -> None:
         try:
             from app.api.v1.platform_settings_helpers import get_platform_settings
             from app.services.audit_retention import purge_expired_audit_logs
+            from app.services.login_history import sign_ins_to_keep
 
             ps = await get_platform_settings(db)
-            await purge_expired_audit_logs(db, getattr(ps, "audit_log_retention_days", None))
+            keep = await sign_ins_to_keep(db, getattr(ps, "login_history_count", None))
+            await purge_expired_audit_logs(db, getattr(ps, "audit_log_retention_days", None), keep_sign_ins=keep)
         except Exception as e:
             logger.error("Audit log retention purge error: %s", format_exception_message(e), exc_info=True)
             await db.rollback()

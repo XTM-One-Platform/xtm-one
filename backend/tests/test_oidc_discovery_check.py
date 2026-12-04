@@ -10,7 +10,7 @@ import pytest
 
 from app.api import auth_sso
 from app.api.deps import require_admin
-from app.api.v1 import settings as settings_api
+from app.api.v1 import settings_sso
 from app.api.v1.schemas.settings import SSOOIDCTestRequest
 
 ISSUER = "https://idp.example/realms/cdc"
@@ -48,11 +48,11 @@ def _cfg(url: str = URL):
 
 
 def _test(url: str):
-    return settings_api.test_sso_oidc(SSOOIDCTestRequest(oidc_discovery_url=url), user=None)
+    return settings_sso.test_sso_oidc(SSOOIDCTestRequest(oidc_discovery_url=url), user=None)
 
 
 def test_the_test_route_requires_an_administrator():
-    params = inspect.signature(settings_api.test_sso_oidc).parameters
+    params = inspect.signature(settings_sso.test_sso_oidc).parameters
     assert params["user"].default.dependency is require_admin
 
 

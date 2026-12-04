@@ -276,7 +276,7 @@ async def test_oidc_refuses_a_deactivated_account_before_any_token(oidc, matched
         else _FakeDb(by_email=existing)
     )
 
-    response = await oidc_callback(code="x", db=db)
+    response = await oidc_callback(request=None, code="x", db=db)
 
     assert isinstance(response, RedirectResponse)
     _assert_no_session(response)
@@ -294,7 +294,7 @@ async def test_oidc_refusal_owes_no_second_factor_either(oidc, monkeypatch):
     monkeypatch.setattr(mfa, "create_challenge_token", lambda *a, **kw: "challenge")
     db = _FakeDb(by_subject=_account(active=False))
 
-    response = await oidc_callback(code="x", db=db)
+    response = await oidc_callback(request=None, code="x", db=db)
 
     _assert_no_session(response)
     assert "mfa_token" not in response.headers["location"]
@@ -304,7 +304,7 @@ async def test_oidc_refusal_hands_nothing_to_a_desktop_app(oidc):
     """A sign-in started from XTM One Desktop gets no handoff to complete."""
     db = _FakeDb(by_subject=_account(active=False))
 
-    response = await oidc_callback(code="x", state="desktop:" + "d" * 43, db=db)
+    response = await oidc_callback(request=None, code="x", state="desktop:" + "d" * 43, db=db)
 
     _assert_no_session(response)
     assert "desktop_login" not in response.headers["location"]
@@ -318,7 +318,7 @@ async def test_oidc_refusal_skips_the_hub_role_sync(oidc, monkeypatch):
     existing = _account(active=False, role="user")
     db = _FakeDb(by_subject=existing)
 
-    response = await oidc_callback(code="x", db=db)
+    response = await oidc_callback(request=None, code="x", db=db)
 
     _assert_no_session(response)
     assert existing.role == "user"
@@ -329,7 +329,7 @@ async def test_oidc_active_account_signs_in_as_before(oidc):
     existing = _account(active=True)
     db = _FakeDb(by_subject=existing)
 
-    response = await oidc_callback(code="x", db=db)
+    response = await oidc_callback(request=None, code="x", db=db)
 
     assert "#token=" in response.headers["location"]
     assert existing.full_name == "Dana (from the IdP)"
@@ -339,7 +339,7 @@ async def test_oidc_active_account_signs_in_as_before(oidc):
 async def test_oidc_new_address_is_still_provisioned(oidc):
     db = _FakeDb()
 
-    response = await oidc_callback(code="x", db=db)
+    response = await oidc_callback(request=None, code="x", db=db)
 
     assert "#token=" in response.headers["location"]
     assert [u.email for u in db.created_users] == [EMAIL]

@@ -1,6 +1,6 @@
 # Authentication
 
-XTM One supports local accounts and single sign-on (SSO) via OIDC and SAML 2.0. You configure sign-in methods from `Settings` → `Security` → `Authentication` in the UI (admin-only).
+XTM One supports local accounts and, in Enterprise Edition, single sign-on (SSO) via OIDC and SAML 2.0 and two-factor authentication. You configure sign-in methods from `Settings` → `Security` → `Authentication` in the UI (admin-only).
 
 A few environment variables also shape authentication. The session and link lifetimes also have a field in `Settings` → `Security` → `Security options`; when you set the variable, it wins and locks that field.
 
@@ -82,6 +82,8 @@ An API key is a machine credential: it is not a web session, so the two-factor s
 
 ## Two-factor authentication (TOTP)
 
+Enterprise Edition. Without a license nobody can enroll a new second factor. An account already enrolled keeps being asked for its code, and can still turn it off: a lapsed license never removes a second factor.
+
 Any user can add a second factor: a six-digit code from an authenticator app, entered after the first factor on every sign-in. It is enabled per user from `Profile` → `Two-factor` — there is nothing to configure at deployment level and no environment variable to set.
 
 The factor is **XTM One's own**, and it applies whichever way the user signs in — local password, OIDC, or SAML. It is not delegated to the identity provider. That is deliberate: many deployments federate to a provider whose MFA policy they do not control (a customer tenant, a partner IdP, a legacy directory), and being able to enforce a second factor at the application boundary is the point. Where the IdP already enforces one, the two simply stack, and users are free not to enroll.
@@ -127,7 +129,19 @@ Enabling, disabling, recovery-code use and failed verifications are all recorded
 
 That separation is what makes the log useful for detection: a run of failed second factors with action `login` and no matching successful login is the signal that someone holds a password but not the device.
 
+## SSO without a license
+
+Single sign-on is Enterprise Edition. Without a license:
+
+- the sign-in page offers no provider and the OIDC and SAML endpoints answer that they are not enabled
+- password sign-in is on, even where the configuration had turned it off; self-registration stays closed where password sign-in was off
+- neither provider, nor `password sign-in off`, can be turned on
+
+The stored configuration is kept and applies again with a license. Accounts created through SSO have no password: they cannot sign in while the platform is unlicensed. Before a license ends, keep at least one administrator account with a password.
+
 ## OIDC (OpenID Connect)
+
+Enterprise Edition (see [SSO without a license](#sso-without-a-license)).
 
 Use OIDC to integrate with identity providers such as Microsoft Entra ID (Azure AD), Okta, Google Workspace, or Keycloak. OIDC uses the Authorization Code flow.
 
@@ -247,6 +261,8 @@ Two consequences are worth knowing before you enable it:
 
 ## SAML 2.0
 
+Enterprise Edition (see [SSO without a license](#sso-without-a-license)).
+
 Use SAML for enterprise identity providers that require SAML assertions. XTM One acts as the Service Provider in an SP-initiated flow.
 
 ### What you need
@@ -295,6 +311,14 @@ SAML supports automatic group mapping from IdP group claims (enabled by default)
 Both settings live under the SAML section of `Settings` → `Security` → `Authentication`. See [Groups](../administration/users-and-groups.md#groups) for how groups control entity sharing.
 
 The mapping manages only the memberships it created: it never removes someone from a group they joined by hand, through SCIM, or through [Auto join](../administration/users-and-groups.md#auto-join), which adds every single sign-on user (OIDC or SAML) to the groups that have it on, at every sign-in.
+
+## Login history
+
+Enterprise Edition. On `Profile`, `Recent sign-ins` lists a person's own last successful sign-ins: date, time and how they authenticated (password, OpenID Connect, SAML, XTM One Desktop, or the password page of an MCP authorization). Nobody sees another person's list there; administrators read everyone's sign-ins in the [audit log](../administration/introduction.md#logs).
+
+An administrator sets how many are shown, platform-wide, in `Settings` > `Access and security` > `Authentication` > `Login history`: 5 by default, up to 50, 0 hiding the history.
+
+A sign-in still waiting for its two-factor code is not listed. Sign-ins recorded by an earlier version without their authentication method are not listed either, so single sign-on history starts with the upgrade. The listed sign-ins are kept past the audit log retention period.
 
 ## Session lifetime and idle timeout
 

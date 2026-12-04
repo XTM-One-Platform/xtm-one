@@ -22,7 +22,6 @@ from pydantic import BaseModel, Field
 if TYPE_CHECKING:
     from app.models.general_assistant_config import GeneralAssistantConfig
     from app.models.platform_settings import PlatformSettings
-    from app.models.sso_config import SSOConfig
     from app.services.model_catalog_announcements import CatalogSnapshot
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
@@ -31,7 +30,6 @@ from sqlalchemy import cast as sa_cast
 from sqlalchemy import delete, desc, func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.auth_sso import check_oidc_discovery, clear_oidc_discovery_cache
 from app.api.deps import (
     AfterCommit,
     get_current_user,
@@ -91,10 +89,6 @@ from app.api.v1.schemas.settings import (
     SecurityOptionsUpdateRequest,
     SpeechVoiceItem,
     SpeechVoicesResponse,
-    SSOConfigRequest,
-    SSOConfigResponse,
-    SSOOIDCTestRequest,
-    SSOOIDCTestResponse,
     SupportCodeRedeemRequest,
     UserPreferencesRequest,
     UserQuotaInfoResponse,
@@ -104,7 +98,6 @@ from app.api.v1.schemas.settings import (
 )
 from app.api.v1.schemas.vault_references import attach_vault_failures, vault_status
 from app.core.database import get_db
-from app.core.email_domains import parse_allowed_domains
 from app.core.security import decrypt_stored_value, decrypt_value, encrypt_value
 from app.core.utils import format_exception_message, normalize_language, safe_uuid
 from app.core.xtm_auth import XTM_JWKS_PATH, xtm_issuer
@@ -146,7 +139,6 @@ from app.models.llm_model_price import LLMModelPrice
 from app.models.llm_trace import LLMTrace
 from app.models.mcp_server import MCPServer
 from app.models.oauth_default import OAuthDefault
-from app.models.sso_config import SSOConfig
 from app.models.user import User
 from app.services import ai_state, general_assistant_skills
 from app.services.audit import log_audit
@@ -494,41 +486,6 @@ def _build_ga_response(
             getattr(ps, "reply_suggestions_enabled", True) is not False if ps else True
         ),
         env_managed_fields=sorted(_env_managed_ga_fields()),
-    )
-
-
-def _build_sso_response(row: "SSOConfig", base_url: str) -> SSOConfigResponse:
-    """Build a SSOConfigResponse from a SSOConfig row."""
-    return SSOConfigResponse(
-        # An administrator's page: the reference's readable location is theirs to see.
-        vault_secrets=vault_status(row, ADMIN_PRINCIPAL),
-        oidc_enabled=row.oidc_enabled,
-        oidc_display_name=row.oidc_display_name or "Microsoft",
-        oidc_has_client_id=bool(row.oidc_client_id_enc),
-        oidc_has_client_secret=bool(row.oidc_client_secret_enc),
-        oidc_discovery_url=row.oidc_discovery_url or "",
-        oidc_authorization_url=row.oidc_authorization_url or "",
-        oidc_token_url=row.oidc_token_url or "",
-        oidc_userinfo_url=row.oidc_userinfo_url or "",
-        oidc_scopes=row.oidc_scopes or "openid email profile",
-        saml_enabled=row.saml_enabled,
-        saml_display_name=row.saml_display_name or "Corporate SSO",
-        saml_idp_metadata_url=row.saml_idp_metadata_url or "",
-        saml_sp_entity_id=row.saml_sp_entity_id or f"{base_url}/api/auth/saml/metadata",
-        saml_requested_authn_context=row.saml_requested_authn_context,
-        saml_groups_mapping_enabled=row.saml_groups_mapping_enabled,
-        saml_groups_auto_create=row.saml_groups_auto_create,
-        oidc_auto_admin_new_users=row.oidc_auto_admin_new_users,
-        saml_auto_admin_new_users=row.saml_auto_admin_new_users,
-        oidc_auto_create_users=row.oidc_auto_create_users,
-        saml_auto_create_users=row.saml_auto_create_users,
-        saml_entity_id=row.saml_sp_entity_id or f"{base_url}/api/auth/saml/metadata",
-        saml_acs_url=f"{base_url}/api/auth/saml/acs",
-        saml_metadata_url=f"{base_url}/api/auth/saml/metadata",
-        local_auth_enabled=row.local_auth_enabled,
-        registration_enabled=row.registration_enabled,
-        allowed_domains=row.allowed_domains or "",
-        allowed_domain_list=parse_allowed_domains(row.allowed_domains),
     )
 
 
@@ -5409,122 +5366,6 @@ async def update_disabled_providers(
     # Commit before answering: the get_db teardown only commits after the response is sent.
     await db.commit()
     return cast(list[str], ps.disabled_integration_providers)
-
-
-# ---------------------------------------------------------------------------
-# SSO Configuration (admin-only)
-# ---------------------------------------------------------------------------
-
-
-@router.get("/sso", response_model=SSOConfigResponse)
-async def get_sso_config(
-    user: User = Depends(require_admin),
-    db: AsyncSession = Depends(get_db),
-):
-    """Get the SSO configuration (admin only)."""
-    from app.core.config import settings as app_settings
-
-    result = await db.execute(select(SSOConfig).limit(1))
-    row = result.scalar_one_or_none()
-
-    base_url = app_settings.base_url
-
-    if row:
-        return _build_sso_response(row, base_url)
-
-    # No DB config yet (fresh install) — return sensible defaults
-    return SSOConfigResponse(
-        saml_entity_id=f"{base_url}/api/auth/saml/metadata",
-        saml_sp_entity_id=f"{base_url}/api/auth/saml/metadata",
-        saml_acs_url=f"{base_url}/api/auth/saml/acs",
-        saml_metadata_url=f"{base_url}/api/auth/saml/metadata",
-    )
-
-
-@router.put("/sso", response_model=SSOConfigResponse)
-async def update_sso_config(
-    body: SSOConfigRequest,
-    request: Request,
-    user: User = Depends(require_admin),
-    db: AsyncSession = Depends(get_db),
-):
-    """Create or update the SSO configuration (admin only)."""
-    from app.core.config import settings as app_settings
-
-    result = await db.execute(select(SSOConfig).limit(1))
-    row = result.scalar_one_or_none()
-
-    if not row:
-        row = SSOConfig()
-        db.add(row)
-
-    row.oidc_enabled = body.oidc_enabled
-    row.oidc_display_name = body.oidc_display_name or "Microsoft"
-    row.oidc_discovery_url = body.oidc_discovery_url
-    row.oidc_authorization_url = body.oidc_authorization_url
-    row.oidc_token_url = body.oidc_token_url
-    row.oidc_userinfo_url = body.oidc_userinfo_url
-    row.oidc_scopes = body.oidc_scopes or "openid email profile"
-    row.saml_enabled = body.saml_enabled
-    row.saml_display_name = body.saml_display_name or "Corporate SSO"
-    row.saml_idp_metadata_url = body.saml_idp_metadata_url
-    row.saml_sp_entity_id = body.saml_sp_entity_id
-    row.saml_requested_authn_context = body.saml_requested_authn_context
-    row.saml_groups_mapping_enabled = body.saml_groups_mapping_enabled
-    row.saml_groups_auto_create = body.saml_groups_auto_create
-    row.oidc_auto_admin_new_users = body.oidc_auto_admin_new_users
-    row.saml_auto_admin_new_users = body.saml_auto_admin_new_users
-    row.oidc_auto_create_users = body.oidc_auto_create_users
-    row.saml_auto_create_users = body.saml_auto_create_users
-    row.local_auth_enabled = body.local_auth_enabled
-    row.registration_enabled = body.registration_enabled
-    row.allowed_domains = body.allowed_domains
-
-    # Only update secrets if non-empty (don't wipe existing)
-    if body.oidc_client_id:
-        row.oidc_client_id_enc = encrypt_value(body.oidc_client_id)
-    if body.oidc_client_secret:
-        row.oidc_client_secret_enc = encrypt_value(body.oidc_client_secret)
-
-    await db.flush()
-    await log_audit(
-        db,
-        user=user,
-        action="configure",
-        entity_type="sso",
-        entity_name="SSO",
-        summary="Updated SSO configuration",
-        request=request,
-    )
-    # Commit before answering: the get_db teardown only commits after the response is sent.
-    await db.commit()
-    clear_oidc_discovery_cache()
-
-    base_url = app_settings.base_url
-    return _build_sso_response(row, base_url)
-
-
-@router.post("/sso/test-oidc", response_model=SSOOIDCTestResponse)
-async def test_sso_oidc(
-    body: SSOOIDCTestRequest,
-    user: User = Depends(require_admin),
-):
-    """Fetch the Discovery URL as sign-in would and say what is wrong (admin only).
-
-    Takes the URL from the request, not the saved row, so it can be tried
-    before saving. Saving never depends on it: the provider may be down then.
-    """
-    url = body.oidc_discovery_url.strip()
-    if not url:
-        raise HTTPException(status_code=422, detail="Discovery URL is required")
-    error = await check_oidc_discovery(url)
-    if error is None:
-        return SSOOIDCTestResponse(
-            ok=True,
-            status="ok",
-            detail="The authorization and token endpoints were found.",
-        )
-    return SSOOIDCTestResponse(ok=False, status=error.marker, detail=error.reason)
 
 
 # ---------------------------------------------------------------------------

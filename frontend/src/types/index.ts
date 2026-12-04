@@ -17617,3 +17617,14 @@ export interface TrainerComponent {
   auto_update: boolean;
   reported_at: string | null;
 }
+
+/** `GET /login-history`: the signed-in person's own last successful sign-ins. */
+export interface LoginHistory {
+  /** Number shown platform-wide; 0 = the history is hidden. */
+  limit: number;
+  entries: { id: string; signed_in_at: string; method: "local" | "oidc" | "saml" | "desktop" | "mcp_oauth" }[];
+}
+
+export interface LoginHistorySettings {
+  count: number;
+}

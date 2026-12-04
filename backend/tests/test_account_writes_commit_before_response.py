@@ -43,10 +43,12 @@ from fastapi.routing import APIRoute
 from app.api.deps import AfterCommit, run_after_commit
 from app.api.v1 import api_keys as api_keys_module
 from app.api.v1 import auth as auth_module
+from app.api.v1 import auth_mfa as auth_mfa_module
 from app.api.v1 import groups as groups_module
 from app.api.v1 import invitations as invitations_module
 from app.api.v1 import platform as platform_module
 from app.api.v1 import settings as settings_module
+from app.api.v1 import settings_sso as settings_sso_module
 from app.api.v1 import users as users_module
 from tests.memory_redis_double import MemoryRedis, summarizer, use_memory_redis
 
@@ -1182,6 +1184,8 @@ def test_every_after_commit_runs_before_the_response_is_sent():
 #: credentials that act for them.
 _ACCOUNT_ROUTERS = {
     "auth": auth_module.router,
+    "auth_mfa": auth_mfa_module.router,
+    "settings_sso": settings_sso_module.router,
     "users": users_module.router,
     "groups": groups_module.router,
     "api_keys": api_keys_module.router,
@@ -1193,6 +1197,7 @@ _ACCOUNT_ROUTERS = {
 #: reads is in this transaction.
 _NO_COMMIT_IN_ROUTE = {
     "auth.forgot_password": "writes nothing; a background task mints the reset token in Redis",
+    "settings_sso.test_sso_oidc": "writes nothing; reads the provider's discovery document",
     "users.reset_user_quotas": "reset_user_quota_usage commits the reset with the audit row written first",
 }
 
