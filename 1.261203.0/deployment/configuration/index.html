@@ -8057,13 +8057,13 @@ call.</p>
 <td><code>TRAINER_IMAGE</code></td>
 <td>No</td>
 <td><code>docker.io/xtmone/trainer</code></td>
-<td>Image repository of the fine-tuning trainer the runners pull (Evaluations &gt; Training). Point it at a mirror for air-gapped GPU machines.</td>
+<td>Image repository of the fine-tuning trainer the runners pull (Evaluations &gt; Training). Point it at a mirror for air-gapped GPU machines. The mirror must hold the trainer version the platform expects, which is not the platform version: read it in <strong>Evaluations &gt; Training &gt; Trainer on runners</strong>, or as <code>TRAINER_RELEASE_VERSION</code> in the platform image (<code>docker image inspect xtmone/platform:&lt;version&gt; --format '{{json .Config.Env}}'</code>), then copy <code>xtmone/trainer:&lt;that version&gt;</code> to the mirror, every platform included (for example <code>skopeo copy --all</code>).</td>
 </tr>
 <tr>
 <td><code>TRAINER_VERSION</code></td>
 <td>No</td>
-<td>— (the platform version)</td>
-<td>Trainer version the runners are expected to hold. Empty means the version of this platform.</td>
+<td>— (the trainer of this release)</td>
+<td>Trainer version the runners are expected to hold. Empty means the trainer version this release ships with, which changes only when the trainer does.</td>
 </tr>
 <tr>
 <td><code>TRAINER_IMAGE_DIGEST</code></td>
@@ -8755,7 +8755,7 @@ call.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 4, 2026 11:14:31 UTC"><span class="timeago" datetime="2026-12-04T11:14:31+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 4, 2026 11:14:31 UTC">2026-12-04</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 4, 2026 12:42:17 UTC"><span class="timeago" datetime="2026-12-04T12:42:17+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 4, 2026 12:42:17 UTC">2026-12-04</span>
   </span>
 
     
@@ -8783,6 +8783,11 @@ call.</p>
     
     <nav>
       
+        <a href="https://github.com/Letullier-Thibert" class="md-author" title="@Letullier-Thibert">
+          
+          <img src="https://avatars.githubusercontent.com/u/326439686?v=4&amp;size=72" alt="Letullier-Thibert">
+        </a>
+      
         <a href="https://github.com/fred-lr" class="md-author" title="@fred-lr">
           
           <img src="https://avatars.githubusercontent.com/u/294083249?v=4&amp;size=72" alt="fred-lr">
@@ -8796,11 +8801,6 @@ call.</p>
         <a href="https://github.com/AreDee-Bangs" class="md-author" title="@AreDee-Bangs">
           
           <img src="https://avatars.githubusercontent.com/u/11183028?v=4&amp;size=72" alt="AreDee-Bangs">
-        </a>
-      
-        <a href="https://github.com/SamuelHassine" class="md-author" title="@SamuelHassine">
-          
-          <img src="https://avatars.githubusercontent.com/u/1334279?v=4&amp;size=72" alt="SamuelHassine">
         </a>
       
       
