@@ -316,3 +316,14 @@ def test_a_stale_embedding_reference_is_not_a_saved_choice(platform):
     answer = _answer(platform)
     assert answer["embedding"] is None
     assert answer["states"]["embedding"] == "not_configured"
+
+
+def test_with_no_gateway_only_a_failed_resolver_is_unknown(platform, monkeypatch):
+    platform.add(SimpleNamespace(provider_name="openai"), _config("openai", default_model="gpt-4o"))
+
+    async def _vault(*_a, **_kw):
+        raise RuntimeError("The secret could not be read from its vault")
+
+    monkeypatch.setattr(router, "get_image_provider", _vault)
+    states = _answer(platform)["states"]
+    assert states == {"chat": "automatic", "embedding": "automatic", "image": "unknown"}

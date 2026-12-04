@@ -631,7 +631,7 @@ export interface MediaModelsInUse {
 }
 
 type EmptyDefaultSlot = "chat" | "embedding" | "image" | "speech" | "fallback" | "image_fallback" | "speech_fallback";
-/** An empty default: a model resolves, the AI Gateway marks none, or its listing could not be read. */
+/** An empty default: a model resolves, the AI Gateway marks none, or the model in use could not be read. */
 export type EmptyDefaultState = "automatic" | "not_configured" | "unknown";
 
 /** Why a provider that lists its decision models offered what it did. */

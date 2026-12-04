@@ -641,8 +641,8 @@ class MediaModelsInUse(BaseModel):
     # The chat (agent default) and embedding models an empty default resolves to (#3778).
     chat: AvailableModelItem | None = None
     embedding: AvailableModelItem | None = None
-    # Per slot with an empty default: a model resolves, the AI Gateway marks none, or its
-    # listing could not be read. Absent for a saved default, or with no gateway to ask.
+    # Per slot with an empty default: a model resolves, the AI Gateway marks none, or the model
+    # in use could not be read. Absent for a saved default, or with no gateway and no failure.
     states: dict[str, EmptyDefaultState] = Field(default_factory=dict)
 
 

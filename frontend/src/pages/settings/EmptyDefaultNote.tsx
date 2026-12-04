@@ -8,7 +8,8 @@ import type { EmptyDefaultState } from "@/types";
 
 /**
  * Why a card with no saved default has no model in use (#3778): the AI Gateway
- * marks none for the type, or its listing could not be read. Nothing otherwise.
+ * marks none for the type, or the model in use could not be read (a gateway
+ * listing, a provider key). Nothing otherwise.
  * *fallback* says it of the card's fallback line, not of its main model.
  */
 export function EmptyDefaultNote({
@@ -53,10 +54,8 @@ export function EmptyDefaultNote({
       >
         <Icon name="info" size={16} aria-hidden className="mt-0.5 shrink-0" />
         {fallback
-          ? t_i18n(
-              "Fallback unknown: the AI Gateway's model list could not be read, so whether a fallback is in use is not known.",
-            )
-          : t_i18n("Unknown: the AI Gateway's model list could not be read, so whether a model is in use is not known.")}
+          ? t_i18n("Fallback unknown: the fallback in use could not be read, so whether one is in use is not known.")
+          : t_i18n("Unknown: the model in use could not be read, so whether one is in use is not known.")}
       </p>
     );
   }

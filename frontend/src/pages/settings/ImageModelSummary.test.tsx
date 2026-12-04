@@ -71,3 +71,14 @@ describe("the empty-default note on a main model and on a fallback", () => {
     expect(fallback.textContent).toMatch(/^Fallback not configured: /);
   });
 });
+
+describe("an unknown model in use with no AI Gateway configured", () => {
+  it("blames no gateway", () => {
+    renderWithProviders(
+      <ImageModelSummary model={null} providerName="OpenAI" inUse={null} providers={[]} state="unknown" />,
+    );
+    const note = screen.getByTestId("settings.empty-default-unknown").textContent ?? "";
+    expect(note).toBe("Unknown: the model in use could not be read, so whether one is in use is not known.");
+    expect(note).not.toContain("AI Gateway");
+  });
+});
