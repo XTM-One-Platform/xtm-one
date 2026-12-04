@@ -448,6 +448,12 @@ const AHEAD_S = 30;
 const AHEAD_SCENES = 2;
 const LOADING_AT_ONCE = 2;
 const PRIME_S = 5;
+// A take about to come on screen while the preview plays starts playing silent, hidden, that long before its scene
+// (`roll`), so its first frames are decoded and moving when it shows (#3507: started at its boundary, a video
+// paused at its first frame repeated that frame for a few output frames, then jumped). The lead is the start
+// latency of `play()` measured on this page (to the first frame presented), within ROLL_MAX_S.
+const ROLL_MAX_S = 0.4;
+const ROLL_DEFAULT_S = 0.12;
 const READY_EVENTS = ['loadeddata', 'seeked', 'canplay', 'playing'];
 
 const mediaId = (key) => key + '\n' + (S.ids[key] || S.media[key]);
@@ -735,6 +741,26 @@ function readAhead(source, first) {
     return true;
   };
   source.rest = () => { if (!source.active && video.paused && video.readyState < 2 && video.preload === 'auto') video.preload = 'metadata'; };
+  // Play it from `first`, silent, ahead of its scene (`prepareAhead`): marked `rolling` for this frame, so the
+  // off-screen pause leaves it running; never moved while it plays, so it shows `first` when its scene starts.
+  source.roll = () => {
+    if (source.active) return;
+    if (!video.paused) { source.rolling = true; return; }
+    if (video.seeking || video.readyState < 2 || Math.abs(video.currentTime - first) > 0.05) return;
+    source.rolling = true;
+    const sc = source.scene;
+    const r = clamp((sc ? mapRate(sc.time_map, 0) : 1) * S.rate, 0.0625, 16);
+    if (Math.abs(video.playbackRate - r) > 0.01) video.playbackRate = r;
+    video.muted = true;
+    const asked = performance.now();
+    const started = () => {
+      const s = clamp((performance.now() - asked) / 1000, 0.02, ROLL_MAX_S);
+      S.rollLead = 0.7 * (S.rollLead || ROLL_DEFAULT_S) + 0.3 * s;
+    };
+    if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(started);
+    else video.addEventListener('playing', started, { once: true });
+    video.play().catch(() => { source.rolling = false; });
+  };
   return source;
 }
 
@@ -2817,7 +2843,10 @@ function prepareAhead(T, active, ahead = AHEAD_S) {
       b.layer.style.display = 'none';
       S.built.set(i, b);
     }
+    const lead = S.scenes[i].start - T;
+    const rolls = S.playing && lead > 0 && lead <= Math.min(S.rollLead || ROLL_DEFAULT_S, ROLL_MAX_S);
     for (const source of b.sources) {
+      if (rolls && source.roll) source.roll();
       if (!source.want) { if (source.prime) source.prime(); continue; }
       if (source.want(loading < LOADING_AT_ONCE)) loading++;
     }
@@ -3209,7 +3238,7 @@ async function renderFrame(index) {
     if (!S.media && S.scenes[i].end <= T) { b.layer.remove(); S.built.delete(i); }
     else b.layer.style.display = 'none';
   }
-  for (const s of S.sources) s.active = false;
+  for (const s of S.sources) { s.active = false; s.rolling = false; }
   let prev = null;
   S.flash = 0;
   for (const i of active) {
@@ -3238,7 +3267,8 @@ async function renderFrame(index) {
     S.drop = [];
   }
   // A scene off screen is silent: its video stops where it is.
-  for (const s of S.sources) if (!s.active) for (const video of videosOf(s)) if (!video.paused) video.pause();
+  // A take rolling in ahead of its scene (`roll`) keeps playing, silent and hidden.
+  for (const s of S.sources) if (!s.active && !s.rolling) for (const video of videosOf(s)) if (!video.paused) video.pause();
   const pending = S.loads; S.loads = [];
   // Playing, the preview never waits on a load: the clock runs, and what loads shows as soon as it can.
   if (S.media && S.playing) return true;
