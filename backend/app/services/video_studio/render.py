@@ -763,8 +763,14 @@ async def _take_file(workdir: Path, take_id: str, file_id: object, scene_id: str
 
 
 #: How many recording files the media stage downloads at once (:func:`_prefetch_takes`): one after the other, a
-#: relaunched whole render spent 89 s of its 122 s to drawing again in the media stage on 4 Dec 2026 (#3452).
-TAKE_PREFETCH_CONCURRENCY = 4
+#: relaunched whole render spent 89 s of its 122 s to drawing again in the media stage on 4 Dec 2026; 4 at a time
+#: still left 51 s there (54 recordings, 88 narrations) on the next deploy (#3452).
+TAKE_PREFETCH_CONCURRENCY = 8
+
+#: How many kept narrations the media stage fetches at once (:func:`_place_kept_at_once`): a relaunch places every
+#: narration its first attempt pinned, each a voice cache download and a check record read, one after the other
+#: before (#3452).
+KEPT_NARRATION_CONCURRENCY = 8
 
 
 async def _prefetch_takes(spec, refs: dict, workdir: Path) -> None:
@@ -795,6 +801,31 @@ async def _prefetch_takes(spec, refs: dict, workdir: Path) -> None:
                     part.unlink()
 
     await asyncio.gather(*(one(take_id, file_id) for take_id, file_id in wanted.items()))
+
+
+async def _place_kept_at_once(kept: dict[str, tuple[Any, dict[str, Any]]], workdir: Path, spec) -> dict[str, Any]:
+    """Each line of *kept* (``scene id -> (line, take)``) placed with its kept take, :data:`KEPT_NARRATION_CONCURRENCY`
+    at a time: ``scene id -> the spoken segment``. A take that cannot be fetched, or fails, is left out: the narration
+    loop places it (or speaks it) one by one as before."""
+    if len(kept) < 2:
+        return {}
+    gate = asyncio.Semaphore(KEPT_NARRATION_CONCURRENCY)
+    placed: dict[str, Any] = {}
+
+    async def one(scene_id: str, line: Any, take: dict[str, Any]) -> None:
+        async with gate:
+            try:
+                spoken = await voice_check.place_kept(
+                    line, take, workdir=str(workdir), video_speed=voice.line_speed(line, spec.voiceover)
+                )
+            except Exception as exc:  # placed again, or spoken, by the narration loop
+                logger.info("Video render: narration %s not fetched ahead: %s", scene_id, format_exception_message(exc))
+                return
+        if spoken is not None:
+            placed[scene_id] = spoken
+
+    await asyncio.gather(*(one(scene_id, line, take) for scene_id, (line, take) in kept.items()))
+    return placed
 
 
 async def _read_references(spec, user: User, template_id: str | None) -> dict:
@@ -1920,19 +1951,28 @@ async def _gather_media(
         )
         media.speaker = speaker
         fallen_to = None
+        # The kept narrations (a splice's, a relaunch's pinned ones) fetched together before they are placed in order:
+        # one after the other, they were most of a relaunched long render's media stage (#3452).
+        ahead = await _place_kept_at_once(
+            {
+                line.scene_id: (line, take)
+                for line in lines
+                if (take := (keep or {}).get(line.scene_id) or _pinned_take(pinned, line.scene_id, media.voice_digests))
+            },
+            workdir,
+            spec,
+        )
         index = 0
         while index < len(lines):
             line = lines[index]
             kept = (keep or {}).get(line.scene_id) if fallen_to is None else None
             if kept is None and fallen_to is None:
                 kept = _pinned_take(pinned, line.scene_id, media.voice_digests)
-            spoken = (
-                await voice_check.place_kept(
+            spoken = ahead.pop(line.scene_id, None) if kept else None
+            if spoken is None and kept:
+                spoken = await voice_check.place_kept(
                     line, kept, workdir=str(workdir), video_speed=voice.line_speed(line, spec.voiceover)
                 )
-                if kept
-                else None
-            )
             if spoken is None:
                 spoken = await voice_check.speak_checked(speaker, line, workdir=str(workdir))
             if fallen_to is None and voice_check.model_unavailable(spoken):

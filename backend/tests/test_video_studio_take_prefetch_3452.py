@@ -57,3 +57,33 @@ async def test_a_failed_prefetch_leaves_the_scene_to_take_file(tmp_path: Path, m
     assert (tmp_path / "take-a.mp4").exists()
     assert not (tmp_path / "take-b.mp4").exists()
     assert not list(tmp_path.glob("*.part"))
+
+
+@pytest.mark.asyncio
+async def test_kept_narrations_are_fetched_at_once_and_a_miss_is_left_to_the_loop(tmp_path: Path, monkeypatch) -> None:
+    running, peak = 0, 0
+
+    async def place_kept(line, take, *, workdir, video_speed):
+        nonlocal running, peak
+        running += 1
+        peak = max(peak, running)
+        await asyncio.sleep(0.01)
+        running -= 1
+        if take["take"] == "gone":
+            return None
+        if take["take"] == "broken":
+            raise OSError("store down")
+        return f"spoken-{line.scene_id}"
+
+    monkeypatch.setattr(render.voice_check, "place_kept", place_kept)
+    monkeypatch.setattr(render.voice, "line_speed", lambda line, voiceover: 1.0)
+    spec = SimpleNamespace(voiceover=None)
+    names = {f"s{i}": "t" for i in range(10)} | {"s-gone": "gone", "s-broken": "broken"}
+    kept = {sid: (SimpleNamespace(scene_id=sid), {"take": name}) for sid, name in names.items()}
+
+    placed = await render._place_kept_at_once(kept, tmp_path, spec)
+
+    assert placed == {f"s{i}": f"spoken-s{i}" for i in range(10)}
+    assert 1 < peak <= render.KEPT_NARRATION_CONCURRENCY
+    # One kept narration or none: nothing fetched ahead, the loop places it.
+    assert await render._place_kept_at_once(dict(list(kept.items())[:1]), tmp_path, spec) == {}
