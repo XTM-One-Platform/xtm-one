@@ -23,6 +23,8 @@ def _report(**coverage: object) -> dict:
         "coverage": coverage,
         "closed_gaps": ["T1059 on srv-1"],
         "open_gaps": [],
+        "gaps_item_not_live": [],
+        "gaps_without_item": [],
         "missing_context": ["No executed pair carried a logging expectation."],
     }
 
