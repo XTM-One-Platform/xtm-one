@@ -2615,6 +2615,16 @@ def _answering(content: str = "the answer", stop_reason: str = "end_turn"):
     return _loop
 
 
+def _mcp_manager(*, failed: list[str] | None = None, lazily_failed: list[str] | None = None) -> SimpleNamespace:
+    """What the MCP loader hands the turn: servers down at load, or at their first call."""
+    return SimpleNamespace(
+        failed_servers=failed or [],
+        lazily_failed_servers=lazily_failed or [],
+        failed_server_durations={},
+        auth_broken_servers=AsyncMock(return_value=[]),
+    )
+
+
 @pytest.mark.asyncio
 async def test_a_turn_in_no_degraded_state_records_none():
     _text, eval_out = await _run_eval_turn(_answering())
@@ -2635,15 +2645,9 @@ async def test_an_answer_the_run_budget_cut_short_is_recorded():
 @pytest.mark.parametrize(
     ("manager", "servers"),
     [
-        pytest.param(
-            SimpleNamespace(
-                failed_servers=["Shodan"],
-                failed_server_durations={},
-                auth_broken_servers=AsyncMock(return_value=[]),
-            ),
-            ["Shodan"],
-            id="one_server_down",
-        ),
+        pytest.param(_mcp_manager(failed=["Shodan"]), ["Shodan"], id="one_server_down"),
+        # Registered from its cached tools, it failed to connect at its first call.
+        pytest.param(_mcp_manager(lazily_failed=["Shodan"]), ["Shodan"], id="down_at_first_call"),
         # The whole MCP loader failed: every server's tools are missing.
         pytest.param(None, None, id="loader_failed"),
     ],
@@ -2655,6 +2659,18 @@ async def test_an_mcp_server_that_could_not_be_reached_is_recorded(manager, serv
         _text, eval_out = await _run_eval_turn(_answering(), agent)
 
     assert eval_out["degraded"] == [{"kind": "mcp_unavailable", "servers": servers}]
+
+
+@pytest.mark.asyncio
+async def test_an_agent_bound_only_to_disabled_mcp_servers_is_not_degraded():
+    """Nothing enabled to load is not an outage: the loader's empty manager
+    leaves the answer reusable, turn after turn."""
+    agent = _loop_agent()
+    agent.mcp_server_ids = ["mcp-disabled"]
+    with patch("app.services.builtin_tools.load_custom_and_mcp_tools", new=AsyncMock(return_value=_mcp_manager())):
+        _text, eval_out = await _run_eval_turn(_answering(), agent)
+
+    assert eval_out["degraded"] == []
 
 
 @pytest.mark.asyncio
