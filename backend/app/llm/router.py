@@ -1345,8 +1345,7 @@ async def gateway_marked_fallback(
         return None
     try:
         listed = await gateway_default(configs, "fallback")
-    except Exception as exc:
-        logger.warning("Gateway fallback model not read: %s", format_exception_message(exc))
+    except Exception:  # logged by gateway_default
         return None
     return (listed[0], listed[2]) if listed else None
 
@@ -3648,13 +3647,24 @@ async def gateway_default(
     """The first AI Gateway of *configs* marking a default *kind* model, the last fallback (#746).
 
     Read from its listing at each resolution, never written to ``PlatformSettings``.
+    A gateway that cannot be read (an unreadable vault key) is skipped for the next
+    one (#3777); its error is raised only when no later gateway marks one.
     """
+    unread: Exception | None = None
     for config in configs:
         if config.provider != FiligranGatewayProvider.provider_name:
             continue
-        provider = await _cached_provider(config)
-        if model := await provider.marked_default_model(kind):
+        try:
+            provider = await _cached_provider(config)
+            model = await provider.marked_default_model(kind)
+        except Exception as exc:
+            logger.warning("Gateway %s default not read: %s", kind, format_exception_message(exc))
+            unread = unread or exc
+            continue
+        if model:
             return config, provider, model
+    if unread is not None:
+        raise unread
     return None
 
 
