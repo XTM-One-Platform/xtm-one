@@ -442,7 +442,7 @@ def _card_is_interactive(card: Any) -> bool:
 def _card_must_stay_card(card: Any) -> bool:
     """Return ``True`` when the card must be delivered as a native card.
 
-    Two independent reasons force native rendering:
+    Three independent reasons force native rendering:
 
     1. **Interactive elements** (inputs, submit buttons, expandable
        sub-cards) — Markdown cannot express them.
@@ -451,7 +451,10 @@ def _card_must_stay_card(card: Any) -> bool:
        Markdown would silently drop its main content (the chart/table is
        simply skipped by :func:`_card_to_markdown`).
 
-    Cards failing both checks are pure text/image/fact cards that can be
+    3. **An image on a trusted media host** (a GIF) — a bot's text message is
+       not sure to draw a Markdown image, while a card is.
+
+    Cards failing every check are pure text/image/fact cards that can be
     downgraded to full-width Markdown on chat surfaces.
     """
     if not isinstance(card, dict):
@@ -459,9 +462,13 @@ def _card_must_stay_card(card: Any) -> bool:
     if _card_is_interactive(card):
         return True
 
+    from app.channels.base import is_trusted_media_url, trusted_media_hosts
+
     def _walk(node: Any) -> bool:
         if isinstance(node, dict):
             ntype = node.get("type", "")
+            if ntype == "Image" and is_trusted_media_url(str(node.get("url") or ""), trusted_media_hosts()):
+                return True
             if isinstance(ntype, str) and (
                 ntype.startswith(_NATIVE_ONLY_ELEMENT_PREFIXES)
                 or ntype in _NATIVE_ONLY_ELEMENT_TYPES
