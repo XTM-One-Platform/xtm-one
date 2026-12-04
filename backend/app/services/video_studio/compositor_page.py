@@ -747,8 +747,12 @@ function readAhead(source, first) {
     const off = video.currentTime - first;
     if (!source.seeked || off < -0.02 || off > 0.25) { video.currentTime = first; source.seeked = true; }
   };
+  // A take whose first seconds came with its metadata (one cut from 0:00: the head of the file) is still primed:
+  // without it, it was never seeked, decoded no frame and came in 0.2-0.4 s late on every other boundary (#3507,
+  // PLAYER-JITTER inFirstFrameS on f2ba3696, where the first-prime seek alone changed nothing).
   source.want = (turn) => {
-    if (source.active || buffers(video, first, first + PRIME_S)) return false;
+    if (source.active) return false;
+    if (buffers(video, first, first + PRIME_S)) { source.prime(); return false; }
     if (!turn) return false;
     if (video.preload !== 'auto') video.preload = 'auto';
     source.prime();
