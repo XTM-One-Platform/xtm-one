@@ -166,6 +166,7 @@ _EXPOSURE_BRIEFING_SCHEMA: dict = {
                             "reason": {"type": "string", "description": "The error, in one short line."},
                         },
                         "required": ["product", "source", "reason"],
+                        "additionalProperties": False,
                     },
                 },
             },
@@ -223,6 +224,9 @@ _EXPOSURE_BRIEFING_SCHEMA: dict = {
                     },
                 },
                 "required": ["title", "severity", "source"],
+                # A key the schema does not declare is a repair that made a key out
+                # of a string's text, never a finding field (#3811).
+                "additionalProperties": False,
                 # The case page of a ctem_case finding is written by the platform from the
                 # run's own case reads, never taken from the model (#3784).
                 "x-xtm-case-link": {"when": {"source": "ctem_case"}, "field": "source_ref"},
@@ -254,6 +258,7 @@ _EXPOSURE_BRIEFING_SCHEMA: dict = {
                     "priority": {"type": "string", "enum": ["high", "medium", "low"]},
                 },
                 "required": ["action"],
+                "additionalProperties": False,
             },
         },
     },
