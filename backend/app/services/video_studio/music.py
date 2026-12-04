@@ -643,17 +643,22 @@ async def _decoded(path: str, workdir: Path, name: str, *, rate: int, channels: 
     raw = workdir / f"{name}.f32"
     await encoder.decode_pcm(path, str(raw), rate=rate, channels=channels)
     try:
-        return np.fromfile(raw, dtype="<f4").reshape(-1, channels)
+        # Off the event loop: a long take is hundreds of MiB read from disk.
+        samples = await asyncio.to_thread(np.fromfile, raw, dtype="<f4")
+        return samples.reshape(-1, channels)
     finally:
         raw.unlink(missing_ok=True)
 
 
 async def _written(samples: Any, out_path: str, workdir: Path, *, rate: int, codec: str) -> None:
     """*samples* ``[frames, channels]`` written as a WAV at *rate*, its samples as *codec*."""
+    import numpy as np
+
     from app.services.video_studio import encoder
 
     raw = workdir / f"{Path(out_path).stem}.f32"
-    samples.astype("<f4").tofile(raw)
+    # No copy of samples already little-endian float32, written off the event loop.
+    await asyncio.to_thread(np.asarray(samples, dtype="<f4").tofile, raw)
     try:
         await encoder.encode_pcm(str(raw), out_path, rate=rate, channels=int(samples.shape[1]), codec=codec)
     finally:
@@ -1597,43 +1602,67 @@ class ScoreBed:
         return ", ".join(f"cue {i + 1} {cue.at:.0f}-{cue.until:.0f} s" for i, cue in enumerate(self.cues))
 
 
-def cue_envelope(cue: CueBed, rate: int = SCORE_RATE) -> Any:
-    """The gain a cue's samples are multiplied by in the score: equal-power in over its crossfade, out over the
-    next cue's, 1 between - so two cues crossfading sum to the level of either."""
+#: Frames a cue is shaped and added in at once (:func:`place_cue`): about 8 MiB of stereo float32, so joining a
+#: score never holds more than its bed and one cue's samples, never a whole-length gain or product beside them.
+_JOIN_CHUNK_FRAMES = 1 << 20
+#: Scores joined at once per process: each holds its whole bed in memory while its cues are added.
+_JOINING = asyncio.Semaphore(1)
+
+
+def _cue_gain(cue: CueBed, rate: int, start: int, stop: int, dtype: Any = None) -> Any:
+    """Frames *start* to *stop* of :func:`cue_envelope`, computed for that range alone."""
     import numpy as np
 
     count = max(round(cue.length * rate), 0)
-    gain = np.ones(count, dtype=np.float64)
+    stop = min(stop, count)
+    start = min(start, stop)
+    gain = np.ones(stop - start, dtype=dtype or np.float64)
     fade_in = min(round(cue.crossfade * rate), count)
-    if fade_in:
-        phase = (np.arange(fade_in, dtype=np.float64) + 0.5) / fade_in * (np.pi / 2)
-        gain[:fade_in] *= np.sin(phase)
+    if fade_in and start < fade_in:
+        hi = min(stop, fade_in)
+        phase = (np.arange(start, hi, dtype=np.float64) + 0.5) / fade_in * (np.pi / 2)
+        gain[: hi - start] *= np.sin(phase)
     fade_out = min(round(cue.crossfade_out * rate), count)
-    if fade_out:
-        phase = (np.arange(fade_out, dtype=np.float64) + 0.5) / fade_out * (np.pi / 2)
-        gain[count - fade_out :] *= np.cos(phase)
+    if fade_out and stop > count - fade_out:
+        first = count - fade_out
+        lo = max(start, first)
+        phase = (np.arange(lo - first, stop - first, dtype=np.float64) + 0.5) / fade_out * (np.pi / 2)
+        gain[lo - start :] *= np.cos(phase)
     return gain
+
+
+def cue_envelope(cue: CueBed, rate: int = SCORE_RATE) -> Any:
+    """The gain a cue's samples are multiplied by in the score: equal-power in over its crossfade, out over the
+    next cue's, 1 between - so two cues crossfading sum to the level of either."""
+    return _cue_gain(cue, rate, 0, max(round(cue.length * rate), 0))
+
+
+def place_cue(out: Any, cue: CueBed, part: Any, rate: int = SCORE_RATE) -> None:
+    """Add *part* (a cue's samples, ``[frames, channels]``) into the bed *out* at the cue's first sample, shaped by
+    :func:`cue_envelope`, :data:`_JOIN_CHUNK_FRAMES` at a time and in place."""
+    import numpy as np
+
+    begin = round(cue.at * rate)
+    channels = out.shape[1]
+    count = min(len(part), max(round(cue.length * rate), 0), max(len(out) - begin, 0))
+    for lo in range(0, max(count, 0), _JOIN_CHUNK_FRAMES):
+        hi = min(lo + _JOIN_CHUNK_FRAMES, count)
+        samples = part[lo:hi]
+        if samples.shape[1] != channels:
+            samples = np.repeat(samples[:, :1], channels, axis=1)
+        out[begin + lo : begin + hi] += samples * _cue_gain(cue, rate, lo, hi, np.float32)[:, None]
 
 
 def join_cues(score: ScoreBed, parts: list[Any], rate: int = SCORE_RATE) -> Any:
     """The score's bed from each cue's samples (``[frames, channels]`` float, its cue's length): each placed at its
-    cue's first sample, shaped by :func:`cue_envelope`, summed, exactly the score's duration."""
+    cue's first sample, shaped by :func:`cue_envelope`, summed, exactly the score's duration (float32)."""
     import numpy as np
 
-    total = round(score.duration * rate)
     channels = max((part.shape[1] for part in parts if len(part)), default=2)
-    out = np.zeros((total, channels), dtype=np.float64)
+    out = np.zeros((round(score.duration * rate), channels), dtype=np.float32)
     for cue, part in zip(score.cues, parts, strict=True):
-        begin = round(cue.at * rate)
-        gain = cue_envelope(cue, rate)
-        count = min(len(part), len(gain), max(total - begin, 0))
-        if count <= 0:
-            continue
-        samples = part[:count]
-        if samples.shape[1] != channels:
-            samples = np.repeat(samples[:, :1], channels, axis=1)
-        out[begin : begin + count] += samples * gain[:count, None]
-    return out.astype(np.float32)
+        place_cue(out, cue, part, rate)
+    return out
 
 
 async def make_score_bed(
@@ -1645,20 +1674,40 @@ async def make_score_bed(
     workdir: Path,
 ) -> list[str]:
     """Prepare *score* as a 48 kHz float WAV at the reference loudness: each cue fitted to its range as a single
-    bed is (:func:`make_bed`), then joined with its crossfades (:func:`join_cues`). Returns the render's notes.
+    bed is (:func:`make_bed`), then added into the bed with its crossfades (:func:`place_cue`, as
+    :func:`join_cues`). Returns the render's notes.
 
     The joined bed is cached under :meth:`ScoreBed.cache_key`: the files the cues are read from (*file_ids*, one
     per cue) are part of it, so a cue's AI track composed again is heard on the next render.
-    """
-    import numpy as np
 
+    One score is joined at a time per process (:data:`_JOINING`), its cues added one by one off the event loop: the
+    process holds the bed and one cue, never every cue at once (a 20-minute score held several GiB that way).
+    """
     from app.services.video_studio import render_cache
 
     key = score.cache_key(file_ids)
     if await render_cache.get_file("beds", key, out_path, suffix=".wav"):
         return []
+    async with _JOINING:
+        if await render_cache.get_file("beds", key, out_path, suffix=".wav"):
+            return []
+        try:
+            notes = await _joined_score(score, out_path, source_paths=source_paths, workdir=workdir)
+        finally:
+            from app.services.video_studio import resources
+
+            await asyncio.to_thread(resources.release_freed_memory)
+    await render_cache.put_file("beds", key, out_path, suffix=".wav")
+    notes.append(f"Music: a score of {len(score.cues)} cues ({score.ranges_words()}).")
+    return notes
+
+
+async def _joined_score(score: ScoreBed, out_path: str, *, source_paths: list[str | None], workdir: Path) -> list[str]:
+    """The body of :func:`make_score_bed`: each cue made, decoded and added into the bed, the bed written."""
+    import numpy as np
+
     notes: list[str] = []
-    parts: list[Any] = []
+    out = np.zeros((round(score.duration * SCORE_RATE), 2), dtype=np.float32)
     for index, (cue, source) in enumerate(zip(score.cues, source_paths, strict=True)):
         bed = Bed(
             kind=cue.kind,
@@ -1673,18 +1722,16 @@ async def make_score_bed(
         path = str(workdir / f"cue-{index}.wav")
         if cue.kind != "track" and not source:
             notes.append(f"Music cue {index + 1}: its file is gone, the cue is silent.")
-            parts.append(np.zeros((0, 2), dtype=np.float32))
             continue
         made = await make_bed(bed, path, source_path=source, workdir=workdir)
         notes.extend(
             f"Music cue {index + 1}: {note[len('Music: ') :] if note.startswith('Music: ') else note}" for note in made
         )
-        parts.append(await _decoded(path, workdir, f"cue-{index}", rate=SCORE_RATE, channels=2))
+        part = await _decoded(path, workdir, f"cue-{index}", rate=SCORE_RATE, channels=2)
         Path(path).unlink(missing_ok=True)
-    joined = join_cues(score, parts)
-    await _written(joined, out_path, workdir, rate=SCORE_RATE, codec="pcm_f32le")
-    await render_cache.put_file("beds", key, out_path, suffix=".wav")
-    notes.append(f"Music: a score of {len(score.cues)} cues ({score.ranges_words()}).")
+        await asyncio.to_thread(place_cue, out, cue, part, SCORE_RATE)
+        del part
+    await _written(out, out_path, workdir, rate=SCORE_RATE, codec="pcm_f32le")
     return notes
 
 
