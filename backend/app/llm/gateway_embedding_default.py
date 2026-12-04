@@ -128,7 +128,13 @@ async def _flagged(
 
     out = []
     for config in configs:
-        if config.provider != GATEWAY or not (listed := await gateway_default([config], "embedding")):
+        if config.provider != GATEWAY:
+            continue
+        try:  # one gateway at a time, each flag kept; an unreadable one (logged) is skipped (#3777)
+            listed = await gateway_default([config], "embedding")
+        except Exception:
+            listed = None
+        if not listed:
             continue
         if _refused_until.get((config.id, listed[2], dimensions), 0.0) <= time.monotonic():
             out.append(listed)

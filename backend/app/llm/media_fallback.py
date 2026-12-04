@@ -119,16 +119,13 @@ async def gateway_marked(db: Any, ps: Any, kind: str, *, user_id: object) -> Fal
         logger.warning("Gateway %s fallback not read: %s", kind, format_exception_message(exc))
         return None
     default_id = getattr(ps, f"{kind}_provider_id", None)
-    # One gateway at a time: one that cannot be read never hides the next.
-    for config in sorted(routing.team_first, key=lambda c: c.id != default_id):
-        try:
-            listed = await router.gateway_default([config], f"{kind}_fallback")
-        except Exception as exc:
-            logger.warning("Gateway %s fallback not read: %s", kind, format_exception_message(exc))
-            continue
-        if listed:
-            return FallbackChoice(kind, listed[2], str(listed[0].id))
-    return None
+    try:
+        listed = await router.gateway_default(
+            sorted(routing.team_first, key=lambda c: c.id != default_id), f"{kind}_fallback"
+        )
+    except Exception:  # logged by gateway_default
+        return None
+    return FallbackChoice(kind, listed[2], str(listed[0].id)) if listed else None
 
 
 async def choice_for(db: Any, kind: str, *, user_id: object = None) -> FallbackChoice | None:

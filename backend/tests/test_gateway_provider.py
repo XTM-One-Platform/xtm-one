@@ -2138,6 +2138,23 @@ class TestImageFallsBackToTheGatewayDefault:
         with pytest.raises(ValueError, match="image-capable provider is required"):
             await resolve("filigran_gateway")
 
+    @pytest.mark.asyncio
+    async def test_an_unreadable_gateway_never_hides_the_next_ones_default(self, resolve, monkeypatch):
+        """#3777: the gateway tried first raising, the next one's default draws."""
+        from app.llm import router
+
+        built: list = []
+
+        async def _cached(config):
+            built.append(config)
+            if len(built) == 1:
+                raise RuntimeError("The secret could not be read from its vault")
+            return resolve.state["gateway"]
+
+        monkeypatch.setattr(router, "_cached_provider", _cached)
+        assert await resolve("filigran_gateway", "filigran_gateway") == (resolve.state["gateway"], "gpt-image-2")
+        assert len(built) == 2
+
 
 class TestSpeechVoices:
     """A Gemini speech model through the gateway offers Gemini's prebuilt voices (#703)."""

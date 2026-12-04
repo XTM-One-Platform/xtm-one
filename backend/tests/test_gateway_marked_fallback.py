@@ -201,3 +201,36 @@ def test_a_gateway_that_cannot_be_built_marks_none(monkeypatch):
 
     monkeypatch.setattr(router, "_cached_provider", _unreadable)
     assert asyncio.run(router.gateway_marked_fallback([_gateway_config()], _settings())) is None
+
+
+def test_an_unreadable_gateway_never_hides_the_next_ones_mark(monkeypatch, gateway):
+    """#3777: the first gateway raising, the second's mark is the fallback."""
+    unreadable, marking = _gateway_config(), _gateway_config()
+
+    async def _cached(config):
+        if config is unreadable:
+            raise RuntimeError("The secret could not be read from its vault")
+        return gateway
+
+    monkeypatch.setattr(router, "_cached_provider", _cached)
+    assert asyncio.run(router.gateway_marked_fallback([unreadable, marking], _settings())) == (
+        marking,
+        "gpt-6-mini",
+    )
+
+
+def test_an_unreadable_gateway_never_hides_the_next_ones_embedding_flag(monkeypatch, gateway):
+    """#3777: embedding adoption reads each gateway on its own; one raising is skipped."""
+    from app.llm import gateway_embedding_default
+
+    unreadable, flagging = _gateway_config(), _gateway_config()
+    gateway.marks["embedding"] = "text-embedding-3-large"
+
+    async def _cached(config):
+        if config is unreadable:
+            raise RuntimeError("The secret could not be read from its vault")
+        return gateway
+
+    monkeypatch.setattr(router, "_cached_provider", _cached)
+    flagged = asyncio.run(gateway_embedding_default._flagged([unreadable, flagging], None))
+    assert flagged == [(flagging, gateway, "text-embedding-3-large")]
