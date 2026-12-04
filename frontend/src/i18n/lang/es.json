@@ -13748,7 +13748,7 @@
   "Attaching file to Jira issue": "Adjuntando archivo a la incidencia de Jira",
   "Building presentation": "Creando presentación",
   "Cancelling video job": "Cancelando tarea de vídeo",
-  "Moving a render in the render lane": "Moviendo un renderizado en la cola de renderizado",
+  "Reordering the render lane": "Reordenando la cola de renderizado",
   "Checking MFA code": "Verificando código MFA",
   "Checking Notion connection": "Comprobando conexión con Notion",
   "Checking browser session": "Comprobando sesión del navegador",
