@@ -82,8 +82,13 @@ class _Gateway:
     def bearer(self, user: User, *, platform_wide: bool = False) -> str:
         if self.api_token:
             return self.api_token
-        scope = client.ISSUER_USAGE_SCOPE if platform_wide else None
-        return issue_xtm_jwt(user.id, user.email, self.base_url, scope=scope)
+        if not platform_wide:
+            return issue_xtm_jwt(user.id, user.email, self.base_url)
+        # The one place this platform signs the issuer-wide scope: into the JWT of a platform-wide
+        # read by a reader allowed it, never anywhere else (``test_ai_gateway_usage``).
+        if not self.may_read_platform(user):
+            raise PermissionError("platform-wide usage read without the right to it")
+        return issue_xtm_jwt(user.id, user.email, self.base_url, scope=client.ISSUER_USAGE_SCOPE)
 
 
 async def _gateway(db: AsyncSession, user: User, integration_id: str) -> _Gateway:

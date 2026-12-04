@@ -267,5 +267,62 @@ async def test_a_refusal_is_a_fixed_sentence(monkeypatch, status, body, kind):
     assert "error" not in raised.value.public_message
 
 
+@pytest.mark.parametrize(
+    ("platform_wide", "upstream", "kind"),
+    [
+        (False, "usage reads are not enabled for this issuer", "usage_reads_off"),
+        (True, "usage reads are not enabled for this issuer", "usage_reads_off"),
+        (True, "reading the issuer's whole usage needs the scope", "scope_refused"),
+    ],
+)
+async def test_the_gateway_operators_opt_in_is_named_when_missing(monkeypatch, platform_wide, upstream, kind):
+    body = {"error": {"code": "policy_denied", "message": upstream}}
+
+    def _answer(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(403, stream=httpx.ByteStream(json.dumps(body).encode()))
+
+    monkeypatch.setattr(client, "probe_transport", lambda: httpx.MockTransport(_answer))
+
+    with pytest.raises(client.AIGatewayUsageError) as raised:
+        await client.get_usage_summary(_BASE, "t", platform_wide=platform_wide, since=0)
+
+    assert raised.value.kind == kind
+
+
+# ---------------------------------------------------------------------------
+# The issuer-wide scope is signed in one place only
+# ---------------------------------------------------------------------------
+
+
+def test_only_the_platform_wide_read_signs_the_issuer_scope():
+    """No other ``issue_xtm_jwt`` call passes a ``scope``: a JWT carrying the gateway's issuer-wide
+    scope is minted for the admin's platform-wide usage read alone, so another feature's JWT,
+    sent to the same gateway, can never read the whole platform's usage."""
+    import ast
+    from pathlib import Path
+
+    app = Path(pages.__file__).resolve().parents[2]
+    scoped = set()
+    for path in app.rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if (
+                isinstance(node, ast.Call)
+                and getattr(node.func, "id", getattr(node.func, "attr", None)) == "issue_xtm_jwt"
+                and any(keyword.arg == "scope" for keyword in node.keywords)
+            ):
+                scoped.add(path.relative_to(app).as_posix())
+    assert scoped == {"api/v1/ai_gateway_usage.py"}
+    assert client.ISSUER_USAGE_SCOPE not in Path(app, "llm", "gateway_provider.py").read_text(encoding="utf-8")
+
+
+async def test_the_scoped_jwt_is_refused_to_a_reader_without_the_right(monkeypatch):
+    _serve(monkeypatch, _integration())
+    gw = await pages._gateway(None, _user(), "x")
+
+    assert "scope" not in jwt.decode(gw.bearer(_user()), options={"verify_signature": False})
+    with pytest.raises(PermissionError):
+        gw.bearer(_user(), platform_wide=True)
+
+
 def test_the_base_url_drops_a_trailing_v1():
     assert client.normalize_base_url("https://gw.example.com/v1/") == "https://gw.example.com"
