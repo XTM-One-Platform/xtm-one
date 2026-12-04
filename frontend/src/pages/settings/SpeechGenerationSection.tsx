@@ -38,6 +38,7 @@ import { useFormatter } from "@/i18n";
 import { sortWithinGroups } from "@/lib/select-options";
 import { modelChoiceValue, parseModelChoice, providerDisplayName } from "@/lib/utils";
 import type { AvailableModel, GeneralAssistantConfig, LLMProvider, SpeechVoice } from "@/types";
+import { EmptyDefaultNote } from "./EmptyDefaultNote";
 
 import {
   fallbackChoice,
@@ -93,6 +94,7 @@ export function SpeechGenerationSection({
   // With none saved, the model speech really runs on (a built-in or AI Gateway default), and the marked fallback.
   const { data: inUse } = useMediaModelsInUse(!!gaConfig && (!current || !gaConfig.speech_fallback_model));
   const automatic = !current ? inUse?.speech ?? null : null;
+  const speechUnresolved = !current && !automatic && !!inUse?.states?.speech && inUse.states.speech !== "automatic";
   const draftChoice = parseModelChoice(draft || "");
   const draftMatch = draftChoice.model
     ? options.find((m) => m.model === draftChoice.model && (m.provider_id ?? null) === draftChoice.providerId)
@@ -181,7 +183,7 @@ export function SpeechGenerationSection({
               </div>
               <div>
                 <p className="content-base font-medium">
-                  {current ?? automatic?.model ?? t_i18n("Auto (provider default)")}
+                  {current ?? automatic?.model ?? (speechUnresolved ? t_i18n("No speech model") : t_i18n("Auto (provider default)"))}
                 </p>
                 <span className="content-compact text-default-secondary">
                   {current
@@ -192,15 +194,22 @@ export function SpeechGenerationSection({
                       ? t_i18n("Speech Provider: {provider}", {
                           provider: providerDisplayName(automatic.provider, automatic.provider_id ?? null, providers),
                         })
-                      : t_i18n("A voice generator such as ElevenLabs speaks first, else the first provider with a built-in speech model.")}
+                      : speechUnresolved
+                        ? null
+                        : t_i18n("A voice generator such as ElevenLabs speaks first, else the first provider with a built-in speech model.")}
                 </span>
                 <ModelRetirementNote model={automatic ?? listedModel(options, current, gaConfig?.speech_provider_id, gaConfig?.speech_provider)} />
+                {!current && !automatic ? (
+                  <EmptyDefaultNote state={inUse?.states?.speech} features={t_i18n("speech generation")} />
+                ) : null}
                 <MediaFallbackSummary
                   model={gaConfig?.speech_fallback_model}
                   providerId={gaConfig?.speech_fallback_provider_id}
                   providers={providers}
                   models={options}
                   inUse={inUse?.speech_fallback}
+                  state={inUse?.states?.speech_fallback}
+                  features={t_i18n("speech generation failover")}
                 />
               </div>
             </div>

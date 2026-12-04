@@ -23032,5 +23032,18 @@
   "Not for chat": "Not for chat",
   "Date added": "Date added",
   "The open models OVHcloud AI Endpoints serves from Europe, priced per million tokens. Chat models answer on the OpenAI-compatible chat completions route; embedding models are picked in Settings > AI and models.": "The open models OVHcloud AI Endpoints serves from Europe, priced per million tokens. Chat models answer on the OpenAI-compatible chat completions route; embedding models are picked in Settings > AI and models.",
-  "Enter an OVHcloud AI Endpoints API key (Public Cloud project > AI Endpoints > API keys). Open models and embedding models hosted by OVHcloud in Europe.": "Enter an OVHcloud AI Endpoints API key (Public Cloud project > AI Endpoints > API keys). Open models and embedding models hosted by OVHcloud in Europe."
+  "Enter an OVHcloud AI Endpoints API key (Public Cloud project > AI Endpoints > API keys). Open models and embedding models hosted by OVHcloud in Europe.": "Enter an OVHcloud AI Endpoints API key (Public Cloud project > AI Endpoints > API keys). Open models and embedding models hosted by OVHcloud in Europe.",
+  "Not configured: the AI Gateway marks no default model for this type and none is picked here. Unavailable until an admin picks one: {features}.": "Not configured: the AI Gateway marks no default model for this type and none is picked here. Unavailable until an admin picks one: {features}.",
+  "Fallback not configured: the AI Gateway marks no fallback model for this type and none is picked here. Unavailable until an admin picks one: {features}.": "Fallback not configured: the AI Gateway marks no fallback model for this type and none is picked here. Unavailable until an admin picks one: {features}.",
+  "Fallback unknown: the fallback in use could not be read, so whether one is in use is not known.": "Fallback unknown: the fallback in use could not be read, so whether one is in use is not known.",
+  "Unknown: the model in use could not be read, so whether one is in use is not known.": "Unknown: the model in use could not be read, so whether one is in use is not known.",
+  "image generation": "image generation",
+  "image generation failover": "image generation failover",
+  "speech generation": "speech generation",
+  "speech generation failover": "speech generation failover",
+  "chat failover": "chat failover",
+  "agents and chat": "agents and chat",
+  "knowledge base embedding and semantic search": "knowledge base embedding and semantic search",
+  "No fallback model": "No fallback model",
+  "No speech model": "No speech model"
 }

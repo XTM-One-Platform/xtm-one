@@ -23032,5 +23032,18 @@
   "Not for chat": "Pas pour le chat",
   "Date added": "Date d'ajout",
   "The open models OVHcloud AI Endpoints serves from Europe, priced per million tokens. Chat models answer on the OpenAI-compatible chat completions route; embedding models are picked in Settings > AI and models.": "Les modèles ouverts qu'OVHcloud AI Endpoints sert depuis l'Europe, facturés par million de tokens. Les modèles de chat répondent sur la route chat completions compatible OpenAI ; les modèles d'embedding se choisissent dans Paramètres > IA et modèles.",
-  "Enter an OVHcloud AI Endpoints API key (Public Cloud project > AI Endpoints > API keys). Open models and embedding models hosted by OVHcloud in Europe.": "Saisissez une clé API OVHcloud AI Endpoints (projet Public Cloud > AI Endpoints > Clés API). Des modèles ouverts et des modèles d'embedding hébergés par OVHcloud en Europe."
+  "Enter an OVHcloud AI Endpoints API key (Public Cloud project > AI Endpoints > API keys). Open models and embedding models hosted by OVHcloud in Europe.": "Saisissez une clé API OVHcloud AI Endpoints (projet Public Cloud > AI Endpoints > Clés API). Des modèles ouverts et des modèles d'embedding hébergés par OVHcloud en Europe.",
+  "Not configured: the AI Gateway marks no default model for this type and none is picked here. Unavailable until an admin picks one: {features}.": "Non configuré : l’AI Gateway ne marque aucun modèle par défaut pour ce type et aucun n’est choisi ici. Indisponible tant qu’un administrateur n’en a pas choisi un : {features}.",
+  "Fallback not configured: the AI Gateway marks no fallback model for this type and none is picked here. Unavailable until an admin picks one: {features}.": "Repli non configuré : l’AI Gateway ne marque aucun modèle de repli pour ce type et aucun n’est choisi ici. Indisponible tant qu’un administrateur n’en a pas choisi un : {features}.",
+  "Fallback unknown: the fallback in use could not be read, so whether one is in use is not known.": "Repli inconnu : le modèle de repli utilisé n’a pas pu être lu, on ne sait donc pas si un repli est utilisé.",
+  "Unknown: the model in use could not be read, so whether one is in use is not known.": "Inconnu : le modèle utilisé n’a pas pu être lu, on ne sait donc pas si un modèle est utilisé.",
+  "image generation": "la génération d’images",
+  "image generation failover": "le basculement de la génération d’images",
+  "speech generation": "la génération vocale",
+  "speech generation failover": "le basculement de la génération vocale",
+  "chat failover": "le basculement du chat",
+  "agents and chat": "les agents et le chat",
+  "knowledge base embedding and semantic search": "l’embedding des bases de connaissances et la recherche sémantique",
+  "No fallback model": "Aucun modèle de repli",
+  "No speech model": "Aucun modèle vocal"
 }

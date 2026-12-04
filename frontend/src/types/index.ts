@@ -623,7 +623,16 @@ export interface MediaModelsInUse {
   /** The AI Gateway's marked image and speech fallbacks, while none is saved. */
   image_fallback?: AvailableModel | null;
   speech_fallback?: AvailableModel | null;
+  /** The chat (agent default) and embedding models an empty default resolves to. */
+  chat?: AvailableModel | null;
+  embedding?: AvailableModel | null;
+  /** Per slot with an empty default; absent for a saved one or with no AI Gateway to ask. */
+  states?: Partial<Record<EmptyDefaultSlot, EmptyDefaultState>>;
 }
+
+type EmptyDefaultSlot = "chat" | "embedding" | "image" | "speech" | "fallback" | "image_fallback" | "speech_fallback";
+/** An empty default: a model resolves, the AI Gateway marks none, or the model in use could not be read. */
+export type EmptyDefaultState = "automatic" | "not_configured" | "unknown";
 
 /** Why a provider that lists its decision models offered what it did. */
 export type DecisionListingStatus = "listed" | "empty" | "incomplete" | "failed" | "unavailable";
