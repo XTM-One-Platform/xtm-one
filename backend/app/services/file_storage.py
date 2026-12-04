@@ -394,8 +394,11 @@ class FileStorageService:
 
     _DOWNLOAD_CHUNK = 64 * 1024  # 64 KiB
 
-    async def download(self, object_name: str) -> bytes:
+    async def download(self, object_name: str, *, missing_ok: bool = False) -> bytes:
         """Download file bytes from S3.
+
+        *missing_ok* says a missing object is the caller's normal case (a cache
+        miss): still :class:`FileNotFoundInStorageError`, logged at debug.
 
         Reads in chunks to avoid holding the entire response buffer in the
         MinIO urllib3 pool while also building the result.
@@ -429,7 +432,8 @@ class FileStorageService:
                 # (deleted/expired/never-persisted). Log at warning — not
                 # error — to avoid alerting noise, and raise a decoupled
                 # domain exception so callers don't depend on MinIO codes.
-                logger.warning(
+                logger.log(
+                    logging.DEBUG if missing_ok else logging.WARNING,
                     "S3 object no longer available: %s (code=%s)",
                     object_name,
                     exc.code,

@@ -51,6 +51,7 @@ import logging
 import math
 import re
 import tempfile
+import time
 import uuid
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
@@ -461,15 +462,43 @@ async def _read_frames(
     return texts
 
 
+#: A frame whose read gave nothing (its take not downloaded, the model unreadable or failing) is not read again by
+#: this process for this long: every check otherwise downloaded its takes and called the model again (#3767).
+UNREAD_RETRY_SECONDS = 15 * 60.0
+_UNREAD: dict[str, float] = {}
+
+
+def _recently_unread(digest: str, *, now: float | None = None) -> bool:
+    now = time.monotonic() if now is None else now
+    for stale in [d for d, at in _UNREAD.items() if now - at > UNREAD_RETRY_SECONDS]:
+        del _UNREAD[stale]
+    return digest in _UNREAD
+
+
 async def _read_and_keep(
     user_id: object, frames: dict[tuple[str, float], tuple[object, str]]
 ) -> dict[tuple[str, float], str]:
-    """:func:`_read_frames`, each text kept under its frame's digest."""
+    """:func:`_read_frames`, each text kept under its frame's digest; a frame that gave nothing is remembered as
+    unread for :data:`UNREAD_RETRY_SECONDS` (:func:`_recently_unread`)."""
     from app.services.video_studio import render_cache
 
-    fresh = await _read_frames(user_id, frames)
+    try:
+        fresh = await _read_frames(user_id, frames)
+    except Exception as exc:  # advisory: retried after UNREAD_RETRY_SECONDS, never by every check
+        logger.warning("The frames of a demo were not read: %s", format_exception_message(exc) or type(exc).__name__)
+        fresh = {}
     for key, text in fresh.items():
         await render_cache.put_json(CACHE_KIND, frames[key][1], {"text": text})
+    unread = [digest for key, (_file, digest) in frames.items() if key not in fresh]
+    if unread:
+        now = time.monotonic()
+        _UNREAD.update(dict.fromkeys(unread, now))
+        logger.warning(
+            "%d of %d frame(s) of a demo gave no text; not read again for %.0f s",
+            len(unread),
+            len(frames),
+            UNREAD_RETRY_SECONDS,
+        )
     return fresh
 
 
@@ -508,7 +537,7 @@ async def frame_texts(
             kept = await render_cache.get_json(CACHE_KIND, digest)
             if isinstance(kept, dict) and isinstance(kept.get("text"), str):
                 shown[key] = kept["text"]
-            elif read and len(missing) < MAX_FRAMES_READ:
+            elif read and len(missing) < MAX_FRAMES_READ and not _recently_unread(digest):
                 missing[key] = (files[key[0]], digest)
     except Exception as exc:  # advisory: the narration's other checks stand without the frames
         logger.info("The frames of a demo were not looked up: %s", format_exception_message(exc) or type(exc).__name__)
