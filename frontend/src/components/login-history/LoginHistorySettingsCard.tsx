@@ -25,6 +25,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useToast } from "@/components/ui/toast";
 import { useLoginHistorySettings, useUpdateLoginHistorySettings } from "@/hooks/api/useLoginHistoryApi";
+import { useUnlicensedNotice } from "@/hooks/useEnterpriseUpsell";
 import { useAgenticAIEnabled } from "@/hooks/usePlatformConfig";
 import { useFormatter } from "@/i18n";
 
@@ -34,6 +35,7 @@ export function LoginHistorySettingsCard() {
   const { t_i18n } = useFormatter();
   const { toast } = useToast();
   const licensed = useAgenticAIEnabled();
+  const unlicensedNotice = useUnlicensedNotice("loginHistory");
   const { data } = useLoginHistorySettings(licensed);
   const save = useUpdateLoginHistorySettings();
   const [draft, setDraft] = useState<string | null>(null);
@@ -59,9 +61,7 @@ export function LoginHistorySettingsCard() {
       <CardHeader className="pb-3">
         <CardTitle className="content-base">{t_i18n("Login history")}</CardTitle>
         <CardDescription className="content-compact">
-          {licensed
-            ? t_i18n("How many of their own successful sign-ins people see on their profile. 0 hides the history.")
-            : t_i18n("Login history requires Enterprise Edition.")}
+          {unlicensedNotice ?? t_i18n("How many of their own successful sign-ins people see on their profile. 0 hides the history.")}
         </CardDescription>
       </CardHeader>
       {licensed && (

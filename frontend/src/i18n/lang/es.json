@@ -23794,5 +23794,8 @@
   "How many of their own successful sign-ins people see on their profile. 0 hides the history.": "Cuántos de sus propios inicios de sesión correctos ve cada persona en su perfil. 0 oculta el historial.",
   "Login history requires Enterprise Edition.": "El historial de inicios de sesión requiere Enterprise Edition.",
   "Sign-ins shown": "Inicios de sesión mostrados",
-  "Single sign-on requires Enterprise Edition. Without a license no provider is offered and password sign-in stays on.": "El inicio de sesión único requiere Enterprise Edition. Sin licencia no se ofrece ningún proveedor y el inicio de sesión con contraseña permanece activo."
+  "Single sign-on requires Enterprise Edition. Without a license no provider is offered and password sign-in stays on.": "El inicio de sesión único requiere Enterprise Edition. Sin licencia no se ofrece ningún proveedor y el inicio de sesión con contraseña permanece activo.",
+  "Single sign-on requires a valid Filigran license. Without one no provider is offered and password sign-in stays on.": "El inicio de sesión único requiere una licencia de Filigran válida. Sin ella no se ofrece ningún proveedor y el inicio de sesión con contraseña permanece activo.",
+  "Login history requires a valid Filigran license.": "El historial de inicios de sesión requiere una licencia de Filigran válida.",
+  "Single sign-on (OIDC, SAML) and login history": "Inicio de sesión único (OIDC, SAML) e historial de inicios de sesión"
 }

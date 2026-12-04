@@ -62,7 +62,7 @@ The admin account is reset to the `.env` values on every startup.
 `Forgot password?` always answers that a link was sent, whether an email went out or not, so the page cannot be used to find out which accounts exist.
 
 - **No mail server is configured.** Without `SMTP_HOSTNAME`, no email is sent: a self-service request only logs `SMTP not configured — cannot email password reset`, and sending a reset link or an invitation from the UI fails with an error saying email delivery is not configured. Set the `SMTP_*` variables (see [Configuration](configuration.md#email-smtp)) and restart.
-- **The account cannot get a link.** A disabled account, an address with no account, or an account that only signs in through SSO gets no link. An SSO user changes their password at their identity provider.
+- **The account cannot get a link.** A disabled account, an address with no account, or, while the platform is licensed, an account that only signs in through SSO gets no link: an SSO user changes their password at their identity provider. Without a license such an account may be given one (see [SSO without a license](authentication.md#sso-without-a-license)).
 - **The mail server refuses the message.** Check the `platform` logs for the SMTP error, and that `SMTP_STARTTLS` or `SMTP_USE_TLS` matches the server's port (587 or 465).
 - **The link expired.** A reset link is valid for `PASSWORD_RESET_EXPIRE_HOURS` (24 hours by default) and works once.
 

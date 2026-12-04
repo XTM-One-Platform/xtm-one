@@ -23794,5 +23794,8 @@
   "How many of their own successful sign-ins people see on their profile. 0 hides the history.": "Nombre de connexions réussies que chaque personne voit dans son profil. 0 masque l'historique.",
   "Login history requires Enterprise Edition.": "L'historique de connexion nécessite l'Enterprise Edition.",
   "Sign-ins shown": "Connexions affichées",
-  "Single sign-on requires Enterprise Edition. Without a license no provider is offered and password sign-in stays on.": "L'authentification unique nécessite l'Enterprise Edition. Sans licence, aucun fournisseur n'est proposé et la connexion par mot de passe reste active."
+  "Single sign-on requires Enterprise Edition. Without a license no provider is offered and password sign-in stays on.": "L'authentification unique nécessite l'Enterprise Edition. Sans licence, aucun fournisseur n'est proposé et la connexion par mot de passe reste active.",
+  "Single sign-on requires a valid Filigran license. Without one no provider is offered and password sign-in stays on.": "L'authentification unique requiert une licence Filigran valide. Sans elle, aucun fournisseur n'est proposé et la connexion par mot de passe reste active.",
+  "Login history requires a valid Filigran license.": "L'historique de connexion requiert une licence Filigran valide.",
+  "Single sign-on (OIDC, SAML) and login history": "Authentification unique (OIDC, SAML) et historique de connexion"
 }

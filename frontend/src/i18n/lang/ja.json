@@ -23794,5 +23794,8 @@
   "How many of their own successful sign-ins people see on their profile. 0 hides the history.": "各ユーザーがプロフィールで確認できる自身の成功したサインインの件数です。0 で履歴を非表示にします。",
   "Login history requires Enterprise Edition.": "ログイン履歴には Enterprise Edition が必要です。",
   "Sign-ins shown": "表示するサインイン件数",
-  "Single sign-on requires Enterprise Edition. Without a license no provider is offered and password sign-in stays on.": "シングルサインオンには Enterprise Edition が必要です。ライセンスがない場合、プロバイダーは提示されず、パスワードによるサインインは有効のままになります。"
+  "Single sign-on requires Enterprise Edition. Without a license no provider is offered and password sign-in stays on.": "シングルサインオンには Enterprise Edition が必要です。ライセンスがない場合、プロバイダーは提示されず、パスワードによるサインインは有効のままになります。",
+  "Single sign-on requires a valid Filigran license. Without one no provider is offered and password sign-in stays on.": "シングルサインオンには有効な Filigran ライセンスが必要です。ライセンスがない場合、プロバイダーは提示されず、パスワードでのサインインは有効のままになります。",
+  "Login history requires a valid Filigran license.": "ログイン履歴には有効な Filigran ライセンスが必要です。",
+  "Single sign-on (OIDC, SAML) and login history": "シングルサインオン(OIDC、SAML)とログイン履歴"
 }

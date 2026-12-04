@@ -64,7 +64,7 @@ A local account can get a single-use link to choose a new password in two ways:
 - **Self-service.** `Forgot password?` on the sign-in page asks for an email address. If an active account with a local password exists for it, a reset link is emailed. The page answers the same way whether the account exists or not.
 - **From an administrator.** An administrator sends a reset link from the user's page, or sets a new password directly (see [Users and groups](../administration/users-and-groups.md)).
 
-The link is valid for `PASSWORD_RESET_EXPIRE_HOURS` (24 hours by default) and works once. A user who only signs in through SSO has no local password and gets no reset link: their identity provider manages their password.
+The link is valid for `PASSWORD_RESET_EXPIRE_HOURS` (24 hours by default) and works once. While the platform is licensed, a user who only signs in through SSO has no local password and gets no reset link: their identity provider manages their password. Without a license such an account may be given one (see [SSO without a license](#sso-without-a-license)).
 
 Both the reset links and the invitation links go out by email, through the mail server set by the `SMTP_*` variables (see [Configuration](configuration.md#email-smtp)). Without `SMTP_HOSTNAME`:
 
@@ -136,7 +136,7 @@ Single sign-on is Enterprise Edition. Without a license:
 - neither provider, nor `password sign-in off`, can be turned on
 - an administrator cannot create a new SSO account
 
-The stored configuration is kept and applies again with a license. Accounts created through SSO have no password. While the platform is unlicensed they may be given one: from `Forgot password` (when email delivery is configured), or by an administrator setting it or issuing a reset link. Where no administrator has a password and email is not configured, set `ENTERPRISE_LICENSE`. Before a license ends, keep at least one administrator account with a password.
+The stored configuration is kept and applies again with a license. Accounts created through SSO have no password. While the platform is unlicensed they may be given one: from `Forgot password` (when email delivery is configured), or by an administrator setting it or issuing a reset link. The way back in is the bootstrap administrator (`ADMIN_EMAIL` / `ADMIN_PASSWORD`, reset at every startup, see [Local accounts](#local-accounts)): sign in with it, then give people a password from their user page.
 
 ## OIDC (OpenID Connect)
 
@@ -317,7 +317,7 @@ Enterprise Edition. On `Profile`, `Recent sign-ins` lists a person's own last su
 
 An administrator sets how many are shown, platform-wide, in `Settings` > `Access and security` > `Authentication` > `Login history`: 5 by default, up to 50, 0 hiding the history.
 
-A sign-in still waiting for its two-factor code is not listed. Sign-ins recorded by an earlier version without their authentication method are not listed either, so single sign-on history starts with the upgrade. The listed sign-ins are kept past the audit log retention period.
+A sign-in still waiting for its two-factor code is not listed. Sign-ins recorded by an earlier version without their authentication method are not listed either, so single sign-on and XTM One Desktop history starts with the upgrade. The listed sign-ins are kept past the audit log retention period.
 
 ## Session lifetime and idle timeout
 

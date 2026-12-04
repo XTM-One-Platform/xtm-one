@@ -12,6 +12,8 @@ const licence = vi.hoisted(() => ({ licensed: true }));
 vi.mock("@/hooks/usePlatformConfig", async (original) => ({
   ...(await original<typeof import("@/hooks/usePlatformConfig")>()),
   useAgenticAIEnabled: () => licence.licensed,
+  usePlatformConfig: () => ({ agentic_enabled: licence.licensed }),
+  useIsXtmOne: () => true,
 }));
 
 import { LoginHistoryCard } from "./LoginHistoryCard";
