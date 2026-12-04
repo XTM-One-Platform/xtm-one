@@ -196,6 +196,27 @@ describe("Timeline narration lane", () => {
     expect(gaps).toHaveLength(1);
     expect(gaps[0].getAttribute("title")).toBe("No narration for 5.5 s");
   });
+
+  it("names a score of cues on the music lane and marks where each later cue comes in", () => {
+    mount({
+      ...plan(undefined, {}),
+      music: {
+        url: "/bed",
+        key: "k",
+        volume: 0.5,
+        duck: null,
+        source: "score",
+        state: null,
+        cues: [
+          { at: 0, until: 3 },
+          { at: 3, until: 8 },
+        ],
+      },
+    });
+    expect(screen.getByText("Music: score of 2 cues")).toBeTruthy();
+    expect(screen.queryByText("No music source")).toBeNull();
+    expect(screen.getAllByTestId("music-cue-boundary")).toHaveLength(1);
+  });
 });
 
 describe("Timeline narration chip title", () => {

@@ -16524,8 +16524,11 @@ export interface VideoPreviewMusic {
   volume: number;
   /** The ducking envelope, `[seconds, gain]` points, linear between them; `null` without ducking. */
   duck: [number, number][] | null;
-  source: "track" | "music" | "file" | null;
+  /** `score`: the video plays a score of cues (`music.cues`), joined as the render joins them. */
+  source: "track" | "music" | "file" | "score" | null;
   state: { state: "music" | "failed" | "none"; music_id?: string; progress?: number; error?: string } | null;
+  /** A score's cues, where each plays in the video (seconds); absent for a single source. */
+  cues?: { at: number; until: number }[];
 }
 
 /** The preview's one sound track (`preview._soundtrack`): every spoken narration and the bed, mixed as the render mixes them. */

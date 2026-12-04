@@ -1556,6 +1556,28 @@ class ScoreBed:
             )
         return cls(duration=round(float(duration), 2), cues=tuple(beds))
 
+    @classmethod
+    def from_claims(cls, data: dict[str, Any]) -> ScoreBed:
+        return cls(
+            duration=float(data["duration"]),
+            cues=tuple(
+                CueBed(
+                    kind=str(c["kind"]),
+                    ref=str(c["ref"]),
+                    at=float(c["at"]),
+                    length=float(c["length"]),
+                    crossfade=float(c.get("crossfade", 0.0)),
+                    crossfade_out=float(c.get("crossfade_out", 0.0)),
+                    start=float(c.get("start", 0.0)),
+                    loop=bool(c.get("loop", True)),
+                    ending=str(c.get("ending", "fade")),
+                    fade_in=float(c.get("fade_in", 0.0)),
+                    fade_out=float(c.get("fade_out", 0.0)),
+                )
+                for c in data["cues"]
+            ),
+        )
+
     def claims(self) -> dict[str, Any]:
         return {"kind": self.kind, "duration": self.duration, "cues": [asdict(cue) for cue in self.cues]}
 
@@ -1678,13 +1700,46 @@ def score_record(score: ScoreBed, file_ids: list[object | None]) -> dict[str, An
     return {"kind": "score", "ref": score.digest()[:16], "cues": cues}
 
 
-async def source_file_id(db: Any, bed: Bed) -> object | None:
-    """The file a bed is made from (``None`` for a built-in track); ``RuntimeError`` when it cannot play."""
+def scene_starts(plan: Any) -> dict[str, float]:
+    """``scene id -> seconds`` of a plan's scenes: where a score's cues are placed."""
+    return {str(s.get("id")): float(s["start"]) for s in plan.document.get("scenes") or [] if s.get("id")}
+
+
+def bed_from_claims(data: dict[str, Any]) -> Bed | ScoreBed:
+    """The bed a music token names: a :class:`ScoreBed` for a score, else a :class:`Bed`."""
+    return ScoreBed.from_claims(data) if data.get("kind") == ScoreBed.kind else Bed.from_claims(data)
+
+
+async def source_file_id(db: Any, bed: Bed | ScoreBed) -> Any:
+    """The file a bed is made from (``None`` for a built-in track); for a score, the list of its cues' files.
+    ``RuntimeError`` when it cannot play."""
+    if isinstance(bed, ScoreBed):
+        return [await source_file_id(db, Bed(kind=cue.kind, ref=cue.ref, duration=cue.length)) for cue in bed.cues]
     if bed.kind == "track":
         return None
     if bed.kind == "music":
         return await ready_file(db, bed.ref)
     return uuid.UUID(bed.ref)
+
+
+async def prepare_bed_wav(bed: Bed | ScoreBed, file_id: Any, out_path: str, *, workdir: Path) -> list[str]:
+    """*bed* as the render's 48 kHz WAV at *out_path*, its source file(s) (*file_id*, a list for a score) read
+    into *workdir* first; ``RuntimeError`` when a file is gone. Returns the render's notes."""
+    from app.services.video_studio import assets
+
+    async def _read(one: object | None, name: str) -> str | None:
+        if one is None:
+            return None
+        path = str(workdir / name)
+        if await assets.download_file(one, path) is None:
+            raise RuntimeError("The music's file is gone.")
+        return path
+
+    if isinstance(bed, ScoreBed):
+        file_ids = list(file_id or [None] * len(bed.cues))
+        paths = [await _read(one, f"cue-source-{index}") for index, one in enumerate(file_ids)]
+        return await make_score_bed(bed, out_path, source_paths=paths, file_ids=file_ids, workdir=workdir)
+    return await make_bed(bed, out_path, source_path=await _read(file_id, "source"), workdir=workdir)
 
 
 def _cached(digest: str) -> Path:
@@ -1744,7 +1799,7 @@ async def preview_bed(bed: Bed, file_id: object | None) -> Path:
     earlier play) is served by the worker that answers the ``<audio>`` request in the time of one download,
     never composed again there (#3507: a cold worker composed a 20-minute bed for 55 s inside the request).
     """
-    from app.services.video_studio import assets, encoder, render_cache
+    from app.services.video_studio import encoder, render_cache
 
     digest = bed.cache_key(file_id)
     target = _cached(digest)
@@ -1762,13 +1817,8 @@ async def preview_bed(bed: Bed, file_id: object | None) -> Path:
             return target
         workdir = Path(tempfile.mkdtemp(prefix="xtm-bed-"))
         try:
-            source = None
-            if file_id is not None:
-                source = str(workdir / "source")
-                if await assets.download_file(file_id, source) is None:
-                    raise RuntimeError("The music's file is gone.")
             wav = str(workdir / "bed.wav")
-            await make_bed(bed, wav, source_path=source, workdir=workdir)
+            await prepare_bed_wav(bed, file_id, wav, workdir=workdir)
             partial = workdir / "bed.m4a"
             await encoder.encode_preview_bed(wav, str(partial))
             await render_cache.put_file(PREVIEW_BED_KIND, digest, str(partial), suffix=".m4a")

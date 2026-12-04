@@ -755,8 +755,18 @@ export function Timeline({
                     ? t_i18n("The AI track failed: {reason}", { reason: preview.music.state.error ?? "" })
                     : preview.music.state?.state === "none"
                       ? t_i18n("No music source")
-                      : t_i18n("Music")}
+                      : preview.music.source === "score" && preview.music.cues?.length
+                        ? t_i18n("Music: score of {count, plural, one {# cue} other {# cues}}", { count: preview.music.cues.length })
+                        : t_i18n("Music")}
               </div>
+              {preview.music.cues?.slice(1).map((cue) => (
+                <div
+                  key={cue.at}
+                  data-testid="music-cue-boundary"
+                  className="absolute inset-y-0 w-px bg-feedback-success-primary/60"
+                  style={{ left: cue.at * pps }}
+                />
+              ))}
             </div>
           )}
 

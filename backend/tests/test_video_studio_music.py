@@ -15,6 +15,7 @@ import uuid
 import wave
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import httpx
 import numpy as np
@@ -173,7 +174,7 @@ def _config(provider: str) -> SimpleNamespace:
 
 
 class _Db:
-    def __init__(self, configs=(), rows=None):
+    def __init__(self, configs: Any = (), rows: dict[str, Any] | None = None) -> None:
         self.configs = list(configs)
         self.rows = rows or {}
 
@@ -785,6 +786,121 @@ def test_an_ai_track_being_composed_or_failed_previews_its_state():
     assert failed["state"]["state"] == "failed" and failed["state"]["error"] == "refused"
     gone = asyncio.run(preview._music(_Db(), spec, plan, user))
     assert gone["state"]["state"] == "failed"
+
+
+CUE_ID = "00000000-0000-0000-0000-0000000000a2"
+
+
+def _scored() -> Any:
+    return _planned(
+        {
+            "title": "T",
+            "scenes": [
+                {"id": "one", "type": "title", "title": "Hi", "duration": 6},
+                {"id": "two", "type": "title", "title": "There", "duration": 6},
+            ],
+            "music": {"cues": [{"from_scene": "one", "music_id": TRACK_ID}, {"from_scene": "two", "music_id": CUE_ID}]},
+        }
+    )
+
+
+def test_a_scored_video_previews_its_score_as_the_render_joins_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A video playing only ``music.cues`` was previewed as 'No music source': it now plays the joined score."""
+    from app.models.video_studio import JOB_READY
+
+    warmed: list[tuple[str, object]] = []
+    monkeypatch.setattr(music, "warm_preview_bed", lambda bed, file_id: warmed.append((bed.digest(), file_id)))
+    preview, spec, plan = _scored()
+    user = SimpleNamespace(id=uuid.uuid4())
+    ready = {
+        TRACK_ID: SimpleNamespace(status=JOB_READY, file_id="file-a", name="A", error=None),
+        CUE_ID: SimpleNamespace(status=JOB_READY, file_id="file-b", name="B", error=None),
+    }
+    payload = asyncio.run(preview._music(_Db(rows=ready), spec, plan, user))
+    assert payload["source"] == "score" and payload["state"] is None
+    assert "/api/v1/video-studio/music-bed/" in payload["url"]
+    claims, reader = media.decode_music_token(payload["url"].rsplit("/", 1)[-1])
+    bed = music.bed_from_claims(claims)
+    assert reader == user.id and isinstance(bed, music.ScoreBed)
+    assert [(cue.kind, cue.ref) for cue in bed.cues] == [("music", TRACK_ID), ("music", CUE_ID)]
+    assert bed == music.ScoreBed.of(spec.music, plan.duration, music.scene_starts(plan))
+    assert payload["key"] == bed.digest()
+    assert [c["at"] for c in payload["cues"]] == [0.0, bed.cues[1].at] and bed.cues[1].at > 0
+    # Warmed from both cues' files, as the render reads them.
+    assert warmed == [(payload["key"], ["file-a", "file-b"])]
+    # The one soundtrack mixes the same score.
+    assert preview.preview_bed_of(spec, plan) == bed
+
+
+def test_a_score_cue_being_composed_or_failed_previews_its_state() -> None:
+    from app.models.video_studio import JOB_FAILED, JOB_READY, JOB_RUNNING
+
+    preview, spec, plan = _scored()
+    user = SimpleNamespace(id=uuid.uuid4())
+    ready = SimpleNamespace(status=JOB_READY, file_id="file-a", name="A", error=None)
+    composing = asyncio.run(
+        preview._music(
+            _Db(rows={TRACK_ID: ready, CUE_ID: SimpleNamespace(status=JOB_RUNNING, progress=30, file_id=None)}),
+            spec,
+            plan,
+            user,
+        )
+    )
+    assert composing["url"] is None and composing["source"] == "score"
+    assert composing["state"] == {"state": "music", "music_id": CUE_ID, "progress": 30}
+    failed = asyncio.run(
+        preview._music(
+            _Db(rows={TRACK_ID: ready, CUE_ID: SimpleNamespace(status=JOB_FAILED, error="refused", file_id=None)}),
+            spec,
+            plan,
+            user,
+        )
+    )
+    assert failed["url"] is None and failed["state"]["state"] == "failed" and failed["state"]["music_id"] == CUE_ID
+    assert "cue 2 (two)" in failed["state"]["error"] and "refused" in failed["state"]["error"]
+    gone = asyncio.run(preview._music(_Db(rows={TRACK_ID: ready}), spec, plan, user))
+    assert gone["state"]["state"] == "failed"
+
+
+def test_a_score_bed_survives_its_token_and_is_prepared_from_every_cue(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from app.services.video_studio import assets
+
+    _preview, spec, plan = _scored()
+    bed = music.ScoreBed.of(spec.music, plan.duration, music.scene_starts(plan))
+    assert bed is not None
+    assert music.bed_from_claims(bed.claims()) == bed
+    assert isinstance(
+        music.bed_from_claims(music.Bed(kind="track", ref="deep-focus", duration=3.0).claims()), music.Bed
+    )
+    read: list[object] = []
+
+    async def _download(file_id: object, path: str) -> str:
+        read.append(file_id)
+        Path(path).write_bytes(b"x")
+        return path
+
+    joined: list[tuple[list[str | None], list[object | None]]] = []
+
+    async def _score_bed(
+        _score: music.ScoreBed,
+        _out: str,
+        *,
+        source_paths: list[str | None],
+        file_ids: list[object | None],
+        workdir: Path,
+    ) -> list[str]:
+        joined.append((source_paths, file_ids))
+        return []
+
+    monkeypatch.setattr(assets, "download_file", _download)
+    monkeypatch.setattr(music, "make_score_bed", _score_bed)
+    asyncio.run(music.prepare_bed_wav(bed, ["file-a", "file-b"], str(tmp_path / "bed.wav"), workdir=tmp_path))
+    assert read == ["file-a", "file-b"]
+    assert joined[0][1] == ["file-a", "file-b"] and all(p and Path(p).exists() for p in joined[0][0])
+    # Every cue's file is part of the cache key: a cue composed again is heard.
+    assert bed.cache_key(["file-a", "file-b"]) != bed.cache_key(["file-a", "file-c"])
 
 
 # ── The agent tools ───────────────────────────────────────────────────────
