@@ -214,11 +214,18 @@ _EXPOSURE_BRIEFING_SCHEMA: dict = {
                                     "returned for it in this run, copied as is (OpenCTI / OpenAEV "
                                     "entity or CTEM case). Omit it for an entity no tool returned a link for."
                                 ),
+                                # One link, nothing after it: a code-like edit or a quote is
+                                # repaired away, never published (#3784).
+                                "pattern": "^https?://[^\\s\"'`]+$",
                             },
                         },
+                        "additionalProperties": False,
                     },
                 },
                 "required": ["title", "severity", "source"],
+                # The case page of a ctem_case finding is written by the platform from the
+                # run's own case reads, never taken from the model (#3784).
+                "x-xtm-case-link": {"when": {"source": "ctem_case"}, "field": "source_ref"},
             },
         },
         "cross_product_insight": {
