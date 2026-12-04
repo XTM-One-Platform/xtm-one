@@ -627,6 +627,11 @@ async def emit_delegation_completion_events(
                 scope=(spec.get("scope") or "global").strip() or "global",
                 payload=payload,
                 chain_depth=int(spec.get("chain_depth") or 1),
+                # Frozen when the spec was stamped: the origin flow run may
+                # be gone by now. A spec stamped before that is judged by it.
+                carries_private_work=(
+                    bool(spec["carries_private_work"]) if "carries_private_work" in spec else None
+                ),
             )
             emitted += 1
         except Exception as exc:

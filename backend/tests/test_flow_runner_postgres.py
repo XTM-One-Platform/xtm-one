@@ -4128,6 +4128,13 @@ async def test_on_delegate_completion_join_carries_the_result(monkeypatch):
             specs = (task.metadata_json or {}).get("flow_completion_emissions")
             assert specs and specs[0]["scope"] == "run"
             assert specs[0]["run_id"] == str(run.id)
+            # The agent node's turn read the user's lane: the spec keeps that
+            # for the completion, which the origin run row may not outlive.
+            assert specs[0]["carries_private_work"] is True
+            run.trigger_context = {
+                k: v for k, v in run.trigger_context.items() if k != "private_memory_lane"
+            }
+            await session.commit()
 
             # The background task ends: the terminal transition fires the
             # completion event with the RESULT.
@@ -4143,6 +4150,8 @@ async def test_on_delegate_completion_join_carries_the_result(monkeypatch):
                 )
             ) == 1
             await session.commit()
+            event = await session.scalar(select(FlowEvent))
+            assert event.carries_private_work is True
 
             outcome2 = await FlowWalker(session, run, user).run_burst()
             await session.commit()

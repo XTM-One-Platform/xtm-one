@@ -3367,6 +3367,8 @@ class FlowWalker:
                 continue
         if not task_ids:
             return
+        from app.services.assignment_engine import PRIVATE_MEMORY_LANE_CONTEXT
+
         chain_depth = (
             int((self.run.trigger_context or {}).get("chain_depth") or 0) + 1
         )
@@ -3379,6 +3381,9 @@ class FlowWalker:
                 "flow_id": str(self.run.flow_id),
                 "user_id": str(self.user.id),
                 "chain_depth": chain_depth,
+                # Frozen now: the task outlives this run, whose row may be
+                # deleted with its flow before the completion is emitted.
+                "carries_private_work": bool((self.run.trigger_context or {}).get(PRIVATE_MEMORY_LANE_CONTEXT)),
             }
             for cfg in configs
             if cfg.get("event_type_id")
