@@ -21,7 +21,7 @@ vi.mock("@/hooks/useFeatureFlag", () => ({
   }),
 }));
 
-import { FeatureFlagGate } from "@/components/FeatureFlagGate";
+import { FeatureFlagGate } from "../App";
 import FiligranExperience from "./FiligranExperience";
 
 describe("FiligranExperience", () => {
