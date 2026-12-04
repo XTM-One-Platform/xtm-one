@@ -67,7 +67,7 @@ A change is `{op, target, value?}`; `op` comes from a closed catalog, never a fr
 | `set` | `persona`, `guardrails` | a text, at most the agent form's limit | `persona`, `guardrails` (exist) | 1 |
 | `set` | `skill:<id>` | a text, at most the skill form's limit | `skill_substitutes` (exists): the skill keeps its name and description, its content is the text | 1 |
 | `pin` | `persona`, `prompt:<id>`, `skill:<id>` | a stored version number | `persona`, `prompt_fragment`, `skill_versions` (exist) | 1 |
-| `remove` | `prompt:<id>`, `skill:<id>`, `prompts`, `skills` | | `prompt_fragment` rebuilt without it, `skill_ids_removed` (exist) | 1 |
+| `remove` | `persona`, `prompt:<id>`, `skill:<id>`, `prompts`, `skills` | | `persona` empty (the platform's default persona, as the placebo's no-target arm), `prompt_fragment` rebuilt without it, `skill_ids_removed` (exist) | 1 |
 | `remove` | `builtin_tool:<id>`, `custom_tool:<id>`, `mcp_server:<id>`, `knowledge_base:<id>`, `integration:<provider>`, `handover:<agent id>` | | one new key per kind, read where the turn assembles that kind (section 6.3) | 3 |
 | `placebo` | `persona`, `prompts`, `skills`, `skill:<id>` | | the placebo builder's text (`placebo_runs.py`) | 4 |
 
@@ -156,7 +156,7 @@ A run of a variant launch never reuses, whatever the evaluation's reuse setting.
 ### D13. The existing mechanisms (Q10)
 
 - **Model list**: unchanged (D2).
-- **Placebo comparison**: becomes the `placebo` and `remove` ops. "Compare with a placebo" stays as a preset that creates, for each target, a `placebo` variant and a `remove` variant, and launches them with its trials. Stored comparisons are **not migrated**: their runs keep `arm`, `placebo_*` and their comparison row, and the legacy card reads them; new comparisons are variant launches. Migrating frozen history buys nothing and risks it.
+- **Placebo comparison**: becomes the `placebo` and `remove` ops. "Compare with a placebo" stays as a preset that creates, for each target, a `placebo` variant and a `remove` variant (today's `placebo` and `no_target` arms, the persona included), and launches them with its trials. Stored comparisons are **not migrated**: their runs keep `arm`, `placebo_*` and their comparison row, and the legacy card reads them; new comparisons are variant launches. Migrating frozen history buys nothing and risks it.
 - **Platform Health experiments**: section 6.7.
 
 ## 4. Concepts
