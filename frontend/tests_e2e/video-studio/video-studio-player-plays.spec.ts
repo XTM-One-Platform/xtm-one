@@ -396,6 +396,9 @@ interface BoundaryJitter {
   /** Late frames by the part their video plays at this boundary: `out` (the scene leaving), `in` (the scene coming
    * in), `warm` (a later take warming up), so a repeat is put on the element that shows it (#3507, 4 Dec 2026). */
   repeatedBy: Record<string, number>;
+  /** Each late frame as part, film seconds from the boundary and the gap before it in ms (`out-0.120/83`), so the
+   * next reading puts a repeat on the instant it happens (#3507, e81d4bf5: out and in about even, cause unread). */
+  repeatAt: string[];
   /** `waits` by the same parts, `sound` for an element that presents no picture. */
   waitsBy: Record<string, number>;
   /** Film seconds from the boundary to the first frame the incoming scene's video presented in the window (null:
@@ -444,6 +447,7 @@ function jitter(log: JitterLog & { origin: number }, lines: Line[], from: number
     repeated: 0,
     repeatedClock: 0,
     repeatedBy: {} as Record<string, number>,
+    repeatAt: [] as string[],
     waitsBy: {} as Record<string, number>,
     inFirstFrameS: null as number | null,
     inTrace: [] as string[],
@@ -541,7 +545,10 @@ function jitter(log: JitterLog & { origin: number }, lines: Line[], from: number
     if (f.media < prev.media - FRAME_S / 2) b.backward += 1;
     else if (f.at - prev.at > 2 * FRAME_S * 1000 + 8 && f.at - prev.at < 1000) {
       b.repeated += 1;
-      bump(b.repeatedBy, roleAt(f.el, b.boundary));
+      const role = roleAt(f.el, b.boundary);
+      bump(b.repeatedBy, role);
+      const t = filmAt(f.at) as number;
+      b.repeatAt.push(`${role}${(t - b.boundary).toFixed(3)}/${Math.round(f.at - prev.at)}`);
     }
   }
   return out;
@@ -633,6 +640,9 @@ interface BoundaryBlink {
   dark: number;
   /** The outgoing scene shown again after the incoming one came in, or the incoming one before its start. */
   flashes: number;
+  /** Each dark frame as film seconds from the boundary, its mean grey and the floor (`0.083:41/96`), so a blink is put
+   * on the moment of the transition it falls in (#3507, e81d4bf5: zoom on nearly every case). */
+  darkAt: string[];
 }
 
 function blinks(
@@ -659,7 +669,7 @@ function blinks(
     };
     const before = nearest(b - 0.2);
     const after = nearest(b + JITTER_AFTER_S - 0.1);
-    const r: BoundaryBlink = { boundary: b, transition: tr.type, shots: 0, dark: 0, flashes: 0 };
+    const r: BoundaryBlink = { boundary: b, transition: tr.type, shots: 0, dark: 0, flashes: 0, darkAt: [] };
     out.push(r);
     if (!before || !after) return;
     const floor = Math.min(mean(before), mean(after));
@@ -673,7 +683,10 @@ function blinks(
       const inTransition = f >= b - edge && f <= b + tr.duration + edge;
       // A fade to black is dark, and a flash a flat white burst, by design inside their transition.
       const designed = inTransition && (tr.type === 'fade_black' || (tr.type === 'flash' && mean(t) >= floor));
-      if (!designed && (mean(t) < 0.5 * floor || (flat && spread(t) < 2))) r.dark += 1;
+      if (!designed && (mean(t) < 0.5 * floor || (flat && spread(t) < 2))) {
+        r.dark += 1;
+        r.darkAt.push(`${(f - b).toFixed(3)}:${Math.round(mean(t))}/${Math.round(floor)}`);
+      }
       if (!distinct || inTransition) return;
       const toOut = distance(t, before);
       const toIn = distance(t, after);
@@ -962,7 +975,7 @@ for (const network of ['unthrottled', 'fast-4g'] as const) {
       console.warn(`PLAYER-METRICS ${JSON.stringify(m)}`);
       const boundaries = jitter(probe, lines, from, m.played);
       const shaky = boundaries.filter(jittery);
-      type Count = Exclude<keyof BoundaryJitter, 'boundary' | 'repeatedBy' | 'waitsBy' | 'inFirstFrameS' | 'inTrace'>;
+      type Count = Exclude<keyof BoundaryJitter, 'boundary' | 'repeatedBy' | 'repeatAt' | 'waitsBy' | 'inFirstFrameS' | 'inTrace'>;
       const sum = (key: Count) => boundaries.reduce((n, b) => n + b[key], 0);
       const byPart = (key: 'repeatedBy' | 'waitsBy') => {
         const total: Record<string, number> = {};
@@ -980,6 +993,7 @@ for (const network of ['unthrottled', 'fast-4g'] as const) {
         repeated: sum('repeated'),
         repeatedClock: sum('repeatedClock'),
         repeatedBy: byPart('repeatedBy'),
+        repeatAt: boundaries.flatMap((b) => b.repeatAt.map((r) => `${b.boundary}:${r}`)).slice(0, 60),
         waitsBy: byPart('waitsBy'),
         inFirstFrameS: boundaries.map((b) => b.inFirstFrameS),
         inTrace: boundaries.map((b) => b.inTrace.slice(-20).join(' ')),
@@ -1004,6 +1018,7 @@ for (const network of ['unthrottled', 'fast-4g'] as const) {
         dark: seen.reduce((n, b) => n + b.dark, 0),
         flashes: seen.reduce((n, b) => n + b.flashes, 0),
         byTransition,
+        darkAt: blinked.map((b) => `${b.boundary}:${b.transition}[${b.darkAt.join(' ')}]`),
         thin: seen.filter((b) => b.shots < 10).length,
       };
       console.warn(`PLAYER-BLINKS ${JSON.stringify(blinkSummary)}`);
