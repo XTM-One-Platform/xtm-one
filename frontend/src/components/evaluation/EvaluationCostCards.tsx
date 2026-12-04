@@ -19,12 +19,14 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * `GET /evaluations/{id}/cost-summary`, which adds the runs up as the Activity tab's Cost
  * column does; hidden where the deployment hides cost data.
  */
-import { Coins, Layers } from "lucide-react";
+import type { ComponentProps } from "react";
+import { Icon } from "@filigran/design-system";
 import { DiffBadge } from "@/components/ui/diff-badge";
 import { InfoLabel } from "@/components/ui/info-tip";
 import { StatCard } from "@/components/ui/stat-card";
 import { useEvaluationCostSummary } from "@/hooks/api/useEvaluationApi";
 import { useCostDataAvailability } from "@/hooks/useCostDataAvailability";
+import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { useFormatter } from "@/i18n";
 import { EVALUATION_TRIGGER_LABELS } from "@/lib/constants";
 import { formatTimeAgo } from "@/lib/relative-time";
@@ -40,10 +42,27 @@ const COST_CARD_NOTES = {
   partial: "Only {priced} of the {entries} entries counted have a recorded cost: the total adds up those.",
 } as const;
 
+/** A card glyph, rendered by the library <Icon name> (no direct lucide-react import). */
+const cardGlyph = (name: ComponentProps<typeof Icon>["name"]) =>
+  (({ className }: { className?: string }) => <Icon name={name} size={16} className={className} aria-hidden />) as unknown as ComponentProps<
+    typeof StatCard
+  >["icon"];
+// The library has no coin: a price tag for the cost, a stack for the batch.
+const TotalGlyph = cardGlyph("tag");
+const BatchGlyph = cardGlyph("layers");
+
 /** The change from `previous` to `current` as a ratio, or `null` when there is no base to read it against. */
 function costChange(current: number | null, previous: number | null | undefined): number | null {
   if (current === null || previous === null || previous === undefined || previous <= 0) return null;
   return (current - previous) / previous;
+}
+
+/** A change as a signed whole percent ("+12%", "-8%", "0%"). The sign stays outside the
+ *  shared formatter, as `DiffBadge` adds it outside its own, and follows the rounded figure. */
+function signedPercent(change: number, percent: (rate: number) => string): string {
+  const rounded = Math.round(Math.abs(change) * 100);
+  const sign = rounded === 0 ? "" : change > 0 ? "+" : "-";
+  return `${sign}${percent(Math.abs(change))}`;
 }
 
 export function EvaluationCostCards({ evaluationId }: { evaluationId: string }) {
@@ -54,6 +73,7 @@ export function EvaluationCostCards({ evaluationId }: { evaluationId: string }) 
 
 function CostCards({ evaluationId }: { evaluationId: string }) {
   const { t_i18n, intl } = useFormatter();
+  const nf = useNumberFormat();
   const { data } = useEvaluationCostSummary(evaluationId);
   if (!data || data.masked || !data.total || data.runs === 0) return null;
 
@@ -73,7 +93,7 @@ function CostCards({ evaluationId }: { evaluationId: string }) {
   return (
     <div className="grid gap-4 md:grid-cols-2">
       <StatCard
-        icon={Coins}
+        icon={TotalGlyph}
         label="Total cost"
         value={amount(total)}
         exact={exactCost(total.total, intl.locale)}
@@ -96,7 +116,7 @@ function CostCards({ evaluationId }: { evaluationId: string }) {
         }
       />
       <StatCard
-        icon={Layers}
+        icon={BatchGlyph}
         label="Last batch cost"
         value={last ? amount(last.cost) : t_i18n("N/A")}
         exact={last ? exactCost(last.cost.total, intl.locale) : undefined}
@@ -129,7 +149,7 @@ function CostCards({ evaluationId }: { evaluationId: string }) {
                   {change === null
                     ? t_i18n("vs the previous batch")
                     : t_i18n("{change} vs the previous batch", {
-                        change: intl.formatNumber(change, { style: "percent", maximumFractionDigits: 0, signDisplay: "exceptZero" }),
+                        change: signedPercent(change, nf.percent),
                       })}
                 </span>
               </div>

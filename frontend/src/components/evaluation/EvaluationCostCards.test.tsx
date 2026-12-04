@@ -67,6 +67,13 @@ describe("EvaluationCostCards", () => {
     expect(screen.getByText("-50% vs the previous batch")).toBeTruthy();
   });
 
+  it("writes a change that rounds to nothing without a sign", async () => {
+    serve(summary({ last_batch: batch(2.001), previous_batch: batch(2) }));
+    renderWithProviders(<EvaluationCostCards evaluationId="e-1" />);
+
+    expect(await screen.findByText("0% vs the previous batch")).toBeTruthy();
+  });
+
   it("says there is nothing to compare with before a second batch has finished", async () => {
     serve(summary({ previous_batch: null }));
     renderWithProviders(<EvaluationCostCards evaluationId="e-1" />);
