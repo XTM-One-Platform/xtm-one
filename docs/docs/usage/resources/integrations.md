@@ -119,6 +119,17 @@ OVHcloud publishes no usage or key-management API for AI Endpoints: the calls an
 
 The integration ships a ready-made **dashboard** of its models and prices - chat and embedding models, vendors, context windows, output caps, input and output prices, the full catalog - created from its `Overview` like Abliteration's (see [Custom dashboards](../custom-dashboards.md#dashboards-shipped-with-an-integration)). Its read tool can also be given to an agent. The integration's `Overview` says whether the platform runs on it, as for OpenRouter.
 
+### Filigran AI Gateway
+
+The Filigran AI Gateway integration shows what this platform consumes on the Filigran AI Gateway, the gateway the **Filigran AI Gateway LLM provider** runs on, as its customer: no gateway administrator account is needed. It takes the **gateway URL** (https; a `/v1` suffix is removed) and, only when the gateway gave this platform an API token (`gwt_...`) instead of trusting its identity, that **API token** (masked, never shown again). The integration is connected as soon as its URL is set. `Test connection` reads a day of usage.
+
+The gateway decides whose calls it reports from the credential alone, so no other customer's usage can be read:
+
+- without an API token, the platform signs each request with its own identity, as the LLM provider does; the gateway operator must have registered the platform's URL as a trusted issuer. `Usage` opens on **My usage**: your own calls through the gateway. An administrator, on a company-managed integration or one they own, also sees **Whole platform**: every call of the platform;
+- with an API token, the gateway counts every call made with it as one caller: `Usage` shows the token's calls only, to the people who manage the integration.
+
+`Usage` gives, over the last 7, 30 or 90 days, the requests, errors, input and output tokens, the cost as the gateway prices it, the cost per day and the usage per model. `Models` lists the models the gateway offers you, with their type, context window, the uses they are the default for, and their retirement date when the provider retires them. Everyone who sees the integration has both pages.
+
 ### LM Studio
 
 The LM Studio integration connects an LM Studio server (0.4 or later). When the platform can reach the server - an LM Studio on the same machine or the same network - leave `Route through relay` on `Direct`: the platform calls the server itself. When it cannot, route the integration through a relay group, and every request leaves from a relay installed next to the server (see [Relays](relays.md)). It takes the **server URL** as the platform, or the relay, reaches it (for example `http://gpu-host:1234`, or `http://host.docker.internal:1234` for an LM Studio running on the machine that hosts the platform's containers; a `/v1` suffix is removed) and, only when *Require Authentication* is on in LM Studio's server settings, an **API token** (masked, never shown again). The integration is connected as soon as its server URL is set. `Test Connection` lists the server's models, on the integration's route.

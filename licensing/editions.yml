@@ -803,6 +803,7 @@ ce:
   - frontend/src/lib/commands
   - frontend/src/pages/dashboard
   - frontend/src/pages/integration-detail/abliteration
+  - frontend/src/pages/integration-detail/ai-gateway-usage
   - frontend/src/pages/integration-detail/lmstudio
   - frontend/src/pages/integration-detail/meragpt
   - frontend/src/pages/integration-detail/ovhcloud-ai-endpoints
