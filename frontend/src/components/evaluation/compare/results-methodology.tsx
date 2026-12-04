@@ -161,7 +161,7 @@ export function useMethodology({ evaluationName, evaluation, runs, cells, metric
     },
     {
       term: t_i18n("Runs"),
-      text: t_i18n("{count, plural, =0 {No completed run} one {The # completed run} other {The # completed runs}} of “{name}” (its 50 newest at most); placebo comparison runs are left out. A launch is the runs started in the same minute by the same trigger.", {
+      text: t_i18n("{count, plural, =0 {No completed run} one {The # completed run} other {The # completed runs}} of “{name}” (its 50 newest at most); placebo comparison runs are left out. A launch is the runs started together; runs recorded before launches were tracked are grouped by the minute they started and their trigger.", {
         count: runs.length, name: evaluationName,
       }),
     },

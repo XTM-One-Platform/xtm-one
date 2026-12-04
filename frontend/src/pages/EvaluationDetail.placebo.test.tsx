@@ -227,7 +227,7 @@ describe("the evaluation page explains itself", () => {
     fireEvent.focus(await screen.findByText("Manual"));
     const tip = (await screen.findByRole("tooltip")).textContent;
     expect(tip).toContain("Started on request");
-    expect(tip).toContain("same minute");
+    expect(tip).toContain("Runs launched together are listed together");
   });
 
   it("explains a disabled Run to a keyboard user when no output family is set", async () => {

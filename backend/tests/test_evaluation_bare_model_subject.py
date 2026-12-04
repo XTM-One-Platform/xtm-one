@@ -565,6 +565,8 @@ async def test_an_import_stores_one_run_and_stages_its_scoring():
     ]
     assert imported.status_code == 200
     assert (run.status, run.model_id, run.execution_mode) == ("running", "ChatGPT app, GPT-5", IMPORTED_ANSWERS_EXECUTION_MODE)
+    # An import is a launch of its own (#3286).
+    assert run.launch_id is not None
     # A partial import says what it left out.
     assert (run.completed_entries, run.total_entries) == (1, 2)
     assert run.pinned_dataset_versions == {dataset_id: 1}
