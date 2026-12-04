@@ -600,6 +600,56 @@ def test_a_sibling_subdomain_is_never_taken_for_the_platform():
     assert guard_urls(text, ["https://octi.example"]) == text
 
 
+# ---------------------------------------------------------------------------
+# #3813: a platform link on a mangled sibling host (one label changed)
+# ---------------------------------------------------------------------------
+
+OCTI = "https://ctem.octi.example.io"
+OAEV = "https://ctem.oaev.example.io"
+MANGLED = f"https://ctem.ono.example.io/dashboard/id/{UUID}"
+
+
+def _guard_value(value: object, bases: list[str]) -> tuple[object, bool]:
+    ctx = url_guard._guard_context(bases, conversation_id=None, run_id=None)
+    return url_guard._guard_json_value(value, ctx)
+
+
+@pytest.mark.parametrize("url", [f'{MANGLED}".replace("ctem.ono', MANGLED])
+def test_a_sibling_host_link_is_rebuilt_on_the_one_platform_base(url: str) -> None:
+    assert _guard_value({"url": url}, [OCTI]) == ({"url": f"{OCTI}/dashboard/id/{UUID}"}, True)
+    assert guard_urls(f"See {url} now", [OCTI]).startswith(f"See {OCTI}/dashboard/id/{UUID}")
+
+
+@pytest.mark.parametrize("url", [f'{MANGLED}".replace("ctem.ono', MANGLED])
+def test_a_sibling_host_link_two_bases_could_explain_is_dropped_or_demoted(url: str) -> None:
+    assert _guard_value({"label": "A", "url": url}, [OCTI, OAEV]) == ({"label": "A"}, True)
+    assert guard_urls(f"[case]({MANGLED})", [OCTI, OAEV]) == "case"
+    assert guard_urls(f"See {MANGLED} now", [OCTI, OAEV]) == f"See `{MANGLED}` now"
+
+
+def test_an_openaev_route_on_a_sibling_host_is_rebuilt_on_the_openaev_base() -> None:
+    url = "https://ctem.oaew.example.io/admin/scenarios"
+    assert _guard_value({"url": url}, [OAEV]) == ({"url": f"{OAEV}/admin/scenarios"}, True)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://docs.other-domain.io/dashboard/x",
+        f"https://ctem.ono.other.io/dashboard/id/{UUID}",
+        "https://ctem.ono.example.io/blog/post",
+    ],
+)
+def test_an_external_host_or_a_sibling_without_a_platform_route_is_untouched(url: str) -> None:
+    assert _guard_value({"url": url}, [OCTI, OAEV]) == ({"url": url}, True)
+    assert guard_urls(f"See {url} now", [OCTI, OAEV]) == f"See {url} now"
+
+
+def test_a_registered_host_is_never_taken_for_a_sibling_of_another_base() -> None:
+    text = f"[x]({OAEV}/dashboard/id/{UUID})"
+    assert guard_urls(text, [OCTI, OAEV]) == text
+
+
 def test_a_structured_briefing_source_ref_is_repaired_or_dropped():
     base = "https://ctem.octi.example"
     payload = {
