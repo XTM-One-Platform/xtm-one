@@ -23013,5 +23013,20 @@
   "Last read {date} from": "Última lectura el {date} desde",
   "Read on {date} failed: {error}": "La lectura del {date} falló: {error}",
   "Each scheduled read also updates the non-custom prices.": "Cada lectura programada también actualiza los precios no personalizados.",
-  "Scheduled reads keep the model types and limits current; prices change only with Sync now.": "Las lecturas programadas mantienen al día los tipos y límites de los modelos; los precios solo cambian con Sincronizar ahora."
+  "Scheduled reads keep the model types and limits current; prices change only with Sync now.": "Las lecturas programadas mantienen al día los tipos y límites de los modelos; los precios solo cambian con Sincronizar ahora.",
+  "OVHcloud AI Endpoints": "OVHcloud AI Endpoints",
+  "The OVHcloud AI Endpoints provider the chat and the agents can run on, fed with this integration's API key and the chat models you offer below.": "El proveedor OVHcloud AI Endpoints en el que pueden ejecutarse el chat y los agentes, alimentado con la clave de API de esta integración y los modelos de chat que ofrezca a continuación.",
+  "The OVHcloud AI Endpoints provider the chat and the agents can run on, fed with this integration's API key.": "El proveedor OVHcloud AI Endpoints en el que pueden ejecutarse el chat y los agentes, alimentado con la clave de API de esta integración.",
+  "Offer the chat models you want below, then create the provider. It keeps a copy of this integration's API key, replaced whenever the key is replaced here.": "Ofrezca a continuación los modelos de chat que desee y cree el proveedor. Guarda una copia de la clave de API de esta integración, que se sustituye cada vez que se sustituye la clave aquí.",
+  "Pick an OVHcloud AI Endpoints provider": "Elija un proveedor OVHcloud AI Endpoints",
+  "OVHcloud AI Endpoints LLM provider created": "Proveedor LLM OVHcloud AI Endpoints creado",
+  "Speech, image or other": "Voz, imagen u otro",
+  "Writes text: the platform provider can offer it to the chat and the agents.": "Escribe texto: el proveedor de la plataforma puede ofrecerlo al chat y a los agentes.",
+  "Reads text and writes none: pick it in Settings > AI and models as the embedding model of the platform provider.": "Lee texto y no escribe: elíjalo en Ajustes > IA y modelos como modelo de embedding del proveedor de la plataforma.",
+  "Serves speech, images or text-to-speech on its own route: the platform provider does not offer it.": "Sirve voz, imágenes o texto a voz en su propia ruta: el proveedor de la plataforma no lo ofrece.",
+  "Embeddings only": "Solo embeddings",
+  "Not for chat": "No para chat",
+  "Date added": "Fecha de incorporación",
+  "The open models OVHcloud AI Endpoints serves from Europe, priced per million tokens. Chat models answer on the OpenAI-compatible chat completions route; embedding models are picked in Settings > AI and models.": "Los modelos abiertos que OVHcloud AI Endpoints sirve desde Europa, con precio por millón de tokens. Los modelos de chat responden en la ruta chat completions compatible con OpenAI; los modelos de embedding se eligen en Ajustes > IA y modelos.",
+  "Enter an OVHcloud AI Endpoints API key (Public Cloud project > AI Endpoints > API keys). Open models and embedding models hosted by OVHcloud in Europe.": "Introduzca una clave de API de OVHcloud AI Endpoints (proyecto Public Cloud > AI Endpoints > Claves de API). Modelos abiertos y modelos de embedding alojados por OVHcloud en Europa."
 }

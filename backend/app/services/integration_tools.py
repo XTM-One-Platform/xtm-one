@@ -147,6 +147,7 @@ from app.integrations.providers.opencrq import build_tools as opencrq_tools
 from app.integrations.providers.opencrq.procedure_manifest import PROBE, Manifest, ProbeLater
 from app.integrations.providers.opencti import build_tools as opencti_tools
 from app.integrations.providers.ovhcloud import build_tools as ovhcloud_tools
+from app.integrations.providers.ovhcloud_ai_endpoints import build_tools as ovhcloud_ai_endpoints_tools
 from app.integrations.providers.pagerduty import build_tools as pagerduty_tools
 from app.integrations.providers.pennylane import build_tools as pennylane_tools
 from app.integrations.providers.perk import build_tools as perk_tools
@@ -1092,6 +1093,8 @@ PROVIDER_TOOLS = {
     "lmstudio": lmstudio_tools,
     # The MeraGPT catalog and requests behind its console and shipped dashboard: read tools only.
     "meragpt": meragpt_tools,
+    # The OVHcloud AI Endpoints catalog behind its console and shipped dashboard: a read tool only.
+    "ovhcloud_ai_endpoints": ovhcloud_ai_endpoints_tools,
     "misp": misp_tools,
     "mitre_atlas": mitre_atlas_tools,
     "mitre_attack": mitre_attack_tools,

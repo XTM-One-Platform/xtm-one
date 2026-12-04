@@ -85,6 +85,7 @@ from app.llm.ollama_provider import OllamaProvider
 from app.llm.openai_compat import gateway_upstream_refusal
 from app.llm.openai_provider import OpenAIProvider
 from app.llm.openrouter_provider import OpenRouterProvider
+from app.llm.ovhcloud_ai_endpoints_provider import OVHcloudAIEndpointsProvider
 from app.llm.provider_access import (
     ProviderNotUsableError,
     ProviderRouting,
@@ -965,6 +966,7 @@ PROVIDER_MAP = {
     # Model accounts an integration of the same name can also feed (``integration_llm_provider``).
     AbliterationProvider.provider_name: AbliterationProvider,
     MeraGPTProvider.provider_name: MeraGPTProvider,
+    OVHcloudAIEndpointsProvider.provider_name: OVHcloudAIEndpointsProvider,
     # Keyed by its own name: an integration of that name feeds it (``integration_fed_only``).
     LMStudioProvider.provider_name: LMStudioProvider,
 }

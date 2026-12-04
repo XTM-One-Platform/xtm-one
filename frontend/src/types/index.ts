@@ -13773,6 +13773,39 @@ export interface OpenRouterOverview {
   adoptable_providers: { id: string; display_name: string | null; default_model: string | null }[];
 }
 
+// ── OVHcloud AI Endpoints console (`/integrations/:id/ovhcloud-ai-endpoints/...`) ─
+
+export interface OVHcloudAIEndpointsConsoleError {
+  code: string;
+  message: string;
+}
+
+export interface OVHcloudAIEndpointsOverview extends IntegrationFeedStatus {
+  has_api_key: boolean;
+  /** `null` when there is no key, or the check failed (`key_error` says why). */
+  key_valid: boolean | null;
+  key_error: OVHcloudAIEndpointsConsoleError | null;
+}
+
+/**
+ * Read from the shape of the model's `/v1/models` entry (the listing names no
+ * type): `chat` writes text, `embedding` reads text only, `other` serves
+ * speech, images or text-to-speech.
+ */
+export type OVHcloudAIEndpointsModelKind = "chat" | "embedding" | "other";
+
+export interface OVHcloudAIEndpointsModel {
+  id: string;
+  owned_by: string | null;
+  kind: OVHcloudAIEndpointsModelKind;
+  context_window: number | null;
+  max_output_tokens: number | null;
+  input_per_million: number | null;
+  output_per_million: number | null;
+  /** When OVHcloud added the model (`YYYY-MM-DD`). */
+  created: string | null;
+}
+
 // ── MeraGPT console (`/integrations/:id/meragpt/...`) ─────────────────────────
 
 export interface MeraGPTConsoleError {

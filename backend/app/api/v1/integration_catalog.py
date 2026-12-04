@@ -973,6 +973,40 @@ PROVIDER_CATALOG = {
             ),
         },
     },
+    # --- Open models hosted in Europe: the account behind the platform's OVHcloud AI Endpoints LLM provider ---
+    "ovhcloud_ai_endpoints": {
+        "name": "OVHcloud AI Endpoints",
+        "description": (
+            "Open models (gpt-oss, Qwen, Mistral, Llama, DeepSeek...) and embedding models hosted by "
+            "OVHcloud in Europe, behind one OpenAI-compatible API. Browse the catalog with each model's "
+            "vendor, prices and context window, feed the platform's OVHcloud AI Endpoints LLM provider "
+            "with the models you pick, and open the ready-made OVHcloud AI Endpoints dashboard in the "
+            "Dashboard Studio."
+        ),
+        "logo": "/logos/ovhcloud.svg",
+        "category": "integration",
+        "integration_category": "ai_models",
+        "integration_types": ["llm"],
+        "auth_type": "api_key",
+        "fields": ["api_key"],
+        "setup_guide": {
+            "title": "OVHcloud AI Endpoints Setup",
+            "url": "https://www.ovhcloud.com/en/public-cloud/ai-endpoints/",
+            "steps": [
+                "Sign in to the OVHcloud Control Panel and open a Public Cloud project with a payment method (a project in Discovery mode cannot use AI Endpoints).",
+                "Open AI > AI Endpoints > API keys and create an API key (a name, and an expiration date if you want one).",
+                "Copy the key (it is shown once) and paste it as the API key.",
+                "Open the integration's Models tab to feed the platform's OVHcloud AI Endpoints LLM provider, or create the OVHcloud AI Endpoints dashboard from its Overview tab.",
+            ],
+            "notes": (
+                "AI Endpoints bills per token on the Public Cloud project. OVHcloud publishes no usage or "
+                "key-management API for it: the calls and tokens per model are read in the project's "
+                "AI Endpoints > Metrics tab, and keys are created and revoked there. A key allows 400 "
+                "requests per minute per model. Feeding the platform LLM provider is for an admin, from a "
+                "company-managed integration; its embedding models are picked in Settings > AI and models."
+            ),
+        },
+    },
     # --- Model gateway: the account behind the platform's OpenRouter LLM provider ---
     "openrouter": {
         "name": "OpenRouter",

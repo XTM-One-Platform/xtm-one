@@ -430,6 +430,27 @@ async def test_provider_connectivity(
             return {"status": "error", "message": f"{name} connection failed"}
         return {"status": "ok", "message": f"{name} is connected (API key verified)"}
 
+    # OVHcloud AI Endpoints: the model listing answers without a key but
+    # refuses a key it does not accept (401 / 403), so reading it with the key
+    # checks the key and spends nothing (``ovhcloud_ai_endpoints.check_key``).
+    if provider == "ovhcloud_ai_endpoints":
+        from app.integrations.providers import ovhcloud_ai_endpoints
+
+        api_key = (token or "").strip()
+        if not api_key:
+            return {"status": "error", "message": "Missing API key"}
+        try:
+            await ovhcloud_ai_endpoints.check_key(api_key)
+        except ovhcloud_ai_endpoints.OVHcloudAIEndpointsError as exc:
+            if exc.kind == "auth":
+                return {"status": "error", "message": "The API key was refused - it may be invalid, revoked or expired"}
+            return {"status": "error", "message": f"{name}: {exc.public_message}"}
+        except Exception:
+            # The endpoint never raises; the reason goes to the log only.
+            logger.warning("OVHcloud AI Endpoints connectivity check failed", exc_info=True)
+            return {"status": "error", "message": f"{name} connection failed"}
+        return {"status": "ok", "message": f"{name} is connected (API key verified)"}
+
     # CrowdSec uses two independent x-api-key credentials: the CTI API key
     # (api_key_enc -> ``token``) and an optional Service API key
     # (extra_config.service_api_key). Validate whichever is configured - the
