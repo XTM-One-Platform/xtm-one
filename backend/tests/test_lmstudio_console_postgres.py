@@ -180,7 +180,7 @@ async def test_the_console_follows_the_manage_rule_and_the_server_holder_changes
         await session.commit()
         iid = str(integration.id)
 
-        for user, holder in ((owner, True), (editor, False), (group_editor, False)):
+        for user, holder in ((owner, True), (admin, True), (editor, False), (group_editor, False)):
             overview = await console.get_overview(iid, user=user, db=session, _ai_gate=None)
             assert (overview.can_manage_server, overview.can_link_provider) == (holder, False), user.full_name
             assert (overview.routed, overview.base_url, overview.has_api_token) == (True, "http://gpu-host:1234", True)
@@ -192,18 +192,9 @@ async def test_the_console_follows_the_manage_rule_and_the_server_holder_changes
             ("http://gpu-host:1234", _TOKEN, relays.id)
         }
         # A read-only grantee sees the integration, not its server: 403. A
-        # stranger, or an admin it is not shared with, does not see it at all:
-        # the unknown id's 404.
+        # stranger does not see it at all: the unknown id's 404.
         assert await _status(console.get_overview(iid, user=reader, db=session, _ai_gate=None)) == 403
         assert await _status(console.get_models(iid, user=stranger, db=session, _ai_gate=None)) == 404
-        assert await _status(console.get_overview(iid, user=admin, db=session, _ai_gate=None)) == 404
-        # Shared at ``config``, an admin manages it as any editor does, without
-        # holding the server.
-        integration.shared_user_ids = [*integration.shared_user_ids, str(admin.id)]
-        integration.shared_user_permissions = {**integration.shared_user_permissions, str(admin.id): "config"}
-        await session.commit()
-        overview = await console.get_overview(iid, user=admin, db=session, _ai_gate=None)
-        assert overview.can_manage_server is False
 
         load = LoadRequest(model="qwen/qwen3-4b", context_length=8192)
         for user in (editor, group_editor):

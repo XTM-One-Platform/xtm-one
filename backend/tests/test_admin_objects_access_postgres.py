@@ -4,12 +4,9 @@ Administration > Objects lists colleagues' private copies of every library type
 (``api/v1/admin_objects.py`` ``ENTITY_MAP``) and each row opens that type's own
 detail page. Agent tools deliberately keep three-tier visibility for an admin;
 the REST routes behind those pages must not: the admin opens, edits and
-deletes an object owned by another user and shared with nobody. Integrations
-are the exception: Objects lists a colleague's personal integration, and the
-admin opens it only when it is shared with them, like anyone
-(``Integration.admin_reaches_personal_rows``). Driven through the real routers
-against real PostgreSQL, as the admin and, for contrast, as a non-admin
-stranger who must see nothing.
+deletes an object owned by another user and shared with nobody. Driven through
+the real routers against real PostgreSQL, as the admin and, for contrast, as a
+non-admin stranger who must see nothing.
 
 ``integration``-marked and skips when PostgreSQL is unreachable, like its
 neighbours; the temporary database is the shared ``tests/scratch_database.py``.
@@ -124,6 +121,14 @@ OBJECT_TYPES = (
         lambda _: {"name": "renamed_by_admin"},
     ),
     ObjectType(
+        "integration",
+        "/api/v1/integrations",
+        integrations.router,
+        lambda owner: Integration(provider="rss", name="Private feed", user_id=owner),
+        "PUT",
+        lambda _: {"name": "Renamed by admin"},
+    ),
+    ObjectType(
         "presentation",
         "/api/v1/presentations",
         presentations.router,
@@ -220,35 +225,3 @@ async def test_an_admin_opens_modifies_and_deletes_a_colleague_s_private_object(
             deleted = await client.delete(url)
             assert deleted.status_code == 204, deleted.text
             assert (await client.get(url)).status_code == 404
-
-
-async def test_an_admin_opens_no_colleague_s_unshared_personal_integration() -> None:
-    """The one Objects type an admin reaches only through a share: the
-    unknown id's 404 on read, edit and delete, as for the stranger."""
-    async with scratch_database(
-        "objects_integration", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True
-    ) as scratch:
-        async with scratch.sessions() as db:
-            colleague = User(email="colleague@example.com", hashed_password="x", full_name="colleague", role="user")
-            admin = User(email="admin@example.com", hashed_password="x", full_name="admin", role="admin")
-            db.add_all([colleague, admin])
-            await db.flush()
-            row = Integration(provider="rss", name="Private feed", user_id=colleague.id)
-            db.add(row)
-            await db.commit()
-            url = f"/api/v1/integrations/{row.id}"
-
-        app = FastAPI()
-        app.include_router(integrations.router, prefix="/api/v1/integrations")
-
-        async def _get_db():
-            async with scratch.sessions() as session:
-                yield session
-                await session.commit()
-
-        app.dependency_overrides[deps.get_current_user] = lambda: admin
-        app.dependency_overrides[get_db] = _get_db
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-            for method, body in (("GET", None), ("PUT", {"name": "Renamed by admin"}), ("DELETE", None)):
-                response = await client.request(method, url, json=body)
-                assert response.status_code == 404, (method, response.text)

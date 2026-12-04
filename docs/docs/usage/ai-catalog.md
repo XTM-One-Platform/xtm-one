@@ -73,7 +73,7 @@ Agent detail pages show what the agent does and what it needs.
 You can review:
 
 - the agent persona
-- assigned integrations, one you cannot see by its provider only (in the download too)
+- assigned integrations
 - knowledge bases
 - MCP servers
 - custom tools

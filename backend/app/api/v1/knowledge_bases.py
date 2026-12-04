@@ -3242,19 +3242,18 @@ async def list_sync_sources(
 async def _assert_may_bind_integration(
     db: AsyncSession, user: User, integration: Any
 ) -> None:
-    """Who may bind *integration* to a sync source: its owner, or, when it is
-    company-managed, an admin or anyone who may see it.
+    """Who may bind *integration* to a sync source: an admin, its owner, or
+    anyone who may see it when it is company-managed.
 
     ``access_restricted`` narrows a company-managed integration to its user
     and group grants, so whoever binds one - the knowledge base's
-    owner or a co-manager - must be one of them, unless an admin. A
-    colleague's personal integration is never bound here, even when it is
-    shared, by an admin no more than by anyone.
+    owner or a co-manager - must be one of them. A colleague's
+    personal integration is never bound here, even when it is shared.
     """
-    if str(integration.user_id) == str(user.id):
+    if user.role == "admin" or str(integration.user_id) == str(user.id):
         return
-    if integration.is_company_managed and (
-        user.is_admin or await integration_visible_to_user(db, integration.id, user.id)
+    if integration.is_company_managed and await integration_visible_to_user(
+        db, integration.id, user.id
     ):
         return
     raise HTTPException(

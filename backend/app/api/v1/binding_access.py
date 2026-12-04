@@ -46,8 +46,7 @@ is allowed when it is:
 - on a company-managed agent, a company-managed resource where the agent's own
   bindings require one (MCP servers, integrations);
 - otherwise a resource the writer can see (three-tier; admins bypass, as they
-  do for the agent's bindings, except on another person's personal
-  integration: ``helpers.admin_reaches_personal_rows``).
+  do for the agent's bindings).
 
 Entries the row already holds are never re-checked, so a row that carries a
 stale id (a resource unshared since, an older import) keeps saving. A refusal

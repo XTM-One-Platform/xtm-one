@@ -3,11 +3,10 @@ PostgreSQL; a duplicate and agent writes check the work-item owners.
 
 The real REST handlers, the agent-builder tools, the import pipeline, the
 duplicate and template instantiation run here against real rows, so the
-three-tier predicate - an admin's reach to every company-managed integration
-(the agent tools' under ``AGENT_TOOLS_STRICT_ADMIN_ACCESS`` too, and to no
-personal one by role), the per-user and group grants and ``access_restricted``
-- is PostgreSQL's own answer. Every writer is a NON-admin unless named
-otherwise.
+three-tier predicate - its admin short-circuit (the agent tools' under
+``AGENT_TOOLS_STRICT_ADMIN_ACCESS`` too), the per-user and group grants and
+``access_restricted`` - is PostgreSQL's own answer. Every writer is a
+NON-admin unless named otherwise.
 Same scratch-database recipe as ``test_binding_additions_postgres.py``.
 """
 
@@ -274,20 +273,15 @@ async def test_worked_on_main_every_integration_the_writer_sees_saves():
             for key in VISIBLE
         }
         unpinned = await _create_assignment(sessions, w.member, w.member_agent, _trigger())
-        admin_board = await _create_assignment(
-            sessions, w.admin, w.member_agent, _trigger(w.ids["int_restricted_company"])
-        )
-        admin_hidden = await _refused(
-            _create_assignment(sessions, w.admin, w.member_agent, _trigger(w.ids["int_hidden"]))
+        admin_hidden = await _create_assignment(
+            sessions, w.admin, w.member_agent, _trigger(w.ids["int_hidden"])
         )
 
     for key, response in created.items():
         assert response.trigger_config["integration_id"] == w.ids[key]
     assert "integration_id" not in unpinned.trigger_config
-    # An admin names every company-managed integration, ``access_restricted``
-    # included, and a colleague's personal one only when it is shared with them.
-    assert admin_board.trigger_config["integration_id"] == w.ids["int_restricted_company"]
-    assert admin_hidden.detail == TRIGGER_INTEGRATION_REFUSED_DETAIL
+    # Admins may name any integration, as they may bind any.
+    assert admin_hidden.trigger_config["integration_id"] == w.ids["int_hidden"]
 
 
 @pytest.mark.asyncio
@@ -417,21 +411,20 @@ async def _seed_admin_agent(sessions, w: _World) -> tuple[uuid.UUID, uuid.UUID]:
 @pytest.mark.parametrize("strict", [False, True], ids=["default", "strict"])
 async def test_an_admins_builder_writes_take_the_agent_tools_admin_bypass(monkeypatch, strict):
     """``AGENT_TOOLS_STRICT_ADMIN_ACCESS`` holds an admin's agent to the
-    admin's three tiers; a REST admin write names every company-managed
-    integration, ``access_restricted`` included, in both modes, and a
-    colleague's unshared personal one in neither."""
+    admin's three tiers; a REST admin write names any integration in
+    both modes."""
     monkeypatch.setattr(settings, "agent_tools_strict_admin_access", strict)
     async with _temp_database() as sessions:
         w = await _seed(sessions)
         admin_agent, admin_wf = await _seed_admin_agent(sessions, w)
-        hidden = _trigger(w.ids["int_restricted_company"])
+        hidden = _trigger(w.ids["int_hidden"])
         created = await _builder_call(
             monkeypatch,
             sessions,
             w.admin,
             "create_assignment",
             agent_id=str(admin_agent),
-            name="Board mailbox",
+            name="Colleague mailbox",
             prompt="Triage",
             trigger_type="integration_event",
             trigger_config=json.dumps(hidden),
@@ -445,9 +438,6 @@ async def test_an_admins_builder_writes_take_the_agent_tools_admin_bypass(monkey
             trigger_config=json.dumps(hidden),
         )
         rest = await _create_assignment(sessions, w.admin, admin_agent, hidden)
-        personal = await _refused(
-            _create_assignment(sessions, w.admin, admin_agent, _trigger(w.ids["int_hidden"]))
-        )
         async with sessions() as session:
             names = set(
                 (
@@ -458,8 +448,7 @@ async def test_an_admins_builder_writes_take_the_agent_tools_admin_bypass(monkey
             )
             stored = await session.get(Assignment, admin_wf)
 
-    assert rest.trigger_config["integration_id"] == w.ids["int_restricted_company"]
-    assert personal.detail == TRIGGER_INTEGRATION_REFUSED_DETAIL
+    assert rest.trigger_config["integration_id"] == w.ids["int_hidden"]
     if strict:
         assert TRIGGER_INTEGRATION_REFUSED_DETAIL in str(created.content)
         assert TRIGGER_INTEGRATION_REFUSED_DETAIL in str(updated.content)
@@ -468,7 +457,7 @@ async def test_an_admins_builder_writes_take_the_agent_tools_admin_bypass(monkey
     else:
         assert not created.is_error, created.content
         assert "Nothing was saved" not in str(updated.content), updated.content
-        assert names == {"Company mailbox triage", "Board mailbox", "Mail triage"}
+        assert names == {"Company mailbox triage", "Colleague mailbox", "Mail triage"}
         assert stored.trigger_config == hidden
 
 
@@ -483,7 +472,6 @@ TEMPLATE_TRIGGERS = {
     "Team": "int_group",
     "Company": "int_company",
     "Hidden": "int_hidden",
-    "Board": "int_restricted_company",
 }
 UNPINNED = {"provider": "microsoft", "event": "new_email"}
 
@@ -557,9 +545,8 @@ async def test_a_rest_agent_from_a_template_keeps_only_the_trigger_integrations_
         admin = await _rest_create_from_template(sessions, w.admin, slug)
 
     _assert_template_triggers(member, w.ids, {"Own", "Team", "Company"})
-    # An admin keeps every company-managed integration, as on a REST trigger
-    # write, and no personal one that is not shared with them.
-    _assert_template_triggers(admin, w.ids, {"Company", "Board"})
+    # An admin keeps every integration that exists, as on a REST trigger write.
+    _assert_template_triggers(admin, w.ids, {"Own", "Team", "Company", "Hidden"})
 
 
 @pytest.mark.asyncio
@@ -567,7 +554,7 @@ async def test_a_rest_agent_from_a_template_keeps_only_the_trigger_integrations_
     ("who", "strict", "kept"),
     [
         ("member", False, {"Own", "Team", "Company"}),
-        ("admin", False, {"Company", "Board"}),
+        ("admin", False, {"Own", "Team", "Company", "Hidden"}),
         ("admin", True, {"Company"}),
     ],
     ids=["member", "admin-default", "admin-strict"],
@@ -662,19 +649,21 @@ async def test_an_import_keeps_only_the_trigger_integrations_the_importer_sees()
     assert len(warned) == 3
     for name in ("Hidden", "Restricted", "Elsewhere"):
         assert any(f"'{name}'" in warning for warning in warned)
-    # An admin keeps every company-managed integration here, as a trigger
-    # write does, and no personal one that is not shared with them; an id
-    # naming nothing is still dropped.
-    admin_kept = {"Company": "int_company", "Restricted": "int_restricted_company"}
+    # An admin keeps every integration that exists here, as a trigger write
+    # and the MCP servers of the same file do; an id naming nothing is
+    # still dropped.
+    admin_kept = {
+        "Own": "int_member",
+        "Team": "int_group",
+        "Company": "int_company",
+        "Hidden": "int_hidden",
+        "Restricted": "int_restricted_company",
+    }
     for name, key in admin_kept.items():
         assert admin_triggers[name]["integration_id"] == w.ids[key]
-    admin_left_out = ("Own", "Team", "Hidden", "Elsewhere")
-    for name in admin_left_out:
-        assert "integration_id" not in admin_triggers[name]
+    assert "integration_id" not in admin_triggers["Elsewhere"]
     admin_warned = [w_ for w_ in admin_import.warnings if "trigger integration" in w_]
-    assert len(admin_warned) == len(admin_left_out)
-    for name in admin_left_out:
-        assert any(f"'{name}'" in warning for warning in admin_warned)
+    assert len(admin_warned) == 1 and "'Elsewhere'" in admin_warned[0]
 
 
 # ---------------------------------------------------------------------------
@@ -716,33 +705,17 @@ async def test_a_member_copy_leaves_out_the_trigger_integration_and_owners_they_
 
 
 @pytest.mark.asyncio
-async def test_worked_on_main_the_owner_copies_as_before():
+@pytest.mark.parametrize("copier", ["owner", "admin"])
+async def test_worked_on_main_the_owner_and_admins_copy_as_before(copier):
     async with _temp_database() as sessions:
         w = await _seed(sessions)
-        response, copy, wf = await _duplicate(sessions, w.owner, w.shared_agent)
+        response, copy, wf = await _duplicate(sessions, getattr(w, copier), w.shared_agent)
         async with sessions() as session:
             source = await session.get(Agent, w.shared_agent)
 
     assert copy.work_item_owner_agent_ids == source.work_item_owner_agent_ids
     assert wf.trigger_config == _trigger(w.ids["int_owner"])
     assert response.warnings == []
-
-
-@pytest.mark.asyncio
-async def test_an_admin_copy_keeps_every_owner_and_leaves_out_an_unshared_personal_trigger_integration():
-    """Agents keep the admin's reach; the owner's personal mailbox is not
-    shared with the admin, so the copy leaves it out as a member's does."""
-    async with _temp_database() as sessions:
-        w = await _seed(sessions)
-        response, copy, wf = await _duplicate(sessions, w.admin, w.shared_agent)
-        async with sessions() as session:
-            source = await session.get(Agent, w.shared_agent)
-
-    assert copy.work_item_owner_agent_ids == source.work_item_owner_agent_ids
-    assert wf.trigger_config == {"provider": "microsoft", "event": "new_email"}
-    assert response.warnings == [
-        "1 assignment trigger integration of the original agent was not copied: you cannot use it."
-    ]
 
 
 # ---------------------------------------------------------------------------

@@ -31,10 +31,6 @@ may be shared ``read_only``. Both get this ONE projection:
 - no code of the custom tools that are not company-managed, unless the
   publisher's catalog switch includes it.
 
-Whoever reads it, manager or not, a bound integration travels by provider and
-type, with its name only when the reader can see that integration
-(:func:`visible_bound_integration_ids`).
-
 An export by a non-manager also leaves every variable's value out: disclosing
 the owner's values is a publishing choice, which the catalog download reflects
 and a shared agent never made.
@@ -68,7 +64,6 @@ from app.models.mcp_server import MCPServer
 from app.models.prompt import Prompt
 from app.models.user import User
 from app.services.agent_bindings import canonical_id
-from app.services.integration_credentials import visible_integration_ids
 
 
 def safe_uuids(ids: list | None) -> list[uuid.UUID]:
@@ -98,8 +93,8 @@ async def bindable_ids(
     to an audience (``access_restricted``) the installer is not in is not
     theirs to use, and a run uses a bound integration, server or tool without
     re-checking who owns the agent. The installer's three-tier visibility
-    decides, through the shared predicate (an admin sees every company-managed
-    row, as everywhere else); the caller copies, recreates or drops the rest.
+    decides, through the shared predicate (an admin sees everything, as
+    everywhere else); the caller copies, recreates or drops the rest.
     """
     uuids = safe_uuids([str(i) for i in (raw_ids or []) if i])
     if not uuids:
@@ -142,33 +137,6 @@ async def narrowed_ids(
     )
 
 
-async def visible_bound_integration_ids(
-    db: AsyncSession, agent: Agent, user: User, user_group_ids: list[str]
-) -> frozenset[str]:
-    """Ids of the integrations ``agent`` binds that ``user`` can see: the ones
-    whose name an export bundle or a catalog page may give them. The shared
-    integration rule decides, an admin's included (no colleague's personal
-    integration by role)."""
-    bindings = agent.integration_bindings
-    if not isinstance(bindings, dict):
-        return frozenset()
-    bound = [
-        str(raw)
-        for ids in bindings.values()
-        for raw in (ids if isinstance(ids, list) else [ids])
-        if raw
-    ]
-    return frozenset(
-        await visible_integration_ids(
-            db,
-            user.id,
-            bound,
-            user_group_ids=user_group_ids,
-            is_admin=bool(getattr(user, "is_admin", False)),
-        )
-    )
-
-
 async def omitted_personal_custom_tools(db: AsyncSession, agent: Agent) -> list[CustomTool]:
     """The custom tools the projection leaves out: the ones that are not
     company-managed, unless the publisher chose to include them.
@@ -205,9 +173,6 @@ async def build_reader_agent_bundle(
         await build_agent_export_bundle(
             db,
             agent,
-            named_integration_ids=await visible_bound_integration_ids(
-                db, agent, user, user_group_ids
-            ),
             omit_custom_tool_ids=frozenset(str(t.id) for t in omitted)
             | await _narrowed(CustomTool, agent.custom_tool_ids),
             omit_mcp_server_ids=await _narrowed(MCPServer, agent.mcp_server_ids),
@@ -253,17 +218,12 @@ async def build_agent_export_bundle(
     db: AsyncSession,
     agent: Agent,
     *,
-    named_integration_ids: frozenset[str] = frozenset(),
     omit_custom_tool_ids: frozenset[str] = frozenset(),
     omit_mcp_server_ids: frozenset[str] = frozenset(),
     omit_skill_ids: frozenset[str] = frozenset(),
     omit_prompt_ids: frozenset[str] = frozenset(),
 ) -> dict:
     """Assemble the native ``version: 3`` export bundle for ``agent``.
-
-    ``named_integration_ids`` are the bound integrations whose name the bundle
-    carries: the ones its reader can see (:func:`visible_bound_integration_ids`).
-    Every other bound integration travels by provider and type only.
 
     The ``omit_*`` ids leave those resources out entirely - their content and
     the variables only they reference. The catalog download passes the
@@ -380,10 +340,13 @@ async def build_agent_export_bundle(
                     )
                     integration = int_result.scalar_one_or_none()
                     if integration:
-                        entry = {"provider": provider_key, "type": integration.provider}
-                        if str(integration.id) in named_integration_ids:
-                            entry["name"] = integration.name
-                        integration_providers.append(entry)
+                        integration_providers.append(
+                            {
+                                "provider": provider_key,
+                                "name": integration.name,
+                                "type": integration.provider,
+                            }
+                        )
                 except (ValueError, AttributeError):
                     integration_providers.append({"provider": provider_key})
 

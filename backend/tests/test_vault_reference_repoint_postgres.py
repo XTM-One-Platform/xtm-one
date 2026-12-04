@@ -150,9 +150,6 @@ async def test_an_integration_repoint_waits_for_an_admin_reference_and_is_refuse
                 status="connected",
                 user_id=editor.id,
                 is_company_managed=False,
-                # The admin edits it through a share, as anyone would.
-                shared_user_ids=[str(admin.id)],
-                shared_user_permissions={str(admin.id): "config"},
                 api_key_enc=encrypt_value("literal-token"),
                 extra_config_enc=encrypt_value(json.dumps({"base_url": "https://api.github.com"})),
             )
