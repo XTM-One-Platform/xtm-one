@@ -219,6 +219,10 @@ interface JitterFrame {
   at: number;
   el: string;
   media: number;
+  /** Whether the viewer could see the video when it presented the frame: a take warmed up or prerolled in a hidden
+   * layer presents frames nobody sees (#3507, b5970d2d: the next scene's warm-up, 1.5 s before its own boundary,
+   * was read as a second, late element coming in at the boundary before it). */
+  shown: boolean;
 }
 /** One read of the editor's loop, every animation frame: the picture clock and the sound it plays. */
 interface JitterTick {
@@ -305,7 +309,11 @@ async function recordJitter(page: Page): Promise<void> {
         if (!rvfc) return;
         watched.add(video);
         const step: FrameCallback = (now, meta) => {
-          if (log.on) log.frames.push({ at: performance.timeOrigin + now, el: idOf(video), media: meta.mediaTime });
+          if (log.on) {
+            const seen = (video as unknown as { checkVisibility?: (o?: { visibilityProperty?: boolean }) => boolean }).checkVisibility;
+            const shown = video.isConnected && (seen ? seen.call(video, { visibilityProperty: true }) : true);
+            log.frames.push({ at: performance.timeOrigin + now, el: idOf(video), media: meta.mediaTime, shown });
+          }
           rvfc.call(video, step);
         };
         rvfc.call(video, step);
@@ -444,8 +452,10 @@ function jitter(log: JitterLog & { origin: number }, lines: Line[], from: number
     flips: 0,
   }));
   // Each video's frames on the film clock: what it does around a boundary tells its part there.
+  // Only the frames the viewer could see: a hidden layer's warm-up and preroll are neither late nor repeated.
+  const frames = log.frames.filter((f) => f.shown);
   const filmOf = new Map<string, number[]>();
-  for (const f of log.frames) {
+  for (const f of frames) {
     const t = filmAt(f.at);
     if (t === null) continue;
     const times = filmOf.get(f.el) ?? [];
@@ -522,7 +532,7 @@ function jitter(log: JitterLog & { origin: number }, lines: Line[], from: number
   }
   // Each video's presented frames: out of order, or after a gap past two frame periods while it plays on screen.
   const last = new Map<string, JitterFrame>();
-  for (const f of [...log.frames].sort((x, y) => x.at - y.at)) {
+  for (const f of [...frames].sort((x, y) => x.at - y.at)) {
     const prev = last.get(f.el);
     last.set(f.el, f);
     if (!prev) continue;
