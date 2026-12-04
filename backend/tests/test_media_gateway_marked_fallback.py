@@ -213,3 +213,37 @@ def test_settings_names_no_marked_fallback_that_is_the_default_in_use(gateway, m
     answer = asyncio.run(settings_api.media_models_in_use(user=SimpleNamespace(id=None), db=gateway.db)).model_dump()
     assert answer["image"]["model"] == "image-marked"
     assert answer["image_fallback"] is None
+
+
+def test_a_gateway_that_cannot_be_read_does_not_hide_the_next(gateway, monkeypatch):
+    broken = SimpleNamespace(id=uuid.uuid4(), provider=GATEWAY, display_name=None)
+    gateway.db.configs.insert(0, broken)
+
+    async def _cached(config):
+        if config is broken:
+            raise RuntimeError("The secret could not be read from its vault")
+        return gateway.provider
+
+    monkeypatch.setattr(router, "_cached_provider", _cached)
+    choice = asyncio.run(media_fallback.choice_for(gateway.db, IMAGE, user_id=None))
+    assert choice is not None and choice.provider_id == str(gateway.config.id)
+
+
+def test_settings_hides_the_marked_fallback_runtime_would_skip(gateway, monkeypatch):
+    """An in-use default with no provider id is the same model to ``media_fallback.same_model``."""
+
+    async def _ai(_db):
+        return True
+
+    async def _no_config_image(_db, *, user_id=None):
+        return SimpleNamespace(provider_name=GATEWAY), "image-marked"
+
+    async def _none(*_a, **_kw):
+        raise ValueError("none")
+
+    monkeypatch.setattr("app.services.ai_state.is_ai_enabled", _ai)
+    monkeypatch.setattr(router, "get_image_provider", _no_config_image)
+    monkeypatch.setattr(router, "get_speech_provider", _none)
+    answer = asyncio.run(settings_api.media_models_in_use(user=SimpleNamespace(id=None), db=gateway.db)).model_dump()
+    assert answer["image"]["provider_id"] is None
+    assert answer["image_fallback"] is None

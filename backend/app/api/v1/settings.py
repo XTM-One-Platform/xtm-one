@@ -3058,8 +3058,8 @@ async def media_models_in_use(
         choice = None
         if ps is not None and media_fallback.configured(ps, kind) is None:
             choice = await media_fallback.gateway_marked(db, ps, kind, user_id=user.id)
-        # The default itself is never its own fallback (``media_fallback._same``).
-        if choice and in_use and (in_use.model, in_use.provider_id) == (choice.model, choice.provider_id):
+        # The default itself is never its own fallback: named only when runtime would use it.
+        if choice and in_use and media_fallback.same_model(choice, in_use.model, in_use.provider_id):
             choice = None
         marked[f"{kind}_fallback"] = (
             AvailableModelItem(

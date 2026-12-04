@@ -95,7 +95,7 @@ def configured(ps: Any, kind: str) -> FallbackChoice | None:
     return FallbackChoice(kind, model, str(provider_id) if provider_id else None, voice)
 
 
-def _same(choice: FallbackChoice, model: str | None, provider_id: object) -> bool:
+def same_model(choice: FallbackChoice, model: str | None, provider_id: object) -> bool:
     """Whether *choice* is the model that just failed: never served again by itself."""
     if (model or "").strip() != choice.model:
         return False
@@ -115,14 +115,20 @@ async def gateway_marked(db: Any, ps: Any, kind: str, *, user_id: object) -> Fal
     try:
         configs = list((await db.execute(router.select_provider_configs())).scalars().all())
         routing = await router.provider_routing(db, user_id, configs)
-        default_id = getattr(ps, f"{kind}_provider_id", None)
-        listed = await router.gateway_default(
-            sorted(routing.team_first, key=lambda c: c.id != default_id), f"{kind}_fallback"
-        )
     except Exception as exc:
         logger.warning("Gateway %s fallback not read: %s", kind, format_exception_message(exc))
         return None
-    return FallbackChoice(kind, listed[2], str(listed[0].id)) if listed else None
+    default_id = getattr(ps, f"{kind}_provider_id", None)
+    # One gateway at a time: one that cannot be read never hides the next.
+    for config in sorted(routing.team_first, key=lambda c: c.id != default_id):
+        try:
+            listed = await router.gateway_default([config], f"{kind}_fallback")
+        except Exception as exc:
+            logger.warning("Gateway %s fallback not read: %s", kind, format_exception_message(exc))
+            continue
+        if listed:
+            return FallbackChoice(kind, listed[2], str(listed[0].id))
+    return None
 
 
 async def choice_for(db: Any, kind: str, *, user_id: object = None) -> FallbackChoice | None:
@@ -148,7 +154,7 @@ async def resolve_fallback(
     from app.llm import router
 
     choice = await choice_for(db, kind, user_id=user_id)
-    if choice is None or _same(choice, failed_model, failed_provider_id):
+    if choice is None or same_model(choice, failed_model, failed_provider_id):
         return None
     try:
         if kind == IMAGE:
