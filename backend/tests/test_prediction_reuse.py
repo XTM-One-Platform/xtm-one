@@ -396,8 +396,17 @@ _REUSE_TABLES = [
 
 @pytest.mark.integration
 @pytest.mark.asyncio
-async def test_the_lookup_skips_fallbacks_in_its_query_and_returns_the_valid_source_behind_them():
-    """Fallbacks are excluded in SQL, not only in Python: five newer ones would fill the five-row window."""
+@pytest.mark.parametrize(
+    "newer",
+    [
+        pytest.param({"execution_mode": FALLBACK_MODE}, id="fallbacks"),
+        pytest.param({"degraded": [{"kind": "budget_cut"}]}, id="degraded"),
+        pytest.param({"approval_required_tools": ["send_email"]}, id="held_for_approval"),
+    ],
+)
+async def test_the_lookup_skips_fallbacks_in_its_query_and_returns_the_valid_source_behind_them(newer):
+    """Rows that are never a source are excluded in SQL, not only in Python:
+    five newer ones would fill the five-row window."""
     async with scratch_database("reusefallback", tables=_REUSE_TABLES) as db, db.sessions() as s:
         user = User(email=f"u-{uuid.uuid4().hex[:8]}@x.io", full_name="A", hashed_password="x", role="admin")
         s.add(user)
@@ -416,20 +425,20 @@ async def test_the_lookup_skips_fallbacks_in_its_query_and_returns_the_valid_sou
         await s.flush()
         start = datetime.now(UTC) - timedelta(hours=1)
 
-        def _result(run, minutes, mode):
+        def _result(run, minutes, details):
             return EvaluationResult(
                 run_id=run.id,
                 agent_output="An answer",
                 score=90.0,
-                execution_details={"traces": [], "execution_mode": mode},
+                execution_details={"traces": [], "execution_mode": "full_loop", **details},
                 input_fingerprint="fp",
                 created_at=start + timedelta(minutes=minutes),
             )
 
-        valid = _result(runs[0], 0, "full_loop")
-        fallbacks = [_result(runs[1], 1 + i, FALLBACK_MODE) for i in range(5)]
-        unreadable = _result(runs[1], 10, FALLBACK_MODE)
-        s.add_all([valid, *fallbacks, unreadable])
+        valid = _result(runs[0], 0, {})
+        refused = [_result(runs[1], 1 + i, newer) for i in range(5)]
+        unreadable = _result(runs[1], 10, {"execution_mode": FALLBACK_MODE})
+        s.add_all([valid, *refused, unreadable])
         await s.commit()
         # Written around the ORM, whose serializer would repair the lone surrogate:
         # PostgreSQL cannot read this row's mode, so Python decides it.

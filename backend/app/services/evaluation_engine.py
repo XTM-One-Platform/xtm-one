@@ -2690,9 +2690,8 @@ async def _execute_agent_full_loop(
     if (pipeline_failure := pipeline_tool_failure(turn_error)) is not None:
         raise pipeline_failure
 
-    degraded = eval_result.get(DEGRADED_KEY)
-    if degraded_out is not None and isinstance(degraded, list):
-        degraded_out.extend(state for state in degraded if isinstance(state, dict))
+    if degraded_out is not None:
+        degraded_out.extend(eval_result.get(DEGRADED_KEY) or [])
 
     trace_id = eval_result.get("llm_trace_id")
     tool_names = eval_result.get("tool_names")
@@ -4292,8 +4291,9 @@ async def execute_evaluation_run(
                     )
 
                 # The tools whose calls were held, from the proposals
-                # the turn reported, never its text. A reused answer keeps its
-                # source's, recorded under the same setting.
+                # the turn reported, never its text. An answer with held calls
+                # is never a reuse source, so a reused answer has none: its
+                # source's list is read only as the belt.
                 if reused_details is not None:
                     held_tools = list(reused_details.get("approval_required_tools") or [])
                 else:

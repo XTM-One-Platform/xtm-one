@@ -37,7 +37,7 @@ from app.tools.base import (
     ToolCall,
     ToolDefinition,
 )
-from app.tools.run_budget import RunBudget
+from app.tools.run_budget import BudgetDimension, RunBudget
 
 # The forced-answer backstop retries any synthesis shorter than 100 chars
 # with a stronger prompt, so scripted final answers are realistically long.
@@ -164,10 +164,14 @@ async def test_cost_budget_blocks_tools_but_still_synthesises(_quiet_langfuse):
         tools=composite.all_tools,
         executor=composite,
         max_iterations=10,
-        budget=RunBudget(max_cost_usd=0.10, price=_price()),
+        budget=(budget := RunBudget(max_cost_usd=0.10, price=_price())),
     )
 
     assert response.content == "Synthesised within budget." + _PADDING
+    # A complete synthesis, but from the work done before the stop: the budget
+    # says so, whatever the stop reason.
+    assert budget.stopped_by is not None
+    assert budget.stopped_by.dimension is BudgetDimension.COST
     assert executed == ["lookup"], "the first iteration's work must still run"
     # First call offered the tool; the synthesis call is tool-free.
     assert llm.offered_tools == [_OFFERED, None]
@@ -198,10 +202,11 @@ async def test_cost_budget_too_small_for_synthesis_returns_digest(_quiet_langfus
         tools=composite.all_tools,
         executor=composite,
         max_iterations=10,
-        budget=RunBudget(max_cost_usd=0.05, price=_price()),
+        budget=(budget := RunBudget(max_cost_usd=0.05, price=_price())),
     )
 
     assert executed == ["lookup"]
+    assert budget.stopped_by is not None
     assert llm.calls == 1, "no LLM call may be issued once the budget is gone"
     lead_in = BUDGET_EXHAUSTED_MESSAGE.format(reason="this run reached its cost budget ($0.0500)")
     assert response.content.startswith(lead_in)
@@ -898,8 +903,9 @@ async def test_reservations_are_released_so_a_healthy_run_completes(_quiet_langf
         max_iterations=10,
         # ~16.4k of worst-case output allowance per call: if reservations
         # leaked, the third iteration would be refused.
-        budget=RunBudget(max_total_tokens=40_000),
+        budget=(budget := RunBudget(max_total_tokens=40_000)),
     )
+    assert budget.stopped_by is None, "a run the budget never stopped records no stop"
 
     assert response.content == "Done cheaply." + _PADDING
     assert len(executed) == 3

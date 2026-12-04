@@ -53,7 +53,7 @@ DEGRADED_MCP_UNAVAILABLE = "mcp_unavailable"
 #: A PREPARE or FINALIZE pipeline step that failed (``stage``, ``tool``): the
 #: turn went on without it.
 DEGRADED_PIPELINE_STEP_FAILED = "pipeline_step_failed"
-#: The per-run budget cut the answer short.
+#: The per-run budget cut the answer short, or stopped the work it was given from.
 DEGRADED_BUDGET_CUT = "budget_cut"
 #: The turn ended on a tool call held for approval, recorded by the engine as
 #: ``approval_required_tools``.

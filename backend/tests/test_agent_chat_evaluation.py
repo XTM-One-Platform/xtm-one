@@ -2746,6 +2746,36 @@ async def test_an_answer_the_run_budget_cut_short_is_recorded():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("stopped", [True, False], ids=["budget_stopped_the_tools", "budget_never_stopped"])
+async def test_an_answer_given_after_the_budget_stopped_tool_use_is_recorded(stopped):
+    """The budget refused an iteration mid-loop: the forced answer ends on
+    ``end_turn``, from partial work, and is recorded all the same."""
+    from app.llm.base import ChatResponse
+    from app.tools.run_budget import BudgetDimension, BudgetViolation, RunBudget
+
+    budget = RunBudget(max_tool_calls=5)
+
+    async def _build_budget(_db, **_kwargs):
+        return budget
+
+    async def _loop(**kwargs):
+        assert kwargs["budget"] is budget
+        await kwargs["on_event"]({"status": "thinking", "iteration": 1})
+        if stopped:
+            kwargs["budget"].record_stop(
+                BudgetViolation(dimension=BudgetDimension.TOOL_CALLS, spent=2, projected=2, limit=2, gate=2)
+            )
+        return ChatResponse(content="an answer from partial results", model="fake-model", stop_reason="end_turn")
+
+    agent = _loop_agent()
+    agent.budget_config = {"max_tool_calls": 2}
+    with patch("app.tools.run_budget.build_run_budget_for_run", new=_build_budget):
+        _text, eval_out = await _run_eval_turn(_loop, agent)
+
+    assert eval_out["degraded"] == ([{"kind": "budget_cut"}] if stopped else [])
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("manager", "servers"),
     [

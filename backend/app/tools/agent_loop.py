@@ -12606,6 +12606,8 @@ async def run_agent_loop(
         note = f"\n\n{BUDGET_EXHAUSTED_MESSAGE.format(reason=_last_refusal.user_message())}"
         response.content = (response.content or "") + note
         response.stop_reason = BUDGET_EXHAUSTED_STOP_REASON
+        if _budget is not None:
+            _budget.record_stop(_last_refusal)
         if on_token:
             await _stream_text_chunked(on_token, note)
 
@@ -13351,6 +13353,7 @@ async def run_agent_loop(
                         await _emit_budget_warning(on_event, _budget_nudge)
                 else:
                     _budget_violation = _iter_reservation.violation
+                    _budget.record_stop(_budget_violation)
                     logger.warning(
                         "Agent loop blocked by its per-run budget at "
                         "iteration %d/%d — %s — ending the tool-calling "
@@ -19019,6 +19022,7 @@ async def run_agent_loop(
             _budget_fallback = _budget_exhausted_text(
                 _budget_violation or _forced_violation, _synthesised
             )
+            _budget.record_stop(_budget_violation or _forced_violation)
             if on_token:
                 # Mirror the normal backstop path: announce streaming before
                 # tokens flow so the frontend swaps the working-state UI for
@@ -19584,6 +19588,8 @@ async def run_agent_loop(
             text = _budget_exhausted_text(
                 _budget_violation or _sized_synthesis_violation, synthesised
             )
+            if _budget is not None:
+                _budget.record_stop(_budget_violation or _sized_synthesis_violation)
             logger.warning(
                 "Forced final answer empty after a synthesis the per-run "
                 "budget sized down to %s tokens — returning the budget "

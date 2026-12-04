@@ -358,6 +358,9 @@ class RunBudget:
         # ``_estimate_unaccounted_cost``).
         self._warned_total_only = False
         self._noted_unaccounted = False
+        # The limit that cut the run's work short, set by the loop when it
+        # stops on it (``record_stop``).
+        self._stopped_by: BudgetViolation | None = None
 
     # ── Introspection ────────────────────────────────────────────────────
 
@@ -399,6 +402,22 @@ class RunBudget:
             and self.fallback.usable
             and self.enforces_cost
         )
+
+    @property
+    def stopped_by(self) -> BudgetViolation | None:
+        """The limit that cut this run's work short, or ``None``.
+
+        Set when the loop stops tool use or cuts an answer on the budget, so a
+        caller knows the answer was given from partial work even when it ends
+        on ``end_turn``. A call the budget only sized down, or a downgrade, is
+        not a stop.
+        """
+        return self._stopped_by
+
+    def record_stop(self, violation: BudgetViolation) -> None:
+        """Record the limit that cut the run's work short. The first one is kept."""
+        if self._stopped_by is None:
+            self._stopped_by = violation
 
     @property
     def spent_cost_usd(self) -> Decimal:

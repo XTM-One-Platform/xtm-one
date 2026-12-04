@@ -8869,7 +8869,12 @@ async def run_agent_chat(
             # extracted TTPs (silently) or a 502. A payload the per-run budget cut
             # short is delivered as it came, ending with the budget message:
             # repairing it would re-serialize a partial payload as a complete one.
-            if answer_cut_by_budget(response):
+            # Cut at its ``max_tokens``, or given from partial work after the
+            # budget stopped tool use: the loop records either on the budget.
+            _turn_budget = loop_kwargs.get("budget")
+            if answer_cut_by_budget(response) or (
+                _turn_budget is not None and _turn_budget.stopped_by is not None
+            ):
                 _eval_degraded.append({"kind": DEGRADED_BUDGET_CUT})
             if response.content and not answer_cut_by_budget(response):
                 from app.services.structured_output import (
