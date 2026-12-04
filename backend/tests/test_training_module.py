@@ -26,6 +26,7 @@ from app.services.evaluation.training.config import (
     TrainingConfigError,
     check_base_model,
     check_target_modules,
+    check_target_parameters,
     resolve_hyperparameters,
     trainer_config,
 )
@@ -61,10 +62,17 @@ def test_a_job_config_is_one_the_trainer_accepts():
     job = SimpleNamespace(
         method="dpo", base_model="Qwen/Qwen3-8B", adapter="qlora", lr_scheduler_type="linear",
         lora_target_modules=["q_proj", "v_proj"], hyperparameters=resolve_hyperparameters({"lora_r": 8}),
+        lora_target_parameters=["mlp.experts.gate_up_proj"], trust_remote_code=True,
     )
     parsed = trainer.parse_config({"job_id": "j", **trainer_config(job)})
     assert parsed.hyperparameters["lora_r"] == 8
     assert parsed.lora_target_modules == ["q_proj", "v_proj"]
+    assert parsed.lora_target_parameters == ["mlp.experts.gate_up_proj"]
+    assert parsed.trust_remote_code is True
+    # A job saved before these fields existed sends the trainer's own defaults.
+    legacy = SimpleNamespace(**{**vars(job), "lora_target_parameters": None, "trust_remote_code": False})
+    parsed = trainer.parse_config({"job_id": "j", **trainer_config(legacy)})
+    assert parsed.lora_target_parameters is None and parsed.trust_remote_code is False
 
 
 @pytest.mark.parametrize(
@@ -84,6 +92,12 @@ def test_base_model_and_target_modules_are_checked():
     assert check_target_modules([" q_proj "]) == ["q_proj"]
     with pytest.raises(TrainingConfigError):
         check_target_modules([])
+    assert check_target_parameters(None) is None
+    assert check_target_parameters([]) is None
+    assert check_target_parameters([" mlp.experts.down_proj "]) == ["mlp.experts.down_proj"]
+    for bad in (["two words"], [""], "mlp.experts", [1]):
+        with pytest.raises(TrainingConfigError):
+            check_target_parameters(bad)
 
 
 # ── Data ───────────────────────────────────────────────────────────────────
@@ -380,6 +394,21 @@ async def test_the_summary_closes_the_progress_and_keeps_the_last_step_loss():
     assert job.progress["step"] == 42 and job.progress["percentage"] == 100.0
     assert job.progress["elapsed_s"] == 27.0 and job.progress["throughput_tokens_s"] == 3344.0
     assert job.progress["loss"] == 1.04
+
+
+async def test_the_artifact_keeps_what_the_adapter_trains():
+    job = _job("running")
+    db = FakeDb({job.runner_id: _component(runner_id=job.runner_id)})
+    await job_service.ingest_report(db, job, {"events": [
+        _event("artifact", kind="lora_adapter", path="/srv/jobs/j/output/adapter", size_bytes=10,
+               base_model="Qwen/Qwen4-35B-A3B-FP8", lora_target_modules="all-linear",
+               lora_target_parameters=["mlp.experts.gate_up_proj"], moe_lora_3d=True, unexpected="x"),
+    ]})
+    assert job.artifact == {
+        "kind": "lora_adapter", "path": "/srv/jobs/j/output/adapter", "size_bytes": 10,
+        "base_model": "Qwen/Qwen4-35B-A3B-FP8", "lora_target_modules": "all-linear",
+        "lora_target_parameters": ["mlp.experts.gate_up_proj"], "moe_lora_3d": True,
+    }
 
 
 async def test_a_failed_end_keeps_the_log_tail_as_the_error_and_frees_the_runner():

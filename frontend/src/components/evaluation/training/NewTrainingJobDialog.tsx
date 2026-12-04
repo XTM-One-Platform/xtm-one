@@ -28,6 +28,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SearchableSelect, type SelectOption } from "@/components/ui/searchable-select";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/components/ui/toast";
 import { useDatasets } from "@/hooks/api/useDatasetApi";
 import { useSearchRuns } from "@/hooks/api/useEvaluationApi";
@@ -80,6 +81,12 @@ const DEFAULTS: Record<string, string> = {
   dpo_beta: "0.1",
 };
 
+/** A comma- or space-separated list of names; null when there is none. */
+function names(raw: string): string[] | null {
+  const list = raw.split(/[\s,]+/).filter(Boolean);
+  return list.length ? list : null;
+}
+
 export function NewTrainingJobDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const { t_i18n } = useFormatter();
   const { toast } = useToast();
@@ -100,6 +107,9 @@ export function NewTrainingJobDialog({ open, onOpenChange }: { open: boolean; on
   const [maxScore, setMaxScore] = useState("50");
   const [runnerId, setRunnerId] = useState("");
   const [hp, setHp] = useState<Record<string, string>>(DEFAULTS);
+  const [targetModules, setTargetModules] = useState("");
+  const [targetParameters, setTargetParameters] = useState("");
+  const [trustRemoteCode, setTrustRemoteCode] = useState(false);
 
   const dataset = datasets?.find((d) => d.id === datasetId);
   const runs = useSearchRuns({ dataset_version: null, limit: 200 }, open && method === "dpo");
@@ -156,6 +166,9 @@ export function NewTrainingJobDialog({ open, onOpenChange }: { open: boolean; on
         dpo_max_score: method === "dpo" ? Number(maxScore) : null,
         runner_id: runnerId,
         hyperparameters,
+        lora_target_modules: names(targetModules) ?? "all-linear",
+        lora_target_parameters: names(targetParameters),
+        trust_remote_code: trustRemoteCode,
       },
       {
         onSuccess: (job) => {
@@ -273,6 +286,50 @@ export function NewTrainingJobDialog({ open, onOpenChange }: { open: boolean; on
                   />
                 </div>
               ))}
+            </div>
+          </fieldset>
+          <fieldset className="space-y-2">
+            <legend className="content-compact font-semibold text-default-primary">{t_i18n("Model")}</legend>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1">
+                <Label htmlFor="training-target-modules">{t_i18n("Target modules")}</Label>
+                <Input
+                  id="training-target-modules"
+                  aria-label={t_i18n("Target modules")}
+                  value={targetModules}
+                  onChange={(e) => setTargetModules(e.target.value)}
+                  placeholder="all-linear"
+                  className="font-mono"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="training-target-parameters">{t_i18n("Expert weights (MoE, optional)")}</Label>
+                <Input
+                  id="training-target-parameters"
+                  aria-label={t_i18n("Expert weights (MoE, optional)")}
+                  value={targetParameters}
+                  onChange={(e) => setTargetParameters(e.target.value)}
+                  placeholder="mlp.experts.gate_up_proj, mlp.experts.down_proj"
+                  className="font-mono"
+                />
+              </div>
+            </div>
+            <p className="content-compact text-default-secondary">
+              {t_i18n("Names separated by commas. A mixture-of-experts model keeps its experts frozen unless their weights are named here; the adapter then needs vLLM's MoE LoRA format to be served.")}
+            </p>
+            <div className="flex items-start justify-between gap-4 pt-1">
+              <div className="space-y-0.5">
+                <Label htmlFor="training-trust-remote-code">{t_i18n("Run the model repository's code")}</Label>
+                <p className="content-compact text-default-secondary">
+                  {t_i18n("Some models ship their tokenizer or architecture as Python code in their repository. It runs inside the trainer container on the runner: allow it only for a repository you trust.")}
+                </p>
+              </div>
+              <Switch
+                id="training-trust-remote-code"
+                aria-label={t_i18n("Run the model repository's code")}
+                checked={trustRemoteCode}
+                onCheckedChange={setTrustRemoteCode}
+              />
             </div>
           </fieldset>
           <div className="space-y-1.5">

@@ -61,8 +61,9 @@ back do not.
 - Built by the release workflow (`XTM-One-Platform/release`) only when
   `apps/trainer` changed: it looks up `TRAINER_IMAGE:tree-<git tree hash of
   apps/trainer>`, reuses the version that image carries when it exists, and
-  otherwise builds the image (amd64 from the PyTorch CUDA 12.8 image, arm64 for
-  DGX Spark and Grace Hopper from NVIDIA's NGC PyTorch image) and pushes it as
+  otherwise builds the image (amd64 from the PyTorch CUDA 13.2 image, arm64 for
+  DGX Spark and Grace Hopper from NVIDIA's NGC PyTorch 26.11 image, both torch
+  2.15 and triton 3.9, which the hub linear-attention kernels need; driver 580+) and pushes it as
   `<version>` and `tree-<hash>`, the version being the run's `MAJOR.YYMMDD.SEQ`.
   It passes that version to the platform and worker images as the
   `TRAINER_RELEASE_VERSION` build argument, baked into their environment: the
@@ -81,14 +82,44 @@ back do not.
   [image]` from the release's tag; `trainer-ci.yml` runs its tests.
 - Commands: `xtm-one-trainer version`, `preflight` (CUDA, driver, GPUs, as
   JSON) and `train --config /work/config.json`.
-- Methods `sft` (TRL `SFTTrainer`, loss on the completion only) and `dpo` (TRL
-  `DPOTrainer`); adapters `lora` (bf16 base) and `qlora` (4-bit nf4 base).
+- Methods `sft` (TRL `SFTTrainer`, loss on the completion only, no packing:
+  models with sparse attention or n-gram lookups do not keep packed
+  conversations apart) and `dpo` (TRL `DPOTrainer`); adapters `lora` (the base
+  as published: bf16, or a checkpoint released quantized such as an FP8 one,
+  loaded with its own quantization config) and `qlora` (4-bit nf4 base, refused
+  on a checkpoint already quantized).
+- What the LoRA trains: `lora_target_modules` (`all-linear` or module names)
+  reaches linear layers only. A mixture-of-experts model whose experts are
+  fused 3D weights (Qwen4, recent Qwen3 MoE) keeps them frozen unless
+  `lora_target_parameters` names them (PEFT `target_parameters`, e.g.
+  `mlp.experts.gate_up_proj`); such an adapter is in the 3D MoE LoRA format,
+  which vLLM loads only with `--enable-mixed-moe-lora-format` and
+  `is_3d_lora_weight` on the adapter (the job page prints the command).
+- `trust_remote_code` (off by default, a switch on the job): the tokenizer,
+  processor or model code a repository ships runs in the trainer container.
+  Qwen4's reference tokenizer needs it (tiktoken, and an import of xgrammar
+  transformers checks before loading the code, both in the image). Such a
+  tokenizer may not follow transformers' `apply_chat_template` contract (no
+  generation prompt unless asked, one flat token list per conversation), which
+  TRL's tokenization relies on: the trainer wraps it to follow it
+  (`_follow_chat_template_contract`), a no-op on a tokenizer that already does.
+- Memory: on a GPU that shares the host's memory (`is_integrated`, a DGX
+  Spark), CUDA's free memory leaves out the page cache, so the trainer gives
+  `device_map="auto"` a `max_memory` from `MemAvailable` less 8 GiB; without
+  it, a cache filled by the model download sends weights to disk.
+  Measured on a DGX Spark (GB10, 128 GB), Qwen4-35B-A3B-FP8, `lora`
+  `all-linear` r 16, sequence 1024, batch 1 x 4: about 4 min to load, 86 GB
+  used at peak (the 20B-parameter n-gram embedding stays on the host in bf16),
+  55 GB allocated on the GPU, about 10.5 s per optimizer step; a 220 MB
+  adapter. vLLM serving the same model holds about 89 GB: the two alternate
+  (`training_pause`).
   Hyper-parameters, their defaults and bounds are one table mirrored on both
   sides (`xtm_one_trainer/config.py` and
   `services/evaluation/training/config.py`), pinned by
   `test_training_module.py::test_hyperparameters_match_the_trainer`.
 - Output: the LoRA adapter in `/work/output/adapter` and
-  `xtm_one_training.json` next to it.
+  `xtm_one_training.json` next to it, which records the targets and
+  `moe_lora_3d`; the `artifact` event carries them too, kept on the job.
 - **Event protocol v1**: one line per event on stdout,
   `XTM-TRAINER-EVENT {"v":1,"type":...}`; every other line is a log line.
   Types: `started` (versions, total steps), `phase`, `metric` (`kind`
@@ -144,11 +175,33 @@ when the job is created.
   `queued` (a connected runner gets the command at once and its data download
   refuses a draft; an undeliverable command puts the job back to draft), then
   sends the `training` command with action `start`. The runner holds its one
-  job slot from then until the container runs, and frees it on an error or a
-  command timeout. It downloads the data, writes
+  job slot from then until the job has fully ended (local services resumed
+  included), and frees it on an error or a command timeout before the
+  container runs. It downloads the data, writes
   `config.json` and runs
   `docker run --rm --gpus all --ipc host -v <job dir>:/work -v <hf cache>:/cache/huggingface xtm-one-trainer:current train ...`
   (`HF_TOKEN` passed through when the runner's environment has one).
+- **Local services paused around a job** (runner `config.json`,
+  `training_pause`): a machine that also serves a model with vLLM holds most
+  of its GPU memory, and a job cannot load next to it. `before` and `after`
+  are lists of commands, each an argv run without a shell, set by hand on the
+  machine (the platform never sends one); `timeout_seconds` (default 600)
+  bounds each. `before` runs once the files are ready and before the
+  container; `after` runs once the job ended, whatever its status, and also
+  when a `before` command failed (the job then fails with that error). The
+  runner reports the phases `pausing_local_services` and
+  `resuming_local_services` and logs each command's duration, so the job shows
+  how long the service was down:
+
+  ```json
+  "training_pause": {
+    "before": [["systemctl", "--user", "stop", "vllm"]],
+    "after": [["systemctl", "--user", "start", "vllm"]]
+  }
+  ```
+
+  `systemctl start` returns before the model is loaded: the service answers
+  again once vLLM is ready (minutes for a large model).
 - **Events**: the runner batches the events and log lines every 2 seconds to
   `POST /api/v1/runners/training/jobs/{id}/events`, then sends one final report
   (`status`, `exit_code`, `final`), retried up to 30 times. Metrics are stored as
@@ -174,7 +227,9 @@ the trainer on each runner (Check, Install / Update, Roll back, auto-update);
   metric TRL logs (`rewards/*`, `logps/*`, `logits/*`); per-GPU utilisation,
   memory, temperature and power.
 - GPUs now, live logs (following the tail), the error and its exit code, the
-  adapter path with a `vllm serve --enable-lora` line, the configuration.
+  adapter path with the `vllm serve --enable-lora` line that serves it (the 3D
+  MoE LoRA format, `--trust-remote-code` and `--max-lora-rank` when the job
+  needs them), the configuration.
 
 The page polls a live job every 2 seconds and reads the metrics incrementally
 (`?after_id=`).

@@ -75,6 +75,7 @@ pub async fn serve(
             executor = executor.with_training(crate::capabilities::training::Training::new(
                 api,
                 dir.join("training"),
+                config.training_pause.clone(),
             ));
         }
         (Err(err), _) | (_, Err(err)) => warn!("training unavailable on this runner: {err:#}"),

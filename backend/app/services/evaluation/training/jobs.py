@@ -54,6 +54,13 @@ MAX_LOG_LINES_PER_REPORT = 1000
 MAX_METRIC_ROWS = 50_000
 
 _METRIC_KINDS = {"train", "eval", "summary"}
+# What the artifact event says about the adapter, kept on the job: where it is,
+# its size and base model, and what it trains (``moe_lora_3d``: LoRA on fused
+# MoE expert weights, served with vLLM's 3D MoE LoRA format).
+_ARTIFACT_FIELDS = (
+    "kind", "path", "size_bytes", "base_model",
+    "lora_target_modules", "lora_target_parameters", "moe_lora_3d",
+)
 _PROGRESS_FIELDS = (
     "step",
     "total_steps",
@@ -89,6 +96,8 @@ def serialize_job(job: TrainingJob, *, runner: Runner | None = None, dataset_nam
         "adapter": job.adapter,
         "lr_scheduler_type": job.lr_scheduler_type,
         "lora_target_modules": job.lora_target_modules or "all-linear",
+        "lora_target_parameters": job.lora_target_parameters or None,
+        "trust_remote_code": bool(job.trust_remote_code),
         "hyperparameters": job.hyperparameters or {},
         "system_prompt": job.system_prompt,
         "dataset_id": str(job.dataset_id) if job.dataset_id else None,
@@ -243,7 +252,7 @@ def _apply_event(db: AsyncSession, job: TrainingJob, event: dict[str, Any], now:
         job.latest_gpus = gpus
         db.add(TrainingJobMetric(job_id=job.id, kind="gpu", step=None, data={"gpus": gpus}, created_at=now))
     elif kind == "artifact":
-        job.artifact = {k: event.get(k) for k in ("kind", "path", "size_bytes", "base_model") if k in event}
+        job.artifact = {k: event.get(k) for k in _ARTIFACT_FIELDS if k in event}
     elif kind == "finished":
         if isinstance(event.get("error"), str) and event["error"]:
             job.error = event["error"][:4000]

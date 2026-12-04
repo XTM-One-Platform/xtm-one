@@ -94,12 +94,112 @@ def _callback_class():
     return EventCallback
 
 
+# Kept free of the model on a GPU that shares the host's memory: the trainer's
+# own process, the batch's activations and the optimizer state live there too.
+_SHARED_MEMORY_HEADROOM = 8 * 1024**3
+
+
+def _available_host_memory(meminfo: str = "/proc/meminfo") -> int | None:
+    """``MemAvailable``, in bytes: free memory plus the page cache the kernel can reclaim."""
+    try:
+        with open(meminfo, encoding="ascii") as handle:
+            for line in handle:
+                if line.startswith("MemAvailable:"):
+                    return int(line.split()[1]) * 1024
+    except (OSError, ValueError, IndexError):
+        return None
+    return None
+
+
+def _shared_memory_budget(integrated: bool, available: int | None) -> dict[Any, int] | None:
+    """The ``max_memory`` that places a model on a GPU sharing the host's memory.
+
+    On such a GPU (a DGX Spark's, say) the CUDA free-memory figure leaves out
+    the page cache, which a model download or an image pull has just filled:
+    ``device_map="auto"`` then sees too little room and sends weights to disk,
+    which a fused MoE checkpoint cannot be re-saved for. The kernel's
+    ``MemAvailable`` counts the cache it can reclaim, so it is the budget, less
+    a headroom, for the GPU and the host alike since both draw on it. ``None``
+    on a discrete GPU, where accelerate's own figures hold.
+    """
+    if not integrated or not available or available <= _SHARED_MEMORY_HEADROOM:
+        return None
+    budget = available - _SHARED_MEMORY_HEADROOM
+    return {0: budget, "cpu": budget}
+
+
+def _single_row(value: Any) -> Any:
+    """A token list with a batch axis of one, unwrapped; anything else as it is."""
+    if isinstance(value, list) and len(value) == 1 and isinstance(value[0], list):
+        return value[0]
+    return value
+
+
+def _follow_chat_template_contract(tokenizer: Any) -> Any:
+    """Make ``apply_chat_template`` behave as transformers documents it.
+
+    TRL tokenizes each conversation through it and relies on that contract: no
+    generation prompt unless asked, and one conversation in, one flat token list
+    out. A tokenizer shipped as model repository code (``trust_remote_code``)
+    may differ on both, adding a generation prompt after the answer or keeping
+    a batch axis, which trains on a context the model never sees. A tokenizer
+    that already follows the contract is unchanged by this.
+    """
+    original = tokenizer.apply_chat_template
+
+    def apply_chat_template(conversation: Any, *args: Any, **kwargs: Any) -> Any:
+        kwargs.setdefault("add_generation_prompt", False)
+        result = original(conversation, *args, **kwargs)
+        single = isinstance(conversation, list) and (not conversation or isinstance(conversation[0], dict))
+        if not single or not kwargs.get("tokenize", True) or kwargs.get("return_tensors") is not None:
+            return result
+        if isinstance(result, dict) or hasattr(result, "keys"):
+            for key in list(result.keys()):
+                result[key] = _single_row(result[key])
+            return result
+        return _single_row(result)
+
+    tokenizer.apply_chat_template = apply_chat_template
+    return tokenizer
+
+
+def _checkpoint_quantization(config: TrainingConfig) -> str | None:
+    """The quantization a checkpoint ships in (``fp8``...), or ``None``."""
+    from transformers import AutoConfig
+
+    model_config = AutoConfig.from_pretrained(config.base_model, trust_remote_code=config.trust_remote_code)
+    quantization = getattr(model_config, "quantization_config", None)
+    if quantization is None:
+        return None
+    if isinstance(quantization, dict):
+        return str(quantization.get("quant_method") or "quantized")
+    return str(getattr(quantization, "quant_method", None) or "quantized")
+
+
 def _load_model(config: TrainingConfig):
     import torch
     from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
 
     dtype = torch.bfloat16 if config.bf16 and torch.cuda.is_bf16_supported() else torch.float16
-    kwargs: dict[str, Any] = {"torch_dtype": dtype, "device_map": "auto"}
+    kwargs: dict[str, Any] = {
+        "dtype": dtype,
+        "device_map": "auto",
+        "trust_remote_code": config.trust_remote_code,
+    }
+    if torch.cuda.device_count() == 1:
+        budget = _shared_memory_budget(
+            bool(torch.cuda.get_device_properties(0).is_integrated), _available_host_memory()
+        )
+        if budget:
+            kwargs["max_memory"] = budget
+    # A checkpoint published quantized (an FP8 release, say) trains as it is:
+    # its own quantization config loads it, and LoRA goes on top. QLoRA would
+    # quantize it a second time, which transformers refuses.
+    shipped = _checkpoint_quantization(config)
+    if shipped and config.adapter == "qlora":
+        raise ValueError(
+            f"{config.base_model} is already quantized ({shipped}): train it with the 'lora' adapter"
+        )
     if config.adapter == "qlora":
         kwargs["quantization_config"] = BitsAndBytesConfig(
             load_in_4bit=True,
@@ -107,7 +207,9 @@ def _load_model(config: TrainingConfig):
             bnb_4bit_compute_dtype=dtype,
             bnb_4bit_use_double_quant=True,
         )
-    tokenizer = AutoTokenizer.from_pretrained(config.base_model)
+    tokenizer = _follow_chat_template_contract(
+        AutoTokenizer.from_pretrained(config.base_model, trust_remote_code=config.trust_remote_code)
+    )
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
     model = AutoModelForCausalLM.from_pretrained(config.base_model, **kwargs)
@@ -125,7 +227,8 @@ def _common_args(config: TrainingConfig, has_eval: bool, dtype: Any) -> dict[str
         "per_device_train_batch_size": hp["per_device_train_batch_size"],
         "per_device_eval_batch_size": hp["per_device_train_batch_size"],
         "gradient_accumulation_steps": hp["gradient_accumulation_steps"],
-        "warmup_ratio": hp["warmup_ratio"],
+        # transformers 5 folds the ratio into warmup_steps: below 1, a share of the steps.
+        "warmup_steps": hp["warmup_ratio"],
         "weight_decay": hp["weight_decay"],
         "max_grad_norm": hp["max_grad_norm"],
         "lr_scheduler_type": config.lr_scheduler_type,
@@ -146,6 +249,19 @@ def _common_args(config: TrainingConfig, has_eval: bool, dtype: Any) -> dict[str
     }
 
 
+def _adapter_targets(config: TrainingConfig) -> dict[str, Any]:
+    """What the adapter carries, for whoever serves it.
+
+    ``moe_lora_3d``: LoRA on fused MoE expert weights, which vLLM loads only
+    with ``--enable-mixed-moe-lora-format`` and ``is_3d_lora_weight``.
+    """
+    return {
+        "lora_target_modules": config.lora_target_modules,
+        "lora_target_parameters": config.lora_target_parameters,
+        "moe_lora_3d": bool(config.lora_target_parameters),
+    }
+
+
 def _adapter_size(path: Path) -> int:
     return sum(f.stat().st_size for f in path.rglob("*") if f.is_file())
 
@@ -154,7 +270,8 @@ def run_training(config: TrainingConfig) -> int:
     """Run the job end to end; the exit code is 0 unless it failed."""
     signal.signal(signal.SIGTERM, _on_sigterm)
     emit("started", version=__version__, job_id=config.job_id, method=config.method,
-         base_model=config.base_model, adapter=config.adapter, hyperparameters=config.hyperparameters)
+         base_model=config.base_model, adapter=config.adapter, hyperparameters=config.hyperparameters,
+         lora_target_modules=config.lora_target_modules, lora_target_parameters=config.lora_target_parameters)
     sampler = GpuSampler(lambda gpus: emit("gpu", gpus=gpus), config.gpu_sample_seconds).start()
     try:
         emit("phase", phase="preparing_data")
@@ -182,6 +299,7 @@ def run_training(config: TrainingConfig) -> int:
             lora_alpha=hp["lora_alpha"],
             lora_dropout=hp["lora_dropout"],
             target_modules=config.lora_target_modules,
+            target_parameters=config.lora_target_parameters,
             task_type="CAUSAL_LM",
         )
         args = _common_args(config, eval_ds is not None, dtype)
@@ -191,7 +309,9 @@ def run_training(config: TrainingConfig) -> int:
 
             trainer = SFTTrainer(
                 model=model,
-                args=SFTConfig(max_length=hp["max_seq_length"], completion_only_loss=True, **args),
+                # Packing would join conversations into one sequence, which
+                # models with sparse attention or n-gram lookups do not keep apart.
+                args=SFTConfig(max_length=hp["max_seq_length"], completion_only_loss=True, packing=False, **args),
                 train_dataset=train_ds,
                 eval_dataset=eval_ds,
                 processing_class=tokenizer,
@@ -221,15 +341,17 @@ def run_training(config: TrainingConfig) -> int:
         adapter_dir = Path(config.output_dir) / "adapter"
         trainer.save_model(str(adapter_dir))
         tokenizer.save_pretrained(str(adapter_dir))
+        targets = _adapter_targets(config)
         (adapter_dir / "xtm_one_training.json").write_text(
             json.dumps({"job_id": config.job_id, "trainer_version": __version__,
                         "base_model": config.base_model, "method": config.method,
-                        "adapter": config.adapter, "hyperparameters": config.hyperparameters},
+                        "adapter": config.adapter, "hyperparameters": config.hyperparameters,
+                        **targets},
                        indent=2, sort_keys=True),
             encoding="utf-8",
         )
         emit("artifact", kind="lora_adapter", path=str(adapter_dir), size_bytes=_adapter_size(adapter_dir),
-             base_model=config.base_model)
+             base_model=config.base_model, **targets)
         emit("finished", status="completed")
         return 0
     except Exception as exc:

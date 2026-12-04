@@ -71,12 +71,26 @@ def test_defaults_fill_every_hyperparameter():
         ({"hyperparameters": {"nope": 1}}, "unknown hyper-parameter"),
         ({"surprise": 1}, "unknown field"),
         ({"lora_target_modules": []}, "lora_target_modules"),
+        ({"lora_target_parameters": []}, "lora_target_parameters"),
+        ({"lora_target_parameters": "mlp.experts"}, "lora_target_parameters"),
+        ({"trust_remote_code": "yes"}, "trust_remote_code"),
         ({"base_model": " "}, "base_model"),
     ],
 )
 def test_a_bad_configuration_is_refused_by_name(over, message):
     with pytest.raises(ConfigError, match=message):
         parse_config(_config(**over))
+
+
+def test_expert_weights_and_remote_code_are_off_unless_asked():
+    config = parse_config(_config())
+    assert config.lora_target_parameters is None
+    assert config.trust_remote_code is False
+    asked = parse_config(_config(
+        lora_target_parameters=["mlp.experts.gate_up_proj", "mlp.experts.down_proj"], trust_remote_code=True,
+    ))
+    assert asked.lora_target_parameters == ["mlp.experts.gate_up_proj", "mlp.experts.down_proj"]
+    assert asked.trust_remote_code is True
 
 
 def test_an_integer_given_as_float_is_accepted():
@@ -151,3 +165,62 @@ def test_a_step_log_with_its_token_throughput_stays_a_train_log():
                 "num_tokens": 8848.0, "mean_token_accuracy": 0.6, "train_runtime": 6.63,
                 "train_tokens_per_second": 1333.97, "epoch": 0.29}
     assert log_kind(step_log) == "train"
+
+
+def test_a_gpu_sharing_host_memory_gets_the_reclaimable_memory_as_budget(tmp_path):
+    from xtm_one_trainer.train import (
+        _SHARED_MEMORY_HEADROOM,
+        _available_host_memory,
+        _shared_memory_budget,
+    )
+
+    meminfo_file = tmp_path / "meminfo"
+    meminfo_file.write_text("MemTotal:       127535548 kB\nMemFree:         3000000 kB\nMemAvailable:   123731968 kB\n")
+    available = _available_host_memory(str(meminfo_file))
+    assert available == 123731968 * 1024
+    budget = available - _SHARED_MEMORY_HEADROOM
+    assert _shared_memory_budget(True, available) == {0: budget, "cpu": budget}
+    # A discrete GPU keeps accelerate's own figures; an unreadable meminfo too.
+    assert _shared_memory_budget(False, available) is None
+    assert _shared_memory_budget(True, _available_host_memory(str(tmp_path / "missing"))) is None
+    assert _shared_memory_budget(True, _SHARED_MEMORY_HEADROOM) is None
+
+
+class _RepositoryTokenizer:
+    """A tokenizer from model repository code: a generation prompt by default, a batch axis kept."""
+
+    def __init__(self):
+        self.calls = []
+
+    def apply_chat_template(self, conversation, add_generation_prompt=True, tokenize=False, return_dict=False, **kwargs):
+        self.calls.append(add_generation_prompt)
+        ids = [1, 2] + ([9] if add_generation_prompt else [])
+        if not tokenize:
+            return "text"
+        return {"input_ids": [ids], "attention_mask": [[1] * len(ids)]} if return_dict else [ids]
+
+
+def test_a_repository_tokenizer_follows_the_chat_template_contract():
+    from xtm_one_trainer.train import _follow_chat_template_contract
+
+    tokenizer = _follow_chat_template_contract(_RepositoryTokenizer())
+    messages = [{"role": "user", "content": "hi"}]
+    # TRL's call for prompt + answer: no generation prompt after it, one flat list.
+    assert tokenizer.apply_chat_template(messages, tokenize=True, return_dict=True) == {
+        "input_ids": [1, 2], "attention_mask": [1, 1]}
+    assert tokenizer.apply_chat_template(messages, tokenize=True, add_generation_prompt=True) == [1, 2, 9]
+    # A batch of conversations keeps its axis, and text stays text.
+    assert tokenizer.apply_chat_template([messages], tokenize=True) == [[1, 2]]
+    assert tokenizer.apply_chat_template(messages) == "text"
+
+
+def test_a_tokenizer_already_following_the_contract_is_unchanged():
+    from xtm_one_trainer.train import _follow_chat_template_contract
+
+    class Standard:
+        def apply_chat_template(self, conversation, add_generation_prompt=False, tokenize=True, return_dict=False):
+            return {"input_ids": [5, 6, 7]} if return_dict else [5, 6, 7]
+
+    tokenizer = _follow_chat_template_contract(Standard())
+    assert tokenizer.apply_chat_template([{"role": "user", "content": "x"}], return_dict=True) == {"input_ids": [5, 6, 7]}
+    assert tokenizer.apply_chat_template([{"role": "user", "content": "x"}]) == [5, 6, 7]

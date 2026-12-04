@@ -23048,5 +23048,12 @@
   "agents and chat": "エージェントとチャット",
   "knowledge base embedding and semantic search": "ナレッジベースの埋め込みとセマンティック検索",
   "No fallback model": "フォールバックモデルなし",
-  "No speech model": "音声モデルなし"
+  "No speech model": "音声モデルなし",
+  "Expert weights": "エキスパートの重み",
+  "Model repository code": "モデルリポジトリのコード",
+  "Allowed": "許可",
+  "Expert weights (MoE, optional)": "エキスパートの重み（MoE、任意）",
+  "Names separated by commas. A mixture-of-experts model keeps its experts frozen unless their weights are named here; the adapter then needs vLLM's MoE LoRA format to be served.": "カンマ区切りの名前。混合エキスパートモデルは、ここで重みを指定しない限りエキスパートを凍結したままにします。指定した場合、アダプターは vLLM の MoE LoRA 形式で提供する必要があります。",
+  "Run the model repository's code": "モデルリポジトリのコードを実行",
+  "Some models ship their tokenizer or architecture as Python code in their repository. It runs inside the trainer container on the runner: allow it only for a repository you trust.": "一部のモデルは、トークナイザーやアーキテクチャをリポジトリ内の Python コードとして提供します。このコードはランナー上のトレーナーコンテナ内で実行されます。信頼できるリポジトリの場合にのみ許可してください。"
 }

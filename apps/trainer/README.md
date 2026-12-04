@@ -28,8 +28,9 @@ Trainer on runners**, not the platform version: a mirror copies
 apps/trainer/scripts/release-build.sh <version> [image]   # buildx, amd64 + arm64, pushed
 ```
 
-amd64 starts from the PyTorch CUDA 12.8 image, arm64 (DGX Spark, Grace Hopper)
-from NVIDIA's NGC PyTorch image. The version is stamped in the
+amd64 starts from the PyTorch CUDA 13.2 image, arm64 (DGX Spark, Grace Hopper)
+from NVIDIA's NGC PyTorch image (26.11), both torch 2.15 and triton 3.9; the
+GPU machine needs an NVIDIA driver from the 580 branch or later. The version is stamped in the
 `org.opencontainers.image.version` label, which the runner checks after the
 pull; the script prints the pushed digest, for `TRAINER_IMAGE_DIGEST`.
 

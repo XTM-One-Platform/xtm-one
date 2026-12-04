@@ -23048,5 +23048,12 @@
   "agents and chat": "les agents et le chat",
   "knowledge base embedding and semantic search": "l’embedding des bases de connaissances et la recherche sémantique",
   "No fallback model": "Aucun modèle de repli",
-  "No speech model": "Aucun modèle vocal"
+  "No speech model": "Aucun modèle vocal",
+  "Expert weights": "Poids des experts",
+  "Model repository code": "Code du dépôt du modèle",
+  "Allowed": "Autorisé",
+  "Expert weights (MoE, optional)": "Poids des experts (MoE, facultatif)",
+  "Names separated by commas. A mixture-of-experts model keeps its experts frozen unless their weights are named here; the adapter then needs vLLM's MoE LoRA format to be served.": "Noms séparés par des virgules. Un modèle à mélange d'experts garde ses experts figés tant que leurs poids ne sont pas nommés ici ; l'adaptateur doit alors être servi avec le format LoRA MoE de vLLM.",
+  "Run the model repository's code": "Exécuter le code du dépôt du modèle",
+  "Some models ship their tokenizer or architecture as Python code in their repository. It runs inside the trainer container on the runner: allow it only for a repository you trust.": "Certains modèles fournissent leur tokenizer ou leur architecture sous forme de code Python dans leur dépôt. Ce code s'exécute dans le conteneur du trainer sur le runner : ne l'autorisez que pour un dépôt de confiance."
 }
