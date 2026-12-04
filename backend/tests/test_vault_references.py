@@ -402,7 +402,8 @@ async def test_a_cached_failure_is_raised_as_a_fresh_error():
 
 def test_secret_fields_outside_the_reference_columns_refuse_a_reference():
     """decrypt_value refuses a stored reference: a field that cannot read one must not store one (422)."""
-    from app.api.v1.schemas.settings import LangfuseConfigRequest, OAuthDefaultRequest, SSOConfigRequest
+    from app.api.v1.schemas.settings import LangfuseConfigRequest, OAuthDefaultRequest
+    from app.api.v1.schemas.sso import SSOConfigRequest
 
     reference = "vault://corp/x#k"
     for build in (

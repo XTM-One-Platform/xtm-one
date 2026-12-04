@@ -416,7 +416,10 @@ ee:
   - backend/app/api/v1/settings_sso.py
   - backend/app/core/sso_helpers.py
   - frontend/src/pages/settings/SSOConfigSection.tsx
-  - frontend/src/pages/settings/sso-required-fields.ts
+  - frontend/src/pages/settings/sso-required-fields*.ts
+  - backend/app/api/v1/schemas/sso.py
+  - frontend/src/hooks/api/useSsoApi.ts
+  - frontend/src/components/auth/SsoSignInButtons.tsx
 
   # Login history: Enterprise Edition by product decision, though not agentic.
   - backend/app/services/login_history*.py

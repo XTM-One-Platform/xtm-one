@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import (
     AfterCommit,
     get_current_user,
+    licence_required_detail,
     require_admin,
     run_after_commit,
     validate_password,
@@ -261,6 +262,12 @@ async def create_user(
         from app.core.sso_helpers import get_sso_config
 
         cfg = await get_sso_config(db)
+        if not (cfg.oidc_enabled or cfg.saml_enabled):
+            from app.api.v1.platform import is_agentic_ai_licensed
+
+            # Without a licence such an account, which has no password, could never sign in.
+            if not await is_agentic_ai_licensed(db):
+                raise HTTPException(status_code=403, detail=licence_required_detail())
         if cfg.saml_enabled:
             sso_provider = "saml"
         elif cfg.oidc_enabled:

@@ -134,6 +134,7 @@ Single sign-on is Enterprise Edition. Without a license:
 - the sign-in page offers no provider and the OIDC and SAML endpoints answer that they are not enabled
 - password sign-in is on, even where the configuration had turned it off; self-registration stays closed where password sign-in was off
 - neither provider, nor `password sign-in off`, can be turned on
+- an administrator cannot create a new SSO account
 
 The stored configuration is kept and applies again with a license. Accounts created through SSO have no password: they cannot sign in while the platform is unlicensed. Before a license ends, keep at least one administrator account with a password.
 

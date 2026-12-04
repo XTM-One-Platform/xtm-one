@@ -49,7 +49,7 @@ import {
 import { Switch } from "@/components/ui/switch";
 import { TagInput } from "@/components/ui/tag-input";
 import { COPY_FEEDBACK_DELAY } from "@/lib/constants";
-import { useSSOConfig, useTestOidcDiscovery, useUpdateSSOConfig } from "@/hooks/api/useSettingsApi";
+import { useSSOConfig, useTestOidcDiscovery, useUpdateSSOConfig } from "@/hooks/api/useSsoApi";
 import { useAgenticAIEnabled } from "@/hooks/usePlatformConfig";
 import { useFormatter } from "@/i18n";
 import { missingRequiredSsoFields, type SsoRequiredField } from "./sso-required-fields";

@@ -5,9 +5,10 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
+from fastapi import HTTPException
 
 from app.api.deps import require_agentic_ai_licensed
-from app.api.v1 import settings_sso
+from app.api.v1 import settings_sso, users
 from app.core import sso_helpers
 from app.models.sso_config import SSOConfig
 
@@ -61,3 +62,24 @@ def test_which_routes_require_a_licence(router, path, gated):
     assert routes
     for route in routes:
         assert any(dependency.dependency is require_agentic_ai_licensed for dependency in route.dependencies) is gated
+
+
+@pytest.mark.asyncio
+async def test_without_a_licence_no_sso_account_can_be_created(monkeypatch):
+    _licence(monkeypatch, False)
+
+    class _NoSuchUser(_Db):
+        """The e-mail is free, then the stored configuration is read."""
+
+        def __init__(self):
+            super().__init__(None)
+            self._rows = iter([None, _row()])
+
+        async def execute(self, _statement):
+            row = next(self._rows)
+            return SimpleNamespace(scalar_one_or_none=lambda: row)
+
+    body = users.CreateUserRequest(email="new@example.com", full_name="New", account_type="sso")
+    with pytest.raises(HTTPException) as exc:
+        await users.create_user(body=body, request=None, admin=None, db=_NoSuchUser())  # type: ignore[arg-type]
+    assert exc.value.status_code == 403

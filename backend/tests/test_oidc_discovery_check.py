@@ -11,7 +11,7 @@ import pytest
 from app.api import auth_sso
 from app.api.deps import require_admin
 from app.api.v1 import settings_sso
-from app.api.v1.schemas.settings import SSOOIDCTestRequest
+from app.api.v1.schemas.sso import SSOOIDCTestRequest
 
 ISSUER = "https://idp.example/realms/cdc"
 URL = f"{ISSUER}/.well-known/openid-configuration"
