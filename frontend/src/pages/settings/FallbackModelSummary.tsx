@@ -49,7 +49,7 @@ export function FallbackModelSummary({
         <div>
           <p className="content-base font-medium">{model || automatic?.model || (unresolved ? t_i18n("No fallback model") : t_i18n("Provider defaults"))}</p>
           {unresolved ? (
-            <EmptyDefaultNote state={state} features={t_i18n("chat failover")} />
+            <EmptyDefaultNote state={state} features={t_i18n("chat failover")} fallback />
           ) : (
             <span className="content-compact text-default-secondary">
               {provider

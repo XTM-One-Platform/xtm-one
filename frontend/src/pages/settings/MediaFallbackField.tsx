@@ -149,7 +149,7 @@ export function MediaFallbackSummary({
 }) {
   const { t_i18n } = useFormatter();
   const model = saved || inUse?.model;
-  if (!model) return <EmptyDefaultNote state={state} features={features} />;
+  if (!model) return <EmptyDefaultNote state={state} features={features} fallback />;
   const providerId = saved ? savedProviderId : inUse?.provider_id;
   // One entry names the provider and carries the retirement.
   const entry = saved ? listedModel(models, saved, savedProviderId) : inUse;

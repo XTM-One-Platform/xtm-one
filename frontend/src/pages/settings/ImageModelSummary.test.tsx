@@ -16,7 +16,7 @@ const card = (inUse: AvailableModel | null, state?: EmptyDefaultState) =>
 describe("the image model card with an empty default", () => {
   it("warns, without naming the gateway, when the gateway marks no image model", () => {
     card(null, "not_configured");
-    expect(screen.getByTestId("settings.empty-default-not-configured").textContent).toContain("image generation stay unavailable");
+    expect(screen.getByTestId("settings.empty-default-not-configured").textContent).toContain("Not configured: the AI Gateway marks no default model for this type and none is picked here. Unavailable until an admin picks one: image generation.");
     expect(screen.queryByText("Image Provider: Filigran AI Gateway")).toBeNull();
   });
 
@@ -54,6 +54,21 @@ describe("a media fallback line with none in use", () => {
         features="speech generation failover"
       />,
     );
-    expect(screen.getByTestId("settings.empty-default-not-configured").textContent).toContain("speech generation failover stay unavailable");
+    expect(screen.getByTestId("settings.empty-default-not-configured").textContent).toContain("Fallback not configured: the AI Gateway marks no fallback model for this type and none is picked here. Unavailable until an admin picks one: speech generation failover.");
+  });
+});
+
+describe("the empty-default note's weight", () => {
+  it("is a warning for a main model and a neutral note for a fallback", () => {
+    renderWithProviders(
+      <>
+        <ImageModelSummary model={null} providerName={null} inUse={null} providers={[]} state="not_configured" />
+        <MediaFallbackSummary model={null} providerId={null} providers={[]} models={[]} inUse={null} state="not_configured" />
+      </>,
+    );
+    const [main, fallback] = screen.getAllByTestId("settings.empty-default-not-configured");
+    expect(main.className).toContain("text-feedback-warning-primary");
+    expect(fallback.className).toContain("text-default-secondary");
+    expect(fallback.className).not.toContain("text-feedback-warning-primary");
   });
 });

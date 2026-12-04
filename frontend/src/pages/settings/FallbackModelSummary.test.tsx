@@ -65,7 +65,7 @@ describe("the fallback model card with no model in use (#3778)", () => {
   it("warns that failover has no model when the gateway marks none", () => {
     empty("not_configured");
     expect(screen.getByText("No fallback model")).toBeTruthy();
-    expect(screen.getByTestId("settings.empty-default-not-configured").textContent).toContain("chat failover stay unavailable");
+    expect(screen.getByTestId("settings.empty-default-not-configured").textContent).toContain("Fallback not configured: the AI Gateway marks no fallback model for this type and none is picked here. Unavailable until an admin picks one: chat failover.");
     expect(screen.queryByText("Failover uses other configured providers' own default models")).toBeNull();
   });
 
