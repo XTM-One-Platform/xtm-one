@@ -26,7 +26,7 @@ One mechanism to run **variants** of an agent in one launch, side by side with t
 
 - G1. A variant is a named, typed list of changes to one agent's configuration, applied at run time to the same agent. The agent is never copied or edited.
 - G2. A launch runs every subject on every model, as configured (the **reference**) and under each enabled variant, for N trials, interleaved.
-- G3. Each variant is compared with the reference, per agent and model, paired by entry: quality per metric, tokens, cost and duration, with intervals, multiplicity-corrected p-values and a verdict fixed in advance.
+- G3. Each variant is compared with the reference, per agent and model, paired by entry: a verdict fixed in advance on the headline quality and the tokens, with intervals and multiplicity-corrected p-values; each quality metric, cost and duration are reported beside it, for information.
 - G4. The placebo comparison becomes two kinds of change of this mechanism, not a feature beside it.
 - G5. Chat, assignments and the agents an evaluated turn hands work to behave exactly as before.
 
@@ -55,7 +55,7 @@ So: approach A for the definition, applied through `evaluation_overrides`. Copie
 
 A variant does not change the model. A launch runs **subject x model x variant x trial**; the model list, its default-model semantics (`is_default_model`: not checked as served, resolved like chat), the schedule and the bare-model subjects are unchanged.
 
-Migrating the model list into variants (approach A in full) was rejected: it applies to flows and external subjects, which have no variants (non-goal); it moves the Overview and leaderboard keys, the schedule, Platform Health and imports for no gain a user sees; and "Sonnet with temperature 0.2" is already the product of the two axes. The record of why it stays apart is this section.
+Migrating the model list into variants (approach A in full) was rejected: it applies to flows and external subjects, which have no variants (non-goal); it moves the Overview and leaderboard keys, the schedule, Platform Health and imports for no gain a user sees; and "Sonnet with temperature 0.2" is already the product of the two axes.
 
 ### D3. A closed catalog of typed changes (Q1)
 
@@ -75,7 +75,12 @@ An op's fingerprint part is its resolved change as stored in `variant_snapshot` 
 
 A target must be one the agent has when the variant is saved **and** when its run starts; a run whose target is gone fails with the reason, as a run whose snapshot is missing does. `remove` on a tool group the turn always adds (coordination, the autonomous directive) is refused: the catalog lists what the agent binds, not what the platform injects. `remove` on an element the agent's pipeline names (`prepare_tool_ref`, `finalize_tool_ref`) is refused too: the pipeline runs before and after the model, and is a `skip_llm` agent's whole turn, so it is a fixed step of the agent, not a capability the model chooses.
 
-A variant may hold several changes (a lower temperature without one tool); two changes on one target are refused.
+A variant may hold several changes (a lower temperature without one tool). Refused at save: two changes on one target, and a group target (`prompts`, `skills`) beside one of its members (`prompt:<id>`, `skill:<id>`), whose changes would contradict each other.
+
+**Applicability.** Each op also declares when it applies, so no paid run measures a change that never happened:
+
+- Refused at save, from the agent alone: `set max_iterations` below the chat floor (`CHAT_MIN_LOOP_ITERATIONS`, which `chat_loop_max_iterations` raises any cap to, so the run would use 15); a persona, Prompt or skill op on a `skip_llm` agent, whose turn is its pipeline (`plan_launch` already runs it once, model-independent).
+- Skipped in the plan, per model: `set temperature` on a model that drops the parameter (`omit_temperature`, `llm/MODEL_CAPABILITIES.md`), and any op whose parameter the model does not take. The (variant, subject, model) cell gets no run and the launch response lists it with its reason, as `plan_comparison` lists a placebo target an agent lacks (`ComparisonPlan.skipped`, `target_skipped`). A shared variant is checked per agent the same way.
 
 ### D4. What stays fixed is on the evaluation (Q2)
 
@@ -91,15 +96,19 @@ The dataset, metrics, judge and judge instructions, execution mode, prompt guard
 
 Editing a variant bumps its `revision`. Runs never read the row: each stores the resolved variant (D7), so an edit, or deleting the variant, changes no past run.
 
+Removing an agent from the evaluation (`DELETE /{id}/agents/{agent_id}`) deletes its variants in the same transaction: the cascade covers only the agent's deletion, and a link added back would otherwise bring old variants back unseen. Its runs keep their `variant_snapshot`.
+
 ### D6. Runs are ordinary runs (Q4)
 
-A variant run is an `EvaluationRun` like any other, scored, rescored, replayed and listed by the same code:
+A variant run is an `EvaluationRun` like any other, scored, rescored, resumed and listed by the same code:
 
 - **Activity** lists a launch's runs together (#3286), each tagged with its variant's name (`As configured` for the reference).
 - **Run detail and run compare** show the variant's changes, with the run-state display of #3289 (one component for "what this run ran").
 - **Compare and the leaderboard** key a configuration by subject x model x variant (`configKey` gains the variant, `setup_of` hashes the resolved variant), so a variant is a row of its own and never pools with the reference.
-- **Overview** leaders, top 10, trend charts and Overall Performance's basis keep the reference's first trial only (`variant_id` NULL, `trial_index` 0), as they keep placebo runs out today (`exclude_comparisons`): they rank configurations of the agent, and a variant launch would flood them with trials. A **Variant effects** card shows the statistics (section 6.5); it replaces the placebo card.
-- **Every other read that leaves placebo runs out today** gets the same filter: the run list's `exclude_comparisons` and the score chart (`list_runs`, `get_chart_data`), the performance basis (`_recompute_performance_headlines`), the export bundle, the base a persona rewrite starts from (`persona_improvement.latest_baseline_run`, so a `set persona` variant is never taken for the agent as configured), and the cross-evaluation compare (`cross_comparison`, which reads `arm == "real"`, the default a variant run also carries). A tripwire test lists the queries on `placebo_comparison_id` and `arm` and fails on one without the variant filter.
+- **Overview** leaders, top 10, trend charts and Overall Performance's basis keep the reference's first trial only: `variant_id IS NULL AND trial_index = 0`, **next to** today's `placebo_comparison_id IS NULL` (`exclude_comparisons`), which stays, since stored comparisons are not migrated (D13) and their real-arm runs also have no variant. They rank configurations of the agent, and a variant launch would flood them with trials. A **Variant effects** card shows the statistics (section 6.5); it replaces the placebo card.
+- **Every other read that leaves placebo runs out today** gets the same filter, beside its placebo condition: the run list's `exclude_comparisons` and the score chart (`list_runs`, `get_chart_data`), the performance basis (`_recompute_performance_headlines`), the base a persona rewrite starts from (`persona_improvement.latest_baseline_run`, so a `set persona` variant is never taken for the agent as configured), and the cross-evaluation compare (`cross_comparison`, which reads `arm == "real"`, the default a variant run also carries; it keeps a stored comparison's real-arm runs, which are the agent as configured, and the methodology text that says comparisons are left out is corrected in phase 1). The export bundle is not one of them: it carries variants and their runs (section 5). A tripwire test lists the reads that **exclude** runs on `placebo_comparison_id IS NULL` or `arm == "real"` and fails on one without the variant filter; the guards that refuse a placebo run (`_refuse_comparison_runs`, the `placebo_comparison_run` rescore error) are out of its scope.
+- **Rescore** of a variant run is allowed, as of any run; the launch's statistics are computed again once it completes (section 6.5).
+- **Resume** (`resume-runs`) puts a failed variant run back to `pending` in its own launch, so its cell keeps its reference. **Replay** and **trigger-from-runs** take a variant run only with every run of its launch (422 otherwise, as `_refuse_comparison_runs` refuses a placebo run alone): a lone copy would start a launch with no reference to be compared with.
 
 The keys and these filters ship with the first variant run (phase 1): no release lets a variant run pass for the reference.
 
@@ -108,18 +117,19 @@ The keys and these filters ship with the first variant run (phase 1): no release
 Two columns on `evaluation_runs`, no foreign key (as `placebo_comparison_id`):
 
 - `variant_id`: NULL for the reference.
-- `variant_snapshot` (JSONB): name, revision and the **resolved** changes at creation: element names beside ids, the pinned version numbers, and for a placebo its text, seed and lengths (today's `placebo_snapshot`).
+- `variant_snapshot` (JSONB): name, revision and the **resolved** changes at creation: element names beside ids, the pinned version numbers. A `placebo` op resolves later, at the first start of each (variant, subject, model) cell, because its text is measured in that model's tokens and differs per model (`build_placebo_snapshot`); its text, seed and lengths are written then, and the cell's other trials take them (`sibling_snapshot`).
 
 The engine builds the run's overrides from `variant_snapshot`, never from the variant row. A replay copies it, so it runs the same variant, as it copies the version pins. `trial_index` (exists) numbers the trials.
 
 ### D8. Repetition and statistics (Q5)
 
-- **Trials**: a launch takes `trials` (1 to 10). Each trial of each variant is one run, as each placebo trial is today: an entry runs once per run in the engine (one episode per run and entry).
-- **Unit of analysis**: the entry. Per entry, a variant's trials are averaged; the comparison is paired with the reference's average on the same entry.
-- **Interval and test**: the cluster bootstrap over entries of `placebo_stats.py` (10,000 resamples, percentile 95% interval, two-sided p-value), generalised from three fixed arms to **each variant against the reference**, per subject x model x metric.
-- **Multiplicity**: Holm across every variant x metric of one subject x model in a launch. Today's placebo statistics correct real-vs-placebo only and leave no-target uncorrected; the generalisation corrects every comparison it reports.
-- **Practical significance**: a difference is reported as an effect only when it is significant **and** its point estimate exceeds a minimum effect (2 points of quality, Platform Health's margin; 5% of tokens or cost). A significant 0.3-point change on 200 entries is "no meaningful difference", not an improvement.
-- **Verdicts**, per variant and subject x model: `better`, `worse`, `trade_off` (quality and cost move in opposite meaningful directions), `no_meaningful_difference`, `not_computable` (fewer than 3 paired entries, a failed run). The placebo wording (`beats_placebo`, `no_better_than_placebo`...) becomes a presentation of the same result when the variant's change is a `placebo`, with the reference and variant roles swapped.
+- **Trials**: a launch takes `trials` (1 to 30, the placebo's `MAX_TRIALS_PER_ENTRY`, so its preset keeps its range; the execution cap of D12 bounds the product). Each trial of each variant is one run, as each placebo trial is today: an entry runs once per run in the engine (one episode per run and entry).
+- **Unit of analysis**: the entry. Per entry, a variant's trials are averaged; the comparison is paired with the reference's average on the same entry. Averaging reduces each entry's run-to-run noise; it adds no sample size: the sample is the entries, and the bootstrap resamples entries with all their trials (`placebo_stats._bootstrap`), so 3 trials on 50 entries is a sample of 50.
+- **Verdict outcomes**: two, as the placebo's (`placebo_stats.verdict`): the headline quality, the evaluation's Overall Quality on its 0-100 scale (`_quality_stat`, the equal-weight mean of the selected metrics), and the token ratio. Tokens rather than cost: within one subject x model the price is fixed, so cost moves with tokens, and tokens are measured on every run while cost is missing for an unpriced model or masked from the reader. Per-metric quality, cost and duration are reported as rows with their intervals, for information: they never decide the verdict.
+- **Interval and test**: the cluster bootstrap over entries of `placebo_stats.py` (`RESAMPLES` 10,000, percentile 95% interval, two-sided p-value), generalised from three fixed arms to **each variant against the reference**, per subject x model.
+- **Multiplicity**: Holm over {quality, tokens} x the variants of one subject x model. One family per subject x model because that is the question a reader acts on ("does this change help this agent on this model"); a family across models would make a variant's significance on one model depend on how many other models the launch happened to include. Today's placebo statistics correct across the targets of one agent x model, quality and tokens separately, and leave no-target uncorrected; the generalisation corrects every comparison it reports.
+- **Practical significance**: an outcome moves only when it is significant **and** its point estimate exceeds a minimum effect: 2 points of Overall Quality on its 0-100 scale (Platform Health's margin), 5% of tokens. A significant 0.3-point change on 200 entries is "no meaningful difference", not an improvement. The informational rows use the same rule, 10% for duration, which follows provider load as much as the variant.
+- **Verdicts**, per variant and subject x model: `better`, `worse`, `trade_off` (quality and tokens move in opposite meaningful directions), `no_meaningful_difference`, `not_computable` (fewer than 3 paired entries, a failed run). The placebo wording (`beats_placebo`, `no_better_than_placebo`...) becomes a presentation of the same result when the variant's change is a `placebo`, with the reference and variant roles swapped.
 - **One trial**: allowed and labelled: the interval then covers entry sampling only, not the model's run-to-run noise. The default is 3 trials; a launch with fewer shows the note on its card.
 
 ### D9. Fairness (Q6)
@@ -140,13 +150,14 @@ A run of a variant launch never reuses, whatever the evaluation's reuse setting.
 
 - **A variant's answer is never another configuration's reuse source.** From phase 1, a variant run's results are fingerprinted with the canonical hash of its `variant_snapshot`, as a placebo arm's are today (`placebo_fingerprint`): a variant carries the reference's version snapshot (D9), so without it a `set temperature` answer would be stored under the reference's fingerprint and copied into a later ordinary run.
 - **Trials never reuse.** They exist to measure the model's run-to-run noise; a reused answer is a copy of another trial and narrows the interval for nothing. A launch with more than one trial runs every entry fresh, in every phase.
-- **Single-trial variant launches** reuse once the fingerprint carries the agent's state (#3275, #3277, phase 6). The variant's hash is already in it (NULL for the reference), so phase 6 only turns reuse on: a variant reuses only its own earlier answers and the reference the agent's ordinary runs.
+- **Single-trial variant launches** reuse once the fingerprint carries the agent's state (#3275, #3277, phase 6). The variant's hash is already in it (NULL for the reference), so a variant can only reuse its own earlier answers. Reuse is all or nothing per subject x model cell: the cell reuses only when every arm, the reference included, finds its answers in one earlier variant launch, so the paired arms come from the same date and provider conditions (D9); otherwise every arm of the cell runs fresh.
+- **Reference**: phase 1 adds "a run whose launch holds a variant run or a second trial" to `dev-docs/reference/evaluations.md` §7 "Never reuses", beside the callback and the placebo comparison run.
 
 ### D11. Chat and assignments are untouched (Q8)
 
 - Every variant key is read only under `evaluation_mode`, in the module that reads `evaluation_overrides` today.
 - `evaluation_overrides` is not handed to consult, transfer or delegation turns (unchanged): a variant changes the evaluated agent, not its peers. `remove handover:<id>` removes the peer from the evaluated agent's choices; the peer itself runs as configured.
-- A tripwire test lists every `evaluation_overrides` key read in `agent_chat.py` and fails on a read outside an evaluation-mode branch.
+- A tripwire test lists every `evaluation_overrides` key read in `agent_chat.py` and `evaluation_engine.py` and fails on a read outside an evaluation-mode branch. Two read sites need care: `run_agent_chat` reads `evaluation_overrides.get("persona")` into `_override_persona` outside such a branch, used only when `_has_persona_override` (which checks `evaluation_mode`) holds; phase 1 moves that read under the branch so the tripwire passes on it. Evaluation runs get their integration tools prebuilt by `_build_evaluation_integration_tools` (`evaluation_engine.py`, passed as `prebuilt_integration_tools`), so phase 3's `removed_integration_providers` is applied there, not where `run_agent_chat` assembles integrations.
 - A side-by-side test runs one turn as chat and as an evaluated reference with empty variant overrides, and compares the system prompt and the tool list, modulo the known evaluation differences (#3282).
 
 ### D12. Cost and caps (Q9)
@@ -154,11 +165,12 @@ A run of a variant launch never reuses, whatever the evaluation's reuse setting.
 - **Estimate before launch**, for every launch with variants or trials > 1: runs = subjects x models x (1 + variants) x trials, agent executions = runs x entries, judge calls, and tokens from the mean tokens per entry of each subject x model's latest completed reference run (`estimate_tokens`, `placebo_launch.py`), or "not measured yet" when one never ran.
 - **Cap**: 2,000 agent executions per launch (`MAX_COMPARISON_EXECUTIONS`), refused before anything is written.
 - **Deadline**: the evaluation's timeout times the number of dispatch waves, as a placebo launch computes it.
+- **Quota**: a variant run is accounted like any evaluation run, as a placebo control run is (`agent-placebo-evaluation.md` FR-18, Q22): evaluation entries are not charged against the agentic quota, so variants multiply uncharged executions. The cap above is their bound; background execution stays held by the agentic gate (`services/agentic_gate.py`) as every evaluation run's.
 
 ### D13. The existing mechanisms (Q10)
 
 - **Model list**: unchanged (D2).
-- **Placebo comparison**: becomes the `placebo` and `remove` ops. "Compare with a placebo" stays as a preset that creates, for each target, a `placebo` variant and a `remove` variant (today's `placebo` and `no_target` arms, the persona included), and launches them with its trials. Stored comparisons are **not migrated**: their runs keep `arm`, `placebo_*` and their comparison row, and the legacy card reads them; new comparisons are variant launches. Migrating frozen history buys nothing and risks it.
+- **Placebo comparison**: becomes the `placebo` and `remove` ops. "Compare with a placebo" stays as a preset that creates, for each target, a `placebo` variant and a `remove` variant (today's `placebo` and `no_target` arms, the persona included; `include_no_target` off creates no `remove` variant; `custom_text` becomes the placebo's value), and launches them with its trials (default 5, `DEFAULT_TRIALS_PER_ENTRY`). From phase 4, `evaluations.placebo_config` is no longer written: the variants are the configuration; the column stays readable for the stored comparisons and is dropped once none needs it. `POST /{id}/placebo/estimate` becomes an alias of `POST /{id}/estimate` for the preset's body. Stored comparisons are **not migrated**: their runs keep `arm`, `placebo_*` and their comparison row, and the legacy card reads them; new comparisons are variant launches. Migrating frozen history buys nothing and risks it.
 - **Platform Health experiments**: section 6.7.
 
 ## 4. Concepts
@@ -193,15 +205,24 @@ evaluation_runs (new columns)
 
 `NULLS NOT DISTINCT` makes two shared variants of one name collide, as other tables of the schema do. A shared variant applies to every agent, so the validator also refuses an agent's variant named like a shared one, and the reverse: a run's variant name is never ambiguous in its tags or its statistics cell.
 
-Two migrations, lock-safe recipe (`migrations-safety.md` rules 2, 4, 5); `variant_id` gets no index: a run's variant is read with the run, statistics select by `launch_id` within one evaluation. The variant table is an evaluation's child, not a shareable entity: it follows the evaluation's visibility and `can_manage`.
+Two migrations, lock-safe recipe (`migrations-safety.md` rules 2, 4, 5, 6); `variant_id` gets no index: a run's variant is read with the run, statistics select by `launch_id` within one evaluation. The variant table is an evaluation's child, not a shareable entity: it follows the evaluation's visibility and route gates (section 6.1).
 
-Export and import: the evaluation package carries its variants. A change that targets an element by id (`prompt:<id>`, `skill:<id>`, a tool, a peer) is dropped on import with a note, as a placebo `skill` target is dropped today; `set` changes travel. Runs export `variant_snapshot`, which stays readable on the target.
+Export and import: the evaluation package carries its variants, each with its agent's `agent_index` (NULL for a shared one), and the variant runs with `variant_index` and `variant_snapshot`; placebo comparison runs stay out, as today. Import recreates the agents under new ids (`create_agent_from_bundle`), so a variant's `agent_id` and a run's `variant_id` are remapped through the package's agent and variant indexes. A change that targets an element by id (`prompt:<id>`, `skill:<id>`, a tool, a peer) is dropped on import with a note, as a placebo `skill` target is dropped today; `set` changes travel. An imported run keeps its `variant_snapshot` as it keeps its version snapshots: readable, not replayed.
 
 ## 6. How it works
 
 ### 6.1 Defining variants
 
-`GET/POST/PATCH/DELETE /evaluations/{id}/variants`, under the evaluation's access check (`can_manage` to write). The validator resolves every target against the agent as the evaluation's owner sees it (a removed tool must be one the agent binds, a pinned version must exist) and answers 422 naming the change otherwise. The evaluation page gets a **Variants** section: one row per variant with its changes in words, enabled switch, and an editor whose target pickers list only what the agent has.
+`GET/POST/PATCH/DELETE /evaluations/{id}/variants`, gated as every evaluation route (`dev-docs/reference/evaluations.md` §3, rows added in phase 1):
+
+| Purpose | Routes | Gate |
+|---|---|---|
+| Variants, read | `GET /{id}/variants` | Admin |
+| Variants, write | `POST /{id}/variants`, `PATCH /{id}/variants/{variant_id}`, `DELETE /{id}/variants/{variant_id}` | Admin +AI |
+| Estimate | `POST /{id}/estimate` (writes nothing, as `POST /{id}/placebo/estimate`) | Admin |
+| Launch | `POST /{id}/trigger` with `variants` and `trials` (unchanged gate) | Admin +AI |
+
+The validator resolves every target against the agent as the evaluation's owner sees it (a removed tool must be one the agent binds, a pinned version must exist) and answers 422 naming the change otherwise. The evaluation page gets a **Variants** section: one row per variant with its changes in words, enabled switch, and an editor whose target pickers list only what the agent has.
 
 ### 6.2 Launching
 
@@ -211,7 +232,14 @@ The schedule and Platform Health launch the reference only unless their configur
 
 ### 6.3 Applying a variant in the turn
 
-At run start, the engine builds the run's overrides as today (snapshot, then placebo) and then applies `variant_snapshot` through the op catalog: each op returns its override keys, merged with the snapshot's, the variant winning. Phase 1 ops produce only keys the turn reads today. Phase 3 adds one key per element kind (`removed_builtin_tool_ids`, `removed_custom_tool_ids`, `removed_mcp_server_ids`, `removed_knowledge_base_ids`, `removed_integration_providers`, `removed_handover_agent_ids`), each read where `run_agent_chat` assembles that kind, under `evaluation_mode`, and filtered before the tool list and the prompt's capability lines are built, so the model is told nothing about a removed element. LLM Only reads `persona` and `temperature` only; a variant whose ops LLM Only cannot apply is refused on an LLM Only evaluation at save time, not silently ignored.
+At run start, the engine builds the run's overrides as today (snapshot, then placebo) and then applies `variant_snapshot` through the op catalog. Several ops write the same key, so the merge is per entry, never per key:
+
+- map keys (`skill_versions`, `skill_substitutes`) merge entry by entry over the snapshot's: `pin skill:A` changes A's pin and leaves every other skill on its snapshot version;
+- list keys (`skill_ids_removed`) take the union;
+- `prompt_fragment` is rebuilt once, from the snapshot's Prompt versions with every `pin prompt:` and `remove prompt:` applied, after all ops;
+- scalar keys (`persona`, `guardrails`, `temperature`, `reasoning_effort`, `max_iterations`) take the variant's value.
+
+The save-time refusals of D3 (two changes on one target, a group beside its member) leave no two ops on one entry. Phase 1 ops produce only keys the turn reads today. Phase 3 adds one key per element kind (`removed_builtin_tool_ids`, `removed_custom_tool_ids`, `removed_mcp_server_ids`, `removed_knowledge_base_ids`, `removed_integration_providers`, `removed_handover_agent_ids`), each read where `run_agent_chat` assembles that kind (integrations: where `_build_evaluation_integration_tools` builds the evaluation's bundle, D11), under `evaluation_mode`, and filtered before the tool list and the prompt's capability lines are built, so the model is told nothing about a removed element. LLM Only reads `persona` and `temperature` only; a variant whose ops LLM Only cannot apply is refused on an LLM Only evaluation at save time, not silently ignored.
 
 ### 6.4 What a variant never reaches
 
@@ -219,7 +247,7 @@ The agents the evaluated turn consults, transfers to or delegates to; memory (of
 
 ### 6.5 Statistics and display
 
-`services/evaluation/variant_stats.py` generalises `placebo_stats.py` (D8): cells keyed `(subject, model, variant)` instead of the three named arms; the reference is the variant `NULL`; the metric roll-ups stay the suite's (`reduce_grouped_metrics`). Statistics are computed on read for a settled launch and cached on the launch's execution, as placebo comparisons settle today. The **Variant effects** card shows, per subject x model, one row per variant: its changes, the quality delta with interval per headline metric, tokens and cost deltas, the verdict, and a link to compare its runs with the reference's.
+`services/evaluation/variant_stats.py` generalises `placebo_stats.py` (D8): cells keyed `(subject, model, variant)` instead of the three named arms; the reference is the variant `NULL`; the metric roll-ups stay the suite's (`reduce_grouped_metrics`). Statistics are computed once, when the launch's runs have all finished, and stored with the launch, as `settle_placebo_comparisons` stores a comparison's results; a read serves the stored result and never runs the bootstrap. The computation runs off the event loop (`asyncio.to_thread`, as `comparison_results`) with no lock held, and is bounded by the cap: each (subject, model, variant) cell draws `RESAMPLES` x its entries per outcome, and the cells' entries sum to at most `MAX_COMPARISON_EXECUTIONS` / trials, so a launch's statistics draw at most 2 x 10,000 x 2,000 entries, vectorised in blocks of 1,000 (`_BLOCK`): seconds of CPU on one worker thread. A rescore of one of the launch's runs computes them again when it completes. The **Variant effects** card shows, per subject x model, one row per variant: its changes, the Overall Quality difference and token ratio with their intervals, the verdict, the per-metric quality, cost and duration rows for information, and a link to compare its runs with the reference's.
 
 ### 6.6 Agent tools
 
@@ -241,14 +269,14 @@ Flow experiments keep copies of the flow: a flow has no variants (non-goal). The
 
 Each phase ships alone and leaves chat and assignments unchanged.
 
-| Phase | Content | Needs |
-|---|---|---|
-| 1 | Table, run columns, CRUD API and Variants section; `set` (including `skill:<id>`), `pin`, `remove` on Prompts and skills; launch with variants and trials, reuse off; Activity tags; run detail changes; Compare and leaderboard keys, Overview on the reference's first trial; estimate and cap; the variant's fingerprint part; the placebo filters extended to variants; tripwire and side-by-side tests | #3286 |
-| 2 | Variant statistics and the Variant effects card; agent tools | Phase 1 |
-| 3 | Element removals (tools, MCP servers, knowledge bases, integrations, handovers) | Phase 1 |
-| 4 | Placebo as ops; the placebo preset; the legacy card for stored comparisons | Phase 2 |
-| 5 | Platform Health experiments on one copy plus a variant; simulated writes counted per arm | Phase 2 |
-| 6 | Reuse for single-trial variant launches | #3275, #3277 |
+| Phase | Content | Reference updated (`dev-docs/reference/evaluations.md` unless named) | Needs |
+|---|---|---|---|
+| 1 | Table, run columns, CRUD API and Variants section; `set` (including `skill:<id>`), `pin`, `remove` on Prompts and skills; applicability checks; launch with variants and trials, reuse off; Activity tags; run detail changes; Compare and leaderboard keys, Overview on the reference's first trial; estimate and cap; the variant's fingerprint part; the placebo filters extended to variants; replay refusal; export and import of variants; tripwire and side-by-side tests | §1 (table, run columns), §3 (routes, gates, trigger body), §7 (never reuses, fingerprint), §8 (replay refusal), §11 (package) | #3286 |
+| 2 | Variant statistics and the Variant effects card; agent tools | §1 (stored statistics), §3 (effects read), §13 (agent tools) | Phase 1 |
+| 3 | Element removals (tools, MCP servers, knowledge bases, integrations, handovers) | §4 (Full Loop) | Phase 1 |
+| 4 | Placebo as ops; the placebo preset; the legacy card for stored comparisons | §1 (`placebo_config`), §3 (placebo routes); `agent-placebo-evaluation.md` | Phase 2 |
+| 5 | Platform Health experiments on one copy plus a variant; simulated writes counted per arm | `health-evaluation.md` | Phase 2 |
+| 6 | Reuse for single-trial variant launches | §7 | #3275, #3277 |
 
 ## 8. Risks
 
@@ -261,6 +289,8 @@ Each phase ships alone and leaves chat and assignments unchanged.
 | Evaluated turn differs from chat on provider and prompt order, so a model or temperature effect measures something chat does not do | #3282, independent of this design; the card states the evaluation's execution conditions |
 | One Platform Health copy serves both arms, so each arm's write warning counts the other's writes | Counted by the arm's run ids, not by copy (section 6.7) |
 | A target removed or renamed between saving and running | Resolved again at run start; the run fails with the reason (D3) |
+| A paid run measures a change the model or agent ignores | Applicability per op: refused at save or skipped in the plan with its reason (D3) |
+| A lone variant run re-run with no reference to compare | Replay takes a variant run only with its whole launch; resume keeps its launch (D6) |
 
 ## 9. Open questions for review
 
