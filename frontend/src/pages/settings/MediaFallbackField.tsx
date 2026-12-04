@@ -145,13 +145,9 @@ export function MediaFallbackSummary({
   const model = saved || inUse?.model;
   if (!model) return null;
   const providerId = saved ? savedProviderId : inUse?.provider_id;
-  const provider = providerDisplayName(
-    (saved
-      ? models.find((m) => m.model === model && (m.provider_id ?? null) === (providerId ?? null))?.provider
-      : inUse?.provider) ?? "",
-    providerId ?? null,
-    providers,
-  );
+  // One entry names the provider and carries the retirement.
+  const entry = saved ? listedModel(models, saved, savedProviderId) : inUse;
+  const provider = providerDisplayName(entry?.provider ?? "", providerId ?? null, providers);
   return (
     <>
       <p className="content-compact text-default-secondary" data-testid="settings.media-fallback-summary">
@@ -159,7 +155,7 @@ export function MediaFallbackSummary({
           ? t_i18n("Fallback: {model} ({provider})", { model, provider })
           : t_i18n("Fallback: {model}", { model })}
       </p>
-      <ModelRetirementNote model={saved ? listedModel(models, saved, savedProviderId) : inUse} />
+      <ModelRetirementNote model={entry} fallback />
     </>
   );
 }

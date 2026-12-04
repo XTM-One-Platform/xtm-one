@@ -194,7 +194,7 @@ export function SpeechGenerationSection({
                         })
                       : t_i18n("A voice generator such as ElevenLabs speaks first, else the first provider with a built-in speech model.")}
                 </span>
-                <ModelRetirementNote model={automatic ?? listedModel(options, current, gaConfig?.speech_provider_id)} />
+                <ModelRetirementNote model={automatic ?? listedModel(options, current, gaConfig?.speech_provider_id, gaConfig?.speech_provider)} />
                 <MediaFallbackSummary
                   model={gaConfig?.speech_fallback_model}
                   providerId={gaConfig?.speech_fallback_provider_id}

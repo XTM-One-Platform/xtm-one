@@ -1770,6 +1770,7 @@ function SettingsPage() {
                   <ImageModelSummary
                     model={gaConfig?.image_model}
                     providerId={gaConfig?.image_provider_id}
+                    provider={gaConfig?.image_provider}
                     models={availableImageModels}
                     providerName={imageProviderName}
                     inUse={mediaModelsInUse?.image}

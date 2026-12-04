@@ -17,6 +17,7 @@ import type { AvailableModel, LLMProvider } from "@/types";
 export function ImageModelSummary({
   model,
   providerId,
+  provider,
   models,
   providerName,
   inUse,
@@ -25,6 +26,8 @@ export function ImageModelSummary({
 }: {
   model: string | null | undefined;
   providerId?: string | null;
+  /** The saved provider type, for a legacy save without a provider id. */
+  provider?: string | null;
   /** The image models listed, to flag a retiring saved one. */
   models?: readonly AvailableModel[];
   /** The saved model's provider, or the first image provider. */
@@ -54,7 +57,7 @@ export function ImageModelSummary({
               ? t_i18n("Image Provider: {provider}", { provider: shownProvider })
               : t_i18n('Click "Configure" to pick a default image model')}
           </span>
-          <ModelRetirementNote model={automatic ?? listedModel(models, model, providerId)} />
+          <ModelRetirementNote model={automatic ?? listedModel(models, model, providerId, provider)} />
           {children}
         </div>
       </div>

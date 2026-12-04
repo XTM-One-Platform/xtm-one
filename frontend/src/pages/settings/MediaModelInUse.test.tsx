@@ -115,7 +115,7 @@ describe("the speech card", () => {
       speech_fallback_model: "tts-1-hd",
       speech_fallback_provider_id: "gw",
     });
-    expect(screen.getByText("Retires on Jan 6, 2027")).toBeTruthy();
+    expect(screen.getByText("Fallback retires on Jan 6, 2027")).toBeTruthy();
   });
 
   it("flags a retiring marked fallback (#3766)", () => {
@@ -125,7 +125,27 @@ describe("the speech card", () => {
       speech_fallback: { ...GATEWAY_TTS, model: "tts-1", deprecated: true, retires_at: "2027-01-06T00:00:00Z" },
     };
     speech({ speech_model: "gpt-4o-mini-tts", speech_provider: "openai" });
-    expect(screen.getByText("Retires on Jan 6, 2027")).toBeTruthy();
+    expect(screen.getByText("Fallback retires on Jan 6, 2027")).toBeTruthy();
+  });
+
+  it("without a saved provider id, reads the saved provider's entry only (#3766)", () => {
+    state.listed = [
+      { ...GATEWAY_TTS, deprecated: true, retires_at: "2027-01-06T00:00:00Z" },
+      { model: "tts-1-hd", provider: "openai", provider_id: "oa" },
+    ];
+    const { unmount } = speech({ speech_model: "tts-1-hd", speech_provider: "openai", speech_provider_id: null });
+    expect(screen.queryByText(/Retires on/)).toBeNull();
+    unmount();
+    state.listed = [state.listed[1], { ...state.listed[1], provider_id: "oa2", deprecated: true }];
+    speech({ speech_model: "tts-1-hd", speech_provider: "openai", speech_provider_id: null });
+    expect(screen.queryByText(/Retires on|Being retired/)).toBeNull();
+  });
+
+  it("reads a saved fallback's provider and retirement from one entry (#3766)", () => {
+    state.listed = [{ ...GATEWAY_TTS, deprecated: true, retires_at: "2027-01-06T00:00:00Z" }];
+    speech({ speech_model: "gpt-4o-mini-tts", speech_provider: "openai", speech_fallback_model: "tts-1-hd" });
+    expect(screen.getByTestId("settings.media-fallback-summary").textContent).toBe("Fallback: tts-1-hd");
+    expect(screen.queryByText(/retires on/i)).toBeNull();
   });
 
   it("says auto when nothing can speak", () => {

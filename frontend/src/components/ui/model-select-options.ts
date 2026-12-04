@@ -13,9 +13,20 @@ type Translate = (id: string, values?: Record<string, string | number>) => strin
 type FormatDate = (iso: string) => string;
 
 /** When a retiring model stops being served, and what replaces it, as far as its provider says. */
-export function retirementDescription(m: AvailableModel, t_i18n: Translate, formatDate: FormatDate): string {
+export function retirementDescription(
+  m: AvailableModel,
+  t_i18n: Translate,
+  formatDate: FormatDate,
+  fallback = false,
+): string {
   const date = m.retires_at ? formatDate(m.retires_at) : null;
   const replacement = m.replacement;
+  if (fallback) {
+    if (date && replacement) return t_i18n("Fallback retires on {date}, replaced by {replacement}", { date, replacement });
+    if (date) return t_i18n("Fallback retires on {date}", { date });
+    if (replacement) return t_i18n("Fallback being retired, replaced by {replacement}", { replacement });
+    return t_i18n("Fallback being retired by its provider");
+  }
   if (date && replacement) return t_i18n("Retires on {date}, replaced by {replacement}", { date, replacement });
   if (date) return t_i18n("Retires on {date}", { date });
   if (replacement) return t_i18n("Being retired, replaced by {replacement}", { replacement });
@@ -110,13 +121,17 @@ export function useModelSelectOptions(
 
 /**
  * A saved model's entry in its provider's listing, which carries the retirement
- * the pickers show (#3219, #3766). With no provider saved, the first of that name.
+ * the pickers show (#3219, #3766). A legacy save has no provider id: then the
+ * saved provider type's entry, else one listed without an id, never another provider's.
  */
 export function listedModel(
   models: readonly AvailableModel[] | undefined,
   model: string | null | undefined,
   providerId: string | null | undefined,
+  provider?: string | null,
 ): AvailableModel | null {
   if (!model || !models) return null;
-  return models.find((m) => m.model === model && (!providerId || m.provider_id === providerId)) ?? null;
+  const same = (m: AvailableModel) =>
+    providerId ? m.provider_id === providerId : provider ? m.provider === provider : !m.provider_id;
+  return models.find((m) => m.model === model && same(m)) ?? null;
 }
