@@ -11301,6 +11301,7 @@
   "Composing the music ({progress}%)": "音楽を作曲中 ({progress}%)",
   "The AI track failed: {reason}": "AI トラックの作成に失敗しました: {reason}",
   "No music source": "音楽のソースがありません",
+  "Music: score of {count, plural, one {# cue} other {# cues}}": "音楽: {count, plural, other {# 個のキュー}}によるスコア",
   "Pronunciations": "読み方",
   "Product names and acronyms the voice would misread. The captions keep the written words.": "音声が読み間違える製品名や略語。字幕には書かれたとおりの語が表示されます。",
   "As written": "表記",
