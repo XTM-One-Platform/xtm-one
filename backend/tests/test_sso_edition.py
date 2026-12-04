@@ -152,3 +152,14 @@ async def test_what_reports_on_the_configuration_reads_it_as_applied(monkeypatch
     applied = await sso_helpers.row_in_force(object(), row)  # type: ignore[arg-type]
     assert (applied.oidc_enabled, applied.local_auth_enabled) == (licensed, not licensed)
     assert row.oidc_enabled is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("licensed", [True, False])
+async def test_the_configuration_page_is_told_what_is_in_force(monkeypatch, licensed):
+    _licence(monkeypatch, licensed)
+    row = _stored(oidc_enabled=True, local_auth_enabled=False)
+    answer = await settings_sso.get_sso_config(user=None, db=_Db(row))  # type: ignore[arg-type]
+    assert (answer.oidc_enabled, answer.local_auth_enabled) == (True, False)
+    assert answer.in_force is not None
+    assert (answer.in_force.oidc_enabled, answer.in_force.local_auth_enabled) == (licensed, not licensed)

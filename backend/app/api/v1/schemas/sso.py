@@ -67,6 +67,15 @@ class SSOConfigRequest(BaseModel):
     _no_vault_references = no_vault_reference_validator("oidc_client_id")
 
 
+class SSOInForce(BaseModel):
+    """What sign-in applies: the stored configuration, or what an unlicensed platform makes of it."""
+
+    oidc_enabled: bool
+    saml_enabled: bool
+    local_auth_enabled: bool
+    registration_enabled: bool
+
+
 class SSOConfigResponse(BaseModel):
     # OIDC
     oidc_enabled: bool = False
@@ -104,3 +113,5 @@ class SSOConfigResponse(BaseModel):
     allowed_domain_list: list[str] = []
     #: The OIDC client secret read from a vault, and its recent failures.
     vault_secrets: VaultSecretStatus | None = None
+    #: Unset before a configuration is saved: the defaults above apply.
+    in_force: SSOInForce | None = None

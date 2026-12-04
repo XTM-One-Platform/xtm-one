@@ -26,6 +26,7 @@ from app.api.deps import require_admin, require_agentic_ai_licensed
 from app.api.v1.schemas.sso import (
     SSOConfigRequest,
     SSOConfigResponse,
+    SSOInForce,
     SSOOIDCTestRequest,
     SSOOIDCTestResponse,
 )
@@ -33,6 +34,7 @@ from app.api.v1.schemas.vault_references import vault_status
 from app.core.database import get_db
 from app.core.email_domains import parse_allowed_domains
 from app.core.security import encrypt_value
+from app.core.sso_helpers import row_in_force
 from app.models.sso_config import SSOConfig
 from app.models.user import User
 from app.services.audit import log_audit
@@ -76,6 +78,10 @@ def _build_sso_response(row: "SSOConfig", base_url: str) -> SSOConfigResponse:
     )
 
 
+async def _in_force(db: AsyncSession, row: SSOConfig) -> SSOInForce:
+    return SSOInForce.model_validate(await row_in_force(db, row), from_attributes=True)
+
+
 # ---------------------------------------------------------------------------
 # SSO Configuration (admin-only)
 # ---------------------------------------------------------------------------
@@ -95,7 +101,9 @@ async def get_sso_config(
     base_url = app_settings.base_url
 
     if row:
-        return _build_sso_response(row, base_url)
+        response = _build_sso_response(row, base_url)
+        response.in_force = await _in_force(db, row)
+        return response
 
     # No DB config yet (fresh install) — return sensible defaults
     return SSOConfigResponse(
@@ -171,12 +179,14 @@ async def update_sso_config(
         summary="Updated SSO configuration",
         request=request,
     )
+    in_force = await _in_force(db, row)
     # Commit before answering: the get_db teardown only commits after the response is sent.
     await db.commit()
     clear_oidc_discovery_cache()
 
-    base_url = app_settings.base_url
-    return _build_sso_response(row, base_url)
+    response = _build_sso_response(row, app_settings.base_url)
+    response.in_force = in_force
+    return response
 
 
 @router.post("/sso/test-oidc", response_model=SSOOIDCTestResponse, dependencies=[Depends(require_agentic_ai_licensed)])
