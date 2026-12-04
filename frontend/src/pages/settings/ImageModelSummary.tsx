@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { ModelRetirementNote } from "@/components/ui/model-retirement";
+import { listedModel } from "@/components/ui/model-select-options";
 import { useFormatter } from "@/i18n";
 import { providerDisplayName } from "@/lib/utils";
 import type { AvailableModel, LLMProvider } from "@/types";
@@ -15,12 +16,20 @@ import type { AvailableModel, LLMProvider } from "@/types";
  */
 export function ImageModelSummary({
   model,
+  providerId,
+  provider,
+  models,
   providerName,
   inUse,
   providers,
   children,
 }: {
   model: string | null | undefined;
+  providerId?: string | null;
+  /** The saved provider type, for a legacy save without a provider id. */
+  provider?: string | null;
+  /** The image models listed, to flag a retiring saved one. */
+  models?: readonly AvailableModel[];
   /** The saved model's provider, or the first image provider. */
   providerName: string | null;
   inUse: AvailableModel | null | undefined;
@@ -48,7 +57,7 @@ export function ImageModelSummary({
               ? t_i18n("Image Provider: {provider}", { provider: shownProvider })
               : t_i18n('Click "Configure" to pick a default image model')}
           </span>
-          <ModelRetirementNote model={automatic} />
+          <ModelRetirementNote model={automatic ?? listedModel(models, model, providerId, provider)} />
           {children}
         </div>
       </div>

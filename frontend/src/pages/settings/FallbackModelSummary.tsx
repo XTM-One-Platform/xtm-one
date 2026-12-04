@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { ModelRetirementNote } from "@/components/ui/model-retirement";
+import { listedModel } from "@/components/ui/model-select-options";
 import { useFormatter } from "@/i18n";
 import { providerDisplayName } from "@/lib/utils";
 import type { AvailableModel, LLMProvider } from "@/types";
@@ -14,12 +15,17 @@ import type { AvailableModel, LLMProvider } from "@/types";
  */
 export function FallbackModelSummary({
   model,
+  providerId,
+  models,
   savedProvider,
   inUse,
   providers,
   icon,
 }: {
   model: string | null | undefined;
+  providerId?: string | null;
+  /** The chat models listed, to flag a retiring saved one. */
+  models?: readonly AvailableModel[];
   /** The saved model's provider label. */
   savedProvider: string | null;
   inUse: AvailableModel | null | undefined;
@@ -42,7 +48,7 @@ export function FallbackModelSummary({
               ? t_i18n("Tried first on failover: {provider}", { provider })
               : t_i18n("Failover uses other configured providers' own default models")}
           </span>
-          <ModelRetirementNote model={automatic} />
+          <ModelRetirementNote model={automatic ?? listedModel(models, model, providerId)} />
         </div>
       </div>
       {automatic ? <Badge variant="secondary" className="content-caption">{t_i18n("Automatic")}</Badge> : null}
