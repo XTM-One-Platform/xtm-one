@@ -16,6 +16,20 @@ List what you can read before you plan anything: the OpenAEV tools (and whether 
 5. **Software and firmware.** Track per asset and per vendor which components cannot move yet (no post-quantum support in their runtime). Record the vendor dependency on the case; a vendor that must act first is a `third_party_event` signal (supplier action). OpenCTI monitors those suppliers: reports and advisories naming a supplier's post-quantum plans or quantum-vulnerable products.
 6. **Contain and monitor (OpenCRQ).** For what stays exposed, read or build the "harvest now, decrypt later" scenario: data recorded today and still valuable when decryption becomes possible (its sensitivity lifetime). Report the loss in money terms from OpenCRQ only; no figure of your own. Then keep the loop running: every migration case is retested.
 
+## Intelligence requirement: quantum-vulnerable certificates
+The standing requirement this loop answers, reviewed monthly. It is guidance for the loop, not a PIR of its own: XTM One reads PIRs from a connected OpenCTI (the Intelligence policy). When the organization has an OpenCTI PIR on this subject and it is enabled, use its minimum score for the signals it drives and cite it; when it has none, say so in the report.
+- **Drivers.** The NSA advisory "Immediate Actions to Push Toward Post-Quantum" (December 2026), its supply-chain and third-party exposure included; the planned distrust of ECDSA P-256 certificate authority keys by the Chrome root program from 15 March 2027; harvest now, decrypt later collection against long-lived confidential traffic.
+- **Key questions, own exposure (the inventory).**
+  - Which owned endpoints serve a certificate or negotiate a key exchange on a quantum-vulnerable algorithm, and which of them are internet-facing or carry long-lived secrets? (OpenAEV and the outside lens, step 1 and 2)
+  - Which owned chains end in an ECDSA P-256 certificate authority? (step 3)
+  - How many `migrate_cryptography` cases are open, and how many closed on a passing retest this month? (step 4)
+- **Key questions, hunting and third parties (context from OpenCTI).**
+  - How many certificates of monitored suppliers and third parties carry the `quantum-vulnerable` label, on which of their hosts, and which chain to a CA labelled `ecdsa-p256-ca`?
+  - Which third-party certificates expire after the planned migration date and are still classical (a supplier to follow up, step 5)?
+  - Which certificates seen on threat infrastructure share keys, issuers or algorithms that help pivot during a hunt, and does any match an owned name?
+- **Collection.** OpenAEV TLS and post-quantum readiness results; the CTEM outside lens pass; in OpenCTI, the X509-Certificate observables labelled `quantum-vulnerable` or `ecdsa-p256-ca` by the Censys Enrichment and Shodan connectors when their quantum vulnerability label setting is on (signature and public-key algorithm, issuer, subject, expiry). A source that is not connected is a blind spot of the first section.
+- **Indicators of progress.** Owned endpoints still quantum-vulnerable, by month; migration cases closed on a retest; owned chains on an ECDSA P-256 CA; share of monitored supplier certificates on a post-quantum or hybrid algorithm.
+
 ## Closing a migration case
 - A `migrate_cryptography` case closes only on a **passing retest**: an OpenAEV run or a new reading of the endpoint showing the post-quantum key exchange negotiated or the certificate replaced, recorded with `record_ctem_case_validation`. A ticket marked done, a change request or a person's statement is not proof.
 - When no retest can run (the injector is absent), the case stays open and the gap is the blind spot of the first section; only a person closes it without a retest, through `ctem.close_without_retest`.
