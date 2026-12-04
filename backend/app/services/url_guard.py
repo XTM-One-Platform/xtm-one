@@ -268,8 +268,14 @@ _PLATFORM_PREFIXES: tuple[str, ...] = ("dashboard", "admin")
 #: XTM One's own case page (``ctem_cases.case_page_url``), on the ``FRONTEND_URL``
 #: host (#3784). A model that writes it by hand doubles the host's first label or
 #: leaves code in it; the guard rebuilds it on that host or, in a structured
-#: field, drops a value that is not one well-formed case URL.
+#: field, drops a value that is not one well-formed case URL. In answer text
+#: (#3792) such a link is demoted to plain text instead.
 _CASE_ROUTE = "/ctem/cases/"
+
+# A link that means a case page: the route then an id-like segment (eight hex
+# characters at least). The case list, its board (``/ctem/cases/kanban``) and
+# their queries are other pages, left to the rest of the pipeline.
+_CASE_PAGE_RE = re.compile(r"/ctem/cases/[0-9a-f]{8}", re.IGNORECASE)
 
 # Integration providers whose configured base URL points at a platform
 # UI whose route structure is guarded here (``/dashboard/`` for OpenCTI,
@@ -290,7 +296,8 @@ _RESOLVABLE_ID_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Markdown link, raw absolute URL, or raw relative /dashboard path.
+# Markdown link, raw absolute URL, or raw relative /dashboard, /admin or
+# /ctem/cases path.
 # The markdown alternative is first so its URL is consumed whole and
 # never re-matched by the raw-URL alternatives. The relative
 # alternative's lookbehind only excludes word chars and "/" (so paths
@@ -301,7 +308,7 @@ _RESOLVABLE_ID_RE = re.compile(
 _URL_TOKEN_RE = re.compile(
     r"\[(?P<text>[^\]]*)\]\((?P<target>[^)\s]+)\)"
     r"|(?P<raw><?https?://[^\s<>\"']+>?)"
-    r"|(?P<rel>(?<![\w/])/(?:dashboard|admin)/[^\s<>)\]\"',]+)"
+    r"|(?P<rel>(?<![\w/])/(?:dashboard|admin|ctem/cases)/[^\s<>)\]\"',]+)"
 )
 
 # A well-formed case page path: the route, one full case id, an optional query
@@ -842,6 +849,18 @@ def _split_trailing_punct(url: str) -> tuple[str, str]:
     return url, trailing
 
 
+def _guard_case_link_in_text(url: str, ctx: _GuardContext) -> tuple[str | None, bool]:
+    """An XTM One case link written in answer text (#3792): (new URL or ``None``, handled).
+
+    The case page check of :func:`_guard_case_link`, for a link a person reads
+    in a free-text answer or run result; the case list and board pages are
+    left to the rest of the pipeline. ``None`` means the caller demotes the link to text.
+    """
+    if _CASE_PAGE_RE.search(url) is None:
+        return url, False
+    return _guard_case_link(url, ctx)
+
+
 def _replace_token(match: re.Match[str], ctx: _GuardContext) -> str:
     full = match.group(0)
 
@@ -849,6 +868,11 @@ def _replace_token(match: re.Match[str], ctx: _GuardContext) -> str:
     if match.group("target") is not None:
         text = match.group("text")
         target = match.group("target").strip("<>")
+        new_case, handled = _guard_case_link_in_text(target, ctx)
+        if handled:
+            if new_case is None:
+                return text or ""
+            return full if new_case == target else f"[{text}]({new_case})"
         matched = _match_platform_url(target, ctx)
         if matched is None:
             return full  # external or unknown — never touched
@@ -870,6 +894,13 @@ def _replace_token(match: re.Match[str], ctx: _GuardContext) -> str:
         raw = match.group("raw")
         wrapped = raw.startswith("<") and raw.endswith(">")
         url, trailing = _split_trailing_punct(raw.strip("<>"))
+        new_case, handled = _guard_case_link_in_text(url, ctx)
+        if handled:
+            if new_case is None:
+                return f"`{url}`{trailing}"
+            if new_case == url:
+                return full
+            return (f"<{new_case}>" if wrapped else new_case) + trailing
         matched = _match_platform_url(url, ctx)
         if matched is None:
             return full
@@ -882,8 +913,13 @@ def _replace_token(match: re.Match[str], ctx: _GuardContext) -> str:
         # active hyperlink while the text stays readable (FR5/FR6).
         return f"`{url}`{trailing}"
 
-    # ── Raw relative /dashboard path ──
+    # ── Raw relative /dashboard, /admin or /ctem/cases path ──
     url, trailing = _split_trailing_punct(match.group("rel"))
+    new_case, handled = _guard_case_link_in_text(url, ctx)
+    if handled:
+        if new_case is None:
+            return f"`{url}`{trailing}"
+        return full if new_case == url else new_case + trailing
     matched = _match_platform_url(url, ctx)
     if matched is None:
         return full
@@ -950,7 +986,7 @@ _HOST_RE = re.compile(r"https?://(?P<host>[^/\s<>\"'`]+)", re.IGNORECASE)
 
 
 def _guard_case_link(value: str, ctx: _GuardContext) -> tuple[str | None, bool]:
-    """An XTM One case link held alone in a structured field (#3784): (new value, handled).
+    """An XTM One case link, held alone in a structured field (#3784) or written in text (#3792): (new value, handled).
 
     A link on the ``FRONTEND_URL`` host (or a host under it, such as
     ``ctem.ctem.<host>``: the case route exists on XTM One alone, so a label
@@ -1019,7 +1055,7 @@ def guard_urls(
     """
     if not settings.url_guard_enabled:
         return text
-    if not text or not any(f"/{p}" in text for p in _PLATFORM_PREFIXES):
+    if not text or not _has_guardable_route(text):
         return text  # fast bail-out — nothing guardable present (FR7)
 
     try:
@@ -1070,8 +1106,6 @@ def _guard_json_value(value: object, ctx: _GuardContext, *, drop: bool = True) -
         new_case, handled = _guard_case_link(stripped, ctx)
         if handled:
             return (new_case, True) if new_case is not None else (None, False)
-    if not any(f"/{p}" in value for p in _PLATFORM_PREFIXES):
-        return value, True
     if drop and stripped and "`" not in stripped and not any(ch.isspace() for ch in stripped):
         matched = _match_platform_url(stripped, ctx)
         if matched is not None:
@@ -1189,7 +1223,7 @@ async def finalize_platform_links(
 
     Links on the internal URL of a bound platform are moved onto its
     registered URL, then :func:`guard_urls` validates the ``/dashboard``
-    links (:func:`guard_json_urls` for a structured JSON result,
+    links and the XTM One case links (:func:`guard_json_urls` for a structured JSON result,
     *json_payload* when the text parses as JSON; *schema* is the output
     schema a removed field must not break). Both are the answer's URL
     post-processing, off with
@@ -1200,8 +1234,9 @@ async def finalize_platform_links(
     if not text or not settings.url_guard_enabled:
         return text
     # A structured result is guarded on every platform route (an OpenAEV
-    # ``/admin`` field too); answer text keeps its ``/dashboard`` trigger.
-    guard = guard and ("/dashboard" in text or (json_payload and _has_guardable_route(text)))
+    # ``/admin`` field too); answer text keeps its ``/dashboard`` trigger and
+    # adds XTM One's own case pages (#3792).
+    guard = guard and ("/dashboard" in text or _CASE_ROUTE in text or (json_payload and _has_guardable_route(text)))
     if not guard and "://" not in text:
         return text
     bases = await resolve_bases()
