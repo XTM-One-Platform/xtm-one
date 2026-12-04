@@ -46,7 +46,10 @@ export function useNavFlags(): NavFlags {
   const ctem = xtmOne && ctemMayView(user, isAdmin);
   return useMemo(() => ({
     chat, customVariables, relays, xtmOne, aiAdoption, aiEnabled, aiLicensed,
-    deepInvestigation, health, videoStudio, filigranExperience, dashboardStudio, evaluation,
+    deepInvestigation, health, videoStudio,
+    // XTM One mode only (#3594), whatever the flag, as Sidebar.tsx sets it.
+    filigranExperience: filigranExperience && xtmOne,
+    dashboardStudio, evaluation,
     // Intents are XTM One domain content: no row or hub card in Copilot mode (#445).
     intents: xtmOne,
     // The CTEM section is XTM One domain content (#1135), for a person with a CTEM right only (#2441).

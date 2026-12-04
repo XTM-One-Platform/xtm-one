@@ -72,9 +72,10 @@ describe("the /filigran-experience route", () => {
     flag.error = false;
   });
 
-  it("is declared in App.tsx as an exact path, behind the flag gate and the admin guard", () => {
+  it("is declared in App.tsx as an exact path, behind the flag gate, the XTM One mode guard and the admin guard", () => {
     expect(routeLine).toBeDefined();
     expect(routeLine).toContain('<FeatureFlagGate flag="FILIGRAN_EXPERIENCE">');
+    expect(routeLine).toContain("<XtmOneRoute>");
     expect(routeLine).toContain("<AdminRoute>");
     expect(routeLine).not.toMatch(/path="\/filigran-experience[/*:]/);
   });

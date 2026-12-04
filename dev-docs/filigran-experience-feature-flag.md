@@ -9,6 +9,15 @@ flag is **not**:
   reads it. The platform stops *advertising* the page, nothing more. The page
   itself is administrators' (`AdminRoute`).
 
+## XTM One mode only
+
+The page is XTM One's: it is never listed, and its URL never opens, in Copilot
+(or dev) mode, whatever `ENABLED_FEATURES` says. This gate is **not part of the
+flag**: it stays when the flag is removed. See [Mode split](mode-split.md) (the
+Filigran Experience row of the inventory). `Sidebar.tsx` and `use-nav-group.ts`
+hand `nav-model.ts` `filigranExperience: flag && xtmOne` (the nav model never
+reads the mode itself), and the route sits behind `XtmOneRoute`.
+
 ## Where it lives
 
 Its own page, `/filigran-experience`, in the **Administration** group of the
@@ -35,6 +44,8 @@ restart, and the resolved id list reaches the frontend through
 | `Administration > Filigran Experience` sidebar entry | Not listed |
 | ⌘K palette destination | Not listed (the palette reads the same nav model) |
 | `/filigran-experience` | Redirects to `/` once `/auth/config` has answered |
+
+In Copilot or dev mode the entry and the route are gone whatever the flag says.
 
 With the flag on, administrators get the entry, which opens a page with two
 sections, **Enterprise Edition** and **XTM Hub**. Both are empty for now: no
@@ -68,8 +79,11 @@ Feature flags here are temporary. **Owner: platform-core. Remove once
 Filigran Experience is announced.** Drop `FILIGRAN_EXPERIENCE` from
 `KNOWN_FEATURE_FLAGS` / `FeatureFlag` (`backend/app/core/feature_flags.py`) and
 from `KNOWN_FEATURE_FLAGS` in `frontend/src/lib/utils.ts`; remove the
-`FeatureFlagGate` around the route in `App.tsx`, `NavFlags.filigranExperience`
-with its `visible` predicate and its two setters; delete the
+`FeatureFlagGate` around the route in `App.tsx` (keep its `XtmOneRoute`: the
+page stays XTM One only); in `Sidebar.tsx` and `use-nav-group.ts` set
+`NavFlags.filigranExperience` from the mode alone (`isXtm` / `xtmOne`, as
+`intents`) and drop the flag read, and reword the Filigran Experience row of
+[Mode split](mode-split.md); delete the
 `ENABLED_FEATURES` paragraph in `docs/docs/deployment/configuration.md`, the
 `.env.sample` line and this page.
 

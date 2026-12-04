@@ -431,7 +431,8 @@ export function Sidebar({ impersonating = false }: { impersonating?: boolean }) 
     deepInvestigation: deepInvestigationEnabled,
     health: true,
     videoStudio: videoStudioEnabled,
-    filigranExperience: filigranExperienceEnabled,
+    /* XTM One mode only (#3594), whatever the flag: the Enterprise Edition and XTM Hub hub is not a Copilot page. */
+    filigranExperience: filigranExperienceEnabled && isXtm,
     dashboardStudio: dashboardStudioEnabled,
     evaluation: evaluationOn,
     /* Intents are XTM One domain content: no row in Copilot mode (#445). */

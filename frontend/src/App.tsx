@@ -829,8 +829,8 @@ export default function App() {
         <Route path="/observability/sessions" element={<AdminRoute><Page><TraceSessions /></Page></AdminRoute>} />
         <Route path="/observability/traces/:id/:tab?" element={<Page><TraceDetail /></Page>} />
         <Route path="/logs" element={<AdminRoute><Page><AuditLogs /></Page></AdminRoute>} />
-        {/* Administration > Filigran Experience (#3594): an exact path, gone while FILIGRAN_EXPERIENCE is off. */}
-        <Route path="/filigran-experience" element={<FeatureFlagGate flag="FILIGRAN_EXPERIENCE"><AdminRoute><Page><FiligranExperience /></Page></AdminRoute></FeatureFlagGate>} />
+        {/* Administration > Filigran Experience (#3594): an exact path, gone while FILIGRAN_EXPERIENCE is off and in Copilot mode. */}
+        <Route path="/filigran-experience" element={<FeatureFlagGate flag="FILIGRAN_EXPERIENCE"><XtmOneRoute><AdminRoute><Page><FiligranExperience /></Page></AdminRoute></XtmOneRoute></FeatureFlagGate>} />
         <Route path="/profile/agent-accounts/:accountId/:tab?" element={<Page><AgentAccountPage /></Page>} />
         <Route path="/profile/:tab?" element={<Page><Profile /></Page>} />
         <Route path="/desktop" element={<Page><Desktop /></Page>} />
