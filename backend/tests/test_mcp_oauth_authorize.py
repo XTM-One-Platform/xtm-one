@@ -19,7 +19,7 @@ public, browser-facing, password-checking endpoint cannot drift from it:
   be used for credential stuffing / brute force;
 * an account with two-factor enabled gets no code for its password alone:
   the password step answers with the code step, and the code is
-  checked by ``auth_mfa.complete_mfa_challenge``, the check behind
+  checked by ``auth.complete_mfa_challenge``, the check behind
   ``POST /auth/mfa/verify``.
 
 A successful sign-in answers with a page that sends the browser on to the
@@ -47,7 +47,7 @@ import pytest
 from fastapi import HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from app.api.v1 import auth_mfa as auth_mfa_api
+from app.api.v1 import auth as auth_api
 from app.api.v1 import mcp_oauth as mcp_oauth_module
 from app.api.v1.mcp_oauth import authorize_post
 from app.core import security
@@ -103,7 +103,7 @@ class _StubDB:
         return self._user
 
     async def refresh(self, _obj, with_for_update=None):
-        # ``auth_mfa._lock_mfa_state`` re-reads the user under a row lock.
+        # ``auth._lock_mfa_state`` re-reads the user under a row lock.
         pass
 
 
@@ -145,9 +145,9 @@ def _patch_common(monkeypatch, *, local_auth_enabled: bool = True) -> list[dict]
     monkeypatch.setattr(sso_module, "get_sso_config", _sso)
     monkeypatch.setattr(mcp_oauth_module, "_store_auth_code", _store_auth_code)
     monkeypatch.setattr(mcp_oauth_module, "log_audit", _log_audit)
-    # The two-factor step runs the two-factor module's own helpers.
-    monkeypatch.setattr(auth_mfa_api, "enforce_rate_limit", _no_rate_limit)
-    monkeypatch.setattr(auth_mfa_api, "log_audit", _log_audit)
+    # The two-factor step runs the auth module's own helpers.
+    monkeypatch.setattr(auth_api, "enforce_rate_limit", _no_rate_limit)
+    monkeypatch.setattr(auth_api, "log_audit", _log_audit)
     return audit_calls
 
 
@@ -721,7 +721,7 @@ async def test_the_code_step_spends_the_shared_mfa_verify_budget(monkeypatch):
         buckets.append((name, limit, window_seconds))
         raise HTTPException(status_code=429, detail="Too many requests")
 
-    monkeypatch.setattr(auth_mfa_api, "enforce_rate_limit", _spent)
+    monkeypatch.setattr(auth_api, "enforce_rate_limit", _spent)
     with pytest.raises(HTTPException) as exc:
         await _call(
             _StubDB([_make_client()], user=user),

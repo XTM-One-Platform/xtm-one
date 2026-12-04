@@ -34,7 +34,6 @@ from starlette.requests import Request
 
 from app.api import deps
 from app.api.v1 import auth as auth_api
-from app.api.v1 import auth_mfa as auth_mfa_api
 from app.api.v1 import mcp_endpoint, mcp_oauth
 from app.core import security
 from app.core.database import get_db
@@ -277,9 +276,6 @@ def auth_app(monkeypatch):
     monkeypatch.setattr(token_store, "redis_client", _no_tokens)
     app = FastAPI()
     app.include_router(auth_api.router, prefix="/api/v1/auth")
-    monkeypatch.setattr(auth_mfa_api, "enforce_rate_limit", _nothing)
-    monkeypatch.setattr(auth_mfa_api, "log_audit", _nothing)
-    app.include_router(auth_mfa_api.router, prefix="/api/v1/auth")
     return app
 
 

@@ -1899,7 +1899,7 @@ async def authorize_post(
     An account with two-factor enabled gets no code for its password alone:
     the password step answers with the page's code step, carrying the
     scoped challenge ``POST /auth/login`` hands out, and the code is granted
-    once ``mfa_token`` + ``code`` pass ``auth_mfa.complete_mfa_challenge``, the
+    once ``mfa_token`` + ``code`` pass ``auth.complete_mfa_challenge``, the
     check behind ``POST /auth/mfa/verify``.
 
     The credential check is intentionally kept in lockstep with the
@@ -1987,7 +1987,7 @@ async def authorize_post(
         # enabled. The code is checked by the very function behind
         # ``POST /auth/mfa/verify``: one check, so this page can never grant on
         # a weaker one. Never falls back to the email and password.
-        from app.api.v1.auth_mfa import (
+        from app.api.v1.auth import (
             MFA_INVALID_CODE_DETAIL,
             MfaInvalidCodeError,
             complete_mfa_challenge,
@@ -2065,7 +2065,7 @@ async def authorize_post(
     from app.services.mfa import challenge_required
 
     if challenge_required(user):
-        from app.api.v1.auth_mfa import begin_mfa_challenge
+        from app.api.v1.auth import begin_mfa_challenge
 
         challenge = await begin_mfa_challenge(
             db, user, request=request, login_method="mcp_oauth"

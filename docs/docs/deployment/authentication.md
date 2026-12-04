@@ -1,6 +1,6 @@
 # Authentication
 
-XTM One supports local accounts and, in Enterprise Edition, single sign-on (SSO) via OIDC and SAML 2.0 and two-factor authentication. You configure sign-in methods from `Settings` → `Security` → `Authentication` in the UI (admin-only).
+XTM One supports local accounts and, in Enterprise Edition, single sign-on (SSO) via OIDC and SAML 2.0. You configure sign-in methods from `Settings` → `Security` → `Authentication` in the UI (admin-only).
 
 A few environment variables also shape authentication. The session and link lifetimes also have a field in `Settings` → `Security` → `Security options`; when you set the variable, it wins and locks that field.
 
@@ -81,8 +81,6 @@ People and automations can also reach the API with a personal API key (`fcp-…`
 An API key is a machine credential: it is not a web session, so the two-factor step, the session lifetime, the idle timeout and the Terms of Use gate below do not apply to it.
 
 ## Two-factor authentication (TOTP)
-
-Enterprise Edition. Without a license nobody can enroll a new second factor. An account already enrolled keeps being asked for its code, and can still turn it off: a lapsed license never removes a second factor.
 
 Any user can add a second factor: a six-digit code from an authenticator app, entered after the first factor on every sign-in. It is enabled per user from `Profile` → `Two-factor` — there is nothing to configure at deployment level and no environment variable to set.
 

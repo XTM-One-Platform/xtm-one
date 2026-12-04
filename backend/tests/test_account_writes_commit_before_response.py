@@ -43,7 +43,6 @@ from fastapi.routing import APIRoute
 from app.api.deps import AfterCommit, run_after_commit
 from app.api.v1 import api_keys as api_keys_module
 from app.api.v1 import auth as auth_module
-from app.api.v1 import auth_mfa as auth_mfa_module
 from app.api.v1 import groups as groups_module
 from app.api.v1 import invitations as invitations_module
 from app.api.v1 import platform as platform_module
@@ -1184,7 +1183,6 @@ def test_every_after_commit_runs_before_the_response_is_sent():
 #: credentials that act for them.
 _ACCOUNT_ROUTERS = {
     "auth": auth_module.router,
-    "auth_mfa": auth_mfa_module.router,
     "settings_sso": settings_sso_module.router,
     "users": users_module.router,
     "groups": groups_module.router,
