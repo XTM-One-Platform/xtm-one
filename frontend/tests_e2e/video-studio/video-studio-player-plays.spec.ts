@@ -469,6 +469,8 @@ function jitter(log: JitterLog & { origin: number }, lines: Line[], from: number
       const first = Math.min(...times.filter((t) => t >= b.boundary - JITTER_BEFORE_S));
       if (!Number.isFinite(first)) continue;
       b.inFirstFrameS = Math.round((first - b.boundary) * 1000) / 1000;
+      // Which element (its part and number): a boundary can bring in several (#3507, 0374a761).
+      b.inTrace.push(`[${el.replace(/^frame:video:/, '')}]`);
       for (const e of log.events) {
         if (e.el !== el) continue;
         const t = filmAt(e.at);
@@ -970,7 +972,7 @@ for (const network of ['unthrottled', 'fast-4g'] as const) {
         repeatedBy: byPart('repeatedBy'),
         waitsBy: byPart('waitsBy'),
         inFirstFrameS: boundaries.map((b) => b.inFirstFrameS),
-        inTrace: boundaries.map((b) => b.inTrace.slice(-12).join(' ')),
+        inTrace: boundaries.map((b) => b.inTrace.slice(-20).join(' ')),
         audioJumps: sum('audioJumps'),
         waits: sum('waits'),
         flips: sum('flips'),

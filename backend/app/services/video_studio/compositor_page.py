@@ -715,6 +715,8 @@ function previewSource(parent, sc) {
   const owner = sc.id || String(S.scenes.indexOf(sc));
   const entry = poolVideo(key, owner);
   const video = entry.video;
+  // Its part, for the player gate's trace (#3507: which element comes in late at a boundary).
+  video.dataset.testid = 'take';
   parent.appendChild(video);
   const heard = sc.preview_audio || {};
   const first = mapTime(sc.time_map, 0);
@@ -827,6 +829,7 @@ function loopLayer(parent, sc) {
   if (!url) return { node: el('div', '', parent), show() {}, prime() {} };
   const video = el('video', '', parent);
   video.muted = true; video.playsInline = true; video.preload = 'auto'; video.src = url;
+  video.dataset.testid = 'loop';
   const source = { video, volume: 0, duck: null };
   return { node: video, show(t, rate) { drive(source, video, t, rate, false, true); }, prime() {} };
 }
@@ -914,6 +917,7 @@ function previewBuild(host, ins) {
   const box = el('div', 'insprev', host);
   Object.assign(box.style, { left: '0', top: '0', width: '100%', height: '100%', transform: 'none' });
   const video = poolVideo(key).video;
+  video.dataset.testid = 'build';
   box.appendChild(video);
   video.style.objectFit = 'fill';
   const last = Math.max((ins.build.duration || 0) - 0.01, 0);
@@ -1011,6 +1015,7 @@ function previewInsert(host, ins, w, h) {
   let media, show = null;
   if (ins.kind === 'video') {
     media = poolVideo(ins.src).video;
+    media.dataset.testid = 'insert';
     box.appendChild(media);
     // Its source plays at the scene's time, as the render's does, while its build is drawn.
     // In the read-ahead like a take (`readAhead`); `insert`: the load gate's `pictureWaits` holds the clock on it.
