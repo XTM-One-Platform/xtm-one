@@ -60,7 +60,7 @@ export interface Launch {
  * it was created and its trigger.
  */
 export function launchKey(
-  run: Pick<ComparedRun, "created_at" | "trigger_reason" | "launch_id"> & { placebo_comparison_id?: string | null },
+  run: Pick<ComparedRun, "created_at" | "trigger_reason" | "launch_id" | "placebo_comparison_id">,
 ): string {
   if (run.launch_id) return `launch:${run.launch_id}`;
   if (run.placebo_comparison_id) return `comparison:${run.placebo_comparison_id}`;

@@ -14,7 +14,7 @@ grouped by launch within one evaluation's runs, already selected by
 ``evaluation_id``.
 
 Revision ID: x3286launch01
-Revises: z3528ctemlive1
+Revises: z3610mcat01
 """
 
 from collections.abc import Sequence
@@ -28,7 +28,7 @@ from app.core.migration_ddl import set_lock_timeout, terminate_lock_holders
 revision: str = "x3286launch01"
 # NOT a constant: must always be main's CURRENT head, re-pointed on every rebase
 # (backend/AGENTS.md > "Database migrations (safety)", rule 1).
-down_revision: str | None = "z3528ctemlive1"
+down_revision: str | None = "z3610mcat01"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

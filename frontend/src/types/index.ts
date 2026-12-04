@@ -9370,6 +9370,8 @@ export interface ComparedRun {
   trigger_reason?: string | null;
   /** The launch that created the run (#3286); null on a run stored before launches were recorded. */
   launch_id?: string | null;
+  /** The placebo comparison that ran it: groups such a run, stored before launches were recorded. */
+  placebo_comparison_id?: string | null;
   metric_suite_version: string | null;
   execution_mode: string | null;
   quality_score: number | null;
