@@ -23,6 +23,7 @@ import { useFormatter } from "@/i18n";
 import { withBasePath } from "@/lib/base-path";
 import type { DesktopBrowserLoginProvider } from "@/types";
 
+/** Microsoft logo, for an OIDC provider whose display name says "Microsoft". */
 function MicrosoftIcon({ className }: { className?: string }) {
   return (
     <svg className={className} viewBox="0 0 21 21" fill="none" xmlns="http://www.w3.org/2000/svg">
