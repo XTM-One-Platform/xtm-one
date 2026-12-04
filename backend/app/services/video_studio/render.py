@@ -762,6 +762,41 @@ async def _take_file(workdir: Path, take_id: str, file_id: object, scene_id: str
     return path
 
 
+#: How many recording files the media stage downloads at once (:func:`_prefetch_takes`): one after the other, a
+#: relaunched whole render spent 89 s of its 122 s to drawing again in the media stage on 4 Dec 2026 (#3452).
+TAKE_PREFETCH_CONCURRENCY = 4
+
+
+async def _prefetch_takes(spec, refs: dict, workdir: Path) -> None:
+    """Download the recordings the scenes play, :data:`TAKE_PREFETCH_CONCURRENCY` at a time, before the scenes are
+    gathered in order: :func:`_take_file` then finds each on the disk. A file not fetched here is fetched (or said
+    gone) by :func:`_take_file` as before."""
+    wanted: dict[str, object] = {}
+    for scene in spec.scenes:
+        if scene.type == "recording" and scene.take_id in refs["takes"]:
+            wanted.setdefault(scene.take_id, refs["takes"][scene.take_id][0])
+    if len(wanted) < 2:
+        return
+    gate = asyncio.Semaphore(TAKE_PREFETCH_CONCURRENCY)
+
+    async def one(take_id: str, file_id: object) -> None:
+        path = workdir / f"take-{take_id}.mp4"
+        if path.exists():
+            return
+        part = workdir / f"take-{take_id}.mp4.part"
+        async with gate:
+            try:
+                if await assets.download_file(file_id, str(part)) is not None:
+                    part.replace(path)
+            except Exception as exc:  # fetched again, or said gone, by _take_file
+                logger.info("Video render: recording %s not prefetched: %s", take_id, format_exception_message(exc))
+            finally:
+                with contextlib.suppress(OSError):
+                    part.unlink()
+
+    await asyncio.gather(*(one(take_id, file_id) for take_id, file_id in wanted.items()))
+
+
 async def _read_references(spec, user: User, template_id: str | None) -> dict:
     """Everything the render needs from the database, read once on a short session."""
     from app.api.v1.helpers import get_user_group_ids, user_visible_filter
@@ -1747,6 +1782,7 @@ async def _gather_media(
     media.insert_ratios.update(refs["insert_ratios"])
     media.palette = refs["palette"]
     media.scene_names = dict(refs["names"])
+    await _prefetch_takes(spec, refs, workdir)
     for position, scene in enumerate(spec.scenes):
         if position:
             await progress(1 + 5 * position // len(spec.scenes), f"Gathering the media ({position}/{len(spec.scenes)})")
