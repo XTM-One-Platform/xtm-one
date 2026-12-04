@@ -124,3 +124,10 @@ def test_the_playbook_runs_the_six_steps_and_treats_an_absent_module_as_a_blind_
     for fact in ("blind_spot", "quantum_vulnerable: true", "migrate_cryptography", "record_ctem_case_validation"):
         assert fact in text
     assert "never an error" in text
+
+
+def test_the_inventory_is_owned_endpoints_and_opencti_is_context() -> None:
+    text = (_SKILL_DIR / "post-quantum-readiness.md").read_text(encoding="utf-8")
+    assert "1. **Inventory (OpenAEV and the outside lens)" in text
+    assert "Inventory (OpenCTI)" not in text
+    assert "context, not the inventory" in text

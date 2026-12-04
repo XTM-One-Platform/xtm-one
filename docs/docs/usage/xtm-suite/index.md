@@ -49,6 +49,7 @@ What can vary includes:
 - [`Indicator decay re-check`](indicator-decay.md)
 - [`XTM One in OpenAEV`](openaev.md)
 - [`XTM One in OpenCRQ`](opencrq.md)
+- [`The post-quantum journey with the XTM Platform`](post-quantum.md)
 
 ## Next step
 
