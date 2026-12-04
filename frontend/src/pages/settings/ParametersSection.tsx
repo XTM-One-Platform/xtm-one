@@ -47,6 +47,8 @@ import { SettingsNotSet, SettingsReadField, SettingsReadGrid } from "@/component
 import { usePlatformSettings, useUpdatePlatformSettings } from "@/hooks/api/useAiAdoptionApi";
 import { useResetOrganizationSetupPrompt } from "@/hooks/api/useOrganizationContextApi";
 import { useAuth } from "@/hooks/useAuth";
+import { useFeatureFlagResolved } from "@/hooks/useFeatureFlag";
+import { useScrollToHash } from "@/hooks/useScrollToHash";
 import { useTemplateContainers } from "@/hooks/api/useTemplateContainerApi";
 import { useOnIncludedAllowance } from "@/hooks/useEnterpriseUpsell";
 import {
@@ -55,6 +57,7 @@ import {
 import { formatCompactNumber, formatDate, pluralize } from "@/lib/utils";
 import { COPY_FEEDBACK_DELAY, FILIGRAN_CONTACT_URL, XTM_ONE_TRIAL_URL } from "@/lib/constants";
 import { AI_ENABLEMENT_ANCHOR } from "@/lib/settings-routes";
+import { XTM_HUB_ANCHOR } from "@/lib/xtm-hub";
 import type { PlatformSettings as PlatformSettingsT } from "@/types";
 import { withBasePath } from "@/lib/base-path";
 import { BrandAssetSourceCard } from "./BrandAssetSourceCard";
@@ -120,6 +123,11 @@ export function ParametersSection() {
   const toast = useToast();
   const platformConfig = usePlatformConfig();
   const isXtmOne = useIsXtmOne();
+  // The card is here while the Filigran Experience flag is off (#3596). Not drawn
+  // before `/auth/config` answers (the flag reads off until then), so it does not
+  // flash in on an instance where the flag is on; an unfetchable config leaves it here.
+  const { enabled: filigranExperience, isResolved: flagResolved, isError: flagError } = useFeatureFlagResolved("FILIGRAN_EXPERIENCE");
+  const showXtmHubCard = isXtmOne && (flagResolved || flagError) && !filigranExperience;
   const defaultName = usePlatformName();
   // Mode default (not the resolved override) so the placeholder previews the
   // fallback that applies once the field is cleared.
@@ -155,6 +163,9 @@ export function ParametersSection() {
     );
   };
 
+  // `/settings/platform#xtm-hub` (the product switcher, ⌘K, the home pill): bring the card into view once drawn.
+  useScrollToHash(XTM_HUB_ANCHOR, !isLoading && showXtmHubCard);
+
   if (isLoading) {
     return (
       <div className="flex items-center justify-center py-20">
@@ -167,7 +178,8 @@ export function ParametersSection() {
     <div className="space-y-6">
       <InstanceIdCard instanceId={settings?.instance_id ?? ""} />
 
-      {isXtmOne && <XtmHubRegistrationCard />}
+      {/* With the Filigran Experience flag on (#3596) the card lives on that page. */}
+      {showXtmHubCard && <XtmHubRegistrationCard />}
 
       {/* Enterprise License is rendered above Platform Branding so the
           licensing state (and its CTAs) is the first thing an admin sees
