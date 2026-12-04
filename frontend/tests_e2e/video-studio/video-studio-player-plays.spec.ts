@@ -925,7 +925,7 @@ for (const network of ['unthrottled', 'fast-4g'] as const) {
       console.warn(`PLAYER-METRICS ${JSON.stringify(m)}`);
       const boundaries = jitter(probe, lines, from, m.played);
       const shaky = boundaries.filter(jittery);
-      type Count = Exclude<keyof BoundaryJitter, 'boundary' | 'repeatedBy' | 'waitsBy'>;
+      type Count = Exclude<keyof BoundaryJitter, 'boundary' | 'repeatedBy' | 'waitsBy' | 'inFirstFrameS'>;
       const sum = (key: Count) => boundaries.reduce((n, b) => n + b[key], 0);
       const byPart = (key: 'repeatedBy' | 'waitsBy') => {
         const total: Record<string, number> = {};
