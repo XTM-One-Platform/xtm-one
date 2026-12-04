@@ -13749,6 +13749,7 @@
   "Attaching file to Jira issue": "Ajout d'un fichier au ticket Jira",
   "Building presentation": "Création de la présentation",
   "Cancelling video job": "Annulation de la tâche vidéo",
+  "Reordering the render lane": "Réorganisation de la file de rendu",
   "Checking MFA code": "Vérification du code MFA",
   "Checking Notion connection": "Vérification de la connexion Notion",
   "Checking browser session": "Vérification de la session du navigateur",

@@ -13749,6 +13749,7 @@
   "Attaching file to Jira issue": "Jira 課題にファイルを添付中",
   "Building presentation": "プレゼンテーションを作成中",
   "Cancelling video job": "動画ジョブをキャンセル中",
+  "Reordering the render lane": "レンダーキューを並べ替え中",
   "Checking MFA code": "MFA コードを確認中",
   "Checking Notion connection": "Notion の接続を確認中",
   "Checking browser session": "ブラウザーセッションを確認中",
