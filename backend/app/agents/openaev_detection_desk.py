@@ -111,6 +111,22 @@ NOT_EXECUTED_STATUSES: tuple[str, ...] = ("AGENT_INACTIVE", "TIMEOUT", "ERROR", 
 
 _TARGETS = ["xtm_one", "dev"]
 
+#: One coverage rate (#3763): a control no executed expectation measured has an empty
+#: denominator and answers null, so it never reads as a measured 0%.
+_RATE: dict[str, Any] = {
+    "type": ["number", "null"],
+    "description": (
+        "0 to 100. null when no executed pair carried an expectation of this control (empty "
+        "denominator); 0 only when measured and none met."
+    ),
+}
+#: The denominators behind the rates (#3763), so a reader can weigh each one.
+_MEASURED: dict[str, Any] = {
+    "type": "object",
+    "description": "Expectations measured per control (prevention, detection, logging): each rate's denominator.",
+    "additionalProperties": {"type": "integer"},
+}
+
 _GAP_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
@@ -164,9 +180,10 @@ _GAP_SCHEMA: dict[str, Any] = {
                 "denominators, and no_platform expectations are left out and counted apart in 'unmeasurable'."
             ),
             "properties": {
-                "prevention": {"type": "number"},
-                "detection": {"type": "number"},
-                "logging": {"type": "number"},
+                "prevention": dict(_RATE),
+                "detection": dict(_RATE),
+                "logging": dict(_RATE),
+                "measured": _MEASURED,
                 "unmeasurable": {
                     "type": "object",
                     "description": (
@@ -194,10 +211,15 @@ _REPORT_SCHEMA: dict[str, Any] = {
         "period": {"type": "string", "description": "The period covered, e.g. the last 7 days."},
         "coverage": {
             "type": "object",
+            "description": (
+                "Share of expectations met over the period, 0 to 100, per control. Every rate is "
+                "answered: a number when measured, null when nothing measured it."
+            ),
             "properties": {
-                "prevention": {"type": "number"},
-                "detection": {"type": "number"},
-                "logging": {"type": "number"},
+                "prevention": dict(_RATE),
+                "detection": dict(_RATE),
+                "logging": dict(_RATE),
+                "measured": _MEASURED,
             },
             "required": ["prevention", "detection", "logging"],
         },
@@ -394,8 +416,9 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
         "trigger_config": {"cron": "0 8 * * 5"},
         "prompt": (
             "Weekly coverage report. Delegate to the Coverage Reporter the report of the last 7 days: "
-            "the prevention, detection and logging rates, the gaps still open with their root cause, "
-            "and the gaps proven closed by a re-test. Answer with the run JSON."
+            "the prevention, detection and logging rates (a rate no executed expectation measured is "
+            "null, never 0), the gaps still open with their root cause, and the gaps proven closed "
+            "by a re-test. Answer with the run JSON."
         ),
     },
     {
