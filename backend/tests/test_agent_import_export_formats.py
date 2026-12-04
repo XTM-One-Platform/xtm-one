@@ -165,7 +165,7 @@ def _client(monkeypatch, *, user, agent=None, memories=()):
     async def _get_user_group_ids(_db, _uid):
         return []
 
-    async def _build_bundle(_db, resolved_agent):
+    async def _build_bundle(_db, resolved_agent, **_kwargs):
         return _export_bundle(resolved_agent)
 
     async def _log_audit(_db, **kwargs):

@@ -379,11 +379,13 @@ def _listed_for_reader(row: Any, bindable: set[str]) -> bool:
 
 
 async def _resolve_integrations(
-    db: AsyncSession, bindings: dict | None, bindable: set[str]
+    db: AsyncSession, bindings: dict | None, bindable: set[str], visible: frozenset[str]
 ) -> list[dict]:
     """Resolve integration bindings, marking the ones bound automatically.
 
-    An integration id is only handed to a reader who could bind it.
+    An integration id is only handed to a reader who could bind it, its name
+    only to one who can see it (``visible``); any other bound integration is
+    listed by provider.
     """
     if not bindings:
         return []
@@ -399,11 +401,10 @@ async def _resolve_integrations(
                 )
                 integ = ir.scalar_one_or_none()
                 if integ:
-                    entry = {
-                        "provider": provider_key,
-                        "name": integ.name,
-                        "is_company_managed": str(integ.id) in bindable,
-                    }
+                    entry: dict[str, Any] = {"provider": provider_key}
+                    if str(integ.id) in visible:
+                        entry["name"] = integ.name
+                    entry["is_company_managed"] = str(integ.id) in bindable
                     if str(integ.id) in bindable:
                         entry["integration_id"] = str(integ.id)
                     result.append(entry)
@@ -659,6 +660,7 @@ async def get_public_agent(
         db,
         agent.integration_bindings,
         await _bindable(Integration, _integration_ids(agent.integration_bindings)),
+        await projection.visible_bound_integration_ids(db, agent, user, user_group_ids),
     )
     knowledge_bases = await _resolve_knowledge_bases(
         db, agent.knowledge_base_ids, await _bindable(KnowledgeBase, agent.knowledge_base_ids)
