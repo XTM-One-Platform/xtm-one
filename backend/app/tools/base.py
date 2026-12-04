@@ -3197,6 +3197,33 @@ def _mcp_shadows_platform_tool(incoming: ToolDefinition, registered: list[ToolDe
     return current is not None and not _is_mcp_server_tool(current)
 
 
+#: (source, names) already logged as shadowed by a platform tool in this
+#: process (#3767). Bounded: a long-lived process sees a handful of servers.
+_SHADOWED_MCP_LOGGED: set[tuple[str, tuple[str, ...]]] = set()
+_SHADOWED_MCP_LOGGED_CAP = 256
+
+
+def _log_shadowed_mcp_tools(source: str, names: list[str]) -> None:
+    """Log once per process the server tools a platform tool keeps the name of.
+
+    The server is bound on every chat turn: one line per tool per turn was
+    about 90 identical warnings per turn. A changed name set logs again.
+    """
+    key = (source, tuple(sorted(names)))
+    if key in _SHADOWED_MCP_LOGGED:
+        logger.debug("MCP tools %s (source %s) not registered: platform tools have those names", key[1], source)
+        return
+    if len(_SHADOWED_MCP_LOGGED) >= _SHADOWED_MCP_LOGGED_CAP:
+        _SHADOWED_MCP_LOGGED.clear()
+    _SHADOWED_MCP_LOGGED.add(key)
+    logger.warning(
+        "%d MCP tool(s) of source %s not registered: platform tools have those names (%s)",
+        len(key[1]),
+        source,
+        ", ".join(key[1]),
+    )
+
+
 class CompositeToolExecutor:
     """Multiplexes tool calls to the correct executor by tool name.
 
@@ -3319,16 +3346,15 @@ class CompositeToolExecutor:
         ``/mcp/xtm`` server of another instance exposes ``get_agent``,
         ``list_agents`` or ``load_skill``; replacing ours would route the
         agent's own reads to that instance. The server tool is skipped and
-        logged; the platform tool keeps the name.
+        logged once per server and name set (#3767): the same server is
+        bound on every chat turn, so a line per tool per turn was noise; the
+        platform tool keeps the name.
         """
+        shadowed: dict[str, list[str]] = {}
         for defn in definitions:
             is_new = defn.name not in self._executors
             if not is_new and _mcp_shadows_platform_tool(defn, self._definitions):
-                logger.warning(
-                    "MCP tool '%s' (source %s) not registered: a platform tool has that name",
-                    defn.name,
-                    defn.source,
-                )
+                shadowed.setdefault(defn.source, []).append(defn.name)
                 continue
             if not is_new:
                 # Replace existing: remove old definition, add new one
@@ -3346,6 +3372,8 @@ class CompositeToolExecutor:
             self._withheld.pop(defn.name, None)
             self._refusals.pop(defn.name, None)
             self._refusal_reasons.pop(defn.name, None)
+        for source, names in shadowed.items():
+            _log_shadowed_mcp_tools(source, names)
         # A sub-executor's refused names are never offered, so they reach no
         # registry above: keep their message so a call is answered with it,
         # and their reason so ``load_tools`` names them withheld (#3610).
