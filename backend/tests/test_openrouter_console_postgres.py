@@ -189,26 +189,18 @@ async def test_the_console_follows_the_manage_rule_and_keys_the_account_holder(m
         await session.commit()
 
         # Whoever manages the integration opens the console; only the account
-        # holder (its owner) may mint keys; nobody may feed the platform
-        # provider from a personal integration.
-        for user, may_mint in ((owner, True), (editor, False), (group_editor, False)):
+        # holder (the owner, an admin) may mint keys; nobody may feed the
+        # platform provider from a personal integration.
+        for user, may_mint in ((owner, True), (admin, True), (editor, False), (group_editor, False)):
             overview = await _overview(user, integration, session)
             assert (overview.can_manage_keys, overview.can_link_provider) == (may_mint, False), user.full_name
             assert overview.key.usage == 3.5
             assert overview.credits.remaining == 96.5
         assert overview.link_refusal.startswith("Make this integration company-managed")
         # A read-only grantee sees the integration, not its account: 403. A
-        # stranger, or an admin it is not shared with, does not see it at all:
-        # the unknown id's 404.
+        # stranger does not see it at all: the unknown id's 404.
         assert await _status(_overview(reader, integration, session)) == 403
         assert await _status(_overview(stranger, integration, session)) == 404
-        assert await _status(_overview(admin, integration, session)) == 404
-        # Shared at ``config``, an admin manages it as any editor does, without
-        # holding the account.
-        integration.shared_user_ids = [*integration.shared_user_ids, str(admin.id)]
-        integration.shared_user_permissions = {**integration.shared_user_permissions, str(admin.id): "config"}
-        await session.commit()
-        assert (await _overview(admin, integration, session)).can_manage_keys is False
 
         body = CreateKeyRequest(name="CI runner", limit=5, limit_reset="daily")
         for user in (editor, group_editor):

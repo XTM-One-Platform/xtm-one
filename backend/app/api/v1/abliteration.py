@@ -39,12 +39,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, require_admin, require_ai_enabled
 from app.api.v1 import integration_llm_feed as feed_routes
-from app.api.v1.helpers import (
-    can_manage,
-    get_user_group_ids,
-    get_user_integration,
-    integration_account_holder,
-)
+from app.api.v1.helpers import can_manage, get_user_group_ids, get_user_integration
 from app.api.v1.schemas.abliteration import (
     ApiKey,
     ConsoleError,
@@ -124,8 +119,14 @@ async def _route(db: AsyncSession, integration: Integration) -> EgressRoute | No
     return await integration_egress_route(db, integration)
 
 
+def _is_account_holder(user: User, integration: Integration) -> bool:
+    if integration.is_company_managed:
+        return user.is_admin
+    return user.is_admin or integration.user_id == user.id
+
+
 def _require_account_holder(user: User, integration: Integration) -> None:
-    if not integration_account_holder(user, integration):
+    if not _is_account_holder(user, integration):
         raise HTTPException(
             status_code=403,
             detail=(
@@ -230,7 +231,7 @@ async def get_overview(
         **parts,
         **(await feed_routes.feed_status(db, FEED, integration, user)).model_dump(),
         has_project_key=project_key is not None,
-        can_manage_account=integration_account_holder(user, integration),
+        can_manage_account=_is_account_holder(user, integration),
     )
 
 

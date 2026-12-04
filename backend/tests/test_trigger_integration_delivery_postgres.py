@@ -4,9 +4,8 @@ acting user can see it, and flag exactly those who cannot, on PostgreSQL.
 ``test_trigger_integration_delivery.py`` drives every path with an in-memory
 session; here the real ``poll_integration_events``, ``poll_flow_integration_events``
 and the security audit's listing run against real rows, so the visibility
-predicate - an admin's reach to every company-managed integration (and to no
-personal one by role), per-user and group grants, ``access_restricted`` - is
-PostgreSQL's own answer. Every owner is a NON-admin
+predicate - admin short-circuit, per-user and group grants,
+``access_restricted`` - is PostgreSQL's own answer. Every owner is a NON-admin
 unless named otherwise. Only the provider call is stubbed: it records which
 assignment or flow node was polled and returns no event. Same scratch-database
 recipe as ``test_agent_duplicate_bindings_postgres.py``.
@@ -218,18 +217,7 @@ async def _seed(sessions) -> _World:
                 True,
             )
         )
-        # An admin acting user sees every company-managed integration, a
-        # restricted one included, and a colleague's personal one only on the
-        # terms anyone does.
-        created.append(
-            (
-                _assignment(
-                    "Admin pinned restricted company", admins, "hidden_restricted_company", user_id=admin.id
-                ),
-                True,
-            )
-        )
-        created.append((_assignment("Admin pinned hidden", admins, "hidden_group", user_id=admin.id), False))
+        created.append((_assignment("Admin pinned hidden", admins, "hidden_group", user_id=admin.id), True))
         await session.flush()
         for wf, seen in created:
             (world.seen if seen else world.unseen).add(str(wf.id))

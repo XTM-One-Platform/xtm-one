@@ -133,9 +133,7 @@ export function ConfigTab({
   const isShared = isEntityShared(agent, user?.id);
   // Each picker offers the viewer's library set plus what the agent is already
   // bound to: an admin editing a colleague's agent sees, keeps and can unbind
-  // every binding, including rows only the admin scope holds. Not a
-  // colleague's personal integration the admin cannot open: it is kept
-  // unseen, as for any editor (the bindings state starts from the agent's).
+  // every binding, including rows only the admin scope holds.
   const { data: visibleIntegrations } = useIntegrations();
   const { data: allIntegrations } = useIntegrations({ scope: "all" });
   const integrations = useMemo(

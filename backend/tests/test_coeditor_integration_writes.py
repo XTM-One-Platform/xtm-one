@@ -84,14 +84,10 @@ async def test_only_an_id_the_writer_adds_and_cannot_see_is_refused():
     assert await integration_ids_writer_cannot_see(
         db, EDITOR_ID, is_admin=False, ids=[private.id], stored=[str(private.id).upper()]
     ) == set()
-    # An admin sets every company-managed integration, a restricted one
-    # included, and a colleague's personal one only when it is shared with them.
-    assert await integration_ids_writer_cannot_see(
-        db, EDITOR_ID, is_admin=True, ids=[restricted.id]
-    ) == set()
+    # Admins set anything.
     assert await integration_ids_writer_cannot_see(
         db, EDITOR_ID, is_admin=True, ids=[private.id]
-    ) == {str(private.id)}
+    ) == set()
 
 
 async def test_added_bindings_keep_only_new_ids_as_sent():
@@ -187,19 +183,13 @@ async def test_a_co_editor_cannot_swap_in_a_restricted_company_integration():
     assert [i["node_id"] for i in issues] == ["n1"]
 
 
-async def test_admins_put_every_company_managed_integration_on_a_flow_and_no_unshared_personal_one():
+async def test_admins_put_any_integration_on_a_flow():
     issues = await _flow_issues(
         _user(EDITOR_ID, admin=True),
         lambda p, e, r: _graph(_node("n1", "integration", integration_id=str(r.id))),
         lambda p, e, r: _graph(),
     )
     assert issues == []
-    issues = await _flow_issues(
-        _user(EDITOR_ID, admin=True),
-        lambda p, e, r: _graph(_node("n1", "integration", integration_id=str(p.id))),
-        lambda p, e, r: _graph(),
-    )
-    assert [i["code"] for i in issues] == ["integration.not_visible"]
 
 
 @pytest.mark.parametrize("owner", [OWNER_ID, None], ids=["existing_flow", "new_flow"])
@@ -561,26 +551,6 @@ async def test_the_integration_s_owner_and_admins_bind_it_whatever_the_restricti
         rows=[restricted], invisible={str(restricted.id)},
     )
     assert source.integration_id == restricted.id
-
-
-@pytest.mark.parametrize("shared", [False, True], ids=["unshared", "shared"])
-async def test_an_admin_binds_no_colleague_s_personal_integration(monkeypatch, shared):
-    """A colleague's personal integration is never a sync source of someone
-    else's, an admin's included, even shared with them: every sync would read
-    with its owner's credentials."""
-    private, _, _ = _integrations()
-    if shared:
-        private.shared_user_ids = [str(EDITOR_ID)]
-    source = SimpleNamespace(
-        integration_id=None, user_id=OWNER_ID, sync_interval="manual",
-        config={}, enabled=True, source_type="website",
-    )
-    with pytest.raises(HTTPException) as exc:
-        await _update_source(
-            monkeypatch, _user(EDITOR_ID, admin=True), source, str(private.id), rows=[private], invisible=()
-        )
-    assert exc.value.status_code == 403
-    assert source.integration_id is None
 
 
 @pytest.mark.parametrize(("visible", "bound"), [(False, False), (True, True)], ids=["outside", "granted"])

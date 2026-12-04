@@ -22,7 +22,6 @@ from fastapi.routing import APIRoute
 
 from app.api.deps import require_ai_enabled
 from app.api.v1 import abliteration as console
-from app.api.v1.helpers import integration_account_holder
 from app.api.v1.integrations import _is_sensitive_setting_name
 from app.integrations.providers import abliteration as client
 from app.tools.base import CallableToolExecutor
@@ -268,19 +267,12 @@ def test_every_console_route_calls_abliteration_only_with_ai_on():
 
 @pytest.mark.parametrize(
     ("company_managed", "is_admin", "owner", "holder"),
-    [
-        (True, True, False, True),
-        (True, False, True, False),
-        (False, False, True, True),
-        (False, False, False, False),
-        (False, True, False, False),
-    ],
+    [(True, True, False, True), (True, False, True, False), (False, False, True, True), (False, False, False, False)],
 )
 def test_the_account_holder_is_the_admin_or_the_owner(company_managed, is_admin, owner, holder):
-    """An admin holds a company-managed account, never a colleague's personal one."""
     user = SimpleNamespace(id=uuid.uuid4(), is_admin=is_admin)
     integration = SimpleNamespace(is_company_managed=company_managed, user_id=user.id if owner else uuid.uuid4())
-    assert integration_account_holder(user, integration) is holder
+    assert console._is_account_holder(user, integration) is holder
 
 
 async def test_a_config_grantee_cannot_revoke_a_key(monkeypatch):

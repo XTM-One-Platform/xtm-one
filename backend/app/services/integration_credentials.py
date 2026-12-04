@@ -269,39 +269,6 @@ async def lent_ids_for(
     return lent if get_effective_permission(agent, acting, groups) is not None else set()
 
 
-async def hidden_bound_integrations(
-    db: AsyncSession, agent: Any, viewer_id: Any, *, group_ids: list[str], is_admin: bool
-) -> list[dict[str, str]]:
-    """The integrations *agent* binds that exist and *viewer_id* cannot see:
-    ``{id, provider}``, never the name (the row is not the viewer's to read),
-    sorted by provider. The agent page shows them by provider only; an id
-    naming no integration (kept on save, e.g. after an import) is not one.
-    Visibility is :func:`visible_integration_ids`, an admin's included."""
-    viewer = normalize_acting_user_id(viewer_id)
-    bindings = getattr(agent, "integration_bindings", None)
-    if viewer is None or not isinstance(bindings, dict):
-        return []
-    bound = canonical_integration_ids(
-        item for ids in bindings.values() if isinstance(ids, list) for item in ids
-    )
-    if not bound:
-        return []
-    rows = (
-        await db.execute(
-            select(Integration.id, Integration.provider).where(
-                Integration.id.in_([uuid.UUID(i) for i in bound])
-            )
-        )
-    ).all()
-    visible = await visible_integration_ids(
-        db, viewer, [row.id for row in rows], user_group_ids=group_ids, is_admin=is_admin
-    )
-    return sorted(
-        ({"id": str(row.id), "provider": row.provider} for row in rows if str(row.id) not in visible),
-        key=lambda item: (item["provider"], item["id"]),
-    )
-
-
 async def lent_integrations_for(db: AsyncSession, agent: Any, viewer_id: Any) -> list[dict[str, str]]:
     """What *agent* lends *viewer_id* in a chat (:func:`lent_ids_for`: only
     someone it is shared with): ``{id, provider}`` of each connected personal
@@ -446,18 +413,13 @@ def require_oauth_credentials_usable(
     """Refuse with a 403 when *acting_user_id* may not use the stored token.
 
     *is_admin* keeps the admin tooling (connectivity test, tool test,
-    elements, webhooks, operations, binding) working on a company-managed
-    integration, which every admin manages. A personal integration's token is
-    its owner's: an admin uses it on the terms any grantee does. Nor on a
-    ``per_user`` integration: its stored account is its holder's only, and an
-    admin acts with their own like anyone else
+    elements, webhooks, operations, binding) working: an
+    admin already sees and manages every integration. Not on a ``per_user``
+    integration: its stored account is its holder's only, and an admin
+    acts with their own like anyone else
     (``integration_user_credentials.usable_credential_holder``).
     """
-    if (
-        is_admin
-        and getattr(integration, "is_company_managed", False)
-        and getattr(integration, "credential_mode", None) != PER_USER_CREDENTIAL_MODE
-    ):
+    if is_admin and getattr(integration, "credential_mode", None) != PER_USER_CREDENTIAL_MODE:
         return
     if not oauth_credentials_usable(integration, acting_user_id):
         raise HTTPException(status_code=403, detail=OAUTH_CREDENTIALS_NOT_SHARED_DETAIL)
@@ -474,9 +436,9 @@ def is_shared_integration(integration: Any) -> bool:
 
 SHARE_CONSENT_REFUSED_DETAIL = (
     "Only this integration's owner, the person whose account it is connected "
-    "with, or, for a company-managed integration, an admin can share its "
-    "connected account with the people it is shared with. Ask one of them to "
-    "save the integration, or connect your own account."
+    "with, or an admin can share its connected account with the people it is "
+    "shared with. Ask one of them to save the integration, or connect your own "
+    "account."
 )
 
 
@@ -492,12 +454,11 @@ def may_consent_to_share(integration: Any, actor_id: Any, *, is_admin: bool) -> 
 
     ``oauth_share_acknowledged`` stands for the token owner's consent, so it is
     theirs to give: the integration's owner, the person the stored token was
-    issued to (``oauth_token_owner_id``), or, for a company-managed
-    integration, an admin. A ``config`` grantee, an admin included, edits a
-    personal integration and may widen who can see it, but never hands
+    issued to (``oauth_token_owner_id``), or an admin. A ``config``
+    grantee edits the integration and may widen who can see it, but never hands
     someone else's personal token to that audience.
     """
-    if is_admin and getattr(integration, "is_company_managed", False):
+    if is_admin:
         return True
     actor = normalize_acting_user_id(actor_id)
     if actor is None:
@@ -1045,17 +1006,14 @@ async def visible_integration_ids(
     integration_ids: Iterable[Any],
     *,
     user_group_ids: list[str] | None = None,
-    is_admin: bool = False,
 ) -> set[str]:
     """Canonical ids among *integration_ids* naming an integration *user_id* can see.
 
     The three-tier rule (own, user grant, group share, company-managed not
-    ``access_restricted``), with no admin bypass unless *is_admin*: the
-    integration list a user picks from is built the same way, so an admin is
-    offered, and may bind, what any user in their place would be. With
-    *is_admin*, every company-managed integration too, and still no personal
-    one by role (``Integration.admin_reaches_personal_rows``). *user_group_ids*,
-    when the caller has them, saves reading them again.
+    ``access_restricted``) with no admin bypass: the integration list a user
+    picks from is built the same way, so an admin is offered, and may bind, what
+    any user in their place would be. *user_group_ids*, when the caller has
+    them, saves reading them again.
     """
     from app.api.v1.helpers import get_user_group_ids, user_visible_filter
 
@@ -1067,7 +1025,7 @@ async def visible_integration_ids(
     result = await db.execute(
         select(Integration).where(
             Integration.id.in_(parsed),
-            user_visible_filter(Integration, acting, group_ids, is_admin=is_admin),
+            user_visible_filter(Integration, acting, group_ids),
         )
     )
     return {str(integration.id) for integration in result.scalars().all()}
@@ -1509,17 +1467,18 @@ async def integration_ids_writer_cannot_see(
     Only an id absent from *stored* - the value the entity holds before the
     save - is a new write: an id someone else put there earlier is never
     re-checked, so an unrelated edit, or an unchanged id sent back, always
-    saves. Visibility is :func:`visible_integration_ids`: the three-tier rule,
-    plus every company-managed integration for an admin, who sets a
-    colleague's personal integration only when it is shared with them; an id naming no
+    saves. Admins may set any integration. Visibility is the three-tier rule
+    with no admin bypass (:func:`visible_integration_ids`); an id naming no
     integration cannot be seen either, unless *ignore_missing*: a reference
     whose run reports or falls back on a missing integration (an imported
     flow, a pipeline ref) keeps saving one, as it always did.
     """
+    if is_admin:
+        return set()
     new = canonical_integration_ids(ids) - canonical_integration_ids(stored)
     if not new:
         return set()
-    refused = new - await visible_integration_ids(db, user_id, new, is_admin=is_admin)
+    refused = new - await visible_integration_ids(db, user_id, new)
     if refused and ignore_missing:
         existing = (
             await db.execute(
