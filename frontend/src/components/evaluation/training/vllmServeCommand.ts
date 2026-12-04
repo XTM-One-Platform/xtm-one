@@ -27,7 +27,7 @@ const VLLM_DEFAULT_MAX_LORA_RANK = 16;
  */
 export function vllmServeCommand(job: Pick<TrainingJob, "name" | "base_model" | "hyperparameters" | "trust_remote_code" | "artifact">): string {
   const path = job.artifact?.path ?? "";
-  const name = job.name.replace(/\W+/g, "-").toLowerCase();
+  const name = job.name.replace(/\W+/g, "-").replace(/^-+|-+$/g, "").toLowerCase();
   const parts = ["vllm serve", job.base_model, "--enable-lora"];
   if (job.trust_remote_code) parts.push("--trust-remote-code");
   const rank = job.hyperparameters?.lora_r;

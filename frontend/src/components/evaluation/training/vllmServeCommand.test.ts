@@ -29,6 +29,12 @@ describe("vllmServeCommand", () => {
     );
   });
 
+  it("names the adapter without leading or trailing dashes", () => {
+    expect(vllmServeCommand({ ...job, name: "Monitoring check (DGX)" })).toContain(
+      "--lora-modules monitoring-check-dgx=/srv",
+    );
+  });
+
   it("allows a rank above vLLM's default", () => {
     expect(vllmServeCommand({ ...job, hyperparameters: { lora_r: 64 } })).toContain("--max-lora-rank 64");
     expect(vllmServeCommand(job)).not.toContain("--max-lora-rank");
