@@ -3269,8 +3269,19 @@ asks for): each recording scene's `idle.mode cut`, `camera.pace dynamic`,
 `camera.move_seconds 0.5` and `end_hold_ms 300` (`timeline.kept_end`: the
 take's hold after its last step cut, read by `build_time_map`'s two callers),
 the `auto` transitions' `pace dynamic`, a statement's `reveal words`; `fit:
-auto` then also speeds a recording longer than its narration (below). A
-scene's own `narration_speed` (0.7-1.3) is said over `voiceover.speed`
+auto` then also speeds a recording longer than its narration (below).
+
+**A real-time tail (`keep_tail_seconds`, #3752).** A recording scene that
+ends on a state appearing late and animating (a toast, an "applying" state)
+sets `keep_tail_seconds` (0-10): `build_time_map(keep_tail=)` plays the last
+N seconds of what the scene keeps at rate `1 / speed` (`_real_time_tail`),
+never cut nor compressed, while the pauses before it are still cut; the map
+before the tail is unchanged, so cues on earlier steps do not move. Set,
+`kept_end` ignores `end_hold_ms` (the tail is what follows the last step),
+and `pace.dead_air_in` / `still_under` read `timeline.tail_window` as
+motion. Unset, every map is as before.
+
+A scene's own `narration_speed` (0.7-1.3) is said over `voiceover.speed`
 (`voice.Line.speed`, `voice.line_speed`: the request digest keys on it, the
 voice check's slower retry on the speed it said); a speech model that
 ignores the speed it is asked (`speech_takes_speed` False: the ElevenLabs
