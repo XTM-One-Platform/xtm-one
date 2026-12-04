@@ -1624,6 +1624,7 @@ async def _draw_figures(
     on_frame=None,
     video_id: str | None = None,
     window: tuple[float, float] | None = None,
+    render_id: str | None = None,
 ) -> None:
     """Draw every figure scene for the length the plan gives it, its build timed on its narration.
 
@@ -1636,7 +1637,8 @@ async def _draw_figures(
     (``figure_cache``); in a scene preview's *window* a neighbour's is
     drawn only for the frames the window shows (:func:`figure_span`). What
     each drawing did - its key, its frames drawn and taken - is kept on
-    *media* (``drawings``).
+    *media* (``drawings``). *render_id*, a whole render's: each figure is also kept as that render's own, so a
+    relaunch on the next release plays it instead of drawing it again (#3452).
     """
     from app.services.video_studio import figure_fit, speech_timing
 
@@ -1692,6 +1694,7 @@ async def _draw_figures(
                 drawing=media.drawings.setdefault(sid, figures.Drawing()),
                 captions=figures.scene_captions(plan, sid, float(at["start"])),
                 ease=ease,
+                render_id=render_id,
             )
         except figures.FigurePageError as exc:
             # A valid figure whose page failed twice on fresh pages (after a resume, across builds): the platform's
@@ -4666,6 +4669,7 @@ async def _run_render(
                     on_frame=frame_done,
                     video_id=video_id,
                     window=window_times(plan.document, target)[:2] if target is not None else None,
+                    render_id=render_id if whole_render else None,
                 )
             figure_seconds = time.monotonic() - figures_began
             plan = timeline.plan(spec, media.plan, fps=fps, theme=theme)
