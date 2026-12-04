@@ -429,6 +429,12 @@ export function followStep(sound: SoundClock, target: number, rate: number): { s
 
 /** The longest start latency a sound's start is moved ahead by: past it the measure is a stall, not a start. */
 const MAX_START_LATENCY_S = 0.3;
+/**
+ * The start latency assumed before the page measured one. Started at the playhead itself, the first sounds of a play
+ * lagged and were moved once settled, and the bed taking the clock stepped the picture back: the seeks and the
+ * backward step seen at the first scene change after a start or a seek (#3507, E2E job 144932546073).
+ */
+export const DEFAULT_START_LATENCY_S = 0.1;
 
 /**
  * Where a sound sent to play (from a stop, or moved while playing) is put so it sounds at `target` once it has
@@ -437,7 +443,7 @@ const MAX_START_LATENCY_S = 0.3;
  * started at each scene change was moved about ten times in a row, heard as half a second of jitter (#3507, 4 Dec 2026).
  */
 export function soundStartAt(target: number, latency: number | null, rate: number): number {
-  return target + Math.min(MAX_START_LATENCY_S, Math.max(0, latency ?? 0)) * rate;
+  return target + Math.min(MAX_START_LATENCY_S, Math.max(0, latency ?? DEFAULT_START_LATENCY_S)) * rate;
 }
 
 /**

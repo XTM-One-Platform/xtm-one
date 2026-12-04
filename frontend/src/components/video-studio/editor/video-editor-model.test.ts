@@ -29,6 +29,7 @@ import {
 } from "../video-format.ts";
 import {
   adoptDismissalSignatures,
+  DEFAULT_START_LATENCY_S,
   followStep,
   nextStartLatency,
   soundStartAt,
@@ -517,8 +518,8 @@ test("a sound plays at the transport's speed and is moved only past a gap (#3507
 });
 
 test("a sound is started ahead by the measured start latency, so it is not moved again once it plays (#3507 jitter)", () => {
-  // Nothing measured yet: started on the playhead.
-  assert.equal(soundStartAt(2, null, 1), 2);
+  // Nothing measured yet: started the assumed latency ahead, so the first sounds are not moved once settled.
+  assert.ok(Math.abs(soundStartAt(2, null, 1) - (2 + DEFAULT_START_LATENCY_S)) < 1e-9);
   // 120 ms measured: started 0.12 s ahead, twice that at 2x.
   assert.ok(Math.abs(soundStartAt(2, 0.12, 1) - 2.12) < 1e-9);
   assert.ok(Math.abs(soundStartAt(2, 0.12, 2) - 2.24) < 1e-9);

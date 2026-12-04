@@ -72,6 +72,7 @@ import {
   bedFailed,
   bedSource,
   cueMoves,
+  DEFAULT_START_LATENCY_S,
   duckGainAt,
   followStep,
   formatTimecode,
@@ -532,7 +533,7 @@ export function PreviewStage({
       const since = soundStarted.get(sound);
       if (since !== undefined && !sound.paused) {
         if (now - since < SOUND_SETTLE_MS || sound.seeking || sound.readyState < 3) return;
-        latency = nextStartLatency(latency, (latency ?? 0) + (target - sound.currentTime) / rate);
+        latency = nextStartLatency(latency, (latency ?? DEFAULT_START_LATENCY_S) + (target - sound.currentTime) / rate);
         soundStarted.delete(sound);
       }
       const startAt = soundStartAt(target, latency, rate);
