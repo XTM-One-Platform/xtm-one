@@ -374,17 +374,40 @@ test("every handshake gets its own random state", () => {
   assert.ok(!states.has(""));
 });
 
-test("a Hub URL that is no http(s) URL throws before any tab is opened", () => {
+test("a Hub URL the registration refuses throws before any tab is opened", () => {
+  // The registration rule: https, or http on this machine only.
+  for (const hubUrl of ["javascript:alert(1)", "http://hub.example.com", "http://10.0.0.5:3002", "https://user:pw@hub.example.com", ""]) {
+    const env = fakeHandshakeEnv();
+    assert.throws(
+      () =>
+        startXtmHubHandshake({
+          action: "register",
+          params: { ...HANDSHAKE_PARAMS, hubUrl },
+          window: env.window,
+          timers: env.timers,
+        }),
+      hubUrl,
+    );
+    assert.equal(env.opened.length, 0, hubUrl);
+    assert.ok(env.clean(), hubUrl);
+  }
+});
+
+test("a Hub on this machine over http is accepted, and its origin is the one that answers", async () => {
   const env = fakeHandshakeEnv();
-  assert.throws(() =>
-    startXtmHubHandshake({
-      action: "register",
-      params: { ...HANDSHAKE_PARAMS, hubUrl: "javascript:alert(1)" },
-      window: env.window,
-      timers: env.timers,
-    }),
-  );
-  assert.equal(env.opened.length, 0);
+  const handshake = startXtmHubHandshake({
+    action: "register",
+    params: { ...HANDSHAKE_PARAMS, hubUrl: "http://localhost:3002/" },
+    window: env.window,
+    timers: env.timers,
+    newState: () => "s-123",
+  });
+  assert.equal(new URL(env.opened[0].url).origin, "http://localhost:3002");
+  // The default test Hub's origin is no longer the Hub's.
+  hubAnswer(env, { action: "cancel", state: "s-123" });
+  assert.equal(env.listeners.size, 1);
+  env.dispatch({ data: { action: "cancel", state: "s-123" }, origin: "http://localhost:3002", source: env.tab });
+  assert.deepEqual(await handshake.outcome, { outcome: "cancel" });
   assert.ok(env.clean());
 });
 
@@ -463,6 +486,22 @@ test("a tab the user closes is detected by the polling, one poll after it is fir
   await flush();
   assert.deepEqual(result.value, { outcome: "closed" });
   assert.equal(env.tab.closeCalls, 0, "already closed");
+  assert.ok(env.clean());
+});
+
+test("a tab seen closed, then open, then closed again needs two closed reads in a row to settle", async () => {
+  const { env, result } = startHandshake();
+  env.tab.closed = true;
+  env.poll();
+  env.tab.closed = false;
+  env.poll();
+  env.tab.closed = true;
+  env.poll();
+  await flush();
+  assert.equal(result.value, undefined, "the closed read before the open one no longer counts");
+  env.poll();
+  await flush();
+  assert.deepEqual(result.value, { outcome: "closed" });
   assert.ok(env.clean());
 });
 
