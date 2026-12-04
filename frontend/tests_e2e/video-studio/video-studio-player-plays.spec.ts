@@ -371,6 +371,16 @@ interface BoundaryJitter {
   backward: number;
   skipped: number;
   repeated: number;
+  /** Of `repeated`: the editor's picture clock held (the rest are frames a video presented late). */
+  repeatedClock: number;
+  /** Late frames by the part their video plays at this boundary: `out` (the scene leaving), `in` (the scene coming
+   * in), `warm` (a later take warming up), so a repeat is put on the element that shows it (#3507, 4 Dec 2026). */
+  repeatedBy: Record<string, number>;
+  /** `waits` by the same parts, `sound` for an element that presents no picture. */
+  waitsBy: Record<string, number>;
+  /** Film seconds from the boundary to the first frame the incoming scene's video presented in the window (null:
+   * none came in, or it had presented one before): a late first frame leaves its layer empty under a transition. */
+  inFirstFrameS: number | null;
   /** The sound (soundtrack, else bed) moved away from the wall clock by more than AUDIO_JUMP_S, or paused. */
   audioJumps: number;
   waits: number;
@@ -408,13 +418,43 @@ function jitter(log: JitterLog & { origin: number }, lines: Line[], from: number
     backward: 0,
     skipped: 0,
     repeated: 0,
+    repeatedClock: 0,
+    repeatedBy: {} as Record<string, number>,
+    waitsBy: {} as Record<string, number>,
+    inFirstFrameS: null as number | null,
     audioJumps: 0,
     waits: 0,
     flips: 0,
   }));
+  // Each video's frames on the film clock: what it does around a boundary tells its part there.
+  const filmOf = new Map<string, number[]>();
+  for (const f of log.frames) {
+    const t = filmAt(f.at);
+    if (t === null) continue;
+    const times = filmOf.get(f.el) ?? [];
+    times.push(t);
+    filmOf.set(f.el, times);
+  }
+  const sound = (el: string) => el.includes('video.editor.soundtrack') || el.includes('video.editor.music');
+  const roleAt = (el: string, b: number): string => {
+    const times = filmOf.get(el);
+    if (!times?.length) return sound(el) || el.includes(':audio:') ? 'sound' : 'other';
+    if (times.some((t) => t >= b - JITTER_BEFORE_S && t <= b - 0.05)) return 'out';
+    if (times.some((t) => t > b + JITTER_AFTER_S && t <= b + JITTER_AFTER_S + 0.8)) return 'in';
+    return 'warm';
+  };
+  const bump = (counts: Record<string, number>, key: string) => {
+    counts[key] = (counts[key] ?? 0) + 1;
+  };
+  for (const b of out) {
+    for (const [el, times] of filmOf) {
+      if (roleAt(el, b.boundary) !== 'in') continue;
+      const first = Math.min(...times.filter((t) => t >= b.boundary - JITTER_BEFORE_S));
+      if (Number.isFinite(first)) b.inFirstFrameS = Math.round((first - b.boundary) * 1000) / 1000;
+    }
+  }
   const near = (t: number | null) =>
     t === null ? undefined : out.find((b) => t >= b.boundary - JITTER_BEFORE_S && t <= b.boundary + JITTER_AFTER_S);
-  const sound = (el: string) => el.includes('video.editor.soundtrack') || el.includes('video.editor.music');
   const seekingPlaying = new Set<string>();
   for (const e of log.events) {
     const b = near(filmAt(e.at));
@@ -425,7 +465,10 @@ function jitter(log: JitterLog & { origin: number }, lines: Line[], from: number
       b.writes += 1;
       if (sound(e.el) || e.playing) b.seeks += 1;
     } else if (e.kind === 'seeking' && (sound(e.el) || seekingPlaying.has(e.el))) b.seeks += 1;
-    else if (e.kind === 'waiting') b.waits += 1;
+    else if (e.kind === 'waiting') {
+      b.waits += 1;
+      bump(b.waitsBy, roleAt(e.el, b.boundary));
+    }
     else if (e.kind === 'pause' && sound(e.el)) b.audioJumps += 1;
     else if (e.kind === 'flip') b.flips += 1;
   }
@@ -441,7 +484,10 @@ function jitter(log: JitterLog & { origin: number }, lines: Line[], from: number
     if (!b) continue;
     if (step < -FRAME_S / 2) b.backward += 1;
     else if (step - wall > 2 * FRAME_S) b.skipped += 1;
-    else if (step === 0 && still > 2 * FRAME_S && still - wall <= 2 * FRAME_S) b.repeated += 1;
+    else if (step === 0 && still > 2 * FRAME_S && still - wall <= 2 * FRAME_S) {
+      b.repeated += 1;
+      b.repeatedClock += 1;
+    }
     // The sound against the wall clock, both reads playing and settled.
     if (a.sound && z.sound && a.sound.el === z.sound.el && !a.sound.paused && !z.sound.paused && !a.sound.seeking && !z.sound.seeking) {
       if (Math.abs(z.sound.time - a.sound.time - wall) > AUDIO_JUMP_S) b.audioJumps += 1;
@@ -456,7 +502,10 @@ function jitter(log: JitterLog & { origin: number }, lines: Line[], from: number
     const b = near(filmAt(f.at));
     if (!b) continue;
     if (f.media < prev.media - FRAME_S / 2) b.backward += 1;
-    else if (f.at - prev.at > 2 * FRAME_S * 1000 + 8 && f.at - prev.at < 1000) b.repeated += 1;
+    else if (f.at - prev.at > 2 * FRAME_S * 1000 + 8 && f.at - prev.at < 1000) {
+      b.repeated += 1;
+      bump(b.repeatedBy, roleAt(f.el, b.boundary));
+    }
   }
   return out;
 }
@@ -876,7 +925,13 @@ for (const network of ['unthrottled', 'fast-4g'] as const) {
       console.warn(`PLAYER-METRICS ${JSON.stringify(m)}`);
       const boundaries = jitter(probe, lines, from, m.played);
       const shaky = boundaries.filter(jittery);
-      const sum = (key: keyof BoundaryJitter) => boundaries.reduce((n, b) => n + (key === 'boundary' ? 0 : b[key]), 0);
+      type Count = Exclude<keyof BoundaryJitter, 'boundary' | 'repeatedBy' | 'waitsBy'>;
+      const sum = (key: Count) => boundaries.reduce((n, b) => n + b[key], 0);
+      const byPart = (key: 'repeatedBy' | 'waitsBy') => {
+        const total: Record<string, number> = {};
+        for (const b of boundaries) for (const [part, n] of Object.entries(b[key])) total[part] = (total[part] ?? 0) + n;
+        return total;
+      };
       const jitterSummary = {
         case: m.case,
         boundaries: boundaries.length,
@@ -886,6 +941,10 @@ for (const network of ['unthrottled', 'fast-4g'] as const) {
         backward: sum('backward'),
         skipped: sum('skipped'),
         repeated: sum('repeated'),
+        repeatedClock: sum('repeatedClock'),
+        repeatedBy: byPart('repeatedBy'),
+        waitsBy: byPart('waitsBy'),
+        inFirstFrameS: boundaries.map((b) => b.inFirstFrameS),
         audioJumps: sum('audioJumps'),
         waits: sum('waits'),
         flips: sum('flips'),
