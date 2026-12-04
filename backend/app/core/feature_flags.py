@@ -92,12 +92,9 @@ from typing import Literal
 #   documented, nothing is pushed to a phone, the PIN lock never refuses a
 #   request, and a phone gets the web app. Stored phones and PINs are kept.
 #   See dev-docs/mobile-companion-feature-flag.md. Remove once it is announced.
-# owner: platform-core - FILIGRAN_EXPERIENCE gates the Filigran Experience
-#   page (Administration > Filigran Experience, /filigran-experience: the
-#   Enterprise Edition and XTM Hub sections) and every later chunk of the X1
-#   Filigran Experience work, which ships behind it. Off: the menu entry is not
-#   listed and the URL redirects away. UI only for now: no backend route reads
-#   it yet. See dev-docs/filigran-experience-feature-flag.md. Remove once
+# owner: platform-core - FILIGRAN_EXPERIENCE gates the Administration >
+#   Filigran Experience page and every later chunk of that work. UI only for
+#   now. See dev-docs/filigran-experience-feature-flag.md. Remove once
 #   Filigran Experience is announced.
 FeatureFlag = Literal[
     "AGENTIC_CODING",

@@ -11,17 +11,17 @@ import { join } from "node:path";
 
 import { renderWithProviders } from "@/testing/providers";
 
-const flag = vi.hoisted(() => ({ on: false, resolved: true }));
+const flag = vi.hoisted(() => ({ on: false, resolved: true, error: false }));
 vi.mock("@/hooks/useFeatureFlag", () => ({
   useFeatureFlag: (name: string) => name === "FILIGRAN_EXPERIENCE" && flag.on,
   useFeatureFlagResolved: (name: string) => ({
     enabled: name === "FILIGRAN_EXPERIENCE" && flag.on,
     isResolved: flag.resolved,
-    isError: false,
+    isError: flag.error,
   }),
 }));
 
-import { FeatureFlagGate } from "../App";
+import { FeatureFlagGate } from "@/components/FeatureFlagGate";
 import FiligranExperience from "./FiligranExperience";
 
 describe("FiligranExperience", () => {
@@ -67,7 +67,9 @@ describe("the /filigran-experience route", () => {
   }
 
   beforeEach(() => {
+    flag.on = false;
     flag.resolved = true;
+    flag.error = false;
   });
 
   it("is declared in App.tsx as an exact path, behind the flag gate and the admin guard", () => {
@@ -104,6 +106,15 @@ describe("the /filigran-experience route", () => {
     flag.on = false;
     flag.resolved = false;
     drawRoute("/filigran-experience");
+    expect(screen.queryByText("home")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("filigran-experience")).not.toBeInTheDocument();
+  });
+
+  it("shows the error state, neither the page nor a redirect, when the config cannot be fetched", () => {
+    flag.on = true;
+    flag.error = true;
+    drawRoute("/filigran-experience");
+    expect(screen.getByText("Something went wrong")).toBeInTheDocument();
     expect(screen.queryByText("home")).not.toBeInTheDocument();
     expect(screen.queryByTestId("filigran-experience")).not.toBeInTheDocument();
   });
