@@ -618,8 +618,28 @@ A GIPHY integration lets a conversational agent answer with a GIF or a sticker w
 - **Telling the agent when.** Bind the integration to the agent and say in its instructions when a GIF fits, for instance "end a resolved incident with a celebration GIF" or "only use a GIF when the user asks for one". Without one, the agent judges by itself when a GIF fits.
 - **What the agent can do.** Search GIFs or stickers by words, ask for the single best GIF for a phrase or a feeling, draw a random GIF for a tag, or list the trending ones.
 - **Content rating.** Every search asks GIPHY for GIFs rated G by default; the agent can go up to PG-13 when its instructions ask for it, never to R.
-- **Where it shows.** The GIF appears in the web chat, and as an image in Microsoft Teams, Slack, Telegram, Discord and Google Chat. WhatsApp takes only JPEG and PNG pictures, so a GIF reaches it as a link.
+- **Where it shows.** The GIF appears in the web chat, and as an image in the replies of a Microsoft Teams bot and in Slack, Telegram, Discord and Google Chat. WhatsApp takes only JPEG and PNG pictures, so a GIF reaches it as a link.
+- **Teams messages posted as a Microsoft account.** In a message the agent posts with a Microsoft Teams message tool of the Microsoft integration, a Markdown GIF line shows the picture alone, and so does a GIF in the Teams reply of an agent account. The GIPHY tools ask the agent to post an [Adaptive Card](#gif-card-for-teams) with its message tools, which adds the title, the GIPHY attribution and the link.
 - **A GIF library of your own.** A knowledge base can hold your favourite GIFs as a list of GIPHY links with when to use each one; an agent that reads it can answer with one of them, shown the same way, even without the integration.
+
+#### GIF card for Teams
+
+Pass this card as the `card` argument of a Microsoft Teams message tool, such as `send_microsoft_chat_message`. Replace the three placeholders: the title of the GIF, the URL of its image line (the `giphy-downsized.gif` rendition when GIPHY has one) and the URL of its GIPHY page.
+
+```json
+{
+  "type": "AdaptiveCard",
+  "version": "1.4",
+  "body": [
+    { "type": "TextBlock", "text": "<GIF title>", "weight": "Bolder", "wrap": true },
+    { "type": "Image", "url": "<GIF image URL>", "altText": "<GIF title>" },
+    { "type": "TextBlock", "text": "Powered by GIPHY", "isSubtle": true, "size": "Small" }
+  ],
+  "actions": [
+    { "type": "Action.OpenUrl", "title": "View on GIPHY", "url": "<GIF page URL>" }
+  ]
+}
+```
 
 ### SecurityScorecard: ratings, factors and findings
 

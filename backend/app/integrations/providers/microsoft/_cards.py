@@ -11,16 +11,19 @@ only the ``Action.OpenUrl`` card action; every other action and every input
 would render and then do nothing. Such a card is refused before any request,
 with the Teams bot card tools named, since a bot can receive what a card
 submits.
+
+:func:`build_chat_message` writes the images of a body that sit on a trusted
+media host as one more card: the HTML body of a chatMessage shows no image.
 """
 
 from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
-from app.services.teams_format import ensure_full_width_card
+from app.services.teams_format import MessageImage, build_graph_chat_body, ensure_full_width_card
 
 ADAPTIVE_CARD_CONTENT_TYPE = "application/vnd.microsoft.card.adaptive"
 
@@ -136,6 +139,61 @@ def attach_card(payload: dict, card: dict) -> str | None:
             f"{MAX_CARD_BYTES}. Nothing was posted."
         )
     return None
+
+
+def _attach_image_card(payload: dict, images: list[MessageImage]) -> bool:
+    """Add a card showing *images* to *payload*; ``False``, adding nothing, when it does not fit."""
+    card = {
+        "type": "AdaptiveCard",
+        "version": "1.4",
+        "body": [{"type": "Image", "url": image.url, "altText": image.alt_text} for image in images],
+    }
+    attachment_id = uuid.uuid4().hex
+    body = payload["body"]
+    candidate = {
+        "body": {**body, "content": f'{body.get("content") or ""}<attachment id="{attachment_id}"></attachment>'},
+        "attachments": [
+            *(payload.get("attachments") or []),
+            {
+                "id": attachment_id,
+                "contentType": ADAPTIVE_CARD_CONTENT_TYPE,
+                "content": json.dumps(card, ensure_ascii=False),
+            },
+        ],
+    }
+    if message_bytes(candidate) > MAX_CARD_BYTES:
+        return False
+    payload.update(candidate)
+    return True
+
+
+def build_chat_message(
+    message: str,
+    content_type: str | None = None,
+    *,
+    mention_texts: Sequence[str] = (),
+    card: dict | None = None,
+) -> tuple[dict[str, Any], str | None]:
+    """The Graph chatMessage of *message* (its ``body``, and ``attachments`` when it has cards).
+
+    *card* is attached below the body. The images of the body on a trusted
+    media host follow in a card of their own, except those *card* already
+    shows; when that card would not fit, the body keeps their alt text.
+    Returns ``(payload, error)``; on an error nothing is to be sent.
+    """
+    images: list[MessageImage] = []
+    payload: dict[str, Any] = {
+        "body": build_graph_chat_body(message, content_type, mention_texts=mention_texts, images=images)
+    }
+    if card is not None and (err := attach_card(payload, card)):
+        return payload, err
+    shown = json.dumps(card, ensure_ascii=False) if card is not None else ""
+    images = [image for image in images if json.dumps(image.url, ensure_ascii=False) not in shown]
+    if images and not _attach_image_card(payload, images):
+        payload = {"body": build_graph_chat_body(message, content_type, mention_texts=mention_texts)}
+        if card is not None and (err := attach_card(payload, card)):
+            return payload, err
+    return payload, None
 
 
 def _sent_card_id(payload: dict) -> str | None:
