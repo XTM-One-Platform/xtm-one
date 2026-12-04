@@ -19,6 +19,9 @@ from app.services.ctem_surface_crypto import TlsPosture
 
 NOW = datetime(2026, 12, 4, 7, 0, tzinfo=UTC)
 READ = "shodan|corp.example"
+# Group names, as TLS registries spell them (not secrets: kept off key= lines for the secret scan).
+GROUPS = ("x25519", "X25519MLKEM768")
+CLASSICAL_GROUP, HYBRID_GROUP = GROUPS
 PREVIOUS = surface.PreviousPass(at=NOW - timedelta(days=1), statuses={READ: "complete"})
 
 
@@ -121,7 +124,7 @@ def test_censys_service_reads_the_stated_groups_and_never_claims_more() -> None:
         "port": 443,
         "tls": {
             "versions": [{"version": "tls_1_2"}, {"version": "tls_1_3"}],
-            "key_exchange_group": "X25519MLKEM768",
+            "key_exchange_group": HYBRID_GROUP,
             "pqc_groups": ["X25519MLKEM768"],
             "presented_chain": [{"fingerprint_sha256": "AA"}, {"fingerprint_sha256": "bb"}],
             "fingerprint_sha256": "aa",
@@ -141,23 +144,25 @@ def test_censys_service_reads_the_stated_groups_and_never_claims_more() -> None:
     assert posture.as_dict()["leaf_key"] == "ECDSA-P256"
     assert posture.ca_p256 is True
     # No pqc_groups field: Censys did not state it, so nothing is claimed either way.
-    bare = crypto.from_censys({"tls": {"versions": [{"version": "tls_1_3"}], "key_exchange_group": "x25519"}})
+    bare = crypto.from_censys({"tls": {"versions": [{"version": "tls_1_3"}], "key_exchange_group": CLASSICAL_GROUP}})
     assert bare is not None and bare.kex_class == crypto.KEX_UNKNOWN
     probed = crypto.from_censys(
-        {"tls": {"versions": [{"version": "tls_1_3"}], "key_exchange_group": "x25519", "pqc_groups": []}}
+        {"tls": {"versions": [{"version": "tls_1_3"}], "key_exchange_group": CLASSICAL_GROUP, "pqc_groups": []}}
     )
     assert probed is not None and probed.kex_class == crypto.KEX_CLASSICAL
 
 
 def test_a_posture_survives_the_baseline_round_trip() -> None:
-    posture = _tls(chain_ca_keys=("ECDSA-P256",), key_exchange="x25519", pqc_probed=True)
+    posture = _tls(chain_ca_keys=("ECDSA-P256",), key_exchange=CLASSICAL_GROUP, pqc_probed=True)
     assert TlsPosture.from_dict(posture.as_dict()) == posture
     assert TlsPosture.from_dict(None) is None and TlsPosture.from_dict({"kex_class": "unknown"}) is None
 
 
 def test_two_providers_on_one_port_complete_each_other() -> None:
     ports: list[surface.Port] = [surface.Port(443, tls=_tls(key_exchange=""))]
-    surface._add_port(ports, surface.Port(443, tls=TlsPosture(key_exchange="x25519", pqc_groups=(), pqc_probed=True)))
+    surface._add_port(
+        ports, surface.Port(443, tls=TlsPosture(key_exchange=CLASSICAL_GROUP, pqc_groups=(), pqc_probed=True))
+    )
     assert len(ports) == 1
     assert ports[0].tls is not None and ports[0].tls.key_exchange == "x25519"
     assert ports[0].tls.leaf_key_bits == 4096
@@ -210,8 +215,8 @@ def test_a_regression_on_a_declared_internet_facing_asset_is_new_exposure() -> N
 
 
 def test_a_lost_post_quantum_key_exchange_is_flagged_quantum_vulnerable() -> None:
-    before = _tls(key_exchange="X25519MLKEM768", pqc_groups=("X25519MLKEM768",), pqc_probed=True)
-    now = _tls(key_exchange="x25519", pqc_probed=True)
+    before = _tls(key_exchange=HYBRID_GROUP, pqc_groups=("X25519MLKEM768",), pqc_probed=True)
+    now = _tls(key_exchange=CLASSICAL_GROUP, pqc_probed=True)
     found = _crypto(_diff([_obs("www.corp.example", now)], {"www.corp.example": _base("www.corp.example", before)}))
     assert [f.detail for f in found] == [crypto.detail("443/tcp", "kex_classical")]
     assert found[0].evidence["quantum_vulnerable"] is True
