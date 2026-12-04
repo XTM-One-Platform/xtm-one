@@ -52,11 +52,12 @@ import math
 import uuid
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 
 from sqlalchemy import ColumnElement, and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.evaluation import Evaluation, EvaluationResult
+from app.models.evaluation import Evaluation, EvaluationResult, EvaluationRun
 from app.models.evaluation_metric import EvaluationMetric
 from app.services.evaluation.framing import ANOMALY_KIND_CONFIRMATION_SEEKING
 from app.services.evaluation.metric_package import (
@@ -447,6 +448,114 @@ async def run_llm_costs(
         for run_id, entries, priced, total in rows.all()
     }
     return {run_id: found.get(run_id, RunLlmCost(None, 0, 0)) for run_id in run_ids}
+
+
+#: A run in one of these has spent all it will: its cost is final.
+FINISHED_RUN_STATUSES = frozenset({"completed", "failed", "cancelled"})
+
+
+@dataclass(frozen=True)
+class CostRun:
+    """What the cost summary reads of a run: when and why it started, and where it is."""
+
+    id: uuid.UUID
+    created_at: datetime
+    trigger_reason: str
+    status: str
+
+
+@dataclass(frozen=True)
+class BatchLlmCost:
+    """One batch's runs, as the Activity tab lists them together, and their cost added up."""
+
+    started_at: datetime
+    trigger_reason: str
+    runs: int
+    cost: RunLlmCost
+
+
+@dataclass(frozen=True)
+class EvaluationLlmCost:
+    """An evaluation's cost over its finished runs, and its last two finished batches'.
+
+    ``previous_batch`` is the batch finished before ``last_batch``, the reference its
+    trend reads against; either is ``None`` when the evaluation has no such batch.
+    """
+
+    total: RunLlmCost
+    runs: int
+    last_batch: BatchLlmCost | None
+    previous_batch: BatchLlmCost | None
+
+
+def add_up_costs(costs: Collection[RunLlmCost]) -> RunLlmCost:
+    """Runs' costs added up: ``None`` when none of them has a total, never ``0``."""
+    totals = [cost.total for cost in costs if cost.total is not None]
+    return RunLlmCost(
+        total=sum(totals) if totals else None,
+        priced_entries=sum(cost.priced_entries for cost in costs),
+        entries=sum(cost.entries for cost in costs),
+    )
+
+
+def batch_key(run: CostRun) -> tuple[datetime, str]:
+    """The Activity tab's grouping: runs started in the same minute for the same reason."""
+    return run.created_at.replace(second=0, microsecond=0), run.trigger_reason
+
+
+def summarize_evaluation_costs(
+    runs: Sequence[CostRun], costs: dict[uuid.UUID, RunLlmCost]
+) -> EvaluationLlmCost:
+    """The total over the finished runs, and the last two batches none of whose runs is
+    still going: a batch still running has spent only part of what it will, and read
+    against a finished one its trend would always fall."""
+    finished = [run for run in runs if run.status in FINISHED_RUN_STATUSES]
+    total = add_up_costs([costs.get(run.id, RunLlmCost(None, 0, 0)) for run in finished])
+    batches: dict[tuple[datetime, str], list[CostRun]] = {}
+    for run in runs:
+        batches.setdefault(batch_key(run), []).append(run)
+    closed = [
+        BatchLlmCost(
+            started_at=min(run.created_at for run in members),
+            trigger_reason=key[1],
+            runs=len(members),
+            cost=add_up_costs([costs.get(run.id, RunLlmCost(None, 0, 0)) for run in members]),
+        )
+        # Newest first by each batch's latest run, the order the Activity tab lists them in.
+        for key, members in sorted(
+            batches.items(), key=lambda item: max(run.created_at for run in item[1]), reverse=True
+        )
+        if all(run.status in FINISHED_RUN_STATUSES for run in members)
+    ]
+    return EvaluationLlmCost(
+        total=total,
+        runs=len(finished),
+        last_batch=closed[0] if closed else None,
+        previous_batch=closed[1] if len(closed) > 1 else None,
+    )
+
+
+#: Run ids per cost query: well under the driver's bound on a statement's parameters.
+_COST_QUERY_CHUNK = 5000
+
+
+async def evaluation_llm_cost(db: AsyncSession, evaluation_id: uuid.UUID) -> EvaluationLlmCost:
+    """:func:`summarize_evaluation_costs` over every run of the evaluation, placebo
+    comparison runs included: they spent as much as any other."""
+    rows = await db.execute(
+        select(
+            EvaluationRun.id,
+            EvaluationRun.created_at,
+            EvaluationRun.trigger_reason,
+            EvaluationRun.status,
+        ).where(EvaluationRun.evaluation_id == evaluation_id)
+    )
+    runs = [CostRun(*row) for row in rows.all()]
+    finished_ids = [run.id for run in runs if run.status in FINISHED_RUN_STATUSES]
+    costs: dict[uuid.UUID, RunLlmCost] = {}
+    for start in range(0, len(finished_ids), _COST_QUERY_CHUNK):
+        costs.update(await run_llm_costs(db, finished_ids[start : start + _COST_QUERY_CHUNK]))
+    return summarize_evaluation_costs(runs, costs)
 
 
 def _pooled_counts(
