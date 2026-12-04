@@ -12,8 +12,16 @@ from app.services.video_studio import render
 @pytest.mark.asyncio
 async def test_beating_calls_the_beat_while_the_body_runs() -> None:
     beats: list[int] = []
-    async with render.beating(lambda: beats.append(1), every=0.01):
-        await asyncio.sleep(0.08)
+    third_beat = asyncio.Event()
+
+    def beat() -> None:
+        beats.append(1)
+        if len(beats) >= 3:
+            third_beat.set()
+
+    async with render.beating(beat, every=0.01):
+        # Waits on the third beat, not on a fixed sleep: a starved loop on a loaded shard only delays it.
+        await asyncio.wait_for(third_beat.wait(), timeout=10)
     assert len(beats) >= 3
     count = len(beats)
     await asyncio.sleep(0.05)
