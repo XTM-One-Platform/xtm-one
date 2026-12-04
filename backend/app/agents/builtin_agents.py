@@ -3303,6 +3303,29 @@ CTEM_CONTROL_DECAY_RECONCILE = (
     "checked and what it returned (found, not found, not readable). " + CTEM_CONTROL_MEASUREMENT_RULE
 )
 
+#: The scoping proof rule of a ``stale_asset`` case (path 6, #3793): staleness alone proves
+#: nothing (the asset may be unmaintained, gone, renamed, transferred, or its source stopped
+#: reporting it), so two runs on the same facts write the same verdict, and an irreversible
+#: option never rests on an unproven scoping.
+CTEM_STALE_ASSET_PROOF_RULE = (
+    "A case whose trigger_path is stale_asset (an inventory asset unseen past the stale threshold, "
+    "or orphaned) is scoped on one rule: staleness alone is `Verdict scoping: unproven`. "
+    "`proven affected` (the asset still exists at its source and is unmaintained) or `proven not "
+    "affected` (the asset is gone at its source, the record only needs cleaning up) is written only "
+    "after the asset's source was read for that asset in this loop, the read named in the evidence "
+    "line (the source, the tool and what it returned). get_asset on the inventory names the sources "
+    "that reported the asset and when they last saw it: that is the inventory's record, never a "
+    "read of the source. The loop reads a source only through an integration tool this run holds "
+    "that answers for that asset (an OpenAEV asset through the OpenAEV tools; a source such as "
+    "GitHub, a cloud account or a device-management console is not readable by this fleet unless "
+    "such a tool is in your list): when none does, the verdict stays unproven and the case gets an "
+    "evidence_request with update_ctem_case, 'confirm the asset at its source', naming the source "
+    "and the asset. An option that archives, decommissions or deletes the asset is irreversible "
+    "and carries the precondition 'asset existence and state confirmed at its source'; it is never "
+    "the recommended option while the scoping verdict is unproven: the recommendation is then the "
+    "read at the source, or a ticket to the asset's owner team to confirm it."
+)
+
 
 def _case_assignment(common: dict[str, Any], *, fleet_key: str, owner_filter: dict[str, Any]) -> dict[str, Any]:
     """The "Case opened or reopened" listener; *owner_filter* is its whole payload filter on ``owner_fleet``."""
@@ -3345,6 +3368,8 @@ def _case_assignment(common: dict[str, Any], *, fleet_key: str, owner_filter: di
             "with update_ctem_case. A second open case for the same fix (the same product under another "
             "name, the same CVEs and assets) is merged with merge_ctem_cases into the case a person holds, "
             "else the oldest one, never deleted. " + CTEM_CONTROL_DECAY_RECONCILE + " "
+            + CTEM_STALE_ASSET_PROOF_RULE
+            + " "
             "On ctem_case.sla_breached: add a note to that work item "
             "and to the case naming the breach and the next step, raise its priority, and file one "
             "needs_human decision keyed `ctem:remediation:` followed by the case id (unless one is "
