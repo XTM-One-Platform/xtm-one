@@ -793,14 +793,37 @@ function readAhead(source, first) {
   // `lead`: the seconds before its scene. Once per approach: the take then plays until its scene shows it (`drive`).
   // A take cut from its first second has no picture that far before: it is never played ahead from where it stands,
   // since it would come on screen that far ahead of the clock, which follows it (#3507, b27c0f41: such a take played
-  // 0.25 s early held the picture on every one of its boundaries and pulled voice and music 0.3-0.4 s off).
+  // 0.25 s early held the picture on every one of its boundaries and pulled voice and music 0.3-0.4 s off). It plays
+  // until its decoder presents a frame, then waits paused and seeked back on `first` (its frame decoded), so the
+  // boundary play starts on a decoder that ran a moment ago, not one paused since the warm-up 1.4 s before (#3507,
+  // a8d87497: 125 of 132 entering takes drew their first frame 0.26-0.48 s after the boundary; on b27c0f41 a take
+  // seeked just before its play drew at once).
   source.preroll = (lead) => {
     if (source.active || source.warming || !video.paused || video.seeking || video.readyState < 2) return;
+    if (lead > PREROLL_S) return;
     const at = first - lead * S.rate;
-    if (at < 0 || lead > PREROLL_S) return;
     source.warming = true;
     source.warmUntil = performance.now() + (lead + 0.5) * 1000;
     video.muted = true;
+    if (at < 0) {
+      let done = false;
+      const back = () => {
+        if (done) return;
+        done = true;
+        source.warming = false;
+        // On screen meanwhile: `drive` owns it.
+        if (source.active) return;
+        video.pause();
+        if (Math.abs(video.currentTime - first) > 0.02) video.currentTime = first;
+      };
+      video.play().then(() => {
+        if (typeof video.requestVideoFrameCallback === 'function') video.requestVideoFrameCallback(back);
+        else back();
+      }).catch(back);
+      // Back on `first` with its seek done before the boundary, even when a hidden layer presents no frame.
+      setTimeout(back, Math.max(0, lead * 1000 - 200));
+      return;
+    }
     if (Math.abs(video.playbackRate - S.rate) > 0.01) video.playbackRate = S.rate;
     video.currentTime = at;
     video.play().catch(() => { source.warming = false; });

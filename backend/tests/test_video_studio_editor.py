@@ -71,8 +71,13 @@ def test_the_compositor_plays_media_in_preview_and_frames_in_a_render():
     # its first second is never run ahead of the clock (#3507, b27c0f41: it held the picture at its boundaries).
     start = js.index("source.preroll = (lead) => {")
     preroll = js[start : js.index("return source;", start)]
-    assert "if (at < 0 || lead > PREROLL_S) return;" in preroll
+    assert "if (lead > PREROLL_S) return;" in preroll
     assert "video.currentTime = at;" in preroll and "video.play()" in preroll
+    # That take still runs its decoder just before its scene, then waits paused and seeked back on its first frame
+    # (#3507, a8d87497: 125 of 132 entering takes drew their first frame 0.26-0.48 s after the boundary).
+    cut = preroll[preroll.index("if (at < 0) {") : preroll.index("return;\n    }")]
+    assert "requestVideoFrameCallback(back)" in cut and "video.pause();" in cut
+    assert "video.currentTime = first;" in cut and "video.currentTime = at;" not in cut
     assert "FIRST_FRAME_S" not in js
     # A take built ahead is seeked once to its first frame even when it already stands there (#3507: a take cut
     # from 0:00 was never seeked, decoded nothing ahead and came in late on an empty layer).
