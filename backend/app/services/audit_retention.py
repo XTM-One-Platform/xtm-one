@@ -45,24 +45,29 @@ _BATCH_SIZE = 5000
 #: Batches per run: bounds one tick's work; the next tick continues.
 _MAX_BATCHES_PER_RUN = 200
 
-# The literal values match the partial index ``ix_audit_logs_sign_ins`` so the
-# plan can use it for the per-user latest sign-in.
+# Kept past the window, per user: the ``:keep`` latest sign-ins the login history
+# lists, and the latest one of the others. The literal values match the partial
+# index ``ix_audit_logs_sign_ins``. ``NOT EXISTS``, not ``NOT IN``: the kept set
+# is joined once, where a ``NOT IN`` too large for ``work_mem`` is rescanned per row.
 _BATCH_SQL = text(
     """
     SELECT a.id
     FROM audit_logs a
     WHERE a.created_at < :cutoff
-      AND a.id NOT IN (
-          SELECT ranked.id
+      AND NOT EXISTS (
+          SELECT 1
           FROM (
-              SELECT s.id, row_number() OVER (
-                  PARTITION BY s.user_id, COALESCE(s.details ->> 'login_method' = ANY(:methods), false)
-                  ORDER BY s.created_at DESC
+              SELECT s.id, s.listed, row_number() OVER (
+                  PARTITION BY s.user_id, s.listed ORDER BY s.created_at DESC
               ) AS position
-              FROM audit_logs s
-              WHERE s.action = 'login' AND s.entity_type = 'user'
+              FROM (
+                  SELECT id, user_id, created_at,
+                         COALESCE(details ->> 'login_method' = ANY(:methods), false) AS listed
+                  FROM audit_logs
+                  WHERE action = 'login' AND entity_type = 'user'
+              ) AS s
           ) AS ranked
-          WHERE ranked.position <= :keep
+          WHERE ranked.id = a.id AND ranked.position <= CASE WHEN ranked.listed THEN :keep ELSE 1 END
       )
     ORDER BY a.created_at
     LIMIT :batch_size

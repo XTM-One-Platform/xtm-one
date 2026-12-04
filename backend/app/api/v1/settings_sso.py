@@ -22,7 +22,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.auth_sso import check_oidc_discovery, clear_oidc_discovery_cache
-from app.api.deps import licence_required_detail, require_admin, require_agentic_ai_licensed
+from app.api.deps import require_admin, require_agentic_ai_licensed
 from app.api.v1.schemas.sso import (
     SSOConfigRequest,
     SSOConfigResponse,
@@ -125,16 +125,13 @@ async def update_sso_config(
 
     # Turning a provider on, or password sign-in off, is what the licence covers;
     # saving the other fields of a configuration written under one stays possible.
-    turns_sso_on = (
+    needs_licence = (
         (body.oidc_enabled and not row.oidc_enabled)
         or (body.saml_enabled and not row.saml_enabled)
         or (not body.local_auth_enabled and row.local_auth_enabled is not False)
     )
-    if turns_sso_on:
-        from app.api.v1.platform import is_agentic_ai_licensed
-
-        if not await is_agentic_ai_licensed(db):
-            raise HTTPException(status_code=403, detail=licence_required_detail())
+    if needs_licence:
+        await require_agentic_ai_licensed(db)
 
     row.oidc_enabled = body.oidc_enabled
     row.oidc_display_name = body.oidc_display_name or "Microsoft"

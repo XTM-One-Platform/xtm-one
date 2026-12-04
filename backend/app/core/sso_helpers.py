@@ -24,13 +24,15 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass
+from types import SimpleNamespace
 
-from sqlalchemy import select
+from sqlalchemy import inspect, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.email_domains import parse_allowed_domains
 from app.core.security import SecretReferenceError, decrypt_value
 from app.models.sso_config import SSOConfig
+from app.models.user import User
 
 logger = logging.getLogger(__name__)
 
@@ -141,16 +143,50 @@ def _without_sso(row: SSOConfig) -> ResolvedSSOConfig:
     )
 
 
+def _stores_sso(row: SSOConfig) -> bool:
+    """Whether *row* holds something only a licence puts in force."""
+    return bool(row.oidc_enabled or row.saml_enabled or not row.local_auth_enabled)
+
+
+async def _licensed(db: AsyncSession) -> bool:
+    from app.api.v1.platform import is_agentic_ai_licensed
+
+    return await is_agentic_ai_licensed(db)
+
+
+async def password_is_idp_managed(db: AsyncSession, user: User) -> bool:
+    """Whether *user* signs in through an identity provider only, so no password is set or reset for them.
+
+    Without a licence no provider is offered: such an account may then be given
+    a password, otherwise nothing would let its owner back in.
+    """
+    if not user.sso_provider or user.hashed_password:
+        return False
+    return await _licensed(db)
+
+
+async def row_in_force(db: AsyncSession, row: SSOConfig) -> SSOConfig | SimpleNamespace:
+    """The stored configuration as sign-in applies it, for what reports on it: unchanged where licensed."""
+    if not _stores_sso(row) or await _licensed(db):
+        return row
+    values = {attribute.key: getattr(row, attribute.key) for attribute in inspect(SSOConfig).column_attrs}
+    without = _without_sso(row)
+    values.update(
+        oidc_enabled=False,
+        saml_enabled=False,
+        local_auth_enabled=True,
+        registration_enabled=without.registration_enabled,
+    )
+    return SimpleNamespace(**values)
+
+
 async def get_sso_config(db: AsyncSession) -> ResolvedSSOConfig:
     """Load SSO config from DB.  Returns sensible defaults when no row exists."""
     result = await db.execute(select(SSOConfig).limit(1))
     row = result.scalar_one_or_none()
 
-    if row and (row.oidc_enabled or row.saml_enabled or not row.local_auth_enabled):
-        from app.api.v1.platform import is_agentic_ai_licensed
-
-        if not await is_agentic_ai_licensed(db):
-            return _without_sso(row)
+    if row and _stores_sso(row) and not await _licensed(db):
+        return _without_sso(row)
 
     if row:
         oidc_client_id = _oidc_secret(row.oidc_client_id_enc, "client id")

@@ -31,6 +31,7 @@ from app.core.security import (
     verify_password_async,
 )
 from app.core.sessions import WebSession, record_activity
+from app.core.sso_helpers import password_is_idp_managed
 from app.core.utils import format_exception_message
 from app.models.user import User
 from app.services import ctem_access, token_store
@@ -912,7 +913,7 @@ async def forgot_password(
     )
     user = result.scalar_one_or_none()
     # SSO-only users cannot reset password — auth is managed by their IdP.
-    if user is not None and user.is_active and not (user.sso_provider and not user.hashed_password):
+    if user is not None and user.is_active and not await password_is_idp_managed(db, user):
         background.add_task(_dispatch_password_reset, user.id, user.email)
 
     return {
@@ -936,7 +937,7 @@ async def validate_password_reset(token: str, db: AsyncSession = Depends(get_db)
     if user is None or not user.is_active or not token_store.password_reset_addressed_to(data, user):
         return ValidatePasswordResetResponse(valid=False)
     # SSO-only users cannot reset password — auth is managed by their IdP.
-    if user.sso_provider and not user.hashed_password:
+    if await password_is_idp_managed(db, user):
         return ValidatePasswordResetResponse(valid=False, sso_only=True)
     return ValidatePasswordResetResponse(valid=True, email=user.email)
 
@@ -987,7 +988,7 @@ async def reset_password(
     # mint a token for SSO-only accounts. Keep the guard as defence-in-depth
     # against a misconfigured account flipping to SSO-only between mint and
     # consume.
-    if user.sso_provider and not user.hashed_password:
+    if await password_is_idp_managed(db, user):
         raise HTTPException(
             status_code=400,
             detail="This account uses SSO for authentication. Password reset is not available — please sign in via your identity provider.",
