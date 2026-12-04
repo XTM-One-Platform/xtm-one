@@ -1516,6 +1516,9 @@ class ComparedRun(BaseModel):
     #: The launch that created the run (#3286); None on a run stored before
     #: launches were recorded.
     launch_id: str | None = None
+    #: The placebo comparison that ran it: groups such a run, stored before
+    #: launches were recorded, with its comparison's other runs.
+    placebo_comparison_id: str | None = None
     metric_suite_version: str | None = None
     execution_mode: str | None = None
     quality_score: float | None = None
