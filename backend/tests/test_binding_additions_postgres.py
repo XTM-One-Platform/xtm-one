@@ -4,8 +4,10 @@ Agent ``channel_config`` and assignment ``integration_bindings`` /
 ``channel_config`` overrides name resources a run later uses with their stored
 credentials. Only what a write adds is checked against the writer, with the
 rules of the agent's own bindings; what the row already holds is left alone.
-The three-tier predicate short-circuits for admins and reads the per-user
-sharing columns otherwise, which a mock session cannot show: the real REST
+The three-tier predicate short-circuits for admins (for integrations, only
+over company-managed rows: an admin binds a colleague's personal integration
+only when it is shared with them) and reads the per-user sharing columns
+otherwise, which a mock session cannot show: the real REST
 handlers run here against PostgreSQL. Same scratch-database recipe as
 ``test_assignment_stale_reference_postgres.py``.
 """
@@ -412,10 +414,21 @@ async def test_owner_and_admin_writes_are_unchanged():
             sessions,
             w.admin,
             uuid.UUID(by_admin.id),
-            integration_bindings={"github": [ids["int_private_2"]]},
+            integration_bindings={"github": [ids["int_company"]]},
             channel_config={"discord": {"channel_bot_id": ids["bot_private_2"]}},
         )
-        assert wf.integration_bindings == {"github": [ids["int_private_2"]]}
+        assert wf.integration_bindings == {"github": [ids["int_company"]]}
+        # A colleague's personal integration is the exception: shared with
+        # nobody, an admin adds it no more than anyone does.
+        refused = await _refused(
+            _create_assignment(
+                sessions,
+                w.admin,
+                uuid.UUID(by_admin.id),
+                integration_bindings={"github": [ids["int_private_2"]]},
+            )
+        )
+        assert "integration" in refused.detail
 
         owner_wf = await _update_assignment(
             sessions,

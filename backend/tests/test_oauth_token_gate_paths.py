@@ -556,7 +556,25 @@ async def test_worked_on_main_a_skill_refreshes_with_the_credential_it_is_bound_
     assert credential.token == "plain:enc-access-token"
 
 
-async def test_worked_on_main_an_admin_binds_any_visible_skill_credential(monkeypatch):
+async def test_worked_on_main_an_admin_binds_any_company_managed_skill_credential(monkeypatch):
+    import app.api.v1.agent_skills as agent_skills
+
+    company = make_integration(provider="github", is_company_managed=True)
+    resolve = AsyncMock(return_value="credential")
+    monkeypatch.setattr(agent_skills, "get_user_integration", AsyncMock(return_value=company))
+    monkeypatch.setattr(agent_skills, "resolve_skill_credential", resolve)
+
+    assert (
+        await agent_skills._resolve_source_credential(
+            None, _user(is_admin=True), str(company.id), _SKILL_URL
+        )
+        == "credential"
+    )
+
+
+async def test_an_admin_binds_a_shared_personal_skill_credential_only_as_any_grantee(monkeypatch):
+    """A colleague's personal OAuth token, shared with the admin but not lent:
+    refused, as it is to any grantee."""
     import app.api.v1.agent_skills as agent_skills
 
     colleagues = make_integration(provider="github")
@@ -564,12 +582,12 @@ async def test_worked_on_main_an_admin_binds_any_visible_skill_credential(monkey
     monkeypatch.setattr(agent_skills, "get_user_integration", AsyncMock(return_value=colleagues))
     monkeypatch.setattr(agent_skills, "resolve_skill_credential", resolve)
 
-    assert (
+    with pytest.raises(HTTPException) as refused:
         await agent_skills._resolve_source_credential(
             None, _user(is_admin=True), str(colleagues.id), _SKILL_URL
         )
-        == "credential"
-    )
+    assert refused.value.status_code == 403
+    resolve.assert_not_awaited()
 
 
 @pytest.mark.parametrize(("case", "_usable"), CASES)

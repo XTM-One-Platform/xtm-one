@@ -7,7 +7,10 @@
  * default) is the library set - own, shared and company-managed rows - for
  * every viewer, admins included; `all` is every row the viewer may open by id,
  * the whole platform for an admin. The library pages and the pickers read the
- * default, the detail pages read `all` for what an entity links to. A list
+ * default, the detail pages read `all` for what an entity links to. An
+ * integration is the exception: an admin's `all` holds only the integrations
+ * they could open as any user (theirs, shared with them, company-managed),
+ * never a colleague's personal one. A list
  * hook sends `all` only for an admin (`useEntityListScope()`), so anyone else
  * shares one cached copy of their library set between the two.
  */

@@ -81,7 +81,7 @@ from app.services.agent_posts import record_teams_channel_post
 from app.services.teams_format import (
     ensure_full_width_card as _ensure_full_width_card,
 )
-from app.services.teams_format import markdown_to_teams_html, markdown_to_teams_text
+from app.services.teams_format import markdown_to_teams_html, teams_bot_text_fields
 from app.tools.base import CallableToolExecutor, FileContext, SendGuard, ToolDefinition, ToolResult, WriteCoalescing
 
 logger = logging.getLogger(__name__)
@@ -1266,10 +1266,9 @@ def build_tools(
 
         service_url = await _get_service_url(tenant_id)
 
-        # Bot Framework renders the ``text`` field as Markdown by default, but
-        # not headings or tables. Normalize agent Markdown so headings downgrade
-        # to bold and GFM tables become record lines. ``content_type="html"``
-        # keeps the explicit HTML path (Bot Framework ``textFormat="xml"``).
+        # ``teams_bot_text_fields`` picks the Markdown mode of the message.
+        # ``content_type="html"`` keeps the explicit HTML path (Bot Framework
+        # ``textFormat="xml"``).
         activity: dict[str, Any] = {"type": "message", "text": message}
         if content_type == "html":
             # ``content_type`` / ``message`` are agent-controlled tool input, so
@@ -1279,8 +1278,7 @@ def build_tools(
             activity["text"] = markdown_to_teams_html(message, assume_html=True)
             activity["textFormat"] = "xml"
         else:
-            activity["text"] = markdown_to_teams_text(message)
-            activity["textFormat"] = "markdown"
+            activity.update(teams_bot_text_fields(message))
 
         if reply_to_id:
             if invalid := _validate_thread_conversation_ids(channel_id, reply_to_id):
@@ -1531,11 +1529,7 @@ def build_tools(
                 "" if _card_must_stay_card(card) else _card_to_markdown(card)
             )
             if chat_markdown:
-                activity: dict[str, Any] = {
-                    "type": "message",
-                    "text": markdown_to_teams_text(chat_markdown),
-                    "textFormat": "markdown",
-                }
+                activity: dict[str, Any] = {"type": "message", **teams_bot_text_fields(chat_markdown)}
             else:
                 activity = _build_card_activity(card, fallback_text)
             activity["from"] = {"id": client_id}
@@ -1582,8 +1576,7 @@ def build_tools(
             service_url = await _get_service_url(tenant_id)
             activity: dict[str, Any] = {
                 "type": "message",
-                "text": markdown_to_teams_text(message),
-                "textFormat": "markdown",
+                **teams_bot_text_fields(message),
                 "from": {"id": client_id},
             }
             activity_id, err = await _create_personal_conversation(
@@ -1632,8 +1625,7 @@ def build_tools(
             activity["text"] = markdown_to_teams_html(message, assume_html=True)
             activity["textFormat"] = "xml"
         else:
-            activity["text"] = markdown_to_teams_text(message)
-            activity["textFormat"] = "markdown"
+            activity.update(teams_bot_text_fields(message))
         async with egress_client(timeout=30) as client:
             activity_id, err = await _post_conversation_activity(
                 client,
@@ -2002,8 +1994,7 @@ def build_tools(
             activity["text"] = markdown_to_teams_html(message, assume_html=True)
             activity["textFormat"] = "xml"
         else:
-            activity["text"] = markdown_to_teams_text(message)
-            activity["textFormat"] = "markdown"
+            activity.update(teams_bot_text_fields(message))
         async with egress_client(timeout=30) as client:
             edited_id, err = await _put_conversation_activity(
                 client,
@@ -2065,8 +2056,7 @@ def build_tools(
             activity["text"] = markdown_to_teams_html(message, assume_html=True)
             activity["textFormat"] = "xml"
         else:
-            activity["text"] = markdown_to_teams_text(message)
-            activity["textFormat"] = "markdown"
+            activity.update(teams_bot_text_fields(message))
         async with egress_client(timeout=30) as client:
             edited_id, err = await _put_conversation_activity(
                 client,

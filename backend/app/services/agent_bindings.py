@@ -549,7 +549,9 @@ async def validate_personal_agent_bindings(
     MCP servers, custom tools, handover agents, skills, or prompts.
 
     Admins bypass all visibility checks (is_admin=True) to preserve existing
-    behaviour where admins can configure any resource on their own agents.
+    behaviour where admins can configure any resource on their own agents -
+    except another person's personal integration, which they bind only when it
+    is shared with them (``helpers.admin_reaches_personal_rows``).
     One bulk query per binding type — no N+1 round-trips.
     """
 

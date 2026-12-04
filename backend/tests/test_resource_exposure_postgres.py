@@ -464,9 +464,11 @@ async def test_the_preview_never_describes_a_resource_its_caller_cannot_see(db, 
     result = await _preview(db, "agent", agent, {field: value})
     assert result["items"] == []
     assert "Bob secret" not in repr(result)
-    # An admin may set any resource, so an admin is told.
+    # An admin may set any other resource, so an admin is told; a
+    # colleague's personal integration is not the admin's to see either.
     admin_result = await _preview(db, "agent", agent, {field: value}, actor=ADMIN, admin=True)
-    assert [i["resource"]["id"] for i in admin_result["items"]] == [str(hidden.id)]
+    told = [] if kind == "integration" else [str(hidden.id)]
+    assert [i["resource"]["id"] for i in admin_result["items"]] == told
 
 
 async def test_a_co_editor_is_still_told_whose_resource_the_entity_already_holds(db):
@@ -793,9 +795,19 @@ async def test_switching_to_per_user_takes_nothing_back_from_the_runs_audience(d
 
 
 async def test_choosing_whom_a_company_assignment_runs_as_lends_their_integration(db):
-    await _add(db, _integration(user_id=BOB, name="Bob GitHub"))
+    bobs = await _add(db, _integration(user_id=BOB, name="Bob GitHub"))
     agent = await _add(db, _agent(user_id=ADMIN, is_company_managed=True, integration_template_bindings=["github"]))
     assignment = await _add(db, _assignment(agent))
+    # Bob's personal integration is not the admin's to see: the preview does
+    # not describe it to them.
+    unshared = await _preview(
+        db, "assignment", assignment, {"run_as_user_id": str(BOB)}, actor=ADMIN, admin=True, parent=agent
+    )
+    assert unshared["items"] == []
+    assert "Bob GitHub" not in repr(unshared)
+    # Shared with the admin, it is described.
+    bobs.shared_user_ids = [str(ADMIN)]
+    await db.flush()
     [item] = (
         await _preview(
             db, "assignment", assignment, {"run_as_user_id": str(BOB)}, actor=ADMIN, admin=True, parent=agent
