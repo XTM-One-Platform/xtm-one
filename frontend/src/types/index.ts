@@ -17621,3 +17621,57 @@ export interface TrainerComponent {
   auto_update: boolean;
   reported_at: string | null;
 }
+
+// --- Filigran AI Gateway usage (`api/v1/ai_gateway_usage.py`) ---
+
+/** Whose calls a usage page sums: the reader's own, or the whole platform's. */
+export type GatewayUsageScope = "me" | "platform";
+
+export interface GatewayUsageOverview {
+  gateway_url: string;
+  /** `platform_identity`: this platform's signed JWT; `api_token`: the token set in the integration. */
+  auth: "platform_identity" | "api_token";
+  /** The gateway sees each person apart (only with the platform's identity). */
+  per_person: boolean;
+  /** The reader may open the platform-wide usage. */
+  can_read_platform: boolean;
+}
+
+interface GatewayUsageSlice {
+  requests: number;
+  errors: number;
+  input_tokens: number;
+  output_tokens: number;
+  cached_input_tokens: number;
+  cache_write_input_tokens: number;
+  /** Null when the gateway has no pricing configured. */
+  cost_usd: number | null;
+}
+
+export interface GatewayDayUsage extends GatewayUsageSlice {
+  day: string;
+}
+
+export interface GatewayModelUsage extends GatewayUsageSlice {
+  provider: string | null;
+  model: string | null;
+}
+
+export interface GatewayUsage {
+  scope: GatewayUsageScope;
+  days: number;
+  totals: GatewayUsageSlice;
+  by_day: GatewayDayUsage[];
+  by_model: GatewayModelUsage[];
+}
+
+export interface GatewayModel {
+  id: string;
+  provider: string | null;
+  types: string[];
+  context_window: number | null;
+  default_for: string[];
+  deprecated: boolean;
+  retires_at: string | null;
+  replacement: string | null;
+}

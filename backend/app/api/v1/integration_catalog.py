@@ -1007,6 +1007,52 @@ PROVIDER_CATALOG = {
             ),
         },
     },
+    # --- Model gateway: this platform's usage of the Filigran AI Gateway, read as its customer ---
+    "ai_gateway_usage": {
+        "name": "Filigran AI Gateway",
+        "description": (
+            "See what this platform consumes on the Filigran AI Gateway: calls, errors, tokens and "
+            "cost per day and per model, yours or the whole platform's, and the models the gateway "
+            "offers it. The gateway reports each customer's own calls only."
+        ),
+        "logo": "/logos/filigran.svg",
+        "category": "integration",
+        "integration_category": "ai_models",
+        "integration_types": ["llm"],
+        # The token is optional: without one the platform signs its own identity, as the
+        # Filigran AI Gateway LLM provider does, so the integration is connected once its URL is set.
+        "auth_type": "none",
+        "fields": [],
+        "extra_fields": {
+            "base_url": "AI Gateway URL, https (required)",
+            "api_token": "API token (optional: only when the gateway gave this platform a gwt_ token instead of trusting its identity)",
+        },
+        "setup_guide": {
+            "title": "Filigran AI Gateway Setup",
+            "steps": [
+                "Enter the AI Gateway URL, the one the Filigran AI Gateway LLM provider uses (https).",
+                "Leave the API token empty when the gateway trusts this platform's identity: its operator registered this platform's URL as a trusted issuer. Each person then sees their own usage, and an admin the whole platform's.",
+                "For that identity to read usage, the gateway operator also enables usage reads for this platform's trusted issuer; the gateway allows it only when no other issuer signs with this platform's keys. An API token needs no such step.",
+                "When the gateway gave this platform an API token (gwt_...) instead, paste it. The gateway counts every call made with it as one caller, so the usage is the token's, shown to the people who manage the integration.",
+                "Make the integration company-managed so every user can open their own usage.",
+            ],
+            "permissions": [
+                {
+                    "scope": "Usage (/v1/me, /v1/issuer)",
+                    "description": "Read the usage of the calls this platform made, as the gateway reports it to its caller",
+                },
+                {
+                    "scope": "Models (/v1/models)",
+                    "description": "List the models the gateway offers this platform",
+                },
+            ],
+            "notes": (
+                "The gateway decides whose calls it reports from the credential alone: this platform's "
+                "signed identity, or the API token. No gateway admin account is needed, and no other "
+                "customer's usage can be read. This integration gives agents no tool."
+            ),
+        },
+    },
     # --- Model gateway: the account behind the platform's OpenRouter LLM provider ---
     "openrouter": {
         "name": "OpenRouter",

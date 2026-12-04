@@ -22,6 +22,12 @@ export const OpenRouterKeysTab = lazy(() =>
 export const OpenRouterPlatformProviderCard = lazy(() =>
   import("./openrouter/OpenRouterPlatformProviderCard").then((m) => ({ default: m.OpenRouterPlatformProviderCard })),
 );
+export const GatewayModelsTab = lazy(() =>
+  import("./ai-gateway-usage/GatewayModelsTab").then((m) => ({ default: m.GatewayModelsTab })),
+);
+export const GatewayUsageTab = lazy(() =>
+  import("./ai-gateway-usage/GatewayUsageTab").then((m) => ({ default: m.GatewayUsageTab })),
+);
 export const LMStudioModelsTab = lazy(() =>
   import("./lmstudio/LMStudioModelsTab").then((m) => ({ default: m.LMStudioModelsTab })),
 );

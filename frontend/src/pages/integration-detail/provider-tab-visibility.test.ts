@@ -75,14 +75,29 @@ test("a tab opened by URL is restricted only when it exists and its rule hides i
 
 test("every registry entry is bound to a named rule of this module, Nova's Rules tab to adminsOnly", () => {
   const registry = readFileSync(new URL("./provider-tabs.tsx", import.meta.url), "utf8");
-  const entry = (key: string) => {
-    const match = registry.match(new RegExp(`key: "${key}",[\\s\\S]*?render:`));
-    assert.ok(match, `provider-tabs.tsx registers "${key}"`);
-    return match[0];
+  // Looked up within the provider's own block: several providers register a
+  // "usage" or "models" tab, each with the rule of its own routes.
+  const entry = (provider: string, key: string) => {
+    const blocks = [...registry.matchAll(new RegExp(`\\n  ${provider}: \\[([\\s\\S]*?)\\n  \\],`, "g"))];
+    for (const block of blocks) {
+      const match = block[1].match(new RegExp(`key: "${key}",[\\s\\S]*?render:`));
+      if (match) return match[0];
+    }
+    assert.fail(`provider-tabs.tsx registers "${key}" for ${provider}`);
   };
-  assert.match(entry("rules"), /visible: adminsOnly,/);
-  for (const key of ["usage", "models", "keys", "platform-provider"]) {
-    assert.match(entry(key), /visible: integrationManagersOnly,/);
+  assert.match(entry("nova", "rules"), /visible: adminsOnly,/);
+  for (const [provider, key] of [
+    ["openrouter", "usage"],
+    ["lmstudio", "models"],
+    ["openrouter", "keys"],
+    ["lmstudio", "platform-provider"],
+  ]) {
+    assert.match(entry(provider, key), /visible: integrationManagersOnly,/);
+  }
+  // The AI Gateway's pages are every reader's: its routes answer each one
+  // about their own calls, and the platform-wide view is gated server-side.
+  for (const key of ["usage", "models"]) {
+    assert.doesNotMatch(entry("ai_gateway_usage", key), /visible:/);
   }
   // A rule spelled inline would drift from the guard of the routes it mirrors.
   assert.doesNotMatch(registry, /visible: \(/);

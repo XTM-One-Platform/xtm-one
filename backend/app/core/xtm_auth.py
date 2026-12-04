@@ -206,7 +206,7 @@ def get_auth_metadata() -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-def issue_xtm_jwt(user_id: uuid.UUID, user_email: str, audience_url: str) -> str:
+def issue_xtm_jwt(user_id: uuid.UUID, user_email: str, audience_url: str, *, scope: str | None = None) -> str:
     """Sign a cross-platform JWT for the given user.
 
     Claims:
@@ -216,6 +216,9 @@ def issue_xtm_jwt(user_id: uuid.UUID, user_email: str, audience_url: str) -> str
         aud: target platform base URL
         iat/exp: short TTL (10 min)
         jti: unique token ID (for future replay protection)
+        scope: only when given - the space-separated grants (RFC 8693) the
+            audience asks of a read beyond the user's own, e.g. the AI
+            Gateway's platform-wide usage
     """
     now = datetime.now(UTC)
 
@@ -228,6 +231,8 @@ def issue_xtm_jwt(user_id: uuid.UUID, user_email: str, audience_url: str) -> str
         "jti": str(uuid.uuid4()),
         "aud": audience_url,
     }
+    if scope:
+        payload["scope"] = scope
 
     return jwt.encode(
         payload,
