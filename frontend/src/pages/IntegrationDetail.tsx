@@ -30,6 +30,7 @@ import { ReadOnlyBadge } from "@/components/ui/read-only-badge";
 import { canAuthorizeIntegration, canManageEntity, cn, isEntityShared, lendsConnectedAccount } from "@/lib/utils";
 import { Tip } from "@/components/ui/tooltip";
 import { useFormatter } from "@/i18n";
+import { oauthErrorDescription } from "@/lib/oauth-redirect";
 import { DetailTabs } from "@/components/ui/detail-tabs";
 import { EntityHeaderMoreActions, EntityHeaderWideOnly, EntityPageHeader } from "@/components/ui/entity-page-header";
 import { INTEGRATION_STATUS, INTEGRATION_PROVIDER_NAMES, displayedIntegrationStatus } from "@/lib/constants";
@@ -92,7 +93,7 @@ export default function IntegrationDetail() {
         }
         : {
           title: t_i18n("OAuth failed"),
-          description: t_i18n("The authorization could not be completed. Check the OAuth configuration, then try again."),
+          description: oauthErrorDescription(searchParams.get("error"), t_i18n),
           variant: "error",
         },
     );

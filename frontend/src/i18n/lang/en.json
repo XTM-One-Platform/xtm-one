@@ -1,4 +1,5 @@
 {
+  "Access was declined or cancelled at the provider. If your organization requires an administrator to approve this application, ask them to grant consent, then authorize again.": "Access was declined or cancelled at the provider. If your organization requires an administrator to approve this application, ask them to grant consent, then authorize again.",
   "Last batch cost": "Last batch cost",
   "Estimated cost of the agent's LLM calls over every finished run of this evaluation, placebo comparison runs included. The judge is not included.": "Estimated cost of the agent's LLM calls over every finished run of this evaluation, placebo comparison runs included. The judge is not included.",
   "The latest batch none of whose runs is still going, as the Activity tab lists them: runs started in the same minute for the same reason. Compared with the batch finished before it.": "The latest batch none of whose runs is still going, as the Activity tab lists them: runs started in the same minute for the same reason. Compared with the batch finished before it.",

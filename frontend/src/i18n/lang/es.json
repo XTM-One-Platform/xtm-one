@@ -1,4 +1,5 @@
 {
+  "Access was declined or cancelled at the provider. If your organization requires an administrator to approve this application, ask them to grant consent, then authorize again.": "El acceso se ha rechazado o cancelado en el proveedor. Si su organización exige que un administrador apruebe esta aplicación, pídale que conceda su consentimiento y vuelva a autorizar.",
   "Last batch cost": "Coste del último lote",
   "Estimated cost of the agent's LLM calls over every finished run of this evaluation, placebo comparison runs included. The judge is not included.": "Coste estimado de las llamadas LLM del agente en todas las ejecuciones finalizadas de esta evaluación, incluidas las de comparación con placebo. El juez no está incluido.",
   "The latest batch none of whose runs is still going, as the Activity tab lists them: runs started in the same minute for the same reason. Compared with the batch finished before it.": "El último lote sin ninguna ejecución aún en curso, tal como los muestra la pestaña Actividad: ejecuciones iniciadas en el mismo minuto por el mismo motivo. Se compara con el lote finalizado antes.",
