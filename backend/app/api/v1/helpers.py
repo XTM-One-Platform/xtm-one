@@ -3656,6 +3656,19 @@ def admin_reaches_personal_rows(model_or_entity: Any) -> bool:
     return getattr(model_cls, "admin_reaches_personal_rows", True) is not False
 
 
+def integration_account_holder(user: Any, integration: Any) -> bool:
+    """Whether *user* holds the provider account behind *integration*: an admin
+    for a company-managed one, its owner otherwise. A provider console's
+    account writes (keys, spend limits, models on the server) are the holder's;
+    a ``config`` grantee manages the integration without holding its account,
+    and the admin role holds no personal account (:func:`admin_reaches_personal_rows`)."""
+    if integration.is_company_managed:
+        return bool(user.is_admin)
+    if integration.user_id == user.id:
+        return True
+    return bool(user.is_admin) and admin_reaches_personal_rows(Integration)
+
+
 def visibility_parent(model_cls: Any) -> tuple[Any, Any] | None:
     """``(column, parent model)`` when *model_cls* declares that a row with the
     column set takes its visibility from that parent (a ``visibility_parent``

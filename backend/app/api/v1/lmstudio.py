@@ -41,6 +41,7 @@ from app.api.v1.helpers import (
     can_manage,
     get_user_group_ids,
     get_user_integration,
+    integration_account_holder,
     parse_path_id,
 )
 from app.api.v1.schemas.lmstudio import (
@@ -105,14 +106,8 @@ async def _load(db: AsyncSession, user: User, integration_id: str) -> Integratio
     return integration
 
 
-def _is_server_holder(user: User, integration: Integration) -> bool:
-    if integration.is_company_managed:
-        return user.is_admin
-    return user.is_admin or integration.user_id == user.id
-
-
 def _require_server_holder(user: User, integration: Integration) -> None:
-    if not _is_server_holder(user, integration):
+    if not integration_account_holder(user, integration):
         raise HTTPException(
             status_code=403,
             detail=(
@@ -202,7 +197,7 @@ async def get_overview(
         base_url=base_url,
         server_refusal=server_refusal,
         has_api_token=has_token,
-        can_manage_server=_is_server_holder(user, integration),
+        can_manage_server=integration_account_holder(user, integration),
         can_link_provider=can_link,
         link_refusal=refusal,
         llm_providers=[
