@@ -519,9 +519,7 @@ def diff(
             # declared not internet-facing already raised "answers" above).
             if before is not None and asset.internet_facing != "no":
                 for port, change in _crypto_changes(obs, before):
-                    found.append(
-                        _crypto_finding("new_exposure", obs, port, change, _evidence, asset=asset.name)
-                    )
+                    found.append(_crypto_finding("new_exposure", obs, port, change, _evidence, asset=asset.name))
             if before is not None:
                 for port in obs.ports:
                     if port.key not in before.ports:
@@ -650,7 +648,9 @@ def _crypto_finding(
     data = evidence(obs, port=port.key, tls=tls, crypto_change=change.change, passive=True, **extra)
     if change.quantum_vulnerable:
         data["quantum_vulnerable"] = True
-    return Finding(path, host_key(obs.host), f"{port.key}: {change.reason}", crypto.detail(port.key, change.change), data)
+    return Finding(
+        path, host_key(obs.host), f"{port.key}: {change.reason}", crypto.detail(port.key, change.change), data
+    )
 
 
 # ── the pass ────────────────────────────────────────────────────────────
@@ -1720,7 +1720,8 @@ def _censys_port(service: dict[str, Any], chain_keys: dict[str, str]) -> Port | 
     except (TypeError, ValueError):
         return None
     transport = str(service.get("transport_protocol") or "tcp").lower()
-    software = service.get("software") if isinstance(service.get("software"), list) else []
+    raw_software = service.get("software")
+    software: list[Any] = raw_software if isinstance(raw_software, list) else []
     product = next(
         (str(s.get("product")) for s in software if isinstance(s, dict) and s.get("product")),
         str(service.get("protocol") or ""),
@@ -1881,13 +1882,9 @@ class CensysSurfaceReader:
         hosts: dict[str, Observation],
     ) -> None:
         ip = str(host.get("ip") or "").strip()
-        dns = host.get("dns") if isinstance(host.get("dns"), dict) else {}
+        dns = crypto.obj(host.get("dns"))
         services = [s for s in host.get("services") or [] if isinstance(s, dict)]
-        cert_names = [
-            str(n)
-            for s in services
-            for n in ((s.get("cert") or {}).get("names") or [] if isinstance(s.get("cert"), dict) else [])
-        ]
+        cert_names = [str(n) for s in services for n in crypto.obj(s.get("cert")).get("names") or []]
         names = [host_key(n) for n in [*(dns.get("names") or []), *cert_names] if isinstance(n, str)]
         names = list(dict.fromkeys(n for n in names if n and "*" not in n and _owned_domain(n, domains)))
         if not names:

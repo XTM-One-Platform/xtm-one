@@ -50,7 +50,6 @@ from app.integrations import entra_token_errors
 from app.integrations.http import format_http_error, format_network_error
 from app.integrations.providers.abliteration import build_tools as abliteration_tools
 from app.integrations.providers.abusech import build_tools as abusech_tools
-from app.integrations.providers.censys import build_tools as censys_tools
 from app.integrations.providers.abuseipdb import build_tools as abuseipdb_tools
 from app.integrations.providers.aikido import build_tools as aikido_tools
 from app.integrations.providers.airwallex import build_tools as airwallex_tools
@@ -62,6 +61,7 @@ from app.integrations.providers.attackiq import build_tools as attackiq_tools
 from app.integrations.providers.aws_security import build_tools as aws_security_tools
 from app.integrations.providers.bluesky import build_tools as bluesky_tools
 from app.integrations.providers.brave_search import build_tools as brave_search_tools
+from app.integrations.providers.censys import build_tools as censys_tools
 from app.integrations.providers.concord import build_tools as concord_tools
 from app.integrations.providers.credly import build_tools as credly_tools
 from app.integrations.providers.crowdsec import build_tools as crowdsec_tools

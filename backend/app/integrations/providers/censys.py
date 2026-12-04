@@ -30,6 +30,7 @@ from app.integrations.http import (
     parse_compound_token,
     safe_request,
 )
+from app.services.ctem_surface_crypto import censys_key, from_censys, obj
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 _PROVIDER = "Censys"
@@ -88,7 +89,7 @@ class CensysIntegration(BaseIntegration):
         return None
 
     async def validate_connection(self, token: str) -> bool:
-        organization_id, secret = parse_censys_token(token)
+        _organization_id, secret = parse_censys_token(token)
         if not secret:
             return False
         async with egress_client(timeout=DEFAULT_TIMEOUT) as client:
@@ -109,8 +110,6 @@ class CensysIntegration(BaseIntegration):
 
 
 def _format_service(service: dict[str, Any]) -> str:
-    from app.services.ctem_surface_crypto import from_censys
-
     port = service.get("port", "?")
     transport = str(service.get("transport_protocol") or "").lower()
     protocol = service.get("protocol") or ""
@@ -136,8 +135,8 @@ def _format_service(service: dict[str, Any]) -> str:
 
 def _format_host(host: dict[str, Any]) -> str:
     ip = host.get("ip") or "?"
-    names = ((host.get("dns") or {}).get("names") or []) if isinstance(host.get("dns"), dict) else []
-    system = host.get("autonomous_system") if isinstance(host.get("autonomous_system"), dict) else {}
+    names = obj(host.get("dns")).get("names") or []
+    system = obj(host.get("autonomous_system"))
     lines = [f"**{ip}**" + (f" - AS{system.get('asn')} {system.get('name') or ''}".rstrip() if system else "")]
     if names:
         lines.append(f"  names: {', '.join(str(n) for n in names[:5])}")
@@ -149,12 +148,10 @@ def _format_host(host: dict[str, Any]) -> str:
 
 
 def _format_certificate(cert: dict[str, Any]) -> str:
-    from app.services.ctem_surface_crypto import censys_key
-
-    parsed = cert.get("parsed") if isinstance(cert.get("parsed"), dict) else {}
-    signature = parsed.get("signature") if isinstance(parsed.get("signature"), dict) else {}
-    algorithm = signature.get("signature_algorithm") if isinstance(signature.get("signature_algorithm"), dict) else {}
-    validity = parsed.get("validity_period") if isinstance(parsed.get("validity_period"), dict) else {}
+    parsed = obj(cert.get("parsed"))
+    signature = obj(parsed.get("signature"))
+    algorithm = obj(signature.get("signature_algorithm"))
+    validity = obj(parsed.get("validity_period"))
     lines = [f"**{cert.get('fingerprint_sha256') or '?'}**"]
     if parsed.get("subject_dn"):
         lines.append(f"  subject: {parsed['subject_dn']}")
@@ -183,6 +180,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
     organization_id, secret = parse_censys_token(token)
     if not secret:
         return []
+
     async def _call(
         method: str, path: str, action: str, *, body: Any = None, accept: str = "application/json"
     ) -> tuple[Any, str | None]:
@@ -195,7 +193,13 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         async with egress_client(timeout=DEFAULT_TIMEOUT) as client:
             # Every call is a read (a search is a POST that changes nothing): a transient 5xx is retried.
             resp, err = await safe_request(
-                client, method, f"{CENSYS_API}{path}", _PROVIDER, action, retry_statuses=TRANSIENT_RETRY_STATUSES, **kwargs
+                client,
+                method,
+                f"{CENSYS_API}{path}",
+                _PROVIDER,
+                action,
+                retry_statuses=TRANSIENT_RETRY_STATUSES,
+                **kwargs,
             )
         if err:
             return None, err

@@ -57,6 +57,11 @@ KEX_CLASSICAL = "classical"
 KEX_UNKNOWN = "unknown"
 
 
+def obj(value: object) -> dict[str, Any]:
+    """*value* when it is a JSON object, else an empty one (a provider record read defensively)."""
+    return value if isinstance(value, dict) else {}
+
+
 def _squash(value: object) -> str:
     return re.sub(r"[^a-z0-9.]", "", str(value or "").lower())
 
@@ -296,8 +301,8 @@ def from_shodan(ssl: object) -> TlsPosture | None:
     if not isinstance(ssl, dict):
         return None
     versions = [tls_version(v) for v in ssl.get("versions") or [] if isinstance(v, str) and not v.startswith("-")]
-    cert = ssl.get("cert") if isinstance(ssl.get("cert"), dict) else {}
-    pubkey = cert.get("pubkey") if isinstance(cert.get("pubkey"), dict) else {}
+    cert = obj(ssl.get("cert"))
+    pubkey = obj(cert.get("pubkey"))
     chain = [p for p in ssl.get("chain") or [] if isinstance(p, str)]
     ca_keys = [label for label in (pem_key_label(p) for p in chain[1 : _CHAIN_MAX + 1]) if label]
     posture = TlsPosture(
@@ -314,8 +319,8 @@ def censys_chain_fingerprints(service: object) -> list[str]:
     """The SHA-256 fingerprints of the CA certificates a Censys service presented (the leaf left out)."""
     if not isinstance(service, dict):
         return []
-    tls = service.get("tls") if isinstance(service.get("tls"), dict) else {}
-    cert = service.get("cert") if isinstance(service.get("cert"), dict) else {}
+    tls = obj(service.get("tls"))
+    cert = obj(service.get("cert"))
     leaf = {str(tls.get("fingerprint_sha256") or ""), str(cert.get("fingerprint_sha256") or "")} - {""}
     out: list[str] = []
     for link in tls.get("presented_chain") or []:
@@ -329,15 +334,15 @@ def censys_key(certificate: object) -> str:
     """The key label of a Censys certificate record (``Certificate`` or its ``parsed`` block)."""
     if not isinstance(certificate, dict):
         return ""
-    parsed = certificate.get("parsed") if isinstance(certificate.get("parsed"), dict) else certificate
-    info = parsed.get("subject_key_info") if isinstance(parsed.get("subject_key_info"), dict) else {}
-    algorithm = info.get("key_algorithm") if isinstance(info.get("key_algorithm"), dict) else {}
+    parsed = obj(certificate.get("parsed")) or certificate
+    info = obj(parsed.get("subject_key_info"))
+    algorithm = obj(info.get("key_algorithm"))
     kind = key_type(algorithm.get("name"))
     if kind == "RSA":
-        rsa_key = info.get("rsa") if isinstance(info.get("rsa"), dict) else {}
+        rsa_key = obj(info.get("rsa"))
         return key_label(kind, _int(rsa_key.get("length")))
     if kind == "ECDSA":
-        ec_key = info.get("ecdsa") if isinstance(info.get("ecdsa"), dict) else {}
+        ec_key = obj(info.get("ecdsa"))
         return key_label(kind, _int(ec_key.get("length")), curve_label(ec_key.get("curve")))
     return kind
 
@@ -351,22 +356,22 @@ def from_censys(service: object, chain_keys: dict[str, str] | None = None) -> Tl
     """
     if not isinstance(service, dict):
         return None
-    tls = service.get("tls") if isinstance(service.get("tls"), dict) else {}
-    cert = service.get("cert") if isinstance(service.get("cert"), dict) else {}
+    tls = obj(service.get("tls"))
+    cert = obj(service.get("cert"))
     if not tls and not cert:
         return None
     versions = {tls_version(v.get("version")) for v in tls.get("versions") or [] if isinstance(v, dict)}
-    parsed = cert.get("parsed") if isinstance(cert.get("parsed"), dict) else {}
-    info = parsed.get("subject_key_info") if isinstance(parsed.get("subject_key_info"), dict) else {}
-    algorithm = info.get("key_algorithm") if isinstance(info.get("key_algorithm"), dict) else {}
+    parsed = obj(cert.get("parsed"))
+    info = obj(parsed.get("subject_key_info"))
+    algorithm = obj(info.get("key_algorithm"))
     kind = key_type(algorithm.get("name"))
     bits = 0
     if kind == "RSA":
-        bits = _int((info.get("rsa") or {}).get("length")) if isinstance(info.get("rsa"), dict) else 0
+        bits = _int(obj(info.get("rsa")).get("length"))
     elif kind == "ECDSA":
-        bits = _int((info.get("ecdsa") or {}).get("length")) if isinstance(info.get("ecdsa"), dict) else 0
-    signature = parsed.get("signature") if isinstance(parsed.get("signature"), dict) else {}
-    sig_alg = signature.get("signature_algorithm") if isinstance(signature.get("signature_algorithm"), dict) else {}
+        bits = _int(obj(info.get("ecdsa")).get("length"))
+    signature = obj(parsed.get("signature"))
+    sig_alg = obj(signature.get("signature_algorithm"))
     keys = chain_keys or {}
     ca_keys = [keys[f] for f in censys_chain_fingerprints(service) if keys.get(f)]
     groups = [str(g) for g in tls.get("pqc_groups") or [] if isinstance(g, str) and g]
@@ -413,13 +418,19 @@ def regressions(before: TlsPosture, now: TlsPosture) -> list[CryptoChange]:
     out: list[CryptoChange] = []
     low_now, low_before = now.lowest_version, before.lowest_version
     if low_now and low_before and _VERSION_RANK.get(low_now, 99) < _VERSION_RANK.get(low_before, 99):
-        out.append(CryptoChange(f"tls_version:{low_now}", f"accepts {low_now}, lower than the {low_before} seen before"))
+        out.append(
+            CryptoChange(f"tls_version:{low_now}", f"accepts {low_now}, lower than the {low_before} seen before")
+        )
     strength_now = security_bits(now.leaf_key_type, now.leaf_key_bits)
     strength_before = security_bits(before.leaf_key_type, before.leaf_key_bits)
     if strength_now and strength_before and strength_now < strength_before:
         now_key = key_label(now.leaf_key_type, now.leaf_key_bits)
         before_key = key_label(before.leaf_key_type, before.leaf_key_bits)
-        out.append(CryptoChange(f"leaf_key:{now_key}", f"a {now_key} certificate key, weaker than the {before_key} seen before"))
+        out.append(
+            CryptoChange(
+                f"leaf_key:{now_key}", f"a {now_key} certificate key, weaker than the {before_key} seen before"
+            )
+        )
     hash_now, hash_before = hash_strength(now.signature_algorithm), hash_strength(before.signature_algorithm)
     if hash_now >= 0 and hash_before >= 0 and hash_now < hash_before:
         out.append(
