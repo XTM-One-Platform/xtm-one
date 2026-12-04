@@ -3021,6 +3021,8 @@ async def media_models_in_use(
     if not await ai_state.is_ai_enabled(db):
         return MediaModelsInUse()
     image = speech = None
+    # Resolvers that raised: their slot is "unknown", never "not configured" (#3778).
+    failed: set[str] = set()
     # Any failure is that card's "none": a 500 would take the whole Settings page down.
     try:
         provider, model = await llm_router.get_image_provider(db, user_id=user.id)
@@ -3031,6 +3033,7 @@ async def media_models_in_use(
     except ValueError:
         pass
     except Exception as exc:
+        failed.add("image")
         logger.warning("Image model in use not resolved: %s", format_exception_message(exc))
     try:
         target = await llm_router.get_speech_provider(db, user_id=user.id)
@@ -3040,6 +3043,7 @@ async def media_models_in_use(
     except ValueError:
         pass
     except Exception as exc:
+        failed.add("speech")
         logger.warning("Speech model in use not resolved: %s", format_exception_message(exc))
     fallback = None
     try:
@@ -3047,6 +3051,7 @@ async def media_models_in_use(
         if model and owner is not None:
             fallback = AvailableModelItem(model=model, provider=owner.provider, provider_id=str(owner.id))
     except Exception as exc:
+        failed.add("fallback")
         logger.warning("Fallback model in use not resolved: %s", format_exception_message(exc))
     marked: dict[str, AvailableModelItem | None] = {}
     try:
@@ -3068,45 +3073,54 @@ async def media_models_in_use(
             if choice
             else None
         )
+    routing = None
     try:
         configs = list((await db.execute(llm_router.select_provider_configs())).scalars().all())
-        usable = list((await llm_router.provider_routing(db, user.id, configs)).team_first)
+        routing = await llm_router.provider_routing(db, user.id, configs)
+        usable = list(routing.team_first)
     except Exception as exc:
         configs = usable = []
         logger.warning("Provider configs for the models in use not read: %s", format_exception_message(exc))
-    chat = embedding = None
-    try:
-        if not _setting(ps, "agent_default_model"):
-            chat = await _chat_in_use(db, usable)
-    except Exception as exc:
-        logger.warning("Chat model in use not resolved: %s", format_exception_message(exc))
-    try:
-        if not _embedding_saved(ps):
-            embedding = await _embedding_in_use(configs)
-    except Exception as exc:
-        logger.warning("Embedding model in use not resolved: %s", format_exception_message(exc))
-    # An empty default with nothing in use: the gateway marks none, or could not be read (#3778).
-    in_use = {"chat": chat, "embedding": embedding, "image": image, "speech": speech, "fallback": fallback, **marked}
     saved = {
         "chat": _setting(ps, "agent_default_model"),
-        "embedding": _embedding_saved(ps),
+        "embedding": llm_router.admin_embedding_choice(ps, configs) is not None,
         "image": _setting(ps, "image_model"),
         "speech": _setting(ps, "speech_model"),
         "fallback": _setting(ps, "fallback_model"),
         "image_fallback": media_fallback.configured(ps, media_fallback.IMAGE),
         "speech_fallback": media_fallback.configured(ps, media_fallback.SPEECH),
     }
+    # Chat and embedding land on one config, as runtime does: their state is read there.
+    chat = embedding = None
+    landed: dict[str, str | None] = {}
+    if ps is not None and not saved["chat"]:
+        try:
+            chat, landed["chat"] = await _chat_in_use(db, usable, routing)
+        except Exception as exc:
+            failed.add("chat")
+            logger.warning("Chat model in use not resolved: %s", format_exception_message(exc))
+    if ps is not None and not saved["embedding"]:
+        try:
+            embedding, landed["embedding"] = await _embedding_in_use(ps, configs)
+        except Exception as exc:
+            failed.add("embedding")
+            logger.warning("Embedding model in use not resolved: %s", format_exception_message(exc))
+    # An empty default with nothing in use: the gateway marks none, or could not be read (#3778).
+    in_use = {"chat": chat, "embedding": embedding, "image": image, "speech": speech, "fallback": fallback, **marked}
     states: dict[str, str] = {}
     for slot, item in in_use.items():
         if ps is None or saved[slot]:
             continue
         if item is not None:
             states[slot] = "automatic"
-            continue
-        mark = await llm_router.gateway_mark(configs if slot == "embedding" else usable, slot)
-        # A marked model left unused (it is the default itself) is no missing mark.
-        if mark is not None and mark.state != "marked":
-            states[slot] = "unknown" if mark.state == "unread" else "not_configured"
+        elif slot in failed:
+            states[slot] = "unknown"
+        elif slot in landed:
+            if landed[slot]:
+                states[slot] = landed[slot]
+        elif (mark := await llm_router.gateway_mark(usable, slot)) is not None and mark.state != "marked":
+            # A marked model left unused (it is the default itself) is no missing mark.
+            states[slot] = _mark_state(mark)
     # A retiring default is flagged as in the pickers (#3624); a failed read flags nothing.
     slots = {k: v for k, v in in_use.items() if v is not None}
     try:
@@ -3121,8 +3135,8 @@ def _setting(ps: object, field: str) -> str | None:
     return (getattr(ps, field, None) or "").strip() or None
 
 
-def _embedding_saved(ps: object) -> bool:
-    return any(getattr(ps, f, None) for f in ("embedding_model", "embedding_provider_id", "embedding_provider"))
+def _mark_state(mark) -> str:
+    return "unknown" if mark.state == "unread" else "not_configured"
 
 
 def _gateway_item(mark) -> AvailableModelItem | None:
@@ -3133,9 +3147,13 @@ def _gateway_item(mark) -> AvailableModelItem | None:
     )
 
 
-async def _chat_in_use(db: AsyncSession, usable: list) -> AvailableModelItem | None:
-    """The chat model an empty agent default runs on: the General Assistant's, the default config's,
-    or a gateway's marked one where the config names only the gateway's bare ``default`` alias."""
+async def _chat_in_use(db: AsyncSession, usable: list, routing) -> tuple[AvailableModelItem | None, str | None]:
+    """The chat model an empty agent default runs on, and else why none: ``router.get_llm_for_user``'s tiers.
+
+    The General Assistant's model when runtime accepts it, else the config
+    ``implicit_chat_config`` lands on: its model, or on a gateway's bare
+    ``default`` alias the model the gateway marks.
+    """
     from app.llm import router as llm_router
     from app.models.general_assistant_config import GeneralAssistantConfig
 
@@ -3144,30 +3162,41 @@ async def _chat_in_use(db: AsyncSession, usable: list) -> AvailableModelItem | N
     except Exception as exc:
         ga = None
         logger.warning("General Assistant model not read: %s", format_exception_message(exc))
-    if ga is not None and (model := (ga.llm_model or "").strip()):
+    model = (getattr(ga, "llm_model", None) or "").strip()
+    if model and is_chat_capable_model(model) and not (routing and routing.is_reserved(model)):
         provider_id = getattr(ga, "llm_provider_id", None)
+        if provider_id and routing and routing.is_withheld(provider_id):
+            provider_id = None
         return AvailableModelItem(
             model=model, provider=ga.llm_provider or "", provider_id=str(provider_id) if provider_id else None
-        )
-    alias = FiligranGatewayProvider.default_model
-    for config in sorted(usable, key=lambda c: not getattr(c, "is_default", False)):
-        model = llm_router.chat_default_model(config)
-        if config.provider == FiligranGatewayProvider.provider_name and model in (None, alias):
-            if item := _gateway_item(await llm_router.gateway_mark([config], "chat")):
-                return item
-        elif model:
-            return AvailableModelItem(model=model, provider=config.provider, provider_id=str(config.id))
-    return None
+        ), None
+    config = llm_router.implicit_chat_config(usable)
+    if config is None:
+        return None, None
+    model = llm_router.chat_default_model(config)
+    if config.provider == FiligranGatewayProvider.provider_name and model in (None, FiligranGatewayProvider.default_model):
+        mark = await llm_router.gateway_mark([config], "chat")
+        return (_gateway_item(mark), None) if mark.state == "marked" else (None, _mark_state(mark))
+    if not model:
+        return None, None
+    return AvailableModelItem(model=model, provider=config.provider, provider_id=str(config.id)), None
 
 
-async def _embedding_in_use(configs: list) -> AvailableModelItem | None:
-    """The embedding model an empty default runs on, as ``router.get_embedding_provider`` resolves it."""
+async def _embedding_in_use(ps: object, configs: list) -> tuple[AvailableModelItem | None, str | None]:
+    """The embedding model an empty choice runs on, and else why none, as ``router.get_embedding_provider``."""
     from app.llm import router as llm_router
 
-    if implicit := llm_router.implicit_embedding_fallback(configs):
+    stored_model = getattr(ps, "embedding_model", None)
+    implicit = llm_router.implicit_embedding_fallback(
+        configs, embedding_provider=getattr(ps, "embedding_provider", None), embedding_model=stored_model
+    )
+    if implicit:
         config, model = implicit
-        return AvailableModelItem(model=model, provider=config.provider, provider_id=str(config.id))
-    return _gateway_item(await llm_router.gateway_mark(configs, "embedding"))
+        return AvailableModelItem(model=model, provider=config.provider, provider_id=str(config.id)), None
+    # Runtime asks the gateway only while no model is stored.
+    if stored_model or (mark := await llm_router.gateway_mark(configs, "embedding")) is None:
+        return None, None
+    return (_gateway_item(mark), None) if mark.state == "marked" else (None, _mark_state(mark))
 
 
 @router.get("/available-music-models", response_model=list[AvailableModelItem])

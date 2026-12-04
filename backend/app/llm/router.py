@@ -3708,6 +3708,29 @@ async def gateway_mark(configs: Iterable[LLMProviderConfig], kind: str) -> Gatew
     return GatewayMark("unread" if unread else "none")
 
 
+def admin_embedding_choice(ps: object, configs: list[LLMProviderConfig]) -> tuple[LLMProviderConfig, str] | None:
+    """The embedding config and model an admin stored, when it still resolves: by config id, then by provider.
+
+    A reference to a deleted config, or one with no model, is no choice. Shared
+    by :func:`get_embedding_provider` and the Settings in-use read.
+    """
+    model_set = getattr(ps, "embedding_model", None)
+    provider_id = getattr(ps, "embedding_provider_id", None)
+    if provider_id:
+        config = next((c for c in configs if c.id == provider_id), None)
+        if config:
+            model = model_set or config.default_model or ""
+            if model or config.provider in _EMBEDDING_MODEL_OPTIONAL_PROVIDERS:
+                return config, model
+    provider = getattr(ps, "embedding_provider", None)
+    if provider and (matching := [c for c in configs if c.provider == provider]):
+        config = newest_config(matching)
+        model = model_set or config.default_model or ""
+        if model or config.provider in _EMBEDDING_MODEL_OPTIONAL_PROVIDERS:
+            return config, model
+    return None
+
+
 def implicit_embedding_fallback(
     configs: list[LLMProviderConfig],
     *,
@@ -3789,25 +3812,9 @@ async def get_embedding_provider(
 
     result = await db.execute(select_provider_configs())
     configs = list(result.scalars().all())
-    configs_by_provider: dict[str, list[LLMProviderConfig]] = {}
-    for cfg in configs:
-        configs_by_provider.setdefault(cfg.provider, []).append(cfg)
 
     def _admin_configured() -> tuple[LLMProviderConfig, str] | None:
-        if getattr(ps, "embedding_provider_id", None):
-            config = next((c for c in configs if c.id == ps.embedding_provider_id), None)
-            if config:
-                model = ps.embedding_model or config.default_model or ""
-                if model or config.provider in _EMBEDDING_MODEL_OPTIONAL_PROVIDERS:
-                    return config, model
-        if ps.embedding_provider:
-            matching = configs_by_provider.get(ps.embedding_provider, [])
-            if matching:
-                config = newest_config(matching)
-                model = ps.embedding_model or config.default_model or ""
-                if model or config.provider in _EMBEDDING_MODEL_OPTIONAL_PROVIDERS:
-                    return config, model
-        return None
+        return admin_embedding_choice(ps, configs)
 
     # 1. Admin-configured (UUID first)
     if (chosen := _admin_configured()) is not None:

@@ -85,7 +85,7 @@ def _config(provider=GATEWAY, **fields):
 
 @pytest.fixture
 def platform(monkeypatch):
-    state = SimpleNamespace(ps=_ps(), providers={}, configs=[])
+    state = SimpleNamespace(ps=_ps(), providers={}, configs=[], reserved=set())
 
     async def _cached(config):
         found = state.providers[config.id]
@@ -97,7 +97,11 @@ def platform(monkeypatch):
         return state.ps
 
     async def _routing(_db, _user_id, configs):
-        return SimpleNamespace(team_first=list(configs), is_reserved=lambda _m: False)
+        return SimpleNamespace(
+            team_first=list(configs),
+            is_reserved=lambda model: model in state.reserved,
+            is_withheld=lambda _id: False,
+        )
 
     async def _ai(_db):
         return True
@@ -192,21 +196,44 @@ def test_no_gateway_keeps_the_neutral_empty_state(platform):
     assert answer["embedding"]["model"] == router.EMBEDDING_DEFAULTS["openai"]
 
 
-def test_one_unreadable_gateway_does_not_hide_the_next_marked_one(platform):
+def test_chat_reads_the_gateway_it_lands_on_even_when_unreadable(platform):
     platform.add(_Gateway({}, read=False), _config())
-    config = platform.add(_Gateway({"chat": "chat-marked"}), _config())
+    platform.add(_Gateway({"chat": "chat-marked"}), _config())
     answer = _answer(platform)
-    assert answer["states"]["chat"] == "automatic"
-    assert answer["chat"]["provider_id"] == str(config.id)
+    assert answer["chat"] is None
+    assert answer["states"]["chat"] == "unknown"
     assert answer["states"]["image"] == "unknown"
 
 
-def test_gateway_mark_reports_an_unread_listing():
+def test_one_unreadable_gateway_does_not_hide_the_next_mark(platform):
+    platform.add(_Gateway({}, read=False), _config())
+    config = platform.add(_Gateway({"image": "image-marked"}), _config())
+    mark = asyncio.run(router.gateway_mark(platform.configs, "image"))
+    assert (mark.state, mark.config, mark.model) == ("marked", config, "image-marked")
+
+
+def test_gateway_mark_tells_an_unread_listing_from_one_marking_none(monkeypatch):
+    """On the real provider: no listing read is ``unread``, a read one with no mark ``none``."""
     gateway = FiligranGatewayProvider.__new__(FiligranGatewayProvider)
+    gateway._listed_defaults = {}
+
+    async def _no_refresh():
+        return None
+
+    gateway._read_stale_listing = _no_refresh
+    config = _config()
+
+    async def _cached(_config):
+        return gateway
+
+    monkeypatch.setattr(router, "_cached_provider", _cached)
     gateway._listing_read = False
-    assert gateway.listing_read is False
+    assert asyncio.run(router.gateway_mark([config], "image")).state == "unread"
     gateway._listing_read = True
-    assert gateway.listing_read is True
+    assert asyncio.run(router.gateway_mark([config], "image")).state == "none"
+    gateway._listed_defaults = {"image": "image-marked"}
+    mark = asyncio.run(router.gateway_mark([config], "image"))
+    assert (mark.state, mark.model) == ("marked", "image-marked")
 
 
 def test_a_gateway_config_naming_a_real_chat_model_is_automatic(platform):
@@ -237,3 +264,55 @@ def test_a_marked_fallback_left_unused_is_not_reported_missing(platform):
     platform.add(_Gateway({"fallback": "chat-marked"}), _config())
     # platform_fallback_for answers none: the marked model is the one already in use.
     assert "fallback" not in _answer(platform)["states"]
+
+
+def test_chat_lands_where_runtime_lands_not_on_the_default_flagged_config(platform):
+    """``implicit_chat_config`` order: the gateway listed first, whatever ``is_default`` says."""
+    platform.add(_Gateway({}), _config(default_model="default", available_models=["default"]))
+    platform.add(SimpleNamespace(provider_name="openai"), _config("openai", default_model="gpt-4o", is_default=True))
+    answer = _answer(platform)
+    assert answer["chat"] is None
+    assert answer["states"]["chat"] == "not_configured"
+
+
+def _with_ga(platform, ga):
+    class _GaSession(_Session):
+        async def execute(self, statement):
+            result = _Result(self.configs)
+            if "general_assistant" in str(statement):
+                result.scalar_one_or_none = lambda: ga
+            return result
+
+    db = _GaSession(platform.configs)
+    return asyncio.run(settings_api.media_models_in_use(user=SimpleNamespace(id=None, email=None), db=db)).model_dump()
+
+
+def test_a_general_assistant_model_runtime_skips_is_not_named(platform):
+    platform.add(_Gateway({}), _config())
+    platform.reserved.add("claude-team-only")
+    for skipped in ("gpt-image-1", "claude-team-only"):
+        ga = SimpleNamespace(llm_model=skipped, llm_provider=GATEWAY, llm_provider_id=None)
+        answer = _with_ga(platform, ga)
+        assert answer["chat"] is None, skipped
+        assert answer["states"]["chat"] == "not_configured", skipped
+
+
+def test_a_resolver_that_failed_is_unknown_not_unconfigured(platform, monkeypatch):
+    platform.add(_Gateway({}), _config())
+
+    async def _vault(*_a, **_kw):
+        raise RuntimeError("The secret could not be read from its vault")
+
+    monkeypatch.setattr(router, "get_image_provider", _vault)
+    monkeypatch.setattr(router, "get_speech_provider", _vault)
+    monkeypatch.setattr(router, "platform_fallback_for", _vault)
+    states = _answer(platform)["states"]
+    assert (states["image"], states["speech"], states["fallback"]) == ("unknown", "unknown", "unknown")
+
+
+def test_a_stale_embedding_reference_is_not_a_saved_choice(platform):
+    platform.ps.embedding_provider_id = uuid.uuid4()  # its config was deleted
+    platform.add(_Gateway({}), _config())
+    answer = _answer(platform)
+    assert answer["embedding"] is None
+    assert answer["states"]["embedding"] == "not_configured"
