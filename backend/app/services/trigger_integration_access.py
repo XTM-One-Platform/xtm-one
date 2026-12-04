@@ -25,8 +25,9 @@ The acting user is the identity the run acts as: for an assignment, its "run
 as" user, then its owner, then the agent's owner (``run.user_id`` and
 ``effective_user_id`` in ``assignment_engine``); for a flow, its owner. Seeing
 the integration is the three-tier rule of ``user_visible_filter`` (own, user
-grant, group share, company-managed unless ``access_restricted``), an admin
-seeing every integration. An owner-less company-managed assignment has no
+grant, group share, company-managed unless ``access_restricted``); an admin
+sees every company-managed integration too, and a personal one only on those
+same terms (``helpers.admin_reaches_personal_rows``). An owner-less company-managed assignment has no
 acting user and keeps the OAuth gate alone. Owner-less flows never poll.
 
 The events are delivered whether or not the acting user can see the

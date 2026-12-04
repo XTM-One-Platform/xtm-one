@@ -2235,6 +2235,10 @@ export interface Agent {
   /** What it lends the requesting viewer in a chat ({id, provider}, never the
    *  name): sent by GET /agents/{id}; the chat picker lists it. */
   lent_integrations?: { id: string; provider: string }[] | null;
+  /** The integrations it binds that exist and the requesting viewer cannot
+   *  see ({id, provider}, never the name), sent by GET /agents/{id}: the
+   *  overview lists them by provider. An id naming no integration is not one. */
+  hidden_integration_bindings?: { id: string; provider: string }[] | null;
   /** The owner's personal integrations this shared agent binds that not
    *  every one of its groups and people gets otherwise, sent by GET /agents/{id} to a viewer
    *  who may edit it (an editor cannot read the owner's rows). */

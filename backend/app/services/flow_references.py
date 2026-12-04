@@ -476,7 +476,9 @@ async def check_integration_references(
     owner could type a colleague's integration id, share the flow with them,
     and run with their credentials. Only an id the flow did not hold anywhere
     before this save is checked: a node configured earlier, moved or copied on
-    the canvas, is never re-litigated. Admins are not checked. For a writer
+    the canvas, is never re-litigated. An admin sees every company-managed
+    integration, and a colleague's personal one only when it is shared with
+    them, like anyone. For a writer
     who is not a co-editor (``flow_owner_id`` is theirs, or ``None`` for a new
     flow), an id naming no integration saves as before: an imported flow may
     carry ids from another install, and the run reports them.
@@ -486,8 +488,6 @@ async def check_integration_references(
         integration_ids_writer_cannot_see,
     )
 
-    if user.is_admin:
-        return []
     refs = flow_integration_refs(graph)
     if not refs:
         return []
@@ -495,7 +495,7 @@ async def check_integration_references(
     refused = await integration_ids_writer_cannot_see(
         db,
         user.id,
-        is_admin=False,
+        is_admin=user.is_admin,
         ids=[ref[2] for ref in refs],
         stored=[ref[2] for ref in flow_integration_refs(previous_graph)],
         ignore_missing=not co_editor,
@@ -702,26 +702,30 @@ def _names_one_of(value: Any, ids: set[str]) -> bool:
 async def strip_unseen_references(
     db: AsyncSession, user: User, graph: Any
 ) -> list[dict[str, Any]]:
-    """Drop, in place, every integration and other id of *graph* its non-admin
-    *user* cannot see, for a copy they will own (duplicate): a copy leaves out
-    what its copier could not bind, with a warning per node. An id
-    naming no row is kept, as on a write."""
+    """Drop, in place, every integration and other id of *graph* its *user*
+    cannot see, for a copy they will own (duplicate): a copy leaves out
+    what its copier could not bind, with a warning per node. An admin keeps
+    every other reference, and an integration on the terms of
+    :func:`check_integration_references`. An id naming no row is kept, as on a
+    write."""
     from app.services.integration_credentials import (
         flow_integration_refs,
         integration_ids_writer_cannot_see,
     )
 
-    if user.is_admin or not isinstance(graph, dict):
+    if not isinstance(graph, dict):
         return []
-    dropped = await _unseen_source_refs(
-        db, user, graph=graph, previous_graph=None, missing_is_seen=True
+    dropped = (
+        []
+        if user.is_admin
+        else await _unseen_source_refs(db, user, graph=graph, previous_graph=None, missing_is_seen=True)
     )
     integration_refs = flow_integration_refs(graph)
     if integration_refs:
         hidden = await integration_ids_writer_cannot_see(
             db,
             user.id,
-            is_admin=False,
+            is_admin=user.is_admin,
             ids=[ref[2] for ref in integration_refs],
             stored=[],
             ignore_missing=True,

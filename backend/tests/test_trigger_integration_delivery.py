@@ -3,8 +3,9 @@
 The event poller, the flow trigger poller and the Microsoft Graph notification
 read an integration's events through its stored credentials, behind the
 personal OAuth token gate, and hand them to a run. The run's acting
-user is checked against the integration (three-tier visibility, admins see
-every one): the events are delivered whether or not they can see it - nothing
+user is checked against the integration (three-tier visibility; an admin
+also sees every company-managed one, and a personal one only on the same terms
+as anyone): the events are delivered whether or not they can see it - nothing
 is withheld at run time, and there is no strict mode - with a warning once an
 hour and a Security Audit finding when they cannot. An owner-less
 company-managed assignment keeps the OAuth gate alone.
@@ -220,19 +221,30 @@ async def test_worked_on_main_the_poller_delivers_the_agent_bound_fallback_whoev
     assert len(_unseen_lines(caplog)) == (0 if seen else 1)
 
 
-async def test_an_admin_acting_user_sees_every_integration(monkeypatch, caplog):
-    hidden = _integration("hidden_group_share")
+@pytest.mark.parametrize(
+    ("case", "seen"),
+    [
+        pytest.param("hidden_group_share", False, id="personal_not_shared"),
+        pytest.param("hidden_restricted_company", True, id="restricted_company"),
+    ],
+)
+async def test_an_admin_acting_user_sees_every_company_managed_integration_and_no_unshared_personal_one(
+    monkeypatch, caplog, case, seen
+):
+    """The role reaches every company-managed integration, ``access_restricted``
+    included, and no colleague's personal one: that run is flagged as anyone's."""
+    integration = _integration(case)
     agent = _agent()
-    wf = _assignment(agent, integration_id=hidden.id)
+    wf = _assignment(agent, integration_id=integration.id)
     event_poller, db, polled = _poller(
-        monkeypatch, integrations=[hidden], agent=agent, assignments=[wf], users=_users(admin=OWNER)
+        monkeypatch, integrations=[integration], agent=agent, assignments=[wf], users=_users(admin=OWNER)
     )
 
     with caplog.at_level(logging.WARNING, logger=access.__name__):
         await event_poller.poll_integration_events(db)
 
     assert polled == [str(wf.id)]
-    assert _unseen_lines(caplog) == []
+    assert len(_unseen_lines(caplog)) == (0 if seen else 1)
 
 
 async def test_worked_on_main_an_ownerless_company_managed_assignment_keeps_the_oauth_gate_alone(

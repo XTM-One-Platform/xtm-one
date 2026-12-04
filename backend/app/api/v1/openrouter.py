@@ -41,6 +41,7 @@ from app.api.v1.helpers import (
     can_manage,
     get_user_group_ids,
     get_user_integration,
+    integration_account_holder,
     parse_path_id,
 )
 from app.api.v1.schemas.openrouter import (
@@ -122,14 +123,8 @@ async def _route(db: AsyncSession, integration: Integration) -> EgressRoute | No
     return await integration_egress_route(db, integration)
 
 
-def _is_account_holder(user: User, integration: Integration) -> bool:
-    if integration.is_company_managed:
-        return user.is_admin
-    return user.is_admin or integration.user_id == user.id
-
-
 def _require_account_holder(user: User, integration: Integration) -> None:
-    if not _is_account_holder(user, integration):
+    if not integration_account_holder(user, integration):
         raise HTTPException(
             status_code=403,
             detail=(
@@ -222,7 +217,7 @@ async def get_overview(
         **parts,
         has_api_key=api_key is not None,
         has_management_key=management_key is not None,
-        can_manage_keys=_is_account_holder(user, integration),
+        can_manage_keys=integration_account_holder(user, integration),
         can_link_provider=can_link,
         link_refusal=refusal,
         llm_providers=[

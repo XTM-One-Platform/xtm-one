@@ -1360,12 +1360,17 @@ async def get_agent(
     )
     from app.services.integration_credentials import (
         agent_orphaned_integrations,
+        hidden_bound_integrations,
         lent_integrations_for,
         shared_agent_personal_integrations,
     )
 
     # What the agent lends this viewer in a chat: the chat picker lists it.
     response.lent_integrations = await lent_integrations_for(db, agent, user.id)
+    # The bindings this viewer cannot open: the overview shows their provider.
+    response.hidden_integration_bindings = await hidden_bound_integrations(
+        db, agent, user.id, group_ids=user_group_ids, is_admin=user.is_admin
+    )
     if manageable:
         # The settings banner's state for an editor who cannot read the
         # owner's personal rows (#8824).
