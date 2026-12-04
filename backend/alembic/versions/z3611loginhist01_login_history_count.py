@@ -5,7 +5,7 @@ One integer column on the settings singleton, 5 by default, 0 hides the history
 
 Lock safety: ``ADD COLUMN ... NOT NULL DEFAULT <constant>`` is catalogue-only on
 PostgreSQL 11+ (no table rewrite), on a single-row table; guarded by an
-idempotency probe and ``set_lock_timeout``. Reversible: ``downgrade`` drops it.
+idempotency probe, ``terminate_lock_holders`` and ``set_lock_timeout``. Reversible: ``downgrade`` drops it.
 
 Revision ID: z3611loginhist01
 Revises: x3286launch01
@@ -19,7 +19,7 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 
 from alembic import op
-from app.core.migration_ddl import set_lock_timeout
+from app.core.migration_ddl import column_exists, set_lock_timeout, terminate_lock_holders
 
 revision: str = "z3611loginhist01"
 # NOT a constant: must always be main's CURRENT head, re-pointed on every rebase
@@ -32,25 +32,20 @@ _TABLE = "platform_settings"
 _COLUMN = "login_history_count"
 
 
-def _column_exists(conn, table: str, column: str) -> bool:
-    inspector = sa.inspect(conn)
-    if not inspector.has_table(table):
-        return False
-    return any(col["name"] == column for col in inspector.get_columns(table))
-
-
 def upgrade() -> None:
     conn = op.get_bind()
     # Guarded: the migrations CI job runs upgrade twice.
-    if _column_exists(conn, _TABLE, _COLUMN):
+    if column_exists(conn, _TABLE, _COLUMN):
         return
+    terminate_lock_holders(conn, "platform_settings")
     set_lock_timeout(conn)
     op.add_column(_TABLE, sa.Column(_COLUMN, sa.Integer(), nullable=False, server_default="5"))
 
 
 def downgrade() -> None:
     conn = op.get_bind()
-    if not _column_exists(conn, _TABLE, _COLUMN):
+    if not column_exists(conn, _TABLE, _COLUMN):
         return
+    terminate_lock_holders(conn, "platform_settings")
     set_lock_timeout(conn)
     op.drop_column(_TABLE, _COLUMN)

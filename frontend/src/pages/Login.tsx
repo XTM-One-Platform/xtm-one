@@ -5,7 +5,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { LogIn, AlertCircle, Clock } from "lucide-react";
+import { AlertCircle, Clock } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardDescription } from "@/components/ui/card";
@@ -687,11 +687,7 @@ export default function Login() {
           )}
 
           {authConfig && (
-            <SsoSignInButtons
-              authConfig={authConfig}
-              oidcIcon={<LogIn className="h-4 w-4" />}
-              onBrowserLogin={desktopBridge ? setBrowserLogin : undefined}
-            />
+            <SsoSignInButtons authConfig={authConfig} onBrowserLogin={desktopBridge ? setBrowserLogin : undefined} />
           )}
 
           {/* ===== Local Auth Form ===== */}

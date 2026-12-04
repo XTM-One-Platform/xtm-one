@@ -15,8 +15,8 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 
 /** The identity provider buttons of the sign-in page. */
 
-import type { ReactNode } from "react";
 import { Icon } from "@filigran/design-system";
+import { LogIn } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { useAuthConfig } from "@/hooks/api/useAuthApi";
 import { useFormatter } from "@/i18n";
@@ -36,12 +36,9 @@ function MicrosoftIcon({ className }: { className?: string }) {
 
 export function SsoSignInButtons({
   authConfig,
-  oidcIcon,
   onBrowserLogin,
 }: {
   authConfig: NonNullable<ReturnType<typeof useAuthConfig>["data"]>;
-  /** The glyph of an OIDC provider other than Microsoft; the design system has no sign-in one. */
-  oidcIcon: ReactNode;
   /** Set inside XTM One Desktop, where SSO runs in the system browser. */
   onBrowserLogin?: (provider: DesktopBrowserLoginProvider) => void;
 }) {
@@ -65,7 +62,7 @@ export function SsoSignInButtons({
           {authConfig.oidc_display_name.toLowerCase().includes("microsoft") ? (
             <MicrosoftIcon className="h-5 w-5" />
           ) : (
-            oidcIcon
+            <LogIn className="h-4 w-4" />
           )}
           {t_i18n("Continue with {provider}", { provider: authConfig.oidc_display_name })}
         </Button>

@@ -29,14 +29,9 @@ def test_every_route_requires_enterprise_edition():
     assert [d.dependency for d in routes.router.dependencies] == [require_agentic_ai_licensed]
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize(("licensed", "stored", "kept"), [(False, 20, 1), (True, 20, 20), (True, 0, 1), (True, None, 5)])
-async def test_the_purge_keeps_what_the_history_shows_where_licensed(monkeypatch, licensed, stored, kept):
-    async def _licensed(_db):
-        return licensed
-
-    monkeypatch.setattr("app.api.v1.platform.is_agentic_ai_licensed", _licensed)
-    assert await login_history.sign_ins_to_keep(object(), stored) == kept  # type: ignore[arg-type]
+@pytest.mark.parametrize(("stored", "kept"), [(20, 20), (0, 1), (None, 5)])
+def test_the_purge_keeps_what_the_history_shows_whatever_the_licence(stored, kept):
+    assert login_history.sign_ins_to_keep(stored) == kept
 
 
 @pytest.mark.asyncio

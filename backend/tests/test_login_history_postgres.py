@@ -41,14 +41,14 @@ async def test_only_ones_own_completed_sign_ins_are_listed_and_kept():
     async with _temp_database("login_history") as sessionmaker:
         alice, bob = _user("alice"), _user("bob")
         first, second, third = _sign_in(alice, 100, "saml"), _sign_in(alice, 200), _sign_in(alice, 300, "oidc")
-        unmarked = _sign_in(alice, 50, None)
+        unmarked, older_unmarked = _sign_in(alice, 50, None), _sign_in(alice, 400, None)
         consent = _sign_in(alice, 1, "mcp_oauth_session")
         pending = _sign_in(alice, 2, "oidc", entity_type="mfa")
         others = _sign_in(bob, 3)
         async with sessionmaker() as db:
             db.add_all([alice, bob])
             await db.flush()
-            db.add_all([first, second, third, unmarked, consent, pending, others])
+            db.add_all([first, second, third, unmarked, older_unmarked, consent, pending, others])
             await db.commit()
 
         async with sessionmaker() as db:
@@ -65,3 +65,5 @@ async def test_only_ones_own_completed_sign_ins_are_listed_and_kept():
             left = set((await db.execute(select(AuditLog.id))).scalars().all())
         assert {first.id, second.id, others.id} <= left
         assert third.id not in left
+        # Of the sign-ins the history never shows, only the latest outlives the window: here a recent one.
+        assert not {unmarked.id, older_unmarked.id} & left

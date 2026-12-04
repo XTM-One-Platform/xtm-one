@@ -136,7 +136,7 @@ Single sign-on is Enterprise Edition. Without a license:
 - neither provider, nor `password sign-in off`, can be turned on
 - an administrator cannot create a new SSO account
 
-The stored configuration is kept and applies again with a license. Accounts created through SSO have no password: they cannot sign in while the platform is unlicensed. Before a license ends, keep at least one administrator account with a password.
+The stored configuration is kept and applies again with a license. Accounts created through SSO have no password. While the platform is unlicensed they may be given one: from `Forgot password` (when email delivery is configured), or by an administrator setting it or issuing a reset link. Where no administrator has a password and email is not configured, set `ENTERPRISE_LICENSE`. Before a license ends, keep at least one administrator account with a password.
 
 ## OIDC (OpenID Connect)
 
@@ -313,7 +313,7 @@ The mapping manages only the memberships it created: it never removes someone fr
 
 ## Login history
 
-Enterprise Edition. On `Profile`, `Recent sign-ins` lists a person's own last successful sign-ins: date, time and how they authenticated (password, OpenID Connect, SAML, XTM One Desktop, or the password page of an MCP authorization). Nobody sees another person's list there; administrators read everyone's sign-ins in the [audit log](../administration/introduction.md#logs).
+Enterprise Edition. On `Profile`, `Recent sign-ins` lists a person's own last successful sign-ins: date, time and how they authenticated (password, OpenID Connect, SAML, XTM One Desktop, or the password page of an MCP authorization). Signing in to XTM One Desktop shows twice: the sign-in in the browser, then the confirmation that opened the session on the machine. Nobody sees another person's list there; administrators read everyone's sign-ins in the [audit log](../administration/introduction.md#logs).
 
 An administrator sets how many are shown, platform-wide, in `Settings` > `Access and security` > `Authentication` > `Login history`: 5 by default, up to 50, 0 hiding the history.
 

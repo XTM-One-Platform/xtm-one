@@ -52,6 +52,7 @@ import { COPY_FEEDBACK_DELAY } from "@/lib/constants";
 import { useSSOConfig, useTestOidcDiscovery, useUpdateSSOConfig } from "@/hooks/api/useSsoApi";
 import { useAgenticAIEnabled } from "@/hooks/usePlatformConfig";
 import { useFormatter } from "@/i18n";
+import { EditionBadge } from "@/components/ui/enterprise-upsell";
 import { missingRequiredSsoFields, type SsoRequiredField } from "./sso-required-fields";
 
 // ---------------------------------------------------------------------------
@@ -116,6 +117,10 @@ export function SSOConfigSection() {
   const licensed = useAgenticAIEnabled();
   const { data: ssoConfig } = useSSOConfig();
   const allowedDomainList = ssoConfig?.allowed_domain_list ?? [];
+  // The overview says what is in force: without a license, no provider and password sign-in on.
+  const shown = ssoConfig && !licensed
+    ? { ...ssoConfig, oidc_enabled: false, saml_enabled: false, local_auth_enabled: true, registration_enabled: ssoConfig.local_auth_enabled && ssoConfig.registration_enabled }
+    : ssoConfig;
   const updateSSO = useUpdateSSOConfig();
   const testDiscovery = useTestOidcDiscovery();
   const fid = useId();
@@ -266,12 +271,15 @@ export function SSOConfigSection() {
       </CardHeader>
       <CardContent className="space-y-6">
         {!licensed && (
-          <p className="content-compact text-default-secondary" data-testid="settings.sso-requires-ee">
-            {t_i18n("Single sign-on requires Enterprise Edition. Without a license no provider is offered and password sign-in stays on.")}
-          </p>
+          <div className="flex items-center gap-2" data-testid="settings.sso-requires-ee">
+            <EditionBadge />
+            <p className="content-compact text-default-secondary">
+              {t_i18n("Single sign-on requires Enterprise Edition. Without a license no provider is offered and password sign-in stays on.")}
+            </p>
+          </div>
         )}
         {/* ─── Status Overview ─── */}
-        {!editing && ssoConfig && (
+        {!editing && shown && (
           <div className="space-y-3">
             {/* Local auth */}
             <div className="flex items-center justify-between rounded-sm bg-elevation-default p-4">
@@ -284,7 +292,7 @@ export function SSOConfigSection() {
                   <p className="content-compact text-default-secondary">{t_i18n("Email & password login")}</p>
                 </div>
               </div>
-              {ssoConfig.local_auth_enabled ? (
+              {shown.local_auth_enabled ? (
                 <Badge variant="success" className="content-caption"><CheckCircle2 className="h-3 w-3 mr-1" />{t_i18n("Enabled")}</Badge>
               ) : (
                 <Badge variant="destructive" className="content-caption"><XCircle className="h-3 w-3 mr-1" />{t_i18n("Disabled")}</Badge>
@@ -301,7 +309,7 @@ export function SSOConfigSection() {
                   <p className="content-compact text-default-secondary">{t_i18n("Let new users create accounts with email & password")}</p>
                 </div>
               </div>
-              {ssoConfig.registration_enabled ? (
+              {shown.registration_enabled ? (
                 <Badge variant="success" className="content-caption"><CheckCircle2 className="h-3 w-3 mr-1" />{t_i18n("Enabled")}</Badge>
               ) : (
                 <Badge variant="outline" className="content-caption">{t_i18n("Disabled")}</Badge>
@@ -336,10 +344,10 @@ export function SSOConfigSection() {
                 </div>
                 <div>
                   <p className="content-base font-medium">{t_i18n("OpenID Connect")}</p>
-                  <p className="content-compact text-default-secondary">{ssoConfig.oidc_display_name} · {t_i18n("Authorization Code flow")}</p>
+                  <p className="content-compact text-default-secondary">{shown.oidc_display_name} · {t_i18n("Authorization Code flow")}</p>
                 </div>
               </div>
-              {ssoConfig.oidc_enabled ? (
+              {shown.oidc_enabled ? (
                 <Badge variant="success" className="content-caption"><CheckCircle2 className="h-3 w-3 mr-1" />{t_i18n("Enabled")}</Badge>
               ) : (
                 <Badge variant="outline" className="content-caption">{t_i18n("Disabled")}</Badge>
@@ -353,17 +361,17 @@ export function SSOConfigSection() {
                 </div>
                 <div>
                   <p className="content-base font-medium">SAML 2.0</p>
-                  <p className="content-compact text-default-secondary">{ssoConfig.saml_display_name} · {t_i18n("SP-initiated flow")}</p>
+                  <p className="content-compact text-default-secondary">{shown.saml_display_name} · {t_i18n("SP-initiated flow")}</p>
                 </div>
               </div>
-              {ssoConfig.saml_enabled ? (
+              {shown.saml_enabled ? (
                 <Badge variant="success" className="content-caption"><CheckCircle2 className="h-3 w-3 mr-1" />{t_i18n("Enabled")}</Badge>
               ) : (
                 <Badge variant="outline" className="content-caption">{t_i18n("Disabled")}</Badge>
               )}
             </div>
             {/* SAML Group Mapping */}
-            {ssoConfig.saml_enabled && (
+            {shown.saml_enabled && (
               <div className="flex items-center justify-between rounded-sm bg-elevation-default p-4">
                 <div className="flex items-center gap-3">
                   <div className="flex h-9 w-9 items-center justify-center rounded-sm bg-accent/10">
@@ -372,13 +380,13 @@ export function SSOConfigSection() {
                   <div>
                     <p className="content-base font-medium">{t_i18n("SAML Group Mapping")}</p>
                     <p className="content-compact text-default-secondary">
-                      {ssoConfig.saml_groups_mapping_enabled
-                        ? t_i18n("Auto-sync groups from IdP") + (ssoConfig.saml_groups_auto_create ? " · " + t_i18n("Auto-create enabled") : "")
+                      {shown.saml_groups_mapping_enabled
+                        ? t_i18n("Auto-sync groups from IdP") + (shown.saml_groups_auto_create ? " · " + t_i18n("Auto-create enabled") : "")
                         : t_i18n("Group synchronization disabled")}
                     </p>
                   </div>
                 </div>
-                {ssoConfig.saml_groups_mapping_enabled ? (
+                {shown.saml_groups_mapping_enabled ? (
                   <Badge variant="success" className="content-caption"><CheckCircle2 className="h-3 w-3 mr-1" />{t_i18n("Enabled")}</Badge>
                 ) : (
                   <Badge variant="outline" className="content-caption">{t_i18n("Disabled")}</Badge>
@@ -403,6 +411,8 @@ export function SSOConfigSection() {
                   helper={t_i18n("Disable to force all users to sign in via SSO")}
                   info={t_i18n("On: people can sign in with an email and a password. Off: everyone signs in through OIDC or SAML, so keep one SSO provider working before you turn it off.")}
                   checked={localAuthEnabled}
+                  // Turning it off leaves SSO only, which needs a license.
+                  disabled={!licensed && localAuthEnabled}
                   onCheckedChange={setLocalAuthEnabled}
                 />
                 <SettingsSwitchField

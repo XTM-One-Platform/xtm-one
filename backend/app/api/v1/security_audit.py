@@ -96,6 +96,7 @@ from app.core.security_options import (
     security_option,
     where_to_set,
 )
+from app.core.sso_helpers import row_in_force
 from app.core.undeclared_proxy import (
     CLIENT_ADDRESSES_DOCS_URL,
     FORWARDED_FOR,
@@ -6240,6 +6241,8 @@ async def build_security_audit_report(db: AsyncSession) -> SecurityAuditReport:
     """The report the route answers, also run by the scheduler to notify administrators."""
     platform_row = await _load_row(db, PlatformSettings)
     sso_row = await _load_row(db, SSOConfig)
+    if isinstance(sso_row, SSOConfig):
+        sso_row = await row_in_force(db, sso_row)
     findings: list[AuditFinding] = []
 
     await _check_encryption(findings)

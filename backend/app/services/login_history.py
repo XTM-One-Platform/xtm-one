@@ -37,7 +37,9 @@ from app.models.audit_log import AuditLog
 DEFAULT_LOGIN_HISTORY_COUNT = 5
 #: Upper bound of the setting.
 MAX_LOGIN_HISTORY_COUNT = 50
-#: ``details.login_method`` values that proved who the person is.
+#: ``details.login_method`` values listed. ``desktop`` is the confirmation that
+#: hands a session to a machine: it follows the browser sign-in it was confirmed
+#: from, so both show, and a confirmation sent twice at once shows twice.
 HISTORY_METHODS = ("local", "oidc", "saml", "desktop", "mcp_oauth")
 
 
@@ -68,14 +70,11 @@ async def recent_sign_ins(db: AsyncSession, user_id: uuid.UUID, limit: int) -> l
     return list(rows.all())
 
 
-async def sign_ins_to_keep(db: AsyncSession, stored_count: int | None) -> int:
-    """How many sign-ins per person outlive the audit log retention window.
+def sign_ins_to_keep(stored_count: int | None) -> int:
+    """How many listed sign-ins per person outlive the audit log retention window.
 
-    Never fewer than one (the last sign-in stays known on every edition); where
-    the history is licensed, as many as it shows.
+    As many as the history shows, never fewer than one (the last sign-in stays
+    known). Whatever the licence says: a purge cannot be undone, so a lapsed or
+    momentarily unreadable licence must not decide what it deletes.
     """
-    from app.api.v1.platform import is_agentic_ai_licensed
-
-    if not await is_agentic_ai_licensed(db):
-        return 1
     return max(1, login_history_count(stored_count))
