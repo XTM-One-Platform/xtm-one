@@ -57,15 +57,22 @@ def test_the_compositor_plays_media_in_preview_and_frames_in_a_render():
     for hook in (
         "setPlaying(playing)",
         "setMuted(muted)",
-        "for (const s of S.sources) if (!s.active && !s.warming) for (const video of videosOf(s)) if (!video.paused) video.pause();",
+        "if (s.warming && S.playing && performance.now() < s.warmUntil) continue;",
+        "for (const video of videosOf(s)) if (!video.paused) video.pause();",
     ):
         assert hook in js
     # A take built ahead is woken before its scene by playing it muted to one frame, never by a seek (#3507: the
     # currentTime wake of 58f0990e was itself a write at the boundary and raised the repeated frames).
     start = js.index("source.wake = () => {")
-    wake = js[start : js.index("return source;", start)]
+    wake = js[start : js.index("source.preroll = ", start)]
     assert "video.play()" in wake and "requestVideoFrameCallback(settle)" in wake
     assert "currentTime" not in wake
+    # The last moments before its scene a take plays ahead, muted: from as far before its first frame, or, cut from
+    # its first second, where it stands FIRST_FRAME_S ahead (#3507: these came in 0.23-0.42 s late on f66404d8).
+    start = js.index("source.preroll = (lead) => {")
+    preroll = js[start : js.index("return source;", start)]
+    assert "if (at < 0 ? lead > FIRST_FRAME_S : lead > PREROLL_S) return;" in preroll
+    assert "if (at >= 0) video.currentTime = at;" in preroll and "video.play()" in preroll
     # A take built ahead is seeked once to its first frame even when it already stands there (#3507: a take cut
     # from 0:00 was never seeked, decoded nothing ahead and came in late on an empty layer).
     start = js.index("source.prime = () => {")
