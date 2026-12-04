@@ -2,7 +2,7 @@
   "Access was declined or cancelled at the provider. If your organization requires an administrator to approve this application, ask them to grant consent, then authorize again.": "プロバイダーでアクセスが拒否またはキャンセルされました。組織でこのアプリケーションに管理者の承認が必要な場合は、管理者に同意の付与を依頼してから、もう一度認可してください。",
   "Last batch cost": "直近のバッチのコスト",
   "Estimated cost of the agent's LLM calls over every finished run of this evaluation, placebo comparison runs included. The judge is not included.": "この評価で終了したすべての実行(プラセボ比較の実行を含む)における、エージェントの LLM 呼び出しの推定コストです。ジャッジは含まれません。",
-  "The latest batch none of whose runs is still going, as the Activity tab lists them: runs started in the same minute for the same reason. Compared with the batch finished before it.": "実行中のものが残っていない最新のバッチです(アクティビティタブと同じく、同じ分に同じ理由で開始された実行をまとめたもの)。その前に終了したバッチと比較します。",
+  "The latest batch none of whose runs is still going, as the Activity tab lists them: the runs launched together. Compared with the batch finished before it.": "実行中のものが残っていない最新のバッチです(アクティビティタブと同じく、一緒に起動された実行をまとめたもの)。その前に終了したバッチと比較します。",
   "Only {priced} of the {entries} entries counted have a recorded cost: the total adds up those.": "集計対象の {entries} 件のうち、コストが記録されているのは {priced} 件のみです。合計はそれらを足し合わせたものです。",
   "This header cannot be sent. {reason}": "このヘッダーは送信できません。{reason}",
   "{count, plural, one {# finished run} other {# finished runs}}": "{count, plural, other {#件の終了した実行}}",
