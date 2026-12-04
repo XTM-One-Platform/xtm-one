@@ -411,6 +411,22 @@ ee:
   - frontend/src/pages/agent-detail/config/BrowserProfileSelectorCard.tsx
   - frontend/src/pages/settings/VideoGenerationSection.tsx
 
+  # Single sign-on: Enterprise Edition by product decision.
+  - backend/app/api/auth_sso.py
+  - backend/app/api/v1/settings_sso.py
+  - backend/app/core/sso_helpers.py
+  - frontend/src/pages/settings/SSOConfigSection.tsx
+  - frontend/src/pages/settings/sso-required-fields*.ts
+  - backend/app/api/v1/schemas/sso.py
+  - frontend/src/hooks/api/useSsoApi.ts
+  - frontend/src/components/auth/SsoSignInButtons.tsx
+
+  # Login history: Enterprise Edition by product decision, though not agentic.
+  - backend/app/services/login_history*.py
+  - backend/app/api/v1/login_history*.py
+  - frontend/src/components/login-history/**
+  - frontend/src/hooks/api/useLoginHistoryApi.ts
+
   # --- Agentic families found CE by the audit of 2026-11-12 (#5493) -----------
   # Each prefix covers a whole family, so its next file is EE without a new entry.
   # Backend: fleets, work items, runs and triggers

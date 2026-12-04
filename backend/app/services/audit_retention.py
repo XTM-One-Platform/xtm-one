@@ -13,9 +13,10 @@ a first purge after an upgrade does not hold one long transaction. The range
 scan rides ``ix_audit_logs_created_at``. The purge is idempotent: a second run
 over the same window deletes nothing.
 
-One row per user outlives the window: the user's most recent completed sign-in
+Some rows outlive the window: each user's most recent completed sign-in
 (``action = 'login'`` on ``entity_type = 'user'``, the predicate of
-``ix_audit_logs_sign_ins``). The Users page's last login and the Security
+``ix_audit_logs_sign_ins``) and, where the login history shows more
+(``services/login_history.py``), that many of the sign-ins it lists. The Users page's last login and the Security
 Audit's dormant-account check read it, and an account nobody signed in to for
 longer than the window would otherwise read as never signed in.
 """
@@ -28,6 +29,8 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.services.login_history import HISTORY_METHODS
 
 logger = logging.getLogger(__name__)
 
@@ -42,18 +45,29 @@ _BATCH_SIZE = 5000
 #: Batches per run: bounds one tick's work; the next tick continues.
 _MAX_BATCHES_PER_RUN = 200
 
-# The literal values match the partial index ``ix_audit_logs_sign_ins`` so the
-# plan can use it for the per-user latest sign-in.
+# Kept past the window, per user: the ``:keep`` latest sign-ins the login history
+# lists, and the latest one of the others. The literal values match the partial
+# index ``ix_audit_logs_sign_ins``. ``NOT EXISTS``, not ``NOT IN``: the kept set
+# is joined once, where a ``NOT IN`` too large for ``work_mem`` is rescanned per row.
 _BATCH_SQL = text(
     """
     SELECT a.id
     FROM audit_logs a
     WHERE a.created_at < :cutoff
-      AND a.id NOT IN (
-          SELECT DISTINCT ON (s.user_id) s.id
-          FROM audit_logs s
-          WHERE s.action = 'login' AND s.entity_type = 'user'
-          ORDER BY s.user_id, s.created_at DESC
+      AND NOT EXISTS (
+          SELECT 1
+          FROM (
+              SELECT s.id, s.listed, row_number() OVER (
+                  PARTITION BY s.user_id, s.listed ORDER BY s.created_at DESC
+              ) AS position
+              FROM (
+                  SELECT id, user_id, created_at,
+                         COALESCE(details ->> 'login_method' = ANY(:methods), false) AS listed
+                  FROM audit_logs
+                  WHERE action = 'login' AND entity_type = 'user'
+              ) AS s
+          ) AS ranked
+          WHERE ranked.id = a.id AND ranked.position <= CASE WHEN ranked.listed THEN :keep ELSE 1 END
       )
     ORDER BY a.created_at
     LIMIT :batch_size
@@ -75,7 +89,9 @@ def audit_purge_cutoff(retention_days: int, now: datetime | None = None) -> date
     return (now or datetime.now(UTC)) - timedelta(days=audit_log_retention_days(retention_days))
 
 
-async def purge_expired_audit_logs(db: AsyncSession, retention_days: int | None, *, now: datetime | None = None) -> int:
+async def purge_expired_audit_logs(
+    db: AsyncSession, retention_days: int | None, *, keep_sign_ins: int = 1, now: datetime | None = None
+) -> int:
     """Delete the audit entries older than *retention_days*, in batches; return the rows deleted.
 
     Each batch commits on its own. Logs one line with the rows purged, the
@@ -86,7 +102,10 @@ async def purge_expired_audit_logs(db: AsyncSession, retention_days: int | None,
     started = time.monotonic()
     total = 0
     for _ in range(_MAX_BATCHES_PER_RUN):
-        rows = await db.execute(_BATCH_SQL, {"cutoff": cutoff, "batch_size": _BATCH_SIZE})
+        rows = await db.execute(
+            _BATCH_SQL,
+            {"cutoff": cutoff, "batch_size": _BATCH_SIZE, "keep": keep_sign_ins, "methods": list(HISTORY_METHODS)},
+        )
         ids = [row[0] for row in rows.all()]
         if not ids:
             break

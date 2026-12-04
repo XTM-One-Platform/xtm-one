@@ -403,7 +403,7 @@ async def test_a_refused_sign_in_creates_no_account(gate_on, oidc_stack):
     oidc_stack.userinfo = _userinfo()  # no claim for this instance
     db = _FakeDb()
 
-    response = await oidc_callback(code="x", db=db)
+    response = await oidc_callback(request=None, code="x", db=db)
 
     assert isinstance(response, RedirectResponse)
     assert db.created_users == []
@@ -417,7 +417,7 @@ async def test_a_refusal_redirects_rather_than_raising(gate_on, oidc_stack):
     ordinary person, so it gets an ordinary page.
     """
     oidc_stack.userinfo = _userinfo()
-    response = await oidc_callback(code="x", db=_FakeDb())
+    response = await oidc_callback(request=None, code="x", db=_FakeDb())
 
     assert response.status_code in (302, 303, 307)
     assert response.headers["location"] == (
@@ -434,7 +434,7 @@ async def test_the_refusal_discloses_no_criteria(gate_on, oidc_stack):
     not to admit.
     """
     oidc_stack.userinfo = _userinfo()
-    response = await oidc_callback(code="x", db=_FakeDb())
+    response = await oidc_callback(request=None, code="x", db=_FakeDb())
 
     location = response.headers["location"]
     for secret in (PLATFORM, ADMIN_GROUP, "_groups", "claim"):
@@ -451,7 +451,7 @@ async def test_a_refusal_is_recorded_against_an_existing_account(gate_on, oidc_s
     oidc_stack.userinfo = _userinfo()
     db = _FakeDb(existing_user=existing)
 
-    await oidc_callback(code="x", db=db)
+    await oidc_callback(request=None, code="x", db=db)
 
     assert db.created_users == []
     assert [row.action for row in db.audit_rows] == ["login_refused"]
@@ -472,7 +472,7 @@ async def test_a_refusal_for_an_unknown_address_is_logged_not_stored(
     db = _FakeDb(existing_user=None)
 
     with caplog.at_level(logging.WARNING, logger="app.api.auth_sso"):
-        await oidc_callback(code="x", db=db)
+        await oidc_callback(request=None, code="x", db=db)
 
     assert db.added == []
     assert any("person@example.com" in r.getMessage() for r in caplog.records)
@@ -486,7 +486,7 @@ async def test_the_recorded_reason_omits_the_corporate_group_claim(
     db = _FakeDb(existing_user=_user("user"))
 
     with caplog.at_level(logging.WARNING, logger="app.api.auth_sso"):
-        await oidc_callback(code="x", db=db)
+        await oidc_callback(request=None, code="x", db=db)
 
     written = db.audit_rows[0].summary + " ".join(
         r.getMessage() for r in caplog.records
@@ -499,7 +499,7 @@ async def test_an_entitled_person_signs_in(gate_on, oidc_stack):
     oidc_stack.userinfo = _userinfo(**{f"{PLATFORM}_groups": ["User"]})
     db = _FakeDb()
 
-    response = await oidc_callback(code="x", db=db)
+    response = await oidc_callback(request=None, code="x", db=db)
 
     assert len(db.created_users) == 1
     assert db.created_users[0].role == "user"
@@ -510,7 +510,7 @@ async def test_an_entitled_administrator_signs_in_as_one(gate_on, oidc_stack):
     oidc_stack.userinfo = _userinfo(**{f"{PLATFORM}_groups": ["Admin"]})
     db = _FakeDb()
 
-    await oidc_callback(code="x", db=db)
+    await oidc_callback(request=None, code="x", db=db)
 
     assert db.created_users[0].role == "admin"
 
@@ -520,7 +520,7 @@ async def test_an_existing_admin_is_demoted_on_sign_in(gate_on, oidc_stack):
     existing = _user("admin")
     oidc_stack.userinfo = _userinfo(**{f"{PLATFORM}_groups": ["User"]})
 
-    await oidc_callback(code="x", db=_FakeDb(existing_user=existing))
+    await oidc_callback(request=None, code="x", db=_FakeDb(existing_user=existing))
 
     assert existing.role == "user"
 
@@ -548,7 +548,7 @@ async def test_the_hub_overrides_the_promote_only_auto_admin_toggle(
     oidc_stack.userinfo = _userinfo(**{f"{PLATFORM}_groups": ["User"]})
     db = _FakeDb()
 
-    await auth_sso.oidc_callback(code="x", db=db)
+    await auth_sso.oidc_callback(request=None, code="x", db=db)
 
     assert db.created_users[0].role == "user"
 
@@ -591,7 +591,7 @@ async def test_the_gate_reads_the_userinfo_endpoint_too(gate_on, oidc_stack, mon
     oidc_stack.userinfo = {}
     db = _FakeDb()
 
-    await auth_sso.oidc_callback(code="x", db=db)
+    await auth_sso.oidc_callback(request=None, code="x", db=db)
 
     assert db.created_users[0].role == "admin"
 
@@ -613,7 +613,7 @@ async def test_an_unconfigured_deployment_signs_in_exactly_as_before(
     oidc_stack.userinfo = _userinfo()
     db = _FakeDb()
 
-    response = await oidc_callback(code="x", db=db)
+    response = await oidc_callback(request=None, code="x", db=db)
 
     assert len(db.created_users) == 1
     assert db.created_users[0].email == "person@example.com"
@@ -631,7 +631,7 @@ async def test_an_unconfigured_deployment_does_not_touch_roles(gate_off, oidc_st
     existing = _user("admin")
     oidc_stack.userinfo = _userinfo(**{f"{PLATFORM}_groups": ["User"]})
 
-    await oidc_callback(code="x", db=_FakeDb(existing_user=existing))
+    await oidc_callback(request=None, code="x", db=_FakeDb(existing_user=existing))
 
     assert existing.role == "admin"
 
@@ -739,7 +739,7 @@ async def test_declining_the_consent_screen_lands_on_a_page_not_json(gate_off):
     Note the fixture: this is asserted with the XTM Hub gate OFF, because it has
     nothing to do with XTM Hub. It is how every OIDC deployment behaves.
     """
-    response = await oidc_callback(error="access_denied", db=_FakeDb())
+    response = await oidc_callback(request=None, error="access_denied", db=_FakeDb())
 
     assert isinstance(response, RedirectResponse)
     assert response.headers["location"].endswith("/login?sso_error=cancelled")
@@ -754,8 +754,8 @@ async def test_a_cancelled_sign_in_is_distinguished_from_a_refusal(gate_on, oidc
     genuinely lost access to "try again when you are ready".
     """
     oidc_stack.userinfo = _userinfo()
-    refused = await oidc_callback(code="x", db=_FakeDb())
-    cancelled = await oidc_callback(error="access_denied", db=_FakeDb())
+    refused = await oidc_callback(request=None, code="x", db=_FakeDb())
+    cancelled = await oidc_callback(request=None, error="access_denied", db=_FakeDb())
 
     assert "not_authorised" in refused.headers["location"]
     assert "cancelled" in cancelled.headers["location"]
@@ -770,6 +770,7 @@ async def test_an_unexpected_provider_error_is_generic_to_the_person(gate_off, c
     """
     with caplog.at_level(logging.WARNING, logger="app.api.auth_sso"):
         response = await oidc_callback(
+            request=None,
             error="invalid_scope",
             error_description="the tenant does not permit <script>",
             db=_FakeDb(),
@@ -789,7 +790,7 @@ async def test_a_callback_with_neither_a_code_nor_an_error_is_not_a_crash(gate_o
     There is nothing to authenticate, so there is nothing to say beyond sending
     them back to the login page.
     """
-    response = await oidc_callback(db=_FakeDb())
+    response = await oidc_callback(request=None, db=_FakeDb())
     assert response.headers["location"].endswith("/login?sso_error=failed")
 
 
@@ -801,7 +802,7 @@ async def test_the_provider_error_path_never_touches_the_database(gate_off):
     cannot create, modify, or audit anything.
     """
     db = _FakeDb()
-    await oidc_callback(error="access_denied", db=db)
+    await oidc_callback(request=None, error="access_denied", db=db)
 
     assert db.added == []
     assert db.committed is False
@@ -830,7 +831,7 @@ async def test_provider_text_cannot_forge_a_log_line(gate_off, caplog, forged):
     told nothing on the understanding that an operator can read what happened.
     """
     with caplog.at_level(logging.WARNING, logger="app.api.auth_sso"):
-        await oidc_callback(error="access_denied", error_description=forged, db=_FakeDb())
+        await oidc_callback(request=None, error="access_denied", error_description=forged, db=_FakeDb())
 
     for record in caplog.records:
         assert "\n" not in record.getMessage()
@@ -841,6 +842,7 @@ async def test_provider_text_is_truncated(gate_off, caplog):
     """One request must not cost an unbounded number of log bytes."""
     with caplog.at_level(logging.WARNING, logger="app.api.auth_sso"):
         await oidc_callback(
+            request=None,
             error="x" * 5000, error_description="y" * 5000, db=_FakeDb()
         )
 
@@ -858,6 +860,7 @@ async def test_sanitising_leaves_ordinary_provider_text_readable(gate_off, caplo
     """
     with caplog.at_level(logging.WARNING, logger="app.api.auth_sso"):
         await oidc_callback(
+            request=None,
             error="invalid_scope",
             error_description="The tenant does not permit the requested scope",
             db=_FakeDb(),
@@ -888,7 +891,7 @@ async def test_the_platform_admin_is_refused_like_anyone_else(gate_on, oidc_stac
     oidc_stack.userinfo = _userinfo(email="operator@example.com")  # no claim here
     db = _FakeDb(existing_user=existing)
 
-    response = await oidc_callback(code="x", db=db)
+    response = await oidc_callback(request=None, code="x", db=db)
 
     assert "sso_error=not_authorised" in response.headers["location"]
     assert existing.role == "admin"  # refused, but never demoted either
@@ -919,7 +922,7 @@ async def test_an_expired_or_replayed_code_lands_on_a_page(gate_off, oidc_stack,
     monkeypatch.setattr(auth_sso, "_oidc_client_from_cfg", _client)
 
     with caplog.at_level(logging.WARNING, logger="app.api.auth_sso"):
-        response = await oidc_callback(code="stale", db=_FakeDb())
+        response = await oidc_callback(request=None, code="stale", db=_FakeDb())
 
     assert isinstance(response, RedirectResponse)
     assert response.headers["location"].endswith("/login?sso_error=failed")
@@ -952,7 +955,7 @@ async def test_a_failing_userinfo_request_lands_on_a_page(gate_off, oidc_stack, 
     monkeypatch.setattr(auth_sso.httpx, "AsyncClient", lambda *a, **kw: _Http())
     oidc_stack.userinfo = {}
 
-    response = await oidc_callback(code="x", db=_FakeDb())
+    response = await oidc_callback(request=None, code="x", db=_FakeDb())
 
     assert response.headers["location"].endswith("/login?sso_error=failed")
 
@@ -966,7 +969,7 @@ async def test_a_provider_that_returns_no_email_lands_on_a_page(gate_off, oidc_s
     oidc_stack.userinfo = {"sub": "auth0|nobody", "name": "No Email"}
     db = _FakeDb()
 
-    response = await oidc_callback(code="x", db=db)
+    response = await oidc_callback(request=None, code="x", db=db)
 
     assert response.headers["location"].endswith("/login?sso_error=failed")
     assert db.created_users == []
@@ -989,7 +992,7 @@ async def test_a_hub_promotion_is_audited(gate_on, oidc_stack):
     oidc_stack.userinfo = _userinfo(**{f"{PLATFORM}_groups": ["Admin"]})
     db = _FakeDb(existing_user=existing)
 
-    await oidc_callback(code="x", db=db)
+    await oidc_callback(request=None, code="x", db=db)
 
     assert existing.role == "admin"
     role_rows = [r for r in db.audit_rows if r.action == "update"]
@@ -1005,7 +1008,7 @@ async def test_a_hub_demotion_is_audited(gate_on, oidc_stack):
     oidc_stack.userinfo = _userinfo(**{f"{PLATFORM}_groups": ["User"]})
     db = _FakeDb(existing_user=existing)
 
-    await oidc_callback(code="x", db=db)
+    await oidc_callback(request=None, code="x", db=db)
 
     role_rows = [r for r in db.audit_rows if r.action == "update"]
     assert len(role_rows) == 1
@@ -1020,7 +1023,7 @@ async def test_an_unchanged_role_is_not_audited(gate_on, oidc_stack):
     oidc_stack.userinfo = _userinfo(**{f"{PLATFORM}_groups": ["Admin"]})
     db = _FakeDb(existing_user=existing)
 
-    await oidc_callback(code="x", db=db)
+    await oidc_callback(request=None, code="x", db=db)
 
     assert [r.action for r in db.audit_rows] == ["login"]
 
@@ -1038,7 +1041,7 @@ async def test_the_platform_admin_exemption_writes_no_role_row(gate_on, oidc_sta
     )
     db = _FakeDb(existing_user=existing)
 
-    await oidc_callback(code="x", db=db)
+    await oidc_callback(request=None, code="x", db=db)
 
     assert existing.role == "admin"
     assert [r.action for r in db.audit_rows] == ["login"]

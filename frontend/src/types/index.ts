@@ -1702,6 +1702,8 @@ export interface SSOConfig {
   /** `allowed_domains` as self-registration and SSO account creation read it: lower-cased, blanks dropped.
    *  Optional for backward-compatibility with older backend payloads; read a missing value as empty. */
   allowed_domain_list?: string[];
+  /** What sign-in applies, which without a license differs from what is stored. Unset before a first save. */
+  in_force?: { oidc_enabled: boolean; saml_enabled: boolean; local_auth_enabled: boolean; registration_enabled: boolean } | null;
 }
 
 export interface SSOOIDCTestResult {
@@ -17620,4 +17622,15 @@ export interface TrainerComponent {
   running_job_id: string | null;
   auto_update: boolean;
   reported_at: string | null;
+}
+
+/** `GET /login-history`: the signed-in person's own last successful sign-ins. */
+export interface LoginHistory {
+  /** Number shown platform-wide; 0 = the history is hidden. */
+  limit: number;
+  entries: { id: string; signed_in_at: string; method: "local" | "oidc" | "saml" | "desktop" | "mcp_oauth" }[];
+}
+
+export interface LoginHistorySettings {
+  count: number;
 }

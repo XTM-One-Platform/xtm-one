@@ -96,6 +96,7 @@ from app.core.security_options import (
     security_option,
     where_to_set,
 )
+from app.core.sso_helpers import row_in_force
 from app.core.undeclared_proxy import (
     CLIENT_ADDRESSES_DOCS_URL,
     FORWARDED_FOR,
@@ -256,6 +257,19 @@ async def _load_row(db: AsyncSession, model: type[PlatformSettings] | type[SSOCo
         logger.warning(
             "Security audit: cannot read %s: %s", model.__tablename__, format_exception_message(exc)
         )
+        return UNREADABLE_ROW
+
+
+async def _load_sso_row(db: AsyncSession) -> object | None:
+    """The sign-in configuration as sign-in applies it, ``UNREADABLE_ROW`` when it or the licence cannot be read."""
+    row = await _load_row(db, SSOConfig)
+    if not isinstance(row, SSOConfig):
+        return row
+    try:
+        async with db.begin_nested():
+            return await row_in_force(db, row)
+    except Exception as exc:
+        logger.warning("Security audit: cannot read the license: %s", format_exception_message(exc))
         return UNREADABLE_ROW
 
 
@@ -6239,7 +6253,7 @@ async def restore_security_audit_finding(
 async def build_security_audit_report(db: AsyncSession) -> SecurityAuditReport:
     """The report the route answers, also run by the scheduler to notify administrators."""
     platform_row = await _load_row(db, PlatformSettings)
-    sso_row = await _load_row(db, SSOConfig)
+    sso_row = await _load_sso_row(db)
     findings: list[AuditFinding] = []
 
     await _check_encryption(findings)

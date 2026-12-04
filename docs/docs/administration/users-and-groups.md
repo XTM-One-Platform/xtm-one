@@ -66,7 +66,7 @@ The `Password` card of the user's page offers two ways to change a local passwor
 - `Email a reset link` sends the person a single-use link to choose their own password: you never see it. The link expires after 24 hours by default. It needs the platform to send email: without a mail server, the request is refused with an error.
 - `Set a password directly` sets the password you type, which you then pass on to the person. It works without email.
 
-For an account that signs in only through single sign-on, neither is available: the identity provider manages the password. For an account that has both, the change only affects its local password; single sign-on is unaffected.
+While the platform is licensed, neither is available for an account that signs in only through single sign-on: the identity provider manages the password. Without a license such an account may be given one (see [SSO without a license](../deployment/authentication.md#sso-without-a-license)). For an account that has both, the change only affects its local password; single sign-on is unaffected.
 
 ## Two-factor authentication
 

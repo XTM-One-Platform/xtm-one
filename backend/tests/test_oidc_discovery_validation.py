@@ -137,7 +137,7 @@ async def test_callback_redirects_when_the_document_is_unusable(
 ):
     _stack(monkeypatch, _cfg(), handler)
 
-    response = await auth_sso.oidc_callback(code="x", db=None)
+    response = await auth_sso.oidc_callback(request=None, code="x", db=None)
 
     assert response.headers["location"] == location
 
@@ -199,7 +199,7 @@ async def test_callback_exchanges_the_code_at_the_token_endpoint(monkeypatch):
 
     monkeypatch.setattr(auth_sso, "_oidc_client_from_cfg", lambda cfg: _Client())
 
-    response = await auth_sso.oidc_callback(code="x", db=None)
+    response = await auth_sso.oidc_callback(request=None, code="x", db=None)
 
     assert seen["endpoint"] == DISCOVERY["token_endpoint"]
     assert response.headers["location"] == FAILED
@@ -298,7 +298,7 @@ async def test_login_follows_a_redirect_to_the_document(monkeypatch):
 async def test_callback_refuses_a_non_string_userinfo_endpoint(monkeypatch):
     _stack(monkeypatch, _cfg(), _reply(json={**DISCOVERY, "userinfo_endpoint": 5}))
 
-    response = await auth_sso.oidc_callback(code="x", db=None)
+    response = await auth_sso.oidc_callback(request=None, code="x", db=None)
 
     assert response.headers["location"] == MISCONFIGURED
 
@@ -314,7 +314,7 @@ async def test_callback_accepts_a_blank_userinfo_endpoint(monkeypatch):
 
     monkeypatch.setattr(auth_sso, "_oidc_client_from_cfg", lambda cfg: _Client())
 
-    await auth_sso.oidc_callback(code="x", db=None)
+    await auth_sso.oidc_callback(request=None, code="x", db=None)
 
     assert seen["endpoint"] == DISCOVERY["token_endpoint"]
 

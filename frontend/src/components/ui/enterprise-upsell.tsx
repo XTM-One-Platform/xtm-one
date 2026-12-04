@@ -266,6 +266,7 @@ const UNLOCKS = [
   { icon: MessageSquare, label: "Agentic chat across OpenCTI, OpenAEV and OpenCRQ" },
   { icon: Bot, label: "Autonomous agents, assignments and the full Agent Studio" },
   { icon: Workflow, label: "Flows, knowledge bases, skills, MCP servers, A2A and every integration" },
+  { icon: KeyRound, label: "Single sign-on (OIDC, SAML) and login history" },
   { icon: Zap, label: "An included agentic allowance from day one, growing with acts packs" },
 ] as const;
 

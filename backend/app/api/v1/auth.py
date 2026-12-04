@@ -31,6 +31,7 @@ from app.core.security import (
     verify_password_async,
 )
 from app.core.sessions import WebSession, record_activity
+from app.core.sso_helpers import password_is_idp_managed
 from app.core.utils import format_exception_message
 from app.models.user import User
 from app.services import ctem_access, token_store
@@ -367,6 +368,21 @@ async def _determine_role(db: AsyncSession) -> str:
     return "user"
 
 
+async def _audit_password_sign_in(db: AsyncSession, user: User, request: Request) -> None:
+    """The ``login`` entry of a session opened on a password alone: sign-in, registration, reset link."""
+    await log_audit(
+        db,
+        user=user,
+        action="login",
+        entity_type="user",
+        entity_id=user.id,
+        entity_name=user.full_name,
+        summary=f"Logged in ({user.email})",
+        details={"login_method": "local"},
+        request=request,
+    )
+
+
 def _build_token(user: User, *, continues: User | None = None) -> str:
     """Create a session JWT for a user.
 
@@ -640,6 +656,7 @@ async def register(
         },
         request=request,
     )
+    await _audit_password_sign_in(db, user, request)
     # Commit before handing the token back, not on ``get_db`` teardown (after
     # the response is sent): the client's very next request carries it, and a
     # user row that has not landed yet answers that request 401.
@@ -755,6 +772,7 @@ async def register_with_invitation(
         details={"email": user.email, "role": user.role},
         request=request,
     )
+    await _audit_password_sign_in(db, user, request)
 
     # Commit user + audit explicitly BEFORE consuming the invite. Otherwise a
     # transient DB error inside ``get_db()``'s closing commit would roll back
@@ -895,7 +913,7 @@ async def forgot_password(
     )
     user = result.scalar_one_or_none()
     # SSO-only users cannot reset password — auth is managed by their IdP.
-    if user is not None and user.is_active and not (user.sso_provider and not user.hashed_password):
+    if user is not None and user.is_active and not await password_is_idp_managed(db, user):
         background.add_task(_dispatch_password_reset, user.id, user.email)
 
     return {
@@ -919,7 +937,7 @@ async def validate_password_reset(token: str, db: AsyncSession = Depends(get_db)
     if user is None or not user.is_active or not token_store.password_reset_addressed_to(data, user):
         return ValidatePasswordResetResponse(valid=False)
     # SSO-only users cannot reset password — auth is managed by their IdP.
-    if user.sso_provider and not user.hashed_password:
+    if await password_is_idp_managed(db, user):
         return ValidatePasswordResetResponse(valid=False, sso_only=True)
     return ValidatePasswordResetResponse(valid=True, email=user.email)
 
@@ -970,7 +988,7 @@ async def reset_password(
     # mint a token for SSO-only accounts. Keep the guard as defence-in-depth
     # against a misconfigured account flipping to SSO-only between mint and
     # consume.
-    if user.sso_provider and not user.hashed_password:
+    if await password_is_idp_managed(db, user):
         raise HTTPException(
             status_code=400,
             detail="This account uses SSO for authentication. Password reset is not available — please sign in via your identity provider.",
@@ -990,12 +1008,15 @@ async def reset_password(
         summary=f"Reset password via link ({user.email})",
         request=request,
     )
+    from app.services.mfa import challenge_required, create_challenge_token
+
+    if not challenge_required(user):
+        # The session handed out below is a sign-in like any other.
+        await _audit_password_sign_in(db, user, request)
     # Commit before answering, not on ``get_db`` teardown (after the response
     # is sent): whatever comes next - the session below, the challenge, or a
     # sign-in with the new password - would otherwise race the transaction.
     await db.commit()
-
-    from app.services.mfa import challenge_required, create_challenge_token
 
     if challenge_required(user):
         # The password is set and committed; only the session is withheld. The
@@ -1061,19 +1082,7 @@ async def login(
             ),
         )
 
-    await log_audit(
-        db,
-        user=user,
-        action="login",
-        entity_type="user",
-        entity_id=user.id,
-        entity_name=user.full_name,
-        summary=f"Logged in ({user.email})",
-        details={
-            "login_method": "local",
-        },
-        request=request,
-    )
+    await _audit_password_sign_in(db, user, request)
     # Commit before answering: the get_db teardown only commits after the response is sent.
     await db.commit()
     token = _build_token(user)
@@ -1414,7 +1423,7 @@ async def change_password(
     db: AsyncSession = Depends(get_db),
 ):
     """Change the current user's password (local accounts only)."""
-    if user.sso_provider and not user.hashed_password:
+    if await password_is_idp_managed(db, user):
         raise HTTPException(
             status_code=400,
             detail="SSO accounts cannot change password here — use your identity provider.",
