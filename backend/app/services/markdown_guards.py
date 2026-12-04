@@ -5,7 +5,7 @@
 Python-Markdown reads a few lines differently from CommonMark, the dialect
 agents write in. The guards rewrite one line of agent Markdown (outside
 fenced code, which the callers skip) so it renders the way the author meant.
-The fence mask and the pipe-table finder are shared with the channel chunker.
+The fence and pipe-table finders are shared with the channel chunker.
 """
 
 from __future__ import annotations
@@ -20,8 +20,34 @@ _GLUED_HASH_RE = re.compile(r"^(?P<lead>[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+|>[ 
 
 
 #: A fenced code-block delimiter (opening or closing): three or more backticks
-#: or tildes, optionally indented up to three spaces.
-_FENCE_RE = re.compile(r"^[ \t]{0,3}(`{3,}|~{3,})")
+#: or tildes, with its indentation.
+_FENCE_RE = re.compile(r"^(?P<indent>[ \t]*)(?P<marker>`{3,}|~{3,})")
+
+
+def fence_blocks(lines: list[str], *, max_indent: int | None = 3) -> list[tuple[int, int | None, str]]:
+    """The fenced code blocks of *lines*, as ``(opening_line, closing_line, marker)``.
+
+    A fence opened with ``` ``` ``` / ``~~~`` is closed only by a delimiter of
+    the same character whose run length is at least as long (CommonMark
+    semantics); *closing_line* is ``None`` for a block left open. A delimiter
+    indented more than *max_indent* characters is ordinary text; ``None``
+    accepts any indentation (a block nested under list items).
+    """
+    blocks: list[tuple[int, int | None, str]] = []
+    opening: tuple[int, str] | None = None
+    for idx, line in enumerate(lines):
+        match = _FENCE_RE.match(line)
+        if not match or (max_indent is not None and len(match.group("indent")) > max_indent):
+            continue
+        marker = match.group("marker")
+        if opening is None:
+            opening = (idx, marker)
+        elif marker[0] == opening[1][0] and len(marker) >= len(opening[1]):
+            blocks.append((opening[0], idx, opening[1]))
+            opening = None
+    if opening is not None:
+        blocks.append((opening[0], None, opening[1]))
+    return blocks
 
 
 def code_fence_mask(lines: list[str]) -> list[bool]:
@@ -29,26 +55,13 @@ def code_fence_mask(lines: list[str]) -> list[bool]:
 
     Returns a per-line boolean mask so the callers leave fenced snippets
     untouched - a code block may legitimately contain pipe tables, ``---`` rows
-    or ``#`` lines that must NOT be reinterpreted as Markdown. A fence opened
-    with ``` ``` ``` / ``~~~`` is closed only by a delimiter of the same
-    character whose run length is at least as long (CommonMark semantics).
+    or ``#`` lines that must NOT be reinterpreted as Markdown. The blocks are
+    those of :func:`fence_blocks`.
     """
     mask = [False] * len(lines)
-    fence: str | None = None
-    for idx, line in enumerate(lines):
-        match = _FENCE_RE.match(line)
-        if fence is None:
-            if match:
-                fence = match.group(1)
-                mask[idx] = True
-        else:
-            mask[idx] = True
-            if (
-                match
-                and match.group(1)[0] == fence[0]
-                and len(match.group(1)) >= len(fence)
-            ):
-                fence = None
+    for opening, closing, _marker in fence_blocks(lines):
+        end = len(lines) if closing is None else closing + 1
+        mask[opening:end] = [True] * (end - opening)
     return mask
 
 
