@@ -3297,12 +3297,21 @@ async function renderFrame(index) {
   const active = [];
   S.scenes.forEach((sc, i) => { if (T >= sc.start && (T < sc.end || i === S.scenes.length - 1)) active.push(i); });
   S.active = active;
+  const shownAt = performance.now();
   for (const [i, b] of S.built) {
-    if (active.includes(i)) continue;
+    if (active.includes(i)) { b.leftAt = 0; continue; }
     // A render draws forward: a scene that has ended is dropped with its last frame,
     // so the page holds what is on screen, never the whole video (built again if asked).
-    if (!S.media && S.scenes[i].end <= T) { b.layer.remove(); S.built.delete(i); }
-    else b.layer.style.display = 'none';
+    if (!S.media && S.scenes[i].end <= T) { b.layer.remove(); S.built.delete(i); continue; }
+    // Playing, a scene that just left stays composited, clear, for LEAVE_GRACE_MS before it is taken out of the
+    // layout: hiding its layer in the frame it left dropped a frame on the take still on screen (#3507,
+    // PLAYER-JITTER repeatAt on e3507951, the +0.3 s peak at the transition's end, after the pause moved out).
+    if (S.media && S.playing && b.layer.style.display !== 'none') {
+      if (!b.leftAt) b.leftAt = shownAt;
+      if (shownAt - b.leftAt < LEAVE_GRACE_MS) { b.layer.style.opacity = '0'; continue; }
+    }
+    b.leftAt = 0;
+    b.layer.style.display = 'none';
   }
   for (const s of S.sources) s.active = false;
   let prev = null;
