@@ -461,9 +461,11 @@ const WAKE_AFTER_S = 1.05;
 // together was never warmed for the second and came in 1.4 s late (#3507, boundary 7 on d4c368a0).
 const WAKE_EVERY_MS = 2000;
 const WAKE_MAX_MS = 250;
-// The last PREROLL_S before its scene a take built ahead is seeked on its first frame and held there, paused, so its
-// decoder holds that frame when the boundary plays it (`preroll`; #3507, PLAYER-JITTER inTrace on d4c368a0 and d06cc2cf).
+// The last PREROLL_S before its scene a take built ahead is seeked PREPLAY_S before its first frame and held there,
+// paused; the last PREPLAY_S it plays from there, muted and hidden, so its decoder runs when the boundary shows it
+// (`preroll`; #3507, PLAYER-JITTER on d06cc2cf, played from 0.4 s ahead, and 7dd5bb40, played cold at the boundary).
 const PREROLL_S = 0.4;
+const PREPLAY_S = 0.12;
 // How long a take that left the screen plays on, muted and hidden, before it pauses (`renderFrame`).
 const LEAVE_GRACE_MS = 250;
 const READY_EVENTS = ['loadeddata', 'seeked', 'canplay', 'playing'];
@@ -730,6 +732,7 @@ function previewSource(parent, sc) {
     show(t, rate) {
       source.active = true;
       source.warming = false;
+      source.holdAt = null;
       if (video.preload !== 'auto') video.preload = 'auto';
       drive(source, video, t, rate, source.audio, !source.covers.length);
       for (const c of source.covers) if (c.video) drive(source, c.video, t, rate, false, true);
@@ -754,8 +757,9 @@ function readAhead(source, first) {
   source.seeked = false;
   source.prime = () => {
     if (source.active || source.warming || !video.paused) return;
-    const off = video.currentTime - first;
-    if (!source.seeked || off < -0.02 || off > 0.25) { video.currentTime = first; source.seeked = true; }
+    // A take the pre-roll holds before its first frame (`holdAt`) is left there.
+    const off = video.currentTime - (source.holdAt ?? first);
+    if (!source.seeked || off < -0.02 || off > 0.25) { video.currentTime = first; source.seeked = true; source.holdAt = null; }
   };
   // A take whose first seconds came with its metadata (one cut from 0:00: the head of the file) is still primed:
   // without it, it was never seeked, decoded no frame and came in 0.2-0.4 s late on every other boundary (#3507,
@@ -793,19 +797,34 @@ function readAhead(source, first) {
     }).catch(settle);
     setTimeout(settle, WAKE_MAX_MS);
   };
-  // `lead`: the seconds before its scene. Once per approach, every take is seeked on `first` and held there, paused,
-  // so its decoder holds that frame when the boundary plays it (`drive`). Never played ahead: a take played muted from
-  // PREROLL_S before its first frame repeated 2.0 frames per boundary against 1.28 for one seeked and played at the
-  // boundary, whose first frame still came within 0.05 s of it (#3507, PLAYER-JITTER on d06cc2cf, 24 attempts). Never
-  // played then paused back either: on e57de62e that play/pause/seek-back ran the take backward.
+  // `lead`: the seconds before its scene. Once per approach, every take is seeked PREPLAY_S before `first` (`holdAt`)
+  // and held there, paused; from PREPLAY_S before its scene it plays from where the clock puts it, so it comes on
+  // screen with its decoder running (`drive` finds it playing). Played from PREROLL_S ahead (d06cc2cf) it repeated 2.0
+  // frames per boundary; played cold at the boundary (7dd5bb40) the repeats peaked 0.1 s after it (#3507,
+  // PLAYER-JITTER, 24 attempts each). A take with no picture that far before `first` is held on it and played by
+  // `drive`: never played ahead of the clock (b27c0f41). Never played then paused back: on e57de62e that ran it backward.
   source.prerollAt = -Infinity;
+  source.holdAt = null;
   source.preroll = (lead) => {
     if (source.active || source.warming || !video.paused || video.seeking || video.readyState < 2) return;
     if (lead > PREROLL_S) return;
     const now = performance.now();
+    const hold = first - PREPLAY_S * S.rate;
+    if (lead <= PREPLAY_S) {
+      if (hold < 0) return;
+      const at = first - lead * S.rate;
+      source.warming = true;
+      source.warmUntil = now + (lead + 0.5) * 1000;
+      video.muted = true;
+      if (Math.abs(video.playbackRate - S.rate) > 0.01) video.playbackRate = S.rate;
+      if (Math.abs(video.currentTime - at) > 0.06) video.currentTime = at;
+      video.play().catch(() => { source.warming = false; });
+      return;
+    }
     if (now - source.prerollAt < WAKE_EVERY_MS) return;
     source.prerollAt = now;
-    video.currentTime = first;
+    source.holdAt = hold < 0 ? null : hold;
+    video.currentTime = hold < 0 ? first : hold;
     source.seeked = true;
   };
   return source;

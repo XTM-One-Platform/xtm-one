@@ -67,15 +67,21 @@ def test_the_compositor_plays_media_in_preview_and_frames_in_a_render():
     wake = js[start : js.index("source.preroll = ", start)]
     assert "video.play()" in wake and "requestVideoFrameCallback(settle)" in wake
     assert "currentTime" not in wake
-    # The last moments before its scene a take is seeked on its first frame and held there, paused: never played ahead
-    # (#3507, d06cc2cf: a take played from PREROLL_S before its first frame repeated 2.0 frames per boundary against 1.28
-    # for one seeked and played at the boundary), never played and paused back (e57de62e: it ran the take backward).
+    # The last moments before its scene a take is seeked PREPLAY_S before its first frame and held there, paused, then
+    # played from there PREPLAY_S before its scene (#3507: played from PREROLL_S ahead on d06cc2cf it repeated 2.0 frames
+    # per boundary; played cold at the boundary on 7dd5bb40 the repeats peaked 0.1 s after it), never played ahead of
+    # the clock when it has no picture that far before (b27c0f41), never played and paused back (e57de62e).
+    assert "const PREPLAY_S = 0.12;" in js
     start = js.index("source.preroll = (lead) => {")
     preroll = js[start : js.index("return source;", start)]
     assert "if (lead > PREROLL_S) return;" in preroll
-    assert "video.currentTime = first;" in preroll and "source.seeked = true;" in preroll
-    assert "video.play()" not in preroll and "video.pause()" not in preroll and "source.warming = true" not in preroll
-    assert "now - source.prerollAt < WAKE_EVERY_MS" in preroll
+    assert "const hold = first - PREPLAY_S * S.rate;" in preroll
+    assert "if (hold < 0) return;" in preroll
+    assert "video.currentTime = hold < 0 ? first : hold;" in preroll and "source.seeked = true;" in preroll
+    assert "video.muted = true;" in preroll and "source.warming = true;" in preroll
+    assert "video.pause()" not in preroll
+    assert preroll.index("if (lead <= PREPLAY_S) {") < preroll.index("now - source.prerollAt < WAKE_EVERY_MS")
+    assert "source.holdAt ?? first" in js
     assert "FIRST_FRAME_S" not in js
     # A take built ahead is seeked once to its first frame even when it already stands there (#3507: a take cut
     # from 0:00 was never seeked, decoded nothing ahead and came in late on an empty layer).
