@@ -422,3 +422,15 @@ def test_the_censys_tools_are_read_only_and_need_a_token() -> None:
         "get_censys_credits",
     }
     assert all(t.read_only for t in tools)
+
+
+@pytest.mark.asyncio
+async def test_the_censys_integration_refuses_an_empty_credential_without_a_call() -> None:
+    from app.integrations.providers.censys import CensysIntegration
+
+    integration = CensysIntegration()
+    assert integration.provider_name == "censys" and integration.auth_types == ["api_key"]
+    assert integration.get_oauth_defaults() is None
+    assert await integration.validate_connection("org-1||  ") is False
+    assert await integration.validate_connection("") is False
+    assert await integration.get_user_info("org-1||") == {}

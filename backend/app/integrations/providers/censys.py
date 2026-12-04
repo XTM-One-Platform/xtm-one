@@ -103,6 +103,24 @@ class CensysIntegration(BaseIntegration):
             )
         return err is None
 
+    async def get_user_info(self, token: str) -> dict[str, Any]:
+        _organization_id, secret = parse_censys_token(token)
+        if not secret:
+            return {}
+        async with egress_client(timeout=DEFAULT_TIMEOUT) as client:
+            resp, err = await safe_request(
+                client,
+                "get",
+                f"{CENSYS_API}/v3/accounts/users/credits",
+                _PROVIDER,
+                "get account info",
+                headers=build_censys_headers(secret),
+            )
+            if err or resp is None:
+                return {}
+            body = resp.json()
+        return body if isinstance(body, dict) else {}
+
 
 # ---------------------------------------------------------------------------
 # Formatting
