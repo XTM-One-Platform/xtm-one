@@ -745,19 +745,27 @@ export function Timeline({
           {preview?.music && (
             <div className="relative h-4 shrink-0 border-t border-elevation-subtle-soft">
               <div
-                className="absolute inset-y-0.5 flex items-center gap-1 rounded-sm border border-feedback-success-primary/30 bg-feedback-success-primary/10 px-1 text-[9px] text-feedback-success-primary"
+                className="absolute inset-y-0.5 flex min-w-0 items-center gap-1 overflow-hidden rounded-sm border border-feedback-success-primary/30 bg-feedback-success-primary/10 px-1 text-[9px] text-feedback-success-primary"
                 style={{ left: 0, width: duration * pps }}
               >
-                <Music className="h-2.5 w-2.5" />{" "}
-                {preview.music.state?.state === "music"
-                  ? t_i18n("Composing the music ({progress}%)", { progress: preview.music.state.progress ?? 0 })
-                  : preview.music.state?.state === "failed"
-                    ? t_i18n("The AI track failed: {reason}", { reason: preview.music.state.error ?? "" })
-                    : preview.music.state?.state === "none"
-                      ? t_i18n("No music source")
-                      : preview.music.source === "score" && preview.music.cues?.length
-                        ? t_i18n("Music: score of {count, plural, one {# cue} other {# cues}}", { count: preview.music.cues.length })
-                        : t_i18n("Music")}
+                <Music className="h-2.5 w-2.5 shrink-0" aria-hidden />
+                {(() => {
+                  const label =
+                    preview.music.state?.state === "music"
+                      ? t_i18n("Composing the music ({progress}%)", { progress: preview.music.state.progress ?? 0 })
+                      : preview.music.state?.state === "failed"
+                        ? t_i18n("The AI track failed: {reason}", { reason: preview.music.state.error ?? "" })
+                        : preview.music.state?.state === "none"
+                          ? t_i18n("No music source")
+                          : preview.music.source === "score" && preview.music.cues?.length
+                            ? t_i18n("Music: score of {count, plural, one {# cue} other {# cues}}", { count: preview.music.cues.length })
+                            : t_i18n("Music");
+                  return (
+                    <span data-testid="music-lane-label" className="min-w-0 truncate whitespace-nowrap" title={label}>
+                      {label}
+                    </span>
+                  );
+                })()}
               </div>
               {preview.music.cues?.slice(1).map((cue) => (
                 <div

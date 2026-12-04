@@ -217,6 +217,28 @@ describe("Timeline narration lane", () => {
     expect(screen.queryByText("No music source")).toBeNull();
     expect(screen.getAllByTestId("music-cue-boundary")).toHaveLength(1);
   });
+
+  it("keeps a long music reason on one line and gives the full reason as the label's title", () => {
+    const reason = "cue 3 (a3): no AI track was started for its prompt. Choose a built-in track or upload one.";
+    mount({
+      ...plan(undefined, {}),
+      music: {
+        url: null,
+        key: null,
+        volume: 0.5,
+        duck: null,
+        source: "score",
+        state: { state: "failed", error: reason },
+        cues: [
+          { at: 0, until: 3 },
+          { at: 3, until: 8 },
+        ],
+      },
+    });
+    const label = screen.getByTestId("music-lane-label");
+    expect(label.textContent).toBe(`The AI track failed: ${reason}`);
+    expect(label.getAttribute("title")).toBe(`The AI track failed: ${reason}`);
+  });
 });
 
 describe("Timeline narration chip title", () => {
