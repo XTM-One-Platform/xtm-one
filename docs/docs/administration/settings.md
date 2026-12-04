@@ -222,6 +222,8 @@ Claude models can decline a request their safety classifiers flag, for example o
 - **Claude Sonnet 5.5**: Claude Sonnet 5, then Claude Opus 4.8.
 - **Claude Sonnet 5, Claude Opus 5, Claude Opus 5.5 and Claude Fable 5.x**: Claude Opus 4.8.
 
+When the provider is the Filigran AI Gateway and its policy ranks its own models for cyber declines, a cyber decline goes to those models first, in the policy's order, then to the models above. Nothing needs to be set in XTM One: the policy decides.
+
 The provider's API key must give access to these models. The provider can bill a declined request, so each model that declines can add to its cost. A decline in another category (biology, for example) is never handed to another model. When every model declines, the agent says that the model declined the request.
 
 An answer blocked by a provider's content filter (OpenAI, Azure OpenAI, Mistral and others) is a decline too, and so is a refusal served through the Filigran AI Gateway. A request that Azure's prompt filter rejects is not: it fails as a provider error. Only a category the provider names can be handed to another model: a filter that names none fails the request. Text a streamed answer had already shown is not kept.
@@ -781,6 +783,8 @@ A change to the two switches applies within a few seconds on every server, to th
 `Model Pricing` holds the price of each model, which gives traces their cost:
 
 - `Sync detected seed` loads the prices from the seed file the platform ships with; `Import JSON file` loads them from a file of yours. A price you edited by hand is kept: the result counts it as `Custom skipped`.
+- `LiteLLM model catalog` names the GitHub file the platform reads LiteLLM's model map from, `model_prices_and_context_window.json` in [LiteLLM's repository](https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json) by default, or a fork of it. Paste the file as GitHub shows it (`https://github.com/OWNER/REPO/blob/BRANCH/PATH.json`) or its `raw.githubusercontent.com` URL; only GitHub files are read. The platform does not ship a copy: it reads the file a minute after it starts and then every 6 hours (`MODEL_PRICES_GIT_SYNC_INTERVAL_MINUTES`), and keeps what it read in its database. Besides prices, the file tells the platform which models can chat, embed, draw, speak or make videos, and each model's context window and output limit. `Sync now` reads the file at once and also updates the prices that are not custom; a new URL is saved only once its file was read. Scheduled reads update the prices too only when `MODEL_PRICES_GIT_SYNC_ENABLED=true`. A read that fails is shown under the URL, and the platform keeps the last catalog it read.
+- A platform that cannot reach GitHub has no model catalog: models are then told apart by their names, and context windows and output limits come from per-family defaults, until a read succeeds.
 - `Manage model prices` opens the price table, where you search, add and edit rows by provider and model (a model can be matched by a pattern).
 - `Reprice $0 traces` gives a cost to the traces recorded at $0 because their model had no price at the time, and recomputes the daily totals. With `Only from the price's effective date`, only traces recorded after the price took effect are repriced.
 

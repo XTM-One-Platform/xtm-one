@@ -6,7 +6,7 @@ import { act, fireEvent, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { renderWithProviders } from "@/testing/providers";
-import type { VideoPreview, VideoPreviewMusic } from "@/types";
+import type { VideoPreview, VideoPreviewMusic, VideoPreviewSoundtrack } from "@/types";
 
 import { PreviewStage, Transport, type TransportState } from "./PreviewStage";
 import { BED_RETRY_EVERY_MS, BED_RETRY_MS, bedBackoff, bedSource } from "./video-editor-model";
@@ -207,7 +207,7 @@ describe("PreviewStage across the editor's plans", () => {
     expect(within(row).getByText("Updating the preview")).toBeTruthy();
   });
 
-  it("plays the music from the first frame on a cold first play: the start waits for the bed being prepared", async () => {
+  it("never holds the start on a cold bed: the picture plays at once and the music joins at the playhead (#3507)", async () => {
     // The animation frames and the clock are the test's.
     let now = 0;
     const frames: FrameRequestCallback[] = [];
@@ -232,27 +232,27 @@ describe("PreviewStage across the editor's plans", () => {
       play(plan({ music: bed("1") }));
       await settle();
       step(16);
-      expect(compositor.setPlaying).not.toHaveBeenCalledWith(true);
+      // The picture starts at once; the chip says the music is still coming.
+      expect(compositor.setPlaying).toHaveBeenCalledWith(true);
       expect(screen.getByTestId("video.editor.musicLoading").textContent).toContain("Loading the music");
       step(500);
-      expect(playhead.get()).toBe(0);
-      expect(played).not.toHaveBeenCalled();
-      // The bed is ready: the video and the music start together, from the first frame.
+      expect(playhead.get()).toBeCloseTo(0.5, 5);
+      expect(played.mock.contexts).not.toContain(music);
+      // The bed is ready: it joins where the playhead is, and the chip goes.
       Object.defineProperty(music, "readyState", { configurable: true, value: 4 });
       fireEvent.canPlay(music);
       step(250);
-      expect(compositor.setPlaying).toHaveBeenCalledWith(true);
-      expect(played).toHaveBeenCalled();
-      expect(music.currentTime).toBe(0);
+      expect(played.mock.contexts).toContain(music);
+      expect(music.currentTime).toBeCloseTo(0.75, 5);
+      // The chip follows at the next gate step (it is said, never waited for).
+      step(250);
       expect(screen.queryByTestId("video.editor.musicLoading")).toBeNull();
-      step(500);
-      expect(playhead.get()).toBeCloseTo(0.5, 5);
     } finally {
       vi.restoreAllMocks();
     }
   });
 
-  it("never plays ahead of a bed still loading, however long it takes; only a bed whose retries ran out is left out, and said", async () => {
+  it("plays while a bed is still loading or retried, says it is coming, and says it failed once its retries ran out (#3507)", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     let now = 0;
     const frames: FrameRequestCallback[] = [];
@@ -272,15 +272,17 @@ describe("PreviewStage across the editor's plans", () => {
           now += ms;
           for (const callback of frames.splice(0)) callback(now);
         });
-      // Thirty seconds of a bed that cannot play yet: nothing starts, the stage says what it waits for.
-      for (let i = 0; i < 120; i++) step(250);
-      expect(compositor.setPlaying).not.toHaveBeenCalledWith(true);
+      // A second of a bed that cannot play yet (the 4 s film must not end under the test): the picture plays, the
+      // stage says the music is coming.
+      for (let i = 0; i < 4; i++) step(250);
+      expect(compositor.setPlaying).toHaveBeenCalledWith(true);
+      expect(compositor.setPlaying).not.toHaveBeenCalledWith(false);
       expect(screen.getByTestId("video.editor.musicLoading")).toBeTruthy();
-      // A failed load is tried again through its backoff, the gate waiting for it, nothing said failed meanwhile.
+      // A failed load is tried again through its backoff, the picture playing on, nothing said failed meanwhile.
       for (const wait of BED_RETRY_MS) {
         fireEvent.error(screen.getByTestId("video.editor.music"));
         step(250);
-        expect(compositor.setPlaying).not.toHaveBeenCalledWith(true);
+        expect(compositor.setPlaying).not.toHaveBeenCalledWith(false);
         expect(screen.queryByTestId("video.editor.musicFailed")).toBeNull();
         expect(screen.getByTestId("video.editor.musicLoading")).toBeTruthy();
         act(() => vi.advanceTimersByTime(wait));
@@ -291,6 +293,7 @@ describe("PreviewStage across the editor's plans", () => {
       expect(compositor.setPlaying).toHaveBeenCalledWith(true);
       expect(screen.getByTestId("video.editor.musicFailed").textContent).toContain("The music could not be loaded");
       expect(screen.getByTestId("video.editor.musicRetry").textContent).toContain("Retry");
+      step(250);
       expect(screen.queryByTestId("video.editor.musicLoading")).toBeNull();
       // It is still tried again: one that answers now plays, and the chip goes.
       act(() => vi.advanceTimersByTime(BED_RETRY_EVERY_MS));
@@ -326,7 +329,8 @@ describe("PreviewStage across the editor's plans", () => {
       fireEvent.canPlay(music);
       step(250);
       expect(compositor.setPlaying).toHaveBeenCalledWith(true);
-      expect(music.currentTime).toBe(0);
+      // Joined where the playhead is, never from 0 behind it.
+      expect(Math.abs(music.currentTime - playhead.get())).toBeLessThan(0.3);
       expect(screen.queryByTestId("video.editor.musicFailed")).toBeNull();
       expect(now()).toBeGreaterThan(0);
     } finally {
@@ -508,7 +512,7 @@ describe("PreviewStage across the editor's plans", () => {
     }
   });
 
-  it("sends a bed to a seek target it has not loaded while the gate waits, and plays from there once it holds", async () => {
+  it("sends a bed to a seek target it has not loaded while the picture plays on, and it joins there once it holds (#3507)", async () => {
     let now = 0;
     const frames: FrameRequestCallback[] = [];
     vi.spyOn(performance, "now").mockImplementation(() => now);
@@ -542,24 +546,94 @@ describe("PreviewStage across the editor's plans", () => {
       await settle();
       step(250);
       expect(compositor.setPlaying).toHaveBeenLastCalledWith(true);
-      // A seek to 3 s, a part the bed has not loaded: the gate stops and sends the bed there to ask for it.
+      // A seek to 3 s, a part the bed has not loaded: the picture plays on, the bed is sent there to ask for it.
       ready = 1;
       act(() => playhead.set(3));
       step(250);
-      expect(compositor.setPlaying).toHaveBeenLastCalledWith(false);
+      expect(compositor.setPlaying).toHaveBeenLastCalledWith(true);
       expect(music.currentTime).toBeCloseTo(3, 5);
+      expect(screen.getByTestId("video.editor.musicLoading")).toBeTruthy();
       step(250);
-      expect(playhead.get()).toBe(3);
-      // Loaded there: it plays on from the seek target.
+      expect(playhead.get()).toBeCloseTo(3.25, 5);
+      // Loaded there: the chip goes and the bed follows the playhead.
       loaded = ranges([0, 2.5], [2.9, 10]);
       ready = 4;
       step(250);
       expect(compositor.setPlaying).toHaveBeenLastCalledWith(true);
-      step(250);
-      expect(playhead.get()).toBeCloseTo(3.25, 5);
+      expect(screen.queryByTestId("video.editor.musicLoading")).toBeNull();
+      expect(Math.abs(music.currentTime - playhead.get())).toBeLessThan(0.3);
     } finally {
       vi.restoreAllMocks();
     }
+  });
+
+  describe("the one soundtrack (#3507)", () => {
+    const track = (state: "ready" | "making" | "failed", token = "1"): VideoPreviewSoundtrack => ({
+      url: `/soundtrack/tok-${token}`,
+      key: "mix-1",
+      state,
+      error: null,
+    });
+    const withTrack = (state: "ready" | "making" | "failed", token = "1"): VideoPreview => ({
+      ...plan({ token, music: bed(token) }),
+      soundtrack: track(state, token),
+    });
+
+    it("plays the separate bed and narrations while the soundtrack is being mixed", async () => {
+      mount(withTrack("making"));
+      await settle();
+      expect(screen.queryByTestId("video.editor.soundtrack")).toBeNull();
+      expect(screen.getByTestId("video.editor.music")).toBeTruthy();
+      expect(screen.getByTestId("video.editor.voice")).toBeTruthy();
+    });
+
+    it("hands every sound to the soundtrack once it can play, and back to the separate ones when it stops answering", async () => {
+      const { onSourceLost } = mount(withTrack("ready"));
+      await settle();
+      const sound = screen.getByTestId("video.editor.soundtrack") as HTMLAudioElement;
+      expect(sound.getAttribute("src")).toBe("/soundtrack/tok-1");
+      // Loading: the separate sounds stay until it can play.
+      expect(screen.getByTestId("video.editor.music")).toBeTruthy();
+      fireEvent.canPlay(sound);
+      expect(screen.queryByTestId("video.editor.music")).toBeNull();
+      expect(screen.queryByTestId("video.editor.voice")).toBeNull();
+      // Its token ran out: the separate sounds are back at once, and a new plan is asked for.
+      fireEvent.error(sound);
+      expect(screen.getByTestId("video.editor.music")).toBeTruthy();
+      expect(screen.getByTestId("video.editor.voice")).toBeTruthy();
+      expect(onSourceLost).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps the soundtrack's URL across newer tokens of the same mix", async () => {
+      const { update } = mount(withTrack("ready"));
+      await settle();
+      update(withTrack("ready", "2"));
+      expect(screen.getByTestId("video.editor.soundtrack").getAttribute("src")).toBe("/soundtrack/tok-1");
+    });
+
+    it("plays the soundtrack alone at the playhead, never pulling its speed", async () => {
+      const clock = drive();
+      try {
+        const playhead = createPlayhead();
+        const { compositor, play } = mount(withTrack("ready"), playhead);
+        await settle();
+        const sound = screen.getByTestId("video.editor.soundtrack") as HTMLAudioElement;
+        Object.defineProperty(sound, "readyState", { configurable: true, value: 4 });
+        fireEvent.canPlay(sound);
+        const played = vi.mocked(HTMLMediaElement.prototype.play);
+        play(withTrack("ready"));
+        await settle();
+        clock.step(16);
+        expect(compositor.setPlaying).toHaveBeenLastCalledWith(true);
+        clock.step(500);
+        expect(played.mock.contexts).toContain(sound);
+        expect(sound.playbackRate).toBe(1);
+        expect(Math.abs(sound.currentTime - playhead.get())).toBeLessThan(0.3);
+      } finally {
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+      }
+    });
   });
 
   it("asks for a new plan when the compositor loses a source", async () => {

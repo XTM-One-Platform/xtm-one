@@ -668,17 +668,14 @@ function nearestPainted(spans, t) {
   return null;
 }
 
-// A video at the source time `t`: playing at the time map's rate, pulled in by its speed toward the host's
-// playhead (the one clock; a seek stalls the picture) and moved only past a gap no speed closes soon;
+// A video at the source time `t`: playing at the time map's rate, never pulled in by its speed (#3507: a pulled
+// speed is seen and heard as the film slowing down and speeding up), moved only past a gap of half a second;
 // paused, seeked exactly (the frame drawn waits for the seek of the one it shows).
 function drive(source, video, t, rate, audible, shown) {
   if (S.playing && rate > 0) {
     const base = rate * S.rate;
     const gap = video.seeking ? 0 : (t - video.currentTime) / base;
-    // Within a tenth of a second the video runs free: the host's playhead reads its clock off this video, so a
-    // pull there would only slow it down by the frame the playhead lags behind it.
-    const pull = Math.abs(gap) < 0.1 ? 0 : clamp(gap, -0.2, 0.2);
-    const r = clamp(base * (1 + pull), 0.0625, 16);
+    const r = clamp(base, 0.0625, 16);
     if (Math.abs(video.playbackRate - r) > 0.01) video.playbackRate = r;
     video.muted = S.muted || !audible;
     video.volume = clamp(source.volume * envelopeAt(source.duck, S.T), 0, 1);
@@ -723,8 +720,9 @@ function previewSource(parent, sc) {
 
 // A pooled video's part in the read-ahead (`prepareAhead`), from `first`, the source time it shows first:
 // `prime` sends it there, built ahead, so it is decoded before it comes on screen; `want(turn)` (`turn`: a load slot
-// is free) loads its first PRIME_S and answers whether that took a slot; `rest` takes a video out of the window back
-// to its metadata, so a take the playhead left (a seek back, a scene played) stops taking the link.
+// is free) loads its first PRIME_S and answers whether that took a slot; `rest` takes a video out of the window that
+// has no frame yet back to its metadata, so a take the playhead left before it loaded stops taking the link. One that
+// holds a frame keeps its data (#3507: a take put back to metadata and asked again blinked at its scene boundary).
 function readAhead(source, first) {
   const video = source.video;
   source.first = first;
@@ -736,7 +734,7 @@ function readAhead(source, first) {
     source.prime();
     return true;
   };
-  source.rest = () => { if (!source.active && video.paused && video.preload === 'auto') video.preload = 'metadata'; };
+  source.rest = () => { if (!source.active && video.paused && video.readyState < 2 && video.preload === 'auto') video.preload = 'metadata'; };
   return source;
 }
 

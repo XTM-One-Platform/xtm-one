@@ -361,10 +361,12 @@ def still_under(
     take: Any,
     spoken: tuple[float, float],
     told: Sequence[tuple[float, float]] = (),
+    tail: tuple[float, float] | None = None,
 ) -> tuple[float, float, float]:
     """``(all, longest, from)``: the seconds of still screen of a planned recording scene while its narration speaks -
     *spoken*, in seconds of the scene -, the longest stretch at once and where it starts. *told* (:func:`described`):
-    the spans a cue describes the hold of its step, never still."""
+    the spans a cue describes the hold of its step, never still. *tail*: the real-time tail the scene keeps
+    (``timeline.tail_window``), footage shown playing, never still."""
     from app.services.video_studio.timeline import map_inverse
 
     points = [tuple(point) for point in planned.get("time_map") or []]
@@ -378,6 +380,8 @@ def still_under(
     ]
     moving += cursor_moves((planned.get("cursor") or {}).get("samples") or [])
     moving += [(float(a), float(b)) for a, b in told if b > a]
+    if tail is not None:
+        moving.append((float(tail[0]), float(tail[1])))
     lo, hi = max(0.0, spoken[0]), min(length, spoken[1])
     still, longest, since, cursor = 0.0, 0.0, lo, lo
     for start, end in _merge(moving):
@@ -405,11 +409,13 @@ def dead_air_in(
     take: Any,
     spoken: tuple[float, float] | None,
     said: Sequence[tuple[float, float]] | None = None,
+    tail: tuple[float, float] | None = None,
 ) -> tuple[float, float]:
     """``(longest, from)``: the longest stretch of a planned recording scene whose screen is still - the cursor
     still, the page unchanged - while no narration speaks (*spoken*, in seconds of the scene, ``None``: none), and
     where it starts. *said*, the scene's placed narration cues in seconds of the scene, replaces *spoken* when
-    given: the silence between two cues is not speech (#3390 review)."""
+    given: the silence between two cues is not speech (#3390 review). *tail*: the real-time tail the scene keeps
+    (``timeline.tail_window``), an animation played on purpose, never dead air."""
     from app.services.video_studio.timeline import map_inverse
 
     points = [tuple(point) for point in planned.get("time_map") or []]
@@ -424,6 +430,8 @@ def dead_air_in(
     busy += cursor_moves((planned.get("cursor") or {}).get("samples") or [])
     voiced = list(said) if said else ([spoken] if spoken is not None else [])
     busy += [(float(a), float(b)) for a, b in voiced if b > a]
+    if tail is not None:
+        busy.append((float(tail[0]), float(tail[1])))
     longest, since, cursor = 0.0, 0.0, 0.0
     for start, end in _merge(busy):
         gap = min(start, length) - cursor
@@ -435,6 +443,14 @@ def dead_air_in(
     if length - cursor > longest:
         longest, since = length - cursor, cursor
     return round(max(0.0, longest), 2), round(since, 2)
+
+
+def _kept_tail(planned: dict, authored: Any) -> tuple[float, float] | None:
+    """The real-time tail recording scene *authored* keeps (``keep_tail_seconds``), in seconds of the scene."""
+    from app.services.video_studio.timeline import tail_window
+
+    points = [tuple(point) for point in planned.get("time_map") or []]
+    return tail_window(points, getattr(authored, "keep_tail_seconds", None))
 
 
 def report(
@@ -469,9 +485,10 @@ def report(
         local = (float(span[0]) - start, float(span[1]) - start) if span is not None else (0.0, 0.0)
         placed = list((cues or {}).get(sid) or ())
         told = described(take, placed, start, planned)
-        still, longest, since = still_under(planned, take, local, told) if span is not None else (0.0, 0.0, 0.0)
+        tail = _kept_tail(planned, authored)
+        still, longest, since = still_under(planned, take, local, told, tail) if span is not None else (0.0, 0.0, 0.0)
         said = [(float(cue.start) - start, float(cue.end) - start) for cue in placed]
-        dead, dead_from = dead_air_in(planned, take, local if span is not None else None, said)
+        dead, dead_from = dead_air_in(planned, take, local if span is not None else None, said, tail)
         late = max((float(getattr(cue, "overrun", 0.0) or 0.0) for cue in placed), default=0.0)
         scenes.append(ScenePace(sid, round(end - start, 2), still, longest, since, dead, dead_from, round(late, 2)))
     bound = longest_scene_bound(spec)

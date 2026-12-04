@@ -76,6 +76,7 @@ from app.api.v1 import (
     ctem_signals,
     custom_dashboards,
     custom_tool_sources,
+    custom_tool_versions,
     custom_tools,
     dashboard_public,
     dashboard_widget_packs,
@@ -2132,6 +2133,15 @@ async def _do_all_startup_work() -> None:
         await refresh_vault_providers()
     except Exception:
         logger.exception("Could not read the vault providers at startup; the next refresh retries")
+    # The model catalog (LiteLLM's model map, read from GitHub by the scheduler)
+    # before traffic: the router classifies models and the agent loop sizes
+    # its budgets from it. The loop below keeps it current.
+    from app.llm.model_catalog import refresh_model_catalog
+
+    try:
+        await refresh_model_catalog()
+    except Exception:
+        logger.exception("Could not read the model catalog at startup; the next refresh retries")
     _security_options_refresh_task = asyncio.create_task(run_security_options_refresh_loop())
 
     # The IPv6 rate-limit key in use, a value stored in Settings > Access and security
@@ -4571,6 +4581,9 @@ application.include_router(
 )
 application.include_router(
     custom_tools.router, prefix="/api/v1/custom-tools", tags=["custom-tools"]
+)
+application.include_router(
+    custom_tool_versions.router, prefix="/api/v1/custom-tools", tags=["custom-tools"]
 )
 application.include_router(
     custom_tool_sources.router,

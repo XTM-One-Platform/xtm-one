@@ -28,7 +28,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  */
 import { useState, type ReactNode } from "react";
 import { Icon, type IconName } from "@filigran/design-system";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 
 import { DecisionCard, type DecisionAnswer, type DecisionView } from "@/components/decisions/DecisionCard";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
@@ -97,6 +97,7 @@ function firstRow(): HTMLElement | null {
 
 function DecisionDialog({ row, onClose }: { row: WaitingDecision; onClose: () => void }) {
   const { t_i18n } = useFormatter();
+  const { pathname, search } = useLocation();
   const { toast } = useToast();
   const answer = useAnswerDecision();
   // The answer resumes an agent: with AI off the card is read-only and says why (FR-018).
@@ -139,6 +140,8 @@ function DecisionDialog({ row, onClose }: { row: WaitingDecision; onClose: () =>
           {/* The run, flow or item stays a link under the card. */}
           <Link
             to={row.link}
+            // Back on the source's page returns to this list, with its filters (#2471).
+            state={{ backTo: `${pathname}${search}`, backLabel: "Back to Work Items" }}
             className="inline-flex items-center gap-1 rounded-sm content-compact text-accent hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus"
             data-testid="waiting-decision-source-link"
           >

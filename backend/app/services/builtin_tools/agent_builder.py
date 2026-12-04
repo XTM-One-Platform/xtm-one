@@ -11811,6 +11811,7 @@ def build_agent_builder_tool(
     ) -> str:
         from app.core.database import async_session as _builder_session
         from app.models.custom_tool import CustomTool
+        from app.services.custom_tool_versioning import record_custom_tool_version
 
         disabled = _custom_tools_disabled()
         if disabled:
@@ -11853,6 +11854,7 @@ def build_agent_builder_tool(
             )
             _db.add(tool)
             try:
+                await record_custom_tool_version(_db, tool, author_id=uid)
                 await _db.commit()
             except Exception:
                 logger.exception(
@@ -11879,6 +11881,7 @@ def build_agent_builder_tool(
     ) -> str:
         from app.core.database import async_session as _builder_session
         from app.models.custom_tool import CustomTool
+        from app.services.custom_tool_versioning import record_custom_tool_version
 
         disabled = _custom_tools_disabled()
         if disabled:
@@ -11923,6 +11926,8 @@ def build_agent_builder_tool(
                 synced_err := await source_managed_custom_tool_error(_db, tool)
             ):
                 return f"{synced_err}."
+            # A tool without history keeps what this edit replaces.
+            await record_custom_tool_version(_db, tool, author_id=None)
 
             updated: list[str] = []
             # Free-text fields: whitespace-only = "leave unchanged", stored
@@ -11952,6 +11957,7 @@ def build_agent_builder_tool(
             if not updated:
                 return "No fields to update. Provide at least one field."
             try:
+                await record_custom_tool_version(_db, tool, author_id=uid)
                 await _db.commit()
             except Exception:
                 logger.exception(

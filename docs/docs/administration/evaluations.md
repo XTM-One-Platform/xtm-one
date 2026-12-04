@@ -144,6 +144,8 @@ Both are fixed once the bare model is added: to try another setup, add another b
 
 The model is reached through the providers the platform uses, not through a vendor's chat application, which adds its own instructions and tools: a bare model measures the model, not the application.
 
+A bare model and `LLM Only` ask for each answer with the model's maximum output, as `Full Loop with Tools` does. Some providers refuse a request when the prompt and that maximum together exceed the model's context window: the entry then fails with the provider's message. Lower that model's maximum output on its provider configuration (the `max_output_tokens` field of the provider settings API) and run again.
+
 #### Imported answers
 
 To measure the chat application itself (ChatGPT, Claude, Gemini, as people use them), add a subject with the `Imported answers` kind, then select `Import answers` on it. The dialog lists each entry's prompt and the names of its files: give them to the application as a person would, paste each answer, and say where the answers come from (for example `ChatGPT app, GPT-5`). `Import and score` stores the answers as one run, named after that label, and scores it like any other run: the same judge and metrics, and it can be the `Baseline`. An entry left empty is left out of the run, which shows how many entries were answered.
@@ -213,7 +215,7 @@ Some entries are measured but left out of the scores, and the run says how many 
 
 - **Execution anomalies**: an entry that failed with a transient provider error (an overload, a rate limit, a server error) or that the platform could not run. They say nothing about the agent: re-run them.
   - An agent with `Skip LLM` whose `Prepare tool` or `Finalize tool` refused or returned an error (no input, no licence, an integration without a base URL) is one the platform could not run. The entry shows the tool's message; fix the configuration and run again. Its answer is never reused.
-  - An answer of a bare model or of `LLM Only` cut at its first output budget is asked again with all the room the model has. Still cut there, it is not one the platform could not run: the model answered, too long for its own limit, so the entry fails and counts as 0.
+  - An answer of a bare model or of `LLM Only` is asked for once, with all the output room the model has. Cut there, it is not one the platform could not run: the model answered, too long for its own limit, so the entry fails and counts as 0.
   - An entry whose answer still came although some of the model calls made for it were refused (a tool that went on without them: the provider rejected the key or its spending limit is spent, or a quota or licence stopped them) is one the platform could not run properly: the answer measures the refusal, not the model. It is still judged and scored, for information only: the entry is marked `For information only`, its judge score shown in parentheses, and the comparisons draw it faded on a dashed line, in no figure. Fix the key or the budget and run it again.
 - **Judge failures**: a verdict the judge could not deliver, or cut at its output budget. The entry keeps its other metrics.
 - An entry with no value for a counted metric is left out of that metric, and the run lists the reasons.

@@ -254,8 +254,17 @@ _CTEM_CASE_KEYS = (
     # unless an active use-case fleet takes the case's path.
     "owner_fleet",
 )
-#: ctem_case.validation_finished adds the OpenAEV delivery it reports (#918).
-_CTEM_CASE_VALIDATION_KEYS = (*_CTEM_CASE_KEYS, "openaev.event", "openaev.resource_type", "openaev.resource_id")
+#: ctem_case.validation_finished adds the OpenAEV delivery it reports (#918) and the window it closes (#3620).
+_CTEM_CASE_VALIDATION_KEYS = (
+    *_CTEM_CASE_KEYS,
+    "openaev.event",
+    "openaev.resource_type",
+    "openaev.resource_id",
+    "simulation_id",
+    "scenario_id",
+)
+#: ctem_case.validation_started: the declared window of a validation or re-test run (#3620).
+_CTEM_CASE_WINDOW_KEYS = (*_CTEM_CASE_KEYS, "simulation_id", "scenario_id", "agent_ids", "launched_by.agent_id")
 #: A CTEM signal event carries the signal id and its routing only (#1409): the run reads the
 #: read the signal with list_ctem_signals signal_id, under its own permissions.
 _CTEM_SIGNAL_KEYS = (
@@ -557,12 +566,26 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
         ),
         "filter_keys": _CTEM_CASE_KEYS,
     },
+    "ctem_case.validation_started": {
+        "description": (
+            "A CTEM validation or re-test simulation was launched in OpenAEV (manage_openaev_scenario launch, "
+            "services/ctem_validation_window.py, #3620): the declared activity window, once per case waiting on "
+            "the scenario or simulation, else once with case_id null; also written on the case history "
+            "(validation_window). Match an EDR alert to it by device and time. Payload: the case fields (or "
+            "case_id null), simulation_id, scenario_id, platform_url, assets [{id, name, hostname, agent_ids}], "
+            "agent_ids, started_at, planned_end (UTC), launched_by {agent_id, run_id}. Heard only by readers of "
+            "the case; a caseless window by holders of a CTEM right."
+        ),
+        "filter_keys": _CTEM_CASE_WINDOW_KEYS,
+    },
     "ctem_case.validation_finished": {
         "description": (
             "An OpenAEV result a CTEM case waits on arrived (a simulation it references finished, a finding it "
             "holds changed or was deleted; services/ctem_openaev_events.py), once per case and occurrence: read "
             "the result and write it on the case with record_ctem_case_validation. Payload: the case fields and "
-            "openaev {event, resource_type, resource_id, platform_url}. Heard only by readers of the case."
+            "openaev {event, resource_type, resource_id, platform_url}; for a simulation whose launch declared "
+            "its window (#3620) also simulation_id, scenario_id, assets, started_at and finished_at, and raised "
+            "with case_id null for a caseless launch. Heard only by readers of the case."
         ),
         "filter_keys": _CTEM_CASE_VALIDATION_KEYS,
     },
@@ -637,6 +660,7 @@ VIEWER_CHECKED_EVENTS: frozenset[str] = frozenset(
         "ctem_case.resolved",
         "ctem_case.sla_breached",
         "ctem_case.stalled",
+        "ctem_case.validation_started",
         "ctem_case.validation_finished",
         "ctem_case.retest_requested",
         "ctem_signal.recorded",
@@ -1768,12 +1792,17 @@ def object_identities(sub: Subscription) -> set[str]:
 async def user_reads_object(user_id: str, payload: Mapping[str, Any]) -> bool:
     """Whether *user_id* reads the object of a viewer-checked event; any failure refuses."""
     kind = payload.get("object_type")
-    if kind not in ("ctem_case", "ctem_signal"):
+    if kind not in ("ctem_case", "ctem_signal", "openaev_simulation"):
         return False  # a viewer-checked event of no known object reaches no one
     from app.core.database import async_session
 
     try:
         async with async_session() as db:
+            if kind == "openaev_simulation":
+                # A caseless validation window (#3620): no case decides its readers, a CTEM right does.
+                from app.services import ctem_access
+
+                return await ctem_access.level(db, str(user_id)) is not None
             if kind == "ctem_signal":
                 from app.services.ctem_signals import user_reads_signal
 

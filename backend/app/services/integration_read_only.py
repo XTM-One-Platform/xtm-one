@@ -276,6 +276,14 @@ def read_only_refusal(tool_name: str, integration_label: str) -> str:
     )
 
 
+def read_only_withheld_reason(integration_label: str) -> str:
+    """Why ``load_tools`` cannot load a write tool of a read-only binding (#3610)."""
+    return (
+        f"the binding to {integration_label} is read-only for this agent: its owner "
+        "can make it writable (integration_read_only)"
+    )
+
+
 def withhold_write_tools(
     defs: list[ToolDefinition],
     executor: CallableToolExecutor,
@@ -305,6 +313,7 @@ def withhold_write_tools(
             if definition.writes
             or (not definition.read_only and integration_tool_access(definition.base_name or definition.name) != "read")
         },
+        reason=read_only_withheld_reason(integration_label),
     )
 
 
@@ -312,12 +321,15 @@ def withhold_tools(
     defs: list[ToolDefinition],
     executor: CallableToolExecutor,
     refusals: Mapping[str, str],
+    *,
+    reason: str | None = None,
 ) -> list[ToolDefinition]:
     """Drop the definitions named in *refusals* and answer a call to each by name with its message.
 
     The refusal is recorded on *executor* by name (``CallableToolExecutor.refuse``),
     so the composite and the scoped executor that never offered the tool answer
-    a call to it with this message rather than "not available".
+    a call to it with this message rather than "not available", and ``load_tools``
+    names it withheld with *reason* (the message itself without one).
     """
     kept: list[ToolDefinition] = []
     for definition in defs:
@@ -325,7 +337,7 @@ def withhold_tools(
         if message is None:
             kept.append(definition)
             continue
-        executor.refuse(definition.name, message)
+        executor.refuse(definition.name, message, reason=reason)
     return kept
 
 

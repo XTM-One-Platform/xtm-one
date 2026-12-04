@@ -29,6 +29,11 @@ describe("the fallback model card", () => {
     expect(screen.queryByText("Automatic")).toBeNull();
   });
 
+  it("flags a retiring marked model (#3624)", () => {
+    card(null, { ...GATEWAY_FALLBACK, deprecated: true });
+    expect(screen.getByText("Being retired by its provider")).toBeTruthy();
+  });
+
   it("says the provider defaults are used when nothing is marked", () => {
     card(null, null);
     expect(screen.getByText("Provider defaults")).toBeTruthy();

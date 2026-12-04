@@ -79,6 +79,7 @@ from app.services.assignment_pause import (
 from app.services.audit import log_audit
 from app.services.builtin_tools.filtering import fold_unbound_instance_scopes
 from app.services.company_managed_writes import portable_coordination_access
+from app.services.custom_tool_versioning import record_custom_tool_version
 from app.services.element_scope import normalize_scope_enforcement
 from app.services.variable_resolver import rewrite_variable_ids
 
@@ -743,6 +744,7 @@ async def create_agent_from_bundle(
         )
         db.add(tool)
         await db.flush()
+        await record_custom_tool_version(db, tool, author_id=user.id, commit_message="Imported")
         new_tool_ids.append(str(tool.id))
 
     # --- MCP Servers ---

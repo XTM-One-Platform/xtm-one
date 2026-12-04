@@ -72,6 +72,12 @@ describe("the speech card", () => {
     expect(screen.getByText("Automatic")).toBeTruthy();
   });
 
+  it("flags a retiring model in use (#3624)", () => {
+    state.inUse = { image: null, speech: { ...GATEWAY_TTS, deprecated: true, retires_at: "2027-01-06T00:00:00Z" } };
+    speech({});
+    expect(screen.getByText("Retires on Jan 6, 2027")).toBeTruthy();
+  });
+
   it("says auto when nothing can speak", () => {
     state.inUse = { image: null, speech: null };
     speech({});
@@ -96,6 +102,17 @@ describe("the image card", () => {
     expect(screen.getByText("Image Provider: OpenAI")).toBeTruthy();
     expect(screen.getByText("Active")).toBeTruthy();
     expect(screen.queryByText("gemini-3-pro-image-preview")).toBeNull();
+  });
+
+  it("flags a retiring model in use, never the saved one (#3624)", () => {
+    const retiring = { ...GATEWAY_IMAGE, deprecated: true, retires_at: "2027-01-06T00:00:00Z", replacement: "gpt-image-3" };
+    const { unmount } = renderWithProviders(
+      <ImageModelSummary model={null} providerName={null} inUse={retiring} providers={[]} />,
+    );
+    expect(screen.getByText("Retires on Jan 6, 2027, replaced by gpt-image-3")).toBeTruthy();
+    unmount();
+    renderWithProviders(<ImageModelSummary model="gpt-image-2" providerName="OpenAI" inUse={retiring} providers={[]} />);
+    expect(screen.queryByText(/Retires on/)).toBeNull();
   });
 
   it("says none is selected when nothing can make images", () => {

@@ -73,6 +73,7 @@ from app.llm.provider_access import (
     provider_routing,
 )
 from app.llm.router import (
+    AllProvidersFailedError,
     FailoverLLMProvider,
     get_llm_for_user,
     select_provider_configs,
@@ -97,6 +98,8 @@ from app.services.langfuse_tracing import (
     reset_current_trace_ctx,
     set_current_trace_ctx,
     trace_llm_call,
+    usage_parts,
+    usage_token_totals,
 )
 from app.services.langfuse_tracing import end_trace as _end_langfuse_trace
 from app.services.vault import reveal_field
@@ -938,6 +941,16 @@ def _map_anthropic_stop(reason: str | None) -> str:
     return "stop"
 
 
+def _client_usage(usage: dict | None) -> dict | None:
+    """The usage an OpenAI-format client reads. A failover's legs kept apart
+    (``usage_parts``) may report in two conventions, so the client gets their
+    normalised totals instead of a flat sum it would misread."""
+    if not usage_parts(usage):
+        return usage
+    prompt, completion = usage_token_totals(usage)
+    return {"prompt_tokens": prompt, "completion_tokens": completion, "total_tokens": prompt + completion}
+
+
 def _model_declined(exc: Exception) -> bool:
     """True when *exc* is a model's decline, raised by the provider or ending a
     failover chain: the ``content_filter`` the Anthropic bridge answers, never
@@ -1521,7 +1534,11 @@ async def _proxy_via_provider_chat(
         result = ChatResponse(
             content="",
             model=effective_model_name,
-            usage=exc.usage if isinstance(exc, ModelDeclinedError) else {},
+            usage=(
+                exc.usage if isinstance(exc, ModelDeclinedError)
+                else exc.declined_usage if isinstance(exc, AllProvidersFailedError)
+                else {}
+            ),
         )
 
     content = result.content or ""
@@ -1546,7 +1563,7 @@ async def _proxy_via_provider_chat(
                 ),
             }
         ],
-        "usage": usage_dict
+        "usage": _client_usage(usage_dict)
         or {
             "prompt_tokens": 0,
             "completion_tokens": 0,

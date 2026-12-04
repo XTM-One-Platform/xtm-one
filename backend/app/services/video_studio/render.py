@@ -293,8 +293,15 @@ DUPLICATE_LOGO_PLACE_SECONDS = 30.0
 #: The wall-clock seconds the copy of that place beside the render may take: a slow store costs that copy only.
 DUPLICATE_LOGO_PLACE_STORE_SECONDS = 30.0
 #: The duplicate logo pass reads this many footage samples at once at most, never more than the CPUs the worker
-#: gives it (:func:`_cpus`): each sample's matching runs in its own thread, the FFTs freeing the GIL (issue #3451).
+#: gives it (:func:`_cpus`): each sample's matching runs in its own thread, the FFTs freeing the GIL (issue #3451),
+#: only while that pays on the worker (:class:`_SamplePace`).
 DUPLICATE_LOGO_WORKERS = 4
+#: Samples read together must each cost under this share of a sample read alone to stay read together: on a worker
+#: whose threads contend for its cores (the FFTs' own memory traffic, a CPU quota), four at once were measured slower
+#: than one at a time (#3451 reopened, about 1.5 s a sample on build 8bdeef1).
+DUPLICATE_LOGO_TOGETHER_GAIN = 0.8
+#: The first samples read alone before the pace is measured: the first ones transform the marks for the pass.
+DUPLICATE_LOGO_WARM_SAMPLES = 1
 #: A sampled step says its time left once this many samples were read at its own pace.
 SAMPLES_PACE_MIN = 2
 
@@ -2835,6 +2842,10 @@ def scene_window(effective: dict, scene_id: str, full: dict) -> tuple[dict, int]
     the window reaches its start or its end. A music file or an AI track
     starts where it plays at that point of the whole video (*full*: the whole
     video's planned document); a built-in score is composed for the window.
+    A score (``music.cues``) keeps the cue playing where the window starts,
+    re-anchored on the window's first scene and started where it plays at that
+    point of the whole video, and the cues that start inside the window
+    (:func:`window_cues`).
     """
     scenes = list(effective.get("scenes") or [])
     ids = [scene.get("id") for scene in scenes]
@@ -2850,12 +2861,50 @@ def scene_window(effective: dict, scene_id: str, full: dict) -> tuple[dict, int]
         window["fade_out"] = False
     music = window.get("music")
     planned = {scene.get("id"): scene for scene in full.get("scenes") or []}
-    if isinstance(music, dict) and (music.get("music_id") or music.get("file_id")) and first > 0:
+    if isinstance(music, dict) and music.get("cues"):
+        music["cues"] = window_cues(music["cues"], ids, first, end, planned)
+    elif isinstance(music, dict) and (music.get("music_id") or music.get("file_id")) and first > 0:
         offset = float((planned.get(ids[first]) or {}).get("start") or 0.0)
         music["start"] = round(min(600.0, float(music.get("start") or 0.0) + offset), 3)
         if music.get("ending") == "natural":
             music["ending"] = "fade"
     return window, index - first
+
+
+def window_cues(cues: list, ids: list, first: int, end: int, planned: dict) -> list:
+    """The music cues of a scene preview's window ``ids[first:end]``, resolved on the whole video first.
+
+    The cue playing where the window starts (the last cue whose scene comes at
+    or before the window's first scene; the first cue plays from the video's
+    start whatever scene it names) is re-anchored on the window's first scene,
+    a music file or an AI track started where it plays at that point of the
+    whole video (*planned*: the whole video's planned scenes by id). The cues
+    whose scene is inside the window follow as written; the cues before and
+    after it are left out. So the window plays the same bars at the same
+    place as the whole render, and never names a scene it does not hold.
+    """
+    order = {scene_id: position for position, scene_id in enumerate(ids)}
+    listed = [cue for cue in cues if isinstance(cue, dict) and cue.get("from_scene") in order]
+    if not listed:
+        return copy.deepcopy([cue for cue in cues if isinstance(cue, dict)])
+    playing = 0
+    for number, cue in enumerate(listed):
+        if order[cue["from_scene"]] <= first:
+            playing = number
+    kept = [copy.deepcopy(listed[playing])]
+    kept += [copy.deepcopy(cue) for cue in listed[playing + 1 :] if first < order[cue["from_scene"]] < end]
+    opening = kept[0]
+    if first > 0:
+        began = 0.0 if playing == 0 else float((planned.get(listed[playing]["from_scene"]) or {}).get("start") or 0.0)
+        into = max(float((planned.get(ids[first]) or {}).get("start") or 0.0) - began, 0.0)
+        if not opening.get("track"):
+            opening["start"] = round(min(600.0, float(opening.get("start") or 0.0) + into), 3)
+        # Already playing (or crossfading in) in the whole video: no fade from silence where the window opens.
+        opening["fade_in"] = 0.0
+    opening["from_scene"] = ids[first]
+    if end < len(ids) and kept[-1].get("ending") == "natural":
+        kept[-1]["ending"] = "fade"
+    return kept
 
 
 def window_times(document: dict, target: int) -> tuple[float, float, float, float]:
@@ -3115,6 +3164,44 @@ class DuplicateLogoPlace:
             )
 
 
+class _SamplePace:
+    """How many samples the duplicate logo pass reads at once (issue #3451 reopened): the first
+    :data:`DUPLICATE_LOGO_WARM_SAMPLES` alone, then one more alone, its time the pace of a sample read alone, then a
+    batch of *most* together; the batches stay that size only when each of their samples costs under
+    :data:`DUPLICATE_LOGO_TOGETHER_GAIN` of one read alone, else the pass reads one at a time."""
+
+    def __init__(self, most: int) -> None:
+        self.most = max(1, int(most))
+        self.workers = 1
+        self.warm = DUPLICATE_LOGO_WARM_SAMPLES
+        self.alone: float | None = None
+        self.together: float | None = None
+
+    def took(self, count: int, seconds: float) -> None:
+        """A batch of *count* samples read in *seconds* of wall clock."""
+        if self.most == 1 or self.together is not None or count < 1:
+            return
+        each = seconds / count
+        if self.warm > 0:
+            self.warm -= count
+            return
+        if self.alone is None:
+            self.alone = each
+            self.workers = self.most
+            return
+        if count < self.most:
+            return  # the last, shorter batch says nothing of the pace of a full one
+        self.together = each
+        self.workers = self.most if each < self.alone * DUPLICATE_LOGO_TOGETHER_GAIN else 1
+        logger.info(
+            "Duplicate logo pass: %.2f s a sample alone, %.2f s a sample %d at once: reads %d at a time",
+            self.alone,
+            each,
+            self.most,
+            self.workers,
+        )
+
+
 @dataclass
 class _LogoReading:
     """What the duplicate logo pass read on one footage sample: the brand places kept (the watermark among them on a
@@ -3192,6 +3279,7 @@ def _read_logo_sample(
     marks: dict[str, Any],
     marks_key: str,
     *,
+    templates: logos.MarkTemplates | None = None,
     watermarked: bool,
     drawn_mark: Any,
     corner: str,
@@ -3211,7 +3299,7 @@ def _read_logo_sample(
     cached = _cached_reading(cache)
     if cached is not None:
         return cached
-    places = logos.brand_marks_on(frame, marks)
+    places = logos.brand_marks_on(frame, marks, templates=templates)
     seen = False
     if watermarked:
         mark_place = logos.watermark_on(frame, drawn_mark, corner, design_height=design_height)
@@ -3357,7 +3445,9 @@ async def _duplicate_logos(
         first_of.setdefault(id(wanted[number][0]), number)
     marks_key = _marks_digest(marks)
     readings: dict[int, _LogoReading] = {}
-    workers = max(1, min(DUPLICATE_LOGO_WORKERS, resources.cpu_budget()))
+    # The marks transformed at each size once for the whole pass, not once a sample (#3451 reopened).
+    templates = logos.MarkTemplates()
+    pace = _SamplePace(max(1, min(DUPLICATE_LOGO_WORKERS, resources.cpu_budget())))
 
     def wanted_read(number: int) -> bool:
         scene = wanted[number][0]
@@ -3366,10 +3456,12 @@ async def _duplicate_logos(
         return id(scene) not in brandless or first_of[id(scene)] == number
 
     async def read_ahead(start: int) -> None:
-        """The next samples from *start* of *todo* read at once, one thread each (the FFTs free the GIL)."""
-        batch = [number for number in todo[start:] if number not in readings and wanted_read(number)][:workers]
+        """The next samples from *start* of *todo* read at once, one thread each, as many as :class:`_SamplePace`
+        finds pays on this worker."""
+        batch = [number for number in todo[start:] if number not in readings and wanted_read(number)][: pace.workers]
         if not batch:
             return
+        began = time.monotonic()
         got = await asyncio.gather(
             *(
                 asyncio.to_thread(
@@ -3377,6 +3469,7 @@ async def _duplicate_logos(
                     pictures[number],
                     marks,
                     marks_key,
+                    templates=templates,
                     watermarked=logos.scene_watermarked(document, wanted[number][0]) and drawn_mark is not None,
                     drawn_mark=drawn_mark,
                     corner=corner,
@@ -3386,6 +3479,7 @@ async def _duplicate_logos(
                 for number in batch
             )
         )
+        pace.took(len(batch), time.monotonic() - began)
         readings.update(zip(batch, got, strict=True))
 
     async def keep(next_frame: int) -> None:

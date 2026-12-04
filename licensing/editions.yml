@@ -147,6 +147,7 @@ ee:
   - backend/app/api/v1/browser_profiles.py
   - backend/app/api/v1/channel_bots.py
   - backend/app/api/v1/custom_tool_sources.py
+  - backend/app/api/v1/custom_tool_versions.py
   - backend/app/api/v1/custom_tools.py
   - backend/app/api/v1/datasets.py
   - backend/app/api/v1/decision_model.py
@@ -655,6 +656,7 @@ ee:
   - frontend/src/pages/PollVote.tsx
   - frontend/src/pages/Operations.*
   - frontend/src/pages/Tasks.tsx
+  - frontend/src/pages/WorkItemDetail.tsx
   - frontend/src/pages/operations/**
   - frontend/src/pages/WorkspaceProject.tsx
   - frontend/src/pages/integration-detail/ActivityTab.tsx
@@ -804,8 +806,6 @@ third_party:
   - backend/app/agents/seed_data/skill_content/cti-*.md
   - backend/app/agents/seed_data/skill_resources/cti-*/**
   - backend/app/agents/seed_data/licenses/**
-  # LiteLLM model prices and context windows, MIT (seed_data/NOTICE-model-prices.md).
-  - backend/app/agents/seed_data/model_prices_and_context_window.json
   # MISP galaxy (CC0-1.0 / BSD-2-Clause) and OpenCTI datasets (Apache-2.0), derived data and
   # their license texts (stix_extraction/data/NOTICE.md).
   - backend/app/services/stix_extraction/data/*.json

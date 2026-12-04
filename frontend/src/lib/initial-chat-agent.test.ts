@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 
 import { CHAT_GENERAL_AGENT_PARAM } from "@/lib/constants";
-import { initialChatAgent } from "@/lib/utils";
+import { initialChatAgent, unavailableDefaultChatAgent } from "@/lib/utils";
 import type { Agent, User } from "@/types";
 
 const agent = (id: string, overrides: Partial<Agent> = {}) =>
@@ -34,5 +34,25 @@ describe("the agent a new chat starts with", () => {
     expect(start(null, "assignments")).toBe("assignments");
     expect(start(null, "off")).toBe("chat");
     expect(initialChatAgent({ agentParam: null, pendingAgent: CHAT_GENERAL_AGENT_PARAM }, user, agents, true, null)).toBeNull();
+  });
+});
+
+describe("a default chat agent that cannot open a new chat", () => {
+  const withDefault = (id: string | null) => ({ default_agent_id: id }) as User;
+  const notice = (id: string | null, linked: string | null = null) =>
+    unavailableDefaultChatAgent(withDefault(id), agents, false, linked);
+
+  it("is reported when deleted or out of the list, disabled, or closed to chat (#3360)", () => {
+    for (const id of ["retired", "off", "assignments"]) expect(notice(id)).toEqual({ fallback: null });
+  });
+
+  it("names the linked agent when one stands in for the General Assistant", () => {
+    expect(notice("retired", "chat")?.fallback?.id).toBe("chat");
+  });
+
+  it("says nothing for a usable default, no default, or while the agents load", () => {
+    expect(notice("chat")).toBeNull();
+    expect(notice(null)).toBeNull();
+    expect(unavailableDefaultChatAgent(withDefault("retired"), undefined, false, null)).toBeNull();
   });
 });

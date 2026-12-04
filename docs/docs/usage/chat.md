@@ -51,6 +51,10 @@ A conversation keeps its whole history whatever agent answers in it. To hand the
 - Only your own conversations in the web chat can be continued this way, between two answers. A Slack or Teams conversation is answered by the agent its channel routes to.
 - The agents offered are the ones you can start a conversation with: enabled and open to chat.
 
+A conversation whose agent you can no longer open - it was made private or is not shared with you - stays in your list and opens with its history. A notice above it offers `Continue with another agent`.
+
+When your [default web chat agent](my-profile.md#channels-bots-tab) is deleted, disabled, closed to chat or no longer visible to you, new chats open with the linked agent or the General Assistant instead, and a notice offers to change your default.
+
 When an agent is deleted, its conversations are kept. Its owner can name another agent to continue them (see [Agents](agents.md#delete-an-agent)); otherwise the conversation shows that its agent was deleted, and you continue it with an agent of yours the same way. The [Studios](presentations.md) offer the same action next to the conversation's agent (the arrows button).
 
 ## Ask an assistant about your earlier conversations

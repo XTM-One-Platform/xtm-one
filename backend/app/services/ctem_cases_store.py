@@ -24,8 +24,9 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import String, and_, cast, or_, select, text, update
+from sqlalchemy import String, and_, cast, func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.models.ctem_case import CLOSED_STATES, OPEN_STATES, CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.services import ctem_case_version_history as version_history
@@ -896,6 +897,88 @@ async def cancel_orphaned_close_work(
             db, case, state=case.state, actor=rules.SYSTEM_ACTOR, actor_kind="system", now=now, closed_at=closed_at
         )
         healed += 1
+    return healed
+
+
+def _request_key(column: Any) -> Any:
+    """SQL twin of the key ``open_evidence_requests`` matches a request on: trimmed, lower case, spaces folded."""
+    return func.lower(func.trim(func.regexp_replace(func.coalesce(column, ""), r"\s+", " ", "g")))
+
+
+async def answer_orphaned_evidence_requests(
+    db: AsyncSession, *, now: datetime | None = None, batch: int = ORPHAN_HEAL_BATCH
+) -> int:
+    """Answer the evidence requests a close left open on a closed case (#3589); answers how many cases were healed.
+
+    A case the platform closed after #3337 and before #3567 had its items cancelled and its
+    evidence requests left open, so no open item selects it for :func:`cancel_orphaned_close_work`.
+    A closed case whose newest ``state`` event is the platform's close (system actor, to its
+    current state) and whose request's newest event is ``open`` and at or before that close
+    (``state_since``) gets :func:`answer_open_evidence_requests` bounded by that close, as the
+    system actor: a request opened after the close is new and stays open, and never selects the
+    case. A case a person or an agent closed keeps its requests open, as :func:`cancel_on_close`
+    does, and is never selected. Idempotent: an answered request has a newer event. At most
+    *batch* cases per call. The caller commits.
+    """
+    now = now or datetime.now(UTC)
+    closed, later_state = aliased(CtemCaseEvent), aliased(CtemCaseEvent)
+    closed_by_platform = (
+        select(closed.id)
+        .where(
+            closed.case_id == CtemCase.id,
+            closed.kind == "state",
+            closed.to_value == CtemCase.state,
+            closed.actor == rules.SYSTEM_ACTOR,
+            ~select(later_state.id)
+            .where(later_state.case_id == closed.case_id, later_state.kind == "state", later_state.at > closed.at)
+            .exists(),
+        )
+        .exists()
+    )
+    opened, later = aliased(CtemCaseEvent), aliased(CtemCaseEvent)
+    newer = (
+        select(later.id)
+        .where(
+            later.case_id == opened.case_id,
+            later.kind == "evidence_request",
+            later.at > opened.at,
+            _request_key(later.reason) == _request_key(opened.reason),
+        )
+        .exists()
+    )
+    still_open = (
+        select(opened.id)
+        .where(
+            opened.case_id == CtemCase.id,
+            opened.kind == "evidence_request",
+            or_(opened.to_value.is_(None), opened.to_value != "answered"),
+            # A blank request is never listed open (``open_evidence_requests``): it would select forever.
+            _request_key(opened.reason) != "",
+            opened.at <= CtemCase.state_since,
+            ~newer,
+        )
+        .exists()
+    )
+    cases = (
+        (
+            await db.execute(
+                select(CtemCase)
+                .where(
+                    CtemCase.state.in_(CLOSED_STATES),
+                    CtemCase.state_since.is_not(None),
+                    closed_by_platform,
+                    still_open,
+                )
+                .limit(batch)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    healed = 0
+    for case in cases:
+        if await answer_open_evidence_requests(db, case, now=now, asked_before=rules.as_utc(case.state_since)):
+            healed += 1
     return healed
 
 

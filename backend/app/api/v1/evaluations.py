@@ -83,6 +83,7 @@ from app.api.v1.schemas.evaluation import (
     CreateExternalSubjectRequest,
     EvaluationChartResponse,
     EvaluationComparisonResponse,
+    EvaluationCostSummaryResponse,
     EvaluationDetailResponse,
     EvaluationFamilyConflict,
     EvaluationPackage,
@@ -157,6 +158,7 @@ from app.models.user import User
 from app.services.audit import log_audit
 from app.services.evaluation.aggregation import (
     counts_in_headlines,
+    evaluation_llm_cost,
     run_llm_costs,
     run_quality_figures,
 )
@@ -5993,6 +5995,28 @@ async def list_runs(
         response["llm_cost"] = asdict(cost) if cost else None
         responses.append(response)
     return responses
+
+
+@router.get("/{evaluation_id}/cost-summary", response_model=EvaluationCostSummaryResponse)
+async def get_cost_summary(
+    evaluation_id: str,
+    user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """The Overview's cost cards (:func:`evaluation_llm_cost`): the estimated LLM cost of
+    every finished run, the judge left out, as the Activity tab's Cost column adds it
+    up, and the last finished batch's against the one before. Nothing is read where
+    ``OBSERVABILITY_COST_DATA_ENABLED`` is off.
+    """
+    user_group_ids = await get_user_group_ids(db, user.id)
+    await _get_user_evaluation(
+        db, user.id, evaluation_id, user_group_ids, is_admin=user.is_admin
+    )
+    if cost_data_masked():
+        return {"masked": True, "total": None, "runs": 0, "last_batch": None, "previous_batch": None}
+    eid = parse_path_id(evaluation_id, not_found_detail="Evaluation not found")
+    summary = await evaluation_llm_cost(db, eid)
+    return {"masked": False, **asdict(summary)}
 
 
 # ---------------------------------------------------------------------------

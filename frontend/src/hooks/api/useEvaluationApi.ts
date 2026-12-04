@@ -32,6 +32,7 @@ import type {
   EntityListOptions,
   Evaluation,
   EvaluationChartResponse,
+  EvaluationCostSummary,
   EvaluationComparison,
   MetricCatalogEntry,
   EvaluationDetail,
@@ -828,6 +829,7 @@ export function useDeleteEvaluationRun() {
     meta: { suppressGlobalErrorToast: true },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["evaluation-runs"] });
+      qc.invalidateQueries({ queryKey: ["evaluation-cost-summary"] });
       // A placebo comparison's run takes its comparison with it.
       qc.invalidateQueries({ queryKey: ["placebo-comparisons"] });
     },
@@ -904,6 +906,7 @@ export function useDeleteAllEvaluationRuns() {
     onSuccess: (_d, evaluationId) => {
       qc.invalidateQueries({ queryKey: ["evaluation-runs"] });
       qc.invalidateQueries({ queryKey: ["evaluation-chart"] });
+      qc.invalidateQueries({ queryKey: ["evaluation-cost-summary", evaluationId] });
       qc.invalidateQueries({ queryKey: ["evaluations"] });
       qc.invalidateQueries({ queryKey: ["placebo-comparisons", evaluationId] });
     },
@@ -925,6 +928,20 @@ export function useEvaluationChart(evaluationId: string, range: string = DEFAULT
     queryKey: ["evaluation-chart", evaluationId, range],
     queryFn: () => api.get(`/evaluations/${evaluationId}/chart?range=${encodeURIComponent(range)}`),
     enabled: !!evaluationId,
+  });
+}
+
+/**
+ * The Overview's cost cards: the estimated LLM cost of every finished run, and the last
+ * finished batch's against the one before. Polled at the standard pace, so a batch that
+ * finishes while the Overview is open moves the cards.
+ */
+export function useEvaluationCostSummary(evaluationId: string) {
+  return useQuery<EvaluationCostSummary>({
+    queryKey: ["evaluation-cost-summary", evaluationId],
+    queryFn: () => api.get(`/evaluations/${evaluationId}/cost-summary`),
+    enabled: !!evaluationId,
+    refetchInterval: REFETCH_INTERVAL_STANDARD,
   });
 }
 

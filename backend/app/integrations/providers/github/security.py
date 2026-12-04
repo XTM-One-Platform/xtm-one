@@ -1,4 +1,4 @@
-"""GitHub security tools - code scanning, Dependabot, secret scanning + repo advisory reads."""
+"""GitHub security tools - code scanning, Dependabot, secret scanning, repo advisory reads + private reports."""
 
 from __future__ import annotations
 
@@ -34,6 +34,69 @@ _REPO_ADVISORY_SORTS = ("created", "updated", "published")
 _SORT_DIRECTIONS = ("asc", "desc")
 _MAX_ADVISORY_ITEMS = 10
 _MAX_ADVISORY_OUTPUT = 12_000
+
+# POST /repos/{owner}/{repo}/security-advisories/reports ("Privately report a security vulnerability").
+_REPORT_SEVERITIES = ("critical", "high", "medium", "low")
+_REPORT_ECOSYSTEMS = (
+    "rubygems",
+    "npm",
+    "pip",
+    "maven",
+    "nuget",
+    "composer",
+    "go",
+    "rust",
+    "erlang",
+    "actions",
+    "pub",
+    "other",
+    "swift",
+)
+_CWE_ID = re.compile(r"CWE-\d+", flags=re.IGNORECASE)
+_REPORT_PERMISSION_HINT = (
+    "grant the GitHub App or fine-grained token 'Repository security advisories: Write' on the "
+    "repository; a classic token needs 'repo' (or 'public_repo' for a public repository)."
+)
+
+
+def _report_disabled_error(repo: str, err: str) -> str:
+    return (
+        f"Error: private vulnerability reporting is off on {repo} (or the repository is not visible "
+        "to this account), so GitHub refused the report. A repository administrator enables it under "
+        f"Settings > Code security > Private vulnerability reporting. GitHub said: {err}"
+    )
+
+
+def _report_vulnerabilities(value: Any) -> tuple[list[dict[str, Any]], str | None]:
+    """The ``vulnerabilities`` body of a private report, validated, or an error."""
+    if value in (None, "", []):
+        return [], None
+    if not isinstance(value, list):
+        return [], "Error: 'vulnerabilities' must be a list of objects."
+    out: list[dict[str, Any]] = []
+    for index, item in enumerate(value):
+        where = f"vulnerabilities[{index}]"
+        if not isinstance(item, dict):
+            return [], f"Error: {where} must be an object."
+        package = item.get("package")
+        if not isinstance(package, dict):
+            return [], f"Error: {where}.package is required, as {{ecosystem, name}}."
+        ecosystem = str(package.get("ecosystem") or "").strip().lower()
+        if err := _choice_error(f"{where}.package.ecosystem", ecosystem, _REPORT_ECOSYSTEMS):
+            return [], err
+        entry: dict[str, Any] = {"package": {"ecosystem": ecosystem}}
+        if name := str(package.get("name") or "").strip():
+            entry["package"]["name"] = name
+        for key in ("vulnerable_version_range", "patched_versions"):
+            if text := str(item.get(key) or "").strip():
+                entry[key] = text
+        functions = item.get("vulnerable_functions")
+        if functions:
+            if not isinstance(functions, list):
+                return [], f"Error: {where}.vulnerable_functions must be a list of strings."
+            entry["vulnerable_functions"] = [str(f).strip() for f in functions if str(f).strip()]
+        out.append(entry)
+    return out, None
 
 
 def _normalize_ghsa_id(ghsa_id: Any) -> tuple[str, str | None]:
@@ -648,6 +711,92 @@ def register(
             ]
             return _common._truncate("\n".join(lines), _MAX_ADVISORY_OUTPUT)
 
+    async def report_github_private_vulnerability(
+        repo: str,
+        summary: str,
+        description: str,
+        severity: str = "",
+        cvss_vector_string: str = "",
+        cwe_ids: list[str] | None = None,
+        vulnerabilities: list[dict[str, Any]] | None = None,
+        start_private_fork: bool = False,
+    ) -> str:
+        """Privately report a vulnerability to a repository's maintainers (write).
+
+        The caller becomes the advisory's reporter: no security manager role is
+        needed, only private vulnerability reporting enabled on the repository.
+        """
+        owner, name, rerr = parse_repo(repo)
+        if rerr:
+            return rerr
+        summary = (summary or "").strip()
+        description = (description or "").strip()
+        if not summary or not description:
+            return "Error: 'summary' and 'description' are both required."
+        severity = (severity or "").strip().lower()
+        cvss_vector_string = (cvss_vector_string or "").strip()
+        if severity and cvss_vector_string:
+            return (
+                "Error: give 'severity' or 'cvss_vector_string', not both: GitHub derives the severity from the vector."
+            )
+        if severity and (err := _choice_error("severity", severity, _REPORT_SEVERITIES)):
+            return err
+        if cvss_vector_string and not cvss_vector_string.upper().startswith("CVSS:"):
+            return "Error: 'cvss_vector_string' must be a CVSS vector such as 'CVSS:3.1/AV:N/AC:L/...'."
+        cwes: list[str] = []
+        for cwe in cwe_ids or []:
+            value = str(cwe or "").strip()
+            if not _CWE_ID.fullmatch(value):
+                return f"Error: invalid CWE id '{value}'. Use the form 'CWE-79'."
+            cwes.append(value.upper())
+        affected, verr = _report_vulnerabilities(vulnerabilities)
+        if verr:
+            return verr
+        payload: dict[str, Any] = {"summary": summary, "description": description}
+        if severity:
+            payload["severity"] = severity
+        if cvss_vector_string:
+            payload["cvss_vector_string"] = cvss_vector_string
+        if cwes:
+            payload["cwe_ids"] = cwes
+        if affected:
+            payload["vulnerabilities"] = affected
+        if start_private_fork:
+            payload["start_private_fork"] = True
+        async with egress_client(timeout=30) as client:
+            resp, err = await _common.safe_request(
+                client,
+                "post",
+                f"{_BASE_URL}/repos/{owner}/{name}/security-advisories/reports",
+                _PROVIDER,
+                f"privately report a vulnerability in {repo}",
+                headers=_json_headers(headers),
+                json=payload,
+                expected_statuses={404, 422},
+            )
+            status = getattr(resp, "status_code", None)
+            if err:
+                disabled = status == 404 or (
+                    status == 422 and re.search(r"private vulnerability reporting|not enabled|disabled", err, re.I)
+                )
+                if disabled:
+                    return _report_disabled_error(repo, err)
+                return _common.with_permission_hint(err, _REPORT_PERMISSION_HINT)
+            advisory = resp.json() if resp is not None else {}
+            if not isinstance(advisory, dict):
+                advisory = {}
+            ghsa = advisory.get("ghsa_id") or "unknown"
+            return "\n".join(
+                [
+                    f"Private vulnerability report submitted to {owner}/{name}:",
+                    f"  GHSA: {ghsa}",
+                    f"  State: {advisory.get('state') or 'unknown'}",
+                    f"  Severity: {(advisory.get('severity') or 'not set').upper()}",
+                    f"  URL: {advisory.get('html_url') or 'n/a'}",
+                    f"Read it back with get_github_repository_security_advisory(repo='{owner}/{name}', ghsa_id='{ghsa}').",
+                ]
+            )
+
     async def manage_github_alert(
         repo: str,
         alert_type: str,
@@ -723,6 +872,7 @@ def register(
     executor.register("list_github_secret_scanning_alerts", list_github_secret_scanning_alerts)
     executor.register("list_github_repository_security_advisories", list_github_repository_security_advisories)
     executor.register("get_github_repository_security_advisory", get_github_repository_security_advisory)
+    executor.register("report_github_private_vulnerability", report_github_private_vulnerability)
     executor.register("manage_github_alert", manage_github_alert)
 
     _repo = {"type": "string", "description": "Repository in format owner/name"}
@@ -862,6 +1012,59 @@ def register(
             },
             source=_SOURCE,
             priority=0,
+        ),
+        ToolDefinition(
+            name="report_github_private_vulnerability",
+            description=(
+                "Privately report a vulnerability to a repository's maintainers (GitHub private vulnerability "
+                "reporting, must be on): a triage advisory with you as reporter. Never a public issue."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "repo": _repo,
+                    "summary": {"type": "string", "description": "Short summary"},
+                    "description": {"type": "string", "description": "Full description (Markdown)"},
+                    "severity": {
+                        "type": "string",
+                        "enum": list(_REPORT_SEVERITIES),
+                        "description": "Or cvss_vector_string, not both",
+                    },
+                    "cvss_vector_string": {"type": "string", "description": "CVSS vector, or severity"},
+                    "cwe_ids": {"type": "array", "items": {"type": "string"}, "description": "e.g. CWE-79"},
+                    "vulnerabilities": {
+                        "type": "array",
+                        "description": "Affected packages",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "package": {
+                                    "type": "object",
+                                    "properties": {
+                                        "ecosystem": {"type": "string", "enum": list(_REPORT_ECOSYSTEMS)},
+                                        "name": {"type": "string"},
+                                    },
+                                    "required": ["ecosystem"],
+                                },
+                                "vulnerable_version_range": {"type": "string"},
+                                "patched_versions": {"type": "string"},
+                                "vulnerable_functions": {"type": "array", "items": {"type": "string"}},
+                            },
+                            "required": ["package"],
+                        },
+                    },
+                    "start_private_fork": {
+                        "type": "boolean",
+                        "description": "Open a temporary private fork for the fix",
+                        "default": False,
+                    },
+                },
+                "required": ["repo", "summary", "description"],
+            },
+            source=_SOURCE,
+            priority=1,
+            # "report" is no verb the name classifier knows: declare the write.
+            writes=True,
         ),
         ToolDefinition(
             name="manage_github_alert",

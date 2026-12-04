@@ -44,7 +44,7 @@ import functools
 import hashlib
 import uuid
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import (
     APIRouter,
@@ -1671,27 +1671,36 @@ async def stream_music_bed(token: str) -> Response:
 
     try:
         claims, user_id = media.decode_music_token(token)
-        bed = music_tracks.Bed.from_claims(claims)
+        bed = music_tracks.bed_from_claims(claims)
     except (media.MediaTokenError, KeyError, TypeError, ValueError):
         raise _not_found() from None
-    file_id = None
+
+    async def _readable_file(db: Any, user: User, kind: str, ref: str) -> Any:
+        """The file one source plays, checked for *user*; 404 when it is not theirs to hear."""
+        if kind == "track":
+            if get_style(ref) is None:
+                raise _not_found()
+            return None
+        if kind == "music":
+            row = await db.get(VideoMusic, parse_path_id(ref, not_found_detail=_NOT_FOUND))
+            if row is None or not await projects.can_read_project_asset(db, "music", row, user) or not row.file_id:
+                raise _not_found()
+            return row.file_id
+        row = await db.get(FileAttachment, parse_path_id(ref, not_found_detail=_NOT_FOUND))
+        if row is None or not await can_read_file(row, user, db):
+            raise _not_found()
+        return row.id
+
+    file_id: Any = None
     async with async_session() as db:
         user = await db.get(User, user_id)
         if user is None:
             raise _not_found()
-        if bed.kind == "track":
-            if get_style(bed.ref) is None:
-                raise _not_found()
-        elif bed.kind == "music":
-            row = await db.get(VideoMusic, parse_path_id(bed.ref, not_found_detail=_NOT_FOUND))
-            if row is None or not await projects.can_read_project_asset(db, "music", row, user) or not row.file_id:
-                raise _not_found()
-            file_id = row.file_id
+        if isinstance(bed, music_tracks.ScoreBed):
+            # A score: every cue's source is checked for the reader, as a single bed's is.
+            file_id = [await _readable_file(db, user, cue.kind, cue.ref) for cue in bed.cues]
         else:
-            row = await db.get(FileAttachment, parse_path_id(bed.ref, not_found_detail=_NOT_FOUND))
-            if row is None or not await can_read_file(row, user, db):
-                raise _not_found()
-            file_id = row.id
+            file_id = await _readable_file(db, user, bed.kind, bed.ref)
     try:
         path = await music_tracks.preview_bed(bed, file_id)
     except (RuntimeError, encoder.EncoderError) as exc:
@@ -1908,6 +1917,36 @@ async def stream_voice(token: str) -> Response:
         path = await voice.preview_audio(digest)
     except encoder.EncoderError as exc:
         raise HTTPException(status_code=503, detail=f"The narration could not be prepared: {exc}"[:300]) from None
+    if path is None:
+        raise _not_found()
+    return FileResponse(
+        path,
+        media_type="audio/mp4",
+        headers={"Cache-Control": "private, max-age=2700", "X-Content-Type-Options": "nosniff"},
+    )
+
+
+@router.get("/soundtrack/{token}")
+async def stream_soundtrack(token: str) -> Response:
+    """The editor preview's one soundtrack (AAC, byte ranges): its narrations and its bed mixed as the render mixes
+    them (#3507), made when the preview was planned.
+
+    No auth dependency, like a narration: the token, minted for the reader by the preview that planned it, is the
+    credential and names the soundtrack by the digest of what it is mixed from. Nothing is mixed here: 404 until it
+    is made (the preview says ``making`` meanwhile).
+    """
+    from fastapi.responses import FileResponse
+
+    from app.services.video_studio import preview_soundtrack
+
+    try:
+        digest, user_id = media.decode_soundtrack_token(token)
+    except media.MediaTokenError:
+        raise _not_found() from None
+    async with async_session() as db:
+        if await db.get(User, user_id) is None:
+            raise _not_found()
+    path = await preview_soundtrack.served(digest)
     if path is None:
         raise _not_found()
     return FileResponse(

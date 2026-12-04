@@ -180,7 +180,7 @@ def test_settings_names_the_marked_fallback(monkeypatch, gateway):
     monkeypatch.setattr("app.services.ai_state.is_ai_enabled", _ai)
     monkeypatch.setattr(router, "get_image_provider", _none)
     monkeypatch.setattr(router, "get_speech_provider", _none)
-    user = SimpleNamespace(id=uuid.uuid4())
+    user = SimpleNamespace(id=uuid.uuid4(), email="admin@example.com")
 
     answer = asyncio.run(settings_api.media_models_in_use(user=user, db=_Session([config]))).model_dump()
 

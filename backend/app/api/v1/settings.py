@@ -188,10 +188,10 @@ from app.services.tool_approval_settings import (
     serialize_tool_approval_settings,
 )
 from app.services.tracing.price_loader import (
-    LITELLM_MODEL_PRICES_PATH,
     MODEL_PRICES_PATH,
     parse_model_prices_payload,
     resolve_model_prices_source_path,
+    sync_model_catalog_prices,
     sync_model_prices,
 )
 from app.services.vault import (
@@ -3046,7 +3046,14 @@ async def media_models_in_use(
             fallback = AvailableModelItem(model=model, provider=owner.provider, provider_id=str(owner.id))
     except Exception as exc:
         logger.warning("Fallback model in use not resolved: %s", format_exception_message(exc))
-    return MediaModelsInUse(image=image, speech=speech, fallback=fallback)
+    # A retiring default is flagged as in the pickers (#3624); a failed read flags nothing.
+    slots = {k: v for k, v in (("image", image), ("speech", speech), ("fallback", fallback)) if v is not None}
+    try:
+        set_llm_caller(user.id, user.email)
+        slots = dict(zip(slots, await _mark_retirements(db, list(slots.values())), strict=True))
+    except Exception as exc:
+        logger.warning("Retirements of the models in use not read: %s", format_exception_message(exc))
+    return MediaModelsInUse(**slots)
 
 
 @router.get("/available-music-models", response_model=list[AvailableModelItem])
@@ -5510,6 +5517,25 @@ class ModelPricingExampleSource(BaseModel):
     exists: bool
 
 
+class ModelCatalogSourceStatus(BaseModel):
+    """LiteLLM's model map, read from a GitHub file (``app.llm.model_catalog``)."""
+
+    #: The file an administrator chose; ``None``: :attr:`default_source_url`.
+    source_url: str | None = None
+    #: The deployment's (``MODEL_PRICES_GIT_SYNC_URL``), else LiteLLM's.
+    default_source_url: str
+    #: The raw URL the stored catalog was read from.
+    fetched_from: str | None = None
+    fetched_at: datetime | None = None
+    model_count: int = 0
+    last_attempt_at: datetime | None = None
+    #: Why the last scheduled read failed; cleared by the next read that succeeds.
+    last_error: str | None = None
+    #: Whether the scheduler also syncs the file's prices (``MODEL_PRICES_GIT_SYNC_ENABLED``).
+    periodic_price_sync: bool = False
+    interval_minutes: int
+
+
 class ModelPricingStatusResponse(BaseModel):
     source_path: str
     source_exists: bool
@@ -5518,10 +5544,16 @@ class ModelPricingStatusResponse(BaseModel):
     detected_updated_at: datetime | None = None
     detected_model_count: int = 0
     examples: list[ModelPricingExampleSource] = Field(default_factory=list)
+    catalog: ModelCatalogSourceStatus | None = None
 
 
 class ModelPricingSyncRequest(BaseModel):
     source_path: str | None = None
+
+
+class ModelCatalogSyncRequest(BaseModel):
+    #: A GitHub file URL; it becomes the source once read. ``None``: the stored source.
+    source_url: str | None = Field(default=None, max_length=2048)
 
 
 class ModelPricingImportRequest(BaseModel):
@@ -5822,13 +5854,9 @@ async def _build_observability_config_response(
 
 
 def _model_pricing_examples() -> list[ModelPricingExampleSource]:
+    # LiteLLM's model map is no file here: it is read from GitHub (the catalog block).
     candidates = [
         ("native_seed", "Native seed (app/data/model_prices.json)", MODEL_PRICES_PATH),
-        (
-            "litellm_seed",
-            "LiteLLM seed (agents/seed_data/model_prices_and_context_window.json)",
-            LITELLM_MODEL_PRICES_PATH,
-        ),
     ]
     return [
         ModelPricingExampleSource(
@@ -5853,9 +5881,28 @@ async def _current_pricing_timestamp(db: AsyncSession) -> datetime | None:
     return value
 
 
+async def _model_catalog_status(db: AsyncSession) -> ModelCatalogSourceStatus:
+    from app.core.config import settings as app_settings
+    from app.llm.model_catalog import default_source_url, load_row
+
+    row = await load_row(db)
+    return ModelCatalogSourceStatus(
+        source_url=row.source_url if row is not None else None,
+        default_source_url=default_source_url(),
+        fetched_from=row.fetched_from if row is not None else None,
+        fetched_at=row.fetched_at if row is not None else None,
+        model_count=row.model_count if row is not None else 0,
+        last_attempt_at=row.last_attempt_at if row is not None else None,
+        last_error=row.last_error if row is not None else None,
+        periodic_price_sync=app_settings.model_prices_git_sync_enabled,
+        interval_minutes=app_settings.model_prices_git_sync_interval_minutes,
+    )
+
+
 @router.get("/model-pricing", response_model=ModelPricingStatusResponse)
 async def get_model_pricing_status(
     user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
 ):
     """Describe active model-pricing seed source and available example files."""
     source_path = resolve_model_prices_source_path()
@@ -5886,6 +5933,7 @@ async def get_model_pricing_status(
         detected_updated_at=detected_updated_at,
         detected_model_count=detected_model_count,
         examples=_model_pricing_examples(),
+        catalog=await _model_catalog_status(db),
     )
 
 
@@ -5908,7 +5956,6 @@ async def sync_model_pricing_from_seed(
         candidate = Path(body.source_path).expanduser().resolve()
         allowed_roots = {
             MODEL_PRICES_PATH.parent.resolve(),
-            LITELLM_MODEL_PRICES_PATH.parent.resolve(),
             resolve_model_prices_source_path().parent.resolve(),
         }
         within_allowed = any(root in candidate.parents for root in allowed_roots)
@@ -5955,6 +6002,59 @@ async def sync_model_pricing_from_seed(
         message=(
             f"Pricing synchronized from seed. {synced_count} rows synced"
             f" ({skipped_custom_count} custom override(s) skipped)."
+        ),
+    )
+
+
+@router.post("/model-pricing/catalog-source/sync", response_model=ModelPricingSyncResponse)
+async def sync_model_pricing_from_catalog_source(
+    body: ModelCatalogSyncRequest,
+    request: Request,
+    user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    _ai_gate: None = Depends(require_ai_enabled),
+):
+    """Read LiteLLM's model map from its GitHub file, keep it, and sync its prices.
+
+    ``source_url`` given: that file is read and, once read, becomes the source
+    (a URL that cannot be read is not saved).
+    """
+    from app.llm.model_catalog import ModelCatalogSourceError
+
+    url = body.source_url.strip() if body.source_url and body.source_url.strip() else None
+    try:
+        result = await sync_model_catalog_prices(db, url=url)
+    except ModelCatalogSourceError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Failed to sync model pricing: {exc}") from exc
+
+    pricing_last_updated_at = await _current_pricing_timestamp(db)
+
+    await log_audit(
+        db,
+        user=user,
+        action="configure",
+        entity_type="observability",
+        entity_name="Model Pricing",
+        summary=(
+            f"Synced the model catalog from {result.fetched_from} ({result.model_count} models, "
+            f"{result.synced_count} price rows, {result.skipped_custom_count} custom skipped)"
+        ),
+        request=request,
+    )
+    # Commit before answering: the get_db teardown only commits after the response is sent.
+    await db.commit()
+
+    return ModelPricingSyncResponse(
+        status="ok",
+        source_path=result.fetched_from,
+        synced_count=result.synced_count,
+        skipped_custom_count=result.skipped_custom_count,
+        pricing_last_updated_at=pricing_last_updated_at,
+        message=(
+            f"Model catalog read from GitHub ({result.model_count} models). {result.synced_count} price rows"
+            f" synced ({result.skipped_custom_count} custom override(s) skipped)."
         ),
     )
 
