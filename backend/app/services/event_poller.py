@@ -710,7 +710,9 @@ async def poll_integration_events(db: AsyncSession) -> int:
                 provider = config.get("provider", "")
                 event_type = config.get("event", "")
 
-                if not provider or not event_type:
+                # A list of events (a webhook trigger such as GitHub's alerts) has no poller, which reads one
+                # event type: skipped, never a dict lookup on a list (TypeError on every tick).
+                if not provider or not event_type or not isinstance(event_type, str):
                     continue
 
                 # Skip if a Graph subscription is active (real-time mode),

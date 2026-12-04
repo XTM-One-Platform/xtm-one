@@ -98,3 +98,33 @@ async def test_event_poll_error_log_includes_exception_type(caplog):
             f"got: {record.getMessage()!r}"
         )
         assert record.exc_info, "warning must carry exc_info for the traceback"
+
+
+async def test_a_list_of_events_is_skipped_without_an_error(caplog):
+    """A trigger listening to several events (a webhook trigger such as GitHub's alerts) has no poller: it is
+    skipped before any read, never a ``TypeError`` from a dict lookup on the list logged on every tick."""
+    from app.services import event_poller
+
+    assignment = MagicMock()
+    assignment.id = "9dfaec40-0000-0000-0000-000000000001"
+    assignment.agent_id = None
+    assignment.trigger_config = {"provider": "github", "event": ["dependabot_alert", "code_scanning_alert"]}
+    assignments_result = MagicMock()
+    assignments_result.scalars.return_value.all.return_value = [assignment]
+    fake_db = MagicMock()
+    fake_db.execute = AsyncMock(return_value=assignments_result)
+    fake_redis = AsyncMock()
+    fake_redis.get.return_value = None
+
+    from tests.agentic_gate_stub import GATE, agentic_ai_available
+
+    with (
+        caplog.at_level(logging.WARNING, logger="app.services.event_poller"),
+        patch.object(event_poller, "redis_client", new=AsyncMock(return_value=fake_redis)),
+        patch(GATE, agentic_ai_available),
+    ):
+        triggered = await event_poller.poll_integration_events(fake_db)
+
+    assert triggered == 0
+    assert not [r for r in caplog.records if "Event poll error" in r.getMessage()]
+    assert not any(str(assignment.id) in str(call) for call in fake_redis.get.call_args_list)
