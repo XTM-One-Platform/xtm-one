@@ -40,5 +40,5 @@ async def work_item_launcher(
     launcher = await db.get(User, launcher_id)
     if launcher is None or not launcher.is_active:
         return None
-    reachable = await find_user_assignment(db, launcher.id, assignment.id, is_admin=launcher.is_admin)
+    reachable = await find_user_assignment(db, launcher.id, assignment.id, is_admin=False)
     return launcher.id if reachable else None

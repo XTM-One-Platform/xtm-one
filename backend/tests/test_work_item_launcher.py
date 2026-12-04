@@ -36,6 +36,7 @@ def reachable(monkeypatch):
 async def test_the_launcher_of_the_origin_run_is_carried(reachable):
     assert await work_item_launcher(_db(), str(ORIGIN), ASSIGNMENT) == LAUNCHER
     assert reachable.await_args.args[1:] == (LAUNCHER, ASSIGNMENT.id)
+    assert reachable.await_args.kwargs == {"is_admin": False}
 
 
 @pytest.mark.parametrize("origin", [None, "", "not-a-uuid", uuid.uuid4()])
