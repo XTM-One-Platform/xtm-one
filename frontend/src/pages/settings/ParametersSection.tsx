@@ -47,6 +47,7 @@ import { SettingsNotSet, SettingsReadField, SettingsReadGrid } from "@/component
 import { usePlatformSettings, useUpdatePlatformSettings } from "@/hooks/api/useAiAdoptionApi";
 import { useResetOrganizationSetupPrompt } from "@/hooks/api/useOrganizationContextApi";
 import { useAuth } from "@/hooks/useAuth";
+import { useFeatureFlag } from "@/hooks/useFeatureFlag";
 import { useTemplateContainers } from "@/hooks/api/useTemplateContainerApi";
 import { useOnIncludedAllowance } from "@/hooks/useEnterpriseUpsell";
 import {
@@ -120,6 +121,7 @@ export function ParametersSection() {
   const toast = useToast();
   const platformConfig = usePlatformConfig();
   const isXtmOne = useIsXtmOne();
+  const filigranExperience = useFeatureFlag("FILIGRAN_EXPERIENCE");
   const defaultName = usePlatformName();
   // Mode default (not the resolved override) so the placeholder previews the
   // fallback that applies once the field is cleared.
@@ -167,7 +169,8 @@ export function ParametersSection() {
     <div className="space-y-6">
       <InstanceIdCard instanceId={settings?.instance_id ?? ""} />
 
-      {isXtmOne && <XtmHubRegistrationCard />}
+      {/* With the Filigran Experience flag on (#3596) the card lives on that page. */}
+      {isXtmOne && !filigranExperience && <XtmHubRegistrationCard />}
 
       {/* Enterprise License is rendered above Platform Branding so the
           licensing state (and its CTAs) is the first thing an admin sees

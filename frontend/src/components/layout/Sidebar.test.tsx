@@ -52,6 +52,7 @@ const railState = { rail: false };
 const branding: { emblem: string | null } = { emblem: "/emblem.svg" };
 const viewer = { isAdmin: true };
 const mode = { xtmOne: true };
+const flags = { filigranExperience: false };
 let registrations: unknown[] = [];
 let hubRegistration: { status: string; hub_url: string | null; default_hub_url: string } = {
   status: "unregistered",
@@ -90,7 +91,7 @@ vi.mock("@/hooks/api/useXtmHubApi", () => ({
 // Main's relays read the API through their own hook; the Sidebar only
 // turns the answer into an entry.
 vi.mock("@/hooks/api/useRelayApi", () => ({ useRelaysEnabled: () => false }));
-vi.mock("@/hooks/useFeatureFlag", () => ({ useFeatureFlag: () => false }));
+vi.mock("@/hooks/useFeatureFlag", () => ({ useFeatureFlag: (name: string) => name === "FILIGRAN_EXPERIENCE" && flags.filigranExperience }));
 // The AI-off explanation the locked rows carry, set per test.
 const lockState: { aiReason: string | null } = { aiReason: null };
 vi.mock("@/hooks/useAiDisabled", async (importOriginal) => {
@@ -135,6 +136,7 @@ beforeEach(() => {
   railState.rail = false;
   viewer.isAdmin = true;
   mode.xtmOne = true;
+  flags.filigranExperience = false;
   branding.emblem = "/emblem.svg";
   lockState.aiReason = null;
   localStorage.clear();
@@ -243,7 +245,33 @@ describe("Sidebar", () => {
   it("sends an administrator to the XTM Hub registration while the platform is not registered", () => {
     renderSidebar();
     const rows = switcherRows();
-    expect(rows[rows.length - 1]).toHaveAttribute("href", "/settings/platform");
+    expect(rows[rows.length - 1]).toHaveAttribute("href", "/settings/platform#xtm-hub");
+  });
+
+  it("sends that administrator to the XTM Hub section of the Filigran Experience page with its flag on (#3596)", () => {
+    flags.filigranExperience = true;
+    renderSidebar();
+    const rows = switcherRows();
+    expect(rows[rows.length - 1]).toHaveAttribute("href", "/filigran-experience#xtm-hub");
+  });
+
+  it("offers no registration to anyone else, the flag on or off: the default XTM Hub", () => {
+    viewer.isAdmin = false;
+    for (const on of [false, true]) {
+      flags.filigranExperience = on;
+      const { unmount } = renderSidebar();
+      const rows = switcherRows();
+      expect(rows[rows.length - 1]).toHaveAttribute("href", "https://hub.default.example.test");
+      unmount();
+    }
+  });
+
+  it("links to the Filigran Experience page nowhere in Copilot mode, whatever the flag says (#3596)", () => {
+    mode.xtmOne = false;
+    flags.filigranExperience = true;
+    renderSidebar();
+    expect(screen.queryByRole("button", { name: "Switch product" })).not.toBeInTheDocument();
+    expect(document.querySelector('a[href*="filigran-experience"]')).toBeNull();
   });
 
   it("draws each product's own wordmark on its row", () => {

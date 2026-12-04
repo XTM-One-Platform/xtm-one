@@ -59,6 +59,12 @@ export const CONTEXT_KEYS = [
   /** Intents are listed: XTM One mode only, domain content of the XTM
    *  platforms (#445). Off in Copilot mode, so Browse intents is not offered. */
   "intents",
+  /** The Filigran Experience page (#3594): XTM One mode with the `FILIGRAN_EXPERIENCE` flag on.
+   *  Off, the page is not listed and its URL does not open. */
+  "filigranExperience",
+  /** The XTM Hub registration card exists: XTM One mode only (#3596). Off in
+   *  Copilot mode, so the card's palette entry is not offered. */
+  "xtmHubRegistration",
 ] as const;
 
 type ContextKey = (typeof CONTEXT_KEYS)[number];
