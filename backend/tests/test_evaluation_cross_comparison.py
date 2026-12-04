@@ -249,7 +249,7 @@ async def test_one_evaluation_compares_its_models_on_all_its_entries():
 async def test_a_compared_run_names_its_placebo_comparison():
     """A placebo comparison's real-arm run stored before launches were recorded
     names its comparison: the Leaderboard groups it with it, never with an
-    ordinary launch of the same minute (#3286)."""
+    ordinary launch of the same minute."""
     sessionmaker, cleanup = await _make_db()
     try:
         async with sessionmaker() as session:

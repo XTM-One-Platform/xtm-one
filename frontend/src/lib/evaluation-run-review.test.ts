@@ -218,7 +218,7 @@ describe("presets", () => {
 });
 
 describe("presets: the best other configuration", () => {
-  it("is one launched with the latest run, not one started in the same minute (#3286)", () => {
+  it("is one launched with the latest run, not one started in the same minute", () => {
     const launched = [
       run("x1", "agent", "m1", "2026-11-16T09:00:50Z", { launch_id: "L" }),
       // Same launch, the next minute.

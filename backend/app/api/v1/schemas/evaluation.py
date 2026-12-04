@@ -827,7 +827,7 @@ class EvaluationRunResponse(BaseModel):
     trial_index: int = 0
     placebo_target: dict | None = None
     placebo_comparison_id: str | None = None
-    # The launch that created the run (#3286); null on a run stored before
+    # The launch that created the run; null on a run stored before
     # launches were recorded, listed by the minute it was created instead.
     launch_id: str | None = None
 
@@ -1483,6 +1483,8 @@ class RunSearchResultItem(BaseModel):
     arm: str = "real"
     placebo_target: dict | None = None
     placebo_comparison_id: str | None = None
+    # The launch that created the run; null on a run stored before launches were recorded.
+    launch_id: str | None = None
 
 
 class RunSearchResponse(BaseModel):
@@ -1530,7 +1532,7 @@ class ComparedRun(BaseModel):
     is_default_model: bool = False
     created_at: str | None = None
     trigger_reason: str | None = None
-    #: The launch that created the run (#3286); None on a run stored before
+    #: The launch that created the run; None on a run stored before
     #: launches were recorded.
     launch_id: str | None = None
     #: The placebo comparison that ran it: groups such a run, stored before

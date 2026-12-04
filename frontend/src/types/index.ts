@@ -8740,7 +8740,7 @@ export interface EvaluationRun {
   trial_index?: number;
   placebo_target?: PlaceboTarget | null;
   placebo_comparison_id?: string | null;
-  // The launch that created the run (#3286); null on a run stored before
+  // The launch that created the run; null on a run stored before
   // launches were recorded, listed by the minute it was created instead.
   launch_id?: string | null;
 }
@@ -9368,7 +9368,7 @@ export interface ComparedRun {
   created_at: string | null;
   /** Why it ran (`manual`, `schedule`...). */
   trigger_reason?: string | null;
-  /** The launch that created the run (#3286); null on a run stored before launches were recorded. */
+  /** The launch that created the run; null on a run stored before launches were recorded. */
   launch_id?: string | null;
   /** The placebo comparison that ran it: groups such a run, stored before launches were recorded. */
   placebo_comparison_id?: string | null;
@@ -9610,6 +9610,8 @@ interface RunSearchResultItem {
   arm?: EvaluationArm;
   placebo_target?: PlaceboTarget | null;
   placebo_comparison_id?: string | null;
+  // The launch that created the run; null on a run stored before launches were recorded.
+  launch_id?: string | null;
 }
 
 export interface RunSearchResponse {

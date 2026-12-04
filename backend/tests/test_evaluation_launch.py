@@ -16,7 +16,7 @@ from sqlalchemy import func, select
 
 import app.models  # noqa: F401 - register model metadata
 from app.api.v1 import evaluations as evaluations_api
-from app.api.v1.schemas.evaluation import TriggerEvaluationFromRunsRequest
+from app.api.v1.schemas.evaluation import RunSearchRequest, TriggerEvaluationFromRunsRequest
 from app.models.agent import Agent
 from app.models.evaluation import Evaluation, EvaluationAgent, EvaluationRun
 from app.models.orchestration import OrchestrationExecution
@@ -432,7 +432,7 @@ async def test_the_run_button_reads_the_owners_providers_once(monkeypatch):
         await cleanup()
 
 
-# ── Launches (#3286) ─────────────────────────────────────────────────────────
+# ── Launches ──────────────────────────────────────────────────────────────────
 
 
 async def test_two_launches_in_one_minute_are_two_launches():
@@ -463,6 +463,13 @@ async def test_two_launches_in_one_minute_are_two_launches():
             ["manual", "manual"],
             ["schedule", "schedule"],
         ]
+        # The run search serves each run's launch too.
+        async with sm() as s:
+            found = await evaluations_api.search_runs(
+                RunSearchRequest(evaluation_id=str(evaluation.id)), user=admin, db=s
+            )
+        served = {item["id"]: item["launch_id"] for item in found["runs"]}
+        assert served == {str(run.id): str(run.launch_id) for run in await _runs(sm, evaluation.id)}
     finally:
         await cleanup()
 

@@ -1370,7 +1370,7 @@ function ActivityTab({
     );
   }
 
-  // Group runs by the launch that created them (`launchKey`, #3286).
+  // Group runs by the launch that created them (`launchKey`).
   const batches: { key: string; trigger_reason: string; time: string; runs: typeof runs }[] = [];
   const batchMap = new Map<string, typeof runs>();
   for (const run of runs) {

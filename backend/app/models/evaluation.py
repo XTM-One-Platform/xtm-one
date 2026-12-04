@@ -620,7 +620,7 @@ class EvaluationRun(_Subject, Base):
     placebo_comparison_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), nullable=True
     )
-    # The launch that created this run (#3286): every run one launch creates
+    # The launch that created this run: every run one launch creates
     # (a Run, a schedule, a placebo comparison, a bulk re-run, an import...)
     # shares it, written once at creation; a rescore, a resume or a takeover
     # never changes it, unlike ``owner_execution_id``. Runs are listed by

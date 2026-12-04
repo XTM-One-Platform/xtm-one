@@ -222,7 +222,7 @@ async def queue_candidate(
             prompt_versions=prompt_versions,
             agent_config_versions=config_versions,
             skill_versions=skill_versions,
-            # A candidate run is a launch of its own (#3286).
+            # A candidate run is a launch of its own.
             launch_id=uuid.uuid4(),
         )
         db.add(candidate)

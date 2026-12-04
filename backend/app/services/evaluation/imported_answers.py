@@ -180,7 +180,7 @@ async def import_answers(
         require_tool_approval=False,
         started_at=now,
         completed_at=now,
-        # An import is a launch of its own (#3286).
+        # An import is a launch of its own.
         launch_id=uuid.uuid4(),
     )
     db.add(run)

@@ -1935,7 +1935,7 @@ async def test_a_malformed_package_is_a_400_naming_the_field(monkeypatch, change
 
 
 async def test_an_import_keeps_which_runs_were_launched_together(monkeypatch):
-    """#3286: the runs of one source launch are one launch of the import, under an id of
+    """The runs of one source launch are one launch of the import, under an id of
     its own, so two imports of one package are two launches; a run the package records
     no launch for (an older package) has none, and is grouped by its minute."""
     _stub_agent_export(monkeypatch)

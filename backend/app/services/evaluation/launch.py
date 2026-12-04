@@ -540,7 +540,7 @@ async def add_launch_runs(
     external subject (#2508) gets one run per model of ``plan.external_models``;
     a placebo launch with one is refused too.
 
-    Every run of the call shares one ``launch_id`` (#3286): one call is one launch.
+    Every run of the call shares one ``launch_id``: one call is one launch.
     """
     from app.services.agent_version_snapshots import resolve_agent_version_snapshots
     from app.services.evaluation import dataset_versioning

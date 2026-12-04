@@ -392,7 +392,7 @@ async def test_a_measured_skill_change_queues_its_re_evaluation(monkeypatch, bas
                 assert await candidate_module.copies_awaiting_a_verdict(db, [copy.id]) == {copy.id}
         async with sessionmaker() as db:
             candidate = await db.get(EvaluationRun, applied.candidate_run_id)
-            # A launch of its own (#3286).
+            # A launch of its own.
             assert candidate.launch_id is not None
             candidate.status, candidate.score = "completed", 60.0
             await db.commit()

@@ -61,7 +61,7 @@ describe("launchesOf", () => {
     assert.equal(launches[1].trigger, "schedule");
   });
 
-  it("groups by the launch that created the runs, whatever minute they fall in (#3286)", () => {
+  it("groups by the launch that created the runs, whatever minute they fall in", () => {
     const launches = launchesOf([
       { ...run("a1", "2026-11-16T09:00:10Z"), launch_id: "A" },
       { ...run("b1", "2026-11-16T09:00:20Z"), launch_id: "B" },
