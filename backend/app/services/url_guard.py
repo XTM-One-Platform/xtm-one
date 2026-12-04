@@ -265,6 +265,12 @@ OPENAEV_CORRECTION_RULES: dict[str, str] = {
 #: unfixable OpenAEV link can only be demoted to plain text.
 _PLATFORM_PREFIXES: tuple[str, ...] = ("dashboard", "admin")
 
+#: XTM One's own case page (``ctem_cases.case_page_url``), on the ``FRONTEND_URL``
+#: host (#3784). A model that writes it by hand doubles the host's first label or
+#: leaves code in it; the guard rebuilds it on that host or, in a structured
+#: field, drops a value that is not one well-formed case URL.
+_CASE_ROUTE = "/ctem/cases/"
+
 # Integration providers whose configured base URL points at a platform
 # UI whose route structure is guarded here (``/dashboard/`` for OpenCTI,
 # ``/admin/`` for OpenAEV).
@@ -298,6 +304,13 @@ _URL_TOKEN_RE = re.compile(
     r"|(?P<rel>(?<![\w/])/(?:dashboard|admin)/[^\s<>)\]\"',]+)"
 )
 
+# A well-formed case page path: the route, one full case id, an optional query
+# or fragment, nothing else (no quote, backtick or code after the id).
+_CASE_PATH_RE = re.compile(
+    rf"/ctem/cases/(?P<case>{_UUID_RE.pattern})/?(?:[?#][^\s<>\"'`]*)?",
+    re.IGNORECASE,
+)
+
 # Fenced code blocks and inline code spans — never rewritten.
 _CODE_SPAN_RE = re.compile(r"```.*?```|~~~.*?~~~|`[^`\n]*`", re.DOTALL)
 
@@ -323,6 +336,9 @@ class _GuardContext:
     conversation_id: str | None
     run_id: str | None
     stats: URLGuardStats = field(default_factory=URLGuardStats)
+    # XTM One's own base (``FRONTEND_URL``) as (base_url, netloc_lower, base_path),
+    # the only host a case page lives on (#3784); ``None`` when it is not set.
+    case_base: tuple[str, str, str] | None = None
 
     def routes_for(self, prefix: str) -> dict[str, set[str]]:
         """Manifest for a root segment (``dashboard`` -> OpenCTI, ``admin`` -> OpenAEV)."""
@@ -899,26 +915,83 @@ def _guard_context(
     conversation_id: str | None,
     run_id: str | None,
 ) -> _GuardContext:
-    """The guard's context: the manifest and the parsed platform base URLs."""
+    """The guard's context: the manifest, the parsed platform base URLs and XTM One's own base."""
     routes, corrections = _load_manifest()
-    parsed_bases: list[tuple[str, str, str]] = []
-    for b in base_urls or []:
-        if not b:
-            continue
-        try:
-            p = urlparse(b)
-        except ValueError:
-            continue
-        if p.scheme not in ("http", "https") or not p.netloc:
-            continue
-        parsed_bases.append((b.rstrip("/"), p.netloc.lower(), (p.path or "").rstrip("/")))
+    parsed_bases = [parsed for parsed in (_parse_base(b) for b in base_urls or []) if parsed is not None]
     return _GuardContext(
         base_urls=parsed_bases,
         routes=routes,
         corrections=corrections,
         conversation_id=conversation_id,
         run_id=run_id,
+        case_base=_parse_base(getattr(settings, "frontend_url", "") or ""),
     )
+
+
+def _parse_base(base: str) -> tuple[str, str, str] | None:
+    """*base* as (base_url, netloc_lower, base_path), ``None`` when it is not an http(s) origin."""
+    if not base:
+        return None
+    try:
+        p = urlparse(base)
+    except ValueError:
+        return None
+    if p.scheme not in ("http", "https") or not p.netloc:
+        return None
+    return base.rstrip("/"), p.netloc.lower(), (p.path or "").rstrip("/")
+
+
+def _has_guardable_route(text: str) -> bool:
+    """Whether *text* names a product route or an XTM One case page."""
+    return _CASE_ROUTE in text or any(f"/{p}" in text for p in _PLATFORM_PREFIXES)
+
+
+_HOST_RE = re.compile(r"https?://(?P<host>[^/\s<>\"'`]+)", re.IGNORECASE)
+
+
+def _guard_case_link(value: str, ctx: _GuardContext) -> tuple[str | None, bool]:
+    """An XTM One case link held alone in a structured field (#3784): (new value, handled).
+
+    A link on the ``FRONTEND_URL`` host (or a host under it, such as
+    ``ctem.ctem.<host>``: the case route exists on XTM One alone, so a label
+    written before its host is a mangled link; or a relative ``/ctem/cases/``
+    path) is rebuilt as
+    ``<FRONTEND_URL>/ctem/cases/<id>``; one that is not a single well-formed case
+    URL (a quote, code or a second token after the id) is dropped (``None``).
+    A link on any other host is not XTM One's and is left alone (not handled).
+    """
+    base = ctx.case_base
+    if base is None:
+        return value, False
+    base_url, base_netloc, base_path = base
+    if value.startswith("/") and not value.startswith("//"):
+        rest = value
+    else:
+        m = _HOST_RE.match(value)
+        if m is None:
+            return value, False
+        host = m.group("host").lower()
+        if host != base_netloc and not host.endswith("." + base_netloc):
+            return value, False
+        rest = value[m.end() :]
+        if base_path and rest.startswith(base_path + "/"):
+            rest = rest[len(base_path) :]
+    ctx.stats.detected += 1
+    matched = _CASE_PATH_RE.fullmatch(rest)
+    if matched is None:
+        ctx.stats.removed += 1
+        logger.info("url.removed", extra=ctx.log_extra(url=value, event="url.removed", route="ctem_case"))
+        return None, True
+    new_url = f"{base_url}{_CASE_ROUTE}{matched.group('case').lower()}{rest[matched.end('case') :].lstrip('/')}"
+    if new_url == value:
+        ctx.stats.validated += 1
+        return value, True
+    ctx.stats.corrected += 1
+    logger.info(
+        "url.corrected",
+        extra=ctx.log_extra(original_url=value, corrected_url=new_url, event="url.corrected", strategy="case_page"),
+    )
+    return new_url, True
 
 
 def guard_urls(
@@ -990,9 +1063,15 @@ def _guard_json_value(value: object, ctx: _GuardContext, *, drop: bool = True) -
     if isinstance(value, list):
         items = [_guard_json_value(item, ctx, drop=drop) for item in value]
         return [new for new, keep in items if keep], True
-    if not isinstance(value, str) or not any(f"/{p}" in value for p in _PLATFORM_PREFIXES):
+    if not isinstance(value, str) or not _has_guardable_route(value):
         return value, True
     stripped = value.strip()
+    if drop and _CASE_ROUTE in stripped and stripped and not any(ch.isspace() for ch in stripped):
+        new_case, handled = _guard_case_link(stripped, ctx)
+        if handled:
+            return (new_case, True) if new_case is not None else (None, False)
+    if not any(f"/{p}" in value for p in _PLATFORM_PREFIXES):
+        return value, True
     if drop and stripped and "`" not in stripped and not any(ch.isspace() for ch in stripped):
         matched = _match_platform_url(stripped, ctx)
         if matched is not None:
@@ -1047,7 +1126,7 @@ def guard_json_urls(
     """
     if not settings.url_guard_enabled:
         return text
-    if not text or not any(f"/{p}" in text for p in _PLATFORM_PREFIXES):
+    if not text or not _has_guardable_route(text):
         return text
     try:
         payload = json.loads(text)
@@ -1122,7 +1201,7 @@ async def finalize_platform_links(
         return text
     # A structured result is guarded on every platform route (an OpenAEV
     # ``/admin`` field too); answer text keeps its ``/dashboard`` trigger.
-    guard = guard and ("/dashboard" in text or (json_payload and any(f"/{p}" in text for p in _PLATFORM_PREFIXES)))
+    guard = guard and ("/dashboard" in text or (json_payload and _has_guardable_route(text)))
     if not guard and "://" not in text:
         return text
     bases = await resolve_bases()

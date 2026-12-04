@@ -9426,6 +9426,11 @@ async def execute_assignment_run(
                 )
                 if _repaired_json is not None:
                     run.result_summary = _repaired_json
+                    # A case link the schema marks is built from the run's own case
+                    # reads, never taken from the model (#3784).
+                    from app.services.builtin_tools.ctem_cases import ground_case_links
+
+                    run.result_summary = ground_case_links(run.result_summary, agent.output_schema, messages)
 
             # ── Platform URL guard: validate / auto-correct deep links ─
             # Deterministic post-processing on the deliverable
