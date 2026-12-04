@@ -1589,7 +1589,6 @@ _NON_AI_MODULES: dict[str, str] = {
     # FR-021: administration unrelated to AI must be unaffected.
     "auth.py": "authentication (FR-021)",
     "auth_sso.py": "single sign-on (FR-021)",
-    "auth_mfa.py": "two-factor authentication (FR-021)",
     "settings_sso.py": "single sign-on configuration (FR-021)",
     "login_history.py": "a person's own sign-ins and the number shown (FR-021)",
     # The XTM One Desktop browser sign-in handoff: a runner opens a

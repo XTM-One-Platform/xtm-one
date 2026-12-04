@@ -1,4 +1,4 @@
-"""SSO and two-factor authentication are Enterprise Edition (no database)."""
+"""Single sign-on is Enterprise Edition (no database)."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.api.deps import require_agentic_ai_licensed
-from app.api.v1 import auth_mfa, settings_sso
+from app.api.v1 import settings_sso
 from app.core import sso_helpers
 from app.models.sso_config import SSOConfig
 
@@ -51,11 +51,6 @@ async def test_forcing_password_sign_in_never_opens_self_registration(monkeypatc
 @pytest.mark.parametrize(
     ("router", "path", "gated"),
     [
-        (auth_mfa.router, "/mfa/setup", True),
-        (auth_mfa.router, "/mfa/enable", True),
-        # An enrolled account keeps signing in with its second factor, and can drop it.
-        (auth_mfa.router, "/mfa/verify", False),
-        (auth_mfa.router, "/mfa/disable", False),
         (settings_sso.router, "/sso/test-oidc", True),
         # The same screen saves the password rules every edition has.
         (settings_sso.router, "/sso", False),

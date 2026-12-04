@@ -6,7 +6,7 @@ applyTo: "licensing/**,backend/app/**,frontend/src/**,apps/**"
 
 XTM One ships a Community Edition (CE, Apache 2.0) and an Enterprise Edition (EE). `licensing/editions.yml` and, in a mixed directory, the CE marker (`SPDX-License-Identifier: Apache-2.0` on the first line of a CE file) decide the edition of each file; the contract is `dev-docs/reference/editions.md`. CI already fails when a new file or directory is not classified, so do not report that. Your job is whether the decision is right, because the two directions are not equal: a file published as CE can never become EE, while EE can become CE later.
 
-The rule: **everything agentic is EE** (agents, assignments, runs, tools, chat, flows, knowledge bases, evaluations, memory, traces, presentations, reports, video studio, relays, the desktop runner). Password authentication and sessions, users and groups, settings, audit logs, files, CTEM metrics, models, migrations, the edition gate and the Platform MCP Server modules are CE. SSO, two-factor authentication and the login history are EE by product decision.
+The rule: **everything agentic is EE** (agents, assignments, runs, tools, chat, flows, knowledge bases, evaluations, memory, traces, presentations, reports, video studio, relays, the desktop runner). Password and two-factor authentication, sessions, users and groups, settings, audit logs, files, CTEM metrics, models, migrations, the edition gate and the Platform MCP Server modules are CE. SSO and the login history are EE by product decision.
 
 Comment only on these, each with the file and one sentence:
 

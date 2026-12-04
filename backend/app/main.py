@@ -63,7 +63,6 @@ from app.api.v1 import (
     assignments,
     audit_logs,
     auth,
-    auth_mfa,
     browser_profiles,
     channel_bots,
     chat,
@@ -4504,7 +4503,6 @@ application.include_router(
     metrics.router
 )
 application.include_router(auth.router, prefix="/api/v1/auth", tags=["auth"])
-application.include_router(auth_mfa.router, prefix="/api/v1/auth", tags=["auth"])
 application.include_router(
     invitations.router, prefix="/api/v1/invitations", tags=["invitations"]
 )

@@ -27,7 +27,6 @@ from fastapi import HTTPException
 
 from app.api.v1 import api_keys as api_keys_module
 from app.api.v1 import auth as auth_module
-from app.api.v1 import auth_mfa as auth_mfa_module
 from app.api.v1 import settings as settings_module
 from app.services import mfa
 
@@ -132,9 +131,7 @@ def _user(**overrides):
 @pytest.fixture(autouse=True)
 def _quiet_auth(monkeypatch):
     monkeypatch.setattr(auth_module, "log_audit", _record_audit)
-    monkeypatch.setattr(auth_mfa_module, "log_audit", _record_audit)
     monkeypatch.setattr(auth_module, "enforce_rate_limit", _noop)
-    monkeypatch.setattr(auth_mfa_module, "enforce_rate_limit", _noop)
 
 
 # -- /auth/mfa/* ----------------------------------------------------------------
@@ -144,7 +141,7 @@ async def test_mfa_setup_commits_before_returning_the_secret():
     user = _user()
     session = _RecordingSession()
 
-    response = await auth_mfa_module.mfa_setup(request=_request(), user=user, db=session)
+    response = await auth_module.mfa_setup(request=_request(), user=user, db=session)
 
     _assert_committed_last(session, "lock", "flush")
     assert user.mfa_secret and response.secret
@@ -155,8 +152,8 @@ async def test_mfa_enable_commits_before_returning_the_recovery_codes():
     user = _user(mfa_secret=mfa.encrypt_secret(secret))
     session = _RecordingSession()
 
-    response = await auth_mfa_module.mfa_enable(
-        body=auth_mfa_module.MfaCodeRequest(code=_code(secret)),
+    response = await auth_module.mfa_enable(
+        body=auth_module.MfaCodeRequest(code=_code(secret)),
         request=_request(),
         user=user,
         db=session,
@@ -178,8 +175,8 @@ async def test_mfa_verify_commits_before_issuing_the_session(monkeypatch):
     user = _user(mfa_enabled=True, mfa_secret=mfa.encrypt_secret(secret))
     session = _RecordingSession(row=user)
 
-    response = await auth_mfa_module.mfa_verify(
-        body=auth_mfa_module.MfaVerifyRequest(
+    response = await auth_module.mfa_verify(
+        body=auth_module.MfaVerifyRequest(
             mfa_token=mfa.create_challenge_token(user.id), code=_code(secret)
         ),
         request=_request(),
@@ -201,8 +198,8 @@ async def test_mfa_verify_commits_a_consumed_recovery_code_before_issuing_the_se
     )
     session = _RecordingSession(row=user)
 
-    response = await auth_mfa_module.mfa_verify(
-        body=auth_mfa_module.MfaVerifyRequest(
+    response = await auth_module.mfa_verify(
+        body=auth_module.MfaVerifyRequest(
             mfa_token=mfa.create_challenge_token(user.id), code=plaintext[0]
         ),
         request=_request(),
@@ -221,8 +218,8 @@ async def test_mfa_disable_commits_before_answering():
     user = _user(mfa_enabled=True, mfa_secret=mfa.encrypt_secret(secret))
     session = _RecordingSession()
 
-    await auth_mfa_module.mfa_disable(
-        body=auth_mfa_module.MfaDisableRequest(code=_code(secret)),
+    await auth_module.mfa_disable(
+        body=auth_module.MfaDisableRequest(code=_code(secret)),
         request=_request(),
         user=user,
         db=session,
@@ -242,8 +239,8 @@ async def test_mfa_recovery_codes_commit_before_the_new_set_is_shown():
     )
     session = _RecordingSession()
 
-    response = await auth_mfa_module.mfa_regenerate_recovery_codes(
-        body=auth_mfa_module.MfaCodeRequest(code=_code(secret)),
+    response = await auth_module.mfa_regenerate_recovery_codes(
+        body=auth_module.MfaCodeRequest(code=_code(secret)),
         request=_request(),
         user=user,
         db=session,
@@ -280,8 +277,8 @@ async def test_mfa_enable_refuses_when_a_concurrent_enable_committed_first():
     )
 
     with pytest.raises(HTTPException) as exc:
-        await auth_mfa_module.mfa_enable(
-            body=auth_mfa_module.MfaCodeRequest(code=_code(secret)),
+        await auth_module.mfa_enable(
+            body=auth_module.MfaCodeRequest(code=_code(secret)),
             request=_request(),
             user=user,
             db=session,
@@ -300,7 +297,7 @@ async def test_mfa_setup_refuses_when_a_concurrent_enable_committed_first():
     )
 
     with pytest.raises(HTTPException) as exc:
-        await auth_mfa_module.mfa_setup(request=_request(), user=user, db=session)
+        await auth_module.mfa_setup(request=_request(), user=user, db=session)
 
     assert exc.value.status_code == 409
     assert user.mfa_secret == active_secret
@@ -314,15 +311,15 @@ async def test_mfa_routes_refuse_when_a_concurrent_disable_committed_first(route
 
     with pytest.raises(HTTPException) as exc:
         if route == "disable":
-            await auth_mfa_module.mfa_disable(
-                body=auth_mfa_module.MfaDisableRequest(code=_code(secret)),
+            await auth_module.mfa_disable(
+                body=auth_module.MfaDisableRequest(code=_code(secret)),
                 request=_request(),
                 user=user,
                 db=session,
             )
         else:
-            await auth_mfa_module.mfa_regenerate_recovery_codes(
-                body=auth_mfa_module.MfaCodeRequest(code=_code(secret)),
+            await auth_module.mfa_regenerate_recovery_codes(
+                body=auth_module.MfaCodeRequest(code=_code(secret)),
                 request=_request(),
                 user=user,
                 db=session,
