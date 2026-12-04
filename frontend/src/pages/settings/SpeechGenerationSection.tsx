@@ -89,8 +89,8 @@ export function SpeechGenerationSection({
   }, [envLocked]);
   const options: AvailableModel[] = speechModels ?? [];
   const current = gaConfig?.speech_model || null;
-  // With none saved, the model speech really runs on (a built-in or AI Gateway default).
-  const { data: inUse } = useMediaModelsInUse(!!gaConfig && !current);
+  // With none saved, the model speech really runs on (a built-in or AI Gateway default), and the marked fallback.
+  const { data: inUse } = useMediaModelsInUse(!!gaConfig && (!current || !gaConfig.speech_fallback_model));
   const automatic = !current ? inUse?.speech ?? null : null;
   const draftChoice = parseModelChoice(draft || "");
   const draftMatch = draftChoice.model
@@ -199,6 +199,7 @@ export function SpeechGenerationSection({
                   providerId={gaConfig?.speech_fallback_provider_id}
                   providers={providers}
                   models={options}
+                  inUse={inUse?.speech_fallback}
                 />
               </div>
             </div>

@@ -620,6 +620,9 @@ export interface MediaModelsInUse {
   speech: AvailableModel | null;
   /** The chat model failover tries first: the saved one, else the AI Gateway's marked one. */
   fallback: AvailableModel | null;
+  /** The AI Gateway's marked image and speech fallbacks, while none is saved. */
+  image_fallback?: AvailableModel | null;
+  speech_fallback?: AvailableModel | null;
 }
 
 /** Why a provider that lists its decision models offered what it did. */

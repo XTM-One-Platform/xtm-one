@@ -3008,12 +3008,14 @@ async def media_models_in_use(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """The image, speech and fallback models in use for the caller, saved or resolved.
+    """The image, speech and fallback models in use for the caller, saved or resolved, and the
+    AI Gateway's marked image and speech fallbacks while none is set (#3627).
 
     The resolvers generation uses answer, so a card with nothing saved names the
     built-in or AI Gateway default that really runs (#1816). None while AI is off,
     as the model lists: resolving may ask the gateway.
     """
+    from app.llm import media_fallback
     from app.llm import router as llm_router
 
     if not await ai_state.is_ai_enabled(db):
@@ -3046,8 +3048,32 @@ async def media_models_in_use(
             fallback = AvailableModelItem(model=model, provider=owner.provider, provider_id=str(owner.id))
     except Exception as exc:
         logger.warning("Fallback model in use not resolved: %s", format_exception_message(exc))
+    marked: dict[str, AvailableModelItem | None] = {}
+    try:
+        ps = await llm_router._get_platform_settings(db)
+    except Exception as exc:
+        ps = None
+        logger.warning("Media fallbacks in use not resolved: %s", format_exception_message(exc))
+    for kind, in_use in ((media_fallback.IMAGE, image), (media_fallback.SPEECH, speech)):
+        choice = None
+        if ps is not None and media_fallback.configured(ps, kind) is None:
+            choice = await media_fallback.gateway_marked(db, ps, kind, user_id=user.id)
+        # The default itself is never its own fallback (``media_fallback._same``).
+        if choice and in_use and (in_use.model, in_use.provider_id) == (choice.model, choice.provider_id):
+            choice = None
+        marked[f"{kind}_fallback"] = (
+            AvailableModelItem(
+                model=choice.model, provider=FiligranGatewayProvider.provider_name, provider_id=choice.provider_id
+            )
+            if choice
+            else None
+        )
     # A retiring default is flagged as in the pickers (#3624); a failed read flags nothing.
-    slots = {k: v for k, v in (("image", image), ("speech", speech), ("fallback", fallback)) if v is not None}
+    slots = {
+        k: v
+        for k, v in (("image", image), ("speech", speech), ("fallback", fallback), *marked.items())
+        if v is not None
+    }
     try:
         set_llm_caller(user.id, user.email)
         slots = dict(zip(slots, await _mark_retirements(db, list(slots.values())), strict=True))

@@ -124,22 +124,29 @@ export function MediaFallbackField({
   );
 }
 
-/** The fallback line of a section's summary card; nothing when none is set. */
+/** The fallback line of a section's summary card; nothing when none is set or marked. */
 export function MediaFallbackSummary({
-  model,
-  providerId,
+  model: saved,
+  providerId: savedProviderId,
   providers,
   models,
+  inUse,
 }: {
   model: string | null | undefined;
   providerId: string | null | undefined;
   providers: LLMProvider[] | undefined;
   models: readonly AvailableModel[];
+  /** The AI Gateway's marked fallback, named while none is saved (#3627). */
+  inUse?: AvailableModel | null;
 }) {
   const { t_i18n } = useFormatter();
+  const model = saved || inUse?.model;
   if (!model) return null;
+  const providerId = saved ? savedProviderId : inUse?.provider_id;
   const provider = providerDisplayName(
-    models.find((m) => m.model === model && (m.provider_id ?? null) === (providerId ?? null))?.provider ?? "",
+    (saved
+      ? models.find((m) => m.model === model && (m.provider_id ?? null) === (providerId ?? null))?.provider
+      : inUse?.provider) ?? "",
     providerId ?? null,
     providers,
   );

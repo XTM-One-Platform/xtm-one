@@ -10,7 +10,11 @@ import { ImageModelSummary } from "./ImageModelSummary";
 import { SpeechGenerationSection } from "./SpeechGenerationSection";
 
 const state = vi.hoisted(() => ({
-  inUse: { image: null, speech: null } as { image: AvailableModel | null; speech: AvailableModel | null },
+  inUse: { image: null, speech: null } as {
+    image: AvailableModel | null;
+    speech: AvailableModel | null;
+    speech_fallback?: AvailableModel | null;
+  },
   enabled: [] as boolean[],
   listed: [{ model: "tts-1-hd", provider: "filigran_gateway", provider_id: "gw" }] as AvailableModel[],
 }));
@@ -59,7 +63,7 @@ describe("the speech card", () => {
   });
 
   it("keeps the saved model and asks for nothing else", () => {
-    speech({ speech_model: "gpt-4o-mini-tts", speech_provider: "openai" });
+    speech({ speech_model: "gpt-4o-mini-tts", speech_provider: "openai", speech_fallback_model: "tts-1" });
     expect(screen.getByText("gpt-4o-mini-tts")).toBeTruthy();
     expect(screen.queryByText("Automatic")).toBeNull();
     expect(state.enabled.every((e) => e === false)).toBe(true);
@@ -76,6 +80,20 @@ describe("the speech card", () => {
     state.inUse = { image: null, speech: { ...GATEWAY_TTS, deprecated: true, retires_at: "2027-01-06T00:00:00Z" } };
     speech({});
     expect(screen.getByText("Retires on Jan 6, 2027")).toBeTruthy();
+  });
+
+  it("names the AI Gateway's marked fallback while none is saved (#3627)", () => {
+    state.inUse = { image: null, speech: GATEWAY_TTS, speech_fallback: { ...GATEWAY_TTS, model: "tts-1" } };
+    speech({ speech_model: "gpt-4o-mini-tts", speech_provider: "openai" });
+    expect(screen.getByTestId("settings.media-fallback-summary").textContent).toBe(
+      "Fallback: tts-1 (Filigran AI Gateway)",
+    );
+  });
+
+  it("a saved fallback wins over the marked one", () => {
+    state.inUse = { image: null, speech: GATEWAY_TTS, speech_fallback: { ...GATEWAY_TTS, model: "tts-1" } };
+    speech({ speech_fallback_model: "tts-1-hd", speech_fallback_provider_id: "gw" });
+    expect(screen.getByTestId("settings.media-fallback-summary").textContent).toContain("Fallback: tts-1-hd");
   });
 
   it("says auto when nothing can speak", () => {
