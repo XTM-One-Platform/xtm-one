@@ -6,14 +6,19 @@
  * Those three products register themselves inbound; XTM One registers itself
  * on the Hub, from a Hub page opened in a popup that posts the platform token
  * back. The pill reads that registration first, then the `xtm_hub`
- * integrations the user can see. Kept free of the `@/` alias and of Vite
- * globals so `yarn test:unit` (Node, no DOM) can import it.
+ * integrations the user can see. `startXtmHubHandshake` runs that popup
+ * round trip (open, validate the Hub's message, detect cancel, close,
+ * time out) without React or the DOM, so it is tested with a fake window and
+ * fake timers. Kept free of the `@/` alias and of Vite globals so
+ * `yarn test:unit` (Node, no DOM) can import it.
  *
  * The default XTM Hub is the backend's `XTM_HUB_DEFAULT_URL`, served as
  * `default_hub_url` by `GET /xtm-hub/registration/status`: every function
  * here that falls back to it takes it as an argument, `undefined` until that
  * answer arrives.
  */
+
+import { randomId } from "./random-id.ts";
 
 /** The integration provider key of the XTM Hub. */
 export const XTM_HUB_PROVIDER = "xtm_hub";
@@ -208,4 +213,135 @@ export function readXtmHubRegistrationMessage(
   }
   if (action === "unregister" || action === "cancel") return { action };
   return null;
+}
+
+// ---------------------------------------------------------------------------
+// Registration handshake
+// ---------------------------------------------------------------------------
+
+/** The name that makes a second click reuse the Hub tab instead of opening another. */
+const HANDSHAKE_TAB_NAME = "xtm-hub-registration";
+const HANDSHAKE_TAB_FEATURES = "popup,width=980,height=820";
+/** How often the opened tab is checked for the user having closed it. */
+const HANDSHAKE_POLL_MS = 500;
+/** Long enough for a sign-in and an SSO round trip on the Hub, short enough not to wait for ever. */
+const HANDSHAKE_TIMEOUT_MS = 10 * 60 * 1000;
+
+/** The Hub tab, as far as the handshake touches it. */
+interface XtmHubTab {
+  readonly closed: boolean;
+  close(): void;
+}
+
+/** The part of `window` the handshake uses: tests pass a fake. */
+interface XtmHubHandshakeWindow {
+  open(url: string, name: string, features: string): XtmHubTab | null;
+  addEventListener(type: "message", listener: (event: { data: unknown; origin: string; source: unknown }) => void): void;
+  removeEventListener(type: "message", listener: (event: { data: unknown; origin: string; source: unknown }) => void): void;
+}
+
+/** The timer functions the handshake uses; the global ones by default. */
+interface XtmHubTimers {
+  setInterval(handler: () => void, ms: number): unknown;
+  clearInterval(id: unknown): void;
+  setTimeout(handler: () => void, ms: number): unknown;
+  clearTimeout(id: unknown): void;
+}
+
+const GLOBAL_TIMERS: XtmHubTimers = {
+  setInterval: (handler, ms) => globalThis.setInterval(handler, ms),
+  clearInterval: (id) => globalThis.clearInterval(id as ReturnType<typeof setInterval>),
+  setTimeout: (handler, ms) => globalThis.setTimeout(handler, ms),
+  clearTimeout: (id) => globalThis.clearTimeout(id as ReturnType<typeof setTimeout>),
+};
+
+/**
+ * How a handshake ended. `register` carries the platform token; `cancel` is
+ * the Hub's own cancel; `closed` is the user closing the tab; `blocked` is
+ * the browser refusing to open it; `aborted` is the caller's `abort()`.
+ */
+type XtmHubHandshakeOutcome =
+  | { outcome: "register"; token: string }
+  | { outcome: "unregister" }
+  | { outcome: "cancel" }
+  | { outcome: "closed" }
+  | { outcome: "timeout" }
+  | { outcome: "blocked" }
+  | { outcome: "aborted" };
+
+interface XtmHubHandshakeOptions {
+  action: "register" | "unregister";
+  /** What the Hub page is opened with: everything but the `state`, generated here. */
+  params: Omit<XtmHubRegistrationParams, "state">;
+  window: XtmHubHandshakeWindow;
+  /** The `state` source; a random UUID by default. */
+  newState?: () => string;
+  timers?: XtmHubTimers;
+  timeoutMs?: number;
+  pollMs?: number;
+}
+
+/**
+ * Opens the Hub's register (or unregister) page in a named tab and waits for
+ * its answer. Call it synchronously from the click that starts the flow, or
+ * the browser blocks the tab. The tab is opened WITHOUT `noopener`: the Hub
+ * page posts its answer to this window, and only a message from that very
+ * tab, from the Hub's origin, with this handshake's own random `state`
+ * counts (`readXtmHubRegistrationMessage`); its extra fields are never
+ * returned (the organization shown comes from the server, not the browser).
+ *
+ * `outcome` settles ONCE: the first of the Hub's `register` / `unregister` /
+ * `cancel` message, the user closing the tab, the timeout, `abort()` and a
+ * blocked open. Whichever comes first closes the tab (unless already closed)
+ * and removes the listener and the timers, so a later message or tick does
+ * nothing. A tab seen closed settles on the next poll, not at once, so an
+ * answer the Hub posted just before closing itself still wins. The message
+ * is not matched to `action`: a `register` answer to an unregister is the
+ * caller's to refuse. Throws, before opening anything, on a Hub URL that is
+ * not an http(s) URL.
+ */
+export function startXtmHubHandshake(options: XtmHubHandshakeOptions): {
+  outcome: Promise<XtmHubHandshakeOutcome>;
+  abort: () => void;
+} {
+  const { action, params, window: win, timers = GLOBAL_TIMERS } = options;
+  const state = (options.newState ?? randomId)();
+  const hubOrigin = xtmHubOrigin(params.hubUrl);
+  const url = xtmHubRegistrationPageUrl(action, { ...params, state });
+  const tab = win.open(url, HANDSHAKE_TAB_NAME, HANDSHAKE_TAB_FEATURES);
+
+  if (!tab) return { outcome: Promise.resolve({ outcome: "blocked" }), abort: () => {} };
+
+  let settled = false;
+  let closedSeen = false;
+  let resolveOutcome: (outcome: XtmHubHandshakeOutcome) => void = () => {};
+  const outcome = new Promise<XtmHubHandshakeOutcome>((resolve) => {
+    resolveOutcome = resolve;
+  });
+
+  const settle = (result: XtmHubHandshakeOutcome) => {
+    if (settled) return;
+    settled = true;
+    win.removeEventListener("message", onMessage);
+    timers.clearInterval(poll);
+    timers.clearTimeout(timeout);
+    if (result.outcome !== "closed") tab.close();
+    resolveOutcome(result);
+  };
+
+  function onMessage(event: { data: unknown; origin: string; source: unknown }) {
+    const message = readXtmHubRegistrationMessage(event, { hubOrigin, popup: tab, state });
+    if (!message) return;
+    settle(message.action === "register" ? { outcome: "register", token: message.token } : { outcome: message.action });
+  }
+
+  const poll = timers.setInterval(() => {
+    if (!tab.closed) return;
+    if (closedSeen) settle({ outcome: "closed" });
+    closedSeen = true;
+  }, options.pollMs ?? HANDSHAKE_POLL_MS);
+  const timeout = timers.setTimeout(() => settle({ outcome: "timeout" }), options.timeoutMs ?? HANDSHAKE_TIMEOUT_MS);
+  win.addEventListener("message", onMessage);
+
+  return { outcome, abort: () => settle({ outcome: "aborted" }) };
 }

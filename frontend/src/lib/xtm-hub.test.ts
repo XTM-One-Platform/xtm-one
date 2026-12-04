@@ -1,5 +1,5 @@
 /**
- * Unit tests for the home dashboard's XTM Hub pill - `yarn test:unit`.
+ * Unit tests for the home dashboard's XTM Hub pill and the Hub tab handshake - `yarn test:unit`.
  */
 
 import { test } from "node:test";
@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import {
   isXtmHubPlatformToken,
   readXtmHubRegistrationMessage,
+  startXtmHubHandshake,
   xtmHubOrigin,
   xtmHubPill,
   xtmHubRegistrationPageUrl,
@@ -226,4 +227,303 @@ test("a registration goes only to an https Hub, or an http one on this machine, 
   for (const [raw, expected] of cases) {
     assert.equal(xtmHubRegistrationUrl(raw), expected, JSON.stringify(raw));
   }
+});
+
+// ---------------------------------------------------------------------------
+// Registration handshake: a fake window and fake timers, nothing real
+// ---------------------------------------------------------------------------
+
+type FakeEvent = { data: unknown; origin: string; source: unknown };
+
+/** A window whose tab, listeners and timers the test drives and counts. */
+function fakeHandshakeEnv({ blocked = false }: { blocked?: boolean } = {}) {
+  const listeners = new Set<(event: FakeEvent) => void>();
+  const intervals = new Map<number, { handler: () => void; ms: number }>();
+  const timeouts = new Map<number, { handler: () => void; ms: number }>();
+  const opened: { url: string; name: string; features: string }[] = [];
+  let nextId = 1;
+  const tab = {
+    closed: false,
+    closeCalls: 0,
+    close() {
+      this.closeCalls += 1;
+      this.closed = true;
+    },
+  };
+  const window = {
+    open(url: string, name: string, features: string) {
+      opened.push({ url, name, features });
+      return blocked ? null : tab;
+    },
+    addEventListener(_type: "message", listener: (event: FakeEvent) => void) {
+      listeners.add(listener);
+    },
+    removeEventListener(_type: "message", listener: (event: FakeEvent) => void) {
+      listeners.delete(listener);
+    },
+  };
+  const timers = {
+    setInterval(handler: () => void, ms: number) {
+      intervals.set(nextId, { handler, ms });
+      return nextId++;
+    },
+    clearInterval(id: unknown) {
+      intervals.delete(id as number);
+    },
+    setTimeout(handler: () => void, ms: number) {
+      timeouts.set(nextId, { handler, ms });
+      return nextId++;
+    },
+    clearTimeout(id: unknown) {
+      timeouts.delete(id as number);
+    },
+  };
+  return {
+    window,
+    timers,
+    tab,
+    opened,
+    listeners,
+    intervals,
+    timeouts,
+    /** Delivers an event to the listeners registered right now. */
+    dispatch: (event: FakeEvent) => [...listeners].forEach((listener) => listener(event)),
+    /** One tick of every interval. */
+    poll: () => [...intervals.values()].forEach(({ handler }) => handler()),
+    /** The timeout elapses. */
+    elapse: () => [...timeouts.values()].forEach(({ handler }) => handler()),
+    /** Nothing left that could still fire. */
+    clean: () => listeners.size === 0 && intervals.size === 0 && timeouts.size === 0,
+  };
+}
+
+const HANDSHAKE_PARAMS = {
+  hubUrl: "https://hub.example.com/",
+  platformId: PARAMS.platformId,
+  platformUrl: PARAMS.platformUrl,
+  platformTitle: PARAMS.platformTitle,
+  platformContract: "CE" as const,
+  platformVersion: PARAMS.platformVersion,
+};
+
+/** Starts a handshake on a fresh fake env; its answers carry state "s-123". */
+function startHandshake(
+  env = fakeHandshakeEnv(),
+  extra: { action?: "register" | "unregister"; timeoutMs?: number; pollMs?: number } = {},
+) {
+  const handshake = startXtmHubHandshake({
+    action: extra.action ?? "register",
+    params: HANDSHAKE_PARAMS,
+    window: env.window,
+    timers: env.timers,
+    newState: () => "s-123",
+    timeoutMs: extra.timeoutMs,
+    pollMs: extra.pollMs,
+  });
+  // The settled outcome, once the promise has delivered it.
+  const result: { value?: Awaited<typeof handshake.outcome> } = {};
+  void handshake.outcome.then((value) => {
+    result.value = value;
+  });
+  return { env, ...handshake, result };
+}
+
+/** Lets promise callbacks run. */
+const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+const hubAnswer = (env: ReturnType<typeof fakeHandshakeEnv>, data: unknown, overrides: Partial<FakeEvent> = {}) =>
+  env.dispatch({ data, origin: "https://hub.example.com", source: env.tab, ...overrides });
+
+test("the handshake opens the named Hub tab synchronously, with every parameter and no noopener", () => {
+  const env = fakeHandshakeEnv();
+  startHandshake(env);
+  // Opened before start returned: still inside the click that started it.
+  assert.equal(env.opened.length, 1);
+  const [{ url, name, features }] = env.opened;
+  assert.equal(name, "xtm-hub-registration");
+  assert.ok(!/noopener|noreferrer/i.test(features), features);
+  const parsed = new URL(url);
+  assert.equal(parsed.origin + parsed.pathname, "https://hub.example.com/redirect/register-xtmone");
+  assert.deepEqual(Object.fromEntries(parsed.searchParams), {
+    platform_id: PARAMS.platformId,
+    platform_url: PARAMS.platformUrl,
+    platform_title: PARAMS.platformTitle,
+    platform_contract: "CE",
+    platform_version: PARAMS.platformVersion,
+    state: "s-123",
+  });
+});
+
+test("the unregister handshake opens the unregister page", () => {
+  const env = fakeHandshakeEnv();
+  startHandshake(env, { action: "unregister" });
+  const parsed = new URL(env.opened[0].url);
+  assert.equal(parsed.pathname, "/redirect/unregister-xtmone");
+  assert.deepEqual(Object.fromEntries(parsed.searchParams), { platform_id: PARAMS.platformId, state: "s-123" });
+});
+
+test("every handshake gets its own random state", () => {
+  const states = new Set<string>();
+  for (let i = 0; i < 5; i += 1) {
+    const env = fakeHandshakeEnv();
+    const { abort } = startXtmHubHandshake({ action: "register", params: HANDSHAKE_PARAMS, window: env.window, timers: env.timers });
+    states.add(new URL(env.opened[0].url).searchParams.get("state") ?? "");
+    abort();
+  }
+  assert.equal(states.size, 5);
+  assert.ok(!states.has(""));
+});
+
+test("a Hub URL that is no http(s) URL throws before any tab is opened", () => {
+  const env = fakeHandshakeEnv();
+  assert.throws(() =>
+    startXtmHubHandshake({
+      action: "register",
+      params: { ...HANDSHAKE_PARAMS, hubUrl: "javascript:alert(1)" },
+      window: env.window,
+      timers: env.timers,
+    }),
+  );
+  assert.equal(env.opened.length, 0);
+  assert.ok(env.clean());
+});
+
+test("a blocked open is reported and leaves no listener or timer behind", async () => {
+  const env = fakeHandshakeEnv({ blocked: true });
+  const { outcome, abort } = startHandshake(env);
+  assert.deepEqual(await outcome, { outcome: "blocked" });
+  assert.equal(env.opened.length, 1);
+  assert.ok(env.clean());
+  abort();
+  assert.deepEqual(await outcome, { outcome: "blocked" });
+});
+
+test("a Hub register, unregister or cancel ends the handshake and closes the tab", async () => {
+  const cases: [unknown, unknown][] = [
+    [{ action: "register", token: TOKEN, state: "s-123" }, { outcome: "register", token: TOKEN }],
+    [{ action: "unregister", state: "s-123" }, { outcome: "unregister" }],
+    [{ action: "cancel", state: "s-123" }, { outcome: "cancel" }],
+  ];
+  for (const [data, expected] of cases) {
+    const { env, outcome } = startHandshake();
+    hubAnswer(env, data);
+    assert.deepEqual(await outcome, expected);
+    assert.equal(env.tab.closeCalls, 1, JSON.stringify(expected));
+    assert.ok(env.clean(), JSON.stringify(expected));
+  }
+});
+
+test("the Hub's extra fields never reach the outcome", async () => {
+  const { env, outcome } = startHandshake();
+  hubAnswer(env, { action: "register", token: TOKEN, state: "s-123", organizationName: "Evil Corp", extra: { a: 1 } });
+  const result = await outcome;
+  assert.deepEqual(result, { outcome: "register", token: TOKEN });
+  assert.deepEqual(Object.keys(result).sort(), ["outcome", "token"]);
+});
+
+test("a message that is not the Hub tab's valid answer is dropped and the handshake goes on", async () => {
+  const cases: [string, Parameters<typeof hubAnswer>[1], Partial<FakeEvent>][] = [
+    ["another origin", { action: "register", token: TOKEN, state: "s-123" }, { origin: "https://evil.example.com" }],
+    ["a lookalike origin", { action: "cancel", state: "s-123" }, { origin: "https://hub.example.com.evil.com" }],
+    ["another window", { action: "register", token: TOKEN, state: "s-123" }, { source: { name: "another" } }],
+    ["no window", { action: "register", token: TOKEN, state: "s-123" }, { source: null }],
+    ["a wrong state", { action: "register", token: TOKEN, state: "s-999" }, {}],
+    ["no state", { action: "register", token: TOKEN }, {}],
+    ["no state on cancel", { action: "cancel" }, {}],
+    ["a token that is no UUID", { action: "register", token: "<img src=x>", state: "s-123" }, {}],
+    ["no token", { action: "register", state: "s-123" }, {}],
+    ["an unknown action", { action: "set-token", token: TOKEN, state: "s-123" }, {}],
+    ["a string", "register", {}],
+    ["null", null, {}],
+  ];
+  const { env, result } = startHandshake();
+  for (const [reason, data, overrides] of cases) {
+    hubAnswer(env, data, overrides);
+    await flush();
+    assert.equal(result.value, undefined, reason);
+    assert.equal(env.tab.closeCalls, 0, reason);
+    assert.equal(env.listeners.size, 1, reason);
+  }
+  // Still listening: the real answer ends it.
+  hubAnswer(env, { action: "cancel", state: "s-123" });
+  await flush();
+  assert.deepEqual(result.value, { outcome: "cancel" });
+});
+
+test("a tab the user closes is detected by the polling, one poll after it is first seen closed", async () => {
+  const { env, result } = startHandshake();
+  const [{ ms }] = [...env.intervals.values()];
+  assert.equal(ms, 500);
+  env.poll();
+  env.tab.closed = true;
+  env.poll();
+  await flush();
+  assert.equal(result.value, undefined, "seen closed once: a posted answer may still be on its way");
+  env.poll();
+  await flush();
+  assert.deepEqual(result.value, { outcome: "closed" });
+  assert.equal(env.tab.closeCalls, 0, "already closed");
+  assert.ok(env.clean());
+});
+
+test("an answer posted just before the Hub tab closed itself still wins over the closed tab", async () => {
+  const { env, outcome } = startHandshake();
+  env.tab.closed = true;
+  env.poll();
+  hubAnswer(env, { action: "register", token: TOKEN, state: "s-123" });
+  assert.deepEqual(await outcome, { outcome: "register", token: TOKEN });
+  env.poll();
+  assert.ok(env.clean());
+});
+
+test("a handshake that never ends times out and closes the tab", async () => {
+  const { env, outcome } = startHandshake(fakeHandshakeEnv(), { timeoutMs: 1234, pollMs: 50 });
+  assert.deepEqual([...env.timeouts.values()].map(({ ms }) => ms), [1234]);
+  assert.deepEqual([...env.intervals.values()].map(({ ms }) => ms), [50]);
+  env.elapse();
+  assert.deepEqual(await outcome, { outcome: "timeout" });
+  assert.equal(env.tab.closeCalls, 1);
+  assert.ok(env.clean());
+});
+
+test("the default timeout is minutes, not seconds", () => {
+  const { env, abort } = startHandshake();
+  const [{ ms }] = [...env.timeouts.values()];
+  assert.ok(ms >= 5 * 60 * 1000, String(ms));
+  abort();
+});
+
+test("abort ends the handshake, closes the tab and cleans up", async () => {
+  const { env, outcome, abort } = startHandshake();
+  abort();
+  assert.deepEqual(await outcome, { outcome: "aborted" });
+  assert.equal(env.tab.closeCalls, 1);
+  assert.ok(env.clean());
+});
+
+test("the handshake settles once: nothing after the first ending changes it or closes twice", async () => {
+  const { env, outcome, abort } = startHandshake();
+  const staleListener = [...env.listeners][0];
+  const staleTick = [...env.intervals.values()][0].handler;
+  const staleTimeout = [...env.timeouts.values()][0].handler;
+  hubAnswer(env, { action: "register", token: TOKEN, state: "s-123" });
+  // Even the callbacks a runtime had already queued do nothing.
+  staleListener({ data: { action: "cancel", state: "s-123" }, origin: "https://hub.example.com", source: env.tab });
+  env.tab.closed = true;
+  staleTick();
+  staleTick();
+  staleTimeout();
+  abort();
+  abort();
+  assert.deepEqual(await outcome, { outcome: "register", token: TOKEN });
+  assert.equal(env.tab.closeCalls, 1);
+  assert.ok(env.clean());
+});
+
+test("a second answer after the first is ignored", async () => {
+  const { env, outcome } = startHandshake();
+  hubAnswer(env, { action: "unregister", state: "s-123" });
+  hubAnswer(env, { action: "register", token: TOKEN, state: "s-123" });
+  assert.deepEqual(await outcome, { outcome: "unregister" });
+  assert.equal(env.tab.closeCalls, 1);
 });
