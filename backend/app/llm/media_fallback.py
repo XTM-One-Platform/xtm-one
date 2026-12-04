@@ -7,7 +7,8 @@ optional fallback (``PlatformSettings.<kind>_fallback_model`` and its provider
 config, and for speech its voice). When the model a generation runs on fails
 after its own retries for a reason another model may not share - the provider
 did not answer, rate limited it, ran out of quota, no longer serves the model,
-failed on its side - the fallback serves that call, once. No fallback set, or a
+failed on its side - the fallback serves that call, once. With none set, image
+and speech use the AI Gateway's marked fallback (#3627). No fallback, or a
 failure of the request itself (a prompt refused, a size not offered): the
 failure is said as before.
 
@@ -36,6 +37,8 @@ IMAGE = "image"
 SPEECH = "speech"
 MUSIC = "music"
 KINDS = (IMAGE, SPEECH, MUSIC)
+#: The kinds whose fallback the AI Gateway may mark when none is set (#3627).
+_MARKED = (IMAGE, SPEECH)
 
 #: Where each fallback is set: named in a refusal and in the log of one skipped.
 SETTING = {
@@ -92,18 +95,48 @@ def configured(ps: Any, kind: str) -> FallbackChoice | None:
     return FallbackChoice(kind, model, str(provider_id) if provider_id else None, voice)
 
 
-def _same(choice: FallbackChoice, model: str | None, provider_id: object) -> bool:
+def same_model(choice: FallbackChoice, model: str | None, provider_id: object) -> bool:
     """Whether *choice* is the model that just failed: never served again by itself."""
     if (model or "").strip() != choice.model:
         return False
     return choice.provider_id is None or provider_id is None or str(provider_id) == choice.provider_id
 
 
-async def choice_for(db: Any, kind: str) -> FallbackChoice | None:
-    """The fallback configured for *kind* on this platform, else ``None``."""
+async def gateway_marked(db: Any, ps: Any, kind: str, *, user_id: object) -> FallbackChoice | None:
+    """The image or speech fallback the AI Gateway marks for *user_id* (``<kind>_fallback``, #3627).
+
+    No voice: the marked model speaks with its own default. A gateway that
+    cannot be read marks none: it never fails the call.
+    """
+    if kind not in _MARKED:
+        return None
     from app.llm import router
 
-    return configured(await router._get_platform_settings(db), kind)
+    try:
+        configs = list((await db.execute(router.select_provider_configs())).scalars().all())
+        routing = await router.provider_routing(db, user_id, configs)
+    except Exception as exc:
+        logger.warning("Gateway %s fallback not read: %s", kind, format_exception_message(exc))
+        return None
+    default_id = getattr(ps, f"{kind}_provider_id", None)
+    # One gateway at a time: one that cannot be read never hides the next.
+    for config in sorted(routing.team_first, key=lambda c: c.id != default_id):
+        try:
+            listed = await router.gateway_default([config], f"{kind}_fallback")
+        except Exception as exc:
+            logger.warning("Gateway %s fallback not read: %s", kind, format_exception_message(exc))
+            continue
+        if listed:
+            return FallbackChoice(kind, listed[2], str(listed[0].id))
+    return None
+
+
+async def choice_for(db: Any, kind: str, *, user_id: object = None) -> FallbackChoice | None:
+    """The fallback set for *kind* in Settings, else the one the AI Gateway marks, else ``None``."""
+    from app.llm import router
+
+    ps = await router._get_platform_settings(db)
+    return configured(ps, kind) or await gateway_marked(db, ps, kind, user_id=user_id)
 
 
 async def resolve_fallback(
@@ -120,8 +153,8 @@ async def resolve_fallback(
     """
     from app.llm import router
 
-    choice = await choice_for(db, kind)
-    if choice is None or _same(choice, failed_model, failed_provider_id):
+    choice = await choice_for(db, kind, user_id=user_id)
+    if choice is None or same_model(choice, failed_model, failed_provider_id):
         return None
     try:
         if kind == IMAGE:

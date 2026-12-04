@@ -632,6 +632,9 @@ class MediaModelsInUse(BaseModel):
     image: AvailableModelItem | None = None
     speech: AvailableModelItem | None = None
     fallback: AvailableModelItem | None = None
+    # The AI Gateway's marked image and speech fallbacks, while none is set (#3627).
+    image_fallback: AvailableModelItem | None = None
+    speech_fallback: AvailableModelItem | None = None
 
 
 # Why a provider that lists its decision models offered what it did:
