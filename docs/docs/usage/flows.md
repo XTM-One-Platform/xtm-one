@@ -41,6 +41,17 @@ along so unfinished drafts still save. A fresh platform seeds a pack of
 educational examples — open any flow named `Example: …` and read its note
 blocks.
 
+## Unavailable nodes
+
+The node library ends with an `Unavailable` section: the nodes you cannot
+place here, disabled. Hover one to read why:
+
+- an administrator disabled the code interpreter (`Run code`) or custom
+  tools (`Script`);
+- XTM One Desktop runners are disabled on the platform (`Runner command`);
+- AI is disabled on the platform or for your group (every node that needs
+  it).
+
 ## Read what an upstream node returns
 
 A node reads the result of a node that runs before it with a reference

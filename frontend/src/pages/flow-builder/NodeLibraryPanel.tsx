@@ -18,21 +18,23 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  *
  * Left rail, collapsible, searchable, grouped by the catalog's own categories.
  * Every entry comes from `GET /flows/node-catalog` — there is no local list of
- * node types to keep in sync.
+ * node types to keep in sync. The kinds that cannot be placed (an operator
+ * switch, or AI disabled) close the list, disabled, each saying why on hover.
  *
  * Two ways to place a node, because both are muscle memory for anyone who has
  * used a canvas builder: drag onto the canvas, or click to drop one in the
  * middle of the current view.
  */
 
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { Bookmark, Trash2, ChevronDown, ChevronRight, Lock, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SearchInput } from "@/components/ui/search-input";
+import { Tip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { useFormatter } from "@/i18n";
-import { useAiActionDisabled } from "@/hooks/useAiDisabled";
-import type { FlowNodeCatalog, FlowNodeKind } from "@/types";
+import { useAiDisabledReason } from "@/hooks/useAiDisabled";
+import type { FlowNodeCatalog, FlowNodeKind, FlowNodeUnavailableReason } from "@/types";
 import { NODE_DRAG_MIME } from "./FlowCanvas";
 import { DEFAULT_NODE_ICON, FLOW_NODE_ICONS, nodeStyle } from "./node-visuals";
 import type { FlowSnippet } from "./snippets";
@@ -71,32 +73,24 @@ function LibraryItem({
   kind,
   onPlace,
   disabled,
+  unavailableReason,
 }: {
   kind: FlowNodeKind;
   onPlace: (kind: string) => void;
   disabled?: boolean;
+  /** Set when this kind cannot be placed here: shown on hover and focus. */
+  unavailableReason?: string;
 }) {
-  const { t_i18n } = useFormatter();
-  const aiLockedHint = t_i18n(
-    "This step needs AI, which is disabled on this platform.",
-  );
   const Icon = FLOW_NODE_ICONS[kind.icon ?? ""] ?? DEFAULT_NODE_ICON;
   const style = nodeStyle(kind.kind, kind.category);
-  const aiOff = useAiActionDisabled();
-  /* `?? true` mirrors the backend default: a node kind this build does not
-     recognise must not be presented as safe to place (FR-030). */
-  const locked = aiOff && (kind.requires_ai ?? true);
+  const unavailable = !!unavailableReason;
 
-  return (
+  const button = (
     <button
       type="button"
-      draggable={!disabled && !locked}
-      disabled={disabled || locked}
-      title={
-        locked
-          ? `${kind.description}\n\n${aiLockedHint}`
-          : kind.description
-      }
+      draggable={!disabled && !unavailable}
+      disabled={disabled || unavailable}
+      title={unavailable ? undefined : kind.description}
       onDragStart={(event) => {
         event.dataTransfer.setData(NODE_DRAG_MIME, kind.kind);
         event.dataTransfer.effectAllowed = "move";
@@ -105,7 +99,7 @@ function LibraryItem({
       className={cn(
         "flex w-full items-center gap-2.5 rounded-sm px-2 py-2 text-left transition-colors",
         "hover:bg-elevation-hover disabled:cursor-not-allowed disabled:opacity-50",
-        !disabled && "cursor-grab active:cursor-grabbing",
+        !disabled && !unavailable && "cursor-grab active:cursor-grabbing",
       )}
     >
       <span
@@ -119,7 +113,7 @@ function LibraryItem({
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-1.5">
           <span className="truncate content-compact font-medium">{kind.label}</span>
-          {locked && (
+          {unavailable && (
             <Lock className="h-2.5 w-2.5 shrink-0 text-feedback-warning-primary" />
           )}
         </span>
@@ -127,6 +121,42 @@ function LibraryItem({
           {kind.description}
         </span>
       </span>
+    </button>
+  );
+
+  if (!unavailable) return button;
+  return (
+    <Tip content={unavailableReason} side="right" wrap wrapClassName="flex w-full">
+      {button}
+    </Tip>
+  );
+}
+
+function SectionHeader({
+  label,
+  count,
+  open,
+  onToggle,
+}: {
+  label: string;
+  count: number;
+  open: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      aria-expanded={open}
+      className="flex w-full items-center gap-1.5 rounded-sm px-2 py-1.5 content-caption font-semibold uppercase tracking-wide text-default-secondary transition-colors hover:bg-elevation-hover"
+    >
+      {open ? (
+        <ChevronDown className="h-3 w-3" />
+      ) : (
+        <ChevronRight className="h-3 w-3" />
+      )}
+      {label}
+      <span className="ml-auto tabular-nums">{count}</span>
     </button>
   );
 }
@@ -145,21 +175,61 @@ export function NodeLibraryPanel({
   const [query, setQuery] = useState("");
   const [closed, setClosed] = useState<Set<string>>(new Set());
 
-  const grouped = useMemo(() => {
-    if (!catalog) return [];
-    return catalog.categories
-      .map((category) => ({
-        ...category,
-        kinds: catalog.node_kinds.filter(
-          (k) =>
-            k.category === category.id &&
-            // The import fallback is not something anyone places by hand.
-            k.kind !== "unresolved" &&
-            matches(k, query),
-        ),
-      }))
-      .filter((group) => group.kinds.length > 0);
-  }, [catalog, query]);
+  const aiOffReason = useAiDisabledReason();
+  const switchReasons: Record<FlowNodeUnavailableReason, string> = {
+    code_interpreter_disabled: t_i18n(
+      "The code interpreter is disabled by the platform administrator.",
+    ),
+    custom_tools_disabled: t_i18n(
+      "Custom tools are disabled by the platform administrator.",
+    ),
+    runners_disabled: t_i18n("XTM One Desktop runners are disabled on this platform."),
+  };
+
+  /* `?? true` mirrors the backend default: a node kind this build does not
+     recognise must not be presented as safe to place (FR-030). */
+  const needsMissingAi = (kind: FlowNodeKind) =>
+    aiOffReason !== null && (kind.requires_ai ?? true);
+
+  const listed = (catalog?.node_kinds ?? []).filter(
+    // The import fallback is not something anyone places by hand.
+    (k) => k.kind !== "unresolved" && matches(k, query),
+  );
+  const grouped = (catalog?.categories ?? [])
+    .map((category) => ({
+      ...category,
+      kinds: listed.filter((k) => k.category === category.id && !needsMissingAi(k)),
+    }))
+    .filter((group) => group.kinds.length > 0);
+
+  const categoryRank = new Map(catalog?.categories.map((c, index) => [c.id, index]));
+  const unavailable = [
+    ...listed.filter(needsMissingAi).map((kind) => ({ kind, reason: aiOffReason! })),
+    ...(catalog?.unavailable_node_kinds ?? [])
+      .filter((kind) => matches(kind, query))
+      .map((kind) => ({
+        kind,
+        // A backend newer than this build may send a code it cannot word.
+        reason:
+          switchReasons[kind.unavailable_reason] ??
+          t_i18n("This node is not available on this platform."),
+      })),
+  ].sort(
+    (a, b) =>
+      (categoryRank.get(a.kind.category) ?? 0) - (categoryRank.get(b.kind.category) ?? 0) ||
+      a.kind.label.localeCompare(b.kind.label),
+  );
+
+  // A search implicitly opens every section — hiding a match behind a
+  // collapsed header makes the search look broken.
+  const isOpen = (id: string) => !!query || !closed.has(id);
+  const toggle = (id: string) =>
+    setClosed((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
 
   if (collapsed) {
     return (
@@ -196,51 +266,52 @@ export function NodeLibraryPanel({
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto p-2">
-        {grouped.length === 0 ? (
+        {grouped.length === 0 && unavailable.length === 0 ? (
           <p className="px-2 py-8 text-center content-compact text-default-secondary">
             {catalog
               ? t_i18n("No nodes matching your search")
               : t_i18n("Loading the node library…")}
           </p>
         ) : (
-          grouped.map((group) => {
-            // A search implicitly opens every group — hiding a match behind a
-            // collapsed header makes the search look broken.
-            const isOpen = !!query || !closed.has(group.id);
-            return (
-              <div key={group.id} className="mb-1">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setClosed((prev) => {
-                      const next = new Set(prev);
-                      if (next.has(group.id)) next.delete(group.id);
-                      else next.add(group.id);
-                      return next;
-                    })
-                  }
-                  className="flex w-full items-center gap-1.5 rounded-sm px-2 py-1.5 content-caption font-semibold uppercase tracking-wide text-default-secondary transition-colors hover:bg-elevation-hover"
-                >
-                  {isOpen ? (
-                    <ChevronDown className="h-3 w-3" />
-                  ) : (
-                    <ChevronRight className="h-3 w-3" />
-                  )}
-                  {group.label}
-                  <span className="ml-auto tabular-nums">{group.kinds.length}</span>
-                </button>
-                {isOpen &&
-                  group.kinds.map((kind) => (
-                    <LibraryItem
-                      key={kind.kind}
-                      kind={kind}
-                      onPlace={onPlace}
-                      disabled={disabled}
-                    />
-                  ))}
-              </div>
-            );
-          })
+          grouped.map((group) => (
+            <div key={group.id} className="mb-1">
+              <SectionHeader
+                label={group.label}
+                count={group.kinds.length}
+                open={isOpen(group.id)}
+                onToggle={() => toggle(group.id)}
+              />
+              {isOpen(group.id) &&
+                group.kinds.map((kind) => (
+                  <LibraryItem
+                    key={kind.kind}
+                    kind={kind}
+                    onPlace={onPlace}
+                    disabled={disabled}
+                  />
+                ))}
+            </div>
+          ))
+        )}
+
+        {unavailable.length > 0 && (
+          <div className="mb-1 mt-2 border-t border-elevation-subtle-soft pt-2">
+            <SectionHeader
+              label={t_i18n("Unavailable")}
+              count={unavailable.length}
+              open={isOpen("unavailable")}
+              onToggle={() => toggle("unavailable")}
+            />
+            {isOpen("unavailable") &&
+              unavailable.map(({ kind, reason }) => (
+                <LibraryItem
+                  key={kind.kind}
+                  kind={kind}
+                  onPlace={onPlace}
+                  unavailableReason={reason}
+                />
+              ))}
+          </div>
         )}
 
         {/* Snippets: saved selections, pasted at the view centre. */}

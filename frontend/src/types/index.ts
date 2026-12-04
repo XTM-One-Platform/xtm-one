@@ -13268,9 +13268,22 @@ export interface FlowNodeKind {
   searchable_terms: string[];
 }
 
+/** Why an operator switch keeps a node kind out of the platform
+ *  (`services/flow_access.py`). */
+export type FlowNodeUnavailableReason =
+  | "code_interpreter_disabled"
+  | "custom_tools_disabled"
+  | "runners_disabled";
+
+interface FlowUnavailableNodeKind extends FlowNodeKind {
+  unavailable_reason: FlowNodeUnavailableReason;
+}
+
 export interface FlowNodeCatalog {
   categories: { id: string; label: string }[];
   node_kinds: FlowNodeKind[];
+  /** Listed disabled in the library, never placeable. Absent on older backends. */
+  unavailable_node_kinds?: FlowUnavailableNodeKind[];
   edge_kinds: FlowEdgeKind[];
   sources: Record<string, FlowFieldOption[]>;
   limits: { max_nodes: number; max_edges: number };
