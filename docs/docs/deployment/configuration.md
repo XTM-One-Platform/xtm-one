@@ -666,7 +666,7 @@ A value typed in Settings > Access and security is validated like the variable i
 
 | Variable | Required | Default | Description |
 |---|---|---|---|
-| `XTM_HUB_DEFAULT_URL` | No | `https://hub.filigran.io` | The XTM Hub this platform registers with by default, like OpenCTI's `XTM__XTMHUB_URL` and OpenAEV's `OPENAEV_XTM_HUB_URL`. It is the XTM Hub URL proposed in [Settings > Parameters](../administration/settings.md#xtm-hub-registration), the one automatic registration uses, the XTM Hub the product switcher and the home dashboard link to, and the address of an XTM Hub integration that names none. An absolute http(s) URL without credentials, query or fragment; anything else refuses to start. A registration token is only sent to it over `https`, or to an XTM Hub on this machine. |
+| `XTM_HUB_DEFAULT_URL` | No | `https://hub.filigran.io` | The XTM Hub this platform registers with by default, like OpenCTI's `XTM__XTMHUB_URL` and OpenAEV's `OPENAEV_XTM_HUB_URL`. It is the XTM Hub URL proposed on the [XTM Hub registration card](../administration/settings.md#xtm-hub-registration) (`Settings > Parameters`, or `Administration > Filigran Experience` when that page is on), the one automatic registration uses, the XTM Hub the product switcher and the home dashboard link to, and the address of an XTM Hub integration that names none. An absolute http(s) URL without credentials, query or fragment; anything else refuses to start. A registration token is only sent to it over `https`, or to an XTM Hub on this machine. |
 
 An XTM One instance deployed in an XTM Platform trial is registered with the
 XTM Hub automatically: once it is up, the deployer calls
