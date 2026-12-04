@@ -35,7 +35,7 @@ from collections.abc import Awaitable, Callable, Collection
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Any
+from typing import Any, NamedTuple
 from urllib.parse import urlsplit
 
 from app.core.security import secret_key_is_guessable
@@ -49,6 +49,7 @@ from app.core.shutdown_finalizers import (
 )
 from app.core.utils import format_exception_message, safe_uuid
 from app.services.channel_notices import notice, notice_language
+from app.services.markdown_guards import code_fence_mask, pipe_tables
 
 logger = logging.getLogger(__name__)
 
@@ -500,6 +501,13 @@ def chunk_message(text: str, max_chars: int = 4096) -> list[str]:
     of the current chunk and reopens it (with the same language tag) at the
     start of the next chunk.
 
+    It is also **table aware**: a split inside a pipe table falls between two
+    rows, and the next chunk repeats the header (and delimiter) rows, within
+    *max_chars*. A table whose first row does not fit after the text above it
+    starts the next chunk. A row too long to share a chunk with the header goes
+    without it, split like any other line if need be, and no further row joins
+    it: the header resumes with the next one.
+
     Break preference (best to worst):
     1. Paragraph break (blank line)
     2. Line break (single newline)
@@ -513,8 +521,22 @@ def chunk_message(text: str, max_chars: int = 4096) -> list[str]:
     chunks: list[str] = []
     remaining = text
     open_fence: str | None = None  # e.g. "```python" if inside a code block
+    tables = _find_tables(text)
+    prefix_len = 0  # length of what was reopened in front of the original text
 
     while remaining:
+        # Offset in *text* where this chunk's own content starts
+        pos = len(text) - (len(remaining) - prefix_len)
+        row_end = None if prefix_len else _headerless_row_end(tables, pos)
+        if row_end is not None and row_end - pos <= max_chars:
+            if row := remaining[: row_end - pos].rstrip():
+                chunks.append(row)
+            remaining = remaining[row_end - pos :].lstrip("\n")
+            prefix = _table_header_at(tables, len(text) - len(remaining), max_chars)
+            prefix_len = len(prefix)
+            remaining = prefix + remaining
+            continue
+
         if len(remaining) <= max_chars:
             chunks.append(remaining)
             break
@@ -545,6 +567,11 @@ def chunk_message(text: str, max_chars: int = 4096) -> list[str]:
         # Try break points in preference order
         split_at = _find_split_point(window, split_limit)
 
+        split_at, at_table = _table_split_point(tables, split_at, pos, prefix_len, split_limit)
+        if at_table:
+            # A table is never inside a fence, whatever the rest of the window opens
+            in_fence = False
+
         chunk = remaining[:split_at].rstrip()
         remaining = remaining[split_at:].lstrip("\n")
 
@@ -555,14 +582,97 @@ def chunk_message(text: str, max_chars: int = 4096) -> list[str]:
         else:
             open_fence = None
 
-        # If we need to reopen a fence from the previous chunk
-        if open_fence and remaining:
-            remaining = f"{open_fence}\n{remaining}"
+        # Reopen the fence, or repeat the table header, from the previous chunk
+        prefix = f"{open_fence}\n" if open_fence else _table_header_at(tables, len(text) - len(remaining), max_chars)
+        prefix_len = len(prefix)
+        if remaining:
+            remaining = prefix + remaining
 
         if chunk:
             chunks.append(chunk)
 
     return chunks if chunks else [text]
+
+
+class _Table(NamedTuple):
+    """A pipe table of a message, as character offsets in it."""
+
+    start: int
+    end: int
+    header: str
+    rows: list[tuple[int, int]]
+
+
+def _find_tables(text: str) -> list[_Table]:
+    """The pipe tables of *text* outside fenced code."""
+    lines = text.split("\n")
+    offsets: list[int] = []
+    offset = 0
+    for line in lines:
+        offsets.append(offset)
+        offset += len(line) + 1
+    tables: list[_Table] = []
+    for header, first_row, end in pipe_tables(lines, code_fence_mask(lines)):
+        tables.append(
+            _Table(
+                start=offsets[header],
+                end=offsets[end - 1] + len(lines[end - 1]),
+                header="\n".join(lines[header:first_row]),
+                rows=[(offsets[i], offsets[i] + len(lines[i])) for i in range(first_row, end)],
+            )
+        )
+    return tables
+
+
+def _table_split_point(
+    tables: list[_Table], split_at: int, pos: int, prefix_len: int, limit: int
+) -> tuple[int, bool]:
+    """Move a split that falls inside a table to a row boundary.
+
+    *split_at* indexes the pending chunk, whose first *prefix_len* characters are
+    reopened context and whose own content starts at offset *pos* of the message.
+    Returns the split index and whether it touches a table. Inside a table the
+    split goes after the last row that fits in *limit*, or before the table when
+    none does and text precedes it.
+    """
+    cut = pos + max(split_at - prefix_len, 0)
+    table = next((t for t in tables if t.start <= cut <= t.end), None)
+    if table is None:
+        return split_at, False
+    if table.start < cut < table.end:
+        fitting = [end for _, end in table.rows if pos < end and prefix_len + end - pos <= limit]
+        if fitting:
+            return prefix_len + fitting[-1] - pos, True
+        if table.start > pos:
+            return prefix_len + table.start - pos, True
+    return split_at, True
+
+
+def _table_header_at(tables: list[_Table], pos: int, max_chars: int) -> str:
+    """The header to repeat before a chunk that starts at offset *pos* of the message.
+
+    Empty unless a table row starts there and fits in *max_chars* under its
+    header, with room for the close of a code fence further down the window.
+    """
+    for table in tables:
+        for start, end in table.rows:
+            if start == pos:
+                prefix = f"{table.header}\n"
+                return prefix if len(prefix) + end - start + len("\n```") <= max_chars else ""
+    return ""
+
+
+def _headerless_row_end(tables: list[_Table], pos: int) -> int | None:
+    """Where the table row open at *pos* ends, when more rows follow it.
+
+    For a chunk that starts at *pos* without the table header: a second row in
+    it would be read as the body of a table headed by the first one.
+    """
+    for table in tables:
+        for start, end in table.rows[:-1]:
+            if start <= pos < end:
+                return end
+    return None
 
 
 def _find_split_point(text: str, max_chars: int) -> int:

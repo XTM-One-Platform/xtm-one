@@ -111,6 +111,7 @@ import nh3
 from bs4 import BeautifulSoup, Comment, NavigableString
 
 from app.services.markdown_guards import add_missing_table_delimiters, escape_glued_hash
+from app.services.markdown_guards import code_fence_mask as _code_fence_mask
 
 logger = logging.getLogger(__name__)
 
@@ -241,11 +242,6 @@ _DELIM_CELL_RE = re.compile(r"^:?-{1,}:?$")
 _PIPE_PLACEHOLDER = "\x00PIPE\x00"
 #: ATX heading line (``# ...`` .. ``###### ...``).
 _HEADING_RE = re.compile(r"^[ \t]*#{1,6}[ \t]+(.+?)[ \t]*$")
-#: A fenced code-block delimiter (opening or closing): three or more backticks
-#: or tildes, optionally indented up to three spaces. The text-surface table /
-#: heading normalizers skip fenced lines so a snippet that legitimately
-#: contains ``|``, ``---`` or ``#`` is preserved verbatim, not rewritten.
-_FENCE_RE = re.compile(r"^[ \t]{0,3}(`{3,}|~{3,})")
 #: An inline code span (`` `<tag>` ``, ``` ``<tag>`` ```): a backtick run, the
 #: shortest content, then a closing run of the SAME length. Stripped from each
 #: non-fenced line before block-tag detection so a tag named inside inline code
@@ -261,35 +257,6 @@ _HTTP_URL_RE = re.compile(r"https?://[^\s<>`'\"\]]+", re.IGNORECASE)
 #: punctuation, unmatched closers). A balanced ``)`` inside the URL is kept
 #: so Wikipedia-style ``https://en.wikipedia.org/wiki/Foo_(bar)`` stays intact.
 _TRAILING_URL_PUNCT = ".,;:!?)]}>\"'"
-
-
-def _code_fence_mask(lines: list[str]) -> list[bool]:
-    """Flag every line that is inside (or delimits) a fenced code block.
-
-    Returns a per-line boolean mask so :func:`_tables_to_records` and
-    :func:`_downgrade_headings` leave fenced snippets untouched - a code block
-    may legitimately contain pipe tables, ``---`` rows or ``#`` lines that must
-    NOT be reinterpreted as Markdown. A fence opened with ``` ``` ``` / ``~~~``
-    is closed only by a delimiter of the same character whose run length is at
-    least as long (CommonMark semantics).
-    """
-    mask = [False] * len(lines)
-    fence: str | None = None
-    for idx, line in enumerate(lines):
-        match = _FENCE_RE.match(line)
-        if fence is None:
-            if match:
-                fence = match.group(1)
-                mask[idx] = True
-        else:
-            mask[idx] = True
-            if (
-                match
-                and match.group(1)[0] == fence[0]
-                and len(match.group(1)) >= len(fence)
-            ):
-                fence = None
-    return mask
 
 
 def _looks_like_http_url(value: str) -> bool:

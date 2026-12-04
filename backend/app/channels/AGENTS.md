@@ -35,7 +35,7 @@ Slack, Teams, WhatsApp, Telegram, Discord, Google Chat and web chat: an adapter 
 - `TeamsChannel.send_message()` returns `""` on 202: gate success on `is not None`, never truthiness.
 - A Teams activity never carries both `text` and `attachments`: images go as separate hero cards.
 - Inbound files go through `_download_channel_file()`, bounded by `MAX_UPLOAD_SIZE_BYTES`; never `resp.content` before the size check. A file-only message gets `FILE_ONLY_PLACEHOLDER`.
-- Outbound: split with `chunk_message()` (`CHANNEL_MAX_CHARS`); Slack text via `markdown_to_slack()`; wrap `handle_message()` in `typing_keepalive()`.
+- Outbound: split with `chunk_message()` (`CHANNEL_MAX_CHARS`; fence and table aware); Slack text via `markdown_to_slack()`; wrap `handle_message()` in `typing_keepalive()`.
 - No marker reaches a channel raw: `[[FILE:id]]`, `[[PRESENTATION:id]]`, `[[REPORT:id]]`, `[[VIDEO:id]]` and image addresses become links only via `resolve_channel_*` (`base.py`), scoped to the conversation and user (no scope signs nothing); `[[INVESTIGATION:id]]`, `[[WORK_ITEM:id]]` are stripped (`strip_channel_*_markers()`).
 - Bare platform hosts and WhatsApp links: `services/outbound_links.py` (patterns doc).
 - On a processing error, tell the user (DMs, @mentions), never silence after a typing indicator.
