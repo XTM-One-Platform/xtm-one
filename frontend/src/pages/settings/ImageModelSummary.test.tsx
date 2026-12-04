@@ -58,8 +58,8 @@ describe("a media fallback line with none in use", () => {
   });
 });
 
-describe("the empty-default note's weight", () => {
-  it("is a warning for a main model and a neutral note for a fallback", () => {
+describe("the empty-default note on a main model and on a fallback", () => {
+  it("says which one it is about", () => {
     renderWithProviders(
       <>
         <ImageModelSummary model={null} providerName={null} inUse={null} providers={[]} state="not_configured" />
@@ -67,8 +67,7 @@ describe("the empty-default note's weight", () => {
       </>,
     );
     const [main, fallback] = screen.getAllByTestId("settings.empty-default-not-configured");
-    expect(main.className).toContain("text-feedback-warning-primary");
-    expect(fallback.className).toContain("text-default-secondary");
-    expect(fallback.className).not.toContain("text-feedback-warning-primary");
+    expect(main.textContent).toMatch(/^Not configured: /);
+    expect(fallback.textContent).toMatch(/^Fallback not configured: /);
   });
 });
