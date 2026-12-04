@@ -23,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.auth_sso import check_oidc_discovery, clear_oidc_discovery_cache
 from app.api.deps import licence_required_detail, require_admin, require_agentic_ai_licensed
-from app.api.v1.schemas.settings import (
+from app.api.v1.schemas.sso import (
     SSOConfigRequest,
     SSOConfigResponse,
     SSOOIDCTestRequest,

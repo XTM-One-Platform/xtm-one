@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** LLM provider, general assistant, SSO, Langfuse, OAuth defaults, and tags hooks. */
+/** LLM provider, general assistant, Langfuse, OAuth defaults, and tags hooks. */
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { invalidateMyMemory } from "@/hooks/api/useMemoryConsolidationsApi";
@@ -26,9 +26,6 @@ import type {
   AvailableDecisionModels,
   GeneralAssistantConfig,
   SpeechVoicesResponse,
-  SSOConfig,
-  SSOOIDCTestResult,
-  UpdateSSOConfigRequest,
   LangfuseConfig,
   SecurityOptionsResponse,
   ScannableToolsResponse,
@@ -558,33 +555,6 @@ export function useSaveEnterpriseLicense() {
       qc.refetchQueries({ queryKey: ["platform-config"] });
       invalidateApprovalUsage(qc);
     },
-  });
-}
-
-// --- SSO Configuration (admin) ---
-export function useSSOConfig() {
-  return useQuery<SSOConfig>({
-    queryKey: ["sso-config"],
-    queryFn: () => api.get("/settings/sso"),
-  });
-}
-
-export function useUpdateSSOConfig() {
-  const qc = useQueryClient();
-  return useMutation<SSOConfig, Error, UpdateSSOConfigRequest>({
-    mutationFn: (body) => api.put("/settings/sso", body),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["sso-config"] });
-      qc.invalidateQueries({ queryKey: ["auth-config"] });
-    },
-  });
-}
-
-// Tries the URL typed in the form, saved or not.
-export function useTestOidcDiscovery() {
-  return useMutation<SSOOIDCTestResult, Error, string>({
-    mutationFn: (oidc_discovery_url) =>
-      api.post("/settings/sso/test-oidc", { oidc_discovery_url }),
   });
 }
 
