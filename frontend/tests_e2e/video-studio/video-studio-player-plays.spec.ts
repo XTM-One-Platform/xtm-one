@@ -45,6 +45,8 @@ const BOUNDARY_S = 0.5;
  * half a second at almost every scene change). */
 const JITTER_BEFORE_S = 0.3;
 const JITTER_AFTER_S = 0.7;
+/** How far before a boundary the incoming take's events are traced (its warm-up starts 1.5 s before its scene). */
+const IN_TRACE_S = 2;
 /** One frame of the fixture film (30 fps): a picture step past two of them is a skip, a hold past two a repeat. */
 const FRAME_S = 1 / 30;
 /** A sound whose time moves away from the wall clock by more than this between two reads is heard as a jump. */
@@ -205,8 +207,10 @@ async function recordRates(page: Page): Promise<void> {
  * absolute time (timeOrigin + performance.now) so the two frames' records share one clock. */
 interface JitterEvent {
   at: number;
-  kind: 'write' | 'seeking' | 'waiting' | 'pause' | 'play' | 'playing' | 'flip';
+  kind: 'write' | 'seeking' | 'seeked' | 'loadeddata' | 'canplay' | 'waiting' | 'pause' | 'play' | 'playing' | 'flip';
   el: string;
+  /** A media element's readyState when the event fired (a write: before it). */
+  ready?: number;
   /** A write: whether the element was playing, and how far it moved it (seconds). */
   playing?: boolean;
   moved?: number;
@@ -266,17 +270,25 @@ async function recordJitter(page: Page): Promise<void> {
         set(value: number) {
           if (log.on) {
             const was = get.call(this) as number;
-            log.events.push({ at: abs(), kind: 'write', el: idOf(this), playing: !this.paused, moved: value - was });
+            log.events.push({
+              at: abs(),
+              kind: 'write',
+              el: idOf(this),
+              playing: !this.paused,
+              moved: value - was,
+              ready: (this as HTMLMediaElement).readyState,
+            });
           }
           set.call(this, value);
         },
       });
     }
-    for (const kind of ['seeking', 'waiting', 'pause', 'play', 'playing'] as const) {
+    for (const kind of ['seeking', 'seeked', 'loadeddata', 'canplay', 'waiting', 'pause', 'play', 'playing'] as const) {
       document.addEventListener(
         kind,
         (event) => {
-          if (log.on && event.target instanceof HTMLMediaElement) log.events.push({ at: abs(), kind, el: idOf(event.target) });
+          if (log.on && event.target instanceof HTMLMediaElement)
+            log.events.push({ at: abs(), kind, el: idOf(event.target), ready: event.target.readyState });
         },
         true,
       );
@@ -381,6 +393,10 @@ interface BoundaryJitter {
   /** Film seconds from the boundary to the first frame the incoming scene's video presented in the window (null:
    * none came in, or it had presented one before): a late first frame leaves its layer empty under a transition. */
   inFirstFrameS: number | null;
+  /** What the incoming scene's video did from IN_TRACE_S before the boundary to its first frame: each event as
+   * kind, readyState and film seconds from the boundary (`play3@-0.012`), so a late first frame names its cause: no
+   * seek before the boundary, a seek still pending, or a play that took long to present (#3507, c391a9f3). */
+  inTrace: string[];
   /** The sound (soundtrack, else bed) moved away from the wall clock by more than AUDIO_JUMP_S, or paused. */
   audioJumps: number;
   waits: number;
@@ -422,6 +438,7 @@ function jitter(log: JitterLog & { origin: number }, lines: Line[], from: number
     repeatedBy: {} as Record<string, number>,
     waitsBy: {} as Record<string, number>,
     inFirstFrameS: null as number | null,
+    inTrace: [] as string[],
     audioJumps: 0,
     waits: 0,
     flips: 0,
@@ -450,7 +467,15 @@ function jitter(log: JitterLog & { origin: number }, lines: Line[], from: number
     for (const [el, times] of filmOf) {
       if (roleAt(el, b.boundary) !== 'in') continue;
       const first = Math.min(...times.filter((t) => t >= b.boundary - JITTER_BEFORE_S));
-      if (Number.isFinite(first)) b.inFirstFrameS = Math.round((first - b.boundary) * 1000) / 1000;
+      if (!Number.isFinite(first)) continue;
+      b.inFirstFrameS = Math.round((first - b.boundary) * 1000) / 1000;
+      for (const e of log.events) {
+        if (e.el !== el) continue;
+        const t = filmAt(e.at);
+        if (t === null || t < b.boundary - IN_TRACE_S || t > first) continue;
+        b.inTrace.push(`${e.kind}${e.ready ?? ''}@${(t - b.boundary).toFixed(3)}`);
+      }
+      b.inTrace.push(`frame@${(first - b.boundary).toFixed(3)}`);
     }
   }
   const near = (t: number | null) =>
@@ -925,7 +950,7 @@ for (const network of ['unthrottled', 'fast-4g'] as const) {
       console.warn(`PLAYER-METRICS ${JSON.stringify(m)}`);
       const boundaries = jitter(probe, lines, from, m.played);
       const shaky = boundaries.filter(jittery);
-      type Count = Exclude<keyof BoundaryJitter, 'boundary' | 'repeatedBy' | 'waitsBy' | 'inFirstFrameS'>;
+      type Count = Exclude<keyof BoundaryJitter, 'boundary' | 'repeatedBy' | 'waitsBy' | 'inFirstFrameS' | 'inTrace'>;
       const sum = (key: Count) => boundaries.reduce((n, b) => n + b[key], 0);
       const byPart = (key: 'repeatedBy' | 'waitsBy') => {
         const total: Record<string, number> = {};
@@ -945,6 +970,7 @@ for (const network of ['unthrottled', 'fast-4g'] as const) {
         repeatedBy: byPart('repeatedBy'),
         waitsBy: byPart('waitsBy'),
         inFirstFrameS: boundaries.map((b) => b.inFirstFrameS),
+        inTrace: boundaries.map((b) => b.inTrace.slice(-12).join(' ')),
         audioJumps: sum('audioJumps'),
         waits: sum('waits'),
         flips: sum('flips'),
