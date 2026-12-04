@@ -3014,10 +3014,14 @@ class Settings(BaseSettings):
     # The trainer image runners install and run jobs in. A runner pulls
     # ``<trainer_image>:<version>`` (or ``@<digest>`` when one is set), checks
     # the digest, the version label and a GPU preflight, and keeps the version
-    # it replaces for rollback. The version defaults to this platform's
-    # APP_VERSION: the trainer ships with the release, as the runner does.
+    # it replaces for rollback. The version is TRAINER_VERSION when set, else
+    # the one the release baked into the image, else this platform's
+    # APP_VERSION.
     trainer_image: str = "docker.io/xtmone/trainer"
     trainer_version: str = ""
+    # Baked into the image by the release (dev-docs/training.md > Trainer
+    # package), not an operator setting: TRAINER_VERSION overrides it.
+    trainer_release_version: str = ""
     trainer_image_digest: str = ""
     # A job never starts on a trainer below this version (empty = the expected
     # version itself: a runner must be up to date to start a job).

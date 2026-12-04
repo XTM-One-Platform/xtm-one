@@ -58,7 +58,13 @@ class TrainerRelease:
 
 
 def expected_release() -> TrainerRelease:
-    version = (settings.trainer_version or settings.app_version or "").strip()
+    # An empty TRAINER_VERSION (a deployment forwarding the unset variable)
+    # falls through to the release's trainer, never erases it.
+    version = (
+        (settings.trainer_version or "").strip()
+        or (settings.trainer_release_version or "").strip()
+        or (settings.app_version or "").strip()
+    )
     return TrainerRelease(
         image=settings.trainer_image.strip(),
         version=version,

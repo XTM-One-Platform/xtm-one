@@ -16,6 +16,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+import yaml
 
 from app.models.training import TrainingComponent, TrainingJob, TrainingJobMetric
 from app.services.evaluation.training import component as components
@@ -190,10 +191,82 @@ def test_the_expected_release_defaults_to_the_platform_version(monkeypatch):
     from app.core.config import settings
 
     monkeypatch.setattr(settings, "trainer_version", "")
+    monkeypatch.setattr(settings, "trainer_release_version", "")
     monkeypatch.setattr(settings, "app_version", "1.261202.4")
     monkeypatch.setattr(settings, "trainer_min_version", "")
     release = components.expected_release()
     assert release.version == "1.261202.4" and release.min_version == "1.261202.4"
+
+
+@pytest.mark.parametrize(
+    ("trainer_version", "expected"),
+    [
+        # docker-compose.yml forwards TRAINER_VERSION empty when .env leaves it unset
+        ("", "1.261130.812"),
+        ("  ", "1.261130.812"),
+        # an operator's own version still wins
+        ("1.261201.4", "1.261201.4"),
+    ],
+    ids=["empty", "blank", "operator-set"],
+)
+def test_the_release_trainer_wins_over_the_platform_version_and_yields_to_the_operator(
+    monkeypatch, trainer_version, expected
+):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "trainer_version", trainer_version)
+    monkeypatch.setattr(settings, "trainer_release_version", "1.261130.812")
+    monkeypatch.setattr(settings, "app_version", "1.261203.0-dev.abc1234")
+    monkeypatch.setattr(settings, "trainer_min_version", "")
+    release = components.expected_release()
+    assert release.version == expected and release.min_version == expected
+
+
+@pytest.mark.parametrize("dockerfile", ["Dockerfile", "Dockerfile.worker"])
+def test_the_images_bake_the_release_trainer_version_in(dockerfile):
+    # The release workflow passes the trainer it built or reused as the
+    # TRAINER_RELEASE_VERSION build argument; the API and the worker (auto-update
+    # sweep) must both read it.
+    text = (REPO / dockerfile).read_text(encoding="utf-8")
+    assert "\nARG TRAINER_RELEASE_VERSION=\n" in text
+    assert "\nENV TRAINER_RELEASE_VERSION=$TRAINER_RELEASE_VERSION\n" in text
+
+
+class _ComposeLoader(yaml.SafeLoader):
+    """Reads the ``!reset`` / ``!override`` tags of the compose overrides as plain values."""
+
+
+def _untagged(loader: yaml.SafeLoader, suffix: str, node: yaml.Node) -> Any:
+    if isinstance(node, yaml.ScalarNode):
+        return loader.construct_scalar(node)
+    if isinstance(node, yaml.SequenceNode):
+        return loader.construct_sequence(node, deep=True)
+    assert isinstance(node, yaml.MappingNode)
+    return loader.construct_mapping(node, deep=True)
+
+
+_ComposeLoader.add_multi_constructor("!", _untagged)
+
+
+def _environment_keys(environment: Any) -> set[str]:
+    if isinstance(environment, dict):
+        return set(environment)
+    return {entry.split("=", 1)[0] for entry in environment or []}
+
+
+@pytest.mark.parametrize("compose", sorted(path.name for path in REPO.glob("docker-compose*.yml")))
+def test_compose_does_not_forward_the_release_trainer_version(compose: str) -> None:
+    # An environment entry replaces the image's ENV: forwarded from an unset
+    # variable, it would erase the version the release baked in.
+    text = (REPO / compose).read_text(encoding="utf-8")
+    services = yaml.load(text, Loader=_ComposeLoader).get("services") or {}  # noqa: S506 - SafeLoader subclass
+    assert services
+    forwarding = sorted(
+        name
+        for name, service in services.items()
+        if "TRAINER_RELEASE_VERSION" in _environment_keys((service or {}).get("environment"))
+    )
+    assert forwarding == []
 
 
 # ── Event ingestion ────────────────────────────────────────────────────────
