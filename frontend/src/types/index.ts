@@ -8973,6 +8973,32 @@ export interface MetricCatalogEntry {
   default_contributor: boolean;
 }
 
+/** An evaluation run's estimated LLM cost (USD), judge left out. `total` is `null` when no
+ *  entry has a recorded cost, never 0; `priced_entries` below `entries` says it adds up part. */
+export interface EvaluationLlmCost {
+  total: number | null;
+  priced_entries: number;
+  entries: number;
+}
+
+/** A batch of runs as the Activity tab groups them (same minute, same trigger), all finished. */
+export interface EvaluationCostBatch {
+  started_at: string;
+  trigger_reason: string;
+  runs: number;
+  cost: EvaluationLlmCost;
+}
+
+/** `GET /evaluations/{id}/cost-summary`: every figure `null` when `masked`. */
+export interface EvaluationCostSummary {
+  masked: boolean;
+  total: EvaluationLlmCost | null;
+  /** The finished runs `total` adds up. */
+  runs: number;
+  last_batch: EvaluationCostBatch | null;
+  previous_batch: EvaluationCostBatch | null;
+}
+
 export interface EvaluationChartResponse {
   /** Echoed back so the UI can state the window it shows. */
   range: string;

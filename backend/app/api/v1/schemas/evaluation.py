@@ -611,6 +611,28 @@ class RunLlmCostResponse(BaseModel):
     entries: int
 
 
+class BatchLlmCostResponse(BaseModel):
+    """A batch of runs, as the Activity tab groups them (same minute, same trigger
+    reason), none of them still going, and its cost added up."""
+
+    started_at: datetime
+    trigger_reason: str
+    runs: int
+    cost: RunLlmCostResponse
+
+
+class EvaluationCostSummaryResponse(BaseModel):
+    """The Overview's cost cards: the evaluation's estimated LLM cost over its finished
+    runs, and its last finished batch's against the one finished before it. Every
+    figure is null where the deployment hides cost data (`masked`)."""
+
+    masked: bool
+    total: RunLlmCostResponse | None
+    runs: int
+    last_batch: BatchLlmCostResponse | None
+    previous_batch: BatchLlmCostResponse | None
+
+
 class EvaluationRunResponse(BaseModel):
     id: str
     evaluation_id: str

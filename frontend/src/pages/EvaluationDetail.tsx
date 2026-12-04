@@ -83,6 +83,7 @@ import { evaluationExecutionMode } from "@/components/evaluation/run-mode";
 import { EvaluationScoringCard } from "@/components/evaluation/evaluation-scoring-card";
 import { PlaceboArmTag } from "@/components/evaluation/PlaceboArmTag";
 import { PlaceboComparisonsCard } from "@/components/evaluation/PlaceboComparisonsCard";
+import { EvaluationCostCards } from "@/components/evaluation/EvaluationCostCards";
 import { PlaceboConfigCard } from "@/components/evaluation/PlaceboConfigCard";
 import { PlaceboRunDialog } from "@/components/evaluation/PlaceboRunDialog";
 import { useTriggerFailedToast } from "@/components/evaluation/use-trigger-failed-toast";
@@ -532,6 +533,8 @@ export function OverviewTab({ evaluationId }: { evaluationId: string }) {
     return (
       <div className="space-y-6">
         <PlaceboComparisonsCard evaluationId={evaluationId} />
+        {/* Failed or cancelled runs rank nothing, but they spent what they spent. */}
+        <EvaluationCostCards evaluationId={evaluationId} />
         <div className="flex flex-col items-center gap-2 py-6 text-center">
           <BarChart3 className="h-9 w-9 text-default-disabled mb-1" />
           <p className="content-base font-medium text-default-secondary">{t_i18n("No results yet")}</p>
@@ -602,6 +605,7 @@ export function OverviewTab({ evaluationId }: { evaluationId: string }) {
   return (
     <div className="space-y-6">
       <PlaceboComparisonsCard evaluationId={evaluationId} />
+      <EvaluationCostCards evaluationId={evaluationId} />
       {/* One leader per headline, side by side and never ordered: there
           is only a best agent per measurement. */}
       {measuredHeadlines.length === 0 ? (
