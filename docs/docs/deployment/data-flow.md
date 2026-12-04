@@ -188,7 +188,7 @@ How long each kind of data is kept is described in [Data retention](../administr
 | Langfuse | Traces, with prompts and the user's email | When connected | `Settings > Observability` |
 | SMTP server | Password resets, invitations, announcements | When configured | `SMTP_*` |
 | Filigran telemetry | Anonymous counts, never content | Every 6 hours | `TELEMETRY_ENABLED` (see [Usage telemetry](telemetry.md)) |
-| XTM Hub | Platform registration | When you register | `Settings > Parameters` |
+| XTM Hub | Platform registration | When you register | `Settings > Parameters`, or `Administration > Filigran Experience` when that page is on |
 
 The Filigran license is verified offline: checking it sends nothing to Filigran.
 
