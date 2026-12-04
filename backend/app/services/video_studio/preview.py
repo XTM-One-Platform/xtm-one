@@ -521,15 +521,20 @@ def preview_bed_of(spec: Any, plan: Any) -> Any:
 
 
 async def _score_state(db: AsyncSession, music: Any) -> dict[str, Any] | None:
-    """Why a score cannot play yet, as a single source says it: a cue whose AI track failed or is gone
-    (``failed``, the cue named), else a cue still being composed or a prompt not composed yet (``music``, the
-    lowest progress); ``None`` once every cue can play."""
-    composing: list[tuple[int, str | None]] = []
+    """Why a score cannot play yet, as a single source says it: a cue whose AI track failed or is gone, or a
+    prompt cue the save started no AI track for (``failed``, the cue named), else a cue still being composed
+    (``music``, the lowest progress); ``None`` once every cue can play."""
+    composing: list[tuple[int, str]] = []
     for index, cue in enumerate(music.cues, start=1):
         source = cue.source
         if source is None:
-            composing.append((0, None))
-            continue
+            # The save starts an AI track for a prompt cue and names it; none named means none was started (no
+            # music model, or a start refused): nothing is composing, so this is never shown as progress.
+            return {
+                "state": "failed",
+                "error": f"cue {index} ({cue.from_scene}): no AI track was started for its prompt. "
+                "Choose a built-in track or upload one.",
+            }
         if source[0] != "music":
             continue
         row = await db.get(VideoMusic, uuid.UUID(source[1]))
@@ -541,10 +546,7 @@ async def _score_state(db: AsyncSession, music: Any) -> dict[str, Any] | None:
     if not composing:
         return None
     progress, music_id = min(composing, key=lambda item: item[0])
-    state: dict[str, Any] = {"state": "music", "progress": progress}
-    if music_id:
-        state["music_id"] = music_id
-    return state
+    return {"state": "music", "music_id": music_id, "progress": progress}
 
 
 async def _soundtrack(

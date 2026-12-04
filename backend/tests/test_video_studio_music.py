@@ -862,6 +862,29 @@ def test_a_score_cue_being_composed_or_failed_previews_its_state() -> None:
     assert gone["state"]["state"] == "failed"
 
 
+def test_a_score_prompt_cue_with_no_ai_track_started_is_failed_not_composing() -> None:
+    """A prompt cue the save started no AI track for (no music model, a refused start) is never 'composing 0%'."""
+    from app.models.video_studio import JOB_READY
+
+    preview, spec, plan = _planned(
+        {
+            "title": "T",
+            "scenes": [
+                {"id": "one", "type": "title", "title": "Hi", "duration": 6},
+                {"id": "two", "type": "title", "title": "There", "duration": 6},
+            ],
+            "music": {"cues": [{"from_scene": "one", "music_id": TRACK_ID}, {"from_scene": "two", "prompt": "calm"}]},
+        }
+    )
+    user = SimpleNamespace(id=uuid.uuid4())
+    ready = SimpleNamespace(status=JOB_READY, file_id="file-a", name="A", error=None)
+    payload = asyncio.run(preview._music(_Db(rows={TRACK_ID: ready}), spec, plan, user))
+    assert payload["url"] is None and payload["source"] == "score"
+    assert payload["state"]["state"] == "failed" and "music_id" not in payload["state"]
+    assert payload["state"]["error"].startswith("cue 2 (two): no AI track was started for its prompt.")
+    assert "Choose a built-in track or upload one." in payload["state"]["error"]
+
+
 def test_a_score_bed_survives_its_token_and_is_prepared_from_every_cue(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
