@@ -563,6 +563,26 @@ async def test_the_integration_s_owner_and_admins_bind_it_whatever_the_restricti
     assert source.integration_id == restricted.id
 
 
+@pytest.mark.parametrize("shared", [False, True], ids=["unshared", "shared"])
+async def test_an_admin_binds_no_colleague_s_personal_integration(monkeypatch, shared):
+    """A colleague's personal integration is never a sync source of someone
+    else's, an admin's included, even shared with them: every sync would read
+    with its owner's credentials."""
+    private, _, _ = _integrations()
+    if shared:
+        private.shared_user_ids = [str(EDITOR_ID)]
+    source = SimpleNamespace(
+        integration_id=None, user_id=OWNER_ID, sync_interval="manual",
+        config={}, enabled=True, source_type="website",
+    )
+    with pytest.raises(HTTPException) as exc:
+        await _update_source(
+            monkeypatch, _user(EDITOR_ID, admin=True), source, str(private.id), rows=[private], invisible=()
+        )
+    assert exc.value.status_code == 403
+    assert source.integration_id is None
+
+
 @pytest.mark.parametrize(("visible", "bound"), [(False, False), (True, True)], ids=["outside", "granted"])
 async def test_the_kb_owner_is_held_to_the_restriction_like_a_co_manager(monkeypatch, visible, bound):
     """The KB's owner is held to ``access_restricted`` like a co-manager."""
