@@ -792,7 +792,7 @@ An assignment with an integration-event trigger listens to the integration its t
 - for an assignment, the user its runs act as: its `Run as` user, else its owner (the agent's owner);
 - for a flow, the flow's owner.
 
-Seeing the integration means the usual rule: it is theirs, it is shared with them or one of their groups, or it is company-managed and not restricted to an audience. Admins see every integration. A company-managed assignment with neither an owner nor a `Run as` user keeps the connected-account rule above, as before.
+Seeing the integration means the usual rule: it is theirs, it is shared with them or one of their groups, or it is company-managed and not restricted to an audience. Admins also see every company-managed integration, and a colleague's personal integration only when it is shared with them. A company-managed assignment with neither an owner nor a `Run as` user keeps the connected-account rule above, as before.
 
 When that user cannot see it, the events are still delivered, as they always were, and never silently: the worker log names the assignment (or the flow and its trigger node) once an hour, and the security audit (`GET /api/v1/security-audit`, `Settings` > `Security`) lists it as a warning. Share the integration with that user, or pick one they can see.
 
