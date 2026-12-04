@@ -8,7 +8,7 @@ import { MemoryRouter } from "react-router-dom";
 
 import { renderWithProviders } from "@/testing/providers";
 
-const state = vi.hoisted(() => ({ xtmOne: true, flag: false }));
+const state = vi.hoisted(() => ({ xtmOne: true, flag: false, resolved: true, error: false }));
 
 // The platform settings answer empty, so the section renders its cards; every other read waits.
 vi.mock("@/lib/api", () => ({
@@ -21,13 +21,18 @@ vi.mock("@/lib/api", () => ({
 }));
 vi.mock("@/hooks/useFeatureFlag", () => ({
   useFeatureFlag: (name: string) => name === "FILIGRAN_EXPERIENCE" && state.flag,
+  useFeatureFlagResolved: (name: string) => ({
+    enabled: name === "FILIGRAN_EXPERIENCE" && state.flag,
+    isResolved: state.resolved,
+    isError: state.error,
+  }),
 }));
 vi.mock("@/hooks/usePlatformConfig", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/hooks/usePlatformConfig")>()),
   useIsXtmOne: () => state.xtmOne,
 }));
 vi.mock("./XtmHubRegistrationCard", () => ({
-  XtmHubRegistrationCard: () => <div data-testid="xtm-hub-registration-card" />,
+  XtmHubRegistrationCard: () => <div id="xtm-hub" data-testid="xtm-hub-registration-card" />,
 }));
 
 import { ParametersSection } from "./ParametersSection";
@@ -36,6 +41,8 @@ describe("Settings > Platform, the XTM Hub registration card", () => {
   beforeEach(() => {
     state.xtmOne = true;
     state.flag = false;
+    state.resolved = true;
+    state.error = false;
   });
 
   /** The section, once the settings have loaded and it draws its cards instead of the spinner. */
@@ -54,6 +61,26 @@ describe("Settings > Platform, the XTM Hub registration card", () => {
     state.flag = true;
     await renderSection();
     expect(screen.queryByTestId("xtm-hub-registration-card")).not.toBeInTheDocument();
+  });
+
+  it("is not drawn before the config has answered, so it never flashes on an instance with the flag on", async () => {
+    state.resolved = false;
+    await renderSection();
+    expect(screen.queryByTestId("xtm-hub-registration-card")).not.toBeInTheDocument();
+  });
+
+  it("stays here when the config cannot be fetched: the flag is unknown, read as off", async () => {
+    state.resolved = false;
+    state.error = true;
+    await renderSection();
+    expect(screen.getByTestId("xtm-hub-registration-card")).toBeInTheDocument();
+  });
+
+  it("scrolls to the card when opened on its anchor, once the settings have loaded", async () => {
+    const scrollIntoView = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {});
+    renderWithProviders(<MemoryRouter initialEntries={["/settings/platform#xtm-hub"]}><ParametersSection /></MemoryRouter>);
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(1));
+    scrollIntoView.mockRestore();
   });
 
   it("is absent in Copilot mode, the flag on or off", async () => {

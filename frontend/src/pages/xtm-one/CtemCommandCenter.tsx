@@ -29,7 +29,7 @@ import { useFormatter } from "@/i18n";
 import {
   CTEM_STAGE_KEYS, CTEM_STAGE_CONFIG, CTEM_PRODUCT_INFO, CTEM_PRIORITY_CONFIG, CTEM_BAND_CONFIG, ICON_MAP, PROVIDER_LOGOS, ctemBestDeepLink, ctemDeepLink, ctemExpectationLabel, type CtemStageKey,
 } from "@/lib/constants";
-import { XTM_HUB_PROVIDER, isTrialLicense, xtmHubConnectPath, xtmHubPill } from "@/lib/xtm-hub";
+import { XTM_HUB_PROVIDER, isTrialLicense, xtmHubPill, xtmHubPillConnect } from "@/lib/xtm-hub";
 import { productHealth, productPillTone, type ProductHealth } from "@/lib/health-modules";
 import { useHealthOverview } from "@/hooks/api/useHealthApi";
 import type { PlatformRegistration } from "@/hooks/api/usePlatformApi";
@@ -47,7 +47,7 @@ import { useMe, useUpdateProfile } from "@/hooks/api/useAuthApi";
 import { useIntegrations } from "@/hooks/api/useIntegrationApi";
 import { useXtmHubRegistrationStatus } from "@/hooks/api/useXtmHubApi";
 import { useAuth } from "@/hooks/useAuth";
-import { useFeatureFlag } from "@/hooks/useFeatureFlag";
+import { useFeatureFlagResolved } from "@/hooks/useFeatureFlag";
 import {
   usePlatformName, useAgenticSource, useXTMLicense, useAgenticAIEnabled, usePlatformConfig, useIsXtmOne,
 } from "@/hooks/usePlatformConfig";
@@ -613,10 +613,18 @@ export default function CtemCommandCenter({
   // with it decides first, then the XTM Hub integrations the user can see.
   const { data: hubRegistration } = useXtmHubRegistrationStatus();
   const hubPill = useMemo(() => xtmHubPill(integrations, hubRegistration), [integrations, hubRegistration]);
-  // Where `Connect XTM Hub` leads, `null` when it is not offered (xtmHubConnectPath).
+  // Whether the pill is drawn and where `Connect XTM Hub` leads (xtmHubPillConnect).
   const xtmOne = useIsXtmOne();
-  const filigranExperience = useFeatureFlag("FILIGRAN_EXPERIENCE");
-  const hubConnectPath = xtmHubConnectPath({ isAdmin, trialLicense: isTrialLicense(xtm), xtmOne, filigranExperience });
+  const { enabled: filigranExperience, isResolved: flagResolved, isError: flagError } = useFeatureFlagResolved("FILIGRAN_EXPERIENCE");
+  const { shown: hubPillShown, connectPath: hubConnectPath } = xtmHubPillConnect({
+    present: hubPill.present,
+    // An unfetchable config leaves the flag unknown, read as off, like Settings > Platform.
+    flagKnown: flagResolved || flagError,
+    isAdmin,
+    trialLicense: isTrialLicense(xtm),
+    xtmOne,
+    filigranExperience,
+  });
   // The product pills read the Platform Health engine (#101 S8b): an administrator's module cards.
   const { data: healthOverview } = useHealthOverview({ enabled: isAdmin });
 
@@ -1087,7 +1095,7 @@ export default function CtemCommandCenter({
           />
         );
       })}
-      {(hubPill.present || hubConnectPath !== null) && (
+      {hubPillShown && (
         <ProductPill
           product={XTM_HUB_PROVIDER}
           compact={compact}
