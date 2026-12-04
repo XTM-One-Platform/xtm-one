@@ -91,7 +91,30 @@ _TITLES: dict[str, str] = {
     "rotate_credential": "Rotate the credential of {subject}",
     "supplier_action": "Act with the supplier {subject}",
     "restore_coverage": "Restore coverage of {subject}",
+    "migrate_cryptography": "Migrate the cryptography of {subject}",
 }
+
+#: The remediation kind of a signal whose evidence says the subject's cryptography is quantum-vulnerable (#3824).
+MIGRATE_CRYPTOGRAPHY = "migrate_cryptography"
+#: The evidence flag that asks for it: a certificate, a TLS endpoint or a key on an algorithm a quantum computer breaks.
+QUANTUM_VULNERABLE_FACT = "quantum_vulnerable"
+#: The remediation kinds a case opens with a validation plan whatever its path: closed only on a passing retest.
+RETEST_REMEDIATIONS: tuple[str, ...] = (MIGRATE_CRYPTOGRAPHY,)
+
+
+def quantum_vulnerable(evidence: Any) -> bool:
+    """Whether a signal's evidence flags quantum-vulnerable cryptography (#3824, pure).
+
+    Only a JSON ``true`` (or the strings ``true`` / ``yes``) counts: a missing, false or unknown flag
+    keeps the signal on its trigger path's own fix.
+    """
+    if not isinstance(evidence, dict):
+        return False
+    flag = evidence.get(QUANTUM_VULNERABLE_FACT)
+    if isinstance(flag, bool):
+        return flag
+    return isinstance(flag, str) and flag.strip().lower() in ("true", "yes")
+
 
 #: The action a ``control_decay`` signal asks for, by its evidence state (#2069): a control never
 #: measured has nothing to restore. Titled on the asset name; the reason stays on the signal.
@@ -213,6 +236,14 @@ def fix_of(signal: CtemSignal) -> CaseFix:
     named = source_fix_of(evidence)
     if named is not None:
         return named
+    if quantum_vulnerable(evidence) and (signal.subject_ref or "").strip():
+        # #3824: quantum-vulnerable cryptography is one migration per subject, whatever path reported it,
+        # so the OpenCTI certificate and the OpenAEV TLS result on one host meet on one case.
+        return CaseFix(
+            key=_bounded_key(f"{MIGRATE_CRYPTOGRAPHY}:{signal.subject_kind}/{_norm(signal.subject_ref)}"),
+            kind=MIGRATE_CRYPTOGRAPHY,
+            title=_TITLES[MIGRATE_CRYPTOGRAPHY].format(subject=subject)[:COLUMN_MAX],
+        )
     package = str(evidence.get("affected_package") or "").strip()
     fixed = str(evidence.get("fixed_version") or "").strip()[:100]
     repository = str(evidence.get("repository") or "").strip()
@@ -886,7 +917,8 @@ async def open_from_signal(
             due_at=now + timedelta(hours=hours) if hours else None,
             tickets=[],
             validations=[],
-            validation_plan=signal.trigger_path in ("proven_exploitable", "mitigation_regression"),
+            validation_plan=signal.trigger_path in ("proven_exploitable", "mitigation_regression")
+            or fix.kind in RETEST_REMEDIATIONS,
             fixed_version=fix.fixed_version,
             fixed_versions=dict(fix.fixed_versions),
             product_label=_product_label(signal),

@@ -74,7 +74,8 @@ OPEN_STATES: tuple[str, ...] = ("new", "analyzing", "waiting_decision", "remedia
 CLOSED_STATES: tuple[str, ...] = ("mitigated_watching", "resolved", "accepted_risk")
 #: The two statuses of the first case model, kept only to read old history events.
 LEGACY_STATES: dict[str, str] = {"needs_attention": "new", "in_progress": "remediating"}
-#: What the fix is. The last six are the fixes of the paths that carry no CVE (#857).
+#: What the fix is. ``close_exposure`` to ``restore_coverage`` are the fixes of the paths that carry no CVE (#857);
+#: ``migrate_cryptography`` moves an asset off quantum-vulnerable cryptography, closed on a retest (#3824).
 REMEDIATION_KINDS: tuple[str, ...] = (
     "upgrade",
     "patch",
@@ -87,6 +88,7 @@ REMEDIATION_KINDS: tuple[str, ...] = (
     "restore_control",
     "supplier_action",
     "restore_coverage",
+    "migrate_cryptography",
 )
 CASE_PRIORITIES: tuple[str, ...] = ("critical", "high", "medium", "low")
 #: ``signal``: a CTEM signal attached to the case (``external_id`` is its id).
