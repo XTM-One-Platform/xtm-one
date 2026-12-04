@@ -266,17 +266,13 @@ def lay_pieces(take_path: str, pieces: tuple[tuple[float, float, float], ...] | 
 
 async def _music(inputs: Inputs, workdir: Path) -> Any:
     """The bed as the render prepares it, at the video's music level and envelope; ``None`` without music."""
-    from app.services.video_studio import assets, encoder, music
+    from app.services.video_studio import encoder, music
 
     if inputs.bed is None:
         return None
-    source = None
-    if inputs.bed_file_id is not None:
-        source = str(workdir / "music-source")
-        if await assets.download_file(inputs.bed_file_id, source) is None:
-            raise RuntimeError("The music's file is gone.")
     bed_path = str(workdir / "bed.wav")
-    await music.make_bed(inputs.bed, bed_path, source_path=source, workdir=workdir)
+    # A single bed or a score of cues, prepared as the render prepares it.
+    await music.prepare_bed_wav(inputs.bed, inputs.bed_file_id, bed_path, workdir=workdir)
     return encoder.MusicTrack(bed_path, inputs.music_volume, inputs.duck_db, tuple(inputs.duck_windows))
 
 

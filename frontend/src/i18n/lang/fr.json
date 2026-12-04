@@ -11315,6 +11315,7 @@
   "Composing the music ({progress}%)": "Composition de la musique ({progress} %)",
   "The AI track failed: {reason}": "La piste IA a échoué : {reason}",
   "No music source": "Aucune source de musique",
+  "Music: score of {count, plural, one {# cue} other {# cues}}": "Musique : partition de {count, plural, one {# repère} other {# repères}}",
   "Pronunciations": "Prononciations",
   "Product names and acronyms the voice would misread. The captions keep the written words.": "Noms de produits et sigles que la voix lirait mal. Les sous-titres gardent les mots écrits.",
   "As written": "Tel qu'écrit",

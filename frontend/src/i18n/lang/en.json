@@ -11316,6 +11316,7 @@
   "Composing the music ({progress}%)": "Composing the music ({progress}%)",
   "The AI track failed: {reason}": "The AI track failed: {reason}",
   "No music source": "No music source",
+  "Music: score of {count, plural, one {# cue} other {# cues}}": "Music: score of {count, plural, one {# cue} other {# cues}}",
   "Pronunciations": "Pronunciations",
   "Product names and acronyms the voice would misread. The captions keep the written words.": "Product names and acronyms the voice would misread. The captions keep the written words.",
   "As written": "As written",

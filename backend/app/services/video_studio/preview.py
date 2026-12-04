@@ -458,10 +458,12 @@ async def _music(db: AsyncSession, spec: Any, plan: Any, user: User) -> dict | N
     """The bed the render will play, as the editor plays it: its URL, its level and its ducking envelope.
 
     An AI track still being composed, or one that failed, says so (``state``)
-    and plays nothing, like an AI shot.
+    and plays nothing, like an AI shot. A score (``music.cues``) plays its cues
+    joined as the render joins them (``source`` ``score``), once every cue's AI
+    track is composed; a cue being composed or failed says so the same way.
     """
     from app.services.video_studio import encoder
-    from app.services.video_studio.music import Bed, source_file_id, warm_preview_bed
+    from app.services.video_studio.music import source_file_id, warm_preview_bed
 
     music = spec.music
     if music is None or not music.enabled:
@@ -471,7 +473,14 @@ async def _music(db: AsyncSession, spec: Any, plan: Any, user: User) -> dict | N
         payload["duck"] = [
             list(point) for point in encoder.duck_points(plan.duck_windows(), depth_db=music.duck_db, duration=plan.duration)
         ]
-    source = music.source
+    if music.scored:
+        payload["source"] = "score"
+        payload["state"] = await _score_state(db, music)
+        if payload["state"] is not None:
+            return payload
+        source = ("score", "")
+    else:
+        source = music.source
     if source is None:
         payload["state"] = {"state": "none"}
         return payload
@@ -485,16 +494,59 @@ async def _music(db: AsyncSession, spec: Any, plan: Any, user: User) -> dict | N
         if row.status != JOB_READY or not row.file_id:
             payload["state"] = {"state": "music", "music_id": source[1], "progress": row.progress}
             return payload
-    bed = Bed.of(music, plan.duration, plan.cues())
-    if bed is not None:
-        payload["url"] = music_bed_url(bed, user)
-        # What the bed is, whatever its token: the editor's player keeps its source while it is the same.
-        payload["key"] = bed.digest()
-        # Prepared from now, not inside the player's first request (a long composition a rollout would cut). A bed
-        # that cannot play is left to the request, which says why.
-        with contextlib.suppress(RuntimeError):
-            warm_preview_bed(bed, await source_file_id(db, bed))
+    bed = preview_bed_of(spec, plan)
+    if bed is None:
+        payload["state"] = {"state": "none"}
+        return payload
+    payload["url"] = music_bed_url(bed, user)
+    # What the bed is, whatever its token: the editor's player keeps its source while it is the same.
+    payload["key"] = bed.digest()
+    if music.scored:
+        payload["cues"] = [{"at": cue.at, "until": cue.until} for cue in bed.cues]
+    # Prepared from now, not inside the player's first request (a long composition a rollout would cut). A bed
+    # that cannot play is left to the request, which says why.
+    with contextlib.suppress(RuntimeError):
+        warm_preview_bed(bed, await source_file_id(db, bed))
     return payload
+
+
+def preview_bed_of(spec: Any, plan: Any) -> Any:
+    """The bed the render plays under *plan*: a :class:`~music.ScoreBed` for a score, else a :class:`~music.Bed`;
+    ``None`` when nothing plays yet."""
+    from app.services.video_studio.music import Bed, ScoreBed, scene_starts
+
+    if spec.music is not None and spec.music.scored:
+        return ScoreBed.of(spec.music, plan.duration, scene_starts(plan))
+    return Bed.of(spec.music, plan.duration, plan.cues())
+
+
+async def _score_state(db: AsyncSession, music: Any) -> dict[str, Any] | None:
+    """Why a score cannot play yet, as a single source says it: a cue whose AI track failed or is gone, or a
+    prompt cue the save started no AI track for (``failed``, the cue named), else a cue still being composed
+    (``music``, the lowest progress); ``None`` once every cue can play."""
+    composing: list[tuple[int, str]] = []
+    for index, cue in enumerate(music.cues, start=1):
+        source = cue.source
+        if source is None:
+            # The save starts an AI track for a prompt cue and names it; none named means none was started (no
+            # music model, or a start refused): nothing is composing, so this is never shown as progress.
+            return {
+                "state": "failed",
+                "error": f"cue {index} ({cue.from_scene}): no AI track was started for its prompt. "
+                "Choose a built-in track or upload one.",
+            }
+        if source[0] != "music":
+            continue
+        row = await db.get(VideoMusic, uuid.UUID(source[1]))
+        if row is None or row.status in (JOB_FAILED, JOB_CANCELLED):
+            reason = "The AI track no longer exists." if row is None else (row.error or row.status)
+            return {"state": "failed", "music_id": source[1], "error": f"cue {index} ({cue.from_scene}): {reason}"}
+        if row.status != JOB_READY or not row.file_id:
+            composing.append((int(row.progress or 0), source[1]))
+    if not composing:
+        return None
+    progress, music_id = min(composing, key=lambda item: item[0])
+    return {"state": "music", "music_id": music_id, "progress": progress}
 
 
 async def _soundtrack(
@@ -504,7 +556,7 @@ async def _soundtrack(
     player keeps its source by. ``None`` when there is nothing to hear, or while a narration or the bed is still
     being made (the editor plays what it has, separately, meanwhile)."""
     from app.services.video_studio import preview_soundtrack
-    from app.services.video_studio.music import Bed, source_file_id
+    from app.services.video_studio.music import source_file_id
 
     # A narration being spoken joins the mix once spoken; one not spoken (a reader's preview, AI off) has nothing to hear.
     if any(line["state"] == "speaking" for line in narration):
@@ -524,7 +576,7 @@ async def _soundtrack(
         if music.get("url") is None and (music.get("state") or {}).get("state") == "music":
             return None
         if music.get("url") is not None:
-            bed = Bed.of(spec.music, plan.duration, plan.cues())
+            bed = preview_bed_of(spec, plan)
             file_id = await source_file_id(db, bed) if bed is not None else None
     windows = tuple(plan.duck_windows()) if bed is not None and spec.music.ducking else ()
     inputs = preview_soundtrack.Inputs(
