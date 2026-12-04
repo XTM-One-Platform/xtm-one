@@ -448,6 +448,12 @@ const AHEAD_S = 30;
 const AHEAD_SCENES = 2;
 const LOADING_AT_ONCE = 2;
 const PRIME_S = 5;
+// A take built ahead waits paused, often for longer than the browser keeps an idle player's decoder (it suspends it):
+// it is sent to its first frame again WAKE_S before its scene, so it starts on time (#3507: repeated frames and an
+// empty incoming layer at the take start). Never inside the last WAKE_AFTER_S, where a seek would be seen.
+const WAKE_S = 1.5;
+const WAKE_AFTER_S = 0.4;
+const WAKE_EVERY_MS = 10000;
 const READY_EVENTS = ['loadeddata', 'seeked', 'canplay', 'playing'];
 
 const mediaId = (key) => key + '\n' + (S.ids[key] || S.media[key]);
@@ -735,6 +741,13 @@ function readAhead(source, first) {
     return true;
   };
   source.rest = () => { if (!source.active && video.paused && video.readyState < 2 && video.preload === 'auto') video.preload = 'metadata'; };
+  source.wakeAt = -Infinity;
+  source.wake = () => {
+    const now = performance.now();
+    if (source.active || !video.paused || video.seeking || video.readyState < 1 || now - source.wakeAt < WAKE_EVERY_MS) return;
+    source.wakeAt = now;
+    video.currentTime = first;
+  };
   return source;
 }
 
@@ -2817,7 +2830,10 @@ function prepareAhead(T, active, ahead = AHEAD_S) {
       b.layer.style.display = 'none';
       S.built.set(i, b);
     }
+    const lead = S.scenes[i].start - T;
+    const waking = S.playing && lead > WAKE_AFTER_S && lead <= WAKE_S;
     for (const source of b.sources) {
+      if (waking && source.wake) source.wake();
       if (!source.want) { if (source.prime) source.prime(); continue; }
       if (source.want(loading < LOADING_AT_ONCE)) loading++;
     }
