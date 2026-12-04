@@ -57,7 +57,7 @@ def test_the_compositor_plays_media_in_preview_and_frames_in_a_render():
     for hook in (
         "setPlaying(playing)",
         "setMuted(muted)",
-        "if (s.warming && S.playing && performance.now() < s.warmUntil) continue;",
+        "if (s.warming && S.playing && now < s.warmUntil) continue;",
         "for (const video of videosOf(s)) if (!video.paused) video.pause();",
     ):
         assert hook in js
