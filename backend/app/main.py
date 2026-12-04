@@ -2212,6 +2212,13 @@ async def _do_all_startup_work() -> None:
             "Custom tool sandbox startup check failed; continuing.", exc_info=True
         )
 
+    try:
+        from app.services._sandbox_selector import log_pooled_egress_at_startup
+
+        log_pooled_egress_at_startup()
+    except Exception:
+        logger.warning("Pooled sandbox egress notice failed; continuing.", exc_info=True)
+
     # Start the assignment scheduler
     _scheduler_task = asyncio.create_task(_autonomous_loop())
     logger.info("Assignment scheduler started")
