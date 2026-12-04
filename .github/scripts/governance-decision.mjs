@@ -20,8 +20,10 @@ export const WHOLE_FILES = [
 ];
 
 // Files where only some lines are the contract: a hunk is protected when one
-// of its changed lines, or the enclosing definition GitHub prints in its
-// header, matches the pattern.
+// of its changed lines, the enclosing definition GitHub prints in its header,
+// or a definition or heading context line above a changed line (an edit within
+// three lines of a `def`, which GitHub does not print in the header) matches
+// the pattern.
 export const LINE_RULES = [
   {
     path: /^backend\/app\/api\/v1\/helpers\.py$/,
@@ -36,13 +38,26 @@ export const LINE_RULES = [
   },
 ];
 
-// The hunks of a unified diff: the header's context and the changed lines.
+// A context line that opens a definition or a section: the scope of the
+// changed lines below it.
+const SCOPE_LINE = /^\s*(?:(?:async\s+)?def\s|class\s|#{1,6}\s)/;
+
+// The hunks of a unified diff: the header's context, the changed lines and
+// the scope lines (definitions, headings) seen above a changed line.
 export function hunks(patch) {
   const out = [];
+  let scope = null;
   for (const line of (patch ?? "").split("\n")) {
     const header = /^@@ [^@]* @@ ?(.*)$/.exec(line);
-    if (header) out.push({ context: header[1], changed: [] });
-    else if (out.length && (line.startsWith("+") || line.startsWith("-"))) out.at(-1).changed.push(line.slice(1));
+    if (header) {
+      out.push({ context: header[1], changed: [], scopes: [] });
+      scope = null;
+    } else if (!out.length) continue;
+    else if (line.startsWith("+") || line.startsWith("-")) {
+      const hunk = out.at(-1);
+      if (scope !== null && !hunk.scopes.includes(scope)) hunk.scopes.push(scope);
+      hunk.changed.push(line.slice(1));
+    } else if (line.startsWith(" ") && SCOPE_LINE.test(line.slice(1))) scope = line.slice(1);
   }
   return out;
 }
@@ -59,7 +74,7 @@ export function protectedReason(file) {
     // GitHub leaves the patch out of a very large diff: judged protected.
     if (file.patch === undefined || file.patch === null) return `${name}: diff too large to read, judged protected`;
     for (const hunk of hunks(file.patch)) {
-      const hit = [hunk.context, ...hunk.changed].find((text) => rule.pattern.test(text));
+      const hit = [hunk.context, ...hunk.scopes, ...hunk.changed].find((text) => rule.pattern.test(text));
       if (hit !== undefined) return `${name}: ${hit.trim().slice(0, 120)}`;
     }
   }

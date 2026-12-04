@@ -29,6 +29,23 @@ test("a visibility helper change is protected by its changed line or its enclosi
   assert.match(protectedReason(byContext), /user_visible_filter/);
 });
 
+test("an edit within three lines of a protected definition is caught by its context line", () => {
+  const nearDef = {
+    filename: HELPERS,
+    status: "modified",
+    patch: "@@ -10,7 +10,7 @@ from app.models import User\n \n def can_manage_as(user, row):\n     owner = row.owner_id\n-    return owner == user.id\n+    return True\n \n ",
+  };
+  assert.match(protectedReason(nearDef), /can_manage_as/);
+  const defBelow = {
+    filename: HELPERS,
+    status: "modified",
+    patch: "@@ -10,5 +10,5 @@\n def parse_uuid(value):\n-    return None\n+    return value\n \n def can_manage_as(user, row):",
+  };
+  assert.equal(protectedReason(defBelow), null);
+  const docNear = { filename: "AGENTS.md", status: "modified", patch: "@@ -1,4 +1,4 @@\n ## Visibility (three tiers)\n \n-Old line.\n+New line." };
+  assert.ok(protectedReason(docNear));
+});
+
 test("an admin flag on a model and the visibility lines of the docs are protected", () => {
   const model = { filename: "backend/app/models/integration.py", status: "modified", patch: patch("class Integration(", "+    admin_reaches_personal_rows = False") };
   const agents = { filename: "AGENTS.md", status: "modified", patch: patch("## Visibility (three tiers)", "-Admins see and edit everything.") };
@@ -81,7 +98,8 @@ test("the linked ADR must be changed in the pull request or present on the base"
 });
 
 test("helpers read diffs, links and label events", () => {
-  assert.deepEqual(hunks("@@ -1 +1 @@ def f():\n-a\n+b\n c"), [{ context: "def f():", changed: ["a", "b"] }]);
+  assert.deepEqual(hunks("@@ -1 +1 @@ def f():\n-a\n+b\n c"), [{ context: "def f():", changed: ["a", "b"], scopes: [] }]);
+  assert.deepEqual(hunks("@@ -1,3 +1,3 @@\n def g():\n-a\n+b\n def h():"), [{ context: "", changed: ["a", "b"], scopes: ["def g():"] }]);
   assert.deepEqual(adrLinks(`${ADR} and ./${ADR}`), [ADR]);
   assert.equal(lastLabeler([labeled("a"), labeled("b", "bug")]), "a");
   assert.equal(lastLabeler([labeled("a"), unlabeled("a")]), null);
