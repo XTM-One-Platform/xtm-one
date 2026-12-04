@@ -282,30 +282,32 @@ class _EmptyDB:
 
 
 def _loop_agent(**overrides) -> SimpleNamespace:
-    """Agent stub reaching all the way to ``run_agent_loop``."""
+    """Agent stub reaching all the way to ``run_agent_loop``; ``overrides`` replace its defaults."""
     return _traced_agent(
-        persona=None,
-        output_schema=None,
-        output_format=None,
-        guardrails=None,
-        prompt_ids=[],
-        skill_ids=[],
-        channel_config=None,
-        integration_bindings=[],
-        handover_agent_ids=[],
-        handover_types=None,
-        writable_knowledge_base_ids=[],
-        builtin_tool_ids=None,
-        integration_template_bindings=None,
-        custom_tool_ids=None,
-        mcp_allowed_tools=None,
-        tool_deny_list=None,
-        max_iterations=None,
-        reasoning_effort=None,
-        config=None,
-        temperature=None,
-        budget_config=None,
-        **overrides,
+        **{
+            "persona": None,
+            "output_schema": None,
+            "output_format": None,
+            "guardrails": None,
+            "prompt_ids": [],
+            "skill_ids": [],
+            "channel_config": None,
+            "integration_bindings": [],
+            "handover_agent_ids": [],
+            "handover_types": None,
+            "writable_knowledge_base_ids": [],
+            "builtin_tool_ids": None,
+            "integration_template_bindings": None,
+            "custom_tool_ids": None,
+            "mcp_allowed_tools": None,
+            "tool_deny_list": None,
+            "max_iterations": None,
+            "reasoning_effort": None,
+            "config": None,
+            "temperature": None,
+            "budget_config": None,
+            **overrides,
+        }
     )
 
 
