@@ -117,10 +117,8 @@ export function SSOConfigSection() {
   const licensed = useAgenticAIEnabled();
   const { data: ssoConfig } = useSSOConfig();
   const allowedDomainList = ssoConfig?.allowed_domain_list ?? [];
-  // The overview says what is in force: without a license, no provider and password sign-in on.
-  const shown = ssoConfig && !licensed
-    ? { ...ssoConfig, oidc_enabled: false, saml_enabled: false, local_auth_enabled: true, registration_enabled: ssoConfig.local_auth_enabled && ssoConfig.registration_enabled }
-    : ssoConfig;
+  // The overview says what is in force, as the platform answers it.
+  const shown = ssoConfig && { ...ssoConfig, ...ssoConfig.in_force };
   const updateSSO = useUpdateSSOConfig();
   const testDiscovery = useTestOidcDiscovery();
   const fid = useId();
