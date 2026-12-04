@@ -2185,6 +2185,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#ovhcloud-ai-endpoints" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        OVHcloud AI Endpoints
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#lm-studio" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4594,6 +4605,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#ovhcloud-ai-endpoints" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        OVHcloud AI Endpoints
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#lm-studio" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5429,6 +5451,14 @@
 </ul>
 <p>MeraGPT is prepaid and publishes no balance or usage API: the spend per day, model and key is read in its own dashboard (meragpt.com/dashboard).</p>
 <p>The integration ships a ready-made <strong>dashboard</strong> of its models and prices - available, decision and chat models, context windows, output caps, input and output prices, the full catalog - created from its <code>Overview</code> like Abliteration's (see <a href="../../custom-dashboards/#dashboards-shipped-with-an-integration">Custom dashboards</a>). Its read tools can also be given to an agent.</p>
+<h3 id="ovhcloud-ai-endpoints">OVHcloud AI Endpoints</h3>
+<p>The OVHcloud AI Endpoints integration connects an OVHcloud Public Cloud project to AI Endpoints - open models (gpt-oss, Qwen, Mistral, Llama, DeepSeek...) and embedding models (<code>bge-m3</code>, <code>Qwen3-Embedding-8B</code>...) hosted by OVHcloud in Europe behind one OpenAI-compatible API. It takes an AI Endpoints <strong>API key</strong> (Public Cloud project &gt; <code>AI</code> &gt; <code>AI Endpoints</code> &gt; <code>API keys</code>, shown once; a project in Discovery mode, without a payment method, cannot use the service). It is a different integration from <strong>OVHcloud</strong>, which reads the account's infrastructure through the OVHcloud API. <code>Test connection</code> checks the key without spending anything.</p>
+<p>For the people who manage the integration, it adds:</p>
+<ul>
+<li><code>Models</code> - the catalog: each model's vendor, its kind, context window, output cap and price per million tokens, and the date OVHcloud added it. OVHcloud's listing names no model type, so the kind is read from what the model reads and writes: a <strong>chat</strong> model writes text, an <strong>embedding</strong> model reads text and writes none, and a speech, image or text-to-speech model has no text window at all. An administrator uses it to feed the platform's <strong>OVHcloud AI Endpoints LLM provider</strong>: offer the chat models you want, mark the default one, and create the provider - or link an OVHcloud AI Endpoints provider made in <code>Settings &gt; AI Models</code>. The provider keeps a copy of the integration's API key, replaced whenever the key is replaced here, and the context window of every newly offered model is taken from the catalog. Only chat models are offered; the provider's embedding models are picked in <code>Settings &gt; AI Models &gt; Embeddings</code>. Only a company-managed integration can feed the platform provider.</li>
+</ul>
+<p>OVHcloud publishes no usage or key-management API for AI Endpoints: the calls and tokens per model are read in the project's <code>AI Endpoints &gt; Metrics</code> tab, and keys are created and revoked there. A key allows 400 requests per minute per model.</p>
+<p>The integration ships a ready-made <strong>dashboard</strong> of its models and prices - chat and embedding models, vendors, context windows, output caps, input and output prices, the full catalog - created from its <code>Overview</code> like Abliteration's (see <a href="../../custom-dashboards/#dashboards-shipped-with-an-integration">Custom dashboards</a>). Its read tool can also be given to an agent. The integration's <code>Overview</code> says whether the platform runs on it, as for OpenRouter.</p>
 <h3 id="lm-studio">LM Studio</h3>
 <p>The LM Studio integration connects an LM Studio server (0.4 or later). When the platform can reach the server - an LM Studio on the same machine or the same network - leave <code>Route through relay</code> on <code>Direct</code>: the platform calls the server itself. When it cannot, route the integration through a relay group, and every request leaves from a relay installed next to the server (see <a href="../relays/">Relays</a>). It takes the <strong>server URL</strong> as the platform, or the relay, reaches it (for example <code>http://gpu-host:1234</code>, or <code>http://host.docker.internal:1234</code> for an LM Studio running on the machine that hosts the platform's containers; a <code>/v1</code> suffix is removed) and, only when <em>Require Authentication</em> is on in LM Studio's server settings, an <strong>API token</strong> (masked, never shown again). The integration is connected as soon as its server URL is set. <code>Test Connection</code> lists the server's models, on the integration's route.</p>
 <p>Its <code>Models</code> page is for the people who manage the integration:</p>
@@ -6105,7 +6135,7 @@
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 01:40:02 UTC"><span class="timeago" datetime="2026-12-02T01:40:02+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 01:40:02 UTC">2026-12-02</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 4, 2026 12:34:52 UTC"><span class="timeago" datetime="2026-12-04T12:34:52+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 4, 2026 12:34:52 UTC">2026-12-04</span>
   </span>
 
     
