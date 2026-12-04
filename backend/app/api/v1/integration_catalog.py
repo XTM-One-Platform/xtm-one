@@ -1845,8 +1845,8 @@ PROVIDER_CATALOG = {
                     "description": "View Dependabot vulnerability alerts and affected packages",
                 },
                 {
-                    "scope": "Repository — Repository security advisories: Read",
-                    "description": "Read repository security advisories (unpublished ones also need the authorizing user to be a repository admin or security manager) and receive repository_advisory events; the App must also be installed on each selected repository",
+                    "scope": "Repository — Repository security advisories: Read & Write",
+                    "description": "Read repository security advisories and receive repository_advisory events; Write drafts, edits, closes and publishes them. Unpublished advisories and every write also need the authorizing user to be a repository admin or security manager; the App must also be installed on each selected repository",
                 },
                 {
                     "scope": "Repository — Issues: Read & Write",
