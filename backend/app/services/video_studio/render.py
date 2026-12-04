@@ -517,6 +517,31 @@ async def reading_back(
             await beats
 
 
+@contextlib.asynccontextmanager
+async def beating(beat: Callable[[], None] | None, *, every: float = READBACK_BEAT_SECONDS) -> AsyncIterator[None]:
+    """*beat* (``frame_reporter``) called every *every* seconds while the body runs: a stage whose steps report no
+    frame (the render's checks after the frozen-picture watch's last window: its double images read again at full
+    size, every cut join decoded, the mix's loudness pass) tells the supervisor's stall window it still works. Each
+    such step carries its own bound (its ffmpeg timeout, the watch's window budget), so a hung one still ends. A long
+    render stood still at "1564 of 1564 s" past the stall window and was stopped three times (issue #3452)."""
+    if beat is None:
+        yield
+        return
+
+    async def run() -> None:
+        while True:
+            await asyncio.sleep(every)
+            beat()
+
+    task = asyncio.create_task(run())
+    try:
+        yield
+    finally:
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+
+
 class _Media:
     def __init__(self) -> None:
         self.plan = timeline.PlanMedia()
@@ -5181,7 +5206,8 @@ async def _run_render(
             return laid
 
         await progress(93, "Hearing and watching the render")
-        async with _stage(render_id, "checks", report, timings):
+        # Beaten through: its steps after the watch's last window report no frame (issue #3452).
+        async with _stage(render_id, "checks", report, timings), beating(frame_done):
             checks = await check_render(
                 final_path=final_path,
                 stem=stem,
