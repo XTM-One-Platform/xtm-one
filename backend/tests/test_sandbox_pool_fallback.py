@@ -61,11 +61,12 @@ async def test_a_pooled_create_that_times_out_falls_back_once_to_a_direct_create
     pooled, direct = (call.kwargs for call in mocksandbox.create.await_args_list)
     assert pooled["extensions"] == {"poolRef": POOL}
     assert direct["extensions"] is None
-    # Everything but the Pool binding is identical: image, resources, env, the default-deny policy.
-    assert {k: v for k, v in pooled.items() if k != "extensions"} == {
-        k: v for k, v in direct.items() if k != "extensions"
-    }
+    # A pooled pod is pre-created: its network is the Pool's, never a per-sandbox policy (#3781).
+    assert pooled["network_policy"] is None
     assert direct["network_policy"].default_action == "deny"
+    # Everything else is identical: image, resources, env.
+    differ = {"extensions", "network_policy"}
+    assert {k: v for k, v in pooled.items() if k not in differ} == {k: v for k, v in direct.items() if k not in differ}
     reap.assert_awaited_once()
     logged.assert_not_awaited()
 
@@ -111,6 +112,63 @@ async def test_an_unpooled_key_never_reads_the_pool():
     starved.assert_not_awaited()
 
 
+async def test_a_pooled_create_sends_no_network_policy():
+    with _starved(False), patch("opensandbox.Sandbox") as mocksandbox:
+        mocksandbox.create = AsyncMock(return_value=MagicMock())
+        await ss._create_opensandbox(**_kwargs(open_egress=True))
+    assert mocksandbox.create.await_args.kwargs["extensions"] == {"poolRef": POOL}
+    assert mocksandbox.create.await_args.kwargs["network_policy"] is None
+
+
+@pytest.mark.parametrize(
+    ("allow", "open_egress", "warned"),
+    [(["pypi.org"], False, True), ([], True, True), ([], False, False)],
+)
+async def test_a_fallback_that_wanted_egress_says_it_leaves_the_pools_network(caplog, allow, open_egress, warned):
+    with (
+        _starved(True),
+        patch.object(reaper, "request_reap", new=AsyncMock()),
+        patch("opensandbox.Sandbox") as mocksandbox,
+        caplog.at_level("WARNING", logger=ss.logger.name),
+    ):
+        mocksandbox.create = AsyncMock(return_value=MagicMock())
+        await ss._create_opensandbox(**_kwargs(egress_allow_list=allow, open_egress=open_egress))
+    assert ("Pool's network" in caplog.text) is warned
+
+
+# --- startup notice ---------------------------------------------------------
+
+
+def _notice(caplog) -> str:
+    with caplog.at_level("INFO", logger=ss.logger.name):
+        ss.log_pooled_egress_at_startup()
+    return caplog.text
+
+
+def test_the_startup_notice_names_the_pooled_keys_an_allow_list_skips(monkeypatch, caplog):
+    monkeypatch.setattr(settings, "opensandbox_network_allow", "api.github.com")
+    monkeypatch.setattr(settings, "code_interpreter_open_egress", False)
+    monkeypatch.setattr(settings, "opensandbox_k8s_pool_names", {"python": POOL, "nodejs": "js-pool"})
+    text = _notice(caplog)
+    assert "OPENSANDBOX_NETWORK_ALLOW" in text
+    assert "nodejs, python" in text
+
+
+def test_the_startup_notice_covers_open_egress(monkeypatch, caplog):
+    monkeypatch.setattr(settings, "opensandbox_network_allow", "")
+    monkeypatch.setattr(settings, "code_interpreter_open_egress", True)
+    assert "CODE_INTERPRETER_OPEN_EGRESS" in _notice(caplog)
+
+
+@pytest.mark.parametrize(("pools", "allow", "open_egress"), [({}, "x.org", True), ({"python": POOL}, "", False)])
+def test_the_startup_notice_is_silent_without_pools_or_egress(monkeypatch, caplog, pools, allow, open_egress):
+    monkeypatch.setattr(settings, "opensandbox_k8s_pool_names", pools)
+    monkeypatch.setattr(settings, "opensandbox_network_allow", allow)
+    monkeypatch.setattr(settings, "code_interpreter_open_egress", open_egress)
+    monkeypatch.setattr(settings, "sandbox_registry_mirror_url", "")
+    assert _notice(caplog) == ""
+
+
 # --- pool_starved -----------------------------------------------------------
 
 
@@ -151,7 +209,11 @@ def _reaper_on(monkeypatch):
     ("pool", "pods", "starved"),
     [
         # The incident: 3 dead pods fill the buffer, 0 available, nothing creating.
-        ({"status": {"total": 3, "available": 0, "allocated": 0}}, [_pod("Failed"), _pod("Failed"), _pod("Succeeded")], True),
+        (
+            {"status": {"total": 3, "available": 0, "allocated": 0}},
+            [_pod("Failed"), _pod("Failed"), _pod("Succeeded")],
+            True,
+        ),
         # Every pod allocated and none on its way.
         ({"status": {"total": 2, "available": 0, "allocated": 2}}, [_pod("Running"), _pod("Running")], True),
         # A pod is warming up: the pooled create waits for it.

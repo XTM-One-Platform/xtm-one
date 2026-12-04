@@ -3192,7 +3192,8 @@ class Settings(BaseSettings):
     # OpenSandbox container (formatted as ``NetworkRule.target`` values, e.g.
     # ``"api.example.com,10.0.0.1,*.internal.corp"``).  Empty by default —
     # all egress is denied unless explicitly listed here.  Applied to both
-    # custom-tool sandboxes (JS + Python) and the code-interpreter sandbox.
+    # custom-tool sandboxes (JS + Python) and the code-interpreter sandbox,
+    # never to a pooled one: its egress is the cluster policy on the Pool (#3781).
     opensandbox_network_allow: str = ""
     # Outbound internet for the OpenSandbox code interpreter (one-shot runs and
     # the session kernel) and nothing else: on, its container is created under
@@ -3201,9 +3202,9 @@ class Settings(BaseSettings):
     # link-local and CGNAT ranges (``_sandbox_selector.OPEN_EGRESS_DENY``), and
     # its import hook gives back the HTTP stack (socket, http, urllib, requests,
     # httpx, aiohttp); the escape primitives stay blocked. The local code
-    # interpreter shares the backend's network and is never opened. The
-    # deployment's network policy of the code interpreter's Pool stays the
-    # packet-level floor. Off (the default): every egress denied, as before.
+    # interpreter shares the backend's network and is never opened. On a
+    # pooled key only the import hook changes: the Pool's cluster policy is
+    # its network (#3781). Off (the default): every egress denied, as before.
     code_interpreter_open_egress: bool = False
     # Read-only npm and PyPI mirror proxy of the command and service containers
     # (sandbox_run_command, sandbox_start_service): its host joins their egress
