@@ -143,3 +143,22 @@ describe("MCP server Configuration edit: Transport picker", () => {
     expect(screen.getByRole("button", { name: "SSE (legacy)" })).toBeTruthy();
   });
 });
+
+describe("MCP server Configuration edit: a refused header", () => {
+  const REASON = 'Invalid HTTP header name "Authorization:": it contains the character \':\'.';
+
+  it("says why under the header editor until the headers are edited", async () => {
+    mutate.mockReset();
+    mutate.mockImplementation((_payload, options) =>
+      options.onError(Object.assign(new Error(REASON), { detail: { code: "invalid_http_header", message: REASON } })),
+    );
+    renderEdit(server());
+    fireEvent.change(screen.getByLabelText("Header Name"), { target: { value: "Authorization:" } });
+    fireEvent.change(screen.getByLabelText("Header Value"), { target: { value: "Bearer x" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(`This header cannot be sent. ${REASON}`);
+
+    fireEvent.change(screen.getByLabelText("Header Name"), { target: { value: "Authorization" } });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
