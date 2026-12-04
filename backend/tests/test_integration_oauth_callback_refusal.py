@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from urllib.parse import parse_qs, urlsplit
@@ -14,7 +13,8 @@ from fastapi import HTTPException
 
 import app.api.oauth_callbacks as callbacks
 
-ENTITY_ID = str(uuid.uuid4())
+# Fixed: it is part of the test ids, which every xdist worker must collect alike.
+ENTITY_ID = "00000000-0000-4000-8000-000000000001"
 
 
 async def _call(monkeypatch, query, state_data):
