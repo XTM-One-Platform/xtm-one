@@ -465,6 +465,8 @@ const WAKE_MAX_MS = 250;
 // so it comes on screen already playing with frames decoded: a play() issued at the boundary waited 0.2-0.26 s for
 // its decoder on every other boundary (#3507, PLAYER-JITTER inTrace on d4c368a0).
 const PREROLL_S = 0.4;
+// How long a take that left the screen plays on, muted and hidden, before it pauses (`renderFrame`).
+const LEAVE_GRACE_MS = 250;
 const READY_EVENTS = ['loadeddata', 'seeked', 'canplay', 'playing'];
 
 const mediaId = (key) => key + '\n' + (S.ids[key] || S.media[key]);
@@ -2979,7 +2981,9 @@ function applyTransition(prev, next, sc, t) {
       break;
     }
     case 'zoom':
-      P.transform = `scale(${1 + 0.35 * e})`; P.filter = `blur(${e * 10}px)`; P.opacity = String(1 - out3(p));
+      // The scene left stays opaque under the one coming in (as the dissolve keeps it): two blurred, half-clear
+      // layers let the stage's background through mid-zoom, read as a dark blink (#3507).
+      P.transform = `scale(${1 + 0.35 * e})`; P.filter = `blur(${e * 10}px)`;
       N.transform = `scale(${1.18 - 0.18 * e})`; N.filter = `blur(${(1 - e) * 10}px)`; N.opacity = String(out3(p));
       break;
     case 'blur':
@@ -3330,10 +3334,19 @@ async function renderFrame(index) {
   }
   // A scene off screen is silent: its video stops where it is.
   // A take warming up before its scene (`wake`, `preroll`) runs on while the film plays, until its own deadline.
+  // A take that just left the screen is muted at once and paused LEAVE_GRACE_MS later, never in the frame its layer
+  // is hidden: a pause there dropped a frame on the take still on screen (#3507, PLAYER-JITTER repeatAt on 0b369dd7,
+  // a peak of repeats at the transition's end).
+  const now = performance.now();
   for (const s of S.sources) {
-    if (s.active) continue;
-    if (s.warming && S.playing && performance.now() < s.warmUntil) continue;
+    if (s.active) { s.shownLast = true; continue; }
+    if (s.warming && S.playing && now < s.warmUntil) continue;
     s.warming = false;
+    if (S.media && S.playing) {
+      if (s.shownLast) { s.shownLast = false; s.leftAt = now; for (const video of videosOf(s)) video.muted = true; }
+      if (now - (s.leftAt || 0) < LEAVE_GRACE_MS) continue;
+    }
+    s.shownLast = false;
     for (const video of videosOf(s)) if (!video.paused) video.pause();
   }
   const pending = S.loads; S.loads = [];
