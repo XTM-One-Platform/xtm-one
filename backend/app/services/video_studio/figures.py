@@ -874,6 +874,7 @@ def render_key(
     readable: frozenset[str] = frozenset(),
     captions: Sequence[Caption] = (),
     ease: str = figure_fit.DEFAULT_EASE,
+    render: str | None = None,
 ) -> str:
     """What a figure's frames are drawn from: the same key, the same frames (``figure_cache``, ``compositor.same_drawing``).
 
@@ -890,6 +891,10 @@ def render_key(
     ``<content>-<scale>x<fps>`` (:func:`variant_key`): what it shows, then the size and frame rate it is drawn at,
     so a render at another quality finds a sharper drawing of the same content and derives its own from it
     (``figure_cache.find_sharper``).
+
+    With *render*, the key of that whole render's own drawing instead, whatever the release: a worker of the next
+    release that takes the render over after a deploy plays the figure its first attempt drew, never draws it again
+    (#3452), as it reads back that render's insert tracks (``render._track_digest``).
     """
     import hashlib
 
@@ -918,6 +923,9 @@ def render_key(
         "safe": safe,
         "viewport": list(viewport),
     }
+    if render is not None:
+        del drawn["release"]
+        drawn["render"] = str(render)
     content = hashlib.sha256(json.dumps(drawn, sort_keys=True, default=str).encode("utf-8")).hexdigest()
     return variant_key(content, scale, fps)
 
@@ -965,6 +973,7 @@ async def draw(
     drawing: Drawing | None = None,
     captions: Sequence[Caption] = (),
     ease: str = figure_fit.DEFAULT_EASE,
+    render_id: str | None = None,
 ) -> tuple[str, Any]:
     """Draw *scene*'s figure for *length* seconds: ``(the video's path, its timeline.ClipMedia)``, or :class:`FigureError`.
 
@@ -986,7 +995,8 @@ async def draw(
     into the scene, draws only the frames it shows (a neighbour in a scene
     preview's window): the video holds the nearest one elsewhere, and is never
     kept as the whole. *drawing*, when given, gets its key and the frames it
-    drew and took.
+    drew and took. *render_id*, a whole render's: its drawing is also kept under that render's own key
+    (:func:`render_key` with ``render``), which a relaunch on the next release plays first.
     """
     from app.services.orchestration_engine import LeaseLostError
     from app.services.presentation_export import open_render_page
@@ -1011,12 +1021,37 @@ async def draw(
     drawing.key = key
     shown = length if span is None else span[1] - span[0]
     kept = figure_cache.Kept(key, video_id)
+    own = (
+        figure_cache.Kept(
+            render_key(
+                source,
+                document,
+                scene=scene,
+                length=length,
+                words=words,
+                safe=safe,
+                viewport=viewport,
+                scale=scale,
+                fps=fps,
+                readable=readable,
+                captions=captions,
+                ease=ease,
+                render=render_id,
+            ),
+            video_id,
+        )
+        if render_id is not None and span is None
+        else None
+    )
     folder = (workdir / f"figure-{scene.id}").resolve()  # ffmpeg runs inside it: every path absolute
     folder.mkdir(parents=True, exist_ok=True)
     out = folder / ("figure.mp4" if span is None else "part.mp4")
     encoded_as = out.name if span is None else f"{out.name} {span[0]:.4f} {span[1]:.4f}"
 
-    async def made(path: Path) -> tuple[str, Any]:
+    async def made(path: Path, *, owned: bool = False) -> tuple[str, Any]:
+        if own is not None and not owned:
+            # Kept as the render's own too: the next attempt plays it whatever release it runs on.
+            await figure_cache.keep(own, path)
         info = await encoder.probe(str(path))
         clip = timeline.ClipMedia(
             duration=length,
@@ -1039,7 +1074,14 @@ async def draw(
     if compositor.same_drawing(folder, key) and out.is_file() and marker.is_file() and marker.read_text() == encoded_as:
         logger.info("Scene %s: its figure resumed, its video kept", scene.id)
         drawing.reused = max(1, round(shown * fps))
-        return await made(out)
+        return await made(out, owned=True)
+    if own is not None and (whole := await figure_cache.find(own)) is not None:
+        # An earlier attempt of this render drew it, maybe on the release before a deploy (#3452).
+        logger.info("Scene %s: its figure kept from an earlier attempt of its render (%s)", scene.id, own.key[:12])
+        drawing.reused = max(1, round(shown * fps))
+        if progress is not None:
+            await progress(0, 0)
+        return await made(whole, owned=True)
     if (whole := await figure_cache.find(kept)) is not None:
         logger.info("Scene %s: its figure kept from an earlier render (%s)", scene.id, key[:12])
         drawing.reused = max(1, round(shown * fps))
@@ -1167,7 +1209,8 @@ async def draw(
     marker.write_text(encoded_as, encoding="utf-8")
     if span is None and not missed & readable:
         await figure_cache.keep(kept, out)
-    return await made(out)
+    # Never kept as the render's own either while a picture its person may read could not be read.
+    return await made(out, owned=bool(missed & readable))
 
 
 # ── The editor's still, drawn by the worker once the video is saved ───────
