@@ -7,13 +7,12 @@
  * platform-core. Behind `FILIGRAN_EXPERIENCE`
  * (dev-docs/filigran-experience-feature-flag.md); remove the gate once announced.
  */
-import { useEffect } from "react";
-import { useLocation } from "react-router-dom";
 import { Icon } from "@filigran/design-system";
 import { Button } from "@/components/ui/button";
 import { ListPageHeader } from "@/components/ui/list-page-header";
 import { SettingsCard } from "@/components/ui/settings-form";
 import { useXtmHubRegistration } from "@/hooks/api/useXtmHubApi";
+import { useScrollToHash } from "@/hooks/useScrollToHash";
 import { useFormatter } from "@/i18n";
 import { safeExternalUrl } from "@/lib/utils";
 import { XTM_HUB_ANCHOR, xtmHubUrl } from "@/lib/xtm-hub";
@@ -25,11 +24,7 @@ export default function FiligranExperience() {
   // The registered XTM Hub, else the default one; an address that is not http(s) is never linked.
   const hubLink = safeExternalUrl(xtmHubUrl({ base_url: registration?.hub_url }, registration?.default_hub_url));
   // `/filigran-experience#xtm-hub` (the home pill, the product switcher, ⌘K): bring the XTM Hub section into view.
-  const { hash } = useLocation();
-  useEffect(() => {
-    if (hash !== `#${XTM_HUB_ANCHOR}`) return;
-    document.getElementById(XTM_HUB_ANCHOR)?.scrollIntoView?.({ behavior: "auto", block: "start" });
-  }, [hash]);
+  useScrollToHash(XTM_HUB_ANCHOR);
   return (
     <div className="space-y-6">
       <ListPageHeader

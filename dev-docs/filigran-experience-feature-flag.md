@@ -86,8 +86,13 @@ unhealthy states do not read the flag.
   filigranExperience })` in `lib/xtm-hub.ts` is the one place that says where
   the card is (`null` in Copilot mode); `xtmHubConnectPath()` builds the home
   pill's target on top of it (and `null` for a trial licence with the flag on).
-  Call sites pass the plain flag (`useFeatureFlag`) and the mode, and never
-  branch on the flag themselves: `Sidebar.tsx` (switcher), `CtemCommandCenter.tsx`
+  Call sites pass the flag and the mode and never branch on the flag themselves;
+  `ParametersSection.tsx` and the pill (`xtmHubPillConnect()`) read
+  `useFeatureFlagResolved`, so the card and the Connect pill wait for
+  `/auth/config` instead of showing with the wrong target while the flag reads
+  off (the switcher row and the ⌘K entries read the plain flag, like the nav
+  row). The `#xtm-hub` hash scrolls to the card on both pages
+  (`useScrollToHash`).  Call sites: `Sidebar.tsx` (switcher), `CtemCommandCenter.tsx`
   (pill), `ParametersSection.tsx` (the card is shown when the flag is off). The
   ⌘K entries are static manifests, gated by the `filigranExperience` (flag and
   XTM One mode) and `xtmHubRegistration` (XTM One mode) context keys of
