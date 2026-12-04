@@ -517,6 +517,55 @@ async def reading_back(
             await beats
 
 
+#: How often a post-frame step (a mix, a loudness pass, a voice stem laid out, a mux, a store) says it still works.
+POST_FRAME_BEAT_SECONDS = 5.0
+#: The wall time a post-frame stage may take: a floor ...
+POST_FRAME_FLOOR_SECONDS = 900.0
+#: ... and this much more for each second of the video it works on (issue #3856: a 26 min film's mix, its loudness
+#: pass, its voice stem of 88 narrations and the mux of its frames each outlast the 120 s stall window).
+POST_FRAME_SECONDS_PER_SECOND = 2.0
+
+
+def post_frame_budget(duration: float) -> float:
+    """The wall time a post-frame stage of a video *duration* seconds long may take before it is taken for hung."""
+    return POST_FRAME_FLOOR_SECONDS + POST_FRAME_SECONDS_PER_SECOND * max(float(duration or 0.0), 0.0)
+
+
+class PostFrameStalledError(Exception):
+    """A post-frame stage ran past its own wall time (:func:`working`): the attempt ends and runs again, its frames
+    kept. Not a ``RuntimeError``: a hung step is the platform's, never the project's, so the render is retried."""
+
+
+@contextlib.asynccontextmanager
+async def working(beat: Callable[[], None], *, budget: float, step: str) -> AsyncIterator[None]:
+    """A post-frame stage that works without a frame of its own: *beat* (``frame_reporter``) called every
+    :data:`POST_FRAME_BEAT_SECONDS` while it runs, so the supervisor's stall window sees a working mix, loudness pass,
+    mux or store move (issue #3856), and the whole of it bounded by *budget* seconds: past it,
+    :class:`PostFrameStalledError` naming *step*, so a step that never ends still gives its lease back. Its steps
+    keep the event loop free (subprocesses, threads), or neither the beat nor the bound could run."""
+
+    async def beating() -> None:
+        while True:
+            await asyncio.sleep(POST_FRAME_BEAT_SECONDS)
+            beat()
+
+    beats = asyncio.create_task(beating())
+    bound = asyncio.timeout(budget)
+    try:
+        async with bound:
+            yield
+    except TimeoutError as exc:
+        if not bound.expired():  # a step's own timeout (an ffmpeg pass): its error, not the stage's bound
+            raise
+        raise PostFrameStalledError(
+            f"{step} did not end in {int(budget)} s: the render runs again, its frames kept."
+        ) from exc
+    finally:
+        beats.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await beats
+
+
 class _Media:
     def __init__(self) -> None:
         self.plan = timeline.PlanMedia()
@@ -2582,12 +2631,16 @@ async def check_render(
     # their spoken records, the word times laid for them (paced and cued) and the notes written before the retake.
     kept_paths, kept_spoken = dict(media.voice_paths), list(media.spoken)
     kept_paced, kept_cued, kept_notes = dict(media.paced_words), dict(media.cued_words), list(media.notes)
-    if (
-        remix is not None
-        and scene_id is None
-        and audio_qc.drifted_takes(checks.findings)
-        and await _retake_drifted(media, checks.findings, workdir=workdir, progress=progress)
-    ):
+    retaken = False
+    if remix is not None and scene_id is None and audio_qc.drifted_takes(checks.findings):
+        # Speaking and hearing the takes again works for minutes without a frame: it beats (issue #3856).
+        async with working(
+            on_frame or (lambda: None),
+            budget=post_frame_budget(getattr(plan, "duration", 0.0)),
+            step="Speaking the narrations again",
+        ):
+            retaken = bool(await _retake_drifted(media, checks.findings, workdir=workdir, progress=progress))
+    if retaken:
         try:
             stem = await remix()
         except RuntimeError as exc:
@@ -5072,7 +5125,12 @@ async def _run_render(
         await progress(89, "Mixing the sound")
         spoken = tuple(plan.voice_windows(voiced=set(media.voice_paths)))
         audio_path = str(workdir / "audio.m4a")
-        async with _stage(render_id, "audio", report, timings):
+        # Each post-frame stage beats while it works and has its own bound (issue #3856).
+        post_budget = post_frame_budget(plan.duration)
+        async with (
+            _stage(render_id, "audio", report, timings),
+            working(frame_done, budget=post_budget, step="Mixing the sound"),
+        ):
             clips = []
             for sound in plan.clip_audio:
                 path = media.clip_paths.get(sound.scene_id)
@@ -5159,13 +5217,19 @@ async def _run_render(
                 span=span,
             )
         final_path = str(workdir / "final.mp4")
-        async with _stage(render_id, "mux", report, timings):
+        async with (
+            _stage(render_id, "mux", report, timings),
+            working(frame_done, budget=post_budget, step="Joining the sound to the frames"),
+        ):
             await encoder.mux(video_path=video_path, audio_path=audio_path, out_path=final_path)
 
         async def remix() -> stitch.Stem | None:
             # A narration spoken again (``_retake_drifted``): its stem laid, the sound mixed as above and muxed over
             # the same frames, so the MP4 heard and kept plays the new take.
-            async with _stage(render_id, "retake", report, timings):
+            async with (
+                _stage(render_id, "retake", report, timings),
+                working(frame_done, budget=post_budget, step="Mixing the sound again"),
+            ):
                 await progress(93, "Mixing the sound again with the narration spoken again")
                 laid = await build_stem(plan, media.voice_paths, workdir, media)
                 await encoder.mix_audio(
@@ -5548,7 +5612,10 @@ async def _run_render(
         base = f"{_slug(spec.title)}-{render_id[:8]}" + (f"-{scene_id}" if scene_id else "")
         poster = captions = None
         frames: list = []
-        async with _stage(render_id, "store", report, timings):
+        async with (
+            _stage(render_id, "store", report, timings),
+            working(frame_done, budget=post_budget, step="Saving the video"),
+        ):
             if times is None:
                 await encoder.extract_frame(
                     final_path, at=min(poster_at, max(plan.duration - 0.1, 0)), out_path=poster_path
@@ -5750,6 +5817,9 @@ async def _run_render(
     except compositor.RenderHandedOverError as exc:
         # Its worker hands it over (``render_process.supervise``): the row is the supervisor's to write.
         return JobOutcome("retry", str(exc))
+    except PostFrameStalledError as exc:
+        # A post-frame stage hung past its own bound: retried, its frames kept, never a failed project (#3856).
+        return JobOutcome("retry", str(exc)[:2000])
     except ReadbackStalledError as exc:
         # The presence frames stood still under a live heartbeat: this attempt ends with where it stood, the next goes
         # on from the place the gate kept, and the lease is never renewed past the watchdog.
