@@ -1381,6 +1381,10 @@ class RecordingScene(_SceneBase):
     #: Milliseconds of the recording kept after its last step ends: unset, all the recorder held there
     #: (``TakeScript.end_hold_ms``); a dynamic video (``VideoSpec.pace``) keeps 300.
     end_hold_ms: int | None = Field(None, ge=0, le=10000)
+    #: Seconds at the end of what the scene keeps of its take played in real time: never cut nor compressed by
+    #: ``idle``, nor sped up by ``speed``, so a state that appears late and animates is seen whole. Set, the scene
+    #: keeps its take to ``trim_end`` (``end_hold_ms`` is not applied). Unset: none.
+    keep_tail_seconds: float | None = Field(None, gt=0.0, le=10.0)
     #: How that time plays: ``zoom`` gives back the compressed pauses, then drifts in; ``hold``
     #: keeps the pauses as asked and freezes the frame. A recording does not loop: its cursor and address bar
     #: would jump back with it.
