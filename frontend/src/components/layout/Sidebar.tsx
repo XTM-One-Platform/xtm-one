@@ -54,6 +54,7 @@ import { useFormatter } from "@/i18n";
 import { useFeatureFlag } from "@/hooks/useFeatureFlag";
 import { useAuth } from "@/hooks/useAuth";
 import { ctemMayView } from "@/lib/ctem-access";
+import { xtmHubRegistrationPath } from "@/lib/xtm-hub";
 import { useColorMode } from "@/hooks/useColorMode";
 import {
   useIsXtmOne, usePlatformConfig, usePlatformEmblemUrl, usePlatformLogoUrl, usePlatformName,
@@ -480,8 +481,8 @@ export function Sidebar({ impersonating = false }: { impersonating?: boolean }) 
       registrations,
       hubRegistration,
       publicPages: { opencti: CTEM_PRODUCT_INFO.opencti.productUrl, openaev: CTEM_PRODUCT_INFO.openaev.productUrl },
-      // The registration lives in Settings > Platform, an XTM One section.
-      hubRegistrationPath: isAdmin && isXtm ? "/settings/platform" : null,
+      // The registration card: the Filigran Experience page while its flag is on, else Settings > Platform; XTM One only.
+      hubRegistrationPath: isAdmin ? xtmHubRegistrationPath({ xtmOne: isXtm, filigranExperience: filigranExperienceEnabled }) : null,
     }).map((entry) => ({
       id: entry.id,
       label: entry.label,
@@ -489,7 +490,7 @@ export function Sidebar({ impersonating = false }: { impersonating?: boolean }) 
       tooltip: tooltip(entry),
       ...(entry.href ? { href: entry.href } : { to: entry.to }),
     }));
-  }, [registrations, hubRegistration, isAdmin, isXtm, colorMode, t_i18n]);
+  }, [registrations, hubRegistration, isAdmin, isXtm, filigranExperienceEnabled, colorMode, t_i18n]);
 
   /* The bundled logo is in use while the backend names its light variant; an
      operator's own logo and mark are drawn as uploaded. */

@@ -19,6 +19,16 @@ export default defineCommands([
       { id: "settings.automations", category: "Settings", title: "Agents and automations", navigate: "/settings/automations" },
       { id: "settings.agentRuns", category: "Settings", title: "Agent runs", navigate: "/settings/automations/agent-runs" },
       { id: "settings.parameters", category: "Settings", title: "Platform", keywords: ["parameters", "licence", "branding", "language"], navigate: "/settings/platform" },
+      /* The registration card sits here until the Filigran Experience page takes it over (#3596). */
+      {
+        id: "settings.xtmHub",
+        category: "Settings",
+        title: "XTM Hub",
+        keywords: ["register", "registration", "connect"],
+        when: ["xtmHubRegistration"],
+        whenNot: ["filigranExperience"],
+        navigate: "/settings/platform#xtm-hub",
+      },
       { id: "settings.models", category: "Settings", title: "AI Models", navigate: "/settings/ai/models" },
       { id: "settings.assistant", category: "Settings", title: "General Assistant", navigate: "/settings/ai/assistant" },
       { id: "settings.channels", category: "Settings", title: "Channels & Bots", navigate: "/settings/integrations/channels" },

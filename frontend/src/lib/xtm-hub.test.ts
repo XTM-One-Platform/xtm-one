@@ -6,12 +6,15 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  isTrialLicense,
   isXtmHubPlatformToken,
   readXtmHubRegistrationMessage,
   startXtmHubHandshake,
+  xtmHubConnectPath,
   xtmHubOrigin,
   xtmHubPill,
   xtmHubRegistrationPageUrl,
+  xtmHubRegistrationPath,
   xtmHubRegistrationUrl,
   xtmHubUrl,
 } from "./xtm-hub.ts";
@@ -557,4 +560,53 @@ test("a second answer after the first is ignored", async () => {
   hubAnswer(env, { action: "register", token: TOKEN, state: "s-123" });
   assert.deepEqual(await outcome, { outcome: "unregister" });
   assert.equal(env.tab.closeCalls, 1);
+});
+
+// The registration card's address (#3596): the Filigran Experience page while its flag is on.
+
+test("the registration path follows the flag in XTM One mode", () => {
+  assert.equal(xtmHubRegistrationPath({ xtmOne: true, filigranExperience: true }), "/filigran-experience#xtm-hub");
+  assert.equal(xtmHubRegistrationPath({ xtmOne: true, filigranExperience: false }), "/settings/platform#xtm-hub");
+});
+
+test("the registration path does not exist in Copilot mode, whatever the flag says", () => {
+  assert.equal(xtmHubRegistrationPath({ xtmOne: false, filigranExperience: true }), null);
+  assert.equal(xtmHubRegistrationPath({ xtmOne: false, filigranExperience: false }), null);
+});
+
+test("a trial licence is a valid licence of the trial type", () => {
+  assert.equal(isTrialLicense({ valid: true, license_type: "trial" }), true);
+  assert.equal(isTrialLicense({ valid: false, license_type: "trial" }), false);
+  assert.equal(isTrialLicense({ valid: true, license_type: "enterprise" }), false);
+  assert.equal(isTrialLicense({ valid: true, license_type: null }), false);
+  assert.equal(isTrialLicense(null), false);
+});
+
+const PERSONAL = "/integrations/new?provider=xtm_hub";
+const connect = (isAdmin: boolean, trialLicense: boolean, filigranExperience: boolean, xtmOne = true) =>
+  xtmHubConnectPath({ isAdmin, trialLicense, xtmOne, filigranExperience });
+
+test("the Connect pill, flag on: an administrator goes to the XTM Hub section, anyone else keeps the personal integration", () => {
+  assert.equal(connect(true, false, true), "/filigran-experience#xtm-hub");
+  assert.equal(connect(false, false, true), PERSONAL);
+});
+
+test("the Connect pill, flag on: a trial licence gets none, for an administrator or not", () => {
+  assert.equal(connect(true, true, true), null);
+  assert.equal(connect(false, true, true), null);
+});
+
+test("the Connect pill, flag off: exactly as before, a trial licence included", () => {
+  assert.equal(connect(true, false, false), "/settings/platform#xtm-hub");
+  assert.equal(connect(false, false, false), PERSONAL);
+  assert.equal(connect(true, true, false), "/settings/platform#xtm-hub");
+  assert.equal(connect(false, true, false), PERSONAL);
+});
+
+test("the Connect pill never points to the Filigran Experience page in Copilot mode", () => {
+  for (const [isAdmin, trialLicense, flag] of [[true, false, true], [true, true, true], [false, false, true], [true, false, false]] as const) {
+    const path = connect(isAdmin, trialLicense, flag, false);
+    assert.ok(path === null || !path.includes("filigran-experience"), `${isAdmin} ${trialLicense} ${flag}`);
+  }
+  assert.equal(connect(true, false, true, false), PERSONAL);
 });
