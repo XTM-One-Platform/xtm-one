@@ -84,7 +84,7 @@ def test_a_relaunch_on_the_next_release_plays_the_figure_its_first_attempt_drew(
     monkeypatch.setattr(settings, "app_version", "1.261204.0-dev.aaaaaaa")
     _draw(tmp_path / "attempt-1")
     assert world.opened == 1 and len(world.shot) == 30
-    assert figure_cache.object_name(VIDEO_ID, _own_key()) in world.store.objects
+    assert figure_cache.object_name(VIDEO_ID, _own_key(), own=True) in world.store.objects
     # A deploy: the next release, another worker with an empty disk.
     monkeypatch.setattr(settings, "app_version", "1.261204.0-dev.bbbbbbb")
     monkeypatch.setattr(figure_cache, "ROOT", tmp_path / "next-worker-figures")
@@ -106,7 +106,44 @@ def test_without_a_render_the_next_release_draws_the_figure_again(world, tmp_pat
 
 def test_a_window_part_is_never_kept_as_the_renders_own(world, tmp_path):  # noqa: F811
     _draw(tmp_path / "neighbour", span=(2.4, 3.0))
-    assert figure_cache.object_name(VIDEO_ID, _own_key()) not in world.store.objects
+    assert figure_cache.object_name(VIDEO_ID, _own_key(), own=True) not in world.store.objects
+
+
+def test_the_shared_drawings_never_push_a_renders_own_out_of_the_store(world, tmp_path, monkeypatch):  # noqa: F811
+    # 4 Dec 2026: a whole render of 30 figures stores 60 drawings; one bound of 48 over both evicted its own before
+    # the relaunch played them, which drew its figures again for 1,849 s.
+    from datetime import UTC, datetime, timedelta
+
+    monkeypatch.setattr(settings, "app_version", "1.261204.0-dev.aaaaaaa")
+    _draw(tmp_path / "attempt-1")
+    own = figure_cache.object_name(VIDEO_ID, _own_key(), own=True)
+    long_ago = datetime.now(UTC) - timedelta(hours=1)
+    world.store.objects[own] = (world.store.objects[own][0], long_ago)
+    for index in range(figure_cache.KEPT_PER_VIDEO + 5):
+        world.store.objects[figure_cache.object_name(VIDEO_ID, f"k{index:03d}")] = (b"mp4", datetime.now(UTC))
+    asyncio.run(figure_cache._bound(VIDEO_ID))
+    assert own in world.store.objects
+    shared = [name for name in world.store.objects if VIDEO_ID in name and "/own/" not in name]
+    assert len(shared) == figure_cache.KEPT_PER_VIDEO
+    # The relaunch on the next release, another worker: it plays its own drawing.
+    monkeypatch.setattr(settings, "app_version", "1.261204.0-dev.bbbbbbb")
+    monkeypatch.setattr(figure_cache, "ROOT", tmp_path / "next-worker-figures")
+    world.shot = []
+    _path, drawing = _draw(tmp_path / "attempt-2")
+    assert world.shot == [] and drawing.drawn == 0
+
+
+def test_an_own_drawing_stored_beside_the_shared_ones_is_still_played(world, tmp_path, monkeypatch):  # noqa: F811
+    # Stored by a release before the own drawings had their folder.
+    monkeypatch.setattr(settings, "app_version", "1.261204.0-dev.aaaaaaa")
+    _draw(tmp_path / "attempt-1")
+    own = figure_cache.object_name(VIDEO_ID, _own_key(), own=True)
+    world.store.objects[figure_cache.object_name(VIDEO_ID, _own_key())] = world.store.objects.pop(own)
+    monkeypatch.setattr(settings, "app_version", "1.261204.0-dev.bbbbbbb")
+    monkeypatch.setattr(figure_cache, "ROOT", tmp_path / "next-worker-figures")
+    world.shot = []
+    _path, drawing = _draw(tmp_path / "attempt-2")
+    assert world.shot == [] and drawing.drawn == 0
 
 
 def test_a_figure_missing_a_readable_picture_is_never_kept_as_the_renders_own(world, tmp_path):  # noqa: F811
