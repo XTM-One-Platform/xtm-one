@@ -16,6 +16,12 @@ if TYPE_CHECKING:
     from app.tools.base import CallableToolExecutor, ToolDefinition
 
 
+#: Key of a run's scope (the ``scope_headers`` a provider build mirrors its
+#: write context into): set to the id of a context the run was writing into and
+#: that the service rejected. Nothing may be written until another one is chosen.
+RUN_CONTEXT_LOST = "x-run-context-lost"
+
+
 @dataclass
 class OAuthDefaults:
     """Default OAuth configuration for a provider (URLs and scopes)."""

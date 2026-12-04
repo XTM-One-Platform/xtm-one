@@ -6442,6 +6442,15 @@ def register_knowledge(
             ) -> str:
                 # No draft active yet for this turn.
                 if not headers.get("opencti-draft-id"):
+                    lost = getattr(headers, "inherited_lost_draft", None)
+                    if autonomous and lost:
+                        # An earlier step of this run lost its draft: another
+                        # one is never opened in its place without being asked.
+                        return (
+                            f"Error: not sent - the OpenCTI draft {lost} this run was "
+                            "writing into is no longer usable. Create or select a "
+                            "draft (create_opencti_draft), then retry."
+                        )
                     if not autonomous:
                         # Interactive run: defer to the human-oriented flow
                         # (check history / ask which draft / ask for a name).
