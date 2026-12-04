@@ -130,16 +130,19 @@ def log_pooled_egress_at_startup() -> None:
     warning: a deployment that enforces it there is configured as intended.
     """
     from app.core.config import settings
+    from app.services.sandbox_workspace.detect import STACK_IMAGES
 
     pooled = sorted(settings.opensandbox_k8s_pool_names)
     if not pooled:
         return
+    # The mirror reaches command containers only: each stack runs on its first configured key.
+    command_keys = {next((k for k in keys if k in settings.opensandbox_images), None) for keys in STACK_IMAGES.values()}
     names = [
         name
         for name, on in (
             ("OPENSANDBOX_NETWORK_ALLOW", settings.opensandbox_network_allow_list),
             ("CODE_INTERPRETER_OPEN_EGRESS", settings.code_interpreter_open_egress),
-            ("SANDBOX_REGISTRY_MIRROR_URL", settings.sandbox_registry_mirror_url),
+            ("SANDBOX_REGISTRY_MIRROR_URL", settings.sandbox_registry_mirror_url and command_keys & set(pooled)),
         )
         if on
     ]
@@ -149,6 +152,7 @@ def log_pooled_egress_at_startup() -> None:
         ", ".join(pooled),
         f" ({', '.join(names)} apply only to sandboxes created outside a Pool)" if names else "",
     )
+
 
 # Characters of the server's own reason a create failure carries.
 _SERVER_DETAIL_CHARS = 400
@@ -631,8 +635,9 @@ async def _create_opensandbox(
         from app.services.frictions import note_sandbox_failure
 
         logger.error(log_message, *log_args, exc_info=True)
+        # A pooled create sent no policy, so its record carries no allow list.
         await log_sandbox_create_failure(
-            usage_type=usage_type, user_id=user_id, exc=exc, egress_allow_list=egress_allow_list
+            usage_type=usage_type, user_id=user_id, exc=exc, egress_allow_list=() if pooled else egress_allow_list
         )
         # A friction of the run that asked for the container (no scope bound: nothing).
         note_sandbox_failure(
@@ -648,6 +653,7 @@ async def _create_opensandbox(
         "; it leaves the Pool's network, so its egress may be denied" if open_egress or network_policy.egress else ""
     )
     pool_name = settings.opensandbox_k8s_pool_names.get(pool_key or image_key)
+    pooled = bool(pool_name)
 
     if image is None:
         exc = RuntimeError(
@@ -666,7 +672,6 @@ async def _create_opensandbox(
     timeouts = 0
     started = time.monotonic()
     timed_out: list[float] = []
-    pooled = bool(pool_name)
     # A toolchain Pool is the only route to its network: its pods carry the toolchain label the
     # registry egress policy selects, a direct pod gets the server's template and the namespace
     # deny-all (no DNS, no package registry). Such a create never drops its poolRef.
