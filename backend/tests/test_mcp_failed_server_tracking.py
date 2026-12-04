@@ -313,6 +313,47 @@ async def test_connect_server_raises_and_does_not_auto_record(monkeypatch):
     assert manager.failed_servers == []
 
 
+@pytest.mark.parametrize("ids", [[None], ["not-a-server-id"]], ids=["disabled_or_deleted", "not_a_server_id"])
+def test_load_mcp_tools_with_no_enabled_server_returns_an_empty_manager(ids):
+    """Nothing enabled to load is not a failed loader (``None``): the callers
+    then report no unavailability, turn after turn (#689)."""
+    import uuid as _uuid
+
+    requested = [_uuid.uuid4() if i is None else i for i in ids]
+    manager = asyncio.run(load_mcp_tools(_FakeDB([]), requested, SimpleNamespace(add_tools=lambda *_: None)))
+
+    assert isinstance(manager, MCPManager)
+    assert manager.failed_servers == [] and manager.lazily_failed_servers == []
+
+
+@pytest.mark.asyncio
+async def test_a_cached_server_that_fails_at_its_first_call_is_lazily_failed(monkeypatch):
+    """A server registered from its cached tools connects on first use: a
+    failure then, here an open circuit, is reported apart from the load's."""
+    from app.tools.mcp_client import _MCPCircuitOpenError
+
+    async def _circuit_open(_key):
+        return True
+
+    monkeypatch.setattr("app.tools.mcp_client._is_mcp_circuit_open", _circuit_open)
+    manager = MCPManager()
+    for name in ("Shodan", "VirusTotal"):
+        manager.register_cached_server(
+            MCPServerRuntime(name=name, transport="streamable_http", url="http://localhost:9999/mcp"),
+            [{"name": "lookup", "description": "", "input_schema": {"type": "object", "properties": {}}}],
+        )
+    assert manager.lazily_failed_servers == []
+
+    shodan = manager._connections[0]
+    with pytest.raises(_MCPCircuitOpenError):
+        await shodan.connect()
+
+    # Only the server that failed; one the load already recorded is not repeated.
+    assert manager.lazily_failed_servers == ["Shodan"]
+    manager.record_failed_server("Shodan")
+    assert manager.lazily_failed_servers == []
+
+
 # ---------------------------------------------------------------------------
 # Failure duration tracking: MCPManager.failed_server_durations
 # ---------------------------------------------------------------------------

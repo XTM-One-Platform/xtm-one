@@ -97,6 +97,12 @@ from app.services.budget_policy import (
 from app.services.chat_turn_guard import ApprovalAbandonedError
 from app.services.chat_turn_stream import AGENTIC_ACTION_STATUS
 from app.services.element_scope import agent_run_scope
+from app.services.evaluation.fingerprint import (
+    DEGRADED_BUDGET_CUT,
+    DEGRADED_KEY,
+    DEGRADED_MCP_UNAVAILABLE,
+    DEGRADED_PIPELINE_STEP_FAILED,
+)
 from app.services.event_bus import AGENT_CHAT_RESPONSE, event_bus
 from app.services.failure_causes import PipelineToolFailedError
 from app.services.frictions import binding_friction_scope, current_friction_scope
@@ -1781,6 +1787,11 @@ async def _run_helper_turn(*args: Any, **kwargs: Any) -> tuple[str, str | None]:
     caller's trace, current at this call, whatever the helper's outcome — a helper
     that fails part-way still made its calls. Passing the output dict changes
     nothing the helper does.
+
+    ``degraded_out``, the caller's list of the transient states it answers in
+    (``DEGRADED_KEY``), receives the helper's on the same terms: an answer
+    built on a consulted or transferred agent's work is as degraded as that
+    work (#689).
     """
     from app.services.langfuse_tracing import get_current_trace_ctx
 
@@ -1788,10 +1799,13 @@ async def _run_helper_turn(*args: Any, **kwargs: Any) -> tuple[str, str | None]:
     outcome: dict[str, Any] = kwargs.pop("loop_outcome_out", None)
     if outcome is None:
         outcome = {}
+    degraded_out: list[dict[str, Any]] | None = kwargs.pop("degraded_out", None)
     try:
         return await run_agent_chat(*args, loop_outcome_out=outcome, **kwargs)
     finally:
         record_helper_ledger(caller_trace, outcome.get(LEDGER_KEY) or empty_ledger())
+        if degraded_out is not None:
+            degraded_out.extend(outcome.get(DEGRADED_KEY) or [])
 
 
 def _coalesced_trace_metadata(context: dict[str, Any] | None) -> dict[str, Any]:
@@ -3068,6 +3082,9 @@ async def run_agent_chat(
     mcp_manager = None
     integ_exec = None
     _trace_closed = False
+    # The transient states this turn answered in, published to an evaluation
+    # (``DEGRADED_KEY``), which never reuses such an answer (#689).
+    _eval_degraded: list[dict[str, Any]] = []
     from app.services.langfuse_tracing import end_trace
 
     def _finish_trace(**kwargs: Any) -> None:
@@ -5962,6 +5979,13 @@ async def run_agent_chat(
             )
             if _mcp_note:
                 system_prompt = insert_before_safety_anchor(system_prompt, _mcp_note)
+            if mcp_manager is None or mcp_manager.failed_servers:
+                _eval_degraded.append(
+                    {
+                        "kind": DEGRADED_MCP_UNAVAILABLE,
+                        "servers": None if mcp_manager is None else mcp_manager.failed_servers,
+                    }
+                )
 
             # Surface servers whose credential is persistently broken (cross-run
             # Redis auth-failure counter at or above threshold) so the agent does
@@ -6344,6 +6368,7 @@ async def run_agent_chat(
                                 parent_run_id=_consult_run_id,
                                 messages_out=_consult_msgs,
                                 loop_outcome_out=_consult_outcome,
+                                degraded_out=_eval_degraded,
                                 on_event=_consult_on_event,
                                 # The consulted agent holds no thread of its
                                 # own, so an investigation it starts would be
@@ -7310,6 +7335,10 @@ async def run_agent_chat(
                     if transfer_result.get("agent_id")
                     else _eval_answer_started_at,
                     "tool_names": _eval_tool_names,
+                    # The list itself, not a copy: a transfer publishes before
+                    # its target runs, and the target's states, which the
+                    # transferred answer was produced in, join it after.
+                    DEGRADED_KEY: _eval_degraded,
                 }
             )
 
@@ -7741,6 +7770,10 @@ async def run_agent_chat(
                 company_automation=company_automation,
             )
 
+        def _pipeline_step_failed(stage: str, tool_ref: object) -> None:
+            tool = tool_ref.get("tool_name", "") if isinstance(tool_ref, dict) else ""
+            _eval_degraded.append({"kind": DEGRADED_PIPELINE_STEP_FAILED, "stage": stage, "tool": tool})
+
         # ── Pipeline: PREPARE stage ──────────────────────────────────
         _prepare_output: str | None = None
         if agent.prepare_tool_ref:
@@ -7795,15 +7828,18 @@ async def run_agent_chat(
                             _prep_tool_name,
                             _prep_result.content,
                         )
+                        _pipeline_step_failed("prepare", agent.prepare_tool_ref)
                 else:
                     logger.warning(
                         "Pipeline PREPARE tool '%s' could not be loaded",
                         _prep_tool_name,
                     )
+                    _pipeline_step_failed("prepare", agent.prepare_tool_ref)
             except Exception as _prep_err:
                 logger.warning(
                     "Pipeline PREPARE failed: %s", format_exception_message(_prep_err), exc_info=True
                 )
+                _pipeline_step_failed("prepare", agent.prepare_tool_ref)
 
         # Replace the user message with the prepare output
         if _prepare_output:
@@ -8800,6 +8836,8 @@ async def run_agent_chat(
             # extracted TTPs (silently) or a 502. A payload the per-run budget cut
             # short is delivered as it came, ending with the budget message:
             # repairing it would re-serialize a partial payload as a complete one.
+            if answer_cut_by_budget(response):
+                _eval_degraded.append({"kind": DEGRADED_BUDGET_CUT})
             if response.content and not answer_cut_by_budget(response):
                 from app.services.structured_output import (
                     SCHEMA_VIOLATION_STOP_REASON,
@@ -8916,15 +8954,18 @@ async def run_agent_chat(
                                 _fin_tool_name,
                                 _fin_result.content,
                             )
+                            _pipeline_step_failed("finalize", agent.finalize_tool_ref)
                     else:
                         logger.warning(
                             "Pipeline FINALIZE tool '%s' could not be loaded",
                             _fin_tool_name,
                         )
+                        _pipeline_step_failed("finalize", agent.finalize_tool_ref)
                 except Exception as _fin_err:
                     logger.warning(
                         "Pipeline FINALIZE failed: %s", format_exception_message(_fin_err), exc_info=True
                     )
+                    _pipeline_step_failed("finalize", agent.finalize_tool_ref)
 
             # ── Mandatory transfer: evaluate conditions post-loop ─────
             # Nor on a cancelled turn: this copies ``response.content`` into
@@ -9192,6 +9233,9 @@ async def run_agent_chat(
                         # (``_transfer_contract_refusal`` refused any other).
                         session_output_schema=session_output_schema,
                         session_output_schema_from_caller=session_output_schema_from_caller,
+                        # The target writes the answer: its transient states
+                        # are the turn's, published with it.
+                        degraded_out=_eval_degraded,
                         # Parent request already metered — do not
                         # double-count the nested transfer (OBS-3).
                         meter_quota=False,
@@ -9711,6 +9755,11 @@ async def run_agent_chat(
         # counts them. Read after ``_finish_trace``, which flushes the spans
         # without clearing them. Never breaks teardown: an unreadable ledger is
         # handed back partial (totals unavailable), never as "no call made".
+        # A server registered from its cached tools connects on first use, so
+        # it fails at a call, not at load: its tools answered errors (#689).
+        # The published result holds this very list, so the state joins it.
+        if mcp_manager is not None and (_lazy_failed := mcp_manager.lazily_failed_servers):
+            _eval_degraded.append({"kind": DEGRADED_MCP_UNAVAILABLE, "servers": _lazy_failed})
         if loop_outcome_out is not None:
             try:
                 ledger = ledger_from_trace(trace_ctx)
@@ -9722,6 +9771,9 @@ async def run_agent_chat(
             except Exception:
                 logger.warning("Could not read the run's ledger; handing it back partial", exc_info=True)
                 loop_outcome_out[LEDGER_KEY] = {**empty_ledger(), "partial": True}
+            # And the transient states it answered in, its helpers' included:
+            # the consulting or transferring turn answers in them too.
+            loop_outcome_out[DEGRADED_KEY] = list(_eval_degraded)
 
         # Pop the Langfuse trace context pushed earlier so nested asyncio
         # tasks don't inherit a stale parent.

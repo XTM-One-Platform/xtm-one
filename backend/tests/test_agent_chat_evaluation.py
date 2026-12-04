@@ -10,6 +10,7 @@ scheduling, tool approval, and the time to first token on Full Loop.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import time
 import uuid
@@ -843,9 +844,12 @@ async def _run_transfer_turn(
     target_seconds: float = 0.0,
     clock: _FakePerfClock | None = None,
     source_seconds: float = 0.0,
+    target_degraded: list[dict] | None = None,
     **run_kwargs,
 ) -> dict:
     """Run a source turn that hands over to a specialist.
+
+    ``target_degraded`` are the transient states the specialist answers in.
 
     With ``clock`` the turn's ``perf_counter`` is that fake: the source's call
     takes ``source_seconds`` and the target's run ``target_seconds`` of it,
@@ -899,6 +903,7 @@ async def _run_transfer_turn(
                 "calls": [{"kind": "model", "name": "llm_call", "model": "fake-model", "duration_ms": 9.0, "outcome": "success", "usage": {"input": 60, "output": 12}}],
                 "spawned_task_ids": [],
             }
+            kwargs["loop_outcome_out"]["degraded"] = list(target_degraded or [])
             return "the specialist's answer", None
         return await real_run_agent_chat(*args, **kwargs)
 
@@ -1601,11 +1606,19 @@ async def test_a_turn_runs_the_prompt_guard_unless_its_evaluation_turned_it_off(
     assert result["text"] == (MODEL_OUTPUT_WITHHELD_MESSAGE if checked else "the answer")
 
 
-async def _run_consult_turn(*, peer_holds: str | None = None, source_holds: str | None = None, **run_kwargs) -> dict:
+async def _run_consult_turn(
+    *,
+    peer_holds: str | None = None,
+    source_holds: str | None = None,
+    peer_degraded: list[dict] | None = None,
+    **run_kwargs,
+) -> dict:
     """An evaluated turn that consults one peer: the arguments the consult's helper turn was given.
 
     ``peer_holds`` names a tool whose call the peer reports held; ``source_holds``
     one whose call the source holds after the consult.
+    ``peer_degraded`` are the transient states the peer answers in, handed
+    back as ``_run_helper_turn`` does.
     """
     from app.llm.base import ChatResponse
     from app.tools.base import HumanInputRequestedError, ToolCall
@@ -1630,6 +1643,8 @@ async def _run_consult_turn(*, peer_holds: str | None = None, source_holds: str 
         helper_kwargs.append(kwargs)
         if peer_holds and kwargs.get("approvals_out") is not None:
             kwargs["approvals_out"].append({"tool_call_id": "p1", "tool_name": peer_holds, "arguments": {}})
+        if peer_degraded and kwargs.get("degraded_out") is not None:
+            kwargs["degraded_out"].extend(peer_degraded)
         return "the specialist's answer", None
 
     async def _source_loop(**kwargs):
@@ -2585,3 +2600,141 @@ async def test_an_evaluated_turns_spawns_are_counted_under_a_scope_of_its_own():
     assert first[0]["cap_scope"]
     # Another turn, another scope: tasks a turn left running never count against the next.
     assert second[0]["cap_scope"] != first[0]["cap_scope"]
+
+
+# --- The transient states an evaluated turn answered in (#689) --------
+
+
+def _answering(content: str = "the answer", stop_reason: str = "end_turn"):
+    from app.llm.base import ChatResponse
+
+    async def _loop(**kwargs):
+        await kwargs["on_event"]({"status": "thinking", "iteration": 1})
+        return ChatResponse(content=content, model="fake-model", stop_reason=stop_reason)
+
+    return _loop
+
+
+def _mcp_manager(*, failed: list[str] | None = None, lazily_failed: list[str] | None = None) -> SimpleNamespace:
+    """What the MCP loader hands the turn: servers down at load, or at their first call."""
+    return SimpleNamespace(
+        failed_servers=failed or [],
+        lazily_failed_servers=lazily_failed or [],
+        failed_server_durations={},
+        auth_broken_servers=AsyncMock(return_value=[]),
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_turn_in_no_degraded_state_records_none():
+    _text, eval_out = await _run_eval_turn(_answering())
+
+    assert eval_out["degraded"] == []
+
+
+@pytest.mark.asyncio
+async def test_an_answer_the_run_budget_cut_short_is_recorded():
+    from app.tools.agent_loop import BUDGET_EXHAUSTED_STOP_REASON
+
+    _text, eval_out = await _run_eval_turn(_answering("a partial answer", BUDGET_EXHAUSTED_STOP_REASON))
+
+    assert eval_out["degraded"] == [{"kind": "budget_cut"}]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("manager", "servers"),
+    [
+        pytest.param(_mcp_manager(failed=["Shodan"]), ["Shodan"], id="one_server_down"),
+        # Registered from its cached tools, it failed to connect at its first call.
+        pytest.param(_mcp_manager(lazily_failed=["Shodan"]), ["Shodan"], id="down_at_first_call"),
+        # The whole MCP loader failed: every server's tools are missing.
+        pytest.param(None, None, id="loader_failed"),
+    ],
+)
+async def test_an_mcp_server_that_could_not_be_reached_is_recorded(manager, servers):
+    agent = _loop_agent()
+    agent.mcp_server_ids = ["mcp-1"]
+    with patch("app.services.builtin_tools.load_custom_and_mcp_tools", new=AsyncMock(return_value=manager)):
+        _text, eval_out = await _run_eval_turn(_answering(), agent)
+
+    assert eval_out["degraded"] == [{"kind": "mcp_unavailable", "servers": servers}]
+
+
+@pytest.mark.asyncio
+async def test_an_agent_bound_only_to_disabled_mcp_servers_is_not_degraded():
+    """Nothing enabled to load is not an outage: the loader's empty manager
+    leaves the answer reusable, turn after turn."""
+    agent = _loop_agent()
+    agent.mcp_server_ids = ["mcp-disabled"]
+    with patch("app.services.builtin_tools.load_custom_and_mcp_tools", new=AsyncMock(return_value=_mcp_manager())):
+        _text, eval_out = await _run_eval_turn(_answering(), agent)
+
+    assert eval_out["degraded"] == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stage", ["prepare", "finalize"])
+@pytest.mark.parametrize("loaded", [True, False], ids=["tool_failed", "tool_not_loaded"])
+async def test_a_failed_pipeline_step_of_an_llm_agent_is_recorded(stage, loaded):
+    """The turn goes on without the step, as in chat; the evaluation is told."""
+    agent = _loop_agent()
+    setattr(agent, f"{stage}_tool_ref", {"tool_name": "step_tool"})
+    failing = _pipeline_exec(ToolResult(tool_call_id="s", content="upstream down", is_error=True))
+    step_defs = [ToolDefinition(name="step_tool", description="", input_schema={"type": "object", "properties": {"input": {"type": "string"}}})]
+
+    async def _load(*_args, **_kwargs):
+        return (step_defs, failing) if loaded else None
+
+    with patch.object(agent_chat_mod, "_load_pipeline_tool_standalone", new=_load):
+        _text, eval_out = await _run_eval_turn(_answering(), agent)
+
+    assert eval_out["degraded"] == [{"kind": "pipeline_step_failed", "stage": stage, "tool": "step_tool"}]
+
+
+# --- A helper's transient states are the answer's (#689) -------------
+
+_SHODAN_DOWN = {"kind": "mcp_unavailable", "servers": ["Shodan"]}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("raises", [False, True], ids=["answered", "failed_part_way"])
+async def test_a_helpers_degraded_states_join_the_callers(raises):
+    async def _helper(*_args, **kwargs):
+        kwargs["loop_outcome_out"]["degraded"] = [_SHODAN_DOWN]
+        if raises:
+            raise RuntimeError("the helper failed part-way")
+        return "the helper's answer", None
+
+    caller_states: list[dict] = [{"kind": "budget_cut"}]
+    with patch.object(agent_chat_mod, "run_agent_chat", new=_helper), contextlib.suppress(RuntimeError):
+        await agent_chat_mod._run_helper_turn(object(), "user", object(), [], "question?", degraded_out=caller_states)
+
+    assert caller_states == [{"kind": "budget_cut"}, _SHODAN_DOWN]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mandatory", [False, True], ids=["transfer", "mandatory_transfer"])
+async def test_a_transferred_answer_carries_the_targets_degraded_states(mandatory):
+    """The source publishes before the target runs; the target writes the answer."""
+    turn = await _run_transfer_turn(mandatory=mandatory, target_degraded=[_SHODAN_DOWN])
+
+    assert turn["text"] == "the specialist's answer"
+    assert turn["eval_out"]["degraded"] == [_SHODAN_DOWN]
+    # Handed on to whatever consulted or transferred to the source in turn.
+    assert turn["outcome"]["degraded"] == [_SHODAN_DOWN]
+
+
+@pytest.mark.asyncio
+async def test_a_healthy_transfer_records_no_degraded_state():
+    turn = await _run_transfer_turn(mandatory=False)
+
+    assert turn["eval_out"]["degraded"] == []
+
+
+@pytest.mark.asyncio
+async def test_an_answer_built_on_a_degraded_consult_is_recorded():
+    eval_out: dict = {}
+    await _run_consult_turn(peer_degraded=[_SHODAN_DOWN], evaluation_mode=True, eval_result_out=eval_out)
+
+    assert eval_out["degraded"] == [_SHODAN_DOWN]
