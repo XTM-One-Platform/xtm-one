@@ -6203,7 +6203,7 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
                         "additionalProperties": {"type": "string"},
                         "description": (
                             "localStorage keys of the start URL's origin (at most 20), set before its scripts run and "
-                            "kept by the page reset: an app's own theme, e.g. the Copilot web app light: "
+                            "kept by the page reset: an app's own theme, e.g. the XTM One web app light: "
                             '{"copilot-theme": "light"}.'
                         ),
                     },

@@ -1602,7 +1602,7 @@
   "Automatic Sync": "Automatic Sync",
   "Automatically admin users": "Automatically admin users",
   "Automatically claims and runs open work items owned by this agent that are due (or have no due date). Each item completes on success and returns to the queue on failure - no manual pickup.": "Automatically claims and runs open work items owned by this agent that are due (or have no due date). Each item completes on success and returns to the queue on failure - no manual pickup.",
-  "Automatically create groups in Copilot when they appear in the SAML assertion but don't exist yet": "Automatically create groups in Copilot when they appear in the SAML assertion but don't exist yet",
+  "Automatically create groups when they appear in the SAML assertion but don't exist yet": "Automatically create groups when they appear in the SAML assertion but don't exist yet",
   "Automatically create webhooks on GitHub repositories. {platform} will register webhooks via the GitHub API so events flow to your agents without manual configuration.": "Automatically create webhooks on GitHub repositories. {platform} will register webhooks via the GitHub API so events flow to your agents without manual configuration.",
   "Automatically re-execute the assignment when a run fails (e.g. API timeout, transient error).": "Automatically re-execute the assignment when a run fails (e.g. API timeout, transient error).",
   "Automatically register a webhook on a GitHub repository to trigger this assignment.": "Automatically register a webhook on a GitHub repository to trigger this assignment.",

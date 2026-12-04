@@ -40,7 +40,7 @@ Three containers ship:
 * ``filigran-brand`` — the Filigran brand deck, built from the design-system
   tokens (``filigran-design-system/packages/filigran-design-system/src/tokens``)
   and seeded in COPILOT mode only (``platform_targets: ["copilot"]``): it
-  is the house style Filigran employees present in on Filigran Copilot. It also
+  is the house style Filigran employees present in on Filigran XTM One. It also
   carries the PREDEFINED ASSETS a Filigran deck is made of — the architecture /
   product-flow diagrams, product screenshots, brand illustrations,
   certification badges, product logos, team photos and the partner /
@@ -1582,7 +1582,7 @@ BUILTIN_TEMPLATE_CONTAINERS.extend(
                 "default), Sky Blue on the #0A0C1C page for a screen readout "
                 "(dark), Geologica and IBM Plex typefaces, the Filigran logos. "
                 "The template a report wears when it names none, on Filigran "
-                "Copilot. Read-only: it is kept in sync with the platform on every "
+                "XTM One. Read-only: it is kept in sync with the platform on every "
                 "startup; duplicate it to derive your own palette."
             ),
             "kind": "report",

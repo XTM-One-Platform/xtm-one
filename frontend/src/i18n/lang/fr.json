@@ -1600,7 +1600,7 @@
   "Automatic Sync": "Synchronisation automatique",
   "Automatically admin users": "Utilisateurs automatiquement administrateurs",
   "Automatically claims and runs open work items owned by this agent that are due (or have no due date). Each item completes on success and returns to the queue on failure - no manual pickup.": "Réclame et exécute automatiquement les éléments de travail ouverts appartenant à cet agent qui sont dus (ou sans échéance). Chaque élément est clôturé en cas de succès et retourne dans la file en cas d'échec - aucune prise en charge manuelle.",
-  "Automatically create groups in Copilot when they appear in the SAML assertion but don't exist yet": "Crée automatiquement les groupes dans Copilot lorsqu'ils apparaissent dans l'assertion SAML mais n'existent pas encore",
+  "Automatically create groups when they appear in the SAML assertion but don't exist yet": "Crée automatiquement les groupes lorsqu'ils apparaissent dans l'assertion SAML mais n'existent pas encore",
   "Automatically create webhooks on GitHub repositories. {platform} will register webhooks via the GitHub API so events flow to your agents without manual configuration.": "Créez automatiquement des webhooks sur les dépôts GitHub. {platform} enregistrera les webhooks via l'API GitHub afin que les événements parviennent à vos agents sans configuration manuelle.",
   "Automatically re-execute the assignment when a run fails (e.g. API timeout, transient error).": "Réexécute automatiquement l'assignation lorsqu'une exécution échoue (ex. expiration d'API, erreur transitoire).",
   "Automatically register a webhook on a GitHub repository to trigger this assignment.": "Enregistrez automatiquement un webhook sur un dépôt GitHub pour déclencher cette assignation.",

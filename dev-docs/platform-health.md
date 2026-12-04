@@ -44,7 +44,7 @@ These rules win over anything below.
   This replaces the Concierge `scope_mode = "all"`.
 - Migration: an agent or flow whose `concierge_improvement_opt_in` is true keeps an
   enrolment (an owner's explicit choice); nothing else is enrolled. The migration logs the
-  count per table; the count on Filigran Copilot is read on the slice S1 PR from the live
+  count per table; the count on Filigran XTM One is read on the slice S1 PR from the live
   database by the deploying admin, not guessed here.
 - Conversation-content reads (memory consolidation, quality diagnosis) stay a **second,
   separate opt-in** inside an enrolled agent, with the user opt-out kept

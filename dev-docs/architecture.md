@@ -720,7 +720,7 @@ The platform integrates with [Langfuse](https://langfuse.com) for LLM observabil
 
 The platform includes an admin-only AI Adoption dashboard for tracking AI tool usage across the organization:
 
-- **Metrics Sources**: GitHub Copilot, Cursor, and the Filigran Copilot platform.
+- **Metrics Sources**: GitHub Copilot, Cursor, and the Filigran XTM One platform.
 - **Collection**: Hourly sync via the autonomous scheduler (when enabled).
 - **User Mapping**: Maps external service users (GitHub, Cursor accounts) to Copilot users for unified reporting.
 - **Dashboards**: Overview, usage metrics, adoption trends, and gap analysis.
