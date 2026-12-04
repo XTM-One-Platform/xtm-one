@@ -196,6 +196,38 @@ async def test_the_open_card_is_cancelled_its_decision_cleared_and_announced(mon
 
 
 @pytest.mark.asyncio
+async def test_a_card_in_hand_is_left_to_its_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The listener applying an answer writes the item: the card it holds stays its own."""
+    item_id = uuid.uuid4()
+    key = f"fleet-health:{uuid.uuid4()}:past_due:{item_id}"
+    claimed = SimpleNamespace(
+        id=uuid.uuid4(),
+        correlation_key=key,
+        status="in_progress",
+        payload=None,
+        result=None,
+        claimed_by_run_id=uuid.uuid4(),
+    )
+    answered = SimpleNamespace(
+        id=uuid.uuid4(),
+        correlation_key=key,
+        status="open",
+        payload={"answer": {"option": "A"}},
+        result=None,
+        claimed_by_run_id=None,
+    )
+    session = _Session([claimed, answered])
+    monkeypatch.setattr("app.core.database.async_session", lambda: session)
+
+    assert await cards.supersede_past_due_cards(item_id, "Superseded: the item is cancelled.") == []
+    assert not session.committed
+    assert claimed.status == "in_progress" and claimed.result is None
+    assert answered.status == "open" and answered.result is None
+    assert cards.card_in_hand(claimed) and cards.card_in_hand(answered)
+    assert not cards.card_in_hand(SimpleNamespace(payload={}, claimed_by_run_id=None))
+
+
+@pytest.mark.asyncio
 async def test_no_card_writes_and_publishes_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     session = _Session([])
     monkeypatch.setattr("app.core.database.async_session", lambda: session)

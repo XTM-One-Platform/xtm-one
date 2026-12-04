@@ -142,6 +142,19 @@ def supersession_result(
     return None
 
 
+def card_in_hand(card: Any) -> bool:
+    """Whether *card* is being acted on, so a sweep must leave it alone.
+
+    A card holding its owner's answer (``payload.answer``) or claimed by a run
+    is the one the "Fleet health answered" listener is applying: its own write
+    of the item (a new due date, a cancellation) must not cancel it.
+    """
+    payload = getattr(card, "payload", None)
+    if isinstance(payload, Mapping) and payload.get("answer"):
+        return True
+    return getattr(card, "claimed_by_run_id", None) is not None
+
+
 def lost_blockers_result(blockers: Sequence[object]) -> str:
     """The result of the cards about an item whose blockers were all cancelled or are gone."""
     return f"Superseded: every item it was blocked on is cancelled or gone ({', '.join(_ids(blockers))})."
@@ -152,7 +165,8 @@ async def supersede_past_due_cards(item_id: object, result: str) -> list[uuid.UU
 
     Each card is cancelled with ``needs_human`` and its ask cleared, so its
     decision leaves the bell, and its status event is raised after the
-    commit. A card another write holds locked is left for the next write.
+    commit. A card another write holds locked is left for the next write;
+    a card in hand (answered, or claimed by a run) is left to its run.
     Never raises.
     """
     from app.core.database import async_session
@@ -180,7 +194,7 @@ async def supersede_past_due_cards(item_id: object, result: str) -> list[uuid.UU
                 .all()
             )
             for card in cards:
-                if not is_past_due_card_key(card.correlation_key, wid):
+                if not is_past_due_card_key(card.correlation_key, wid) or card_in_hand(card):
                     continue
                 previous[card.id] = card.status
                 card.status = "cancelled"
@@ -207,6 +221,7 @@ __all__ = [
     "FLEET_HEALTH_PREFIX",
     "PAST_DUE_CARD_SEGMENT",
     "blockers_changed",
+    "card_in_hand",
     "is_past_due_card_key",
     "lost_blockers_result",
     "past_due_card_key_pattern",
