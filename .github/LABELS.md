@@ -93,9 +93,6 @@ see §5.
 - **PR review**: `vibe-coded` (an AI-assisted pull request the author reviews
   before requesting others' review).
 - **CLA**: `cla:pending`, `cla:signed`, `cla:exempt`.
-- **Governance**: `governance-decision` (a change to who can see, edit or
-  administer what, backed by an ADR; applied by an approver only, see
-  `dev-docs/ADRs/administrator-oversight.md`).
 - **Automation**: `dependencies`, `javascript`, `python`, `java`, `do not merge`.
 
 See [`.github/labels.yml`](labels.yml) for the exact colors and descriptions.
