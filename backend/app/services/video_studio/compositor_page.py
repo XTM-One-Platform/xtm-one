@@ -461,9 +461,8 @@ const WAKE_AFTER_S = 1.05;
 // together was never warmed for the second and came in 1.4 s late (#3507, boundary 7 on d4c368a0).
 const WAKE_EVERY_MS = 2000;
 const WAKE_MAX_MS = 250;
-// The last PREROLL_S before its scene a take built ahead plays, muted and hidden, from as far before its first frame,
-// so it comes on screen already playing with frames decoded: a play() issued at the boundary waited 0.2-0.26 s for
-// its decoder on every other boundary (#3507, PLAYER-JITTER inTrace on d4c368a0).
+// The last PREROLL_S before its scene a take built ahead is seeked on its first frame and held there, paused, so its
+// decoder holds that frame when the boundary plays it (`preroll`; #3507, PLAYER-JITTER inTrace on d4c368a0 and d06cc2cf).
 const PREROLL_S = 0.4;
 // How long a take that left the screen plays on, muted and hidden, before it pauses (`renderFrame`).
 const LEAVE_GRACE_MS = 250;
@@ -794,13 +793,11 @@ function readAhead(source, first) {
     }).catch(settle);
     setTimeout(settle, WAKE_MAX_MS);
   };
-  // `lead`: the seconds before its scene. Once per approach: the take then plays until its scene shows it (`drive`).
-  // A take cut from its first second has no picture that far before: it is never played ahead from where it stands,
-  // since it would come on screen that far ahead of the clock, which follows it (#3507, b27c0f41: such a take played
-  // 0.25 s early held the picture on every one of its boundaries and pulled voice and music 0.3-0.4 s off). It is
-  // seeked on `first` once, paused, so its decoder holds that frame when the boundary plays it (on b27c0f41 a take
-  // seeked just before its play drew at once). Never played then paused back: on e57de62e that play/pause/seek-back
-  // presented frames before the boundary, ran the take backward and left its boundary play 0.14-0.33 s late.
+  // `lead`: the seconds before its scene. Once per approach, every take is seeked on `first` and held there, paused,
+  // so its decoder holds that frame when the boundary plays it (`drive`). Never played ahead: a take played muted from
+  // PREROLL_S before its first frame repeated 2.0 frames per boundary against 1.28 for one seeked and played at the
+  // boundary, whose first frame still came within 0.05 s of it (#3507, PLAYER-JITTER on d06cc2cf, 24 attempts). Never
+  // played then paused back either: on e57de62e that play/pause/seek-back ran the take backward.
   source.prerollAt = -Infinity;
   source.preroll = (lead) => {
     if (source.active || source.warming || !video.paused || video.seeking || video.readyState < 2) return;
@@ -808,18 +805,8 @@ function readAhead(source, first) {
     const now = performance.now();
     if (now - source.prerollAt < WAKE_EVERY_MS) return;
     source.prerollAt = now;
-    const at = first - lead * S.rate;
-    if (at < 0) {
-      video.currentTime = first;
-      source.seeked = true;
-      return;
-    }
-    source.warming = true;
-    source.warmUntil = now + (lead + 0.5) * 1000;
-    video.muted = true;
-    if (Math.abs(video.playbackRate - S.rate) > 0.01) video.playbackRate = S.rate;
-    video.currentTime = at;
-    video.play().catch(() => { source.warming = false; });
+    video.currentTime = first;
+    source.seeked = true;
   };
   return source;
 }
