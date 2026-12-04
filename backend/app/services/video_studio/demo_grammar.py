@@ -46,7 +46,6 @@ naming the scene, the words and the change, on each recording scene:
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import logging
 import math
@@ -462,6 +461,18 @@ async def _read_frames(
     return texts
 
 
+async def _read_and_keep(
+    user_id: object, frames: dict[tuple[str, float], tuple[object, str]]
+) -> dict[tuple[str, float], str]:
+    """:func:`_read_frames`, each text kept under its frame's digest."""
+    from app.services.video_studio import render_cache
+
+    fresh = await _read_frames(user_id, frames)
+    for key, text in fresh.items():
+        await render_cache.put_json(CACHE_KIND, frames[key][1], {"text": text})
+    return fresh
+
+
 async def frame_texts(
     user_id: object,
     spec: Any,
@@ -503,14 +514,17 @@ async def frame_texts(
         logger.info("The frames of a demo were not looked up: %s", format_exception_message(exc) or type(exc).__name__)
         return {}
     if missing:
+        batch = hashlib.sha256("".join(sorted(digest for _file, digest in missing.values())).encode()).hexdigest()
         try:
-            fresh = await asyncio.wait_for(_read_frames(user_id, missing), timeout=READ_TIMEOUT_SECONDS)
+            # Read to its end and kept when the check stops waiting: the next check finds the frames instead of
+            # missing them again (a read past the budget was otherwise cancelled before anything was kept).
+            fresh = await render_cache.made_once(
+                CACHE_KIND, batch, lambda: _read_and_keep(user_id, missing), timeout=READ_TIMEOUT_SECONDS
+            )
         except Exception as exc:  # the frames read before still count; these are read by the next check
             logger.info("The frames of a demo were not read: %s", format_exception_message(exc) or type(exc).__name__)
-            fresh = {}
-        for key, text in fresh.items():
-            shown[key] = text
-            await render_cache.put_json(CACHE_KIND, missing[key][1], {"text": text})
+            fresh = None
+        shown.update(fresh or {})
     return {
         scene_id: " ".join(shown[key] for key in items if key in shown)
         for scene_id, items in moments.items()
