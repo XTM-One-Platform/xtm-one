@@ -151,10 +151,7 @@ async def export_fleet_spec(
     ``bundles=False`` carries every member as a reference (:func:`structural_spec`).
     """
     from app.api.v1.helpers import can_manage, user_visible_filter
-    from app.services.agent_bundle_projection import (
-        build_agent_export_bundle,
-        visible_bound_integration_ids,
-    )
+    from app.services.agent_bundle_projection import build_agent_export_bundle
 
     rows = await fleet_members(db, fleet.id)
     homes = [r for r in rows if r.role == FLEET_ROLE_MEMBER and r.agent_id is not None]
@@ -198,10 +195,7 @@ async def export_fleet_spec(
             # Only an override; a member without one inherits member_defaults.
             entry["organization_scope"] = resolve_organization_scope(None, row.organization_scope)
         if bundles and can_manage(user, agent, user_group_ids):
-            named = await visible_bound_integration_ids(db, agent, user, user_group_ids)
-            entry["agent"] = _portable_bundle(
-                await build_agent_export_bundle(db, agent, named_integration_ids=named)
-            )
+            entry["agent"] = _portable_bundle(await build_agent_export_bundle(db, agent))
         else:
             entry["agent"] = {"ref": {"slug": agent.slug}}
         members.append(entry)

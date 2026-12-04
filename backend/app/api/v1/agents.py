@@ -179,7 +179,6 @@ from app.services.agent_bindings import copy_warnings as _copy_warnings
 from app.services.agent_bundle_projection import (
     build_agent_export_bundle,
     build_reader_agent_bundle,
-    visible_bound_integration_ids,
 )
 from app.services.agent_chat import run_agent_chat
 from app.services.agent_config_versioning import (
@@ -3982,11 +3981,9 @@ async def _export_bundle_for(
 ) -> tuple[dict, bool]:
     """The bundle ``user`` may export: the full bundle for a caller who can
     manage ``agent``, otherwise the Filigran AI Catalog download's projection
-    with no variable values. The flag is True for the projection. Either way a
-    bound integration the caller cannot see travels by provider only."""
+    with no variable values. The flag is True for the projection."""
     if can_manage(user, agent, user_group_ids):
-        named = await visible_bound_integration_ids(db, agent, user, user_group_ids)
-        return await build_agent_export_bundle(db, agent, named_integration_ids=named), False
+        return await build_agent_export_bundle(db, agent), False
     bundle = await build_reader_agent_bundle(
         db, agent, user, user_group_ids, variable_values=False
     )
