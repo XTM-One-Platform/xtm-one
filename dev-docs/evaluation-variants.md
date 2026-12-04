@@ -86,7 +86,7 @@ The dataset, metrics, judge and judge instructions, execution mode, prompt guard
 `evaluation_variants`, one row per variant, owned by the evaluation:
 
 - `agent_id` set: the variant is that agent's (it may target its Prompts, skills, tools).
-- `agent_id` NULL: shared by every agent of the evaluation; only `set` ops are allowed, since they target no element. A shared variant applies to each agent of the launch.
+- `agent_id` NULL: shared by every agent of the evaluation; only `set` on `temperature`, `reasoning_effort`, `max_iterations`, `persona` and `guardrails` is allowed, since they target no element (`set skill:<id>` names a skill another agent may not have). A shared variant applies to each agent of the launch.
 - `enabled`: whether a launch runs it by default; the trigger may name variants explicitly.
 
 Editing a variant bumps its `revision`. Runs never read the row: each stores the resolved variant (D7), so an edit, or deleting the variant, changes no past run.
@@ -99,8 +99,9 @@ A variant run is an `EvaluationRun` like any other, scored, rescored, replayed a
 - **Run detail and run compare** show the variant's changes, with the run-state display of #3289 (one component for "what this run ran").
 - **Compare and the leaderboard** key a configuration by subject x model x variant (`configKey` gains the variant, `setup_of` hashes the resolved variant), so a variant is a row of its own and never pools with the reference.
 - **Overview** leaders, top 10, trend charts and Overall Performance's basis keep the reference's first trial only (`variant_id` NULL, `trial_index` 0), as they keep placebo runs out today (`exclude_comparisons`): they rank configurations of the agent, and a variant launch would flood them with trials. A **Variant effects** card shows the statistics (section 6.5); it replaces the placebo card.
+- **Every other read that leaves placebo runs out today** gets the same filter: the run list's `exclude_comparisons` and the score chart (`list_runs`, `get_chart_data`), the performance basis (`_recompute_performance_headlines`), the export bundle, the base a persona rewrite starts from (`persona_improvement.latest_baseline_run`, so a `set persona` variant is never taken for the agent as configured), and the cross-evaluation compare (`cross_comparison`, which reads `arm == "real"`, the default a variant run also carries). A tripwire test lists the queries on `placebo_comparison_id` and `arm` and fails on one without the variant filter.
 
-The keys and the Overview filter ship with the first variant run (phase 1): no release lets a variant run pool with the reference.
+The keys and these filters ship with the first variant run (phase 1): no release lets a variant run pass for the reference.
 
 ### D7. A run stores the variant it ran (reproducibility)
 
@@ -137,8 +138,9 @@ Platform Health keeps its sandbox copies: its subjects write, and interception i
 
 A run of a variant launch never reuses, whatever the evaluation's reuse setting. The engine decides it from the run, as it does from `placebo_comparison_id` today: a run whose launch (`launch_id`, #3286) holds a variant run or a second trial. A replay or a resume is a launch of the same runs, so it follows the same rule.
 
+- **A variant's answer is never another configuration's reuse source.** From phase 1, a variant run's results are fingerprinted with the canonical hash of its `variant_snapshot`, as a placebo arm's are today (`placebo_fingerprint`): a variant carries the reference's version snapshot (D9), so without it a `set temperature` answer would be stored under the reference's fingerprint and copied into a later ordinary run.
 - **Trials never reuse.** They exist to measure the model's run-to-run noise; a reused answer is a copy of another trial and narrows the interval for nothing. A launch with more than one trial runs every entry fresh, in every phase.
-- **Single-trial variant launches** reuse once the fingerprint carries the agent's state (#3275, #3277, phase 6): the fingerprint then takes the canonical hash of the resolved `variant_snapshot` (NULL for the reference), so a variant reuses only its own earlier answers and the reference the agent's ordinary runs.
+- **Single-trial variant launches** reuse once the fingerprint carries the agent's state (#3275, #3277, phase 6). The variant's hash is already in it (NULL for the reference), so phase 6 only turns reuse on: a variant reuses only its own earlier answers and the reference the agent's ordinary runs.
 
 ### D11. Chat and assignments are untouched (Q8)
 
@@ -241,7 +243,7 @@ Each phase ships alone and leaves chat and assignments unchanged.
 
 | Phase | Content | Needs |
 |---|---|---|
-| 1 | Table, run columns, CRUD API and Variants section; `set` (including `skill:<id>`), `pin`, `remove` on Prompts and skills; launch with variants and trials, reuse off; Activity tags; run detail changes; Compare and leaderboard keys, Overview on the reference's first trial; estimate and cap; tripwire and side-by-side tests | #3286 |
+| 1 | Table, run columns, CRUD API and Variants section; `set` (including `skill:<id>`), `pin`, `remove` on Prompts and skills; launch with variants and trials, reuse off; Activity tags; run detail changes; Compare and leaderboard keys, Overview on the reference's first trial; estimate and cap; the variant's fingerprint part; the placebo filters extended to variants; tripwire and side-by-side tests | #3286 |
 | 2 | Variant statistics and the Variant effects card; agent tools | Phase 1 |
 | 3 | Element removals (tools, MCP servers, knowledge bases, integrations, handovers) | Phase 1 |
 | 4 | Placebo as ops; the placebo preset; the legacy card for stored comparisons | Phase 2 |
@@ -253,7 +255,7 @@ Each phase ships alone and leaves chat and assignments unchanged.
 | Risk | Mitigation |
 |---|---|
 | A variant key leaks into chat or an assignment | Reads under `evaluation_mode` only; tripwire test (D11) |
-| A variant's answer reused as another's, or a trial as another trial | No reuse in a variant launch until the fingerprint carries the state, never across trials (D10) |
+| A variant's answer reused as another's, or a trial as another trial | A variant's fingerprint carries its snapshot from phase 1; no reuse in a variant launch until the fingerprint carries the state, never across trials (D10) |
 | A launch's cost explodes (agents x models x variants x trials) | Estimate before launch, execution cap (D12) |
 | A small, significant difference read as an improvement | Minimum effect on top of significance (D8) |
 | Evaluated turn differs from chat on provider and prompt order, so a model or temperature effect measures something chat does not do | #3282, independent of this design; the card states the evaluation's execution conditions |
