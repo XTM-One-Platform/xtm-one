@@ -4738,7 +4738,14 @@ def build_video_studio_tools(
         if linted:
             # What the pre-render lint wrote before the render started: the render draws it.
             said_first.append("Before rendering: " + "; ".join(linted) + ".")
-        if relaunched:
+        resumed_stage = str(getattr(started.render, "stage", "") or "")
+        if relaunched and "frames kept" in resumed_stage:
+            # Failed past its frames (#3856): queued again as the same render, first, from the stage it failed in.
+            said_first.append(
+                f"Render `{render_id}` of this revision at {quality} is queued again as the same render, first in "
+                f"the queue: {resumed_stage.removeprefix('Queued again first: ')}, never drawn again."
+            )
+        elif relaunched:
             said_first.append(
                 f"Render `{render_id}` of this revision at {quality}, which no worker resumed after its worker "
                 "stopped, is queued again as the same render, first in the queue: it resumes from the segments it "

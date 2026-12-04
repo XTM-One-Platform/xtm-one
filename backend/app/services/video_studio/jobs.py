@@ -837,16 +837,27 @@ def unresumed_reason(render: Any, resume: Resume, workers: list[str] | None) -> 
     )
 
 
+#: The key of ``VideoRender.failure`` a render failed past its frames carries (``render_process.RESUMABLE_KEY``).
+RESUMABLE_FAILURE_KEY = "resumable"
+
+
 def relaunchable() -> Any:
-    """Whether a render - joined to its execution - is a whole render no worker resumed that a relaunch may still bring
-    back: failed within :data:`RELAUNCH_KEEP`, its execution marked :data:`UNRESUMED_KEY`. Its kept segments
-    and scene ranges stay for it (``render_segments.sweep``, ``render_ranges.sweep``)."""
+    """Whether a render - joined to its execution - is a whole render a relaunch may still bring back as the same job:
+    failed within :data:`RELAUNCH_KEEP`, and either no worker resumed it (its execution cancelled and marked
+    :data:`UNRESUMED_KEY`) or the platform failed it after its frames were all drawn and encoded (its row's failure
+    marked :data:`RESUMABLE_FAILURE_KEY`, #3856). Its kept segments, encoded video and scene ranges stay for it
+    (``render_segments.sweep``, ``render_ranges.sweep``)."""
     return and_(
         VideoRender.status == JOB_FAILED,
         VideoRender.scene_id.is_(None),
         VideoRender.finished_at > datetime.now(UTC) - RELAUNCH_KEEP,
-        OrchestrationExecution.state == "cancelled",
-        OrchestrationExecution.payload.has_key(UNRESUMED_KEY),
+        or_(
+            and_(
+                OrchestrationExecution.state == "cancelled",
+                OrchestrationExecution.payload.has_key(UNRESUMED_KEY),
+            ),
+            VideoRender.failure[RESUMABLE_FAILURE_KEY].as_boolean().is_(True),
+        ),
     )
 
 
