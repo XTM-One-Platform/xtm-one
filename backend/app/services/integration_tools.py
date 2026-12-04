@@ -50,6 +50,7 @@ from app.integrations import entra_token_errors
 from app.integrations.http import format_http_error, format_network_error
 from app.integrations.providers.abliteration import build_tools as abliteration_tools
 from app.integrations.providers.abusech import build_tools as abusech_tools
+from app.integrations.providers.censys import build_tools as censys_tools
 from app.integrations.providers.abuseipdb import build_tools as abuseipdb_tools
 from app.integrations.providers.aikido import build_tools as aikido_tools
 from app.integrations.providers.airwallex import build_tools as airwallex_tools
@@ -1099,6 +1100,7 @@ PROVIDER_TOOLS = {
     "mitre_atlas": mitre_atlas_tools,
     "mitre_attack": mitre_attack_tools,
     "shodan": shodan_tools,
+    "censys": censys_tools,
     "urlscan": urlscan_tools,
     "picus": picus_tools,
     "anomali": anomali_tools,
@@ -4572,6 +4574,8 @@ async def _resolve_token(
 
     # Providers that prepend a single extra_config field to the token
     extra_field_providers: dict[str, str] = {
+        # Censys: the organization id (optional) is prepended as ``organization_id||token``.
+        "censys": "organization_id",
         "credly": "organization_id",
         "concord": "organization_id",
         # DealHub: the instance host (api.dealhub.io when unset) as ``host||token``.

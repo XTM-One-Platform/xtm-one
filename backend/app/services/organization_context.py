@@ -819,8 +819,8 @@ class AttackSurfacePass(BaseModel):
 
     Off by default. When on, a scheduled pass reads the outside view of
     ``owned_domains`` and ``address_ranges`` from ``integration`` and
-    ``integrations`` (connected attack-surface providers: Shodan, Google Threat
-    Intelligence ASM), merges them per host and records the differences as
+    ``integrations`` (connected attack-surface providers: Shodan, Censys, Google
+    Threat Intelligence ASM), merges them per host and records the differences as
     signals on paths 5, 6 and 7.
     """
 

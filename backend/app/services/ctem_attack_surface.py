@@ -4,7 +4,7 @@
 
 An opt-in, scheduled pass reads the outside view of the organization's owned
 domains and address ranges from every connected attack-surface provider the
-profile declares (``READERS``: Shodan, Google Threat Intelligence ASM), merges
+profile declares (``READERS``: Shodan, Censys, Google Threat Intelligence ASM), merges
 them into one observation per public host
 (``models/ctem_surface_observation.py``) and diffs it, in code, against the
 previous pass and against the profile. Each difference is a signal of the
@@ -24,8 +24,14 @@ both its own read and the previous pass's read of the provider and scope that
 saw it were complete, and the provider did not know the host before the
 previous pass (#1498): a host a partial read missed joins the baseline
 silently. Every committed pass is stored with what it read
-(``models/ctem_surface_pass.py``). The model writes nothing here: the spine (scope
-gate, cases) decides what each signal becomes. No gate. Design:
+(``models/ctem_surface_pass.py``).
+
+The TLS posture a provider states for a port (#3832, ``services/ctem_surface_crypto.py``) is
+kept on the port: a later pass raises a crypto change only when it regresses (a lower protocol
+version, a weaker key or signature, a new ECDSA P-256 authority, a post-quantum key exchange
+gone) or when a new host states a classical-only key exchange. A port's first crypto read
+joins the baseline silently; the full inventory is counted on the pass, never a signal.
+The model writes nothing here: the spine (scope gate, cases) decides what each signal becomes. No gate. Design:
 ``dev-docs/ctem-attack-surface.md``.
 """
 
@@ -36,7 +42,7 @@ import logging
 import uuid
 from collections import Counter
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
@@ -45,11 +51,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_surface_observation import CtemSurfaceObservation
 from app.models.ctem_surface_pass import CtemSurfacePass
+from app.services import ctem_surface_crypto as crypto
+from app.services.ctem_surface_crypto import TlsPosture
 
 logger = logging.getLogger(__name__)
 
 #: The providers the pass can read today, by integration provider name (``READERS`` builds them).
-SUPPORTED_PROVIDERS: tuple[str, ...] = ("shodan", "gti")
+SUPPORTED_PROVIDERS: tuple[str, ...] = ("shodan", "censys", "gti")
 #: Providers XTM One connects that cannot fill an observation, with the reason (``dev-docs/ctem-attack-surface.md``).
 NOT_SUPPORTED: dict[str, str] = {
     "securityscorecard": "the API answers scores and findings per issue type, not a host inventory with its open ports",
@@ -66,10 +74,33 @@ class Port:
     port: int
     transport: str = "tcp"
     product: str = ""
+    #: The TLS posture the provider states for the service (#3832), ``None`` when it states none.
+    tls: TlsPosture | None = None
 
     @property
     def key(self) -> str:
         return f"{self.port}/{self.transport}"
+
+    def as_row(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"port": self.port, "transport": self.transport, "product": self.product}
+        if self.tls is not None:
+            out["tls"] = self.tls.as_dict()
+        return out
+
+
+def _add_port(ports: list[Port], port: Port) -> None:
+    """Add *port* to *ports*, or complete the TLS posture of the port already there (#3832)."""
+    for index, known in enumerate(ports):
+        if known.key == port.key:
+            if port.tls is not None:
+                tls = port.tls.merged(known.tls) if known.tls is None else known.tls.merged(port.tls)
+                ports[index] = replace(known, product=known.product or port.product, tls=tls)
+            return
+    ports.append(port)
+
+
+def _postures(ports: Iterable[Port]) -> dict[str, TlsPosture]:
+    return {p.key: p.tls for p in ports if p.tls is not None}
 
 
 @dataclass
@@ -157,6 +188,8 @@ class Baseline:
     signalled: tuple[str, ...] = ()
     ip: str = ""
     dns_target: str = ""
+    #: The TLS posture each port had at the last sighting (#3832), by port key.
+    tls: dict[str, TlsPosture] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -482,6 +515,13 @@ def diff(
                         _evidence(obs, asset=asset.name, declared_by=declared_by, declared_internet_facing="no"),
                     )
                 )
+            # #3832: a crypto regression on a declared asset that may answer is new exposure (one
+            # declared not internet-facing already raised "answers" above).
+            if before is not None and asset.internet_facing != "no":
+                for port, change in _crypto_changes(obs, before):
+                    found.append(
+                        _crypto_finding("new_exposure", obs, port, change, _evidence, asset=asset.name)
+                    )
             if before is not None:
                 for port in obs.ports:
                     if port.key not in before.ports:
@@ -526,7 +566,12 @@ def diff(
                         ),
                     )
                 )
+                # #3832: a new host whose source states a classical-only key exchange.
+                for port, change in _crypto_changes(obs, None):
+                    found.append(_crypto_finding("surface_drift", obs, port, change, _evidence))
         elif before is not None:
+            for port, change in _crypto_changes(obs, before):
+                found.append(_crypto_finding("surface_drift", obs, port, change, _evidence))
             for port in obs.ports:
                 if port.key not in before.ports:
                     found.append(
@@ -573,6 +618,41 @@ def diff(
     return [f for f in found if f.dedupe_key not in held.get(f.host, set())]
 
 
+def _crypto_changes(obs: Observation, before: Baseline | None) -> list[tuple[Port, crypto.CryptoChange]]:
+    """The crypto changes of each TLS port of *obs* (#3832, no I/O).
+
+    Against *before*: a port whose previous posture is known raises its regressions; a port
+    seen with a posture for the first time joins the baseline silently. Without *before* (a new
+    host the caller raises): a classical-only key exchange the source states.
+    """
+    out: list[tuple[Port, crypto.CryptoChange]] = []
+    for port in obs.ports:
+        if port.tls is None:
+            continue
+        if before is None:
+            change = crypto.new_host_change(port.tls)
+            if change is not None:
+                out.append((port, change))
+            continue
+        earlier = before.tls.get(port.key)
+        if earlier is not None:
+            out.extend((port, change) for change in crypto.regressions(earlier, port.tls))
+    return out
+
+
+def _crypto_finding(
+    path: str, obs: Observation, port: Port, change: crypto.CryptoChange, evidence: Any, **extra: Any
+) -> Finding:
+    """The finding of one crypto change of one port (#3832). Its evidence carries the posture the
+    provider states, never a claim the source did not make; a quantum-vulnerable change carries
+    ``quantum_vulnerable`` so the case loop files it under the cryptography migration (#3824)."""
+    tls = port.tls.as_dict() if port.tls is not None else {}
+    data = evidence(obs, port=port.key, tls=tls, crypto_change=change.change, passive=True, **extra)
+    if change.quantum_vulnerable:
+        data["quantum_vulnerable"] = True
+    return Finding(path, host_key(obs.host), f"{port.key}: {change.reason}", crypto.detail(port.key, change.change), data)
+
+
 # ── the pass ────────────────────────────────────────────────────────────
 
 
@@ -580,6 +660,7 @@ def _still_holding(signalled: list[str], obs: Observation) -> list[str]:
     """The signal keys of a host that still describe it: a closed port, a name that resolves
     again or a host seen again may raise its signal again the next time it happens."""
     open_ports = {f"port:{p.key}" for p in obs.ports}
+    postures = _postures(obs.ports)
     marker = f":{SOURCE}:{host_key(obs.host)}:"
     kept: list[str] = []
     for key in signalled:
@@ -587,6 +668,9 @@ def _still_holding(signalled: list[str], obs: Observation) -> list[str]:
             continue
         detail = key.split(marker, 1)[1] if marker in key else ""
         if detail.startswith("port:") and detail not in open_ports:
+            continue
+        # #3832: a crypto change that no longer describes the port (fixed, or the port closed) may be raised again.
+        if detail.startswith(crypto.DETAIL_PREFIX) and not crypto.detail_holds(detail, postures):
             continue
         if detail == "unseen":
             continue
@@ -614,6 +698,11 @@ async def _baseline(db: AsyncSession, organization_id: uuid.UUID) -> dict[str, C
 def _as_baseline(row: CtemSurfaceObservation) -> Baseline:
     ports = tuple(f"{p.get('port')}/{p.get('transport') or 'tcp'}" for p in (row.ports or []) if isinstance(p, dict))
     seen = row.last_seen_at if row.last_seen_at.tzinfo else row.last_seen_at.replace(tzinfo=UTC)
+    tls: dict[str, TlsPosture] = {}
+    for p in row.ports or []:
+        posture = TlsPosture.from_dict(p.get("tls")) if isinstance(p, dict) else None
+        if posture is not None:
+            tls[f"{p.get('port')}/{p.get('transport') or 'tcp'}"] = posture
     return Baseline(
         host=row.host,
         ports=ports,
@@ -621,6 +710,7 @@ def _as_baseline(row: CtemSurfaceObservation) -> Baseline:
         signalled=tuple(row.signalled or []),
         ip=row.ip or "",
         dns_target=row.dns_target or "",
+        tls=tls,
     )
 
 
@@ -691,7 +781,7 @@ async def run_pass(
         if not host or host in out_of_scope:
             continue
         row = rows.get(host)
-        ports = [{"port": p.port, "transport": p.transport, "product": p.product} for p in obs.ports]
+        ports = [p.as_row() for p in obs.ports]
         if row is None:
             row = CtemSurfaceObservation(organization_id=organization_id, host=host, first_seen_at=at, signalled=[])
             db.add(row)
@@ -725,6 +815,17 @@ async def run_pass(
         # #2969: why path 7 stayed quiet, per reason (read_truncated, no_previous_pass, ...).
         counts["new_host_withheld_by_reason"] = dict(Counter(withheld.values()).most_common())
     counts["out_of_scope"] = len(out_of_scope)
+    # #3832: the crypto inventory of the pass (counts, never signals), for the post-quantum readiness work.
+    by_host = {
+        host_key(obs.host): list(_postures(obs.ports).values())
+        for obs in observations
+        if host_key(obs.host) and host_key(obs.host) not in out_of_scope
+    }
+    postures = [p for found_postures in by_host.values() for p in found_postures]
+    if postures:
+        inventory = crypto.inventory(postures, by_host)
+        hosts = inventory.pop("classical_only_hosts")
+        counts["crypto"] = {**inventory, "classical_only_hosts": hosts[:HOST_LIST_CAP]}
     if unread:
         counts["unread_scopes"] = len(unread)
     # #3079: every withheld host is named with its reason, and every undeclared in-scope baseline
@@ -1585,7 +1686,11 @@ class ShodanSurfaceReader:
             cert_names = [str(cert.get("subject", {}).get("CN") or "")] if isinstance(cert.get("subject"), dict) else []
             try:
                 port = Port(
-                    int(str(match.get("port"))), str(match.get("transport") or "tcp"), str(match.get("product") or "")
+                    int(str(match.get("port"))),
+                    str(match.get("transport") or "tcp"),
+                    str(match.get("product") or ""),
+                    # #3832: the TLS posture the banner states (versions, leaf key, signature, chain).
+                    crypto.from_shodan(match.get("ssl")),
                 )
             except (TypeError, ValueError):
                 continue
@@ -1594,9 +1699,214 @@ class ShodanSurfaceReader:
                 obs.ip = obs.ip or ip
                 obs.resolves = True
                 obs.known_since = _earliest(obs.known_since, match.get("timestamp"))
-                if port.key not in {p.key for p in obs.ports}:
-                    obs.ports.append(port)
+                _add_port(obs.ports, port)
                 obs.cert_names = list(dict.fromkeys([*obs.cert_names, *[c for c in cert_names if c]]))
+
+
+# ── the provider reader: Censys ──────────────────────────────────────────────
+
+#: Pages read per query (#3832): the Platform search answers ``total_hits`` and a
+#: ``next_page_token`` at 100 hosts a page. A pass costs at most this many searches per owned
+#: domain and per range; a query the bound stops with hosts left is a truncated read.
+_CENSYS_SEARCH_PAGES = 3
+_CENSYS_PAGE_SIZE = 100
+#: Certificates of the presented chains read per pass, in one bulk call (the API's own cap).
+_CENSYS_CHAIN_MAX = 1000
+
+
+def _censys_port(service: dict[str, Any], chain_keys: dict[str, str]) -> Port | None:
+    try:
+        number = int(str(service.get("port")))
+    except (TypeError, ValueError):
+        return None
+    transport = str(service.get("transport_protocol") or "tcp").lower()
+    software = service.get("software") if isinstance(service.get("software"), list) else []
+    product = next(
+        (str(s.get("product")) for s in software if isinstance(s, dict) and s.get("product")),
+        str(service.get("protocol") or ""),
+    )
+    return Port(number, transport, product[:100], crypto.from_censys(service, chain_keys))
+
+
+class CensysSurfaceReader:
+    """The outside view from the Censys Platform API v3 (#3832): the hosts a CenQL search finds
+    under each owned domain (DNS and certificate names) and in each range, with their services
+    and the TLS posture each one presents.
+
+    Same completeness rules as :class:`ShodanSurfaceReader`: each query is paged up to its bound
+    and recorded in ``coverage``; a failed query leaves its scope unread and the others are still
+    read; a refused credential stops the read; a read where every query failed fails the pass.
+    Censys lists no unresolved name, so path 6 "resolves to nothing" comes from DNS-reading
+    providers only. The chain authorities' keys come from one bulk certificate read; when it
+    fails the chains stay unknown (no change is raised on an unknown).
+    """
+
+    provider = "censys"
+
+    def __init__(self, token: str):
+        from app.integrations.providers.censys import parse_censys_token
+
+        self._organization, self._secret = parse_censys_token(token)
+        self.coverage: list[ReadCoverage] = []
+
+    async def _call(self, method: str, path: str, action: str, body: Any = None, accept: str = "") -> Any:
+        from app.core.egress import egress_client
+        from app.integrations.http import DEFAULT_TIMEOUT, TRANSIENT_RETRY_STATUSES, safe_request
+        from app.integrations.providers.censys import CENSYS_API, build_censys_headers, censys_params
+
+        kwargs: dict[str, Any] = {
+            "headers": build_censys_headers(self._secret, accept or "application/json"),
+            "params": censys_params(self._organization),
+        }
+        if body is not None:
+            kwargs["json"] = body
+        async with egress_client(timeout=DEFAULT_TIMEOUT) as client:
+            resp, err = await safe_request(
+                client,
+                method,
+                f"{CENSYS_API}{path}",
+                "Censys",
+                action,
+                expected_statuses={401, 403},
+                retry_statuses=TRANSIENT_RETRY_STATUSES,
+                **kwargs,
+            )
+        if resp is not None and resp.status_code in (401, 403):
+            raise SurfaceCredentialError(err or f"Censys refused the credential to {action}")
+        if err or resp is None or not resp.is_success:
+            raise SurfaceReadError(err or f"Censys did not answer to {action}")
+        try:
+            data = resp.json()
+        except ValueError as exc:
+            raise SurfaceReadError(f"Censys answered a non-JSON body to {action}") from exc
+        return data.get("result") if isinstance(data, dict) else None
+
+    async def observe(self, domains: list[str], ranges: list[str]) -> list[Observation]:
+        self.coverage = []
+        found: list[tuple[str, dict[str, Any]]] = []
+        queries = [(d, f'host.dns.names: "{d}" or host.services.cert.names: "{d}"') for d in domains]
+        queries += [(b, f'host.ip: "{b}"') for b in ranges]
+        for scope, query in queries:
+            try:
+                found.extend((scope, host) for host in await self._search(query, scope))
+            except SurfaceCredentialError:
+                raise
+            except SurfaceReadError as exc:
+                logger.warning("CTEM attack surface pass: the Censys read of %s failed: %s", scope, exc)
+                self.coverage.append(ReadCoverage(self.provider, scope, "search", 0, 0, failed=True, error=str(exc)))
+        if self.coverage and all(c.failed for c in self.coverage):
+            raise SurfaceReadError(self.coverage[0].error or "every Censys query of the pass failed")
+        chain_keys = await self._chain_keys([s for _, h in found for s in h.get("services") or []])
+        hosts: dict[str, Observation] = {}
+        for scope, host in found:
+            self._host(host, scope, domains, ranges, chain_keys, hosts)
+        return list(hosts.values())
+
+    async def _search(self, query: str, scope: str) -> list[dict[str, Any]]:
+        """Every page of the search while hosts remain, up to the bound."""
+        hosts: list[dict[str, Any]] = []
+        total = 0
+        pages = 0
+        token = ""
+        stopped_by_bound = False
+        for _ in range(_CENSYS_SEARCH_PAGES):
+            body: dict[str, Any] = {"query": query, "page_size": _CENSYS_PAGE_SIZE}
+            if token:
+                body["page_token"] = token
+            result = await self._call("post", "/v3/global/search/query", f"search {query}", body) or {}
+            pages += 1
+            batch = [
+                h["host_v1"]["resource"]
+                for h in result.get("hits") or []
+                if isinstance(h, dict)
+                and isinstance(h.get("host_v1"), dict)
+                and isinstance(h["host_v1"].get("resource"), dict)
+            ]
+            hosts.extend(batch)
+            try:
+                total = max(total, int(float(result.get("total_hits") or 0)))
+            except (TypeError, ValueError):
+                total = max(total, len(hosts))
+            token = str(result.get("next_page_token") or "")
+            if not batch or not token or len(hosts) >= total:
+                break
+        else:
+            stopped_by_bound = True
+        truncated = stopped_by_bound and len(hosts) < total
+        if len(hosts) >= total:
+            stop = "provider_end"
+        elif truncated:
+            stop = "bound"
+        else:
+            stop = "empty_page"
+        self.coverage.append(
+            ReadCoverage(self.provider, scope, "search", pages, len(hosts), truncated=truncated, total=total, stop=stop)
+        )
+        return hosts
+
+    async def _chain_keys(self, services: list[Any]) -> dict[str, str]:
+        """The key label of every CA certificate the services presented, in one bulk read."""
+        from app.integrations.providers.censys import ACCEPT_CERTIFICATE
+
+        fingerprints = list(dict.fromkeys(f for s in services for f in crypto.censys_chain_fingerprints(s)))
+        if not fingerprints:
+            return {}
+        try:
+            result = await self._call(
+                "post",
+                "/v3/global/asset/certificate",
+                "read the presented chains",
+                {"certificate_ids": fingerprints[:_CENSYS_CHAIN_MAX]},
+                ACCEPT_CERTIFICATE,
+            )
+        except SurfaceReadError as exc:  # a refused credential included: the hosts are read, the chains stay unknown
+            logger.warning("CTEM attack surface pass: the Censys chain read failed: %s", exc)
+            return {}
+        out: dict[str, str] = {}
+        for asset in result or []:
+            cert = asset.get("resource") if isinstance(asset, dict) else None
+            if isinstance(cert, dict):
+                label = crypto.censys_key(cert)
+                if label and cert.get("fingerprint_sha256"):
+                    out[str(cert["fingerprint_sha256"]).lower()] = label
+        return out
+
+    def _host(
+        self,
+        host: dict[str, Any],
+        scope: str,
+        domains: list[str],
+        ranges: list[str],
+        chain_keys: dict[str, str],
+        hosts: dict[str, Observation],
+    ) -> None:
+        ip = str(host.get("ip") or "").strip()
+        dns = host.get("dns") if isinstance(host.get("dns"), dict) else {}
+        services = [s for s in host.get("services") or [] if isinstance(s, dict)]
+        cert_names = [
+            str(n)
+            for s in services
+            for n in ((s.get("cert") or {}).get("names") or [] if isinstance(s.get("cert"), dict) else [])
+        ]
+        names = [host_key(n) for n in [*(dns.get("names") or []), *cert_names] if isinstance(n, str)]
+        names = list(dict.fromkeys(n for n in names if n and "*" not in n and _owned_domain(n, domains)))
+        if not names:
+            if not ip or not _in_ranges(ip, ranges):
+                return
+            names = [ip]
+        ports = [p for p in (_censys_port(s, chain_keys) for s in services) if p is not None]
+        read = read_key(self.provider, scope)
+        for name in names:
+            obs = hosts.setdefault(name, Observation(host=name))
+            obs.ip = obs.ip or ip
+            obs.resolves = True
+            if read not in obs.reads:
+                obs.reads.append(read)
+            for service in services:
+                obs.known_since = _earliest(obs.known_since, service.get("scan_time"))
+            for port in ports:
+                _add_port(obs.ports, port)
+            obs.cert_names = list(dict.fromkeys([*obs.cert_names, *[c for c in cert_names if c]]))[:50]
 
 
 # ── the provider reader: Google Threat Intelligence ASM ────────────────
@@ -1739,7 +2049,11 @@ class SurfaceCredentialError(SurfaceReadError):
 
 
 #: The reader of each supported provider, built from the integration's credential.
-READERS: dict[str, Any] = {"shodan": ShodanSurfaceReader, "gti": GtiAsmSurfaceReader}
+READERS: dict[str, Any] = {
+    "shodan": ShodanSurfaceReader,
+    "censys": CensysSurfaceReader,
+    "gti": GtiAsmSurfaceReader,
+}
 
 
 def merge_observations(per_reader: list[tuple[str, list[Observation]]]) -> list[Observation]:
@@ -1762,8 +2076,7 @@ def merge_observations(per_reader: list[tuple[str, list[Observation]]]) -> list[
             if obs.known_since is not None and (into.known_since is None or obs.known_since < into.known_since):
                 into.known_since = obs.known_since
             for port in obs.ports:
-                if port.key not in {p.key for p in into.ports}:
-                    into.ports.append(port)
+                _add_port(into.ports, port)
             into.cert_names = list(dict.fromkeys([*into.cert_names, *obs.cert_names]))
             if provider not in into.providers:
                 into.providers.append(provider)

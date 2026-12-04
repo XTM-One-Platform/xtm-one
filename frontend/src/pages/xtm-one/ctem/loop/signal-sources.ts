@@ -254,7 +254,12 @@ export function connectedCount(paths: readonly Pick<CtemSignalPath, "status" | "
 }
 
 /** The providers whose scheduled pass is switched on in Settings > Organization (outside lens, evidence health). */
-const PROFILE_PASS_FIELD: Record<string, string> = { shodan: "attack_surface", gti: "attack_surface", opencrq: "evidence_health" };
+const PROFILE_PASS_FIELD: Record<string, string> = {
+  shodan: "attack_surface",
+  censys: "attack_surface",
+  gti: "attack_surface",
+  opencrq: "evidence_health",
+};
 
 /**
  * Whether Connect or Turn on for this source edits the organization profile (a profile
