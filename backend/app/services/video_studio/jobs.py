@@ -993,8 +993,10 @@ async def _readable_clauses(db: AsyncSession, kind: str, user: Any) -> list[Any]
 
 
 def may_cancel(row: Any, user: Any) -> bool:
-    """Whether *user* may cancel the job *row*: only who started a job cancels it (``cancel_video_job``, and what
-    ``get_video_jobs`` says of the jobs sharing a render's worker)."""
+    """Whether *user* may cancel the job *row*: who started a job cancels it (``cancel_video_job``, and what
+    ``get_video_jobs`` says of the jobs sharing a render's worker), and an administrator any job (#3858)."""
+    if getattr(user, "role", None) == "admin":
+        return True
     return row.user_id is not None and row.user_id == user.id
 
 
@@ -1210,6 +1212,8 @@ class QueuePlace:
     #: A queued whole render (``render_queue.RenderWait``): the renders it waits behind, how long each has
     #: left, and when it starts; ``None`` for any other job.
     render_wait: Any = None
+    #: What an administrator did to its place, in words (``render_priority.notice_of``); ``None`` when nothing.
+    notice: str | None = None
 
     @property
     def position(self) -> int:
@@ -1240,7 +1244,12 @@ class QueuePlace:
         return (now or datetime.now(UTC)) + timedelta(seconds=self.expected_wait_s)
 
     def as_dict(self) -> dict:
-        data = {"position": self.position, "ahead": self.ahead, "running": self.running, "per_worker": self.per_worker}
+        data: dict[str, Any] = {
+            "position": self.position,
+            "ahead": self.ahead,
+            "running": self.running,
+            "per_worker": self.per_worker,
+        }
         if self.lane is not None:
             data["lane"] = self.lane
         if self.videos is not None:
@@ -1266,6 +1275,8 @@ class QueuePlace:
             data["p95_wait_seconds"] = round(self.p95_wait_s) if self.p95_wait_s is not None else None
         if self.render_wait is not None:
             data.update(self.render_wait.as_dict())
+        if self.notice:
+            data["moved_by_administrator"] = self.notice
         return data
 
 
@@ -1491,9 +1502,15 @@ async def queue_place(kind: str, row: Any, *, db: AsyncSession | None = None) ->
     resuming = OrchestrationExecution.adapter_state.in_(RESUMING_STATES)
     waiting = or_(OrchestrationExecution.adapter_state.is_(None), OrchestrationExecution.adapter_state.not_in(RESUMING_STATES))
 
+    noticed: list[str] = []
+
     async def read(session: AsyncSession) -> tuple[str, int, int, dict]:
+        from app.services.video_studio.render_priority import notice_of
+
         execution_id = getattr(row, "execution_id", None)
         own = await session.get(OrchestrationExecution, execution_id) if execution_id else None
+        if (said := notice_of(own)) is not None:
+            noticed.append(said)
         adapter = getattr(own, "adapter", None)
         if adapter not in _CONCURRENCY:
             adapter = adapter_of(kind, row)
@@ -1567,7 +1584,13 @@ async def queue_place(kind: str, row: Any, *, db: AsyncSession | None = None) ->
         # How many workers draw previews: one seen is a lane of one worker's slots, whatever a deployment declares.
         workers = await preview_routing.lane_workers()
     return QueuePlace(
-        running=running, ahead=ahead, per_worker=slots(adapter), lane=LANES.get(adapter), workers=workers, **extra
+        running=running,
+        ahead=ahead,
+        per_worker=slots(adapter),
+        lane=LANES.get(adapter),
+        workers=workers,
+        notice=noticed[0] if noticed else None,
+        **extra,
     )
 
 
@@ -1738,10 +1761,11 @@ def describe(state: JobState) -> str:
             return recording_lane.line(state.queue)
         one, several = _PREVIEW_NOUNS if lane == "preview" else _NOUNS[state.kind]
         running = state.queue.running
+        moved = f"; {state.queue.notice}" if state.queue.notice else ""
         return (
             f"waiting for a worker: {running} {one if running == 1 else several} being made now, "
             f"{state.queue.ahead} queued ahead of it{f' in the {lane} lane' if lane else ''} "
-            f"({state.queue.slots_words()}){state.queue.wait_words()}"
+            f"({state.queue.slots_words()}){state.queue.wait_words()}{moved}"
         )
     provider = state.provider_state
     if provider is None:

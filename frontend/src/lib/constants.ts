@@ -1499,6 +1499,7 @@ const TOOL_DISPLAY_NAMES = {
   render_video_scene: "Previewing video scene",
   get_video_jobs: "Waiting for video jobs",
   cancel_video_job: "Cancelling video job",
+  prioritize_video_render: "Moving a render in the render lane",
   // Web fetch
   web_fetch: "Fetching web page",
   // Browser
