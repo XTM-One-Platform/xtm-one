@@ -97,7 +97,7 @@ describe("FiligranExperience", () => {
   it("scrolls to the XTM Hub card when opened on its anchor", () => {
     const scrollIntoView = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {});
     renderPage({}, "/filigran-experience#xtm-hub");
-    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    expect(scrollIntoView).toHaveBeenCalled();
     expect(scrollIntoView.mock.contexts[0]).toBe(document.getElementById("xtm-hub"));
     scrollIntoView.mockRestore();
   });

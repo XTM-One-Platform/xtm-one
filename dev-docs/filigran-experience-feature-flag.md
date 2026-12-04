@@ -91,9 +91,10 @@ unhealthy states do not read the flag.
   `useFeatureFlagResolved`, so the card and the Connect pill wait for
   `/auth/config` instead of showing with the wrong target while the flag reads
   off (the switcher row and the ⌘K entries read the plain flag, like the nav
-  row). The `#xtm-hub` hash scrolls to the card on both pages
-  (`useScrollToHash`).  Call sites: `Sidebar.tsx` (switcher), `CtemCommandCenter.tsx`
-  (pill), `ParametersSection.tsx` (the card is shown when the flag is off). The
+  row). The `#xtm-hub` hash lands on the card on both pages
+  (`useScrollToHash`, through `landOnCard`). The call sites are `Sidebar.tsx`
+  (switcher), `CtemCommandCenter.tsx` (pill) and `ParametersSection.tsx` (the
+  card is shown when the flag is off). The
   ⌘K entries are static manifests, gated by the `filigranExperience` (flag and
   XTM One mode) and `xtmHubRegistration` (XTM One mode) context keys of
   `CommandsProvider`, so they cannot call the helper (a manifest never names

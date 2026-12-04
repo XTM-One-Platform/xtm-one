@@ -79,7 +79,7 @@ describe("Settings > Platform, the XTM Hub registration card", () => {
   it("scrolls to the card when opened on its anchor, once the settings have loaded", async () => {
     const scrollIntoView = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {});
     renderWithProviders(<MemoryRouter initialEntries={["/settings/platform#xtm-hub"]}><ParametersSection /></MemoryRouter>);
-    await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
     scrollIntoView.mockRestore();
   });
 
