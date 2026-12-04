@@ -40,7 +40,6 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import lru_cache, partial
-from pathlib import Path
 from typing import Any, ClassVar
 
 import openai
@@ -49,7 +48,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import decrypt_value
 from app.core.utils import format_exception_message
-from app.llm import video_served
+from app.llm import model_catalog, video_served
 from app.llm.abliteration_provider import AbliterationProvider
 from app.llm.anthropic_provider import AnthropicProvider
 from app.llm.attribution import (
@@ -1029,16 +1028,10 @@ _NON_CHAT_MODEL_MARKERS: tuple[str, ...] = (
     "stable-diffusion",
 )
 
-# Authoritative catalog (LiteLLM model-prices map) used to catch non-chat models
-# whose id carries no marker substring (e.g. ``databricks-bge-large-en`` =
-# embedding, ``jina-reranker-...`` = rerank). The chat-capable modes below are
-# the complement that must never be down-classified.
-_MODEL_CATALOG_PATH = (
-    Path(__file__).resolve().parents[1]
-    / "agents"
-    / "seed_data"
-    / "model_prices_and_context_window.json"
-)
+# Authoritative catalog (LiteLLM's model map, ``app.llm.model_catalog``) used to
+# catch non-chat models whose id carries no marker substring (e.g.
+# ``databricks-bge-large-en`` = embedding, ``jina-reranker-...`` = rerank). The
+# chat-capable modes below are the complement that must never be down-classified.
 _NON_CHAT_CATALOG_MODES: frozenset[str] = frozenset(
     {
         "embedding",
@@ -1100,7 +1093,6 @@ _LEGACY_COMPLETION_ONLY_MODELS: frozenset[str] = frozenset(
 )
 
 
-@lru_cache(maxsize=1)
 def _catalog_chat_classification() -> tuple[frozenset[str], frozenset[str]]:
     """Classify catalog model ids as non-chat for chat-capability checks.
 
@@ -1119,17 +1111,20 @@ def _catalog_chat_classification() -> tuple[frozenset[str], frozenset[str]]:
       re-exports the same basename as chat
       (``vercel_ai_gateway/openai/gpt-3.5-turbo-instruct``).
 
-    Fails open (empty sets) if the catalog is missing/unreadable.
+    Fails open (empty sets) while this process has read no catalog.
     """
-    try:
-        data = json.loads(_MODEL_CATALOG_PATH.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return frozenset(), frozenset()
+    return _chat_classification_of(model_catalog.generation())
+
+
+@lru_cache(maxsize=2)
+def _chat_classification_of(_generation: int) -> tuple[frozenset[str], frozenset[str]]:
+    """:func:`_catalog_chat_classification` of the catalog installed at *_generation*."""
+    data = model_catalog.entries()
     chat: set[str] = set()
     non_chat: set[str] = set()
     completion_only: set[str] = set()
     for key, val in data.items():
-        if not isinstance(val, dict):
+        if not isinstance(val, Mapping):
             continue
         key_lower = key.lower()
         ids = {key_lower, key.rsplit("/", 1)[-1].lower()}
@@ -3905,18 +3900,23 @@ async def get_image_provider(
 _IMAGE_CATALOG_MODES = frozenset({"image_generation"})
 #: Catalog mode of the models that embed text.
 _EMBEDDING_CATALOG_MODES = frozenset({"embedding"})
+#: Catalog mode of the models that make videos.
+_VIDEO_CATALOG_MODES = frozenset({"video_generation"})
+#: Catalog mode of the text-to-speech models.
+_SPEECH_CATALOG_MODES = frozenset({"audio_speech"})
 
 
-@lru_cache(maxsize=4)
 def _catalog_models_in(modes: frozenset[str]) -> frozenset[str]:
     """Lowercased ids (full key + basename) the model catalog lists in one of *modes*."""
-    try:
-        data = json.loads(_MODEL_CATALOG_PATH.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return frozenset()
+    return _catalog_models_of(modes, model_catalog.generation())
+
+
+@lru_cache(maxsize=8)
+def _catalog_models_of(modes: frozenset[str], _generation: int) -> frozenset[str]:
+    """:func:`_catalog_models_in` for the catalog installed at *_generation*."""
     ids: set[str] = set()
-    for key, val in data.items():
-        if isinstance(val, dict) and val.get("mode") in modes:
+    for key, val in model_catalog.entries().items():
+        if isinstance(val, Mapping) and val.get("mode") in modes:
             ids.add(key.lower())
             ids.add(key.rsplit("/", 1)[-1].lower())
     return frozenset(ids)
@@ -3986,19 +3986,9 @@ _VIDEO_PROVIDERS = tuple(
 _VIDEO_MODEL_PREFIXES = ("sora-", "veo-", "gen3a_", "gen4_", "gen4-", "ray-2", "ray2")
 
 
-@lru_cache(maxsize=1)
 def _catalog_video_models() -> frozenset[str]:
     """Lowercased ids (full key + basename) the model catalog lists as ``video_generation``."""
-    try:
-        data = json.loads(_MODEL_CATALOG_PATH.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return frozenset()
-    ids: set[str] = set()
-    for key, val in data.items():
-        if isinstance(val, dict) and val.get("mode") == "video_generation":
-            ids.add(key.lower())
-            ids.add(key.rsplit("/", 1)[-1].lower())
-    return frozenset(ids)
+    return _catalog_models_in(_VIDEO_CATALOG_MODES)
 
 
 def is_video_model(model_id: str | None) -> bool:
@@ -4427,19 +4417,9 @@ _SPEECH_PROVIDERS = tuple(
 _SPEECH_MODEL_MARKERS = ("tts",)
 
 
-@lru_cache(maxsize=1)
 def _catalog_speech_models() -> frozenset[str]:
     """Lowercased ids (full key + basename) the model catalog lists as ``audio_speech``."""
-    try:
-        data = json.loads(_MODEL_CATALOG_PATH.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return frozenset()
-    ids: set[str] = set()
-    for key, val in data.items():
-        if isinstance(val, dict) and val.get("mode") == "audio_speech":
-            ids.add(key.lower())
-            ids.add(key.rsplit("/", 1)[-1].lower())
-    return frozenset(ids)
+    return _catalog_models_in(_SPEECH_CATALOG_MODES)
 
 
 def is_speech_model(model_id: str | None) -> bool:

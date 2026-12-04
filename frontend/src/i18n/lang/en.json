@@ -22995,5 +22995,19 @@
   "Restore the tool to v{version}. The current state stays in the history.": "Restore the tool to v{version}. The current state stays in the history.",
   "Permanently delete v{version}? This cannot be undone.": "Permanently delete v{version}? This cannot be undone.",
   "Shown in the Versioning tab with the version this change records.": "Shown in the Versioning tab with the version this change records.",
-  "Commit message": "Commit message"
+  "Commit message": "Commit message",
+  "Enter the URL of a GitHub file, e.g. https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json.": "Enter the URL of a GitHub file, e.g. https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json.",
+  "Model catalog synchronized": "Model catalog synchronized",
+  "Model catalog sync failed": "Model catalog sync failed",
+  "LiteLLM model catalog": "LiteLLM model catalog",
+  "Model types, context windows and prices, read from a GitHub file and refreshed every {count, plural, one {# minute} other {# minutes}}.": "Model types, context windows and prices, read from a GitHub file and refreshed every {count, plural, one {# minute} other {# minutes}}.",
+  "Last read failed": "Last read failed",
+  "GitHub file": "GitHub file",
+  "The file as GitHub shows it, or its raw URL. A new URL is saved once it is read.": "The file as GitHub shows it, or its raw URL. A new URL is saved once it is read.",
+  "LiteLLM's model_prices_and_context_window.json, or a fork of it. The router reads each model's type from it, the agents their context window and output limit, and Sync now also updates the non-custom prices. Only github.com and raw.githubusercontent.com files are read.": "LiteLLM's model_prices_and_context_window.json, or a fork of it. The router reads each model's type from it, the agents their context window and output limit, and Sync now also updates the non-custom prices. Only github.com and raw.githubusercontent.com files are read.",
+  "Use the default file": "Use the default file",
+  "Last read {date} from": "Last read {date} from",
+  "Read on {date} failed: {error}": "Read on {date} failed: {error}",
+  "Each scheduled read also updates the non-custom prices.": "Each scheduled read also updates the non-custom prices.",
+  "Scheduled reads keep the model types and limits current; prices change only with Sync now.": "Scheduled reads keep the model types and limits current; prices change only with Sync now."
 }

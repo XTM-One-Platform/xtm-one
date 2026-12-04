@@ -323,6 +323,13 @@ async def startup(ctx: dict) -> None:
         await refresh_vault_providers()
     except Exception:
         logger.exception("Could not read the vault providers at worker startup; the next refresh retries")
+    # And the model catalog, before a run classifies a model or sizes its budget.
+    try:
+        from app.llm.model_catalog import refresh_model_catalog
+
+        await refresh_model_catalog()
+    except Exception:
+        logger.exception("Could not read the model catalog at worker startup; the next refresh retries")
     if _security_options_refresh_task is None or _security_options_refresh_task.done():
         _security_options_refresh_task = asyncio.create_task(run_security_options_refresh_loop())
 

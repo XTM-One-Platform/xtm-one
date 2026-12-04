@@ -180,6 +180,7 @@ async def run_security_options_refresh_loop(interval: float = REFRESH_INTERVAL_S
     process that served it. It only reads, so there is nothing to
     coordinate between replicas.
     """
+    from app.llm.model_catalog import refresh_model_catalog
     from app.services.vault.store import refresh_vault_providers
 
     while True:
@@ -194,6 +195,11 @@ async def run_security_options_refresh_loop(interval: float = REFRESH_INTERVAL_S
             await refresh_vault_providers()
         except Exception:
             logger.exception("Vault providers refresh failed; retrying next cycle")
+        # So does the model catalog another process read from GitHub.
+        try:
+            await refresh_model_catalog()
+        except Exception:
+            logger.exception("Model catalog refresh failed; retrying next cycle")
 
 
 def _display(wire: Any) -> str:
