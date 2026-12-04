@@ -554,6 +554,7 @@ export function ModelPricingSection() {
                 <div className="flex flex-wrap items-center gap-2">
                   <Input
                     id={`${fieldId}-catalog-url`}
+                    aria-labelledby={settingsFieldLabelId(`${fieldId}-catalog-url`)}
                     aria-describedby={settingsFieldHintId(`${fieldId}-catalog-url`)}
                     aria-invalid={catalogUrlError ? true : undefined}
                     className="min-w-0 flex-1"
