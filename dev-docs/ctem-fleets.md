@@ -2560,6 +2560,15 @@ the collector. The findings data model and the logging validation are read
 when the connected OpenAEV exposes them and never required. A gap closes on
 a re-test result only, never on a remediation marked done.
 
+The weekly report checks each open gap against its live work items (#3764):
+the Coverage Reporter holds the work-item reads only (`builtin_allowed_tools`
+`work_items: [list_work_items, get_work_item]`, `REPORTER_WORK_ITEM_READS`),
+never a create, update, claim or complete, and its report lists apart the
+gaps with a live remediation item (`open_gaps`), the gaps whose item is
+cancelled or done without a passing re-test (`gaps_item_not_live`) and the
+gaps with no item (`gaps_without_item`). An existing tenant receives the
+scope at the next seed sync (`seed._sync_agent_fields`).
+
 Tests: `tests/test_openaev_detection_desk_fleet.py`.
 
 ### 13.3 M3: Risk budget desk (`opencrq-risk-budget-desk`, #10593)

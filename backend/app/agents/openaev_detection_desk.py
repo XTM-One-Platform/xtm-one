@@ -65,6 +65,9 @@ STATE_KEY = "openaev:detection-desk:state"
 RETEST_PREFIX = "openaev:detection-desk:retest:"
 #: Work-item key prefix of the remediation items (one per gap).
 REMEDIATION_PREFIX = "openaev:detection-desk:gap:"
+#: The work-item functions the Coverage Reporter holds (#3764): reads only, so the weekly report
+#: checks each open gap against its live remediation and re-test items and never writes one.
+REPORTER_WORK_ITEM_READS: tuple[str, ...] = ("list_work_items", "get_work_item")
 #: Work-item key prefix of the launch approvals the fleet files for a person (#1388).
 LAUNCH_PREFIX = "openaev:detection-desk:launch:"
 #: What every item of the desk carries in its payload, so a CTEM case delete cancels it (#2389).
@@ -206,11 +209,33 @@ _REPORT_SCHEMA: dict[str, Any] = {
             "description": "Gaps proven closed by a re-test since the last report; each counts once.",
             "items": {"type": "string"},
         },
-        "open_gaps": {"type": "array", "items": {"type": "string"}},
+        "open_gaps": {
+            "type": "array",
+            "description": "Open gaps whose remediation item is live (open, claimed, in progress or blocked).",
+            "items": {"type": "string"},
+        },
+        "gaps_item_not_live": {
+            "type": "array",
+            "description": "Open gaps whose remediation item is cancelled, or done without a passing re-test.",
+            "items": {"type": "string"},
+        },
+        "gaps_without_item": {
+            "type": "array",
+            "description": "Open gaps with no remediation item at all.",
+            "items": {"type": "string"},
+        },
         "silent_collectors": {"type": "array", "items": {"type": "string"}},
         "missing_context": {"type": "array", "items": {"type": "string"}},
     },
-    "required": ["headline", "coverage", "closed_gaps", "open_gaps", "missing_context"],
+    "required": [
+        "headline",
+        "coverage",
+        "closed_gaps",
+        "open_gaps",
+        "gaps_item_not_live",
+        "gaps_without_item",
+        "missing_context",
+    ],
 }
 
 _RUN_SCHEMA: dict[str, Any] = {
@@ -316,7 +341,10 @@ DETECTION_DESK_AGENTS: list[dict[str, Any]] = [
         "output_schema": _REPORT_SCHEMA,
         "tags": ["builtin", "openaev", "detection", "fleet"],
         # shared_state: the open gaps it reports are read from openaev:detection-desk:state (#1631).
-        "builtin_tool_ids": ["shared_state", "generate_file"],
+        # work_items, read only (#3764): each open gap is checked against its live remediation and
+        # re-test items; the reporter never creates, updates, claims or completes one.
+        "builtin_tool_ids": ["work_items", "shared_state", "generate_file"],
+        "builtin_allowed_tools": {"work_items": list(REPORTER_WORK_ITEM_READS)},
         "integration_template_bindings": ["openaev"],
     },
 ]
@@ -395,7 +423,8 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
         "prompt": (
             "Weekly coverage report. Delegate to the Coverage Reporter the report of the last 7 days: "
             "the prevention, detection and logging rates, the gaps still open with their root cause, "
-            "and the gaps proven closed by a re-test. Answer with the run JSON."
+            "each checked against its live remediation item (live, cancelled or done without a passing "
+            "re-test, or none), and the gaps proven closed by a re-test. Answer with the run JSON."
         ),
     },
     {
