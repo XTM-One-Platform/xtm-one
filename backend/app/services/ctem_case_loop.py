@@ -991,6 +991,10 @@ async def open_from_signal(
         case.risk_scenario_ids = sorted(set(case.risk_scenario_ids or []) | set(scenarios))
         if not case.product_label:  # #2755: a case opened without its product takes the one a joining signal names
             case.product_label = _product_label(signal)
+        elif (weighted := cve_evidence_product(signal)) and _replaces_label(case, weighted):
+            # #3949: a label set from one unverified relation gives way to the product the CVE's evidence
+            # resolved in inventory, so the label, the title and the fix map name one product.
+            case.product_label = weighted[:200]
         # #2883: the per-product fixes a joining CVE signal names; an upgrade case keeps its per-platform map.
         if case.remediation_kind != "upgrade" and not case.fixed_versions and fix.fixed_versions:
             case.fixed_versions = dict(fix.fixed_versions)
@@ -1097,7 +1101,58 @@ def _product_label(signal: CtemSignal) -> str | None:
     evidence = getattr(signal, "evidence", None)
     fix = evidence.get("case_fix") if isinstance(evidence, dict) else None
     label = str(fix.get("product_label") or "").strip() if isinstance(fix, dict) else ""
+    label = label or cve_evidence_product(signal)
     return (label or signal_product(signal) or affected_package(evidence))[:200] or None
+
+
+def cve_evidence_product(signal: Any) -> str:
+    """The product a ``new_vulnerability`` signal's CVE evidence points at in inventory, ``""`` when none (#3949, pure).
+
+    The scope gate records the typed software rows the CVE's references resolved to
+    (``decision.reconcile.products``) and the software OpenCTI says has the CVE
+    (``reconcile.cve_software``). The triggering relation's source (``evidence.software``) is
+    one reference among them: it names the case only when it is itself one of the resolved
+    products. Otherwise the resolved product most of the CVE's references name wins (ties
+    keep the gate's order), so one low-confidence ``has`` relation never labels the case.
+    """
+    if getattr(signal, "trigger_path", None) != "new_vulnerability":
+        return ""
+    decision = getattr(signal, "decision", None)
+    reconcile = decision.get("reconcile") if isinstance(decision, dict) else None
+    if not isinstance(reconcile, dict):
+        return ""
+    raw_products = reconcile.get("products")
+    products = [
+        " ".join(p.split()) for p in raw_products if isinstance(p, str) and p.strip()
+    ] if isinstance(raw_products, list) else []
+    from app.services.ctem_primary_assets import is_family_word
+
+    products = [p for p in dict.fromkeys(products) if not is_family_word(p)]
+    if not products:
+        return ""
+    reported = _fold(signal_product(signal))
+    for product in products:
+        if _fold(product) == reported:
+            return product
+    raw_refs = reconcile.get("cve_software")
+    refs = [r for r in raw_refs if isinstance(r, str) and r.strip()] if isinstance(raw_refs, list) else []
+    if not refs:
+        return products[0]
+    from app.services.ctem_scope_gate import _product_matches
+
+    weights = [sum(1 for ref in refs if _product_matches(product, ref)) for product in products]
+    best = max(range(len(products)), key=lambda i: (weights[i], -i))
+    return products[best]
+
+
+def _replaces_label(case: CtemCase, weighted: str) -> bool:
+    """Whether a joining signal's evidence product replaces *case*'s label (#3949, pure).
+
+    Only when the case's fix map names the weighted product and not the current label: the
+    label then disagrees with the fixed versions the case reads, so it came from an outlier.
+    """
+    keys = {_fold(k) for k in (case.fixed_versions or {})}
+    return _fold(weighted) != _fold(case.product_label) and _fold(weighted) in keys and _fold(case.product_label) not in keys
 
 
 def affected_package(evidence: object) -> str:

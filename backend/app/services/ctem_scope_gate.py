@@ -621,7 +621,30 @@ def version_unverified_reach(facts: SignalFacts, resolution: Resolution) -> bool
     """
     if facts.trigger_path not in VERSION_PATHS:
         return False
-    return name_only_reach(resolution) or name_only_reach(resolution, typed_products=False)
+    return (
+        name_only_reach(resolution)
+        or name_only_reach(resolution, typed_products=False)
+        or name_only_links(resolution)
+    )
+
+
+def name_only_links(resolution: Resolution) -> bool:
+    """Whether every inventory link of *resolution* is a name-only hop (#3949).
+
+    A typed software row resolved elsewhere (``Node.js`` from the CVE's CPEs) says the product is
+    present, it never verifies the assets the hops reached: when each hop matched a software name
+    alone (``Python`` inside ``python-hyper brotlicffi``) and none is ``version_verified``, nobody
+    proved an affected version runs. An asset, group or primary asset the evidence names, or a
+    repository or shipped product the software resolved to, keeps today's path.
+    """
+    hops = resolution.primary_assets
+    if not hops or resolution.scope == EVIDENCE_ASSETS_SCOPE:
+        return False
+    if resolution.named_primary_assets or resolution.groups or resolution.domains or resolution.repositories:
+        return False
+    if any(a.name not in resolution.product_assets for a in resolution.assets):
+        return False
+    return all(name_only_hop(hop) for hop in hops)
 
 
 def _cpe_vendor_product(ref: str) -> tuple[str, str] | None:
