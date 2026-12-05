@@ -12,7 +12,7 @@ deploy. Canonical pre-flight: idempotency probe -> terminate_lock_holders ->
 set_lock_timeout -> guarded DDL.
 
 Revision ID: z3879pqcloss01
-Revises: b3892ownerrt1
+Revises: c3887evwait1
 """
 
 from collections.abc import Sequence
@@ -26,7 +26,7 @@ from app.core.migration_ddl import set_lock_timeout, terminate_lock_holders
 revision: str = "z3879pqcloss01"
 # NOT a constant: must always be main's CURRENT head, re-pointed on every rebase
 # (backend/AGENTS.md > "Database migrations (safety)", rule 1).
-down_revision: str | None = "b3892ownerrt1"
+down_revision: str | None = "c3887evwait1"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
