@@ -23243,5 +23243,21 @@
   "Asks the provider for a JSON object, through its JSON mode where it has one, and scores the JSON in the answer, without a code fence or text around it, as for an agent whose output format is JSON. Off, the answer is scored as the model wrote it.": "Demande au fournisseur un objet JSON, par son mode JSON s'il en a un, et note le JSON de la réponse, sans bloc de code ni texte autour, comme pour un agent dont le format de sortie est JSON. Désactivée, la réponse est notée telle que le modèle l'a écrite.",
   "What JSON output changes": "Ce que change la sortie JSON",
   "For training": "Pour l'entraînement",
-  "Built from agent runs for training: its entries copy those evaluations already score, so evaluating it would score a model on what it was trained on. No evaluation can link it.": "Construit à partir d'exécutions d'agents pour l'entraînement : ses entrées copient celles que des évaluations notent déjà, l'évaluer reviendrait donc à noter un modèle sur ce sur quoi il a été entraîné. Aucune évaluation ne peut le lier."
+  "Built from agent runs for training: its entries copy those evaluations already score, so evaluating it would score a model on what it was trained on. No evaluation can link it.": "Construit à partir d'exécutions d'agents pour l'entraînement : ses entrées copient celles que des évaluations notent déjà, l'évaluer reviendrait donc à noter un modèle sur ce sur quoi il a été entraîné. Aucune évaluation ne peut le lier.",
+  "Resource type": "Type de ressource",
+  "Cloud platform": "Plateforme cloud",
+  "Cloud account": "Compte cloud",
+  "Wiz project": "Projet Wiz",
+  "Virtual machines": "Machines virtuelles",
+  "Containers": "Conteneurs",
+  "Container images": "Images de conteneur",
+  "Kubernetes clusters": "Clusters Kubernetes",
+  "Serverless functions": "Fonctions serverless",
+  "Storage buckets": "Buckets de stockage",
+  "Databases": "Bases de données",
+  "The Wiz resource type: virtual machine, container, container image, Kubernetes cluster, serverless function, bucket or database": "Le type de ressource Wiz : machine virtuelle, conteneur, image de conteneur, cluster Kubernetes, fonction serverless, bucket ou base de données",
+  "Internet-facing when Wiz says the resource is reachable from the internet": "Exposé à Internet quand Wiz indique que la ressource est joignable depuis Internet",
+  "The resource type, cloud platform, region, cloud account and the cloud tags": "Le type de ressource, la plateforme cloud, la région, le compte cloud et les tags cloud",
+  "The cloud's own resource ID (ARN, Azure or GCP ID), kept across a rename": "L'identifiant de la ressource dans le cloud (ARN, ID Azure ou GCP), conservé lors d'un renommage",
+  "The technologies Wiz detected on the workload, version unknown when Wiz gives none": "Les technologies détectées par Wiz sur la charge de travail, version inconnue quand Wiz n'en donne pas"
 }
