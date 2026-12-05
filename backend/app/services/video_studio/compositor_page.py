@@ -2991,11 +2991,9 @@ function applyTransition(prev, next, sc, t) {
     case 'slide_up': {
       const axis = tr.type === 'slide_left' ? 'X' : 'Y', span = tr.type === 'slide_left' ? S.W : S.H;
       P.transform = `translate${axis}(${-e * span * 0.3}px) scale(${1 - 0.04 * e})`;
-      // In the preview the scene left is not dimmed by a filter: a filter on the layer of a playing take moves it off
-      // its video plane, drawn black (the zoom's blur, above), and the slides blinked dark there with no take coming
-      // in (#3507, PLAYER-BLINKS on bec1d87e: slide_left dark at +0.096 s, on e186201c slide_up at +0.10 s). A render
-      // draws frame images and keeps it.
-      if (!S.media) P.filter = `brightness(${1 - 0.45 * e})`;
+      // The scene left keeps its dimming in the preview too: without it (a9e1ff76) the slides blinked more, not less
+      // (#3507, PLAYER-BLINKS: 19 slide dark frames on a9e1ff76 against 1 on bec1d87e, 24 attempts each).
+      P.filter = `brightness(${1 - 0.45 * e})`;
       N.transform = `translate${axis}(${(1 - e) * span}px)`;
       break;
     }
