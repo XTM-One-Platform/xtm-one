@@ -453,19 +453,14 @@ _EXEMPT_PLATFORM_ADMINISTRATION = {
     # The draft of that profile from OpenCTI, OpenAEV and OpenCRQ (#8987): the
     # platforms' data mapped to fields, no model involved, nothing saved.
     "draft_organization_context",
-    # The import of one profile section from one platform (#11780): a preview of
-    # the platform's rows mapped to fields, then the save; no model involved.
-    "preview_organization_import",
+    # The import of one profile section from one platform (#11780): the platform's
+    # rows mapped to fields and saved, no preview step (#3923); no model involved.
     "apply_organization_import",
     # The scheduled syncs of that import (#11913): an administrator saving,
     # changing, deleting or running a stored schedule; no model involved.
     "create_organization_sync",
     "update_organization_sync",
     "delete_organization_sync",
-    # The Edit dialog's preview of a filter change (#1982 S2): the next run planned, nothing written.
-    "preview_organization_sync_change",
-    # The "Add a sync" stepper's preview of a new outbound sync (#1982 S4): its first run planned, nothing written.
-    "preview_new_outbound_sync",
     "run_organization_sync",
     # The Intelligence policy (#2435): an administrator editing a stored PIR's policy
     # (question, owner, cadence, minimum score, enabled) or re-reading the PIRs from
