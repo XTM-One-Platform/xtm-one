@@ -142,10 +142,6 @@ def ask(job: TrainingJob, evaluation_id: uuid.UUID | None) -> None:
     job.held_out_scoring = {"status": "waiting"} if evaluation_id else None
 
 
-def wants_answers(job: TrainingJob) -> bool:
-    return job.evaluation_id is not None and bool(job.eval_entry_ids)
-
-
 def record_answer(job: TrainingJob, event: dict[str, Any]) -> None:
     """Keep one ``answer`` event's answer on the job, under its subject and entry."""
     subject, entry, answer = event.get("subject"), event.get("entry"), event.get("answer")
