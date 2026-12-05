@@ -1456,7 +1456,7 @@ async def _read_wiz(db: AsyncSession, user_id: str, filters: dict[str, Any]) -> 
     token, reason = await wiz.credential(db, user_id)
     if not token:
         return ReadResult(error=f"{wiz.WIZ}: {reason}")
-    read = await wiz.read_assets(token, filters, limit=MAX_ROWS)
+    read = await wiz.read_assets(token, filters, limit=READ_ALL)
     result = ReadResult(total=read.total, truncated=read.truncated, error=read.error)
     if read.error:
         return result
