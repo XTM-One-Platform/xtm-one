@@ -319,8 +319,8 @@ def test_the_page_s_progress_and_incoming_opacity_are_the_ones_the_fixture_reads
         "N.filter = `blur(${(1 - e) * 14}px)`; N.opacity = String(e);",
         "N.opacity = String(clamp((p - 0.3) / 0.25, 0, 1));",
         "const swap = clamp((p - 0.44) / 0.12, 0, 1);",
-        # A render's dissolve (no media: ``q`` is ``e``); the preview settles the scene coming in earlier.
-        "const q = S.media ? easeOf('move')(clamp(p / SETTLE_AT, 0, 1)) : e;",
-        "N.opacity = String(q); N.transform = q >= 1 ? 'none' : `scale(${1.03 - 0.03 * q})`;",
+        # A render's dissolve is ``e``; the preview keeps the scene coming in under DISSOLVE_MAX, never snapped opaque.
+        "N.opacity = String(S.media ? Math.min(e, DISSOLVE_MAX) : e); N.transform = `scale(${1.03 - 0.03 * e})`;",
+        "const DISSOLVE_MAX = 0.96;",
     ):
         assert line in script, line
