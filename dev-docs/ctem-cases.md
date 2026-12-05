@@ -289,7 +289,13 @@ its worst status, and each version row names its `product` and `fixed_version`
 case and resolves it once every asset runs its fix or later
 (`fixed_in_inventory`), whatever the ticket status. Its affected assets carry
 their status, the exposed ones first, with `exposed_count` and `fixed_count`
-(`exposed_first`); an asset not read or not comparable stays exposed.
+(`exposed_first`); an asset not read or not comparable stays exposed. Per asset
+and product the newest inventory reading wins whatever source sent it
+(`newest_readings`, on `last_seen` of the software row), and each asset row
+names it in `version_reading` (`sources`, `synced_at`). An inventory asset the
+issues do not name joins the affected assets when it runs a product below its
+fix (`joined_from` `inventory`, counted in `joined_count`); one already on the
+fix was never affected and is not added (`join_patch_assets`).
 
 - `versions`: one row per version of the case's product (its label, or vendor
   and product), the number of distinct assets running it and its sources, the
