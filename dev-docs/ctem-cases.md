@@ -279,6 +279,18 @@ source of that field; an asset already counted by a software row of the product
 is not counted twice (#1430). The affected assets of the case page join the
 same way.
 
+A patch case whose fix is known (#3885) reads its running versions too: each
+product of its `fixed_versions` (`{product: version}`, #2883), or its
+`product_label` with its single `fixed_version`, is read against its own fix
+(`ctem_case_versions.patch_versions`), one fixed build whatever the platform
+(`platform_neutral`); an asset running several of the products counts once with
+its worst status, and each version row names its `product` and `fixed_version`
+(`fix_per: product`). The recompute records the per-device history of a patch
+case and resolves it once every asset runs its fix or later
+(`fixed_in_inventory`), whatever the ticket status. Its affected assets carry
+their status, the exposed ones first, with `exposed_count` and `fixed_count`
+(`exposed_first`); an asset not read or not comparable stays exposed.
+
 - `versions`: one row per version of the case's product (its label, or vendor
   and product), the number of distinct assets running it and its sources, the
   most assets first, at most 50 (`more_versions` counts the rest);
@@ -1509,7 +1521,7 @@ A reconcile burst opens hundreds of cases at once; one card per case for one per
 
 ### 9bis.2bis A case waiting on evidence waits for a decision
 
-An open evidence request (`update_ctem_case evidence_request`, the fact scoping could not read) is a question to a person, so the case leaves Analyzing: `ctem_case_status.after_evidence_request` moves a case in `new` or `analyzing` to `waiting_decision` with the reason `waits on evidence: <what>` (and the count of the other open requests). The case card then shows who it waits on and since when, the same as a gate wait, and the SLA keeps running. When the last open request is answered, the case parked this way goes back to `analyzing` and scoping resumes; a case waiting on a gate, or past scoping, is never moved by a request. The close gates stay refused while a request is open, `waiting_decision` included (`ctem_gate_order.EVIDENCE_HOLD_STATES`). The case sweep (`ctem_case_loop.sweep_evidence_waits`, 200 cases per pass) applies the same rule from each case's history and catches an answer written by another path. The cases parked before the rule existed move at the upgrade: the data migration `c3887evwait1` (`ctem_evidence_wait_backfill`) applies the rule to every open, non-demo case in keyset batches with no cap, dates the move to `waiting_decision` at the oldest open request (so the waiting clock, the overdue line and the escalation show the real wait) and the move back to `analyzing` at the last answer; a second run moves nothing, and its downgrade reverts only its own moves (state events whose evidence carries its stamp). The phase timeline and the board counts are computed from the events and states, so nothing else is recalculated. No platform event: the board reads the status.
+An open evidence request (`update_ctem_case evidence_request`, the fact scoping could not read) is a question to a person, so the case leaves Analyzing: `ctem_case_status.after_evidence_request` moves a case in `new` or `analyzing` to `waiting_decision` with the reason `waits on evidence: <what>` (and the count of the other open requests). The case card then shows who it waits on and since when, the same as a gate wait, and the SLA keeps running. When the last open request is answered, the case parked this way goes back to `analyzing` and scoping resumes; a case waiting on a gate, or past scoping, is never moved by a request. The close gates stay refused while a request is open, `waiting_decision` included (`ctem_gate_order.EVIDENCE_HOLD_STATES`). The case sweep (`ctem_case_loop.sweep_evidence_waits`, 200 cases per pass) applies the same rule from each case's history, which moves the cases parked before the rule existed and catches an answer written by another path. No platform event: the board reads the status.
 
 ### 9bis.3 The CTEM passes run off the scheduler tick (#2774)
 
