@@ -3039,8 +3039,12 @@ function applyTransition(prev, next, sc, t) {
       // left is painted under it: it turns opaque in the frame the scene left goes. A take turned opaque over another
       // playing take changes how the browser composites the two videos and drew a flat frame of the stage: at the end of
       // the ramp (#3507, PLAYER-BLINKS on f5408bea: crossfade flat at +0.22..+0.25 s of 0.3 s, 7 of 11 blinks) and at a
-      // settle point snapped opaque and unscaled (d50744b5: +0.19 s, 22 of 24). A render draws frame images.
-      N.opacity = String(S.media ? Math.min(e, DISSOLVE_MAX) : e); N.transform = `scale(${1.03 - 0.03 * e})`;
+      // settle point snapped opaque and unscaled (d50744b5: +0.19 s, 22 of 24). Its opacity rises linearly to
+      // DISSOLVE_MAX at the ramp's end and never stands still before it: capped on the eased ramp it stood at
+      // DISSOLVE_MAX from p 0.79 and the stage drew flat in the frames it stopped changing (#3507, PLAYER-BLINKS on
+      // e186201c: crossfade at +0.246..+0.269 s, 6 of 8 blinks, the eased ramp reaching 0.96 at +0.237 s). A render
+      // draws frame images.
+      N.opacity = String(S.media ? DISSOLVE_MAX * p : e); N.transform = `scale(${1.03 - 0.03 * e})`;
     }
   }
 }

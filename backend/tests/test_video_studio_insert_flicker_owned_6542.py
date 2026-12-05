@@ -319,8 +319,9 @@ def test_the_page_s_progress_and_incoming_opacity_are_the_ones_the_fixture_reads
         "N.filter = `blur(${(1 - e) * 14}px)`; N.opacity = String(e);",
         "N.opacity = String(clamp((p - 0.3) / 0.25, 0, 1));",
         "const swap = clamp((p - 0.44) / 0.12, 0, 1);",
-        # A render's dissolve is ``e``; the preview keeps the scene coming in under DISSOLVE_MAX, never snapped opaque.
-        "N.opacity = String(S.media ? Math.min(e, DISSOLVE_MAX) : e); N.transform = `scale(${1.03 - 0.03 * e})`;",
+        # A render's dissolve is ``e``; the preview ramps the scene coming in linearly up to DISSOLVE_MAX, never
+        # standing still on a cap before the ramp ends and never snapped opaque.
+        "N.opacity = String(S.media ? DISSOLVE_MAX * p : e); N.transform = `scale(${1.03 - 0.03 * e})`;",
         "const DISSOLVE_MAX = 0.96;",
         # The scene about to come in is composited in its last two frames, all but transparent, never shown from
         # display none, and never over the whole preroll (two playing takes composited cost the outgoing its frames).
