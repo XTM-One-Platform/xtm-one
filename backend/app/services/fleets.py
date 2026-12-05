@@ -37,6 +37,7 @@ phase 4, the agent_builder tools refuse the same things with the same words.
 from __future__ import annotations
 
 import hashlib
+import logging
 import uuid
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass
@@ -58,6 +59,8 @@ from app.models.fleet import (
 )
 from app.models.workspace import Workspace
 from app.services.workspaces import SLUG_MAX_LENGTH, slugify
+
+logger = logging.getLogger(__name__)
 
 _MAX_SLUG_ATTEMPTS = 50
 
@@ -1751,15 +1754,84 @@ async def configured_handover_reach(
     24 Nov 2026): the peer is reached in a person's chat or run whatever that
     person may open. *configured* is the source's ``handover_agent_ids``; a
     target that is a non-exposed home member of another fleet is left out, as
-    the exposure rule refuses it (:func:`refused_cross_fleet_handovers`). The
-    person gains nothing on the peer itself: this only widens which peers the
-    source's handover tools load.
+    the exposure rule refuses it (:func:`refused_cross_fleet_handovers`), and
+    so is one the source no longer reaches (:func:`handover_holder_reach_clause`):
+    the grant lapses with the configurer's access, logged, the stored list
+    untouched. The person gains nothing on the peer itself: this only widens
+    which peers the source's handover tools load.
     """
     targets = [t for t in _as_uuids(configured) if t != source_agent_id]
     if not targets or source_agent_id is None:
         return set()
     hidden = await _crossing_unexposed(db, source_agent_id, targets)
-    return {t for t in targets if t not in hidden}
+    return await handover_targets_held(db, source_agent_id, [t for t in targets if t not in hidden])
+
+
+async def handover_targets_held(
+    db: AsyncSession, source_agent_id: uuid.UUID, target_ids: Sequence[uuid.UUID]
+) -> set[uuid.UUID]:
+    """The *target_ids* the agent *source_agent_id* still reaches (:func:`handover_holder_reach_clause`).
+
+    What a configured handover of the source still grants: its peers
+    (:func:`configured_handover_reach`) and its authority over their
+    scheduled work (``scheduled_work_items``). Each lapsed target is logged.
+    """
+    candidates = list(target_ids)
+    if not candidates:
+        return set()
+    from sqlalchemy.orm import aliased
+
+    source, target = aliased(Agent), aliased(Agent)
+    held = set(
+        (
+            await db.execute(
+                select(target.id)
+                .select_from(source)
+                .join(target, target.id.in_(candidates))
+                .where(source.id == source_agent_id, handover_holder_reach_clause(source, target))
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for lapsed in (t for t in candidates if t not in held):
+        logger.info(
+            "Handover from agent %s to agent %s not granted: the holding agent no longer reaches "
+            "its target (its owner lost access, or a company-managed agent's target is no longer "
+            "company-managed); the configuration is kept and the target is reached only by a "
+            "person who may open it",
+            source_agent_id,
+            lapsed,
+        )
+    return held
+
+
+def handover_holder_reach_clause(source: Any, target: Any) -> Any:
+    """SQL: the agent *source* still reaches the agent *target* it hands over to.
+
+    The condition under which a configured handover (or work-item hand-off)
+    is the grant. A personal source holds it while its owner may open the
+    target (``visible_to_user_column_clause``: an administrator reaches every
+    agent), as an integration binding is lent only while the agent's owner
+    sees it (``integration_credentials.drop_orphaned_bindings``): the owner
+    lends what they hold. A company-managed source is edited by
+    administrators only, so its owner's reach takes nothing from it: it holds
+    while the target is company-managed too, the rule
+    ``validate_company_managed_bindings`` applies when the handover is
+    written. Nothing is rewritten when the target's sharing changes: a target
+    shared back is reached again.
+    """
+    from sqlalchemy import and_, or_
+
+    from app.api.v1.helpers import visible_to_user_column_clause
+
+    return or_(
+        and_(source.is_company_managed.is_(True), target.is_company_managed.is_(True)),
+        and_(
+            source.is_company_managed.isnot(True),
+            visible_to_user_column_clause(target, source.user_id),
+        ),
+    )
 
 
 def handover_peer_clause(

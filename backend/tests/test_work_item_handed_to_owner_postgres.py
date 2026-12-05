@@ -205,7 +205,8 @@ async def test_a_configured_handover_lets_the_owner_agent_read_claim_and_complet
         async with sessions() as session:
             creator = await _make_user(session, email="legal@example.com")
             holder = await _make_user(session, email="dso-owner@example.com")
-            creating = await _private_agent(session, creator, name="Legal assistant")
+            # The holder configured the handover and shared the creating agent.
+            creating = await _private_agent(session, holder, name="Legal assistant", shared_with=[creator])
             owner = await _private_agent(session, holder, name="DSO assistant")
             creating.handover_agent_ids = [str(owner.id)]
             creating.handover_types = {str(owner.id): "consult"}
@@ -239,7 +240,8 @@ async def test_a_handover_to_a_non_exposed_member_of_another_fleet_is_still_refu
         async with sessions() as session:
             creator = await _make_user(session, email="outside@example.com")
             holder = await _make_user(session, email="fleet-owner@example.com")
-            creating = await _private_agent(session, creator, name="Outside desk")
+            # The holder configured the handovers and shared the creating agent.
+            creating = await _private_agent(session, holder, name="Outside desk", shared_with=[creator])
             orchestrator = await _private_agent(session, holder, name="Fleet orchestrator")
             hidden = await _private_agent(session, holder, name="Hidden member")
             fleet = await _fleet(session, holder, orchestrator, name="Closed")

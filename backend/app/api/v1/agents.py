@@ -161,7 +161,6 @@ from app.models.user import User
 from app.services import builtin_customer_layer
 from app.services.agent_bindings import (
     BINDING_MODELS,
-    agent_audience,
     derive_available_channel_types,
     filter_integration_bindings,
     retain_agent_bindings,
@@ -169,7 +168,6 @@ from app.services.agent_bindings import (
     revert_company_managed_to_private,
     sanitize_handover_config,
     strip_personal_bindings,
-    unlink_agent_from_lost_holders,
     validate_channel_config,
     validate_company_managed_bindings,
     validate_handover_conditions,
@@ -1860,7 +1858,6 @@ async def update_agent(
         )
 
     old_name = agent.name
-    audience_before = agent_audience(agent)
     versioned_before = versioned_agent_values(agent)
     stored_work_item_owner_agent_ids = list(agent.work_item_owner_agent_ids or [])
     stored_trace_supervision_target_agent_ids = list(agent.trace_supervision_target_agent_ids or [])
@@ -2453,10 +2450,6 @@ async def update_agent(
     )
     if owner_transferred:
         await mirror_owner_onto_assignments(db, agent)
-
-    # Whoever no longer reaches the agent stops naming it from their agents.
-    if agent_audience(agent) != audience_before:
-        await unlink_agent_from_lost_holders(db, agent)
 
     # Public catalog toggle (admin-only for company-managed entities)
     if body.is_public_catalog is not None:
@@ -3514,25 +3507,19 @@ async def transfer_agent_owner(
     new_owner_id: str,
     keep_access: bool,
     request: Request | None = None,
-    deferred_unlink: list[Agent] | None = None,
 ) -> bool:
     """Give *agent* to *new_owner_id*: the one agent transfer, shared with the fleet transfer.
 
     The owner rule is :func:`apply_owner_transfer` with the owner allowed; the
     assignments follow the agent; a grant naming the new owner is dropped and,
-    with *keep_access*, the former owner keeps a ``config`` grant; whoever no
-    longer reaches the agent stops naming it from their agents. The caller
+    with *keep_access*, the former owner keeps a ``config`` grant. Other
+    agents naming it are not rewritten: a run whose agent's owner no longer
+    reaches it skips it (``fleets.handover_holder_reach_clause``). The caller
     commits. ``False`` when the agent already belongs to *new_owner_id*.
-
-    A batch that moves several agents passes *deferred_unlink*: an agent whose
-    audience changed is appended there instead of being unlinked at once, and
-    the caller unlinks them once every agent of the batch has moved, so a
-    reference between two agents that move together is not lost.
     """
     if is_health_agent(agent):
         raise HTTPException(status_code=403, detail=HEALTH_READ_ONLY_REFUSAL)
     refuse_builtin_transfer(agent, "agent")
-    audience_before = agent_audience(agent)
     former_owner_id = agent.user_id
     moved = await apply_owner_transfer(
         db,
@@ -3548,11 +3535,6 @@ async def transfer_agent_owner(
         return False
     await mirror_owner_onto_assignments(db, agent)
     await keep_former_owner_access(db, agent, former_owner_id, keep=keep_access)
-    if agent_audience(agent) != audience_before:
-        if deferred_unlink is not None:
-            deferred_unlink.append(agent)
-        else:
-            await unlink_agent_from_lost_holders(db, agent)
     return True
 
 

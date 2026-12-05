@@ -860,3 +860,75 @@ async def test_the_kill_switch_stops_dispatch(allowed, monkeypatch):
         monkeypatch.setattr(swi, "scheduling_enabled", lambda: False)
         assert await _tick(scratch.sessions) == 0
         assert (await _item(scratch.sessions, item_id)).status == "open"
+
+
+@pytest.mark.asyncio
+async def test_a_handover_its_owner_no_longer_reaches_gives_no_authority(allowed):
+    """The orchestrator hands work to a desk shared with its owner: unshared,
+    the handover stays configured and gives no authority over the desk's
+    one-off; shared back, it does again."""
+    async with scratch_database("swi", tables=ALL_TABLES, extensions=("vector",)) as scratch:
+        user, _own_desk, _conversation = await _seed(scratch.sessions)
+        async with scratch.sessions() as db:
+            alice = User(
+                id=uuid.uuid4(),
+                email=f"alice-{uuid.uuid4().hex[:6]}@example.com",
+                full_name="Alice",
+                hashed_password="x",
+                role="user",
+            )
+            db.add(alice)
+            await db.flush()
+            desk = Agent(
+                id=uuid.uuid4(),
+                name="Alice desk",
+                user_id=alice.id,
+                shared_user_ids=[str(user.id)],
+                shared_user_permissions={str(user.id): "read_only"},
+            )
+            orchestrator = Agent(
+                id=uuid.uuid4(),
+                name="Orchestrator",
+                user_id=user.id,
+                handover_agent_ids=[str(desk.id)],
+                handover_types={str(desk.id): "delegate"},
+            )
+            db.add_all([desk, orchestrator])
+            await db.commit()
+            desk_id, orchestrator_id = desk.id, orchestrator.id
+
+        async def _share(user_ids):
+            async with scratch.sessions() as db:
+                await db.execute(update(Agent).where(Agent.id == desk_id).values(shared_user_ids=user_ids))
+                await db.commit()
+
+        due = swi.parse_due_at((datetime.now(UTC) + timedelta(hours=2)).isoformat())
+        item = await swi.create_scheduled_work_item(
+            user_id=str(user.id),
+            agent_id=str(desk_id),
+            agent_name="Alice desk",
+            title="Desk retest",
+            due=due,
+            action=swi.build_action("instruction", prompt="Retest"),
+        )
+
+        await _share(None)
+        for change in (
+            swi.cancel_scheduled_work_item(item["id"], user_id=str(user.id), agent_id=str(orchestrator_id)),
+            swi.reschedule_scheduled_work_item(
+                item["id"],
+                swi.parse_due_at((datetime.now(UTC) + timedelta(hours=3)).isoformat()),
+                user_id=str(user.id),
+                agent_id=str(orchestrator_id),
+            ),
+        ):
+            assert await change is None
+        assert (await _item(scratch.sessions, item["id"])).status != "cancelled"
+        async with scratch.sessions() as db:
+            assert (await db.get(Agent, orchestrator_id)).handover_agent_ids == [str(desk_id)]
+
+        await _share([str(user.id)])
+        cancelled = await swi.cancel_scheduled_work_item(
+            item["id"], user_id=str(user.id), agent_id=str(orchestrator_id)
+        )
+        assert cancelled["status"] == "cancelled"
