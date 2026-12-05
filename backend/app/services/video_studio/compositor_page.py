@@ -468,6 +468,9 @@ const PREROLL_S = 0.4;
 const PREPLAY_S = 0.12;
 // How long a take that left the screen plays on, muted and hidden, before it pauses (`renderFrame`).
 const LEAVE_GRACE_MS = 250;
+// The share of a dissolve the scene coming in takes to settle in the preview, the scene left painted under it the rest
+// (`applyTransition`).
+const SETTLE_AT = 0.7;
 const READY_EVENTS = ['loadeddata', 'seeked', 'canplay', 'playing'];
 
 const mediaId = (key) => key + '\n' + (S.ids[key] || S.media[key]);
@@ -3025,8 +3028,14 @@ function applyTransition(prev, next, sc, t) {
       P.opacity = String(1 - swap); N.opacity = String(swap);
       break;
     }
-    default:
-      N.opacity = String(e); N.transform = `scale(${1.03 - 0.03 * e})`;
+    default: {
+      // In the preview the scene coming in settles (opaque, unscaled) by SETTLE_AT of the dissolve, the scene left still
+      // painted under it: a take turned opaque and untransformed changes how the browser composites its video, and done
+      // in the frame the scene left goes it drew a flat frame of the stage (#3507, PLAYER-BLINKS on f5408bea: crossfade
+      // flat at +0.22..+0.25 s of 0.3 s, 7 of 11 blinks). A render draws frame images: its dissolve is the whole ramp.
+      const q = S.media ? easeOf('move')(clamp(p / SETTLE_AT, 0, 1)) : e;
+      N.opacity = String(q); N.transform = q >= 1 ? 'none' : `scale(${1.03 - 0.03 * q})`;
+    }
   }
 }
 
