@@ -139,8 +139,9 @@ Add a bare model with the `Bare model` kind. A bare model receives each entry's 
 
 - `System prompt`: optional. Left empty, the model receives the entry alone, as in a chat window.
 - `Temperature`: optional, from 0 to 2. Left empty, the vendors' default, 1.
+- `JSON output`: off by default. On, the platform asks the provider for a JSON object, through the provider's JSON mode where it has one (OpenAI and OpenAI-compatible endpoints, LM Studio, Gemini; Anthropic and Bedrock have none), and scores the JSON in the answer without a code fence or text around it, as for an agent whose output format is JSON. Turn it on for a `STIX Bundle` or `Structured JSON` evaluation: off, a bundle wrapped in a ```` ```json ```` fence is scored as written, and scores 0 for its wrapping. It does not fix the content: a bundle with a wrong type or broken JSON still scores what it is worth. OpenAI's JSON mode needs the word JSON somewhere in the request: if the entries do not say it, say it in the system prompt, or the provider refuses each entry.
 
-Both are fixed once the bare model is added: to try another setup, add another bare model. Its runs are labeled `Bare model`. An evaluation with a bare model cannot be exported, and a placebo comparison or callback mode applies to agents only.
+These settings are fixed once the bare model is added: to try another setup, add another bare model. Its runs are labeled `Bare model`. An evaluation with a bare model cannot be exported, and a placebo comparison or callback mode applies to agents only.
 
 The model is reached through the providers the platform uses, not through a vendor's chat application, which adds its own instructions and tools: a bare model measures the model, not the application.
 

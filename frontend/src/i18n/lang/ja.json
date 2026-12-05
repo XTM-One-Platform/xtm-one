@@ -23193,5 +23193,8 @@
   "Only the first {count, plural, one {# result is} other {# results are}} listed; the counts above cover them all.": "最初の {count, plural, other {# 件}}の結果のみを表示しています。上の件数はすべての結果を対象としています。",
   "{entries, plural, one {# entry} other {# entries}}, {runs, number} with an agent run: the job trains on whole conversations, tool calls included ({turns, plural, one {# assistant turn} other {# assistant turns}}, {calls, plural, one {# tool call} other {# tool calls}}).": "エントリ {entries, plural, other {# 件}}のうち {runs, number} 件にエージェントの実行が含まれています。このジョブは、ツール呼び出しを含む会話全体で学習します（アシスタントのターン {turns, plural, other {# 件}}、ツール呼び出し {calls, plural, other {# 件}}）。",
   "{runs, plural, one {# agent run with its tool calls} other {# agent runs with their tool calls}}, of {rows, plural, one {# row} other {# rows}}": "{rows, plural, other {# 行}}のうち {runs, plural, other {# 件}}がツール呼び出しを含むエージェントの実行",
-  "Turns": "ターン"
+  "Turns": "ターン",
+  "JSON output": "JSON 出力",
+  "Asks the provider for a JSON object, through its JSON mode where it has one, and scores the JSON in the answer, without a code fence or text around it, as for an agent whose output format is JSON. Off, the answer is scored as the model wrote it.": "プロバイダーに JSON オブジェクトを要求し (JSON モードがあればそれを使用)、出力形式が JSON のエージェントと同様に、コードブロックや前後のテキストを除いた回答内の JSON を採点します。オフの場合、回答はモデルが書いたとおりに採点されます。",
+  "What JSON output changes": "JSON 出力で変わること"
 }
