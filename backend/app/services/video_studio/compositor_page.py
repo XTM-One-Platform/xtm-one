@@ -461,11 +461,10 @@ const WAKE_AFTER_S = 1.05;
 // together was never warmed for the second and came in 1.4 s late (#3507, boundary 7 on d4c368a0).
 const WAKE_EVERY_MS = 2000;
 const WAKE_MAX_MS = 250;
-// The last PREROLL_S before its scene a take built ahead is seeked PREPLAY_S before its first frame and held there,
-// paused; the last PREPLAY_S it plays from there, muted and hidden, so its decoder runs when the boundary shows it
-// (`preroll`; #3507, PLAYER-JITTER on d06cc2cf, played from 0.4 s ahead, and 7dd5bb40, played cold at the boundary).
+// The last PREROLL_S before its scene a take built ahead is held on its first frame, paused, and plays from the
+// boundary (`preroll`; #3507, PLAYER-JITTER on 7d7ea9e0: the takes seeked ahead and played from 0.12 s before their
+// scene cost 228 late frames and 55 jittery boundaries in 24 attempts, the takes held on their first frame 124 and 30).
 const PREROLL_S = 0.4;
-const PREPLAY_S = 0.12;
 // How long a take that left the screen plays on, muted and hidden, before it pauses (`renderFrame`).
 const LEAVE_GRACE_MS = 250;
 // How opaque the scene coming in gets in the preview while the scene left is still painted under it (`applyTransition`).
@@ -806,34 +805,24 @@ function readAhead(source, first) {
     }).catch(settle);
     setTimeout(settle, WAKE_MAX_MS);
   };
-  // `lead`: the seconds before its scene. Once per approach, every take is seeked PREPLAY_S before `first` (`holdAt`)
-  // and held there, paused; from PREPLAY_S before its scene it plays from where the clock puts it, so it comes on
-  // screen with its decoder running (`drive` finds it playing). Played from PREROLL_S ahead (d06cc2cf) it repeated 2.0
-  // frames per boundary; played cold at the boundary (7dd5bb40) the repeats peaked 0.1 s after it (#3507,
-  // PLAYER-JITTER, 24 attempts each). A take with no picture that far before `first` is held on it and played by
-  // `drive`: never played ahead of the clock (b27c0f41). Never played then paused back: on e57de62e that ran it backward.
+  // `lead`: the seconds before its scene. Once per approach, every take is held on `first`, paused, and `drive` plays
+  // it from the boundary. It is moved only when a warm-up left it off that frame (the tolerance of `prime`): a take on
+  // its first frame is not seeked again. Seeked 0.12 s before `first` and played from there, its seek decoded
+  // from the keyframe before while the scene left was playing, and the scene left presented its frames late through the
+  // boundary: the takes preplayed on 7d7ea9e0 cost 185 outgoing late frames, the ones held on their first frame 55
+  // (#3507, PLAYER-JITTER repeatAt, 24 attempts). Played from PREROLL_S ahead (d06cc2cf) it repeated 2.0 frames per
+  // boundary. Never played ahead of the clock (b27c0f41), never played then paused back (e57de62e ran it backward).
   source.prerollAt = -Infinity;
   source.holdAt = null;
   source.preroll = (lead) => {
     if (source.active || source.warming || !video.paused || video.seeking || video.readyState < 2) return;
     if (lead > PREROLL_S) return;
     const now = performance.now();
-    const hold = first - PREPLAY_S * S.rate;
-    if (lead <= PREPLAY_S) {
-      if (hold < 0) return;
-      const at = first - lead * S.rate;
-      source.warming = true;
-      source.warmUntil = now + (lead + 0.5) * 1000;
-      video.muted = true;
-      if (Math.abs(video.playbackRate - S.rate) > 0.01) video.playbackRate = S.rate;
-      if (Math.abs(video.currentTime - at) > 0.06) video.currentTime = at;
-      video.play().catch(() => { source.warming = false; });
-      return;
-    }
     if (now - source.prerollAt < WAKE_EVERY_MS) return;
     source.prerollAt = now;
-    source.holdAt = hold < 0 ? null : hold;
-    video.currentTime = hold < 0 ? first : hold;
+    source.holdAt = null;
+    const off = video.currentTime - first;
+    if (!source.seeked || off < -0.02 || off > 0.25) video.currentTime = first;
     source.seeked = true;
   };
   return source;
