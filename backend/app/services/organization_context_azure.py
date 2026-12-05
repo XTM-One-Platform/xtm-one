@@ -282,8 +282,10 @@ def graph_caller(token: str) -> Graph | None:
         return None
 
     async def call(query: str, subs: list[str], skip_token: str) -> tuple[dict[str, Any] | None, str]:
-        access = await az.get_arm_token(tenant_id, client_id, secret)
+        access, failure = await az.arm_token(tenant_id, client_id, secret)
         if not access:
+            if failure == az.MINT_UNREACHABLE:
+                return None, "Microsoft Entra (login.microsoftonline.com) could not be reached"
             return None, "the app registration's credentials were refused"
         async with egress_client(timeout=30) as http:
             resp, err = await safe_request(

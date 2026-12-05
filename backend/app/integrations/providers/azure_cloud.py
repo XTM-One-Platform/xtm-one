@@ -79,19 +79,43 @@ def _auth_error() -> str:
     )
 
 
+def _unreachable_error() -> str:
+    return (
+        "Error: Could not reach Microsoft Entra (login.microsoftonline.com). Check the network or the relay "
+        "group set in Route through."
+    )
+
+
+#: Why an ARM token could not be minted: the credentials were refused, or Entra was not reached.
+MINT_REFUSED = "refused"
+MINT_UNREACHABLE = "unreachable"
+#: HTTP statuses of the token endpoint that mean the credentials themselves were refused.
+_REFUSED_STATUSES = frozenset({400, 401, 403})
+
+
+def token_error(failure: str) -> str:
+    """The error naming the real cause of a token failure (``MINT_REFUSED`` or ``MINT_UNREACHABLE``)."""
+    return _unreachable_error() if failure == MINT_UNREACHABLE else _auth_error()
+
+
 def split_token(token: str) -> tuple[str, str, str]:
     """``(tenant_id, client_id, client_secret)`` of the compound token (empty parts when missing)."""
     tenant_id, client_id, secret = parse_compound_token(token or "", 3, greedy_last=True)
     return (tenant_id or "").strip(), (client_id or "").strip(), (secret or "").strip()
 
 
-async def get_arm_token(tenant_id: str, client_id: str, client_secret: str) -> str | None:
-    """An app-only Azure Resource Manager token (cached in-process), or ``None`` when refused."""
+async def arm_token(tenant_id: str, client_id: str, client_secret: str) -> tuple[str | None, str]:
+    """An app-only Azure Resource Manager token (cached in-process).
+
+    ``(token, "")`` or ``(None, failure)``: ``MINT_REFUSED`` when Entra refused the credentials
+    (HTTP 400/401/403, or a success without a token), ``MINT_UNREACHABLE`` on a transport error or any
+    other status (5xx, throttling), so the caller names the real cause.
+    """
     if not (tenant_id and client_id and client_secret):
-        return None
+        return None, MINT_REFUSED
     cache_key = app_token_cache_key("azure_cloud", tenant_id, client_id, client_secret, ARM_SCOPE)
     if cached := get_cached_app_token(cache_key):
-        return cached
+        return cached, ""
     url = f"https://login.microsoftonline.com/{quote(tenant_id, safe='')}/oauth2/v2.0/token"
     try:
         async with egress_client(timeout=15) as client:
@@ -109,11 +133,16 @@ async def get_arm_token(tenant_id: str, client_id: str, client_secret: str) -> s
             access = str(data.get("access_token") or "")
             if access:
                 set_cached_app_token(cache_key, access, data.get("expires_in"))
-            return access or None
+                return access, ""
+            return None, MINT_REFUSED
         logger.warning("Azure token request refused (HTTP %s)", resp.status_code)
-    except (httpx.HTTPError, ValueError) as exc:
+        return None, MINT_REFUSED if resp.status_code in _REFUSED_STATUSES else MINT_UNREACHABLE
+    except httpx.HTTPError as exc:
         logger.warning("Azure token request error: %s", format_exception_message(exc))
-    return None
+        return None, MINT_UNREACHABLE
+    except ValueError as exc:
+        logger.warning("Azure token answer unreadable: %s", format_exception_message(exc))
+        return None, MINT_UNREACHABLE
 
 
 def resource_id_ok(resource_id: str) -> bool:
@@ -175,9 +204,9 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
     async def _headers() -> tuple[dict[str, str] | None, str | None]:
         if err := _missing():
             return None, err
-        access = await get_arm_token(tenant_id, client_id, client_secret)
+        access, failure = await arm_token(tenant_id, client_id, client_secret)
         if not access:
-            return None, _auth_error()
+            return None, token_error(failure)
         return {"Authorization": f"Bearer {access}", "Accept": "application/json"}, None
 
     async def _call(
@@ -608,9 +637,9 @@ async def validate_connection(tenant_id: str, client_id: str, client_secret: str
     """Mint an ARM token and list the subscriptions it reaches (Test Connection)."""
     if not (tenant_id and client_id and client_secret):
         return False, "Set the tenant ID, client ID and client secret of the app registration."
-    access = await get_arm_token(tenant_id, client_id, client_secret)
+    access, failure = await arm_token(tenant_id, client_id, client_secret)
     if not access:
-        return False, _auth_error().removeprefix("Error: ")
+        return False, token_error(failure).removeprefix("Error: ")
     async with egress_client(timeout=_TIMEOUT) as client:
         resp, err = await safe_request(
             client,

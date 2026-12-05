@@ -56,10 +56,10 @@ def router(monkeypatch: pytest.MonkeyPatch) -> Any:
         r = Router(answers)
         monkeypatch.setattr(azure, "safe_request", r)
 
-        async def token(*_a: Any) -> str:
-            return "arm-token"
+        async def token(*_a: Any) -> tuple[str, str]:
+            return "arm-token", ""
 
-        monkeypatch.setattr(azure, "get_arm_token", token)
+        monkeypatch.setattr(azure, "arm_token", token)
         return r
 
     return install
@@ -112,6 +112,60 @@ async def test_missing_credentials_named() -> None:
     executor = CallableToolExecutor()
     azure.build_tools("||client-1||", executor)
     assert "tenant ID, client ID and client secret" in await _run(executor, "list_azure_subscriptions")
+
+
+class _TokenClient:
+    """An egress client whose token POST answers ``status`` or raises ``error``."""
+
+    def __init__(self, status: int = 200, body: Any = None, error: Exception | None = None) -> None:
+        self.status, self.body, self.error = status, body, error
+
+    async def __aenter__(self) -> _TokenClient:
+        return self
+
+    async def __aexit__(self, *_a: Any) -> None:
+        return None
+
+    async def post(self, url: str, **_kwargs: Any) -> httpx.Response:
+        if self.error is not None:
+            raise self.error
+        return httpx.Response(self.status, json=self.body or {}, request=httpx.Request("POST", url))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("client", "expected"),
+    [
+        (_TokenClient(401, {"error": "invalid_client"}), azure.MINT_REFUSED),
+        (_TokenClient(400, {"error": "unauthorized_client"}), azure.MINT_REFUSED),
+        (_TokenClient(error=httpx.ConnectError("no route to host")), azure.MINT_UNREACHABLE),
+        (_TokenClient(503, {}), azure.MINT_UNREACHABLE),
+    ],
+)
+async def test_token_failure_names_its_cause(
+    monkeypatch: pytest.MonkeyPatch, client: _TokenClient, expected: str
+) -> None:
+    monkeypatch.setattr(azure, "egress_client", lambda **_kw: client)
+    tenant = f"tenant-{expected}-{client.status}-{id(client)}"
+    access, failure = await azure.arm_token(tenant, "client-1", "secret-1")
+    assert access is None and failure == expected
+    ok, message = await azure.validate_connection(tenant, "client-1", "secret-1")
+    assert not ok
+    if expected == azure.MINT_UNREACHABLE:
+        assert message.startswith("Could not reach Microsoft Entra (login.microsoftonline.com)")
+        assert "client secret" not in message
+    else:
+        assert "refused the app registration's credentials" in message
+
+
+@pytest.mark.asyncio
+async def test_tool_names_unreachable_entra(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def token(*_a: Any) -> tuple[None, str]:
+        return None, azure.MINT_UNREACHABLE
+
+    monkeypatch.setattr(azure, "arm_token", token)
+    out = await _run(_tools(), "list_azure_subscriptions")
+    assert "Could not reach Microsoft Entra" in out and "Route through" in out
 
 
 @pytest.mark.asyncio
