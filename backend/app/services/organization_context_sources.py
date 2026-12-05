@@ -61,6 +61,7 @@ DISPLAY_NAMES: dict[str, str] = {
     "tanium": "Tanium",
     "sentinelone": "SentinelOne",
     "servicenow": "ServiceNow",
+    "wiz": "Wiz",
 }
 #: The kinds of source, in the order the table lists them.
 KINDS: tuple[str, ...] = ("platform", "agent", "csv", "api", "manual")

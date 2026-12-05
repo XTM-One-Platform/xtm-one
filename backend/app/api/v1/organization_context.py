@@ -2409,7 +2409,17 @@ class ImportSourcesResponse(BaseModel):
 class ImportRequest(BaseModel):
     section: Literal["assets", "asset_groups", "software", "primary_assets", "pirs"]
     source: Literal[
-        "openaev", "opencti", "opencrq", "intune", "defender", "tanium", "crowdstrike", "servicenow", "github", "gitlab"
+        "openaev",
+        "opencti",
+        "opencrq",
+        "intune",
+        "defender",
+        "tanium",
+        "crowdstrike",
+        "servicenow",
+        "github",
+        "gitlab",
+        "wiz",
     ]
     filters: dict[str, Any] = {}
     #: The asset type of the batch, for a source without a type taxonomy (OpenCTI Systems).
@@ -2476,7 +2486,17 @@ class ImportFilterOptionsResponse(BaseModel):
 async def list_organization_import_options(
     section: Literal["assets", "asset_groups", "software", "primary_assets", "pirs"],
     source: Literal[
-        "openaev", "opencti", "opencrq", "intune", "defender", "tanium", "crowdstrike", "servicenow", "github", "gitlab"
+        "openaev",
+        "opencti",
+        "opencrq",
+        "intune",
+        "defender",
+        "tanium",
+        "crowdstrike",
+        "servicenow",
+        "github",
+        "gitlab",
+        "wiz",
     ],
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(require_admin),
@@ -2606,6 +2626,7 @@ class OrganizationSyncRequest(BaseModel):
         "servicenow",
         "github",
         "gitlab",
+        "wiz",
         "",
     ] = ""
     filters: dict[str, Any] = {}

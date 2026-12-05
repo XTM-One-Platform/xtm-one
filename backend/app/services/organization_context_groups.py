@@ -179,6 +179,13 @@ async def read_groups(db: Any, user_id: str, source: str, filters: dict[str, Any
             if not token:
                 return GroupRead(error=f"{INTUNE}: {reason}")
             return await read_intune_groups(token, filters, limit=limit)
+        if source == "wiz":
+            from app.services import organization_context_wiz as wiz
+
+            token, reason = await wiz.credential(db, user_id)
+            if not token:
+                return GroupRead(error=f"{source}: {reason}")
+            return await wiz.read_groups(token, filters, limit=limit)
         from app.services import organization_context_endpoints as endpoints
 
         token, reason = await endpoints.credential(db, user_id, source)

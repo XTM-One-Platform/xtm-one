@@ -49,6 +49,11 @@ export const FILTER_LABELS = {
   ci_class: "CI class",
   operational_status: "Operational status",
   query: "Encoded query",
+  // Wiz cloud workloads (#3925).
+  entity_type: "Resource type",
+  cloud_platform: "Cloud platform",
+  subscription: "Cloud account",
+  project: "Wiz project",
 } as const;
 export type FilterKey = keyof typeof FILTER_LABELS;
 
@@ -107,6 +112,17 @@ export function keepsSourceOrder(key: string): boolean {
 /** ServiceNow's CMDB hardware classes a sync may read. @i18n-keys */
 const CI_CLASS_LABELS = { cmdb_ci_computer: "Computers", cmdb_ci_server: "Servers", cmdb_ci_hardware: "All hardware", cmdb_ci_netgear: "Network gear" } as const;
 
+/** The Wiz graph entity types a sync may read (#3925). @i18n-keys */
+const ENTITY_TYPE_LABELS = {
+  VIRTUAL_MACHINE: "Virtual machines",
+  CONTAINER: "Containers",
+  CONTAINER_IMAGE: "Container images",
+  KUBERNETES_CLUSTER: "Kubernetes clusters",
+  SERVERLESS: "Serverless functions",
+  BUCKET: "Storage buckets",
+  DATABASE: "Databases",
+} as const;
+
 /** The filters whose values are ids of the source (labels, markings, authors, groups, tags, PIRs, tenant): counted, never printed. */
 const ID_FILTERS: ReadonlySet<string> = new Set(["labels", "markings", "created_by", "creator", "asset_groups", "tags", "pir_ids", "tenant_id"]);
 
@@ -139,6 +155,7 @@ export function filterValueLabel(t: Translate, key: string, value: string): stri
   if (MICROSOFT_WORDED.has(key) && lower in MICROSOFT_VALUE_LABELS) return t(MICROSOFT_VALUE_LABELS[lower as keyof typeof MICROSOFT_VALUE_LABELS]);
   if (key === "operational_status" && value in OPERATIONAL_STATUS_LABELS) return t(OPERATIONAL_STATUS_LABELS[value as keyof typeof OPERATIONAL_STATUS_LABELS]);
   if (key === "ci_class" && value in CI_CLASS_LABELS) return t(CI_CLASS_LABELS[value as keyof typeof CI_CLASS_LABELS]);
+  if (key === "entity_type" && value in ENTITY_TYPE_LABELS) return t(ENTITY_TYPE_LABELS[value as keyof typeof ENTITY_TYPE_LABELS]);
   if (key === "last_seen_days" && /^\d+$/.test(value)) return t("{count, plural, one {Within # day} other {Within # days}}", { count: Number(value) });
   if (key in SWITCH_VALUE_LABELS) return t(SWITCH_VALUE_LABELS[key as keyof typeof SWITCH_VALUE_LABELS]);
   if (key === "link_supporting_assets") return linkOptionOn({ link_supporting_assets: value }) ? t("On") : t("Off");

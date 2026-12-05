@@ -23243,5 +23243,21 @@
   "Asks the provider for a JSON object, through its JSON mode where it has one, and scores the JSON in the answer, without a code fence or text around it, as for an agent whose output format is JSON. Off, the answer is scored as the model wrote it.": "Asks the provider for a JSON object, through its JSON mode where it has one, and scores the JSON in the answer, without a code fence or text around it, as for an agent whose output format is JSON. Off, the answer is scored as the model wrote it.",
   "What JSON output changes": "What JSON output changes",
   "For training": "For training",
-  "Built from agent runs for training: its entries copy those evaluations already score, so evaluating it would score a model on what it was trained on. No evaluation can link it.": "Built from agent runs for training: its entries copy those evaluations already score, so evaluating it would score a model on what it was trained on. No evaluation can link it."
+  "Built from agent runs for training: its entries copy those evaluations already score, so evaluating it would score a model on what it was trained on. No evaluation can link it.": "Built from agent runs for training: its entries copy those evaluations already score, so evaluating it would score a model on what it was trained on. No evaluation can link it.",
+  "Resource type": "Resource type",
+  "Cloud platform": "Cloud platform",
+  "Cloud account": "Cloud account",
+  "Wiz project": "Wiz project",
+  "Virtual machines": "Virtual machines",
+  "Containers": "Containers",
+  "Container images": "Container images",
+  "Kubernetes clusters": "Kubernetes clusters",
+  "Serverless functions": "Serverless functions",
+  "Storage buckets": "Storage buckets",
+  "Databases": "Databases",
+  "The Wiz resource type: virtual machine, container, container image, Kubernetes cluster, serverless function, bucket or database": "The Wiz resource type: virtual machine, container, container image, Kubernetes cluster, serverless function, bucket or database",
+  "Internet-facing when Wiz says the resource is reachable from the internet": "Internet-facing when Wiz says the resource is reachable from the internet",
+  "The resource type, cloud platform, region, cloud account and the cloud tags": "The resource type, cloud platform, region, cloud account and the cloud tags",
+  "The cloud's own resource ID (ARN, Azure or GCP ID), kept across a rename": "The cloud's own resource ID (ARN, Azure or GCP ID), kept across a rename",
+  "The technologies Wiz detected on the workload, version unknown when Wiz gives none": "The technologies Wiz detected on the workload, version unknown when Wiz gives none"
 }
