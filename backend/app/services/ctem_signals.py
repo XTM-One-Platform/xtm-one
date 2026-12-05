@@ -94,6 +94,7 @@ PROVIDER_NAMES: dict[str, str] = {
     "opencti": "OpenCTI",
     "opencrq": "OpenCRQ",
     "aikido": "Aikido Security",
+    "wiz": "Wiz",
     "manual": "Manual",
 }
 

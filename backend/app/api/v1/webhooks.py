@@ -208,6 +208,9 @@ from app.integrations.providers.rydoo.webhooks import trigger_event as rydoo_tri
 from app.integrations.providers.spendesk.webhooks import SIGNATURE_HEADER as SPENDESK_SIGNATURE_HEADER
 from app.integrations.providers.spendesk.webhooks import event_key as spendesk_event_key
 from app.integrations.providers.spendesk.webhooks import verify_signature as verify_spendesk_signature
+from app.integrations.providers.wiz_webhooks import TOKEN_HEADER as WIZ_TOKEN_HEADER
+from app.integrations.providers.wiz_webhooks import event_key as wiz_event_key
+from app.integrations.providers.wiz_webhooks import is_wiz_delivery
 from app.models.agent import Agent
 from app.models.assignment import (
     Assignment,
@@ -2242,6 +2245,11 @@ def _extract_event_key(request: Request, payload: dict) -> str:
         if spendesk_key:
             return spendesk_key
 
+    # Wiz Automation Rule (#3925): the token header and a Wiz object; the key is
+    # wiz_<object>_<trigger> (wiz_issue_created, wiz_vulnerability_finding_resolved).
+    if is_wiz_delivery(request.headers, payload):
+        return wiz_event_key(payload)
+
     # Generic / OpenCTI
     return payload.get("type", payload.get("action", "unknown"))
 
@@ -2277,6 +2285,8 @@ def _generic_webhook_event_key(payload: object, request: Request) -> object:
         return rydoo_trigger_event(payload["eventType"])
     if request.headers.get(SPENDESK_SIGNATURE_HEADER) and spendesk_event_key(payload):
         return spendesk_event_key(payload)
+    if is_wiz_delivery(request.headers, payload):
+        return wiz_event_key(payload)  # type: ignore[arg-type]
     gh_action = payload.get("action", "") if isinstance(payload, dict) else ""
     gh_event = request.headers.get("X-GitHub-Event", "")
     return f"{gh_event}.{gh_action}" if gh_event else gh_action
@@ -2618,6 +2628,7 @@ def _verify_signature(
     spendesk_sig = request.headers.get(SPENDESK_SIGNATURE_HEADER, "")
     opencti_token = request.headers.get("X-OpenCTI-Token", "")
     openaev_token = request.headers.get(_OPENAEV_HEADER, "")
+    wiz_token = request.headers.get(WIZ_TOKEN_HEADER, "")
 
     # HubSpot signatures (any version present → use the dedicated verifier)
     hs_sig = (
@@ -2674,6 +2685,11 @@ def _verify_signature(
             raise HTTPException(
                 status_code=401, detail="Invalid OpenAEV webhook token"
             )
+    elif wiz_token:
+        # A Wiz Automation Rule webhook sends the integration's webhook_secret
+        # as a custom header the administrator adds (#3925).
+        if not timing_safe_header_eq(wiz_token, secret):
+            raise HTTPException(status_code=401, detail="Invalid Wiz webhook token")
     else:
         generic_sig = request.headers.get("X-Signature", "")
         if generic_sig:

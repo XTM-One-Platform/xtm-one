@@ -23277,5 +23277,9 @@
   "Only resources of these cloud accounts, separated by commas. Empty: every account Wiz scans.": "Only resources of these cloud accounts, separated by commas. Empty: every account Wiz scans.",
   "The AWS account, Azure subscription or GCP project ID, as Wiz names it.": "The AWS account, Azure subscription or GCP project ID, as Wiz names it.",
   "Only resources of this Wiz project. Empty: every project the service account sees.": "Only resources of this Wiz project. Empty: every project the service account sees.",
-  "The ID of a Wiz project, from its URL in Wiz.": "The ID of a Wiz project, from its URL in Wiz."
+  "The ID of a Wiz project, from its URL in Wiz.": "The ID of a Wiz project, from its URL in Wiz.",
+  "A Wiz automation rule reports a vulnerability finding on a cloud workload": "A Wiz automation rule reports a vulnerability finding on a cloud workload",
+  "A Wiz automation rule reports a cloud configuration finding": "A Wiz automation rule reports a cloud configuration finding",
+  "A Wiz automation rule reports a cloud resource exposed to the internet": "A Wiz automation rule reports a cloud resource exposed to the internet",
+  "A Wiz automation rule reports a secret on a cloud workload": "A Wiz automation rule reports a secret on a cloud workload"
 }

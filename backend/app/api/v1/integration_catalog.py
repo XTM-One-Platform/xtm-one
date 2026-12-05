@@ -5385,6 +5385,10 @@ PROVIDER_CATALOG = {
                 "/graphql)"
             ),
             "client_id": "Wiz service account client ID",
+            "webhook_secret": (
+                "Webhook token (optional - for Wiz Automation Rule deliveries; add it in Wiz as "
+                "the custom header X-Wiz-Webhook-Token)"
+            ),
         },
         "setup_guide": {
             "title": "Wiz Service Account Setup",

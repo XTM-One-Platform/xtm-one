@@ -99,6 +99,14 @@ CODE_SCANNING_OPEN_EVENTS: tuple[str, ...] = (
 )
 CODE_SCANNING_CLOSING_EVENTS: tuple[str, ...] = ("code_scanning_alert.fixed", "code_scanning_alert.closed_by_user")
 
+#: #3925: the Wiz Automation Rule deliveries that record (or re-sight) a signal, by object
+#: (``integrations/providers/wiz_webhooks.event_key``). A resolved, rejected or deleted one closes.
+_WIZ_OPENING = ("created", "reopened", "updated")
+WIZ_VULNERABILITY_EVENTS: tuple[str, ...] = tuple(f"wiz_vulnerability_finding_{t}" for t in _WIZ_OPENING)
+WIZ_SECRET_EVENTS: tuple[str, ...] = tuple(f"wiz_secret_finding_{t}" for t in _WIZ_OPENING)
+WIZ_ISSUE_EVENTS: tuple[str, ...] = tuple(f"wiz_issue_{t}" for t in _WIZ_OPENING)
+WIZ_CONFIGURATION_EVENTS: tuple[str, ...] = tuple(f"wiz_configuration_finding_{t}" for t in _WIZ_OPENING)
+
 #: The declarative table. Event keys are the ones the webhook routes compute.
 LISTENERS: tuple[Listener, ...] = (
     Listener("opencti", ("create", "update"), ("vulnerability",), "new_vulnerability", "world", "vulnerability"),
@@ -159,6 +167,15 @@ LISTENERS: tuple[Listener, ...] = (
     # CTEM-29: an account or an address a leak source wrote into OpenCTI (path 10, the identity
     # as subject). Only the login or address and the disabled flag are kept, never a secret.
     Listener("opencti", ("create", "update"), ("user-account", "email-addr"), "credential_leak", "world", "identity"),
+    # #3925: Wiz Automation Rule deliveries, off until an administrator switches each source on.
+    # An open vulnerability finding on a workload (path 1, the CVE joins OpenCTI's subject; the
+    # fixed version keys an upgrade case), a secret finding (path 10, never the secret), a toxic
+    # combination with internet exposure (path 5), a cloud configuration finding (path 3). A threat
+    # detection issue is an incident, never an exposure: no row records it.
+    Listener("wiz", WIZ_VULNERABILITY_EVENTS, (), "new_vulnerability", "inside", "vulnerability", "vulnerability"),
+    Listener("wiz", WIZ_SECRET_EVENTS, (), "credential_leak", "world", "asset", "secret"),
+    Listener("wiz", WIZ_ISSUE_EVENTS, ("exposure",), "new_exposure", "outside", "asset", "exposure"),
+    Listener("wiz", WIZ_CONFIGURATION_EVENTS, (), "code_flaw", "inside", "asset", "configuration"),
 )
 
 
@@ -943,11 +960,105 @@ def _github_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any] 
     return _dependabot_signal(row, payload)
 
 
+#: #3925: the Wiz resource keys copied to ``evidence.assets``: its graph id (the inventory row's
+#: external id, ``organization_context_wiz.asset_row``), its cloud id and its name.
+_WIZ_RESOURCE_ASSET_KEYS = ("id", "providerUniqueId", "externalId", "name")
+#: Issue fields saying the resource answers from the internet (a toxic combination with public exposure).
+_WIZ_EXPOSURE_WORDS = ("internet", "public", "exposed", "exposure")
+
+
+def _wiz_resource(payload: Mapping[str, Any], body: Mapping[str, Any]) -> dict[str, Any]:
+    for value in (payload.get("resource"), body.get("resource"), body.get("entitySnapshot"), body.get("vulnerableAsset")):
+        if isinstance(value, dict) and value:
+            return value
+    return {}
+
+
+def wiz_object_id(payload: Mapping[str, Any]) -> str:
+    """The id of the Wiz issue or finding a delivery is about, empty when it names none."""
+    from app.integrations.providers.wiz_webhooks import wiz_object
+
+    part, body = wiz_object(payload)
+    if not part or part == "resource":
+        return ""
+    return _text(body.get("id"))
+
+
+def _wiz_is_exposure(body: Mapping[str, Any]) -> bool:
+    """A Wiz issue that says its resource is reachable from the internet (never a threat detection)."""
+    if _text(body.get("type")).upper() == "THREAT_DETECTION":
+        return False
+    control = body.get("sourceRule") if isinstance(body.get("sourceRule"), dict) else {}
+    text = " ".join(_text(v).lower() for v in (body.get("title"), body.get("name"), control.get("name")))
+    return any(word in text for word in _WIZ_EXPOSURE_WORDS)
+
+
+def _wiz_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any] | None:
+    from app.integrations.providers.wiz_webhooks import trigger_type, wiz_object
+
+    part, body = wiz_object(payload)
+    if not part or part == "resource":
+        return None
+    if "exposure" in row.object_types and not _wiz_is_exposure(body):
+        return None
+    external_id = _text(body.get("id"))
+    resource = _wiz_resource(payload, body)
+    resource_name = _text(resource.get("name"))
+    assets = [_text(resource.get(k)) for k in _WIZ_RESOURCE_ASSET_KEYS if _text(resource.get(k))]
+    evidence: dict[str, Any] = {"event": f"{part}.{trigger_type(payload)}"}
+    if assets:
+        evidence["assets"] = list(dict.fromkeys(assets))
+    for key, out in (("severity", "severity"), ("status", "status"), ("type", "type")):
+        if _text(body.get(key)):
+            evidence[out] = _text(body.get(key))
+    for key in ("cloudPlatform", "subscriptionExternalId", "region", "type"):
+        if _text(resource.get(key)):
+            evidence[f"resource_{key}" if key == "type" else key] = _text(resource.get(key))
+    url = _text(body.get("url") or body.get("portalUrl"))
+    if url:
+        evidence["url"] = url
+    if row.trigger_path == "new_vulnerability":
+        cve = first_cve(body.get("name")) or first_cve(body.get("CVEDescription"))
+        if not cve:
+            return None
+        evidence["cve_id"] = cve.upper()
+        for key, out in (("detailedName", "package"), ("version", "installed_version")):
+            if _text(body.get(key)):
+                evidence[out] = _text(body.get(key))
+        fixed = _text(body.get("fixedVersion"))
+        if fixed:
+            evidence["fixed_version"] = fixed
+        ref = cve.upper()
+        label = f"{cve.upper()} on {resource_name}" if resource_name else cve.upper()
+    elif row.trigger_path == "credential_leak":
+        # The secret is never read: its type, path and the resource only.
+        for key, out in (("type", "secret_type"), ("path", "path")):
+            if _text(body.get(key)):
+                evidence[out] = _text(body.get(key))
+        evidence.pop("type", None)
+        ref = resource_name or _text(resource.get("id"))
+        label = f"{_text(body.get('name')) or 'Secret'} on {ref}" if ref else None
+    else:
+        rule = next((r for r in (body.get("rule"), body.get("sourceRule")) if isinstance(r, dict)), {})
+        title = _text(body.get("title") or body.get("name") or rule.get("name"))
+        ref = resource_name or _text(resource.get("id"))
+        label = f"{title} on {ref}" if title and ref else (title or None)
+    if not ref and not external_id:
+        return None
+    return {
+        "external_id": external_id or None,
+        "ref": ref or f"wiz {part} {external_id}",
+        "label": label,
+        "evidence": evidence,
+    }
+
+
 _EXTRACTORS: dict[str, Callable[[Listener, Mapping[str, Any]], dict[str, Any] | None]] = {
     "opencti": _opencti_signal,
     "aikido": _aikido_signal,
     "openaev": _openaev_signal,
     "github": _github_signal,
+    "wiz": _wiz_signal,
 }
 
 
@@ -1007,6 +1118,13 @@ async def note_event(
         # #2436: a resolved secret or a fixed code alert closes the members its signal holds.
         await _close_at_source(provider, scanning_alert_id(payload))
         return False
+    if provider == "wiz":
+        from app.integrations.providers.wiz_webhooks import is_closing
+
+        if is_closing(event_key):
+            # #3925: a resolved, rejected or deleted Wiz finding or issue closes the members it opened.
+            await _close_at_source(provider, wiz_object_id(payload))
+            return False
     found = match(provider, event_key, payload)
     if found is None:
         return False
