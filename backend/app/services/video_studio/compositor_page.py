@@ -696,9 +696,26 @@ function nearestPainted(spans, t) {
   return null;
 }
 
+// A take on screen that settled behind or ahead of the time map by more than NUDGE_GAP_S is moved there once, at most
+// every NUDGE_EVERY_MS, and never in its first NUDGE_AFTER_MS (past the 0.7 s a boundary is judged over, so the move is
+// no seek at a scene change): a take starts a little behind the sound (its play
+// start-up) and, under the half-second catch-up, stayed there for its whole scene (#3507, PLAYER-METRICS on 204af758:
+// voice drift 0.112 s and bed 0.101 s held mid-scene, 0.5..0.7 s past the boundary, every incoming take played on its
+// frame). NUDGE_LEAD_S puts it that far ahead, the time its seek takes while the sound plays on.
+const NUDGE_GAP_S = 0.06;
+const NUDGE_AFTER_MS = 750;
+const NUDGE_EVERY_MS = 3000;
+const NUDGE_LEAD_S = 0.03;
+const takeStarted = new WeakMap();
+const takeNudged = new WeakMap();
+function nudgeDue(video, now) {
+  const started = takeStarted.get(video);
+  return started !== undefined && now - started >= NUDGE_AFTER_MS && now - (takeNudged.get(video) ?? -Infinity) >= NUDGE_EVERY_MS;
+}
+
 // A video at the source time `t`: playing at the time map's rate, never pulled in by its speed (#3507: a pulled
-// speed is seen and heard as the film slowing down and speeding up), moved only past a gap of half a second;
-// paused, seeked exactly (the frame drawn waits for the seek of the one it shows).
+// speed is seen and heard as the film slowing down and speeding up), moved past a gap of half a second, or once
+// settled past NUDGE_GAP_S (`nudgeDue`); paused, seeked exactly (the frame drawn waits for the seek of the one it shows).
 function drive(source, video, t, rate, audible, shown) {
   if (S.playing && rate > 0) {
     const base = rate * S.rate;
@@ -708,10 +725,17 @@ function drive(source, video, t, rate, audible, shown) {
     video.muted = S.muted || !audible;
     video.volume = clamp(source.volume * envelopeAt(source.duck, S.T), 0, 1);
     if (!video.seeking && Math.abs(gap) > 0.5) video.currentTime = t;
+    else if (!video.seeking && !video.paused && video === source.video && Math.abs(gap) > NUDGE_GAP_S) {
+      const now = performance.now();
+      if (nudgeDue(video, now)) { takeNudged.set(video, now); video.currentTime = t + NUDGE_LEAD_S * base; }
+    }
     // The take of a scene starting to play is `fresh` until it presents its first frame from there (`applyTransition`).
     if (video.paused && video === source.video) startFresh(source, video);
     // A browser that refuses sound without a gesture still plays it silent.
-    if (video.paused) video.play().catch(() => { video.muted = true; video.play().catch(() => {}); });
+    if (video.paused) {
+      takeStarted.set(video, performance.now());
+      video.play().catch(() => { video.muted = true; video.play().catch(() => {}); });
+    }
   } else {
     if (!video.paused) video.pause();
     if (Math.abs(video.currentTime - t) > 0.02) { video.currentTime = t; if (shown) S.loads.push(seeked(video)); }
