@@ -8570,8 +8570,8 @@ export interface AnswerSheetEntry {
 /**
  * A subject an evaluation defines itself (#2508). A `bare_model` runs once per
  * model of the evaluation: each entry's prompt and files, its own system prompt
- * when set, no persona, tool, knowledge base or memory. Its system prompt and
- * temperature are fixed at creation.
+ * when set, no persona, tool, knowledge base or memory. Its system prompt,
+ * temperature and output format are fixed at creation.
  */
 export interface EvaluationExternalSubject {
   id: string;
@@ -8581,6 +8581,12 @@ export interface EvaluationExternalSubject {
   system_prompt: string | null;
   /** `null`: the vendors' default, 1.0. */
   temperature: number | null;
+  /**
+   * `json`: JSON asked of the provider (its JSON mode, where it has one) and the
+   * answer delivered as an agent declared as a JSON producer delivers it.
+   * `null`: text, the answer as the model wrote it.
+   */
+  output_format?: "json" | null;
   tags?: Record<string, string> | null;
   is_baseline?: boolean;
 }

@@ -2419,6 +2419,13 @@ class BaseLLMProvider(ABC):
     # ``app.services.structured_output``.
     supports_streaming_structured_output: bool = False
 
+    # The ``structured_output`` value that asks this provider for a JSON
+    # answer of any shape (JSON mode, no schema), or ``None`` when it has no
+    # such mode: a schema-less request is not grammar-constrained there.
+    # Read through ``structured_output.build_native_json_mode``; sent only
+    # where ``supports_streaming_structured_output`` holds.
+    native_json_mode: dict[str, object] | None = None
+
     # Whether ``chat_stream()`` / ``chat_stream_with_tools()`` accept an
     # ``on_stream_reset`` callback: awaited before an answer that already
     # streamed to the caller is produced again from the start (the failover

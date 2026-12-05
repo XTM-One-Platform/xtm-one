@@ -23238,5 +23238,8 @@
   "Plan a training job: its objective, priority, planned start and acceptance verdict make each card self-contained, for a person or for an agent woken by the training_job events.": "Planifique un trabajo de entrenamiento: su objetivo, prioridad, inicio previsto y veredicto de aceptación hacen que cada tarjeta sea autónoma, para una persona o para un agente despertado por los eventos training_job.",
   "By stage": "Por etapa",
   "By runner": "Por runner",
-  "Planning": "Planificación"
+  "Planning": "Planificación",
+  "JSON output": "Salida JSON",
+  "Asks the provider for a JSON object, through its JSON mode where it has one, and scores the JSON in the answer, without a code fence or text around it, as for an agent whose output format is JSON. Off, the answer is scored as the model wrote it.": "Pide al proveedor un objeto JSON, mediante su modo JSON si lo tiene, y puntúa el JSON de la respuesta, sin bloque de código ni texto alrededor, como para un agente cuyo formato de salida es JSON. Desactivada, la respuesta se puntúa tal como la escribió el modelo.",
+  "What JSON output changes": "Qué cambia la salida JSON"
 }

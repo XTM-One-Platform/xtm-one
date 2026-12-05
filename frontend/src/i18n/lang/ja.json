@@ -23238,5 +23238,8 @@
   "Plan a training job: its objective, priority, planned start and acceptance verdict make each card self-contained, for a person or for an agent woken by the training_job events.": "トレーニングジョブを計画しましょう。目的、優先度、開始予定、受け入れ判定により、各カードは人にも training_job イベントで起動したエージェントにも自己完結したものになります。",
   "By stage": "ステージ別",
   "By runner": "ランナー別",
-  "Planning": "計画"
+  "Planning": "計画",
+  "JSON output": "JSON 出力",
+  "Asks the provider for a JSON object, through its JSON mode where it has one, and scores the JSON in the answer, without a code fence or text around it, as for an agent whose output format is JSON. Off, the answer is scored as the model wrote it.": "プロバイダーに JSON オブジェクトを要求し (JSON モードがあればそれを使用)、出力形式が JSON のエージェントと同様に、コードブロックや前後のテキストを除いた回答内の JSON を採点します。オフの場合、回答はモデルが書いたとおりに採点されます。",
+  "What JSON output changes": "JSON 出力で変わること"
 }

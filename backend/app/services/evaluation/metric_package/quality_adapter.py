@@ -461,16 +461,20 @@ def run_quality(
 
 #: Added to the reason of a 0 the answer's wrapping caused: scoring stays strict,
 #: since a consumer of the agent's answer parses it strictly too, but says why and what to
-#: change. Only the JSON family can extract its answer (``extraction.spec``).
+#: change. Only the JSON family can extract its answer (``extraction.spec``). Each names
+#: the remedy of every subject that answers in JSON: an agent's output format, and a bare
+#: model's, chosen when it is added (a bare model's setup never changes afterwards).
 WRAPPED_JSON_HINTS: Final[Mapping[str, str]] = {
     STRUCTURED_JSON: (
         "The answer holds valid JSON inside a code fence or surrounding text, and is "
         "scored as written. Declare the agent's output format as JSON, or start its "
-        "extractor with 'Find JSON in text'."
+        "extractor with 'Find JSON in text'. For a bare model, add it again with "
+        "JSON output."
     ),
     STIX_BUNDLE: (
         "The answer holds a valid JSON bundle inside a code fence or surrounding text, and "
-        "is scored as written. Declare the agent's output format as JSON."
+        "is scored as written. Declare the agent's output format as JSON. For a bare "
+        "model, add it again with JSON output."
     ),
 }
 
