@@ -253,6 +253,15 @@ BUILTIN_GROUP_ALIASES: dict[str, tuple[str, tuple[str, ...]]] = {
             "read_github_file",
             "preview_github_dataset_conversion",
             "import_github_dataset",
+            "list_training_plan",
+            "get_training_job",
+            "next_training_job",
+            "plan_training_job",
+            "update_training_plan",
+            "start_training_job",
+            "cancel_training_job",
+            "rerun_training_job",
+            "deliver_training_job",
         ),
     ),
     "fleets": (
@@ -342,6 +351,16 @@ PLATFORM_ADMIN_FUNCTIONS: frozenset[str] = frozenset(
         "read_github_file",
         "preview_github_dataset_conversion",
         "import_github_dataset",
+        # The Training planning board: training jobs are an administrator's (dev-docs/training.md).
+        "list_training_plan",
+        "get_training_job",
+        "next_training_job",
+        "plan_training_job",
+        "update_training_plan",
+        "start_training_job",
+        "cancel_training_job",
+        "rerun_training_job",
+        "deliver_training_job",
     }
 )
 

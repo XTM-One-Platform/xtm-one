@@ -14,8 +14,9 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 */
 
 /**
- * Evaluations > Training (#3428): fine-tuning jobs, and the trainer on each
- * runner. Contract: `dev-docs/training.md`.
+ * Evaluations > Training (#3428): fine-tuning jobs, their planning board (by
+ * stage or by runner), and the trainer on each runner. Contract:
+ * `dev-docs/training.md`.
  */
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -27,15 +28,18 @@ import { Card, CardContent } from "@/components/ui/card";
 import { DetailTabs } from "@/components/ui/detail-tabs";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ListPageHeader } from "@/components/ui/list-page-header";
+import { SegmentedFilter } from "@/components/ui/segmented-filter";
 import { NewTrainingJobDialog } from "@/components/evaluation/training/NewTrainingJobDialog";
 import { TrainerRunnersPanel } from "@/components/evaluation/training/TrainerRunnersPanel";
+import { TrainingPlanKanban } from "@/components/evaluation/training/TrainingPlanKanban";
+import type { PlanBoardBy } from "@/components/evaluation/training/plan";
 import { glyph } from "@/components/evaluation/training/glyph";
-import { useTrainingJobs } from "@/hooks/api/useTrainingApi";
+import { useTrainerRunners, useTrainingJobs, useTrainingPlan } from "@/hooks/api/useTrainingApi";
 import { useFormatter } from "@/i18n";
 import { TRAINING_STATUS_LABEL, TRAINING_STATUS_VARIANT, formatDuration, formatMetric } from "@/lib/evaluation-training";
 import type { TrainingJob } from "@/types";
 
-type Tab = "jobs" | "trainers";
+type Tab = "jobs" | "planning" | "trainers";
 
 const TRAINING_GLYPH = glyph("graduation-cap");
 
@@ -85,11 +89,59 @@ function JobRow({ job }: { job: TrainingJob }) {
   );
 }
 
+/** The planning board, by stage or by runner (dev-docs/training.md > Planning board). */
+function PlanningPanel({ onCreate }: { onCreate: () => void }) {
+  const { t_i18n } = useFormatter();
+  const [by, setBy] = useState<PlanBoardBy>("stage");
+  const { data: plan, isLoading } = useTrainingPlan();
+  const { data: components } = useTrainerRunners();
+  if (isLoading) {
+    return (
+      <div className="flex justify-center py-10">
+        <Spinner size="md" label={t_i18n("Loading")} />
+      </div>
+    );
+  }
+  if (!plan?.items.length) {
+    return (
+      <EmptyState
+        icon={TRAINING_GLYPH}
+        title={t_i18n("Nothing planned yet")}
+        description={t_i18n(
+          "Plan a training job: its objective, priority, planned start and acceptance verdict make each card self-contained, for a person or for an agent woken by the training_job events.",
+        )}
+        actionLabel={t_i18n("New training job")}
+        onAction={onCreate}
+      />
+    );
+  }
+  return (
+    <div className="space-y-3">
+      <SegmentedFilter<PlanBoardBy>
+        selection="radio"
+        size="sm"
+        ariaLabel={t_i18n("Columns")}
+        value={by}
+        onChange={setBy}
+        options={[
+          { key: "stage", label: t_i18n("By stage") },
+          { key: "runner", label: t_i18n("By runner") },
+        ]}
+      />
+      <TrainingPlanKanban
+        items={plan.items}
+        by={by}
+        runners={(components ?? []).map((c) => ({ id: c.runner_id, name: c.runner_name }))}
+      />
+    </div>
+  );
+}
+
 export default function EvaluationTraining() {
   const { t_i18n } = useFormatter();
   const navigate = useNavigate();
   const { tab } = useParams<{ tab?: string }>();
-  const active: Tab = tab === "trainers" ? "trainers" : "jobs";
+  const active: Tab = tab === "trainers" || tab === "planning" ? tab : "jobs";
   const [creating, setCreating] = useState(false);
   const { data: jobs, isLoading } = useTrainingJobs();
 
@@ -114,11 +166,14 @@ export default function EvaluationTraining() {
         onChange={(key) => navigate(key === "jobs" ? "/evaluations/training" : `/evaluations/training/${key}`)}
         tabs={[
           { key: "jobs", label: t_i18n("Jobs"), glyph: "list-checks" },
+          { key: "planning", label: t_i18n("Planning"), glyph: "columns-3" },
           { key: "trainers", label: t_i18n("Trainer on runners"), glyph: "server" },
         ]}
       />
       {active === "trainers" ? (
         <TrainerRunnersPanel />
+      ) : active === "planning" ? (
+        <PlanningPanel onCreate={() => setCreating(true)} />
       ) : isLoading ? (
         <div className="flex justify-center py-10">
           <Spinner size="md" label={t_i18n("Loading")} />

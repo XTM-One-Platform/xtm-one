@@ -2151,6 +2151,12 @@ class FlowWalker:
             return await self._exec_render_video(config)
         if kind == "action.deep_investigation":
             return await self._exec_deep_investigation(config)
+        if kind.startswith("action.training_"):
+            return await self._exec_training(kind, config)
+        if kind == "action.evaluation_run":
+            return await self._exec_evaluation_run(config)
+        if kind == "action.evaluation_compare":
+            return await self._exec_evaluation_compare(config)
         if kind == "action.http_request":
             return await self._exec_http_request(config)
         if kind == "integration":
@@ -4081,6 +4087,223 @@ class FlowWalker:
             next_handles=["ok" if ready else "fail"],
         )
 
+    # ── Training & evaluation (dev-docs/training.md > Planning board) ──────
+
+    @staticmethod
+    def _training_outputs(item: dict | None, tainted: bool) -> dict:
+        """What a training node publishes of a plan item (empty values when none)."""
+        item = item or {}
+        scoring = item.get("scoring") or {}
+        return {
+            "job_id": item.get("id") or "",
+            "stage": item.get("stage") or "",
+            "status": item.get("status") or "",
+            "next_action": item.get("next_action") or {},
+            "verdict": scoring.get("verdict") or "",
+            "accepted": bool(item.get("accepted")),
+            "job": item,
+            "_tainted": tainted,
+        }
+
+    async def _exec_training(self, kind: str, config: dict) -> _NodeResult:
+        """The training nodes, through ``services/evaluation/training/actions`` as the flow's owner."""
+        from app.services.evaluation.training import actions
+
+        user_id = str(self.user.id)
+        if kind == "action.training_get":
+            ref = self._render(config.get("job_id") or "")
+            try:
+                item = await actions.get(user_id, ref.text.strip())
+            except actions.TrainingActionError as exc:
+                return _NodeResult(error=str(exc))
+            return _NodeResult(outputs=self._training_outputs(item, ref.tainted))
+        if kind == "action.training_next":
+            ref = self._render(config.get("runner_id") or "")
+            try:
+                item = await actions.next_job(user_id, runner_id=ref.text.strip() or None)
+            except actions.TrainingActionError as exc:
+                return _NodeResult(error=str(exc))
+            return _NodeResult(
+                outputs={"job_id": (item or {}).get("id") or "", "job": item or {}, "_tainted": ref.tainted},
+                next_handles=["found" if item else "none"],
+            )
+        if kind == "action.training_plan":
+            spec: dict[str, Any] = {}
+            tainted = False
+            for name in ("name", "base_model", "source_run_id", "objective", "planned_start_at"):
+                rendered = self._render(config.get(name) or "")
+                tainted = tainted or rendered.tainted
+                if rendered.text.strip():
+                    spec[name] = rendered.text.strip()
+            for name in ("method", "dataset_id", "runner_id", "evaluation_id", "priority", "acceptance_verdict"):
+                if config.get(name):
+                    spec[name] = str(config[name])
+            if config.get("hyperparameters"):
+                hyper, hyper_tainted = self._render_json(config.get("hyperparameters"))
+                tainted = tainted or hyper_tainted
+                if not isinstance(hyper, dict):
+                    return _NodeResult(error="The hyper-parameters must be a JSON object.")
+                spec["hyperparameters"] = hyper
+            try:
+                item = await actions.plan_job(user_id, spec)
+            except actions.TrainingActionError as exc:
+                return _NodeResult(error=str(exc))
+            return _NodeResult(outputs=self._training_outputs(item, tainted))
+        # action.training_control: a refusal is the Fail pin, never a run failure.
+        ref = self._render(config.get("job_id") or "")
+        note = self._render(config.get("note") or "")
+        tainted = ref.tainted or note.tainted
+        plan: Any = {}
+        if config.get("plan"):
+            plan, plan_tainted = self._render_json(config.get("plan"))
+            tainted = tainted or plan_tainted
+            if not isinstance(plan, dict):
+                plan = None
+        operation = config.get("operation") or "start"
+        job_id = ref.text.strip()
+        try:
+            if plan is None:
+                raise actions.TrainingActionError("The plan changes must be a JSON object.")
+            if operation == "start":
+                item = await actions.start(user_id, job_id)
+            elif operation == "cancel":
+                item = await actions.cancel(user_id, job_id)
+            elif operation == "run_again":
+                item = await actions.rerun(user_id, job_id, start_now=True, changes=plan)
+            elif operation == "reschedule":
+                item = await actions.update_plan(user_id, job_id, plan)
+            elif operation == "deliver":
+                item = await actions.deliver(user_id, job_id, note.text.strip())
+            else:
+                raise actions.TrainingActionError(f"Unknown operation {operation!r}.")
+        except actions.TrainingActionError as exc:
+            return _NodeResult(
+                outputs={**self._training_outputs(None, tainted), "job_id": job_id, "error": str(exc)},
+                next_handles=["fail"],
+            )
+        return _NodeResult(outputs={**self._training_outputs(item, tainted), "error": ""}, next_handles=["ok"])
+
+    async def _run_evaluation_tool(self, tool: str, arguments: dict) -> tuple[Any, str | None]:
+        """Run one evaluation tool as the flow's owner: ``(parsed JSON, None)`` or ``(None, error)``."""
+        from app.services.builtin_tools.evaluations import build_evaluation_tools
+        from app.tools.base import ToolCall
+
+        _defs, executor = build_evaluation_tools(None, str(self.user.id))  # type: ignore[arg-type]
+        result = await executor.execute_tool(ToolCall(id="flow", name=tool, arguments=arguments))
+        text = _to_text(result.content)
+        if result.is_error or text.startswith("Error"):
+            return None, text[:2000] or f"{tool} failed."
+        try:
+            return json.loads(text), None
+        except ValueError:
+            return None, text[:2000] or f"{tool} answered nothing readable."
+
+    async def _exec_evaluation_run(self, config: dict) -> _NodeResult:
+        """`action.evaluation_run` — the ``trigger_evaluation`` tool; Wait parks on the runs."""
+        models: Any = None
+        tainted = False
+        if config.get("model_ids"):
+            models, tainted = self._render_json(config.get("model_ids"))
+            if not (isinstance(models, list) and all(isinstance(m, str) for m in models)):
+                return self._evaluation_refused("The models must be a JSON list of model ids.", tainted)
+        arguments: dict[str, Any] = {"evaluation_id": str(config.get("evaluation_id") or "")}
+        if models:
+            arguments["model_ids"] = models
+        answer, error = await self._run_evaluation_tool("trigger_evaluation", arguments)
+        if error is not None:
+            return self._evaluation_refused(error, tainted)
+        run_ids = [str(r.get("id")) for r in (answer or {}).get("runs") or [] if isinstance(r, dict) and r.get("id")]
+        if not run_ids:
+            return self._evaluation_refused("The evaluation started no run.", tainted)
+        waiting = {"kind": "evaluation_runs", "run_ids": run_ids, "tainted": tainted}
+        if (config.get("mode") or "wait") != "wait":
+            return _NodeResult(
+                outputs={
+                    "run_id": run_ids[0],
+                    "run_ids": run_ids,
+                    "runs": [{"id": rid, "status": "pending"} for rid in run_ids],
+                    "status": "started",
+                    "score": None,
+                    "error": "",
+                    "_tainted": tainted,
+                },
+                next_handles=["ok"],
+            )
+        wake = datetime.now(UTC) + timedelta(seconds=ASSIGNMENT_POLL_SECONDS)
+        return _NodeResult(park={**waiting, "wake_at": wake.isoformat()})
+
+    @staticmethod
+    def _evaluation_refused(message: str, tainted: bool) -> _NodeResult:
+        return _NodeResult(
+            outputs={
+                "run_id": "",
+                "run_ids": [],
+                "runs": [],
+                "status": "refused",
+                "score": None,
+                "error": message,
+                "_tainted": tainted,
+            },
+            next_handles=["fail"],
+        )
+
+    @staticmethod
+    def _evaluation_runs_result(runs: list[Any], waiting: dict) -> _NodeResult:
+        """The node's outcome once every run ended: `ok` only when all completed."""
+        summaries = [
+            {
+                "id": str(run.id),
+                "status": run.status,
+                "model_id": run.model_id,
+                "score": run.score,
+                "quality_score": run.quality_score,
+                "performance_score": run.performance_score,
+                "error": run.error,
+            }
+            for run in runs
+        ]
+        failed = [r for r in summaries if r["status"] != "completed"]
+        run_ids = [str(r) for r in waiting.get("run_ids") or []]
+        return _NodeResult(
+            outputs={
+                "run_id": run_ids[0] if run_ids else "",
+                "run_ids": run_ids,
+                "runs": summaries,
+                "status": "failed" if failed else "completed",
+                "score": summaries[0]["score"] if summaries else None,
+                "error": "; ".join(f"{r['id']}: {r['status']} {r['error'] or ''}".strip() for r in failed),
+                "_tainted": bool(waiting.get("tainted")),
+            },
+            next_handles=["fail" if failed or not summaries else "ok"],
+        )
+
+    async def _exec_evaluation_compare(self, config: dict) -> _NodeResult:
+        """`action.evaluation_compare` — the ``compare_evaluation_runs`` tool, branched on the judge's score."""
+        from app.services.evaluation_comparison import QUALITY_METRIC
+
+        baseline = self._render(config.get("baseline_run_id") or "")
+        candidate = self._render(config.get("candidate_run_id") or "")
+        tainted = baseline.tainted or candidate.tainted
+        answer, error = await self._run_evaluation_tool(
+            "compare_evaluation_runs",
+            {"baseline_run_id": baseline.text.strip(), "candidate_run_id": candidate.text.strip()},
+        )
+        if error is not None:
+            return _NodeResult(error=error)
+        metric = next((m for m in (answer or {}).get("metrics") or [] if m.get("metric") == QUALITY_METRIC), None)
+        verdict = (metric or {}).get("verdict")
+        if verdict not in ("progression", "neutral", "regression"):
+            return _NodeResult(error="One of the runs has no judge score: nothing to compare.")
+        return _NodeResult(
+            outputs={
+                "verdict": verdict,
+                "delta": (metric or {}).get("delta"),
+                "comparison": answer,
+                "_tainted": tainted,
+            },
+            next_handles=[verdict],
+        )
+
     async def _exec_deep_investigation(self, config: dict) -> _NodeResult:
         """`action.deep_investigation` — one investigation, through the metered turn.
 
@@ -5741,6 +5964,24 @@ class FlowWalker:
                 return None
             # Still running on the machine (or awaiting approval): the result
             # upload nudges the reconciler, this poll is only the safety net.
+            self.run.status = FLOW_RUN_STATUS_AWAITING
+            wake = datetime.now(UTC) + timedelta(seconds=ASSIGNMENT_POLL_SECONDS)
+            waiting["wake_at"] = wake.isoformat()
+            self._persist_state()
+            return BurstOutcome(kind="park", wake_at=wake)
+
+        if kind == "evaluation_runs":
+            from app.models.evaluation import EvaluationRun
+
+            ids = [rid for rid in (_coerce_uuid(r) for r in waiting.get("run_ids") or []) if rid is not None]
+            runs = list(
+                (await self.db.execute(select(EvaluationRun).where(EvaluationRun.id.in_(ids)))).scalars().all()
+            )
+            if all(run.status in ("completed", "failed", "cancelled") for run in runs):
+                # Every run left ended (a deleted one is gone: it never ends, and none left fails the node).
+                await self._finish_parked_node(node, waiting, self._evaluation_runs_result(runs, waiting))
+                return None
+            # Still scoring: evaluations take minutes, polled.
             self.run.status = FLOW_RUN_STATUS_AWAITING
             wake = datetime.now(UTC) + timedelta(seconds=ASSIGNMENT_POLL_SECONDS)
             waiting["wake_at"] = wake.isoformat()

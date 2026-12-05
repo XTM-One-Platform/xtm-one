@@ -371,6 +371,34 @@ agent. To evaluate it as your agents use it, serve the adapter with its base
 model (the job page gives the `vllm serve` line), add the model to an
 integration, and run an evaluation on the held-out entries.
 
+### Plan the trainings on your GPUs
+
+**Training > Planning** shows every training job as a card on a board, by stage
+(Planned, Queued, Training, Scoring, Review, Delivered, Failed or cancelled) or
+by runner. When you create a job, give it a plan: an **objective**, a
+**priority**, a **planned start** (empty: as soon as its runner is free) and
+**Delivered when** (the held-out verdict the job must reach). Each card shows
+the model, the data, the runner and its GPUs, the progress, the verdict and the
+next action, so it says on its own what to do.
+
+Drag a card to act on it: from Planned to Queued starts the job, from Queued or
+Training to Failed stops it, from Review to Delivered delivers it with a note
+(where the adapter is served), and an ended job dragged to Planned runs again.
+By runner, drag a planned job to another runner to train it there.
+
+An agent or a flow can deliver the board for you. The platform raises
+`training_job.planned`, `training_job.due` (the planned start is reached),
+`training_job.status_changed`, `training_job.scored` and
+`training_job.delivered`; an administrator's assignment or flow subscribed to
+them (scope **Every object**) wakes on each. Agents work the board with the training
+tools (`get_training_job`, `next_training_job`, `start_training_job`,
+`deliver_training_job`...), and the flow builder has **Plan training job**,
+**Read training job**, **Next training job**, **Training job action**, **Run
+evaluation** and **Compare evaluation runs** nodes. The example flow
+**Example: Training plan delivery (GPU)** starts each job at its planned start,
+starts the next job when a runner is freed, delivers the jobs that reach their
+verdict and hands the others to an agent.
+
 ## Next step
 
 Build a dataset from the questions your agents answer every day, then create an evaluation on it and run it on two models: the `Overview` tells you which one to keep.

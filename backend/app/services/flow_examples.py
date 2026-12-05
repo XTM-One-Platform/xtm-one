@@ -1092,6 +1092,130 @@ def example_clm_alert_triage_graph(event_type_id: str) -> dict:
     }
 
 
+TRAINING_PLAN_FLOW_NAME = "Example: Training plan delivery (GPU)"
+TRAINING_PLAN_FLOW_DESCRIPTION = (
+    "Delivers the Training planning board on its own: starts a planned job "
+    "when it is due, starts the next one when a runner's GPUs free up, hands a "
+    "failure to a Training doctor agent, and delivers a job whose held-out "
+    "verdict meets its acceptance. Activate it as an administrator; pick your "
+    "agent (with the platform tools) for the two agent nodes."
+)
+
+
+def example_training_plan_graph() -> dict:
+    """The Training planning board, delivered by a flow: the training_job.* events drive it."""
+    job = "{{t.payload.job_id}}"
+    doctor_prompt = (
+        "You deliver the Training planning board. Read training job " + job
+        + " with get_training_job: its objective, settings, runner and GPUs, "
+        "error, log tail and next_action. {reason}\n\n"
+        "Act on it with the training tools: rerun_training_job (with a lower "
+        "learning rate, a shorter max_seq_length, qlora when memory ran out, "
+        "or another runner through update_training_plan), or "
+        "deliver_training_job when the result is good enough after all. "
+        "Never start more than one run per job; explain what you changed."
+    )
+    return {
+        "nodes": [
+            _note(
+                "note", 40, -260,
+                "TRAINING PLAN DELIVERY — the planning board's events drive this "
+                "flow (Evaluations > Training > Planning). Due: start the job. "
+                "A job ended: its runner is free, start the next planned job "
+                "there; a failure goes to the Training doctor agent. Scored: "
+                "deliver when the held-out verdict meets the acceptance, else "
+                "the agent decides. Activate it as an administrator (scope all).",
+            ),
+            _n(
+                "t", "trigger.platform_event", 40, 40, label="Training plan events",
+                events=["training_job.due", "training_job.status_changed", "training_job.scored"],
+                scope="all",
+            ),
+            _n(
+                "sw", "condition.switch", 360, 40, label="Which event?",
+                value="{{t.event}}",
+                cases={
+                    "due": "training_job.due",
+                    "status": "training_job.status_changed",
+                    "scored": "training_job.scored",
+                },
+            ),
+            # Due: start it (a busy or offline runner takes Fail: the job waits
+            # for its runner's next status change).
+            _n("start_due", "action.training_control", 720, -220, label="Start the due job", job_id=job, operation="start"),
+            _n(
+                "started", "action.notify", 1060, -220, label="Started",
+                title="Training started",
+                message="{{start_due.job.name}} is training on {{start_due.job.runner.name}}.",
+            ),
+            # A job ended: its runner is free.
+            _n(
+                "ended", "condition.if", 720, 40, label="Did a job end?",
+                left="{{t.payload.status}}", operator="matches", right="^(completed|failed|cancelled)$",
+            ),
+            _n("next", "action.training_next", 1060, -40, label="Next job on this runner", runner_id="{{t.payload.runner_id}}"),
+            _n(
+                "start_next", "action.training_control", 1380, -40, label="Start it",
+                job_id="{{next.job_id}}", operation="start",
+            ),
+            _n(
+                "failed", "condition.if", 1060, 120, label="Failed?",
+                left="{{t.payload.status}}", operator="equals", right="failed",
+            ),
+            _n(
+                "doctor", "agent", 1380, 120, label="Pick your Training doctor agent",
+                agent_id="",
+                prompt=doctor_prompt.format(reason="It failed: find why from the error and the log tail."),
+            ),
+            # Scored: deliver when accepted, else the agent decides.
+            _n(
+                "accepted", "condition.if", 720, 300, label="Verdict accepted?",
+                left="{{t.payload.accepted}}", operator="equals", right="true",
+            ),
+            _n(
+                "deliver", "action.training_control", 1060, 260, label="Deliver it",
+                job_id=job, operation="deliver",
+                note=(
+                    "Delivered by the Training plan flow: held-out verdict "
+                    "{{t.payload.verdict}}. Serve the adapter with the vllm serve "
+                    "line of the job page."
+                ),
+            ),
+            _n(
+                "delivered", "action.notify", 1380, 260, label="Delivered",
+                title="Training delivered",
+                message="{{deliver.job.name}}: verdict {{t.payload.verdict}}, adapter ready to serve.",
+            ),
+            _n(
+                "review", "agent", 1060, 420, label="Pick your Training doctor agent",
+                agent_id="",
+                prompt=doctor_prompt.format(
+                    reason=(
+                        "Its held-out verdict ({{t.payload.verdict}}) misses its "
+                        "acceptance: compare the fine-tuned and base scores and decide."
+                    )
+                ),
+            ),
+        ],
+        "edges": [
+            _e("t", "sw"),
+            _e("sw", "start_due", sh="case:due", kind="condition_branch"),
+            _e("start_due", "started", sh="ok", kind="condition_branch"),
+            _e("sw", "ended", sh="case:status", kind="condition_branch"),
+            _e("ended", "next", sh="true", kind="condition_branch"),
+            _e("next", "start_next", sh="found", kind="condition_branch"),
+            _e("ended", "failed", sh="true", kind="condition_branch"),
+            _e("failed", "doctor", sh="true", kind="condition_branch"),
+            _e("sw", "accepted", sh="case:scored", kind="condition_branch"),
+            _e("accepted", "deliver", sh="true", kind="condition_branch"),
+            _e("deliver", "delivered", sh="ok", kind="condition_branch"),
+            _e("accepted", "review", sh="false", kind="condition_branch"),
+            _e("deliver", "review", sh="fail", kind="condition_branch"),
+        ],
+        "viewport": {"x": 80, "y": 320, "zoom": 0.6},
+    }
+
+
 async def _seed_event_type(db: AsyncSession, spec: dict) -> str:
     """Create-if-absent a company-owned example event type; return its id."""
     from app.models.flow_event import FlowEventType
@@ -1371,6 +1495,19 @@ async def seed_example_flow(db: AsyncSession) -> int:
             "status": FLOW_STATUS_DRAFT,
         },
     ]
+
+    from app.services.evaluation.availability import evaluation_enabled
+
+    if evaluation_enabled():
+        # The Training planning board is the Evaluation module's: its example only where it is served.
+        examples.append(
+            {
+                "name": TRAINING_PLAN_FLOW_NAME,
+                "description": TRAINING_PLAN_FLOW_DESCRIPTION,
+                "graph": example_training_plan_graph(),
+                "status": FLOW_STATUS_DRAFT,
+            }
+        )
 
     seeded = 0
     for spec in examples:
