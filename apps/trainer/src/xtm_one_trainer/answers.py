@@ -29,6 +29,7 @@ from collections.abc import Callable, Iterator
 from typing import Any
 
 from xtm_one_trainer.events import emit
+from xtm_one_trainer.trajectories import token_ids
 
 SUBJECTS = ("fine_tuned", "base")
 #: The reasoning block open-weight chat models write before their answer, as
@@ -52,20 +53,8 @@ def entry_key(row: dict[str, Any], index: int) -> str:
 
 
 def prompt_ids(tokenizer: Any, messages: list[dict[str, str]]) -> list[int]:
-    """The token ids of a prompt, ready for the answer to follow.
-
-    transformers 5 returns a mapping (``input_ids``, ``attention_mask``) where
-    older versions returned the list itself; a tokenizer may keep a batch axis.
-    """
-    result = tokenizer.apply_chat_template(messages, tokenize=True, add_generation_prompt=True)
-    if hasattr(result, "keys"):
-        result = result["input_ids"]
-    if hasattr(result, "tolist"):
-        result = result.tolist()
-    ids = list(result)
-    if len(ids) == 1 and isinstance(ids[0], list | tuple):
-        ids = list(ids[0])
-    return [int(token) for token in ids]
+    """The token ids of a prompt, ready for the answer to follow."""
+    return token_ids(tokenizer.apply_chat_template(messages, tokenize=True, add_generation_prompt=True))
 
 
 def without_reasoning(text: str) -> tuple[str, bool]:

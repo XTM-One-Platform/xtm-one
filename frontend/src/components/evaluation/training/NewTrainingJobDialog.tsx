@@ -20,6 +20,10 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * job is saved (`dev-docs/training.md` > Data). With held-out entries, an
  * evaluation of the dataset can score them after training, answered by the
  * trained model and by its base (`dev-docs/training.md` > Held-out scoring).
+ *
+ * A dataset built from agent traces trains an SFT job on whole agent runs
+ * (`dev-docs/training.md` > Trajectories): the form says so, and offers no
+ * held-out scoring, which asks the bare model without the agent's tools.
  */
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -34,7 +38,12 @@ import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/components/ui/toast";
 import { useDatasets } from "@/hooks/api/useDatasetApi";
 import { useSearchRuns } from "@/hooks/api/useEvaluationApi";
-import { useCreateTrainingJob, useTrainerRunners, useTrainingEvaluations } from "@/hooks/api/useTrainingApi";
+import {
+  useCreateTrainingJob,
+  useDatasetTrajectories,
+  useTrainerRunners,
+  useTrainingEvaluations,
+} from "@/hooks/api/useTrainingApi";
 import { useFormatter } from "@/i18n";
 import { formatShortDateTime } from "@/lib/utils";
 import type { TrainingAdapter, TrainingMethod } from "@/types";
@@ -89,7 +98,16 @@ function names(raw: string): string[] | null {
   return list.length ? list : null;
 }
 
-export function NewTrainingJobDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+export function NewTrainingJobDialog({
+  open,
+  onOpenChange,
+  initialDatasetId,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  /** The dataset the form opens on (one just built from traces); read when the dialog mounts. */
+  initialDatasetId?: string | null;
+}) {
   const { t_i18n } = useFormatter();
   const { toast } = useToast();
   const navigate = useNavigate();
@@ -101,7 +119,7 @@ export function NewTrainingJobDialog({ open, onOpenChange }: { open: boolean; on
   const [method, setMethod] = useState<TrainingMethod>("sft");
   const [baseModel, setBaseModel] = useState("");
   const [adapter, setAdapter] = useState<TrainingAdapter>("lora");
-  const [datasetId, setDatasetId] = useState("");
+  const [datasetId, setDatasetId] = useState(initialDatasetId ?? "");
   const [evalPercent, setEvalPercent] = useState("10");
   const [seed, setSeed] = useState("42");
   const [systemPrompt, setSystemPrompt] = useState("");
@@ -118,8 +136,11 @@ export function NewTrainingJobDialog({ open, onOpenChange }: { open: boolean; on
   const dataset = datasets?.find((d) => d.id === datasetId);
   const runs = useSearchRuns({ dataset_version: null, limit: 200 }, open && method === "dpo");
   const evaluations = useTrainingEvaluations(open ? datasetId : null);
+  // A DPO job trains on an answer and its rejected twin, never on a run.
+  const agentRuns = useDatasetTrajectories(open && method === "sft" ? datasetId : null).data;
+  const trainsOnRuns = method === "sft" && (agentRuns?.trajectories ?? 0) > 0;
   const holdsOut = (Number(evalPercent) || 0) > 0;
-  const scoring = scoreHeldOut && holdsOut;
+  const scoring = scoreHeldOut && holdsOut && !trainsOnRuns;
 
   const datasetOptions: SelectOption[] = useMemo(
     () => (datasets ?? []).map((d) => ({ value: d.id, label: d.name, description: d.family ?? undefined })),
@@ -262,6 +283,21 @@ export function NewTrainingJobDialog({ open, onOpenChange }: { open: boolean; on
                   {t_i18n("Trains on the dataset's current version; {percent}% of its entries are held out for the evaluation.", { percent: evalPercent || "0" })}
                 </p>
               )}
+              {trainsOnRuns && agentRuns && (
+                <p className="content-compact text-default-secondary">
+                  {t_i18n(
+                    "{entries, plural, one {# entry} other {# entries}}, {runs, number} with an agent run: the job trains on whole conversations, tool calls included ({turns, plural, one {# assistant turn} other {# assistant turns}}, {calls, plural, one {# tool call} other {# tool calls}}).",
+                    {
+                      runs: agentRuns.trajectories,
+                      entries: agentRuns.entries,
+                      turns: agentRuns.assistant_turns,
+                      calls: agentRuns.tool_calls,
+                    },
+                  )}{" "}
+                  {t_i18n("The longest run is {characters, number} characters.", { characters: agentRuns.longest_characters })}{" "}
+                  {t_i18n("A run longer than the max sequence length, counted in tokens, is cut there.")}
+                </p>
+              )}
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="training-eval">{t_i18n("Held out (%)")}</Label>
@@ -271,7 +307,14 @@ export function NewTrainingJobDialog({ open, onOpenChange }: { open: boolean; on
               <Label htmlFor="training-seed">{t_i18n("Split seed")}</Label>
               <Input id="training-seed" aria-label={t_i18n("Split seed")} type="number" min={0} value={seed} onChange={(e) => setSeed(e.target.value)} />
             </div>
-            {dataset && holdsOut && (
+            {dataset && holdsOut && trainsOnRuns && (
+              <p className="content-compact text-default-secondary sm:col-span-2">
+                {t_i18n(
+                  "The held-out runs give the evaluation loss. They are not scored after training: that step asks the bare model, without the agent's tools.",
+                )}
+              </p>
+            )}
+            {dataset && holdsOut && !trainsOnRuns && (
               <div className="space-y-2 sm:col-span-2">
                 <div className="flex items-start justify-between gap-4">
                   <div className="space-y-0.5">
@@ -326,7 +369,18 @@ export function NewTrainingJobDialog({ open, onOpenChange }: { open: boolean; on
             )}
             <div className="space-y-1.5 sm:col-span-2">
               <Label htmlFor="training-system">{t_i18n("System prompt (optional)")}</Label>
-              <Textarea id="training-system" rows={3} value={systemPrompt} onChange={(e) => setSystemPrompt(e.target.value)} />
+              <Textarea
+                id="training-system"
+                aria-label={t_i18n("System prompt (optional)")}
+                rows={3}
+                value={systemPrompt}
+                onChange={(e) => setSystemPrompt(e.target.value)}
+              />
+              {trainsOnRuns && (
+                <p className="content-compact text-default-secondary">
+                  {t_i18n("An agent run keeps the agent's own system prompt: this one applies to the entries without a run.")}
+                </p>
+              )}
             </div>
           </div>
           <fieldset className="space-y-2">
