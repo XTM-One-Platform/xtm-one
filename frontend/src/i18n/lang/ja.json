@@ -23277,5 +23277,9 @@
   "Only resources of these cloud accounts, separated by commas. Empty: every account Wiz scans.": "これらのクラウドアカウントのリソースのみ (カンマ区切り)。空の場合: Wiz がスキャンするすべてのアカウント。",
   "The AWS account, Azure subscription or GCP project ID, as Wiz names it.": "Wiz が示す AWS アカウント、Azure サブスクリプション、または GCP プロジェクトの ID。",
   "Only resources of this Wiz project. Empty: every project the service account sees.": "この Wiz プロジェクトのリソースのみ。空の場合: サービスアカウントが参照できるすべてのプロジェクト。",
-  "The ID of a Wiz project, from its URL in Wiz.": "Wiz での URL から取得した Wiz プロジェクトの ID。"
+  "The ID of a Wiz project, from its URL in Wiz.": "Wiz での URL から取得した Wiz プロジェクトの ID。",
+  "A Wiz automation rule reports a vulnerability finding on a cloud workload": "Wiz の自動化ルールがクラウドワークロードの脆弱性を報告",
+  "A Wiz automation rule reports a cloud configuration finding": "Wiz の自動化ルールがクラウド構成の問題を報告",
+  "A Wiz automation rule reports a cloud resource exposed to the internet": "Wiz の自動化ルールがインターネットに公開されたクラウドリソースを報告",
+  "A Wiz automation rule reports a secret on a cloud workload": "Wiz の自動化ルールがクラウドワークロード上のシークレットを報告"
 }
