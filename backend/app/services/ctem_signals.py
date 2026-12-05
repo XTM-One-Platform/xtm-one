@@ -95,6 +95,7 @@ PROVIDER_NAMES: dict[str, str] = {
     "opencrq": "OpenCRQ",
     "aikido": "Aikido Security",
     "wiz": "Wiz",
+    "defender": "Microsoft Defender for Endpoint",
     "manual": "Manual",
 }
 

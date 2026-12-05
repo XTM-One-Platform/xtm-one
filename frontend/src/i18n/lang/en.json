@@ -22192,6 +22192,7 @@
   "Set by a person.": "Set by a person.",
   "The cases recompute reads a vulnerability on your inventory software": "The cases recompute reads a vulnerability on your inventory software",
   "The cases recompute reads a CVE finding on one of your assets": "The cases recompute reads a CVE finding on one of your assets",
+  "The Defender asset sync reads a vulnerability on one of your devices": "The Defender asset sync reads a vulnerability on one of your devices",
   "Open the notifier in {platform}": "Open the notifier in {platform}",
   "Open the triggers in {platform}": "Open the triggers in {platform}",
   "Open the playbook in {platform}": "Open the playbook in {platform}",
@@ -23296,5 +23297,6 @@
   "Internet-facing when the instance has a public IP, the database is publicly accessible or the load balancer is internet-facing": "Internet-facing when the instance has a public IP, the database is publicly accessible or the load balancer is internet-facing",
   "The service, region, account and the resource's AWS tags": "The service, region, account and the resource's AWS tags",
   "The resource ARN, the key Wiz gives the same resource": "The resource ARN, the key Wiz gives the same resource",
-  "The RDS engine with its version, the Lambda runtime": "The RDS engine with its version, the Lambda runtime"
+  "The RDS engine with its version, the Lambda runtime": "The RDS engine with its version, the Lambda runtime",
+  "Asset sync": "Asset sync"
 }

@@ -230,7 +230,8 @@ class ReadResult:
     software_unread: set[str] = field(default_factory=set)
     #: Why the software read failed (devices still sync): said in the run status, never a silent zero.
     software_error: str = ""
-    #: GitLab dependency vulnerabilities per project read whole (#1331), recorded as CTEM signals at save.
+    #: GitLab dependency vulnerabilities per project (#1331) or Defender vulnerabilities per device (#3927)
+    #: read whole, recorded as CTEM signals at save.
     findings: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     #: Name and identity key per repository id (#1331, slice 4): the asset a dependency match lands on.
     repositories: dict[str, dict[str, str]] = field(default_factory=dict)
@@ -1437,6 +1438,8 @@ async def _read_microsoft(db: AsyncSession, user_id: str, source: str, filters: 
     result.software_rows = sum(len(v) for v in result.software.values())
     result.software_unread = {k for k in read.software_unread if k in kept}
     result.software_error = read.software_error if result.software_unread else ""
+    # #3927: Defender vulnerabilities per device kept, recorded as CTEM signals at save.
+    result.findings = {k: v for k, v in getattr(read, "findings", {}).items() if k in kept}
     return result
 
 
@@ -1579,7 +1582,8 @@ async def store_endpoint_software(db: AsyncSession, plan: ImportPlan, *, user_id
         # GitLab dependency vulnerabilities (#1331, slice 3): path 3 signals on the repository.
         from app.services import ctem_code_findings
 
-        await ctem_code_findings.record_findings(db, plan.findings, organization_id=primary.id)
+        spec = ctem_code_findings.DEFENDER_TVM if plan.source == "defender" else ctem_code_findings.GITLAB
+        await ctem_code_findings.record_findings(db, plan.findings, organization_id=primary.id, spec=spec)
     if plan.repositories and user_id:
         # Dependencies matched to OpenCTI vulnerabilities, PURL first (#1331, slice 4).
         from app.services import ctem_dependency_matches

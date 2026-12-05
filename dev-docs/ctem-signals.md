@@ -19,7 +19,7 @@ lenses disagree. Before this change none of that had a place to land.
 
 | # | `trigger_path` | Default lens | Listener today |
 |---|---|---|---|
-| 1 | `new_vulnerability` | world | OpenCTI Vulnerability created or updated; OpenCTI `has` relationship to a Vulnerability (lens inside) |
+| 1 | `new_vulnerability` | world | OpenCTI Vulnerability created or updated; OpenCTI `has` relationship to a Vulnerability (lens inside); Defender Vulnerability Management after a Defender asset sync (lens inside, #3927) |
 | 2 | `relevant_threat` | world | OpenCTI Intrusion Set, Threat Actor, Campaign or Malware created or updated |
 | 3 | `code_flaw` | inside | Aikido `issue.open.created` (and its open-source and SAST variants), `issue.sla.breached` (re-sights the issue's signal), `ci.gate.failed`, `scan.image.finished` with issues; GitHub `dependabot_alert` created, reopened, auto-reopened or reintroduced (#1331) |
 | 4 | `proven_exploitable` | inside | OpenAEV `critical_asset_reached`: a finished simulation's attack path reached a high or very high criticality asset, the simulation as subject (CTEM-13); tool and API |
@@ -188,6 +188,26 @@ dependency list names no fixed version, so the case keys on the path and the
 package (`ctem_case_loop.fix_of`), never a guessed version. A vulnerability
 a project read whole no longer lists closes its members (a cut, refused or
 off-tier list closes nothing). Read-only: nothing is written to GitLab.
+
+A Defender device vulnerability (#3927, slice 1) comes with the Defender asset
+source the same way: after the machines and the software inventory,
+`organization_context_microsoft.read_defender` reads the tenant's
+`/api/machines/SoftwareVulnerabilitiesByMachine` export (permission
+`Vulnerability.Read.All`) into findings per machine read in the sync. After the
+sync saved, `record_findings` with `ctem_code_findings.DEFENDER_TVM` records
+each one as a path 1 signal (`new_vulnerability`, lens `inside`, subject the
+CVE), provider `defender`, keyed `<deviceId>:<cveId>:<vendor>/<software>`, with
+the software, the installed version Defender measured, severity,
+exploitability, the recommended update, and the device's name, Defender id and
+identity keys (Entra device id, hostname, FQDN) in `evidence.assets`. The case
+reads `installed_version` as the running version, so a workstation case shows
+a verified version instead of one inferred by name matching. A CVE a device read
+whole no longer lists closes its members; a refused or cut export records and
+closes nothing, and the devices and software still sync. It is the source
+`defender:sync` of path 1 (kind `sync`, on by default: it mirrors the OpenCTI
+cases reader on inventory software with a measured version), bound once a
+Defender integration is connected; taking it off the path stops the recording.
+Read-only: nothing is written to Defender.
 
 A repository dependency known vulnerable in OpenCTI (#1331, slice 4,
 `ctem_dependency_matches`): after a GitHub or GitLab sync is saved, each
