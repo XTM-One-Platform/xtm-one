@@ -1590,6 +1590,13 @@ def risk_of(events: list[CtemCaseEvent]) -> dict[str, Any] | None:
     }
 
 
+def _data_context_for(events: Any) -> dict[str, Any] | None:
+    """The data context of a post-quantum case (#3879): the newest suggestion and confirmation."""
+    from app.services import ctem_data_context_loop as data_loop
+
+    return data_loop.view_for(events)
+
+
 def risk_for(events: list[CtemCaseEvent], view: ViewerView) -> dict[str, Any] | None:
     """The case's risk figures as this viewer may read them (#3068): to a viewer who reads OpenCRQ only."""
     risk = risk_of(events)
@@ -1822,6 +1829,8 @@ def hydrate(
         "treatment_plan": treatment_plan_for(events, view),
         # Expected loss before, planned, after and avoided, in the currency read (#3068).
         "risk": risk_for(events, view),
+        # The data behind the case's asset groups and the owner's confirmation (#3879).
+        "data_context": _data_context_for(events),
         "threat_package": threat_package_for(events, view, sla_due_at=case.sla_due_at),
         "scenario": case_scenario.scenario_for(events, view),
     }

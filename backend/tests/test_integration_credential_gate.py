@@ -290,6 +290,9 @@ PRIVATE_RESOLVERS: dict[str, set[str]] = {
         "services/openaev_trigger_provisioning.py",
         "services/opencti_trigger_provisioning.py",
         "services/organization_context_opencrq.py",
+        # The data context of a post-quantum case (#3879): the Purview integrations visible
+        # to the caller (integration_visible_filter), a token minted for that caller, read only.
+        "services/ctem_data_context_loop.py",
         # The OpenCTI identity link and PIR sync of tracked organizations (#9157
         # M3): the company-managed OpenCTI visible to the administrator who runs
         # it (integration_visible_filter), a token minted for that administrator.
@@ -310,7 +313,9 @@ PRIVATE_RESOLVERS: dict[str, set[str]] = {
     "_do_inline_refresh": set(),
     "_make_refresh_fn": set(),
     "_make_sharepoint_token_fn": set(),
-    "_make_azure_delegated_token_fn": set(),
+    # The post-quantum data context (#3879): the Data Map audience of the same Purview
+    # integration ctem_data_context_loop already resolved with _get_token for the caller.
+    "_make_azure_delegated_token_fn": {"services/ctem_data_context_loop.py"},
     "_parallel_refresh_expiring_tokens": set(),
     "_acquire_sharepoint_token": set(),
     "_acquire_azure_delegated_token": set(),

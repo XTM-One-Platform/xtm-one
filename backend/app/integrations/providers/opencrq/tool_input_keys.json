@@ -1971,17 +1971,21 @@
         "riskScenarios.updateRiskScenario"
       ],
       "fields": [
+        "decryptionHorizonYears",
         "description",
         "id",
         "name",
         "ownerId",
-        "primaryAssetIds"
+        "primaryAssetIds",
+        "sensitivityLifetimeYears"
       ],
       "conditional": [
+        "decryptionHorizonYears",
         "description",
         "name",
         "ownerId",
-        "primaryAssetIds"
+        "primaryAssetIds",
+        "sensitivityLifetimeYears"
       ],
       "closed": true
     }

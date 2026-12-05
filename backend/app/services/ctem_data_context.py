@@ -41,7 +41,7 @@ MAX_YEARS = 100
 DEFAULT_DECRYPTION_HORIZON_YEARS = 8
 #: Years a label with no retention duration keeps its data sensitive, by sensitivity
 #: rank (:func:`sensitivity_rank`). Rank 0 (public) holds nothing worth harvesting:
-#: no lifetime. Overridden by the ``ctem_pqc_lifetime_defaults`` setting.
+#: no lifetime. :func:`lifetime_defaults` takes overrides by rank name.
 DEFAULT_LIFETIME_BY_RANK: dict[int, float] = {1: 2, 2: 5, 3: 10, 4: 25, 5: 30}
 #: The sensitivity vocabulary the rank reads when a label carries no priority, most sensitive first.
 _RANK_WORDS: tuple[tuple[int, tuple[str, ...]], ...] = (

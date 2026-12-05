@@ -1104,6 +1104,82 @@ async def record_ctem_case_validation(
     return refreshed[1]
 
 
+class CaseDataContextGroup(BaseModel):
+    """The owner's values for one asset group (#3879): the suggestion, or what the owner typed."""
+
+    group_id: str = Field(min_length=1, max_length=64)
+    sensitivity_lifetime_years: float = Field(ge=0, le=100)
+    decryption_horizon_years: float = Field(default=8, ge=0, le=100)
+    classification: str | None = Field(default=None, max_length=200)
+
+
+class CaseDataContextConfirm(BaseModel):
+    """Confirm the data context of a post-quantum case: written to OpenCRQ only on this call (#3879)."""
+
+    groups: list[CaseDataContextGroup] = Field(min_length=1, max_length=50)
+    scenario_id: str = Field(default="", max_length=200)
+
+
+async def _acted_case(db: AsyncSession, case_id: uuid.UUID, user: User) -> tuple[Any, str]:
+    vertical = normalize_vertical(getattr(user, "ctem_vertical", None))
+    shown = await visible_case(db, case_id, str(user.id), vertical, for_update=True)
+    if shown is None or demo_hidden_from(shown[0][0], user):
+        raise HTTPException(status_code=404, detail="Case not found")
+    (case, rows, _), _ = shown
+    await require_acts_on(db, user, rows, vertical)
+    return case, vertical
+
+
+@router.post("/{case_id}/data-context/suggest")
+async def suggest_ctem_case_data_context(
+    case_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Read the data-security platforms the caller sees and record the suggestion per asset group (#3879).
+
+    Read-only on the platform (Microsoft Purview); nothing is written to OpenCRQ. Without a
+    connected platform the answer is ``no_provider`` and the case is unchanged.
+    """
+    from app.services import ctem_data_context_loop as data_loop
+
+    _require_xtm_one()
+    case, _ = await _acted_case(db, case_id, user)
+    result = await data_loop.suggest(db, case, user_id=str(user.id), actor=str(user.id))
+    await db.commit()
+    return result
+
+
+@router.post("/{case_id}/data-context/confirm")
+async def confirm_ctem_case_data_context(
+    case_id: uuid.UUID,
+    body: CaseDataContextConfirm,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    """The owner confirms the data context; only then is it written to the OpenCRQ scenario (#3879)."""
+    from app.services import ctem_data_context_loop as data_loop
+
+    _require_xtm_one()
+    case, _ = await _acted_case(db, case_id, user)
+    try:
+        result = await data_loop.confirm(
+            db,
+            case,
+            [g.model_dump() for g in body.groups],
+            user_id=str(user.id),
+            actor=str(user.id),
+            scenario_id=body.scenario_id,
+        )
+    except rules.CaseRuleError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if result.get("status") == "error":
+        await db.rollback()
+        raise HTTPException(status_code=502, detail=f"OpenCRQ refused the write: {result.get('reason')}")
+    await db.commit()
+    return result
+
+
 @router.post("/{case_id}/ticket/relink")
 async def relink_ctem_case_ticket(
     case_id: uuid.UUID,
