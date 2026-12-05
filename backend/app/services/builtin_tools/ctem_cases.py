@@ -720,6 +720,10 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
 
         # The list's asset-count rule on the single read (#1704), on every event of the case.
         version_history.with_asset_count(rendered, events)
+        from app.services import ctem_ticketing
+
+        # Jira ticket links stored on the API gateway are served on the Jira site (#3924).
+        await ctem_ticketing.person_ticket_links(db, [rendered])
         # The detection gaps from the whole history (#2393), never the newest page alone.
         rendered["detection_gaps"] = view_of.detection_gaps_of(events)
         from app.services import ctem_case_assets as case_assets

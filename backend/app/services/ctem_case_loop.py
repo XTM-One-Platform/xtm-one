@@ -1458,12 +1458,14 @@ def record_ticket(
     tickets = [dict(t) for t in (case.tickets or [])]
     previous = next((t for t in tickets if (t.get("integration"), t.get("key")) == (integration, key)), None)
     if previous is not None:
-        same_status = previous.get("status") == status and (entry["url"] in (None, previous.get("url")))
+        # A new link alone (#3924: a Jira link moved from the API gateway to the site) is
+        # written in place, never a ``ticket`` event: the ticket did not move.
+        same_status = previous.get("status") == status
         if "sync" not in entry and previous.get("sync"):
             entry["sync"] = previous["sync"]
-        if same_status and entry.get("sync") == previous.get("sync"):
-            return case
         entry["url"] = entry["url"] or previous.get("url")
+        if same_status and entry.get("sync") == previous.get("sync") and entry["url"] == previous.get("url"):
+            return case
         if same_status:
             entry["at"] = previous.get("at", entry["at"])
             case.tickets = [entry if t is previous else t for t in tickets][-20:]

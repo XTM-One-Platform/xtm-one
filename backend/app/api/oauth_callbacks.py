@@ -483,6 +483,9 @@ async def _complete_integration_callback(
                     extra["sites"] = sites
                     if sites:
                         extra["cloud_id"] = sites[0]["id"]
+                        # The site a person opens (#3924): ticket links are built on it, never
+                        # on the API gateway the REST calls use.
+                        extra["site_url"] = str(sites[0].get("url") or "").strip().rstrip("/")
                     _save_extra(target, extra)
                 else:
                     logger.warning(
