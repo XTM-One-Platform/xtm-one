@@ -71,7 +71,6 @@ Source = Literal[
     "gitlab",
     "wiz",
     "aws",
-    "azure",
 ]
 
 #: section -> the platforms that can feed it, in the order the dialog lists them.
@@ -88,11 +87,10 @@ SECTION_SOURCES: dict[str, tuple[str, ...]] = {
         "gitlab",
         "wiz",
         "aws",
-        "azure",
     ),
     # #1556: Intune (Entra device groups), Tanium computer groups, Falcon host groups, ServiceNow services;
-    # #3925: Wiz projects; #3928: the AWS account, the Azure subscriptions.
-    "asset_groups": ("openaev", "intune", "tanium", "crowdstrike", "servicenow", "wiz", "aws", "azure"),
+    # #3925: Wiz projects; #3928: the AWS account.
+    "asset_groups": ("openaev", "intune", "tanium", "crowdstrike", "servicenow", "wiz", "aws"),
     "software": ("openaev",),
     "primary_assets": ("opencrq",),
     "pirs": ("opencti",),
@@ -136,8 +134,6 @@ SOURCE_FILTERS: dict[tuple[str, str], tuple[str, ...]] = {
     ("assets", "wiz"): ("entity_type", "cloud_platform", "subscription", "project", "skip_software"),
     # AWS native resources (#3928): EC2, RDS, ELB, Lambda, EKS and S3 in the picked regions.
     ("assets", "aws"): ("resource_type", "regions"),
-    # Azure native resources (#3928): Resource Graph over the reachable subscriptions.
-    ("assets", "azure"): ("azure_type", "subscriptions"),
     ("asset_groups", "openaev"): ("tags", "search"),
     ("asset_groups", "intune"): ("search",),
     ("asset_groups", "tanium"): ("search",),
@@ -145,7 +141,6 @@ SOURCE_FILTERS: dict[tuple[str, str], tuple[str, ...]] = {
     ("asset_groups", "servicenow"): ("search",),
     ("asset_groups", "wiz"): ("search",),
     ("asset_groups", "aws"): ("search",),
-    ("asset_groups", "azure"): ("search",),
     ("software", "openaev"): ("type",),
     # link_supporting_assets (#1591, on unless "false") is read by the link import, not by the preview;
     # listed so the add and edit dialogs of the Inventory source show its switch (#1754).
@@ -235,7 +230,8 @@ class ReadResult:
     software_unread: set[str] = field(default_factory=set)
     #: Why the software read failed (devices still sync): said in the run status, never a silent zero.
     software_error: str = ""
-    #: GitLab dependency vulnerabilities per project read whole (#1331), recorded as CTEM signals at save.
+    #: GitLab dependency vulnerabilities per project (#1331) or Defender vulnerabilities per device (#3927)
+    #: read whole, recorded as CTEM signals at save.
     findings: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     #: Name and identity key per repository id (#1331, slice 4): the asset a dependency match lands on.
     repositories: dict[str, dict[str, str]] = field(default_factory=dict)
@@ -1097,14 +1093,6 @@ async def source_statuses(db: AsyncSession, *, user_id: uuid.UUID) -> dict[str, 
         logger.warning("Organization import: aws status unreadable: %s", format_exception_message(exc))
         available, reason, code = False, "unreadable", ""
     statuses[aws.AWS] = SourceStatus(source=aws.AWS, available=available, reason=reason, reason_code=code)
-    from app.services import organization_context_azure as azure
-
-    try:
-        available, reason, code = await azure.connection_status(db, str(user_id))
-    except Exception as exc:
-        logger.warning("Organization import: azure status unreadable: %s", format_exception_message(exc))
-        available, reason, code = False, "unreadable", ""
-    statuses[azure.AZURE] = SourceStatus(source=azure.AZURE, available=available, reason=reason, reason_code=code)
     return statuses
 
 
@@ -1450,6 +1438,8 @@ async def _read_microsoft(db: AsyncSession, user_id: str, source: str, filters: 
     result.software_rows = sum(len(v) for v in result.software.values())
     result.software_unread = {k for k in read.software_unread if k in kept}
     result.software_error = read.software_error if result.software_unread else ""
+    # #3927: Defender vulnerabilities per device kept, recorded as CTEM signals at save.
+    result.findings = {k: v for k, v in getattr(read, "findings", {}).items() if k in kept}
     return result
 
 
@@ -1513,28 +1503,6 @@ async def _read_aws(db: AsyncSession, user_id: str, filters: dict[str, Any]) -> 
             result.rows.append(AssetEntry.model_validate(row))
         except ValueError as exc:  # one bad resource never stops the others
             logger.info("Organization import: aws resource %s refused: %s", row.get("external_id"), exc)
-    kept = {r.external_id for r in result.rows}
-    result.software = {k: v for k, v in read.software.items() if k in kept}
-    result.software_rows = sum(len(v) for v in result.software.values())
-    return result
-
-
-async def _read_azure(db: AsyncSession, user_id: str, filters: dict[str, Any]) -> ReadResult:
-    """Azure native cloud resources through Resource Graph and their software (#3928), read-only."""
-    from app.services import organization_context_azure as azure
-
-    token, reason = await azure.credential(db, user_id)
-    if not token:
-        return ReadResult(error=f"{azure.AZURE}: {reason}")
-    read = await azure.read_assets(token, filters, limit=READ_ALL)
-    result = ReadResult(total=read.total, truncated=read.truncated, error=read.error)
-    if read.error:
-        return result
-    for row in read.rows:
-        try:
-            result.rows.append(AssetEntry.model_validate(row))
-        except ValueError as exc:  # one bad resource never stops the others
-            logger.info("Organization import: azure resource %s refused: %s", row.get("external_id"), exc)
     kept = {r.external_id for r in result.rows}
     result.software = {k: v for k, v in read.software.items() if k in kept}
     result.software_rows = sum(len(v) for v in result.software.values())
@@ -1614,7 +1582,8 @@ async def store_endpoint_software(db: AsyncSession, plan: ImportPlan, *, user_id
         # GitLab dependency vulnerabilities (#1331, slice 3): path 3 signals on the repository.
         from app.services import ctem_code_findings
 
-        await ctem_code_findings.record_findings(db, plan.findings, organization_id=primary.id)
+        spec = ctem_code_findings.DEFENDER_TVM if plan.source == "defender" else ctem_code_findings.GITLAB
+        await ctem_code_findings.record_findings(db, plan.findings, organization_id=primary.id, spec=spec)
     if plan.repositories and user_id:
         # Dependencies matched to OpenCTI vulnerabilities, PURL first (#1331, slice 4).
         from app.services import ctem_dependency_matches
@@ -1652,8 +1621,6 @@ async def read_source(
             return await _read_wiz(db, str(user_id), filters)
         if source == "aws":
             return await _read_aws(db, str(user_id), filters)
-        if source == "azure":
-            return await _read_azure(db, str(user_id), filters)
         return await _read_opencrq(db, str(user_id), filters)
     except Exception as exc:  # a platform that fails is reported, never guessed
         logger.warning("Organization import: %s unreadable: %s", source, format_exception_message(exc))
@@ -1894,12 +1861,6 @@ def _aws_options() -> FilterOptions:
     return FilterOptions(options={key: [_option(v) for v in values] for key, values in FILTER_VALUES.items()})
 
 
-def _azure_options() -> FilterOptions:
-    from app.services.organization_context_azure import FILTER_VALUES
-
-    return FilterOptions(options={key: [_option(v) for v in values] for key, values in FILTER_VALUES.items()})
-
-
 def _microsoft_options(source: str) -> FilterOptions:
     return FilterOptions(
         options={key: [_option(v) for v in values] for key, values in MICROSOFT_FILTER_VALUES[source].items()}
@@ -1927,8 +1888,6 @@ async def filter_options(db: AsyncSession, *, user_id: uuid.UUID, section: str, 
             return _wiz_options()
         if source == "aws":
             return _aws_options()
-        if source == "azure":
-            return _azure_options()
         return await _opencrq_options(db, str(user_id))
     except Exception as exc:  # the dialog still opens: the filters say why they are empty
         logger.warning("Organization import: %s options unreadable: %s", source, format_exception_message(exc))
