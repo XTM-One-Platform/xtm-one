@@ -322,10 +322,30 @@ _RULE_RECONCILED_LINK_TYPES = (_RULE_SOURCE_LINK, "indicates")
 # The marking fields read to compare markings (#3816): the order of a marking
 # within its definition type says which of two is stricter.
 _OBJECT_MARKING_FIELDS = "id standard_id definition definition_type x_opencti_order"
-#: Objects read per marking query (one alias each).
-_MARKING_READ_BATCH = 50
+#: Ids read per list query (#3918). OpenCTI's GraphQL armor allows at most 2
+#: calls of one root field per document, so ids are never read one alias each:
+#: one list root field per document, filtered on the special key ``ids``
+#: (internal, standard and STIX ids), the id list as one variable.
+_IDS_PER_QUERY = 100
+#: Pages read per list query, a bound when one id names several objects.
+_ID_QUERY_PAGES = 5
 #: Unread ids listed per reason in a markings receipt (#3914).
 _UNREAD_IDS_SHOWN = 20
+
+
+def _ids_filter(ids: list[str]) -> dict[str, Any]:
+    """The filter group matching any of *ids* as internal, standard or STIX id (#3918)."""
+    return {
+        "mode": "and",
+        "filters": [{"key": "ids", "values": list(ids), "operator": "eq", "mode": "or"}],
+        "filterGroups": [],
+    }
+
+
+def _node_ids(node: dict[str, Any]) -> set[str]:
+    """Every id a node answers to (internal, standard, STIX), lower case."""
+    keys = [node.get("id"), node.get("standard_id"), *(node.get("x_opencti_stix_ids") or [])]
+    return {str(key).lower() for key in keys if key}
 
 
 def _unread_by_reason(unread: list[str], reasons: dict[str, str]) -> str:
@@ -3892,40 +3912,36 @@ def register_knowledge(
         """Read the markings of each object in *ids* not yet in *known* (None when unreadable) (#3816).
 
         An object is any STIX core object or relationship (an indicator, a
-        threat entity, a container); read in batches of aliases, as the
-        confidences are (``_source_confidences``). One failing alias fails its
-        whole GraphQL document, so a batch that errors is split in halves until
-        each error is pinned to its own id: a bad id costs only itself (#3914).
-        *reasons* receives, per unread id, why: ``not found``, ``error: ...`` or
-        ``not a core object or relationship``.
+        threat entity, a container). The ids are read with one list query per
+        chunk (``_read_by_ids``), never one alias each: OpenCTI rejects a
+        document with more than 2 calls of one root field (#3918). A chunk
+        whose query errors is split in halves until each error is pinned to its
+        own id: a bad id costs only itself (#3914). *reasons* receives, per
+        unread id, why: ``not found``, ``error: ...`` or ``not a core object or
+        relationship``.
         """
         missing = [i for i in dict.fromkeys(ids) if i and i not in known]
         hdrs = headers if read_headers is None else read_headers
         why: dict[str, str] = {} if reasons is None else reasons
         # A transport failure errors every split too: bound the extra reads.
         splits = [len(missing) // 5 + 20]
+        selection = (
+            "... on StixObject { id standard_id x_opencti_stix_ids }"
+            " ... on StixRelationship { id standard_id x_opencti_stix_ids }"
+            f" ... on StixCoreObject {{ objectMarking {{ {_OBJECT_MARKING_FIELDS} }} }}"
+            f" ... on StixCoreRelationship {{ objectMarking {{ {_OBJECT_MARKING_FIELDS} }} }}"
+        )
 
         async def read(batch: list[str]) -> None:
-            fields = " ".join(
-                f"m{n}: stixObjectOrStixRelationship(id: $id{n}) {{"
-                f" ... on StixCoreObject {{ id objectMarking {{ {_OBJECT_MARKING_FIELDS} }} }}"
-                f" ... on StixCoreRelationship {{ id objectMarking {{ {_OBJECT_MARKING_FIELDS} }} }} }}"
-                for n in range(len(batch))
-            )
-            params = ", ".join(f"$id{n}: String!" for n in range(len(batch)))
-            variables = {f"id{n}": value for n, value in enumerate(batch)}
-            async with _client(hdrs, timeout=30) as client:
-                data, err = await _graphql(
-                    client, base_url, hdrs, f"query ObjectMarkings({params}) {{ {fields} }}", variables
-                )
+            nodes, err = await _read_by_ids("ObjectMarkings", "stixObjectOrStixRelationships", selection, batch, hdrs)
             if err and len(batch) > 1 and splits[0] > 0:
                 splits[0] -= 1
                 half = len(batch) // 2
                 await read(batch[:half])
                 await read(batch[half:])
                 return
-            for n, ident in enumerate(batch):
-                node = None if err else (data or {}).get(f"m{n}")
+            for ident in batch:
+                node = None if err else nodes.get(ident)
                 found = node.get("objectMarking") if isinstance(node, dict) else None
                 if isinstance(found, list):
                     known[ident] = [m for m in found if isinstance(m, dict) and m.get("id")]
@@ -3938,25 +3954,80 @@ def register_knowledge(
                 else:
                     why[ident] = "not found"
 
-        for start in range(0, len(missing), _MARKING_READ_BATCH):
-            await read(missing[start : start + _MARKING_READ_BATCH])
+        for start in range(0, len(missing), _IDS_PER_QUERY):
+            await read(missing[start : start + _IDS_PER_QUERY])
+
+    async def _read_by_ids(
+        name: str,
+        root: str,
+        selection: str,
+        ids: list[str],
+        read_headers: dict[str, str] | None = None,
+        types: list[str] | None = None,
+    ) -> tuple[dict[str, dict[str, Any]], str | None]:
+        """The node each of *ids* names, read with ONE list root field per document (#3918).
+
+        *root* is a connection (``stixCoreObjects``,
+        ``stixObjectOrStixRelationships``) filtered on the special key ``ids``,
+        which matches internal, standard and STIX ids; the id list is one
+        variable, so a document never repeats a root field, whatever the count
+        (OpenCTI's GraphQL armor allows 2 calls of one root field per
+        document). *selection* must select ``id``, ``standard_id`` and
+        ``x_opencti_stix_ids``, the keys an answer is matched back by. An id
+        absent from the map was not found (or is not readable by the token).
+        Pages past the first are followed up to ``_ID_QUERY_PAGES``.
+        """
+        hdrs = headers if read_headers is None else read_headers
+        wanted = {ident.lower(): ident for ident in ids if ident}
+        found: dict[str, dict[str, Any]] = {}
+        if not wanted:
+            return found, None
+        type_param = ", $types: [String]" if types is not None else ""
+        type_arg = ", types: $types" if types is not None else ""
+        query = (
+            f"query {name}($filters: FilterGroup, $first: Int, $after: ID{type_param}) {{"
+            f"  {root}(filters: $filters, first: $first, after: $after{type_arg}) {{"
+            f"    edges {{ node {{ {selection} }} }}"
+            "    pageInfo { hasNextPage endCursor }"
+            "  }"
+            "}"
+        )
+        variables: dict[str, Any] = {"filters": _ids_filter(list(wanted.values())), "first": len(wanted)}
+        if types is not None:
+            variables["types"] = types
+        after: str | None = None
+        async with _client(hdrs, timeout=30) as client:
+            for _page in range(_ID_QUERY_PAGES):
+                data, err = await _graphql(client, base_url, hdrs, query, {**variables, "after": after})
+                if err:
+                    return {}, err
+                for node in _edges(data, root):
+                    if not isinstance(node, dict):
+                        continue
+                    for key in _node_ids(node) & wanted.keys():
+                        found.setdefault(wanted[key], node)
+                page = ((data or {}).get(root) or {}).get("pageInfo") or {}
+                after = page.get("endCursor")
+                if len(found) == len(wanted) or not page.get("hasNextPage") or not after:
+                    break
+        return found, None
 
     async def _source_confidences(ids: list[str], known: dict[str, int | None]) -> None:
-        """Read the confidence of each indicator in *ids* not yet in *known* (None when unreadable)."""
-        missing = [i for i in dict.fromkeys(ids) if i not in known]
-        if not missing:
-            return
-        fields = " ".join(f"s{n}: indicator(id: $id{n}) {{ id confidence }}" for n in range(len(missing)))
-        params = ", ".join(f"$id{n}: String!" for n in range(len(missing)))
-        variables = {f"id{n}": value for n, value in enumerate(missing)}
-        async with _client(headers, timeout=30) as client:
-            data, err = await _graphql(
-                client, base_url, headers, f"query SourceConfidence({params}) {{ {fields} }}", variables
+        """Read the confidence of each indicator in *ids* not yet in *known* (None when unreadable).
+
+        One list query per chunk of ids (#3918), never one alias per source.
+        """
+        missing = [i for i in dict.fromkeys(ids) if i and i not in known]
+        selection = "id standard_id x_opencti_stix_ids ... on Indicator { confidence }"
+        for start in range(0, len(missing), _IDS_PER_QUERY):
+            batch = missing[start : start + _IDS_PER_QUERY]
+            nodes, err = await _read_by_ids(
+                "SourceConfidence", "stixCoreObjects", selection, batch, types=["Indicator"]
             )
-        for n, source in enumerate(missing):
-            node = None if err else (data or {}).get(f"s{n}")
-            value = node.get("confidence") if isinstance(node, dict) else None
-            known[source] = value if isinstance(value, int) and not isinstance(value, bool) else None
+            for source in batch:
+                node = None if err else nodes.get(source)
+                value = node.get("confidence") if isinstance(node, dict) else None
+                known[source] = value if isinstance(value, int) and not isinstance(value, bool) else None
 
     async def _existing_link_targets(
         rule_id: str,
@@ -5588,26 +5659,24 @@ def register_knowledge(
     ) -> tuple[set[str], str | None]:
         """Check which of *stix_ids* do NOT exist in the connected OpenCTI.
 
-        All lookups are batched into a single aliased GraphQL request
-        (``stixCoreObject(id:)`` resolves by STIX ``standard_id``). Returns
+        The ids are read with list queries filtered on ``ids`` (internal,
+        standard and STIX ids), never one alias each: OpenCTI rejects a
+        document with more than 2 calls of one root field (#3918). Returns
         ``(missing_ids, error)`` where *error* is set only when the check
         itself could not run (connectivity / GraphQL error) — in that case the
         caller fails open rather than blocking a potentially valid import.
         """
-        if not stix_ids:
-            return set(), None
-        aliases = {f"e{i}": sid for i, sid in enumerate(stix_ids)}
-        var_defs = ", ".join(f"${alias}: String!" for alias in aliases)
-        fields = "\n".join(
-            f"  {alias}: stixCoreObject(id: ${alias}) {{ id standard_id }}"
-            for alias in aliases
-        )
-        query = f"query VerifyDashboardIds({var_defs}) {{\n{fields}\n}}"
-        async with _client(headers, timeout=30) as client:
-            data, err = await _graphql(client, base_url, headers, query, dict(aliases))
-        if err:
-            return set(), err
-        return {sid for alias, sid in aliases.items() if not data.get(alias)}, None
+        wanted = list(dict.fromkeys(sid for sid in stix_ids if sid))
+        missing: set[str] = set()
+        for start in range(0, len(wanted), _IDS_PER_QUERY):
+            batch = wanted[start : start + _IDS_PER_QUERY]
+            nodes, err = await _read_by_ids(
+                "VerifyDashboardIds", "stixCoreObjects", "id standard_id x_opencti_stix_ids", batch
+            )
+            if err:
+                return set(), err
+            missing.update(sid for sid in batch if sid not in nodes)
+        return missing, None
 
     async def import_opencti_dashboard(
         dashboard_json: str = "",

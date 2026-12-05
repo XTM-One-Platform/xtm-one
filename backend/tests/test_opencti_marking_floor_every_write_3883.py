@@ -51,11 +51,11 @@ class _Graph:
             return {"markingDefinitions": {"edges": [{"node": n} for n in (CLEAR, AMBER_STRICT, RED)]}}, None
         if "ObjectMarkings" in query:
             self.draft_headers.append((headers or {}).get("opencti-draft-id"))
-            answer: dict[str, Any] = {}
-            for alias, ident in variables.items():
-                nodes = self.marked.get(ident)
-                answer[f"m{alias[2:]}"] = None if nodes is None else {"id": ident, "objectMarking": nodes}
-            return answer, None
+            ids = variables["filters"]["filters"][0]["values"]
+            edges = [
+                {"node": {"id": ident, "objectMarking": self.marked[ident]}} for ident in ids if ident in self.marked
+            ]
+            return {"stixObjectOrStixRelationships": {"edges": edges, "pageInfo": {"hasNextPage": False}}}, None
         if "DraftMarkings" in query:
             self.draft_headers.append((headers or {}).get("opencti-draft-id"))
             return self.draft, None
