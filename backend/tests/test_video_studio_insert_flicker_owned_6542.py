@@ -322,8 +322,10 @@ def test_the_page_s_progress_and_incoming_opacity_are_the_ones_the_fixture_reads
         # A render's dissolve is ``e``; the preview keeps the scene coming in under DISSOLVE_MAX, never snapped opaque.
         "N.opacity = String(S.media ? Math.min(e, DISSOLVE_MAX) : e); N.transform = `scale(${1.03 - 0.03 * e})`;",
         "const DISSOLVE_MAX = 0.96;",
-        # The scene about to come in is composited ahead, all but transparent, never shown from display none.
+        # The scene about to come in is composited in its last two frames, all but transparent, never shown from
+        # display none, and never over the whole preroll (two playing takes composited cost the outgoing its frames).
         "const PRESHOW_ALPHA = '0.001';",
-        "if (S.media && S.playing && lead > 0 && lead <= PREROLL_S) {",
+        "const PRESHOW_S = 0.07;",
+        "if (S.media && S.playing && lead > 0 && lead <= PRESHOW_S) {",
     ):
         assert line in script, line
