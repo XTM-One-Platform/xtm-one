@@ -3655,6 +3655,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#presence-in-teams" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Presence in Teams
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#understanding-what-happened" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4116,6 +4127,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#presence-in-teams" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Presence in Teams
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#understanding-what-happened" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4533,6 +4555,13 @@
 <p>With <code>Ask me first</code>, each reply waits in <code>Replies waiting for your approval</code> at the top of <code>Profile</code> &gt; <code>Agent Accounts</code>, and the notification bell tells you. For each one you see the message, the conversation and the rule, and you can <strong>send</strong> the draft, <strong>edit</strong> it first, or <strong>drop</strong> it. The AI label is added when the reply is sent. A reply nobody approves expires after a day. <code>Shadow</code> drafts can also be sent from the <code>Replies</code> tab of the account's page.</p>
 <h2 id="active-hours">Active hours</h2>
 <p>A weekly schedule with a timezone. <code>During these hours</code> answers only inside the windows; <code>Outside these hours (when I am away)</code> answers only outside them - for instance evenings and weekends for a delegate. A window that ends before it starts runs past midnight.</p>
+<h2 id="presence-in-teams">Presence in Teams</h2>
+<p>A Teams account nobody is signed in to reads <code>Offline</code> to its colleagues, even while it answers. An account that shows its presence is kept <code>Available</code> in Teams while it is enabled and inside its active hours: the platform sets it within a minute and refreshes it every 30 minutes. Disabling the account, deleting it or leaving its active hours removes it, and Teams then shows whatever the account's own clients say (<code>Offline</code> when none is signed in). Teams takes a few minutes to show a change.</p>
+<ul>
+<li><strong>On by default for an AI user, off for a delegate</strong>: a delegate's presence is your own, and it is never changed unless you turn the setting on (<code>show_presence</code> through the API).</li>
+<li><strong>It needs the delegated permission <code>Presence.ReadWrite</code></strong> on the integration's Microsoft application. An integration signed in before it was granted keeps working; the account's card then reports the refusal under <code>When the account does not hear a conversation</code> with the permission to grant, and the presence is set at the first refresh after the integration is signed in again.</li>
+<li>Teams offers no typing indicator to a user account (only bots have one), so the account shows no <code>typing...</code> while it writes.</li>
+</ul>
 <h2 id="understanding-what-happened">Understanding what happened</h2>
 <p>The name of an account, or its <code>Activity</code> button, opens the account's page. It keeps every message the account heard over the last 30 days, in three tabs:</p>
 <ul>
@@ -4646,7 +4675,7 @@
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="November 22, 2026 21:01:45 UTC"><span class="timeago" datetime="2026-11-22T21:01:45+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="November 22, 2026 21:01:45 UTC">2026-11-22</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 5, 2026 07:11:31 UTC"><span class="timeago" datetime="2026-12-05T07:11:31+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 5, 2026 07:11:31 UTC">2026-12-05</span>
   </span>
 
     
