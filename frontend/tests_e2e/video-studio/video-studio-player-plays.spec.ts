@@ -732,6 +732,8 @@ interface Sample {
   /** The voice or the bed element is seeking at the read: a drift read then is the seek's, recorded with the peak. */
   voiceSeeking: boolean;
   bedSeeking: boolean;
+  /** The bed's (or soundtrack's) ready state at the read: a dip below 3 hands the clock from the sound to the picture. */
+  bedReady: number;
 }
 
 /** Picture, voice and bed read in ONE synchronous task of the page, so the three are compared at one instant. */
@@ -758,6 +760,7 @@ async function sample(page: Page, lines: Line[]): Promise<Sample> {
         bedPaused: track.paused,
         voiceSeeking: track.seeking,
         bedSeeking: track.seeking,
+        bedReady: track.readyState,
       };
     }
     const bed = bedNode as HTMLAudioElement;
@@ -774,6 +777,7 @@ async function sample(page: Page, lines: Line[]): Promise<Sample> {
       bedPaused: bed.paused,
       voiceSeeking: voice?.seeking ?? false,
       bedSeeking: bed.seeking,
+      bedReady: bed.readyState,
     };
   }, lines);
   if (!read) throw new Error('the preview frame or the bed is not on the page');
@@ -800,9 +804,12 @@ interface Metrics {
    */
   maxVoiceDriftS: number;
   maxBedDriftS: number;
-  /** Where each held peak was read (picture time) and whether its sound was seeking then. */
-  maxVoiceDriftAt: { picture: number; seeking: boolean } | null;
-  maxBedDriftAt: { picture: number; seeking: boolean } | null;
+  /**
+   * Where each held peak was read (picture time), whether its sound was seeking then, the signed gap (sound minus
+   * picture: positive when the sound is ahead) and the bed's ready state: which side drifts (#3762, drift held mid-scene).
+   */
+  maxVoiceDriftAt: { picture: number; seeking: boolean; signed: number; bedReady: number } | null;
+  maxBedDriftAt: { picture: number; seeking: boolean; signed: number; bedReady: number } | null;
   /** The largest drift read at one sample, recorded as evidence only. */
   maxVoiceSpikeS: number;
   maxBedSpikeS: number;
@@ -892,7 +899,12 @@ function measure(name: string, from: number, pressed: number, samples: Sample[],
         const held = lastVoice?.at === i - 1 ? Math.min(drift, lastVoice.drift) : 0;
         if (held > m.maxVoiceDriftS) {
           m.maxVoiceDriftS = held;
-          m.maxVoiceDriftAt = { picture: Math.round(picture * 100) / 100, seeking: s.voiceSeeking };
+          m.maxVoiceDriftAt = {
+            picture: Math.round(picture * 100) / 100,
+            seeking: s.voiceSeeking,
+            signed: Math.round((s.voice.time - offset) * 1000) / 1000,
+            bedReady: s.bedReady,
+          };
         }
         lastVoice = { at: i, drift };
       }
@@ -909,7 +921,12 @@ function measure(name: string, from: number, pressed: number, samples: Sample[],
         const held = lastBed?.at === i - 1 ? Math.min(drift, lastBed.drift) : 0;
         if (held > m.maxBedDriftS) {
           m.maxBedDriftS = held;
-          m.maxBedDriftAt = { picture: Math.round(picture * 100) / 100, seeking: s.bedSeeking };
+          m.maxBedDriftAt = {
+            picture: Math.round(picture * 100) / 100,
+            seeking: s.bedSeeking,
+            signed: Math.round((s.bed - picture) * 1000) / 1000,
+            bedReady: s.bedReady,
+          };
         }
         lastBed = { at: i, drift };
       }
