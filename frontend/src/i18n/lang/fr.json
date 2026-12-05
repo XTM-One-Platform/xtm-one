@@ -23278,19 +23278,8 @@
   "The AWS account, Azure subscription or GCP project ID, as Wiz names it.": "L'ID du compte AWS, de l'abonnement Azure ou du projet GCP, tel que Wiz le nomme.",
   "Only resources of this Wiz project. Empty: every project the service account sees.": "Uniquement les ressources de ce projet Wiz. Vide : tous les projets visibles par le compte de service.",
   "The ID of a Wiz project, from its URL in Wiz.": "L'ID d'un projet Wiz, tiré de son URL dans Wiz.",
-  "Regions": "Régions",
-  "EC2 instances": "Instances EC2",
-  "RDS databases": "Bases de données RDS",
-  "Load balancers": "Répartiteurs de charge",
-  "Lambda functions": "Fonctions Lambda",
-  "EKS clusters": "Clusters EKS",
-  "S3 buckets": "Buckets S3",
-  "The AWS resources read as assets: EC2 instances, RDS databases, load balancers, Lambda functions, EKS clusters and S3 buckets.": "Les ressources AWS lues comme actifs : instances EC2, bases de données RDS, répartiteurs de charge, fonctions Lambda, clusters EKS et buckets S3.",
-  "Only these regions, separated by commas. Empty: the integration's region.": "Uniquement ces régions, séparées par des virgules. Vide : la région de l'intégration.",
-  "AWS region codes, such as eu-west-1. S3 buckets are listed once for the whole account.": "Codes de région AWS, comme eu-west-1. Les buckets S3 sont listés une fois pour tout le compte.",
-  "The AWS service: EC2 instance, RDS database, load balancer, Lambda function, EKS cluster or S3 bucket": "Le service AWS : instance EC2, base de données RDS, répartiteur de charge, fonction Lambda, cluster EKS ou bucket S3",
-  "Internet-facing when the instance has a public IP, the database is publicly accessible or the load balancer is internet-facing": "Exposé sur Internet quand l'instance a une IP publique, que la base est accessible publiquement ou que le répartiteur de charge est exposé sur Internet",
-  "The service, region, account and the resource's AWS tags": "Le service, la région, le compte et les tags AWS de la ressource",
-  "The resource ARN, the key Wiz gives the same resource": "L'ARN de la ressource, la clé que Wiz donne à la même ressource",
-  "The RDS engine with its version, the Lambda runtime": "Le moteur RDS avec sa version, le runtime Lambda"
+  "A Wiz automation rule reports a vulnerability finding on a cloud workload": "Une règle d'automatisation Wiz signale une vulnérabilité sur une charge de travail cloud",
+  "A Wiz automation rule reports a cloud configuration finding": "Une règle d'automatisation Wiz signale un défaut de configuration cloud",
+  "A Wiz automation rule reports a cloud resource exposed to the internet": "Une règle d'automatisation Wiz signale une ressource cloud exposée sur internet",
+  "A Wiz automation rule reports a secret on a cloud workload": "Une règle d'automatisation Wiz signale un secret sur une charge de travail cloud"
 }
