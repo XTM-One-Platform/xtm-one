@@ -24,10 +24,10 @@ The standing requirement this loop answers, reviewed monthly. It is guidance for
   - Which owned chains end in an ECDSA P-256 certificate authority? (step 3)
   - How many `migrate_cryptography` cases are open, and how many closed on a passing retest this month? (step 4)
 - **Key questions, hunting and third parties (context from OpenCTI).**
-  - How many certificates of monitored suppliers and third parties carry the `quantum-vulnerable` label, on which of their hosts, and which chain to a CA labelled `ecdsa-p256-ca`?
+  - How many certificates of monitored suppliers and third parties carry the `quantum-vulnerable` label (set by the x509-quantum-readiness connector, including on the certificates Censys and Shodan bring in), and on which of their hosts?
   - Which third-party certificates expire after the planned migration date and are still classical (a supplier to follow up, step 5)?
   - Which certificates seen on threat infrastructure share keys, issuers or algorithms that help pivot during a hunt, and does any match an owned name?
-- **Collection.** OpenAEV TLS and post-quantum readiness results; the CTEM outside lens pass; in OpenCTI, the X509-Certificate observables labelled `quantum-vulnerable` or `ecdsa-p256-ca` by the Censys Enrichment and Shodan connectors when their quantum vulnerability label setting is on (signature and public-key algorithm, issuer, subject, expiry). A source that is not connected is a blind spot of the first section.
+- **Collection.** OpenAEV TLS and post-quantum readiness results (the ECDSA P-256 certificate authority question is measured there, on owned chains only); the CTEM outside lens pass; in OpenCTI, the X509-Certificate observables labelled `quantum-vulnerable` by the x509-quantum-readiness internal-enrichment connector (a classical signature or public-key algorithm; post-quantum, composite and unknown algorithms stay unlabelled), whatever brought the certificate in, Censys Enrichment and Shodan included (signature and public-key algorithm, issuer, subject, expiry). A source that is not connected is a blind spot of the first section.
 - **Indicators of progress.** Owned endpoints still quantum-vulnerable, by month; migration cases closed on a retest; owned chains on an ECDSA P-256 CA; share of monitored supplier certificates on a post-quantum or hybrid algorithm.
 
 ## Closing a migration case

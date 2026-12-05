@@ -140,6 +140,7 @@ def test_the_intelligence_requirement_keeps_own_exposure_first_and_reads_pirs_fr
     assert section.index("own exposure (the inventory)") < section.index(
         "hunting and third parties (context from OpenCTI)"
     )
-    for label in ("`quantum-vulnerable`", "`ecdsa-p256-ca`"):
-        assert label in section
+    assert "`quantum-vulnerable`" in section
+    assert "x509-quantum-readiness" in section
+    assert "ecdsa-p256-ca" not in text
     assert "blind spot" in section
