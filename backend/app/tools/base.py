@@ -3197,6 +3197,57 @@ def _mcp_shadows_platform_tool(incoming: ToolDefinition, registered: list[ToolDe
     return current is not None and not _is_mcp_server_tool(current)
 
 
+def _server_slug(source: str) -> str:
+    """The suffix a shadowed server tool is offered under: the server's name, lower case (#3946)."""
+    name = source[len("mcp:") :] if source.startswith("mcp:") else source
+    slug = re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
+    if len(slug) > 24:
+        # Cut at a word boundary when one exists, never mid-word.
+        head = slug[:25]
+        slug = head.rsplit("_", 1)[0] if "_" in head else slug[:24]
+    return slug.rstrip("_") or "server"
+
+
+def shadowed_server_tool_name(name: str, source: str) -> str:
+    """The name a server tool a platform tool shadows is offered under: ``<name>__<server slug>`` (#3946).
+
+    Capped at 64 characters (the Gemini limit), the server suffix kept whole.
+    """
+    suffix = f"__{_server_slug(source)}"
+    return f"{name[: 64 - len(suffix)]}{suffix}"
+
+
+class RenamedToolExecutor:
+    """Runs a tool offered under another name on the executor that knows its own (#3946).
+
+    A server tool a platform tool shadows is offered as ``<name>__<server>``;
+    the server only knows ``<name>``, so the call is sent under that name.
+    """
+
+    def __init__(self, inner: ToolExecutor, originals: Mapping[str, str]) -> None:
+        self._inner = inner
+        self._originals = dict(originals)
+
+    @property
+    def file_context(self) -> FileContext | None:
+        return getattr(self._inner, "file_context", None)
+
+    @file_context.setter
+    def file_context(self, ctx: FileContext | None) -> None:
+        if hasattr(self._inner, "file_context"):
+            self._inner.file_context = ctx
+
+    def original_name(self, name: str) -> str:
+        """The server's own name of the tool offered as *name*."""
+        return self._originals.get(name, name)
+
+    async def execute_tool(self, call: ToolCall) -> ToolResult:
+        original = self._originals.get(call.name)
+        if original is None:
+            return await self._inner.execute_tool(call)
+        return await self._inner.execute_tool(replace(call, name=original))
+
+
 #: (source, names) already logged as shadowed by a platform tool in this
 #: process (#3767). Bounded: a long-lived process sees a handful of servers.
 _SHADOWED_MCP_LOGGED: set[tuple[str, tuple[str, ...]]] = set()
@@ -3344,17 +3395,33 @@ class CompositeToolExecutor:
         One exception (#46): an MCP server tool never replaces a platform
         tool (built-in, integration, custom) of the same name. A bound
         ``/mcp/xtm`` server of another instance exposes ``get_agent``,
-        ``list_agents`` or ``load_skill``; replacing ours would route the
-        agent's own reads to that instance. The server tool is skipped and
-        logged once per server and name set (#3767): the same server is
-        bound on every chat turn, so a line per tool per turn was noise; the
-        platform tool keeps the name.
+        ``list_agents`` or ``update_integration``; replacing ours would route
+        the agent's own reads to that instance. The platform tool keeps the
+        name and the server tool is offered as ``<name>__<server slug>``
+        (#3946), its description naming the server, so an administrator of
+        that instance can still configure it; logged once per server and
+        name set (#3767): the same server is bound on every chat turn.
         """
         shadowed: dict[str, list[str]] = {}
+        renamed: list[ToolDefinition] = []
+        originals: dict[str, str] = {}
         for defn in definitions:
             is_new = defn.name not in self._executors
             if not is_new and _mcp_shadows_platform_tool(defn, self._definitions):
                 shadowed.setdefault(defn.source, []).append(defn.name)
+                alias = shadowed_server_tool_name(defn.name, defn.source)
+                if alias not in self._executors or self.get_tool_source(alias) == defn.source:
+                    originals[alias] = defn.name
+                    server = defn.source[len("mcp:") :]
+                    renamed.append(
+                        replace(
+                            defn,
+                            name=alias,
+                            aliases=(),
+                            description=f"[MCP server {server}: its own {defn.name}, not this platform's] "
+                            + defn.description,
+                        )
+                    )
                 continue
             if not is_new:
                 # Replace existing: remove old definition, add new one
@@ -3374,6 +3441,9 @@ class CompositeToolExecutor:
             self._refusal_reasons.pop(defn.name, None)
         for source, names in shadowed.items():
             _log_shadowed_mcp_tools(source, names)
+        if renamed:
+            # Offered under the server-suffixed name, run under the server's own (#3946).
+            self.add_tools(renamed, RenamedToolExecutor(executor, originals))
         # A sub-executor's refused names are never offered, so they reach no
         # registry above: keep their message so a call is answered with it,
         # and their reason so ``load_tools`` names them withheld (#3610).
