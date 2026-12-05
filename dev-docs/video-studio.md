@@ -9553,6 +9553,21 @@ element plays whatever it has. The inspector words the reason under the
 scene's sound choice (`SCENE_SOUND_REASONS`), the timeline marks a clip
 whose sound plays, and the tool results end with `spec.sound_summary`.
 
+The preview's ONE picture stream (#3507 slice 3c-1, Sam's decision of
+5 Dec 2026 after five compositor fixes on #3762 traded blinks for jitter):
+`preview_picture` cuts each scene's piece of the film, from its start to the
+next scene's start (`piece_spans`: back to back, its own transition in
+included), out of the scene's ready draft preview from where the scene starts
+in its window (`window_offset`), silent, 720p30, CRF 28, a keyframe every
+second and fragmented (`+frag_keyframe+empty_moov+default_base_moof`,
+`encode_args`), so the editor can append the pieces to one `<video>` through
+Media Source Extensions. A piece is kept in `render_cache` kind
+`preview-pictures` under `Piece.digest` (the scene's kept-preview digest, its
+offset and duration): a changed scene re-cuts its own piece only, any worker
+serves it (`served`, never cuts), and a piece is cut once (`cut`). Nothing
+calls it from a request yet: building the pieces on a plan (3c-2) and the
+one-stream player (3d) are the next slices.
+
 ### Templates
 
 `extra_metadata.video.defaults.music` presets a brand's sound: a built-in
