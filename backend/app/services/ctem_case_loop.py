@@ -1122,9 +1122,11 @@ def cve_evidence_product(signal: Any) -> str:
     if not isinstance(reconcile, dict):
         return ""
     raw_products = reconcile.get("products")
-    products = [
-        " ".join(p.split()) for p in raw_products if isinstance(p, str) and p.strip()
-    ] if isinstance(raw_products, list) else []
+    products = (
+        [" ".join(p.split()) for p in raw_products if isinstance(p, str) and p.strip()]
+        if isinstance(raw_products, list)
+        else []
+    )
     from app.services.ctem_primary_assets import is_family_word
 
     products = [p for p in dict.fromkeys(products) if not is_family_word(p)]
@@ -1152,7 +1154,11 @@ def _replaces_label(case: CtemCase, weighted: str) -> bool:
     label then disagrees with the fixed versions the case reads, so it came from an outlier.
     """
     keys = {_fold(k) for k in (case.fixed_versions or {})}
-    return _fold(weighted) != _fold(case.product_label) and _fold(weighted) in keys and _fold(case.product_label) not in keys
+    return (
+        _fold(weighted) != _fold(case.product_label)
+        and _fold(weighted) in keys
+        and _fold(case.product_label) not in keys
+    )
 
 
 def affected_package(evidence: object) -> str:

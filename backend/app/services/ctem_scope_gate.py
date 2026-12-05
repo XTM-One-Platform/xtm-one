@@ -622,9 +622,7 @@ def version_unverified_reach(facts: SignalFacts, resolution: Resolution) -> bool
     if facts.trigger_path not in VERSION_PATHS:
         return False
     return (
-        name_only_reach(resolution)
-        or name_only_reach(resolution, typed_products=False)
-        or name_only_links(resolution)
+        name_only_reach(resolution) or name_only_reach(resolution, typed_products=False) or name_only_links(resolution)
     )
 
 
