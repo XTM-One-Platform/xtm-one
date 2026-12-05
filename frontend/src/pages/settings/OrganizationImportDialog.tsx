@@ -15,7 +15,7 @@
  * (#11913), listed under Settings > Organization > Syncs. There is no preview
  * (#3923): a row-level plan does not hold on an estate of thousands of rows.
  */
-import { useState, type ElementType, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type ElementType, type KeyboardEvent } from "react";
 import { Icon, Spinner, type IconName } from "@filigran/design-system";
 
 import { isRunAsModule, ModuleRunAsField } from "@/components/module-run-as/ModuleRunAsField";
@@ -441,6 +441,15 @@ export function OrganizationImportDialog({ open, onOpenChange, sections: offered
   const meLabel = me?.email || me?.full_name || t_i18n("you");
 
   const [step, setStep] = useState<Step>("section");
+  // #3942 UX round 1 (B1): every step opens at the top of the dialog's scroller, on its step bar.
+  const stepHeadRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // The scroller is the DialogBody (or, on a short viewport, the panel itself): every ancestor up to the dialog is reset.
+    for (let node = stepHeadRef.current?.parentElement ?? null; node; node = node.parentElement) {
+      node.scrollTop = 0;
+      if (node.getAttribute("role") === "dialog") break;
+    }
+  }, [step]);
   // #1982 S4: inbound, the platform fills the profile; outbound, the profile's rows are pushed to the platform.
   const [direction, setDirection] = useState<SyncDirection>("inbound");
   const outbound = direction === "outbound";
@@ -705,6 +714,7 @@ export function OrganizationImportDialog({ open, onOpenChange, sections: offered
           entries={sourceEntries}
           selected={source}
           onSelect={pickSource}
+          onClear={() => setSource(null)}
           onConfirm={(picked) => {
             pickSource(picked);
             apply.reset();
@@ -868,7 +878,7 @@ export function OrganizationImportDialog({ open, onOpenChange, sections: offered
           </DialogDescription>
         </DialogHeader>
         <DialogBody className="-m-1 space-y-4 p-1">
-          <div className="space-y-1">
+          <div className="space-y-1" ref={stepHeadRef}>
             <StepBar
               ariaLabel={t_i18n("Steps")}
               testIdPrefix="org-import.step-bar"

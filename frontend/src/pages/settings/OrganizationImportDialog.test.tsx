@@ -167,6 +167,26 @@ describe("OrganizationImportDialog (#11780)", () => {
     expect(await screen.findByTestId("org-import.sections")).toBeTruthy();
   });
 
+  it("opens every step at the top of its scroller, and never keeps a choice the search hides (#3942 UX round 1)", async () => {
+    open();
+    fireEvent.click(await choice("assets"));
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await choice("opencti");
+    expect(await screen.findByTestId("org-import.selection")).toBeTruthy();
+    // B2: the search hides OpenCTI, so the strip goes and Next waits for a visible tile.
+    const search = screen.getByRole("searchbox", { name: "Search platforms by name or category" });
+    fireEvent.change(search, { target: { value: "zzz-nothing" } });
+    await waitFor(() => expect(screen.queryByTestId("org-import.selection")).toBeNull());
+    expect((screen.getByRole("button", { name: "Next" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(search, { target: { value: "" } });
+    fireEvent.click(await choice("opencti"));
+    // B1: a scrolled source step, then Next: the filters step opens at the top.
+    const scroller = screen.getByTestId("org-import.step").parentElement?.parentElement as HTMLElement;
+    scroller.scrollTop = 45;
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await waitFor(() => expect(scroller.scrollTop).toBe(0));
+  });
+
   it("words the reason of an endpoint source from its code, never the backend's English sentence (#1251)", async () => {
     open();
     fireEvent.click(await choice("assets"));

@@ -12,7 +12,7 @@
  * "/" or a printable key typed outside the search focuses it; Enter on a tile, or in the search
  * when exactly one readable source matches, picks it and goes to the next step.
  */
-import { useMemo, useRef, useState, type ElementType, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type ElementType, type KeyboardEvent } from "react";
 import { Icon } from "@filigran/design-system";
 import { Link } from "react-router-dom";
 
@@ -46,6 +46,8 @@ interface OrganizationSourceCatalogProps {
   entries: CatalogSourceEntry[];
   selected: ImportSourceKey | null;
   onSelect: (source: ImportSourceKey) => void;
+  /** Drops the choice once a search or a filter hides its tile: the footer never acts on a hidden choice. */
+  onClear: () => void;
   /** Picks the source and goes to the next step (Enter). */
   onConfirm: (source: ImportSourceKey) => void;
   outbound: boolean;
@@ -78,7 +80,7 @@ function typesIntoSearch(event: KeyboardEvent<HTMLElement>): boolean {
   return event.key === "/" || (event.key.length === 1 && event.key !== " ");
 }
 
-export function OrganizationSourceCatalog({ entries, selected, onSelect, onConfirm, outbound, choiceId, label }: OrganizationSourceCatalogProps) {
+export function OrganizationSourceCatalog({ entries, selected, onSelect, onClear, onConfirm, outbound, choiceId, label }: OrganizationSourceCatalogProps) {
   const { t_i18n } = useFormatter();
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<StatusFilter>("all");
@@ -110,6 +112,11 @@ export function OrganizationSourceCatalog({ entries, selected, onSelect, onConfi
   // The tab order and the arrow keys follow the tiles as drawn.
   const readableKeys = groups.flatMap((group) => group.entries.map((entry) => entry.source));
   const tabStop = selected && readableKeys.includes(selected) ? selected : readableKeys[0];
+  // #3942 UX round 1 (B2): a choice the search or a filter hides is cleared, so Next never imports from a source the list does not show.
+  const selectedHidden = selected !== null && !readableKeys.includes(selected);
+  useEffect(() => {
+    if (selectedHidden) onClear();
+  }, [selectedHidden, onClear]);
   // The not-connected group opens by itself when nothing else is listed, or when the status filter asks for it.
   const unavailableOpen = showUnavailable || status === "not_connected" || readableKeys.length === 0;
 

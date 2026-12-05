@@ -27,6 +27,7 @@ const choiceId = (key: string) => `org-import-choice-${key}`;
 
 function renderCatalog(overrides: Partial<Parameters<typeof OrganizationSourceCatalog>[0]> = {}) {
   const onSelect = vi.fn();
+  const onClear = vi.fn();
   const onConfirm = vi.fn();
   renderWithProviders(
     <MemoryRouter>
@@ -34,6 +35,7 @@ function renderCatalog(overrides: Partial<Parameters<typeof OrganizationSourceCa
         entries={FIXTURE}
         selected={null}
         onSelect={onSelect}
+        onClear={onClear}
         onConfirm={onConfirm}
         outbound={false}
         choiceId={choiceId}
@@ -42,7 +44,7 @@ function renderCatalog(overrides: Partial<Parameters<typeof OrganizationSourceCa
       />
     </MemoryRouter>,
   );
-  return { onSelect, onConfirm };
+  return { onSelect, onClear, onConfirm };
 }
 
 describe("import source categories (#3942)", () => {
@@ -110,6 +112,15 @@ describe("OrganizationSourceCatalog (#3942)", () => {
     expect(onSelect).toHaveBeenCalledWith(next);
     fireEvent.keyDown(radios[at], { key: "Enter" });
     expect(onConfirm).toHaveBeenCalledWith("opencti");
+  });
+
+  it("clears a choice the search or a filter hides, and keeps one still shown (UX round 1, B2)", () => {
+    const { onClear } = renderCatalog({ selected: "opencti" });
+    const search = screen.getByRole("searchbox", { name: "Search platforms by name or category" });
+    fireEvent.change(search, { target: { value: "opencti" } });
+    expect(onClear).not.toHaveBeenCalled();
+    fireEvent.change(search, { target: { value: "edr" } });
+    expect(onClear).toHaveBeenCalled();
   });
 
   it("goes next on Enter in the search when exactly one readable platform matches", () => {
