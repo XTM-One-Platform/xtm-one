@@ -3117,7 +3117,17 @@ function applyTransition(prev, next, sc, t) {
   // the scene left, which these transitions keep opaque and full frame under it (#3507, PLAYER-BLINKS on 7d211389:
   // the hold cut the zoom's blinks from 6 to 3, the blur still dark at +0.18..+0.19 s). A render draws frame images.
   if (holding) N.opacity = PRESHOW_ALPHA;
+  // In the preview neither layer drops to opacity 0 inside the ramp: the scene coming in went from PRESHOW_ALPHA to 0
+  // on the boundary frame (p = 0, and the whip's first 30 %, the fade's first half) and back up, and the scene left went
+  // to 0 mid-ramp under the fade and the flash, each a layer the browser stops and restarts compositing while its take
+  // plays (#3762, PLAYER-JITTER on fa33046c: the take coming in repeating at +0.1..+0.4 s, 157 of its 196 repeats in
+  // 24 attempts; measured by the gate on this change). A render draws frame images.
+  if (S.media) { keepComposited(N); keepComposited(P); }
   commitStyle(next.layer, N); commitStyle(prev.layer, P);
+}
+// A layer kept on the compositor through the ramp: never below PRESHOW_ALPHA, invisible on the 8-bit frame.
+function keepComposited(style) {
+  if (Number(style.opacity) < Number(PRESHOW_ALPHA)) style.opacity = PRESHOW_ALPHA;
 }
 // A layer's styles at rest: whole, in place, unfiltered and unmasked.
 const restStyle = () => ({

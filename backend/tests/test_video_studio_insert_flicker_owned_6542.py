@@ -355,6 +355,10 @@ def test_the_page_s_progress_and_incoming_opacity_are_the_ones_the_fixture_reads
         "const P = restStyle(), N = restStyle();",
         "commitStyle(next.layer, N); commitStyle(prev.layer, P);",
         "for (const k in want) if (st[k] !== want[k]) st[k] = want[k];",
+        # In the preview neither layer drops below PRESHOW_ALPHA inside the ramp: a layer going to opacity 0 and back
+        # stops and restarts its playing take's compositing (#3762, PLAYER-JITTER on fa33046c).
+        "if (S.media) { keepComposited(N); keepComposited(P); }",
+        "if (Number(style.opacity) < Number(PRESHOW_ALPHA)) style.opacity = PRESHOW_ALPHA;",
     ):
         assert line in script, line
     assert "const reset = (l) => {" not in script
