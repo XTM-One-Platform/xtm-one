@@ -114,7 +114,7 @@ function GroupEvidence({ id, group }: { id: string; group: CtemDataContextGroupS
         type="button"
         variant="ghost"
         size="sm"
-        className="h-9 self-start text-accent"
+        className="h-9 self-start px-0 text-accent"
         aria-expanded={open}
         aria-controls={listId}
         onClick={() => setOpen((o) => !o)}
@@ -272,12 +272,13 @@ export function CaseDataContext({ caseId, remediationKind, dataContext }: { case
       </CardHeader>
       <CardContent className="content-base flex flex-col gap-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="min-w-0 text-default-secondary">
+          <p className="min-w-0 flex-1 text-default-secondary">
             {t_i18n("How long the data behind each asset group must stay confidential, read from the data-security labels. Nothing reaches OpenCRQ before you confirm.")}
           </p>
           <Button
             type="button"
             variant="secondary"
+            className="shrink-0"
             disabled={suggest.isPending}
             aria-busy={suggest.isPending ? true : undefined}
             onClick={() => suggest.mutate()}
