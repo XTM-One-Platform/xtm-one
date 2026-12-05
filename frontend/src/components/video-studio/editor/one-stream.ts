@@ -1,0 +1,424 @@
+/*
+Copyright (c) 2025-2026 Filigran SAS
+
+This file is part of the XTM One Enterprise Edition ("EE") and is
+licensed under the XTM One Enterprise Edition License (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    https://github.com/XTM-One-Platform/xtm-one/blob/main/LICENSE
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+*/
+
+/**
+ * The editor preview's one-stream player (#3507 slice 3d-1): the film played by ONE `<video>` through Media Source
+ * Extensions, the way a video player plays a film.
+ *
+ * The plan names the picture piece by piece (`picture`: one silent fragmented MP4 per scene, cut from its draft
+ * preview, each starting at 0) and the sound as one fragmented track (`sound_stream`: the narrations, the bed and
+ * every clip's own sound, mixed). The picture pieces are appended to one video source buffer, each at the time it
+ * plays in the film (`timestampOffset`), the sound to one audio source buffer; the browser buffers, decodes and plays
+ * them on its own clock, so no scene boundary hands the picture to another element and no rate is ever written for
+ * sync. The compositor stays the fallback while a piece or the sound is not made yet (`streamReady`).
+ */
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+
+import type { VideoPreview, VideoPreviewPicturePiece } from "@/types";
+
+import type { Playhead, Skim } from "./playhead";
+
+/** The picture's codec: the pieces are H.264 High (`preview_picture.encode_args`). */
+const STREAM_VIDEO_TYPE = 'video/mp4; codecs="avc1.64002a"';
+/** The sound's codec: AAC-LC (`preview_soundtrack.BITRATE`, fragmented). */
+const STREAM_AUDIO_TYPE = 'audio/mp4; codecs="mp4a.40.2"';
+/** Output seconds read ahead of the playhead: the pieces and the sound bytes past it wait. */
+const STREAM_AHEAD_S = 30;
+/** Output seconds kept behind the playhead; older media is removed from the buffers. */
+const STREAM_BEHIND_S = 30;
+/** Bytes of the sound fetched per request (byte ranges), so the first second plays without the whole track. */
+const SOUND_CHUNK_BYTES = 256 * 1024;
+
+/** The one stream the plan answers, once every piece of its picture and its sound are made. */
+export interface OneStream {
+  /** Keyed by what it is made from: a new plan of the same pieces and sound keeps the player as it is. */
+  key: string;
+  pieces: { key: string; url: string; from: number; to: number }[];
+  sound: { key: string; url: string };
+  duration: number;
+}
+
+/** Whether this browser plays the one stream (Media Source Extensions with both codecs). */
+function streamSupported(): boolean {
+  const source = typeof window === "undefined" ? undefined : window.MediaSource;
+  return !!source && source.isTypeSupported(STREAM_VIDEO_TYPE) && source.isTypeSupported(STREAM_AUDIO_TYPE);
+}
+
+/**
+ * The one stream of a plan, or null while the compositor plays it: a piece not cut yet (or failed), a gap between
+ * pieces, or the sound not made yet.
+ */
+export function streamReady(preview: Pick<VideoPreview, "picture" | "sound_stream" | "duration"> | null): OneStream | null {
+  const pieces = preview?.picture ?? [];
+  const sound = preview?.sound_stream;
+  if (!preview || pieces.length === 0 || !sound || sound.state !== "ready" || !sound.url) return null;
+  const ordered = [...pieces].sort((a, b) => a.from - b.from);
+  let at = 0;
+  for (const piece of ordered) {
+    if (piece.state !== "ready" || !piece.url || !piece.key) return null;
+    if (Math.abs(piece.from - at) > 0.05) return null;
+    at = piece.to;
+  }
+  if (Math.abs(at - preview.duration) > 0.1) return null;
+  const ready = ordered as (VideoPreviewPicturePiece & { url: string; key: string })[];
+  return {
+    key: [sound.key, ...ready.map((piece) => piece.key)].join("|"),
+    pieces: ready.map((piece) => ({ key: piece.key, url: piece.url, from: piece.from, to: piece.to })),
+    sound: { key: sound.key, url: sound.url },
+    duration: preview.duration,
+  };
+}
+
+/** The pieces to fetch next: the one under `t` first, then those that start within `ahead` seconds, in film order. */
+export function piecesAhead(stream: OneStream, t: number, ahead: number, appended: ReadonlySet<number>): number[] {
+  const out: number[] = [];
+  stream.pieces.forEach((piece, index) => {
+    if (appended.has(index)) return;
+    if (piece.to > t && piece.from < t + ahead) out.push(index);
+  });
+  return out;
+}
+
+/** Whether the buffered ranges of `buffered` hold `from` to `to`, unbroken. */
+export function rangesHold(buffered: TimeRanges, from: number, to: number): boolean {
+  for (let i = 0; i < buffered.length; i += 1) {
+    if (buffered.start(i) <= from + 0.05 && buffered.end(i) >= to - 0.05) return true;
+  }
+  return false;
+}
+
+/**
+ * Plays a {@link OneStream} in one `<video>`: one MediaSource, the picture pieces appended at their place in the film,
+ * the sound appended in byte ranges from its start. `pump(t)` is called with the playhead a few times a second; it
+ * fetches what the next {@link STREAM_AHEAD_S} seconds need and removes what lies far behind.
+ */
+class OneStreamPlayer {
+  readonly url: string;
+  private source: MediaSource;
+  private video: SourceBuffer | null = null;
+  private audio: SourceBuffer | null = null;
+  private appended = new Set<number>();
+  private soundAt = 0;
+  private soundSize: number | null = null;
+  private busy = false;
+  private closed = false;
+  private aborter = new AbortController();
+
+  constructor(
+    private readonly stream: OneStream,
+    private readonly onLost: (url: string) => void,
+  ) {
+    this.source = new MediaSource();
+    this.url = URL.createObjectURL(this.source);
+    this.source.addEventListener("sourceopen", () => this.open(), { once: true });
+  }
+
+  private open(): void {
+    if (this.closed) return;
+    this.source.duration = this.stream.duration;
+    this.video = this.source.addSourceBuffer(STREAM_VIDEO_TYPE);
+    this.audio = this.source.addSourceBuffer(STREAM_AUDIO_TYPE);
+    this.pump(0);
+  }
+
+  /** Whether the media of output seconds `from` to `to` is in both buffers. */
+  holds(from: number, to: number): boolean {
+    if (!this.video || !this.audio) return false;
+    const end = Math.min(to, this.stream.duration);
+    return rangesHold(this.video.buffered, from, end) && rangesHold(this.audio.buffered, from, end);
+  }
+
+  /** Fetches and appends the next thing the playhead at `t` needs; one at a time, never in parallel. */
+  pump(t: number): void {
+    if (this.closed || this.busy || !this.video || !this.audio || this.source.readyState !== "open") return;
+    this.busy = true;
+    void this.step(t)
+      .catch((error: unknown) => {
+        if (!this.closed && !(error instanceof DOMException && error.name === "AbortError")) this.lose(error);
+      })
+      .finally(() => {
+        this.busy = false;
+      });
+  }
+
+  private async step(t: number): Promise<void> {
+    const video = this.video;
+    const audio = this.audio;
+    if (!video || !audio) return;
+    // The sound first while it lags the picture: it is small, and a film with no sound under the playhead stalls.
+    const soundAhead = !rangesHold(audio.buffered, t, Math.min(t + STREAM_AHEAD_S, this.stream.duration));
+    if (soundAhead && (this.soundSize === null || this.soundAt < this.soundSize)) {
+      await this.appendSound(audio);
+      return;
+    }
+    const [next] = piecesAhead(this.stream, t, STREAM_AHEAD_S, this.appended);
+    if (next !== undefined) {
+      await this.appendPiece(video, next);
+      return;
+    }
+    await this.evict(video, audio, t);
+    if (this.appended.size === this.stream.pieces.length && this.soundSize !== null && this.soundAt >= this.soundSize) {
+      if (this.source.readyState === "open" && !video.updating && !audio.updating) this.source.endOfStream();
+    }
+  }
+
+  private async appendPiece(buffer: SourceBuffer, index: number): Promise<void> {
+    const piece = this.stream.pieces[index];
+    const response = await fetch(piece.url, { signal: this.aborter.signal });
+    if (!response.ok) throw new Error(`piece ${index}: ${response.status}`);
+    const bytes = await response.arrayBuffer();
+    if (this.closed) return;
+    buffer.timestampOffset = piece.from;
+    // The piece ends where the next one starts: a frame past it never covers the next piece's first.
+    buffer.appendWindowStart = 0;
+    buffer.appendWindowEnd = piece.to;
+    buffer.appendWindowStart = piece.from;
+    await this.append(buffer, bytes);
+    this.appended.add(index);
+  }
+
+  private async appendSound(buffer: SourceBuffer): Promise<void> {
+    const end = this.soundAt + SOUND_CHUNK_BYTES - 1;
+    const response = await fetch(this.stream.sound.url, { headers: { Range: `bytes=${this.soundAt}-${end}` }, signal: this.aborter.signal });
+    if (!response.ok) throw new Error(`sound: ${response.status}`);
+    const total = response.headers.get("Content-Range")?.split("/")[1];
+    const bytes = await response.arrayBuffer();
+    if (this.closed) return;
+    this.soundSize = total && total !== "*" ? Number(total) : response.status === 200 ? bytes.byteLength : this.soundSize;
+    await this.append(buffer, bytes);
+    this.soundAt += bytes.byteLength;
+  }
+
+  private async evict(video: SourceBuffer, audio: SourceBuffer, t: number): Promise<void> {
+    const before = t - STREAM_BEHIND_S;
+    if (before <= 1) return;
+    for (const buffer of [video, audio]) {
+      if (buffer.buffered.length > 0 && buffer.buffered.start(0) < before) await this.remove(buffer, 0, before);
+    }
+    // A piece removed whole is fetched again if the playhead comes back to it.
+    this.stream.pieces.forEach((piece, index) => {
+      if (piece.to <= before) this.appended.delete(index);
+    });
+  }
+
+  private append(buffer: SourceBuffer, bytes: ArrayBuffer): Promise<void> {
+    return this.settle(buffer, () => buffer.appendBuffer(bytes));
+  }
+
+  private remove(buffer: SourceBuffer, from: number, to: number): Promise<void> {
+    return this.settle(buffer, () => buffer.remove(from, to));
+  }
+
+  private settle(buffer: SourceBuffer, act: () => void): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const done = () => {
+        buffer.removeEventListener("updateend", done);
+        buffer.removeEventListener("error", failed);
+        resolve();
+      };
+      const failed = () => {
+        buffer.removeEventListener("updateend", done);
+        buffer.removeEventListener("error", failed);
+        reject(new Error("source buffer error"));
+      };
+      buffer.addEventListener("updateend", done);
+      buffer.addEventListener("error", failed);
+      act();
+    });
+  }
+
+  private lose(error: unknown): void {
+    console.warn("The one-stream preview fell back to the compositor:", error);
+    this.onLost(this.url);
+  }
+
+  close(): void {
+    this.closed = true;
+    this.aborter.abort();
+    URL.revokeObjectURL(this.url);
+  }
+}
+
+/** How often the one stream's read-ahead and buffered range are read, playing or paused. */
+const PUMP_EVERY_MS = 250;
+/** A playhead this far from the video's time is a seek (the timeline, a key), never the video's own progress. */
+const SEEK_GAP_S = 0.25;
+
+/**
+ * The stage's one-stream player: the `<video>` it plays (`attach`), whether it plays the film (`live`: its stream
+ * holds the playhead's first second; until then and after a failure the compositor plays it), and whether it waits
+ * for data. Playing, the video is the clock and the playhead reads it; a seek moves the video. The transport's speed
+ * is the video's `playbackRate`, the only rate ever written.
+ */
+export function useOneStream({
+  preview,
+  playhead,
+  skim,
+  playing,
+  rate,
+  loop,
+  muted,
+  onEnd,
+  buffered,
+  onLost,
+}: {
+  preview: Pick<VideoPreview, "picture" | "sound_stream" | "duration"> | null;
+  playhead: Playhead;
+  skim?: Skim;
+  playing: boolean;
+  rate: number;
+  loop: boolean;
+  muted: boolean;
+  onEnd: () => void;
+  buffered?: Skim;
+  onLost?: () => void;
+}): { live: boolean; url: string | null; attach: (node: HTMLVideoElement | null) => void; waiting: boolean } {
+  const supported = useMemo(() => streamSupported(), []);
+  const ready = supported ? streamReady(preview) : null;
+  const key = ready?.key ?? null;
+  const streamRef = useRef(ready);
+  streamRef.current = ready;
+  const [lost, setLost] = useState<string | null>(null);
+  const [player, setPlayer] = useState<OneStreamPlayer | null>(null);
+  const [canPlay, setCanPlay] = useState<string | null>(null);
+  const [node, setNode] = useState<HTMLVideoElement | null>(null);
+  const [waiting, setWaiting] = useState(false);
+  const lostRef = useRef(onLost);
+  lostRef.current = onLost;
+  const endRef = useRef(onEnd);
+  endRef.current = onEnd;
+
+  // One player per stream: a plan with the same pieces and sound keeps it; another stream starts a new one beside
+  // the compositor, which plays until the new one holds the playhead.
+  useEffect(() => {
+    const stream = streamRef.current;
+    if (!key || !stream || lost === key) {
+      setPlayer(null);
+      return;
+    }
+    const next = new OneStreamPlayer(stream, () => {
+      setLost(key);
+      lostRef.current?.();
+    });
+    setPlayer(next);
+    return () => next.close();
+  }, [key, lost]);
+
+  const live = !!player && !!key && canPlay === key && lost !== key;
+
+  useEffect(() => {
+    if (node) node.muted = muted;
+  }, [node, muted]);
+  useEffect(() => {
+    if (node) node.playbackRate = rate;
+  }, [node, rate, player]);
+
+  // The read-ahead, and paused the frame under the playhead (or the time skimmed): a few times a second.
+  useEffect(() => {
+    if (!node || !player) return;
+    const timer = window.setInterval(() => {
+      const t = playing ? node.currentTime : (skim?.get() ?? playhead.get());
+      player.pump(t);
+      if (playing && buffered) {
+        const ahead = node.buffered;
+        for (let i = 0; i < ahead.length; i += 1) {
+          if (ahead.start(i) <= t + 0.05 && ahead.end(i) > t) buffered.set(ahead.end(i));
+        }
+      }
+    }, PUMP_EVERY_MS);
+    return () => window.clearInterval(timer);
+  }, [node, player, playing, playhead, skim, buffered]);
+
+  // Paused: the video shows the playhead's frame (or the skimmed one).
+  useEffect(() => {
+    if (!node || !player || playing) return;
+    const show = () => {
+      const t = skim?.get() ?? playhead.get();
+      if (Math.abs(node.currentTime - t) > 0.01) node.currentTime = t;
+      player.pump(t);
+    };
+    show();
+    const stop = playhead.subscribe(show);
+    const stopSkim = skim?.subscribe(show);
+    return () => {
+      stop();
+      stopSkim?.();
+    };
+  }, [node, player, playing, playhead, skim]);
+
+  // Playing: the video plays the film on its own clock; the playhead reads it every frame.
+  useEffect(() => {
+    if (!node || !live || !playing) return;
+    const total = streamRef.current?.duration ?? node.duration;
+    if (playhead.get() >= total - 0.05) playhead.set(0);
+    node.currentTime = playhead.get();
+    let expected = playhead.get();
+    void node.play().catch(() => undefined);
+    let frame = 0;
+    const tick = () => {
+      const asked = playhead.get();
+      if (Math.abs(asked - expected) > SEEK_GAP_S) {
+        // A seek while playing: the video goes there and buffers from there.
+        node.currentTime = asked;
+        expected = asked;
+      } else {
+        expected = node.currentTime;
+        playhead.set(expected);
+      }
+      frame = requestAnimationFrame(tick);
+    };
+    const ended = () => {
+      if (loop) {
+        node.currentTime = 0;
+        playhead.set(0);
+        expected = 0;
+        void node.play().catch(() => undefined);
+      } else {
+        playhead.set(total);
+        endRef.current();
+      }
+    };
+    const wait = () => setWaiting(true);
+    const go = () => setWaiting(false);
+    node.addEventListener("ended", ended);
+    node.addEventListener("waiting", wait);
+    node.addEventListener("playing", go);
+    frame = requestAnimationFrame(tick);
+    return () => {
+      cancelAnimationFrame(frame);
+      node.removeEventListener("ended", ended);
+      node.removeEventListener("waiting", wait);
+      node.removeEventListener("playing", go);
+      node.pause();
+      setWaiting(false);
+      buffered?.set(null);
+    };
+  }, [node, live, playing, loop, playhead, buffered]);
+
+  const attach = useCallback(
+    (video: HTMLVideoElement | null) => {
+      setNode(video);
+      if (!video) return;
+      video.oncanplay = () => setCanPlay(key);
+      video.onerror = () => {
+        if (key) setLost(key);
+        lostRef.current?.();
+      };
+    },
+    [key],
+  );
+
+  return { live, url: player?.url ?? null, attach, waiting };
+}
