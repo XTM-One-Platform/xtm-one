@@ -5396,7 +5396,7 @@ PROVIDER_CATALOG = {
             "steps": [
                 "Log in to the Wiz portal as an admin and go to Settings > Access Management > Service Accounts.",
                 "Click 'Add Service Account', give it a descriptive name (e.g. 'XTM One agent'), and select the type 'Custom Integration (GraphQL API)'.",
-                "Grant the API scopes the agent needs: read:issues, read:vulnerabilities, read:resources, read:cloud_accounts, read:projects, read:security_frameworks, read:cloud_configuration, read:secret_instances, and update:issues for issue triage (status updates, resolutions, and notes). Prefer least privilege - read-only scopes still enable every read tool.",
+                "Grant the API scopes the agent needs: read:issues, read:vulnerabilities, read:resources, read:cloud_accounts, read:projects, read:security_frameworks, read:cloud_configuration, read:secret_instances, read:automation_rules, update:issues for issue triage (status updates, resolutions, due dates, and notes), and update:automation_rules to turn automation rules on or off. Prefer least privilege - read-only scopes still enable every read tool.",
                 "Copy the client ID and client secret immediately - the secret is only shown once at creation and cannot be recovered.",
                 "Find your tenant's API endpoint URL in the Wiz portal under Profile > User Settings > API Endpoint URL (format https://api.<region>.app.wiz.io, e.g. https://api.us1.app.wiz.io).",
                 "Enter the API endpoint URL in 'api_endpoint_url' and the client ID in 'client_id', then paste the client secret in the 'API Key' field below (it is stored encrypted and exchanged for short-lived bearer tokens).",
@@ -5435,9 +5435,17 @@ PROVIDER_CATALOG = {
                     "scope": "update:issues",
                     "description": (
                         "Update issue status, due dates, and resolutions, and "
-                        "add investigation notes (only needed for the two "
+                        "add investigation notes (only needed for the issue "
                         "write tools)"
                     ),
+                },
+                {
+                    "scope": "read:automation_rules",
+                    "description": "List and read Automation Rules",
+                },
+                {
+                    "scope": "update:automation_rules",
+                    "description": "Turn Automation Rules on or off (only needed for that write tool)",
                 },
             ],
             "notes": (

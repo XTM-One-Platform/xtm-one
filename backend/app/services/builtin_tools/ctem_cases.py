@@ -35,6 +35,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CASE_STATES, CLOSED_STATES
 from app.services import ctem_remediation_decision as _rd
+from app.services.ctem_fixed_version import fixes_of_product
 from app.services.decision_ask import MAX_EFFECT_CHARS as _MAX_EFFECT_CHARS
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
@@ -1349,7 +1350,11 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 seen_case = case.id
                 # An option citing a version the case does not carry needs its source (partner 0ae1fa2e),
                 # on a case whose fix is a version only (#2898).
-                fixed = [case.fixed_version or "", *(case.fixed_versions or {}).values()]
+                # A product fixed on several release lines holds a list (#3954): each line's fix counts.
+                fixed = [
+                    case.fixed_version or "",
+                    *(v for value in (case.fixed_versions or {}).values() for v in fixes_of_product(value)),
+                ]
                 unbacked = (
                     decision_rules.unverified_versions(options, fixed)
                     if decision_rules.checks_versions(case.remediation_kind)

@@ -70,6 +70,7 @@ Source = Literal[
     "github",
     "gitlab",
     "wiz",
+    "aws",
 ]
 
 #: section -> the platforms that can feed it, in the order the dialog lists them.
@@ -85,10 +86,11 @@ SECTION_SOURCES: dict[str, tuple[str, ...]] = {
         "github",
         "gitlab",
         "wiz",
+        "aws",
     ),
     # #1556: Intune (Entra device groups), Tanium computer groups, Falcon host groups, ServiceNow services;
-    # #3925: Wiz projects.
-    "asset_groups": ("openaev", "intune", "tanium", "crowdstrike", "servicenow", "wiz"),
+    # #3925: Wiz projects; #3928: the AWS account.
+    "asset_groups": ("openaev", "intune", "tanium", "crowdstrike", "servicenow", "wiz", "aws"),
     "software": ("openaev",),
     "primary_assets": ("opencrq",),
     "pirs": ("opencti",),
@@ -130,12 +132,15 @@ SOURCE_FILTERS: dict[tuple[str, str], tuple[str, ...]] = {
     ("assets", "gitlab"): ("groups", "include_archived", "include_forks", "skip_dependencies"),
     # Cloud workloads from the Wiz Security Graph (#3925), their technologies as software.
     ("assets", "wiz"): ("entity_type", "cloud_platform", "subscription", "project", "skip_software"),
+    # AWS native resources (#3928): EC2, RDS, ELB, Lambda, EKS and S3 in the picked regions.
+    ("assets", "aws"): ("resource_type", "regions"),
     ("asset_groups", "openaev"): ("tags", "search"),
     ("asset_groups", "intune"): ("search",),
     ("asset_groups", "tanium"): ("search",),
     ("asset_groups", "crowdstrike"): ("search",),
     ("asset_groups", "servicenow"): ("search",),
     ("asset_groups", "wiz"): ("search",),
+    ("asset_groups", "aws"): ("search",),
     ("software", "openaev"): ("type",),
     # link_supporting_assets (#1591, on unless "false") is read by the link import, not by the preview;
     # listed so the add and edit dialogs of the Inventory source show its switch (#1754).
@@ -1079,6 +1084,14 @@ async def source_statuses(db: AsyncSession, *, user_id: uuid.UUID) -> dict[str, 
         logger.warning("Organization import: wiz status unreadable: %s", format_exception_message(exc))
         available, reason, code = False, "unreadable", ""
     statuses[wiz.WIZ] = SourceStatus(source=wiz.WIZ, available=available, reason=reason, reason_code=code)
+    from app.services import organization_context_aws as aws
+
+    try:
+        available, reason, code = await aws.connection_status(db, str(user_id))
+    except Exception as exc:
+        logger.warning("Organization import: aws status unreadable: %s", format_exception_message(exc))
+        available, reason, code = False, "unreadable", ""
+    statuses[aws.AWS] = SourceStatus(source=aws.AWS, available=available, reason=reason, reason_code=code)
     return statuses
 
 
@@ -1471,6 +1484,28 @@ async def _read_wiz(db: AsyncSession, user_id: str, filters: dict[str, Any]) -> 
     return result
 
 
+async def _read_aws(db: AsyncSession, user_id: str, filters: dict[str, Any]) -> ReadResult:
+    """AWS native cloud resources (EC2, RDS, ELB, Lambda, EKS, S3) and their software (#3928), read-only."""
+    from app.services import organization_context_aws as aws
+
+    token, reason = await aws.credential(db, user_id)
+    if not token:
+        return ReadResult(error=f"{aws.AWS}: {reason}")
+    read = await aws.read_assets(token, filters, limit=READ_ALL)
+    result = ReadResult(total=read.total, truncated=read.truncated, error=read.error)
+    if read.error:
+        return result
+    for row in read.rows:
+        try:
+            result.rows.append(AssetEntry.model_validate(row))
+        except ValueError as exc:  # one bad resource never stops the others
+            logger.info("Organization import: aws resource %s refused: %s", row.get("external_id"), exc)
+    kept = {r.external_id for r in result.rows}
+    result.software = {k: v for k, v in read.software.items() if k in kept}
+    result.software_rows = sum(len(v) for v in result.software.values())
+    return result
+
+
 async def _read_groups(db: AsyncSession, user_id: str, source: str, filters: dict[str, Any]) -> ReadResult:
     """Asset groups and their members from Intune, Tanium, CrowdStrike Falcon or ServiceNow (#1556)."""
     from app.services import organization_context_groups as groups
@@ -1580,6 +1615,8 @@ async def read_source(
             return await _read_code(db, str(user_id), source, filters)
         if source == "wiz":
             return await _read_wiz(db, str(user_id), filters)
+        if source == "aws":
+            return await _read_aws(db, str(user_id), filters)
         return await _read_opencrq(db, str(user_id), filters)
     except Exception as exc:  # a platform that fails is reported, never guessed
         logger.warning("Organization import: %s unreadable: %s", source, format_exception_message(exc))
@@ -1814,6 +1851,12 @@ def _wiz_options() -> FilterOptions:
     return FilterOptions(options={key: [_option(v) for v in values] for key, values in FILTER_VALUES.items()})
 
 
+def _aws_options() -> FilterOptions:
+    from app.services.organization_context_aws import FILTER_VALUES
+
+    return FilterOptions(options={key: [_option(v) for v in values] for key, values in FILTER_VALUES.items()})
+
+
 def _microsoft_options(source: str) -> FilterOptions:
     return FilterOptions(
         options={key: [_option(v) for v in values] for key, values in MICROSOFT_FILTER_VALUES[source].items()}
@@ -1839,6 +1882,8 @@ async def filter_options(db: AsyncSession, *, user_id: uuid.UUID, section: str, 
             return await _code_options(db, str(user_id), source)
         if source == "wiz":
             return _wiz_options()
+        if source == "aws":
+            return _aws_options()
         return await _opencrq_options(db, str(user_id))
     except Exception as exc:  # the dialog still opens: the filters say why they are empty
         logger.warning("Organization import: %s options unreadable: %s", source, format_exception_message(exc))

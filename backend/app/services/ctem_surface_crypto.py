@@ -17,6 +17,7 @@ injector closes with an active handshake. Design: ``dev-docs/ctem-attack-surface
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -162,6 +163,12 @@ class TlsPosture:
     signature_algorithm: str = ""
     #: The keys of the certificate authorities of the presented chain (``ECDSA-P256``, ``RSA-4096``).
     chain_ca_keys: tuple[str, ...] = ()
+    #: Where the reading was made (#3956): the address the provider scanned, the provider, and
+    #: whether the handshake named the host (SNI). A reading without SNI is the address's own,
+    #: shared by every name behind it: it is counted once per address and port.
+    ip: str = ""
+    provider: str = ""
+    sni: bool = False
 
     @property
     def empty(self) -> bool:
@@ -204,6 +211,8 @@ class TlsPosture:
             leaf_key_bits=self.leaf_key_bits or other.leaf_key_bits,
             signature_algorithm=self.signature_algorithm or other.signature_algorithm,
             chain_ca_keys=tuple(dict.fromkeys([*self.chain_ca_keys, *other.chain_ca_keys])),
+            ip=self.ip or other.ip,
+            provider="+".join(dict.fromkeys(p for p in (*self.provider.split("+"), *other.provider.split("+")) if p)),
         )
 
     def as_dict(self) -> dict[str, Any]:
@@ -227,6 +236,12 @@ class TlsPosture:
             out["chain_ca_keys"] = list(self.chain_ca_keys)
         if self.ca_p256:
             out["ca_p256"] = True
+        if self.ip:
+            out["ip"] = self.ip
+        if self.provider:
+            out["provider"] = self.provider
+        if self.sni:
+            out["sni"] = True
         return out
 
     @classmethod
@@ -252,8 +267,72 @@ class TlsPosture:
             leaf_key_bits=bits,
             signature_algorithm=str(data.get("signature_algorithm") or "")[:60],
             chain_ca_keys=_strings("chain_ca_keys"),
+            ip=str(data.get("ip") or "")[:64],
+            provider=str(data.get("provider") or "")[:40],
+            sni=bool(data.get("sni")),
         )
         return None if posture.empty and not posture.chain_ca_keys else posture
+
+
+# ── where a reading was made (#3956) ─────────────────────────────────────
+
+#: Subject markers of a terminator's default certificate, presented to a handshake without SNI.
+_DEFAULT_CERT_MARKERS = ("fake certificate", "default certificate")
+
+
+def ip_level(posture: TlsPosture) -> bool:
+    """Whether *posture* was read on an address without SNI: it belongs to the address and port,
+    not to any one name behind it."""
+    return bool(posture.ip) and not posture.sni
+
+
+def endpoint_key(host: str, port_key: str, posture: TlsPosture) -> str:
+    """The observed endpoint of a reading: ``<ip>:<port>`` without SNI, ``<host>:<port>`` with it
+    (or when the provider gave no address)."""
+    return f"{posture.ip}:{port_key}" if ip_level(posture) else f"{host}:{port_key}"
+
+
+def cert_covers(cert_name: str, host: str) -> bool:
+    """Whether a certificate name (``*.corp.example`` included) covers *host*."""
+    name, host = cert_name.strip().lower().rstrip("."), host.strip().lower().rstrip(".")
+    if name.startswith("*."):
+        return host.endswith(name[1:]) and host.count(".") == name.count(".")
+    return bool(name) and name == host
+
+
+def _is_address(value: str) -> bool:
+    import ipaddress
+
+    try:
+        ipaddress.ip_address(value)
+    except ValueError:
+        return False
+    return True
+
+
+def is_default_certificate(
+    common_names: Iterable[object],
+    cert_names: Iterable[object],
+    hosts: Iterable[str],
+) -> bool:
+    """Whether a reading without SNI presented a default certificate rather than one of *hosts*'
+    (#3956): a subject naming a fake or default certificate, or a certificate whose listed names
+    (subject alternative names) cover none of the names (an IP-only reading, or a certificate
+    listing no names, a subject alone included, proves nothing)."""
+    subjects = [str(c).lower() for c in common_names if isinstance(c, str) and c]
+    if any(marker in subject for subject in subjects for marker in _DEFAULT_CERT_MARKERS):
+        return True
+    named = [h for h in hosts if h and not _is_address(h)]
+    listed = [str(n) for n in cert_names if isinstance(n, str) and n]
+    if not named or not listed:
+        return False
+    return not any(cert_covers(c, h) for c in listed for h in named)
+
+
+def without_certificate(posture: TlsPosture) -> TlsPosture:
+    """*posture* with the certificate fields dropped: a default certificate is the terminator's,
+    never lent to the names behind it; the protocol versions and key exchange stay."""
+    return replace(posture, leaf_key_type="", leaf_key_bits=0, signature_algorithm="", chain_ca_keys=())
 
 
 # ── what a provider says ─────────────────────────────────────────────────
@@ -498,3 +577,24 @@ def inventory(postures: list[TlsPosture], hosts: dict[str, list[TlsPosture]]) ->
         "ca_p256": sum(1 for p in postures if p.ca_p256),
         "classical_only_hosts": sorted(h for h, ps in hosts.items() if any(p.kex_class == KEX_CLASSICAL for p in ps)),
     }
+
+
+def endpoint_rows(endpoints: Mapping[str, TlsPosture], names: Mapping[str, list[str]], cap: int) -> list[dict[str, Any]]:
+    """The first *cap* observed endpoints of a pass with their posture and attached names (#3956),
+    so ``counts.crypto`` can be traced to what the providers returned."""
+    rows: list[dict[str, Any]] = []
+    for key in sorted(endpoints)[:cap]:
+        posture = endpoints[key]
+        attached = names.get(key) or []
+        row: dict[str, Any] = {
+            "endpoint": key,
+            "provider": posture.provider,
+            "sni": posture.sni,
+            "kex_class": posture.kex_class,
+            "names": attached[:20],
+            "names_total": len(attached),
+        }
+        if posture.leaf_key_type:
+            row["leaf_key"] = key_label(posture.leaf_key_type, posture.leaf_key_bits)
+        rows.append(row)
+    return rows

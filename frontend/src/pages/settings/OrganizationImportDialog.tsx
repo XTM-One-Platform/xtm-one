@@ -15,16 +15,16 @@
  * (#11913), listed under Settings > Organization > Syncs. There is no preview
  * (#3923): a row-level plan does not hold on an estate of thousands of rows.
  */
-import { useState, type ElementType, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type ElementType, type KeyboardEvent } from "react";
 import { Icon, Spinner, type IconName } from "@filigran/design-system";
 
 import { isRunAsModule, ModuleRunAsField } from "@/components/module-run-as/ModuleRunAsField";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { OptionCard } from "@/components/ui/option-card";
-import { ProviderLogo } from "@/components/ui/provider-logo";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { SettingsField, SettingsGroupDescription, SettingsGroupTitle, SettingsSwitchField, settingsFieldHintId, settingsFieldLabelId } from "@/components/ui/settings-form";
+import { StepBar } from "@/components/ui/step-bar";
 import { useToast } from "@/components/ui/toast";
 import { useMe } from "@/hooks/api/useAuthApi";
 import {
@@ -32,16 +32,19 @@ import {
   useCreateOrganizationSync,
   useOrganizationImportSources,
   useOrganizationSyncDirections,
+  useOrganizationSyncs,
   type ImportSectionKey,
   type ImportSourceKey,
   type SyncDirection,
 } from "@/hooks/api/useOrganizationContextApi";
 import { useFormatter } from "@/i18n";
+import { formatTimeAgo } from "@/lib/relative-time";
 import { typeOptions } from "@/lib/asset-taxonomy";
 import { outboundSections, outboundSources } from "@/lib/organization-outbound-filters";
-import { IMPORT_SOURCE_NAMES, IMPORT_SOURCE_PROVIDER } from "@/lib/organization-profile";
+import { IMPORT_SOURCE_NAMES } from "@/lib/organization-profile";
 import { defaultSchedule, type SyncSchedule } from "@/lib/organization-sync-schedule";
 import { OrganizationSharedContextNotice } from "./OrganizationSharedContextNotice";
+import { OrganizationSourceCatalog } from "./OrganizationSourceCatalog";
 import { SyncFilterFields, type SyncFilters } from "./OrganizationSyncFilters";
 import { SyncScheduleFields } from "./OrganizationSyncSchedule";
 
@@ -51,24 +54,22 @@ const glyph = (name: IconName): ElementType => {
   return Glyph;
 };
 
-/** The product's own logo on a source card (the shared ProviderLogo assets); the card's title names it. */
-const logo = (source: ImportSourceKey): ElementType => {
-  const Logo = () => <ProviderLogo provider={IMPORT_SOURCE_PROVIDER[source] ?? source} decorative className="h-4 w-4" />;
-  return Logo;
-};
-const SOURCE_LOGOS: Record<ImportSourceKey, ElementType> = {
-  opencti: logo("opencti"),
-  openaev: logo("openaev"),
-  opencrq: logo("opencrq"),
-  intune: logo("intune"),
-  defender: logo("defender"),
-  tanium: logo("tanium"),
-  crowdstrike: logo("crowdstrike"),
-  servicenow: logo("servicenow"),
-  github: logo("github"),
-  gitlab: logo("gitlab"),
-  wiz: logo("wiz"),
-};
+/** The Shared organization context notice of the source step, folded once read (#3942): remembered on this browser. */
+const NOTICE_FOLDED_KEY = "xtm-one:org-import:shared-context-folded";
+function readNoticeFolded(): boolean {
+  try {
+    return window.localStorage.getItem(NOTICE_FOLDED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+function writeNoticeFolded(folded: boolean) {
+  try {
+    window.localStorage.setItem(NOTICE_FOLDED_KEY, folded ? "1" : "0");
+  } catch {
+    // A browser that refuses storage shows the notice open each time.
+  }
+}
 
 /** @i18n-keys */
 const SECTION_LABELS = {
@@ -183,6 +184,11 @@ const MAPPING_NOTES = {
   wizTags: "The resource type, cloud platform, region, cloud account and the cloud tags",
   wizKey: "The cloud's own resource ID (ARN, Azure or GCP ID), kept across a rename",
   wizTechnologies: "The technologies Wiz detected on the workload, version unknown when Wiz gives none",
+  awsTaxonomy: "The AWS service: EC2 instance, RDS database, load balancer, Lambda function, EKS cluster or S3 bucket",
+  awsExposure: "Internet-facing when the instance has a public IP, the database is publicly accessible or the load balancer is internet-facing",
+  awsTags: "The service, region, account and the resource's AWS tags",
+  awsKey: "The resource ARN, the key Wiz gives the same resource",
+  awsSoftware: "The RDS engine with its version, the Lambda runtime",
 } as const;
 
 /** One profile field: the source attribute(s) it reads, and the fallback when the source gives none. */
@@ -352,6 +358,21 @@ const MAPPINGS: Record<string, { fields: ProfileField[]; rows: MappingRow[] }> =
       { to: "software", from: ["technologies"], note: "wizTechnologies" },
     ],
   },
+  "assets:aws": {
+    fields: [...ASSET_FIELDS, "resource_id", "fqdn", "os_family", "software"],
+    rows: [
+      { to: "name", from: ["Name tag", "resource name"] },
+      { to: "type", from: ["service"], note: "awsTaxonomy" },
+      { to: "exposure", from: ["ipAddress", "PubliclyAccessible", "Scheme"], note: "awsExposure" },
+      { to: "environment", from: ["env tag"] },
+      { to: "tags", from: ["service", "region", "account", "tags"], note: "awsTags" },
+      { to: "external_id", from: ["ARN"] },
+      { to: "resource_id", from: ["ARN"], note: "awsKey" },
+      { to: "fqdn", from: ["dnsName", "Endpoint.Address", "DNSName"] },
+      { to: "os_family", from: ["platformDetails"] },
+      { to: "software", from: ["Engine", "EngineVersion", "Runtime"], note: "awsSoftware" },
+    ],
+  },
   "asset_groups:openaev": { fields: ["name", "external_id"], rows: [{ to: "name", from: ["asset_group_name"] }, { to: "external_id", from: ["asset_group_id"] }] },
   // #1556: the groups of the endpoint sources, their members kept in sync at each run.
   "asset_groups:intune": {
@@ -382,6 +403,13 @@ const MAPPINGS: Record<string, { fields: ProfileField[]; rows: MappingRow[] }> =
       { to: "external_id", from: ["sys_id"] },
     ],
   },
+  "asset_groups:aws": {
+    fields: ["name", "external_id"],
+    rows: [
+      { to: "name", from: ["Account"] },
+      { to: "external_id", from: ["Account"] },
+    ],
+  },
   "asset_groups:wiz": {
     fields: ["name", "external_id"],
     rows: [
@@ -399,6 +427,12 @@ const MAPPINGS: Record<string, { fields: ProfileField[]; rows: MappingRow[] }> =
   },
   "pirs:opencti": { fields: ["name"], rows: [{ to: "name", from: ["name"] }] },
 };
+
+/** How many profile fields a source fills in a section, from its mapping; 0 when none is declared. */
+function mappingFieldsOf(section: ImportSectionKey | null, source: ImportSourceKey | null): number {
+  if (!section || !source) return 0;
+  return MAPPINGS[`${section}:${source}`]?.rows.length ?? 0;
+}
 
 interface Props {
   open: boolean;
@@ -423,7 +457,7 @@ interface Props {
 export const INVENTORY_IMPORT_SECTIONS = ["assets", "asset_groups", "software", "primary_assets"] as const satisfies readonly ImportSectionKey[];
 
 export function OrganizationImportDialog({ open, onOpenChange, sections: offered, initialSection, initialSource }: Props) {
-  const { t_i18n } = useFormatter();
+  const { t_i18n, intl } = useFormatter();
   const { toast } = useToast();
   const sources = useOrganizationImportSources(open);
   const apply = useApplyOrganizationImport();
@@ -434,6 +468,15 @@ export function OrganizationImportDialog({ open, onOpenChange, sections: offered
   const meLabel = me?.email || me?.full_name || t_i18n("you");
 
   const [step, setStep] = useState<Step>("section");
+  // #3942 UX round 1 (B1): every step opens at the top of the dialog's scroller, on its step bar.
+  const stepHeadRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // The scroller is the DialogBody (or, on a short viewport, the panel itself): every ancestor up to the dialog is reset.
+    for (let node = stepHeadRef.current?.parentElement ?? null; node; node = node.parentElement) {
+      node.scrollTop = 0;
+      if (node.getAttribute("role") === "dialog") break;
+    }
+  }, [step]);
   // #1982 S4: inbound, the platform fills the profile; outbound, the profile's rows are pushed to the platform.
   const [direction, setDirection] = useState<SyncDirection>("inbound");
   const outbound = direction === "outbound";
@@ -448,6 +491,14 @@ export function OrganizationImportDialog({ open, onOpenChange, sections: offered
   const [schedule, setSchedule] = useState<SyncSchedule>(defaultSchedule);
   // #2650: who a sync of OpenCTI, OpenAEV or OpenCRQ acts as in the module; the caller by default.
   const [runAs, setRunAs] = useState("");
+  // #3942: the shared-context notice folds to its title once read, remembered on this browser.
+  const [noticeFolded, setNoticeFolded] = useState(readNoticeFolded);
+  const toggleNotice = () => {
+    writeNoticeFolded(!noticeFolded);
+    setNoticeFolded(!noticeFolded);
+  };
+  // The last sync of the picked section and source, for the selection strip (#3942).
+  const syncs = useOrganizationSyncs("", open);
 
   const platform = IMPORT_SOURCE_NAMES[source ?? ""] ?? source ?? "";
   const sectionEntry = sources.data?.sections.find((entry) => entry.section === section);
@@ -557,7 +608,6 @@ export function OrganizationImportDialog({ open, onOpenChange, sections: offered
   // Outbound lists only the platforms that take the section; inbound every platform that fills it.
   const pushTargets = outboundSources(directionMatrix.data, section);
   const sourceEntries = (sectionEntry?.sources ?? []).filter((entry) => !outbound || pushTargets.includes(entry.source));
-  const availableSources = sourceEntries.filter((entry) => entry.available).map((entry) => entry.source);
   const pickSource = (next: ImportSourceKey) => {
     setSource(next);
     setFilters({});
@@ -630,9 +680,55 @@ export function OrganizationImportDialog({ open, onOpenChange, sections: offered
     </div>
   );
 
+  const lastSync = (syncs.data ?? []).find((sync) => sync.section === section && sync.source === source && (sync.direction ?? "inbound") === direction);
+  const sectionFields = mappingFieldsOf(section, source);
+  const selectionStrip = sourceEntry?.available ? (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-sm bg-elevation-hover/50 px-3 py-2 content-compact" data-testid="org-import.selection">
+      <span className="font-medium text-default-primary">{platform}</span>
+      <span className="text-default-secondary">
+        {outbound
+          ? t_i18n("Receives: {section}", { section: t_i18n(SECTION_LABELS[section as ImportSectionKey]) })
+          : t_i18n("Fills: {section}", { section: t_i18n(SECTION_LABELS[section as ImportSectionKey]) })}
+        {!outbound && sectionFields > 0 && ` · ${t_i18n("{count, plural, one {# field mapped} other {# fields mapped}}", { count: sectionFields })}`}
+      </span>
+      <span className="text-default-secondary">
+        {lastSync?.last_run_at
+          ? t_i18n("Last sync {when}", { when: formatTimeAgo(intl, lastSync.last_run_at) })
+          : lastSync
+            ? t_i18n("Sync saved, not run yet")
+            : t_i18n("No sync of this section from this platform yet")}
+      </span>
+    </div>
+  ) : null;
+
   const sourceStep = (
-    <div className="space-y-2">
-      <OrganizationSharedContextNotice className="mb-2" elevation={1} direction={direction} />
+    <div className="space-y-3">
+      {noticeFolded ? (
+        <button
+          type="button"
+          onClick={toggleNotice}
+          aria-expanded={false}
+          className="flex items-center gap-1.5 rounded-sm content-compact text-default-secondary hover:text-default-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+          data-testid="org-import.notice-toggle"
+        >
+          <Icon name="info" size={16} className="size-3.5" />
+          {outbound ? t_i18n("Pushed from the organization context") : t_i18n("Shared organization context")}
+          <Icon name="chevron-right" size={16} className="size-3.5" />
+        </button>
+      ) : (
+        <div className="space-y-1">
+          <OrganizationSharedContextNotice elevation={1} direction={direction} />
+          <button
+            type="button"
+            onClick={toggleNotice}
+            aria-expanded
+            className="rounded-sm content-compact text-default-secondary hover:text-default-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+            data-testid="org-import.notice-toggle"
+          >
+            {t_i18n("Fold this notice")}
+          </button>
+        </div>
+      )}
       {sources.isLoading && (
         <p className="flex items-center gap-2 content-compact text-default-secondary">
           <Spinner size="sm" />
@@ -640,36 +736,24 @@ export function OrganizationImportDialog({ open, onOpenChange, sections: offered
         </p>
       )}
       {sources.isError && <p className="content-compact text-feedback-error-primary">{t_i18n("The connected platforms could not be listed. Try again in a moment.")}</p>}
-      <div
-        role="radiogroup"
-        aria-label={t_i18n(stepTitle("source"))}
-        className="grid gap-2"
-        onKeyDown={(event) => onRadioKeyDown(event, availableSources, source, pickSource, choiceId)}
-      >
-        {sourceEntries.map((entry) => (
-          <OptionCard
-            key={entry.source}
-            id={choiceId(entry.source)}
-            selected={source === entry.source}
-            tabIndex={source === entry.source ? 0 : -1}
-            disabled={!entry.available}
-            onSelect={() => pickSource(entry.source)}
-            icon={SOURCE_LOGOS[entry.source] ?? glyph("database")}
-            title={IMPORT_SOURCE_NAMES[entry.source] ?? entry.source}
-            description={
-              entry.available
-                ? outbound
-                  ? t_i18n("Connected: the sync writes with your account.")
-                  : t_i18n("Connected and readable with your account.")
-                : entry.reason_code === "not_connected"
-                  ? t_i18n("Not available: no {source} integration is connected. Connect it in Settings > Integrations.", { source: IMPORT_SOURCE_NAMES[entry.source] ?? entry.source })
-                  : entry.reason_code === "no_token"
-                    ? t_i18n("Not available: the {source} integration has no token. Authorize it again in Settings > Integrations.", { source: IMPORT_SOURCE_NAMES[entry.source] ?? entry.source })
-                    : t_i18n("Not available: {reason}. Connect it in Settings > Integrations.", { reason: entry.reason || t_i18n("not connected") })
-            }
-          />
-        ))}
-      </div>
+      {sources.data && (
+        <OrganizationSourceCatalog
+          entries={sourceEntries}
+          selected={source}
+          onSelect={pickSource}
+          onClear={() => setSource(null)}
+          onConfirm={(picked) => {
+            pickSource(picked);
+            apply.reset();
+            createSync.reset();
+            setStep(steps[stepIndex + 1]);
+          }}
+          outbound={outbound}
+          choiceId={choiceId}
+          label={t_i18n(stepTitle("source"))}
+        />
+      )}
+      {selectionStrip}
     </div>
   );
 
@@ -811,7 +895,7 @@ export function OrganizationImportDialog({ open, onOpenChange, sections: offered
 
   return (
     <Dialog open={open} onOpenChange={close}>
-      <DialogContent size="md">
+      <DialogContent size="lg">
         <DialogHeader>
           <DialogTitle>{outbound ? t_i18n("Push to a platform") : t_i18n("Import from a platform")}</DialogTitle>
           <DialogDescription>
@@ -821,9 +905,25 @@ export function OrganizationImportDialog({ open, onOpenChange, sections: offered
           </DialogDescription>
         </DialogHeader>
         <DialogBody className="-m-1 space-y-4 p-1">
-          <p className="content-compact font-medium text-default-secondary" data-testid="org-import.step">
-            {t_i18n("Step {current} of {total}: {title}", { current: stepIndex + 1, total: steps.length, title: t_i18n(stepTitle(step)) })}
-          </p>
+          <div className="space-y-1" ref={stepHeadRef}>
+            <StepBar
+              ariaLabel={t_i18n("Steps")}
+              testIdPrefix="org-import.step-bar"
+              steps={steps.map((key, i) => ({
+                key,
+                title: t_i18n(stepTitle(key)),
+                state: i === stepIndex ? "current" : i < stepIndex ? "settled" : "todo",
+                // A completed step can be revisited; a step ahead is reached with Next only.
+                disabled: i > stepIndex || busy,
+              }))}
+              onSelect={(i) => {
+                if (i < stepIndex) setStep(steps[i]);
+              }}
+            />
+            <p className="content-compact font-medium text-default-secondary" data-testid="org-import.step">
+              {t_i18n("Step {current} of {total}: {title}", { current: stepIndex + 1, total: steps.length, title: t_i18n(stepTitle(step)) })}
+            </p>
+          </div>
           {content}
         </DialogBody>
         <DialogFooter>

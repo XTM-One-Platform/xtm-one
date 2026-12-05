@@ -300,7 +300,9 @@ async def apply_recompute(
             fix = rules.remediation_of(seen[member_id]) if member_id in seen else None
             if fix is None:
                 continue
-            if fix.key in (case.keys or []) and fix.fixed_version == case.fixed_version:
+            # A CVE case fixed per release line keeps its per-product lines (#3954), never a platform map.
+            lined = any(isinstance(v, list) for v in (case.fixed_versions or {}).values())
+            if not lined and fix.key in (case.keys or []) and fix.fixed_version == case.fixed_version:
                 platform_maps.append(dict(fix.fixed_versions))
             signal, created = await _source_signal(db, organization_id, seen[member_id], fix, now)
             counts["signals"] += int(created)

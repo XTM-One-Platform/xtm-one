@@ -29,7 +29,7 @@ from app.tools.base import CallableToolExecutor, ToolCall
 
 _TOKEN = "https://api.us1.app.wiz.io||client-id-123||s3cret-value"
 
-_EXPECTED_TOOL_COUNT = 15
+_EXPECTED_TOOL_COUNT = 18
 
 _FIXTURES = json.loads((Path(__file__).parent / "fixtures" / "wiz" / "graphql_s1.json").read_text())
 
@@ -101,6 +101,7 @@ def test_build_tools_returns_expected_tools():
     assert "get_wiz_issue_evidence" in names
     assert "get_wiz_resource_exposure" in names
     assert "list_wiz_resource_technologies" in names
+    assert {"list_wiz_automation_rules", "get_wiz_automation_rule", "set_wiz_automation_rule_enabled"} <= names
     assert all(t.source == "integration:wiz" for t in tools)
     # Reads sort before writes.
     by_name = {t.name: t for t in tools}
@@ -109,6 +110,16 @@ def test_build_tools_returns_expected_tools():
     assert by_name["search_wiz_cloud_resources"].priority == 0
     assert by_name["update_wiz_issue"].priority == 1
     assert by_name["add_wiz_issue_note"].priority == 1
+    assert by_name["set_wiz_automation_rule_enabled"].priority == 1
+
+
+def test_every_wiz_write_tool_is_classified_a_write():
+    """#3925: a read-only binding withholds the writes and HITL applies to them, by their names."""
+    from app.services.tool_classification import infer_tool_type
+
+    tools = build_tools(token=_TOKEN, executor=CallableToolExecutor())
+    writes = {t.name for t in tools if infer_tool_type(t.name) == "write"}
+    assert writes == {"update_wiz_issue", "add_wiz_issue_note", "set_wiz_automation_rule_enabled"}
 
 
 def test_build_tools_always_builds_full_surface_even_without_creds():
@@ -531,6 +542,142 @@ async def test_update_issue_rejects_bad_reason(monkeypatch):
         )
     )
     assert "resolution_reason must be one of" in str(result.content)
+    assert recorder.calls == []
+
+
+@pytest.mark.asyncio
+async def test_update_issue_clears_the_due_date_through_override(monkeypatch):
+    executor, recorder = _build(monkeypatch, [{"data": {"updateIssue": {"issue": {"id": "issue-1", "dueAt": None}}}}])
+    result = await executor.execute_tool(
+        ToolCall(id="c1", name="update_wiz_issue", arguments={"issue_id": "issue-1", "clear_due_date": True})
+    )
+    variables = recorder.calls[0]["json"]["variables"]
+    assert variables == {"issueId": "issue-1", "override": {"dueAt": None}}
+    assert "dueAt=unset" in str(result.content)
+
+
+@pytest.mark.asyncio
+async def test_update_issue_refuses_due_at_with_clear(monkeypatch):
+    executor, recorder = _build(monkeypatch, [])
+    result = await executor.execute_tool(
+        ToolCall(
+            id="c1",
+            name="update_wiz_issue",
+            arguments={"issue_id": "issue-1", "due_at": "2026-08-01T00:00:00Z", "clear_due_date": True},
+        )
+    )
+    assert "not both" in str(result.content)
+    assert recorder.calls == []
+
+
+@pytest.mark.asyncio
+async def test_list_automation_rules_formats(monkeypatch):
+    executor, recorder = _build(
+        monkeypatch,
+        [
+            {
+                "data": {
+                    "automationRules": {
+                        "nodes": [
+                            {
+                                "id": "rule-1",
+                                "name": "XTM One CTEM",
+                                "enabled": True,
+                                "triggerSource": "ISSUES",
+                                "triggerType": ["CREATED", "RESOLVED"],
+                                "project": {"id": "p1", "name": "Prod"},
+                            }
+                        ],
+                        "pageInfo": {"hasNextPage": True, "endCursor": "c2"},
+                    }
+                }
+            }
+        ],
+    )
+    result = str(
+        (
+            await executor.execute_tool(ToolCall(id="c1", name="list_wiz_automation_rules", arguments={"limit": 10}))
+        ).content
+    )
+    assert recorder.calls[0]["json"]["variables"] == {"first": 10}
+    assert "XTM One CTEM (id rule-1) [enabled]" in result
+    assert "On ISSUES: CREATED, RESOLVED | Scope: Prod" in result
+    assert "c2" in result
+
+
+@pytest.mark.asyncio
+async def test_get_automation_rule_reads_filters_and_not_found(monkeypatch):
+    executor, _recorder = _build(
+        monkeypatch,
+        [
+            {
+                "data": {
+                    "automationRule": {
+                        "id": "rule-1",
+                        "name": "XTM One CTEM",
+                        "enabled": False,
+                        "triggerSource": "ISSUES",
+                        "triggerType": ["CREATED"],
+                        "filters": {"severity": ["CRITICAL"]},
+                    }
+                }
+            },
+            {"data": {"automationRule": None}},
+        ],
+    )
+    found = str(
+        (
+            await executor.execute_tool(
+                ToolCall(id="c1", name="get_wiz_automation_rule", arguments={"rule_id": "rule-1"})
+            )
+        ).content
+    )
+    assert "State: disabled | Scope: all projects" in found
+    assert '{"severity": ["CRITICAL"]}' in found
+    missing = str(
+        (
+            await executor.execute_tool(
+                ToolCall(id="c2", name="get_wiz_automation_rule", arguments={"rule_id": "gone"})
+            )
+        ).content
+    )
+    assert "Automation rule not found: gone" in missing
+
+
+@pytest.mark.asyncio
+async def test_set_automation_rule_enabled_posts_the_patch(monkeypatch):
+    executor, recorder = _build(
+        monkeypatch,
+        [
+            {
+                "data": {
+                    "updateAutomationRule": {
+                        "automationRule": {"id": "rule-1", "name": "XTM One CTEM", "enabled": False}
+                    }
+                }
+            }
+        ],
+    )
+    result = str(
+        (
+            await executor.execute_tool(
+                ToolCall(
+                    id="c1", name="set_wiz_automation_rule_enabled", arguments={"rule_id": "rule-1", "enabled": False}
+                )
+            )
+        ).content
+    )
+    assert recorder.calls[0]["json"]["variables"] == {"input": {"id": "rule-1", "patch": {"enabled": False}}}
+    assert "is now disabled" in result
+
+
+@pytest.mark.asyncio
+async def test_set_automation_rule_enabled_requires_both_fields(monkeypatch):
+    executor, recorder = _build(monkeypatch, [])
+    result = await executor.execute_tool(
+        ToolCall(id="c1", name="set_wiz_automation_rule_enabled", arguments={"rule_id": "rule-1"})
+    )
+    assert "both rule_id and enabled are required" in str(result.content)
     assert recorder.calls == []
 
 
