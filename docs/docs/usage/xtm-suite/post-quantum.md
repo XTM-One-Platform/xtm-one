@@ -50,7 +50,7 @@ Harvest now, decrypt later hurts most where data stays sensitive the longest. Wh
     - the **decryption horizon**: 8 years unless you change it.
 
     Each suggestion lists its evidence: the store, the labels and how it was matched. A store that matches no asset is listed as not mapped, never attached to a guess.
-3. **Confirm.** The case owner reviews the values per group, edits them if needed, and confirms. Only then does XTM One write the sensitivity lifetime and the decryption horizon to the case's OpenCRQ harvest now, decrypt later scenario (the longest lifetime and the shortest horizon of the confirmed groups), and record the expected loss OpenCRQ returns.
+3. **Confirm.** The case owner reviews the values per group, edits them if needed, and confirms. Only then does XTM One write the sensitivity lifetime and the decryption horizon to the case's OpenCRQ harvest now, decrypt later scenario (the longest lifetime and the shortest horizon of the confirmed groups), run the scenario again in OpenCRQ and record the expected loss of that run. When the run fails or takes longer than a minute, the inputs stay confirmed and the case stays unpriced until it is confirmed again.
 4. **Order the work.** `CTEM` > `Cases` orders migrate cryptography cases by that expected loss, so the systems holding long-lived secrets come first.
 
 Without Microsoft Purview nothing changes: the OpenCRQ scenario keeps the values entered by hand. Another data-security platform plugs in through the same data-context interface.

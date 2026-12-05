@@ -6,7 +6,9 @@ import asyncio
 import json
 import uuid
 from datetime import UTC, datetime
+from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -115,7 +117,7 @@ def test_confirm_writes_the_owner_values_and_records_the_priced_risk(monkeypatch
 
     async def writer(_db, user_id, scenario, inputs):
         calls.append((user_id, scenario, inputs))
-        return {"latestRun": {"aleMean": 1250000}}, None
+        return {"aleMean": 1250000}, None
 
     monkeypatch.setattr(loop, "_opencrq_write", writer)
     db = _Db()
@@ -167,12 +169,93 @@ def test_confirm_needs_one_scenario_and_valid_years(monkeypatch):
 
 def test_confirm_stores_the_figure_the_list_orders_by(monkeypatch):
     async def writer(*_a):
-        return {"latestRun": {"aleMean": 900.0}}, None
+        return {"aleMean": 900.0}, None
 
     monkeypatch.setattr(loop, "_opencrq_write", writer)
     case = _case()
     asyncio.run(loop.confirm(_Db(), case, [{"group_id": "g", "sensitivity_lifetime_years": 5}], user_id="u", actor="u"))
     assert (case.risk_expected_loss, case.risk_currency) == (900.0, "EUR")
+
+
+def _recorded(procedure: str) -> dict[str, Any]:
+    path = Path(__file__).parent / "data" / "opencrq" / f"{procedure}.json"
+    data: dict[str, Any] = json.loads(path.read_text())["data"]
+    return data
+
+
+def _opencrq(monkeypatch: pytest.MonkeyPatch, *, job_statuses: list[str], run_job: str | None = None) -> list[str]:
+    """Fake OpenCRQ answering the recorded shapes; returns the procedures called, in order."""
+    from app.integrations.providers.opencrq import _common
+    from app.services import organization_context_opencrq
+
+    called: list[str] = []
+    statuses = list(job_statuses)
+    run = _recorded("crqIndicators.getLatestRun")
+    if run_job is not None:
+        run = {**run, "jobId": run_job}
+
+    async def connection(_db: Any, _user: str) -> tuple[str, dict[str, str]]:
+        return "https://crq.example", {}
+
+    async def tenant(*_a: Any, **_k: Any) -> tuple[str, None]:
+        return "t", None
+
+    async def trpc(_url: str, _headers: Any, procedure: str, _action: str, **_kwargs: Any) -> tuple[Any, None]:
+        called.append(procedure)
+        if procedure == "riskScenarios.updateRiskScenario":
+            return {"id": "scn-hndl"}, None
+        if procedure == "crqIndicators.enqueueSimulation":
+            return {"jobId": "job-1"}, None
+        if procedure == "jobs.getJob":
+            return {"id": "job-1", "status": statuses.pop(0) if len(statuses) > 1 else statuses[0]}, None
+        if procedure == "crqIndicators.getLatestRun":
+            return run, None
+        raise AssertionError(procedure)
+
+    async def no_sleep(_seconds: float) -> None:
+        return None
+
+    monkeypatch.setattr(organization_context_opencrq, "_opencrq_connection", connection)
+    monkeypatch.setattr(_common, "_resolve_tenant", tenant)
+    monkeypatch.setattr(_common, "_trpc", trpc)
+    monkeypatch.setattr(asyncio, "sleep", no_sleep)
+    return called
+
+
+INPUTS = {"sensitivity_lifetime_years": 25.0, "decryption_horizon_years": 6.0}
+_NO_DB: Any = None
+
+
+def test_the_write_prices_the_case_from_the_run_of_the_simulation_it_started(monkeypatch: pytest.MonkeyPatch) -> None:
+    called = _opencrq(monkeypatch, job_statuses=["queued", "running", "succeeded"], run_job="job-1")
+    run, err = asyncio.run(loop._opencrq_write(_NO_DB, "u", "scn-hndl", INPUTS))
+    assert err is None and run is not None
+    assert loop.expected_loss(run) == _recorded("crqIndicators.getLatestRun")["aleMean"]
+    assert called == [
+        "riskScenarios.updateRiskScenario",
+        "crqIndicators.enqueueSimulation",
+        "jobs.getJob",
+        "jobs.getJob",
+        "jobs.getJob",
+        "crqIndicators.getLatestRun",
+    ]
+
+
+def test_the_recorded_scenario_carries_no_run() -> None:
+    assert loop.expected_loss(_recorded("riskScenarios.getRiskScenario")) is None
+
+
+@pytest.mark.parametrize(
+    ("statuses", "run_job"),
+    [(["failed"], "job-1"), (["running"], "job-1"), (["succeeded"], "an-older-job")],
+    ids=["simulation failed", "simulation too slow", "run predates the write"],
+)
+def test_no_fresh_run_leaves_the_case_unpriced_but_confirmed(
+    monkeypatch: pytest.MonkeyPatch, statuses: list[str], run_job: str
+) -> None:
+    _opencrq(monkeypatch, job_statuses=statuses, run_job=run_job)
+    run, err = asyncio.run(loop._opencrq_write(_NO_DB, "u", "scn-hndl", INPUTS))
+    assert err is None and run == {}
 
 
 def test_post_quantum_cases_are_ordered_by_expected_loss_within_a_priority():

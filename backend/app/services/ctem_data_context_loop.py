@@ -12,8 +12,9 @@ Two steps, never one:
    owner typed) and only then writes ``sensitivityLifetimeYears`` /
    ``decryptionHorizonYears`` on the case's OpenCRQ harvest-now-decrypt-later scenario
    (``riskScenarios.updateRiskScenario``, OpenCRQ #500), records the event (``to``
-   ``confirmed``) and the repriced expected loss the scenario returns as a ``risk``
-   record, which orders the post-quantum cases (``ctem_cases_view``).
+   ``confirmed``), re-prices the scenario (a simulation it waits for, bounded) and
+   records the expected loss of that run as a ``risk`` record, which orders the
+   post-quantum cases (``ctem_cases_view``).
 
 No data-security platform connected: :func:`suggest` answers ``no_provider`` and
 records nothing; the case and its manual inputs stay as they are.
@@ -21,6 +22,7 @@ records nothing; the case and its manual inputs stay as they are.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
 from collections.abc import Sequence
@@ -281,10 +283,25 @@ def scenario_inputs(confirmed: Sequence[dict[str, Any]]) -> dict[str, float]:
     }
 
 
+#: How long :func:`confirm` waits for the OpenCRQ simulation it starts, and how often it looks.
+PRICE_WAIT_SECONDS = 60.0
+PRICE_POLL_SECONDS = 2.0
+#: OpenCRQ job statuses after which the job will not change any more.
+_JOB_DONE = frozenset({"succeeded", "failed", "cancelled", "canceled", "dead"})
+
+
 async def _opencrq_write(
     db: AsyncSession, user_id: str, scenario_id: str, inputs: dict[str, float], tenant_id: str = ""
 ) -> tuple[dict[str, Any] | None, str | None]:
-    """Write the inputs on the OpenCRQ scenario and read it back with its expected loss."""
+    """Write the inputs on the OpenCRQ scenario, re-price it and answer the run of that pricing.
+
+    ``riskScenarios.getRiskScenario`` carries no run, and the scenario's latest run predates
+    the write; so the scenario is simulated at once (``crqIndicators.enqueueSimulation``),
+    the job is followed (``jobs.getJob``) for at most :data:`PRICE_WAIT_SECONDS`, and the
+    run read back (``crqIndicators.getLatestRun``) counts only when it is that job's run.
+    The write landed whatever follows: a simulation that fails, is slow or answers another
+    run leaves the case unpriced (``{}``), never priced on the old figure.
+    """
     from app.integrations.providers.opencrq._common import _resolve_tenant, _trpc
     from app.services.organization_context_opencrq import _opencrq_connection
 
@@ -310,23 +327,47 @@ async def _opencrq_write(
     )
     if err:
         return None, str(err)
-    scenario, err = await _trpc(
+    enqueued, err = await _trpc(
         base_url,
         headers,
-        "riskScenarios.getRiskScenario",
-        "get risk scenario",
-        input={"id": scenario_id},
+        "crqIndicators.enqueueSimulation",
+        "enqueue CRQ simulation",
+        input={"riskScenarioId": scenario_id},
+        mutation=True,
         tenant_id=tenant or "",
     )
-    # The write landed: a read-back that fails only leaves the case unpriced.
-    return (scenario if isinstance(scenario, dict) else {}) if not err else {}, None
+    job_id = (enqueued or {}).get("jobId") if isinstance(enqueued, dict) and not err else None
+    if not job_id:
+        return {}, None
+    waited = 0.0
+    while True:
+        job, err = await _trpc(
+            base_url, headers, "jobs.getJob", "get job", input={"id": job_id}, tenant_id=tenant or ""
+        )
+        status = (job or {}).get("status") if isinstance(job, dict) and not err else None
+        if status in _JOB_DONE or waited >= PRICE_WAIT_SECONDS:
+            break
+        await asyncio.sleep(PRICE_POLL_SECONDS)
+        waited += PRICE_POLL_SECONDS
+    if status != "succeeded":
+        return {}, None
+    run, err = await _trpc(
+        base_url,
+        headers,
+        "crqIndicators.getLatestRun",
+        "get latest CRQ run",
+        input={"riskScenarioId": scenario_id},
+        tenant_id=tenant or "",
+    )
+    if err or not isinstance(run, dict) or run.get("jobId") != job_id:
+        return {}, None
+    return run, None
 
 
-def expected_loss(scenario: dict[str, Any]) -> float | None:
-    """The ALE mean of the scenario's latest run (OpenCRQ ``latestRun.aleMean``), when it ran."""
-    run = scenario.get("latestRun") or {}
-    value = run.get("aleMean") if isinstance(run, dict) else None
-    return float(value) if isinstance(value, int | float) else None
+def expected_loss(run: dict[str, Any]) -> float | None:
+    """The ALE mean of the OpenCRQ run that priced the confirmed inputs (``aleMean``), when there is one."""
+    value = run.get("aleMean")
+    return float(value) if isinstance(value, int | float) and not isinstance(value, bool) else None
 
 
 async def _currency(db: AsyncSession, organization_id: uuid.UUID) -> str:
