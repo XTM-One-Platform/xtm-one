@@ -107,7 +107,7 @@ def _values(filters: dict[str, Any], key: str) -> list[str]:
     raw = filters.get(key)
     if raw in (None, ""):
         return []
-    items = raw if isinstance(raw, list) else [raw]
+    items = raw if isinstance(raw, list) else str(raw).split(",")
     return [str(v).strip() for v in items if str(v).strip()]
 
 

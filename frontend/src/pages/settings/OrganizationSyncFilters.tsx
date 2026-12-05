@@ -72,6 +72,11 @@ const FILTER_HELP = {
   operational_status: { helper: "Only CIs in these states. Empty: every state. CIs whose install status is Retired are always left out.", info: "The operational status ServiceNow gives the configuration item." },
   query: { helper: "Only CIs this encoded query matches. Empty: every CI of the class.", info: "A ServiceNow encoded query, as the list view's Copy query gives it, such as location.name=Paris." },
   skip_dependencies: { helper: "Off: each repository's dependencies are read.", info: "GitHub: the dependency graph SBOM. GitLab: the dependency list, on GitLab Ultimate only. On: repositories only, faster." },
+  // Wiz cloud workloads (#3925).
+  entity_type: { helper: "Only these resource types. Empty: every type listed.", info: "The Wiz resource types read as assets: virtual machines, containers, container images, Kubernetes clusters, serverless functions, buckets and databases." },
+  cloud_platform: { helper: "Only resources on these clouds. Empty: every cloud.", info: "The cloud platform Wiz gives the resource, such as AWS, Azure or GCP." },
+  subscription: { helper: "Only resources of these cloud accounts, separated by commas. Empty: every account Wiz scans.", info: "The AWS account, Azure subscription or GCP project ID, as Wiz names it." },
+  project: { helper: "Only resources of this Wiz project. Empty: every project the service account sees.", info: "The ID of a Wiz project, from its URL in Wiz." },
 } as const;
 
 /**
@@ -113,6 +118,8 @@ const PICKED: FilterKey[] = [
   "operational_status",
   "organizations",
   "groups",
+  "entity_type",
+  "cloud_platform",
 ];
 
 /** The OpenCTI filters that need the System taxonomy (OpenCTI-Platform/opencti#19943). */
