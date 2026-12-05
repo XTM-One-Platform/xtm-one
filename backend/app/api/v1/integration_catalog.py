@@ -2486,7 +2486,7 @@ PROVIDER_CATALOG = {
         "auth_type": "oauth",
         # What its sign-in learns about the account: a person's own credential
         # never reads the integration's.
-        "account_config_keys": ["sites", "cloud_id"],
+        "account_config_keys": ["sites", "cloud_id", "site_url"],
         "fields": ["client_id", "client_secret"],
         # Polled from the site's issues (services/jira_events.py, every 60 s):
         # one JQL search of the issues changed since the last poll, with their
