@@ -36,7 +36,7 @@ import re
 import time
 import uuid
 from collections.abc import Iterable, Mapping
-from typing import Any
+from typing import Any, cast
 
 from sqlalchemy import ColumnElement, Select, and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -646,11 +646,42 @@ async def patch_versions(db: AsyncSession, case: Any, *, with_devices: bool = Fa
                 with_devices=True,
                 case_id=getattr(case, "id", None),
                 platform_neutral=True,
+                newest_reading=True,
             ),
         )
         for product, fixed in products
     ]
     return merge_product_answers(answers, with_devices=with_devices)
+
+
+def reading_rows(found: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """The per-asset readings *found* (:func:`_read_asset_rows`) folded into :func:`running_versions` rows (pure).
+
+    One row per (vendor, product, version, platform) with its distinct asset ids and the sources
+    that reported it, so the versions are counted from the newest reading of each asset only.
+    """
+    grouped: dict[tuple[str, str, str, str], dict[str, Any]] = {}
+    for row in found:
+        version = str(row.get("version") or "")
+        platform = str(row.get("platform") or "")
+        key = (_key(row.get("vendor")), _key(row.get("product")), version, platform)
+        entry = grouped.setdefault(
+            key,
+            {
+                "vendor": row.get("vendor"),
+                "product": row.get("product"),
+                "version": version,
+                "platform": row.get("platform"),
+                "asset_ids": set(),
+                "sources": set(),
+            },
+        )
+        if row.get("asset_id"):
+            entry["asset_ids"].add(str(row["asset_id"]))
+        entry["sources"].update(str(s) for s in row.get("sources") or () if s)
+    return [
+        {**e, "asset_ids": sorted(e["asset_ids"]), "sources": sorted(e["sources"])} for _k, e in sorted(grouped.items())
+    ]
 
 
 async def fixed_in_inventory(db: AsyncSession, case: Any) -> bool:
@@ -702,17 +733,33 @@ async def read_running_versions(
     with_devices: bool = False,
     case_id: uuid.UUID | None = None,
     platform_neutral: bool = False,
+    newest_reading: bool = False,
 ) -> dict[str, Any] | None:
     """:func:`running_versions` over the organization's asset software (one grouped read).
 
     ``None`` when the case names no product, no asset runs it, or the store
     cannot be read (a case read never fails on the inventory). With *case_id*, a
     language package row counts only for a package case (:func:`package_case_rows`, #2223).
+    *newest_reading* (a patch case, #3895): per asset and product only the newest inventory
+    reading counts, whichever source sent it (:func:`_read_newest_versions`).
     """
     keys = product_keys(product_label)
     if not keys:
         return None
     family = os_family_of(product_label)
+    if newest_reading and not family:
+        newest = await _read_newest_versions(
+            db,
+            organization_id,
+            keys,
+            product_label=product_label,
+            fixed_version=fixed_version,
+            with_devices=with_devices,
+            case_id=case_id,
+            platform_neutral=platform_neutral,
+        )
+        if newest is not _NOT_READ:
+            return cast("dict[str, Any] | None", newest)
     try:
         # A savepoint, so a failed read never leaves the caller's transaction aborted.
         async with db.begin_nested():
@@ -744,6 +791,50 @@ async def read_running_versions(
         fixed_version=fixed_version,
         fixed_versions_by_platform=fixed_versions_by_platform,
         asset_platforms=platforms,
+        with_devices=with_devices,
+        platform_neutral=platform_neutral,
+    )
+    if answer is None and with_devices:
+        return {"devices": {}}
+    return answer
+
+
+#: :func:`_read_newest_versions` could not answer whole: the grouped read answers instead.
+_NOT_READ: Any = object()
+
+
+async def _read_newest_versions(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    keys: tuple[str, ...],
+    *,
+    product_label: str | None,
+    fixed_version: str | None,
+    with_devices: bool,
+    case_id: uuid.UUID | None,
+    platform_neutral: bool,
+) -> Any:
+    """:func:`running_versions` from the newest reading of each asset (#3895), else :data:`_NOT_READ`.
+
+    Two sources may report one product on one asset at different versions (one synced after
+    the upgrade, one before): only the newest reading counts, so an asset patched since never
+    stays below the fix because an older source still lists its old version. A read cut at
+    :data:`MAX_INVENTORY_JOIN_ROWS` is partial and could read a case fixed while an asset past
+    the cap is still exposed: it answers :data:`_NOT_READ`, and so does a failed read.
+    """
+    try:
+        async with db.begin_nested():
+            found = await _read_asset_rows(db, organization_id, keys, None, None, case_id)
+    except Exception:  # the inventory never breaks a case read
+        logger.info("CTEM case newest running versions unavailable", exc_info=True)
+        return _NOT_READ
+    if len(found) >= MAX_INVENTORY_JOIN_ROWS:
+        return _NOT_READ
+    rows = await asyncio.to_thread(reading_rows, newest_readings(found))
+    answer = running_versions(
+        rows,
+        product_label=product_label,
+        fixed_version=fixed_version,
         with_devices=with_devices,
         platform_neutral=platform_neutral,
     )
