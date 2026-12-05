@@ -701,9 +701,14 @@ function nearestPainted(spans, t) {
 // to settle for CATCH_UP_EVERY_MS (past half a second it is moved at once); paused, seeked exactly (the frame drawn
 // waits for the seek of the one it shows). #3762 PLAYER-METRICS: with the bed ready, the picture played 0.08 to
 // 0.20 s behind it mid-scene, under the half-second catch-up it had, so the drift held for the whole scene.
+// A small gap is moved only once it has lasted CATCH_UP_HOLD_MS, and never in the first CATCH_UP_EVERY_MS of a take
+// set playing (#3762 PLAYER-JITTER on 5165757e: the take of a scene coming in was seeked at +0.01..+0.18 s from the
+// boundary, its first-frame latency read as drift, and each seek cost a decode stall).
 const CATCH_UP_S = 0.08;
 const CATCH_UP_EVERY_MS = 1000;
+const CATCH_UP_HOLD_MS = 300;
 const caughtUp = new WeakMap();
+const driftSince = new WeakMap();
 function drive(source, video, t, rate, audible, shown) {
   if (S.playing && rate > 0) {
     const base = rate * S.rate;
@@ -715,12 +720,20 @@ function drive(source, video, t, rate, audible, shown) {
     if (!video.seeking && Math.abs(gap) > CATCH_UP_S) {
       const now = performance.now();
       const last = caughtUp.get(video);
-      if (Math.abs(gap) > 0.5 || last === undefined || now - last >= CATCH_UP_EVERY_MS) {
+      const since = driftSince.get(video) ?? now;
+      driftSince.set(video, since);
+      const lasted = now - since >= CATCH_UP_HOLD_MS;
+      if (Math.abs(gap) > 0.5 || (lasted && (last === undefined || now - last >= CATCH_UP_EVERY_MS))) {
         video.currentTime = t;
         caughtUp.set(video, now);
+        driftSince.delete(video);
       }
+    } else {
+      driftSince.delete(video);
     }
-    // The take of a scene starting to play is `fresh` until it presents its first frame from there (`applyTransition`).
+    // The take of a scene starting to play is `fresh` until it presents its first frame from there (`applyTransition`),
+    // and its first-frame latency is not drift: no small catch-up before CATCH_UP_EVERY_MS.
+    if (video.paused) caughtUp.set(video, performance.now());
     if (video.paused && video === source.video) startFresh(source, video);
     // A browser that refuses sound without a gesture still plays it silent.
     if (video.paused) video.play().catch(() => { video.muted = true; video.play().catch(() => {}); });
