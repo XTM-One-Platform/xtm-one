@@ -3010,8 +3010,16 @@ function applyTransition(prev, next, sc, t) {
   };
   reset(next.layer); if (prev) reset(prev.layer);
   next.wipe = null;
-  if (!prev || p >= 1) return;
+  if (!prev || p >= 1) { next.heldTo = null; return; }
   const P = prev.layer.style, N = next.layer.style;
+  // Its take not yet on a frame from the boundary (`startFresh`), the scene coming in under a zoom or a blur is held
+  // all but transparent; once its take presents, its ramp starts from there (`q`), never jumping to where `p` stands:
+  // the jump from PRESHOW_ALPHA to 0.96 p in one frame drew the stage flat (#3762, PLAYER-BLINKS on ec6b53f6: zoom
+  // flat at progress 0.076..0.225, the hold ending on the take's first frame or at FRESH_MAX_MS). A render never holds.
+  const holding = S.media && HOLDS_FRESH.has(tr.type) && next.sources.some((s) => s.fresh);
+  if (next.heldTo != null && p < next.heldTo) next.heldTo = null;
+  if (holding) next.heldTo = p;
+  const q = next.heldTo != null && next.heldTo < 1 ? clamp((p - next.heldTo) / (1 - next.heldTo), 0, 1) : p;
   const peak = Math.sin(Math.PI * p);
   switch (tr.type) {
     case 'fade_black':
@@ -3041,7 +3049,7 @@ function applyTransition(prev, next, sc, t) {
       // PRESHOW_ALPHA to about 0.25 the frame its take left `fresh`, a quarter-opaque layer over a take's first frame,
       // drawn dark (#3762, PLAYER-BLINKS on 35f8d8f3 and a9ec8535: zoom dark at progress 0.045..0.124, 12 of 12 zoom blinks).
       P.transform = `scale(${1 + 0.35 * e})`;
-      N.transform = `scale(${1.18 - 0.18 * e})`; N.opacity = String(S.media ? DISSOLVE_MAX * p : out3(p));
+      N.transform = `scale(${1.18 - 0.18 * e})`; N.opacity = String(S.media ? DISSOLVE_MAX * q : out3(p));
       if (!S.media) N.filter = `blur(${(1 - e) * 10}px)`;
       break;
     case 'blur':
@@ -3050,7 +3058,7 @@ function applyTransition(prev, next, sc, t) {
       // frames late through the ramp (#3507, PLAYER-JITTER repeatAt on bec1d87e: blur 67 late frames in 24 attempts,
       // the most of any transition, 26 of them on the take coming in). A render draws frame images.
       if (S.media) {
-        N.opacity = String(DISSOLVE_MAX * p); N.transform = `scale(${1.04 - 0.04 * e})`;
+        N.opacity = String(DISSOLVE_MAX * q); N.transform = `scale(${1.04 - 0.04 * e})`;
         break;
       }
       P.filter = `blur(${e * 14}px)`; P.opacity = String(1 - e);
@@ -3096,7 +3104,7 @@ function applyTransition(prev, next, sc, t) {
   // Its take not yet on a frame from the boundary (`startFresh`), the scene coming in waits all but transparent over
   // the scene left, which these transitions keep opaque and full frame under it (#3507, PLAYER-BLINKS on 7d211389:
   // the hold cut the zoom's blinks from 6 to 3, the blur still dark at +0.18..+0.19 s). A render draws frame images.
-  if (S.media && HOLDS_FRESH.has(tr.type) && next.sources.some((s) => s.fresh)) N.opacity = PRESHOW_ALPHA;
+  if (holding) N.opacity = PRESHOW_ALPHA;
 }
 // The transitions under which the scene left stays opaque and in place: a scene coming in held back shows it, never
 // the stage's background.

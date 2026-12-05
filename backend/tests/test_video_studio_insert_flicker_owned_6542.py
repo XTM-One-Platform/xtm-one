@@ -317,7 +317,7 @@ def test_the_page_s_progress_and_incoming_opacity_are_the_ones_the_fixture_reads
         "N.opacity = String(out3(clamp(p * 2 - 1, 0, 1)));",
         # A render's zoom is ``out3(p)``; the preview ramps it linearly to DISSOLVE_MAX, never stepping from
         # PRESHOW_ALPHA to a quarter opacity the frame its take presents (#3762, zoom blinks at progress 0.05..0.12).
-        "N.opacity = String(S.media ? DISSOLVE_MAX * p : out3(p));",
+        "N.opacity = String(S.media ? DISSOLVE_MAX * q : out3(p));",
         "N.filter = `blur(${(1 - e) * 14}px)`; N.opacity = String(e);",
         "N.opacity = String(clamp((p - 0.3) / 0.25, 0, 1));",
         "const swap = clamp((p - 0.44) / 0.12, 0, 1);",
@@ -334,11 +334,14 @@ def test_the_page_s_progress_and_incoming_opacity_are_the_ones_the_fixture_reads
         "P.filter = `brightness(${1 - 0.45 * e})`;",
         # The blur and the whip blur no layer in the preview (a blurred playing take presents its frames late); a
         # render keeps them.
-        "N.opacity = String(DISSOLVE_MAX * p); N.transform = `scale(${1.04 - 0.04 * e})`;",
+        "N.opacity = String(DISSOLVE_MAX * q); N.transform = `scale(${1.04 - 0.04 * e})`;",
         "if (!S.media) { P.filter = `blur(${peak * 26}px)`; N.filter = `blur(${peak * 26}px)`; }",
         # In the preview the scene coming in over an opaque scene left (zoom, blur) waits all but
         # transparent until its take presents a frame from the boundary (at most FRESH_MAX_MS); a render never waits.
-        "if (S.media && HOLDS_FRESH.has(tr.type) && next.sources.some((s) => s.fresh)) N.opacity = PRESHOW_ALPHA;",
+        # Its ramp then starts from the progress the hold ended at, never jumping to where the transition stands.
+        "const holding = S.media && HOLDS_FRESH.has(tr.type) && next.sources.some((s) => s.fresh);",
+        "const q = next.heldTo != null && next.heldTo < 1 ? clamp((p - next.heldTo) / (1 - next.heldTo), 0, 1) : p;",
+        "if (holding) N.opacity = PRESHOW_ALPHA;",
         "const HOLDS_FRESH = new Set(['zoom', 'blur']);",
         "const FRESH_MAX_MS = 220;",
     ):
