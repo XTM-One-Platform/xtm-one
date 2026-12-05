@@ -48,6 +48,8 @@ export const CASE_EVENT_LABEL: Readonly<Record<string, string>> = {
   scenario: "Recorded the validation scenario",
   // A fix applied through a bound integration under ctem.production_change (#2061).
   applied_change: "Applied a change through an integration",
+  // The data context of a post-quantum case: suggested from data labels, or confirmed by the owner (#3879).
+  data_context: "Recorded the data context",
   // A fact scoping could not read, asked instead of a close (#2798).
   evidence_request: "Asked for evidence",
 };
