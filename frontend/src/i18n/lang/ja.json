@@ -23279,6 +23279,7 @@
   "Only resources of this Wiz project. Empty: every project the service account sees.": "この Wiz プロジェクトのリソースのみ。空の場合: サービスアカウントが参照できるすべてのプロジェクト。",
   "The ID of a Wiz project, from its URL in Wiz.": "Wiz での URL から取得した Wiz プロジェクトの ID。",
   "A Wiz automation rule reports a vulnerability finding on a cloud workload": "Wiz の自動化ルールがクラウドワークロードの脆弱性を報告",
+  "A scheduled read of Wiz finds a vulnerability finding on a cloud workload": "Wiz の定期読み取りがクラウドワークロードの脆弱性を検出",
   "A Wiz automation rule reports a cloud configuration finding": "Wiz の自動化ルールがクラウド構成の問題を報告",
   "A Wiz automation rule reports a cloud resource exposed to the internet": "Wiz の自動化ルールがインターネットに公開されたクラウドリソースを報告",
   "A Wiz automation rule reports a secret on a cloud workload": "Wiz の自動化ルールがクラウドワークロード上のシークレットを報告",
