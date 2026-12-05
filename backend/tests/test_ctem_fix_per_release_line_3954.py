@@ -29,7 +29,13 @@ LINES = ["22.23.4", "24.22.1", "26.12.1"]
 
 
 def _row(version: str, asset: str) -> dict[str, Any]:
-    return {"vendor": "Node.js", "product": "Node.js", "version": version, "asset_ids": [asset], "sources": ["defender"]}
+    return {
+        "vendor": "Node.js",
+        "product": "Node.js",
+        "version": version,
+        "asset_ids": [asset],
+        "sources": ["defender"],
+    }
 
 
 def test_release_lines_split_on_the_major_then_the_minor() -> None:
@@ -60,13 +66,23 @@ def test_signal_fixes_keep_one_entry_per_release_line() -> None:
     ]
     # Two products of one line each are unchanged (#2883).
     two = loop.signal_fixes_of(
-        {"fixes": [{"product": "Google Chrome", "fixed_version": "140.0"}, {"product": "Microsoft Edge", "fixed_version": "140.1"}]}
+        {
+            "fixes": [
+                {"product": "Google Chrome", "fixed_version": "140.0"},
+                {"product": "Microsoft Edge", "fixed_version": "140.1"},
+            ]
+        }
     )
-    assert [(f["product"], f["fixed_version"]) for f in two] == [("Google Chrome", "140.0"), ("Microsoft Edge", "140.1")]
+    assert [(f["product"], f["fixed_version"]) for f in two] == [
+        ("Google Chrome", "140.0"),
+        ("Microsoft Edge", "140.1"),
+    ]
 
 
 def test_a_cve_case_fix_keeps_the_list_of_lines() -> None:
-    fix = loop._with_product_fixes(loop.CaseFix(key="patch:vulnerability/cve-x", kind="patch", title="Patch"), {"fixes": NODE_FIXES})
+    fix = loop._with_product_fixes(
+        loop.CaseFix(key="patch:vulnerability/cve-x", kind="patch", title="Patch"), {"fixes": NODE_FIXES}
+    )
     assert fix.fixed_versions == {"Node.js": LINES}
     assert fix.fixed_version is None
     one = loop._with_product_fixes(
@@ -83,7 +99,9 @@ def test_a_stored_collapsed_fix_takes_the_lines_a_joining_signal_names() -> None
 
 def test_running_versions_compare_each_version_with_its_own_line() -> None:
     rows = [_row("24.22.1", "a"), _row("22.20.0", "b"), _row("26.12.1", "c"), _row("20.19.0", "d")]
-    answer = versions.running_versions(rows, product_label="Node.js", fixed_version=None, fixed_lines=LINES, platform_neutral=True)
+    answer = versions.running_versions(
+        rows, product_label="Node.js", fixed_version=None, fixed_lines=LINES, platform_neutral=True
+    )
     assert answer is not None
     status = {r["version"]: (r["status"], r.get("status_reason"), r.get("fixed_version")) for r in answer["versions"]}
     assert status["24.22.1"] == ("fixed", None, "24.22.1")
@@ -98,7 +116,9 @@ def test_running_versions_compare_each_version_with_its_own_line() -> None:
 
 def test_every_asset_on_its_line_fix_closes_the_case() -> None:
     rows = [_row("24.22.1", "a"), _row("22.23.4", "b"), _row("26.13.0", "c")]
-    answer = versions.running_versions(rows, product_label="Node.js", fixed_version=None, fixed_lines=LINES, platform_neutral=True)
+    answer = versions.running_versions(
+        rows, product_label="Node.js", fixed_version=None, fixed_lines=LINES, platform_neutral=True
+    )
     assert answer is not None and versions.all_on_fixed(answer)
 
 
@@ -138,8 +158,22 @@ def test_a_case_stored_with_one_fix_per_product_reads_as_before() -> None:
 
 def test_patch_product_states_read_each_asset_against_its_line() -> None:
     found = [
-        {"name": "web-1", "asset_id": "a", "vendor": "Node.js", "product": "Node.js", "version": "24.22.1", "sources": ["defender"]},
-        {"name": "web-2", "asset_id": "b", "vendor": "Node.js", "product": "Node.js", "version": "22.1.0", "sources": ["defender"]},
+        {
+            "name": "web-1",
+            "asset_id": "a",
+            "vendor": "Node.js",
+            "product": "Node.js",
+            "version": "24.22.1",
+            "sources": ["defender"],
+        },
+        {
+            "name": "web-2",
+            "asset_id": "b",
+            "vendor": "Node.js",
+            "product": "Node.js",
+            "version": "22.1.0",
+            "sources": ["defender"],
+        },
     ]
     states = versions.patch_product_states("Node.js", LINES, found)
     assert states["web-1"]["seen"]["status"] == "fixed"

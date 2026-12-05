@@ -590,7 +590,9 @@ def signal_fixes_of(evidence: Any) -> list[dict[str, Any]]:
             if len(by_product) >= MAX_FIXED_PLATFORMS:
                 continue
             held = by_product[product.casefold()] = []
-        held.append({"product": held[0]["product"] if held else product, "fixed_version": fixed, "running_versions": running})
+        held.append(
+            {"product": held[0]["product"] if held else product, "fixed_version": fixed, "running_versions": running}
+        )
     out: list[dict[str, Any]] = []
     for entries in by_product.values():
         lines = release_lines([e["fixed_version"] for e in entries])

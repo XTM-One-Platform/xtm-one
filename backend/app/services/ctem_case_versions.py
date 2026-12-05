@@ -616,7 +616,7 @@ def patch_products(case: Any) -> list[tuple[str, str | list[str]]]:
 
 
 def merge_product_answers(
-    answers: Iterable[tuple[str, str, Mapping[str, Any] | None]], *, with_devices: bool = False
+    answers: Iterable[tuple[str, str | list[str], Mapping[str, Any] | None]], *, with_devices: bool = False
 ) -> dict[str, Any] | None:
     """One running-versions answer over the products of a patch case (pure, #3885).
 
@@ -708,7 +708,7 @@ async def patch_versions(db: AsyncSession, case: Any, *, with_devices: bool = Fa
                 case_id=getattr(case, "id", None),
                 platform_neutral=True,
                 newest_reading=True,
-                **({"fixed_lines": tuple(fixed)} if isinstance(fixed, list) else {}),
+                fixed_lines=tuple(fixed) if isinstance(fixed, list) else (),
             ),
         )
         for product, fixed in products
@@ -1606,7 +1606,7 @@ def patch_product_states(
     by_asset = versions_on_assets(
         found,
         product_label=product,
-        fixed_version=None if lines else fixed,
+        fixed_version=None if lines or isinstance(fixed, list) else fixed,
         platform_neutral=True,
         fixed_lines=lines,
     )
