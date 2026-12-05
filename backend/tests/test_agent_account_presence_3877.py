@@ -202,7 +202,7 @@ class _Db:
         return False
 
 
-def _account(**changes):
+def _account(**changes: object) -> SimpleNamespace:
     values = {
         "id": ACCOUNT,
         "provider": "microsoft_teams",
@@ -296,10 +296,41 @@ async def test_a_missing_permission_lands_in_the_sync_report_with_the_fix(monkey
     assert problem.kind == "refused" and problem.permission == "Presence.ReadWrite"
     assert "Grant the delegated permission Presence.ReadWrite" in problem.detail
     assert "sign the integration in again" in problem.detail
-    # Granted and signed in again: the next refresh succeeds and the problem goes.
+    # Granted and signed in again: once the retry window ran, the next refresh succeeds and the problem goes.
     fake.fail.clear()
+    redis.values.pop(state._key("presence_retry", ACCOUNT), None)
     assert await listening.refresh_presence(ACCOUNT)
     assert await state.presence_refused(ACCOUNT) is None
+    assert not redis.values.get(state._key("presence_retry", ACCOUNT))
+
+
+@pytest.mark.asyncio
+async def test_a_refused_presence_backs_off_and_resyncs_the_account_once(
+    monkeypatch: pytest.MonkeyPatch, redis: FakeRedis
+) -> None:
+    denied = ProviderError("Microsoft Graph answered 403: Forbidden", kind="refused")
+    fake = FakeGraph(fail={"setPresence": denied})
+    _wire(monkeypatch, _account(), fake)
+    resyncs: list[str] = []
+
+    async def _clear_synced(account_id: str) -> None:
+        resyncs.append(account_id)
+
+    monkeypatch.setattr(state, "clear_synced", _clear_synced)
+    assert not await listening.refresh_presence(ACCOUNT)
+    calls = len(fake.calls)
+    assert resyncs == [ACCOUNT]
+    # The next maintenance passes neither call Graph again nor resync the account.
+    assert not await state.presence_refresh_due(ACCOUNT, True)
+    assert not await listening.refresh_presence(ACCOUNT)
+    assert len(fake.calls) == calls and resyncs == [ACCOUNT]
+    # Leaving the active hours is not held back by the refusal: nothing was set, nothing to clear.
+    assert not await state.presence_refresh_due(ACCOUNT, False)
+    # The retry window ran and the permission is still missing: tried once more, no second resync.
+    redis.values.pop(state._key("presence_retry", ACCOUNT), None)
+    assert not await listening.refresh_presence(ACCOUNT)
+    assert len(fake.calls) > calls and resyncs == [ACCOUNT]
+    assert redis.values.get(state._key("presence_retry", ACCOUNT))
 
 
 # -- the consent ---------------------------------------------------------------

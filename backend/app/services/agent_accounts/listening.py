@@ -413,7 +413,8 @@ async def refresh_presence(account_id: str) -> bool:
     Set while it is enabled, shows its presence and is inside its active hours
     (``rules.presence_wanted``), refreshed every ``state.PRESENCE_REFRESH_SECONDS``;
     cleared once, when that stops. A refusal is kept for the account's sync
-    report (``_presence_refused``) and the account resynced so it shows at once.
+    report (``_presence_refused``), tried again after ``state.PRESENCE_RETRY_SECONDS``,
+    and a new one resyncs the account so it shows at once.
     """
     async with async_session() as db:
         account = await db.get(AgentAccount, uuid.UUID(account_id))
@@ -439,8 +440,10 @@ async def refresh_presence(account_id: str) -> bool:
             logger.info("Agent account %s: presence not %s: %s", account_id, "set" if wanted else "cleared", exc)
             # A missing permission is refused (403); a revoked sign-in is the sync's to report.
             if wanted and exc.kind == "refused":
+                new_refusal = await state.presence_refused(account_id) is None
                 await state.note_presence_refused(account_id, str(exc))
-                await state.clear_synced(account_id)
+                if new_refusal:
+                    await state.clear_synced(account_id)
             return False
         finally:
             await state.release_lease(lease)

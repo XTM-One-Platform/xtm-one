@@ -399,19 +399,27 @@ async def clear_synced(account_id: str) -> None:
 #: sets it again: well inside the platform's own session (Teams: 4 hours).
 PRESENCE_REFRESH_SECONDS = 30 * 60
 PRESENCE_REFUSED_DETAIL_CHARS = 600
+#: How long a refused presence waits before it is tried again: a permission
+#: is granted by a person, so retrying at every maintenance pass only repeats
+#: the refusal.
+PRESENCE_RETRY_SECONDS = PRESENCE_REFRESH_SECONDS
 
 
 async def presence_refresh_due(account_id: str, wanted: bool) -> bool:
     """Whether the account's presence must be set (*wanted*, none set lately) or cleared (one set).
 
-    Without Redis an account that wants it is set at every sync, one that does
-    not is left: the platform's own session expires by itself.
+    A set the platform refused lately (``note_presence_refused``) is not due
+    again before ``PRESENCE_RETRY_SECONDS``. Without Redis an account that wants
+    it is set at every sync, one that does not is left: the platform's own
+    session expires by itself.
     """
     redis = await _redis()
     if redis is None:
         return wanted
     try:
         shown = bool(await redis.exists(_key("presence", account_id)))
+        if wanted and not shown:
+            return not await redis.exists(_key("presence_retry", account_id))
     except Exception:
         return wanted
     return wanted != shown
@@ -432,14 +440,18 @@ async def mark_presence(account_id: str, shown: bool) -> None:
 
 
 async def note_presence_refused(account_id: str, detail: str | None) -> None:
-    """Keep the platform's refusal of the presence until the next attempt (``None``: it succeeded)."""
+    """Keep the platform's refusal of the presence until the next attempt (``None``: it succeeded).
+
+    A refusal also holds the next attempt back for ``PRESENCE_RETRY_SECONDS``.
+    """
     redis = await _redis()
     if redis is None:
         return
     try:
         if detail is None:
-            await redis.delete(_key("presence_refused", account_id))
+            await redis.delete(_key("presence_refused", account_id), _key("presence_retry", account_id))
         else:
+            await redis.set(_key("presence_retry", account_id), "1", ex=PRESENCE_RETRY_SECONDS)
             await redis.set(
                 _key("presence_refused", account_id),
                 detail[:PRESENCE_REFUSED_DETAIL_CHARS] or "refused",
