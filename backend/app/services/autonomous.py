@@ -2685,6 +2685,17 @@ async def _run_autonomous_tick_inner() -> int:
                     failed = await stale_job_sweep()
                     if failed:
                         logger.info("Failed %d training job(s) their runner stopped reporting on", failed)
+                    # The planning board (dev-docs/training.md > Planning board):
+                    # raise training_job.due on the planned starts reached and
+                    # training_job.scored on the held-out verdicts that landed.
+                    from app.services.evaluation.training.plan import due_sweep, scored_sweep
+
+                    due = await due_sweep()
+                    if due:
+                        logger.info("Raised training_job.due for %d planned training job(s)", due)
+                    scored = await scored_sweep()
+                    if scored:
+                        logger.info("Raised training_job.scored for %d training job(s)", scored)
                 except Exception as e:
                     logger.error(
                         "Training sweep error: %s", format_exception_message(e), exc_info=True

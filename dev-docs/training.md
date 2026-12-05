@@ -254,9 +254,117 @@ platform scores.
   15 or more; otherwise by the mean difference: `much_better` ≥ 10,
   `better` ≥ 2, `worse` ≤ −2, else `similar`.
 
+## Planning board
+
+The plan of the trainings to run on the registered GPUs, as a Kanban board an
+administrator or an agent works (`services/evaluation/training/plan.py`, the
+shared board of `frontend/src/components/ui/kanban-board.tsx`, also the CTEM
+Cases board).
+
+- **Plan fields** (`training_jobs`, migration `z3906trplan01`): `objective`
+  (the brief, up to 5000 characters), `priority` (`low`, `normal`, `high`,
+  `urgent`), `planned_start_at` (aware ISO 8601; empty: as soon as its runner is
+  free), `acceptance_verdict` (`similar`, `better`, `much_better`: the lowest
+  held-out verdict that delivers it; empty: any completed training),
+  `delivered_at` and `delivery_note`, and `due_event_at` (when
+  `training_job.due` was raised; a new planned start resets it). The plan
+  changes until the job is delivered; a duplicate copies the plan, never the
+  delivery.
+- **Stage** (derived, never stored, `stage_of`): `planned` (draft), `queued`,
+  `training` (running), `scoring` (completed, its held-out scoring waiting or
+  scoring), `review` (completed, scored or not asked), `delivered`, `failed`
+  (failed or cancelled). In a column: most urgent first, then the earliest
+  planned start, then the oldest.
+- **Accepted** (`accepted`): no acceptance asked, any completed job; asked, the
+  scored verdict at or above it (`chaotic` and `worse` never meet it; no
+  verdict, not met).
+- **Next action** (`next_action`, `{kind, reason, tool?}`, `tool` the agent tool
+  that does it): `choose_runner`, `wait_planned_start`, `wait_runner` (offline,
+  trainer unable to start, or another job on it: one job per runner),
+  `start`, `monitor`, `wait_scoring`, `deliver` (accepted), `review` (completed
+  below its acceptance, or scoring failed), `diagnose` (failed: the last error
+  line), `none` (delivered).
+- **Plan item** (`plan_item`): the self-contained card, as `GET /plan` lists it
+  and `get_training_job` reads it (plus the end of the log and the system
+  prompt): stage, status, plan, training settings, data, the runner (online,
+  GPUs, trainer version and state, the job it trains), the evaluation, progress,
+  scoring and verdict, `accepted`, error, delivery, next action, `path`.
+
+### Events
+
+`training_job.*` platform events (`PLATFORM_EVENTS`, `TRAINING_JOB_EVENTS`),
+published after the commit; payload (`event_data`): `object_type:
+training_job`, `job_id`, `name`, `status`, `previous_status`, `stage`,
+`priority`, `runner_id`, `base_model`, `method`, `evaluation_id`,
+`planned_start_at`, `verdict`, `accepted`. They are viewer-checked: only an
+active administrator's subscription hears them (`user_reads_object`), so an
+assignment or flow takes them with `scope: all`.
+
+| Event | Raised |
+|---|---|
+| `training_job.planned` | a job created or duplicated (REST, `plan_training_job`, `rerun_training_job`) |
+| `training_job.due` | once per planned start reached on a draft (`due_sweep`, scheduler tick) |
+| `training_job.status_changed` | a status change: start, cancel, the runner's report, a reconcile, the stale-job sweep (`announce_status`) |
+| `training_job.scored` | the held-out scoring of a job finished in the last 7 days ended; the verdict is recorded on the job (`held_out_scoring.final`) then announced once (`scored_sweep`) |
+| `training_job.delivered` | a job delivered |
+
+### Agent tools
+
+Evaluation tools (`builtin_tools/training.py`, in `EVALUATION_TOOL_NAMES`, the
+platform group, administrators only): `list_training_plan`,
+`get_training_job`, `next_training_job` (the planned job to start next: due,
+runner online, trainer ready, runner free; most urgent, then earliest; on one
+runner optionally), `plan_training_job`, `update_training_plan`,
+`start_training_job`, `cancel_training_job`, `rerun_training_job` (duplicate,
+plan changes on the copy, started unless `start: false`; `started` and
+`start_error` say), `deliver_training_job`. They and the flow nodes call ONE
+implementation, `services/evaluation/training/actions.py`, with the REST
+routes' rules: administrator, agentic licence to create, start or run again,
+runners turned on to start, audit, events.
+
+### Flow nodes
+
+Gated on the `EVALUATION` feature (`TRAINING_AND_EVALUATION_NODE_KINDS`):
+
+| Node | Does | Pins |
+|---|---|---|
+| `action.training_plan` | plans a job: a draft with its settings, runner and plan (`plan_training_job`) | `out`, `error` |
+| `action.training_get` | reads one plan item | `out`, `error` |
+| `action.training_next` | the next startable job | `found`, `none`, `error` |
+| `action.training_control` | `start`, `cancel`, `run_again`, `reschedule` (plan JSON), `deliver` (note) | `ok`, `fail` |
+| `action.evaluation_run` | runs an evaluation on models (`requires_ai`); `wait` parks until every run ends (`evaluation_runs` resume kind), `dispatch` returns at once | `ok`, `fail` |
+| `action.evaluation_compare` | compares two runs | `progression`, `neutral`, `regression`, `error` |
+
+The training nodes never wait on a training: the flow wakes on the next
+`training_job.*` event instead.
+
+### Example flow
+
+"Example: Training plan delivery (GPU)" (`flow_examples.example_training_plan_graph`,
+seeded as a draft when evaluation is on): `trigger.platform_event` on `due`,
+`status_changed` and `scored` (scope all), a switch on the event:
+
+- `due`: start the job, notify.
+- `status_changed` to an end (`completed`, `failed`, `cancelled`): the next job
+  on the freed runner, started when found; a `failed` job goes to a "Training
+  doctor" agent (read the error and log, run it again or leave it).
+- `scored`: accepted, deliver it with a note and notify; not accepted (or the
+  delivery refused), a review agent decides.
+
+### UI
+
+`/evaluations/training/planning`: the board by stage (a card dragged runs the
+job's action: planned → queued starts it, queued or training → failed cancels
+it, review → delivered delivers it with a note, an ended job → planned runs it
+again; any other move is refused with its reason, `plan.ts > planMove`) or by
+runner (every runner, idle ones included, then no runner; a planned job
+dragged to another runner changes its runner). The new job dialog takes the
+plan; the job page shows it (Edit the plan, Deliver in review).
+
 ## UI
 
-`/evaluations/training` lists the jobs; `/evaluations/training/trainers` shows
+`/evaluations/training` lists the jobs; `/evaluations/training/planning` is the
+planning board (above); `/evaluations/training/trainers` shows
 the trainer on each runner (Check, Install / Update, Roll back, auto-update);
 `/evaluations/training/jobs/:id` is the live board:
 
@@ -286,8 +394,11 @@ The page polls a live job every 2 seconds and reads the metrics incrementally
 | Method | Path | |
 |---|---|---|
 | GET / POST | `/jobs` | list, create (validates method, adapter, model id, hyper-parameters; freezes the split) |
-| GET / PATCH / DELETE | `/jobs/{id}` | read (reconciles), edit (name and description always, training settings while a draft), delete an inactive job |
+| GET / PATCH / DELETE | `/jobs/{id}` | read (reconciles), edit (name and description always, training settings and runner while a draft, the plan until delivered), delete an inactive job |
 | POST | `/jobs/{id}/start`, `/cancel`, `/duplicate` | |
+| GET | `/plan?stage=&runner_id=` | the planning board: every job as a plan item, with the stages, priorities and acceptance verdicts |
+| GET | `/jobs/{id}/plan` | one plan item |
+| POST | `/jobs/{id}/deliver` | deliver a completed job, `{note}` |
 | GET | `/jobs/{id}/metrics?after_id=` | metric rows after an id |
 | GET | `/jobs/{id}/data/{train\|eval}` | the JSONL the runner trains on |
 | GET | `/evaluations?dataset_id=` | the evaluations that score a dataset (held-out scoring) |

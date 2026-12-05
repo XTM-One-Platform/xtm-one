@@ -97,6 +97,8 @@ def test_every_catalog_kind_is_classified_explicitly():
         "action.render_video",
         # Its report is written by a model.
         "action.deep_investigation",
+        # The evaluated agents and the judge are model calls.
+        "action.evaluation_run",
     }, "the AI classification changed — was that deliberate?"
 
 

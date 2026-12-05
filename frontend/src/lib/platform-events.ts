@@ -87,6 +87,11 @@ const PLATFORM_EVENT_LABELS = {
   "ctem_signal.triaged": "CTEM signal triaged",
   "platform.default_model_route.changed": "Default model route changed",
   "timer.due": "Timer due",
+  "training_job.delivered": "Training job delivered",
+  "training_job.due": "Training job due",
+  "training_job.planned": "Training job planned",
+  "training_job.scored": "Training job scored",
+  "training_job.status_changed": "Training job status changed",
 } as const;
 
 /** The catalog label of a platform event (an English key for `t_i18n`), or null for an event it does not list. */
