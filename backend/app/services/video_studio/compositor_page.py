@@ -2996,12 +2996,12 @@ function applyTransition(prev, next, sc, t) {
       // In the preview the scene coming in is not blurred either, for the same reason: its take starts playing at the
       // boundary, and blurred it drew black frames over the opaque scene left (#3507, PLAYER-BLINKS on eb3e05d7: zoom
       // dark at +0.09..+0.17 s, 7 of 9 blinks, the outgoing take already scale-only). A render draws frame images.
-      // In the preview the take coming in is scaled as little as the blur's (1.04): scaled from 1.18 it drew a flat
-      // frame of the stage while it came in, whatever its opacity ramp (#3507, PLAYER-BLINKS: zoom 6 of 8 blinks on
-      // 6d6de126 at +0.08..+0.10 s, 9 of 11 on b8707893 with a linear ramp over an unscaled scene left; the blur and
-      // the crossfade, the same ramp at 1.04 and 1.03, 0 and 1). The push stays on the scene left.
-      P.transform = `scale(${1 + 0.35 * e})`;
-      N.transform = S.media ? `scale(${1.04 - 0.04 * e})` : `scale(${1.18 - 0.18 * e})`; N.opacity = String(out3(p));
+      // In the preview the scene left is not pushed: it stays at its own scale under the take coming in, as the blur
+      // and the crossfade leave it (0 and 1 blinks). Pushed from 1 to 1.35 it drew a dark frame at about +0.18 s whatever
+      // the take coming in did (#3507, PLAYER-BLINKS: zoom 6 of 8 blinks on 6d6de126 with the take coming in at 1.18,
+      // 10 of 11 on 8e4c73c4 at 1.04, offset 0.18 s on both). A render keeps the push.
+      if (!S.media) P.transform = `scale(${1 + 0.35 * e})`;
+      N.transform = `scale(${1.18 - 0.18 * e})`; N.opacity = String(out3(p));
       if (!S.media) N.filter = `blur(${(1 - e) * 10}px)`;
       break;
     case 'blur':
