@@ -761,7 +761,9 @@ def evidence_branch_fixes(evidence: dict[str, Any]) -> list[str]:
     for holder in (evidence, fix if isinstance(fix, dict) else {}):
         many = holder.get("fixed_versions")
         values = many.values() if isinstance(many, dict) else many if isinstance(many, (list, tuple)) else ()
-        for value in (holder.get("fixed_version"), *values):
+        # A product fixed on several release lines holds a list of fixes (#3954): each counts.
+        flat = [v for value in values for v in (value if isinstance(value, (list, tuple)) else [value])]
+        for value in (holder.get("fixed_version"), *flat):
             text = str(value or "").strip()[:100]
             if text and text not in found:
                 found.append(text)
