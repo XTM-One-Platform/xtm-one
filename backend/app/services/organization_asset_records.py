@@ -773,6 +773,32 @@ async def primary_asset_link_counts(db: AsyncSession, organization_id: uuid.UUID
     return out
 
 
+async def primary_asset_link_coverage(db: AsyncSession, organization_id: uuid.UUID) -> dict[str, dict[str, Any]]:
+    """Per primary asset key, the records and groups linked to it and the links by source (#3880).
+
+    What an agent reads beside each ``primary_assets`` row: the links rules and
+    OpenCRQ wrote count with a person's, a removal (``removed``) left out.
+    ``{key: {"records": n, "groups": n, "by_source": {source: n}}}``, one grouped
+    query; a primary asset with no link is absent (the reader writes it as 0).
+    """
+    link = OrganizationPrimaryAssetLink
+    rows = (
+        await db.execute(
+            select(link.primary_asset_key, link.source, func.count(link.record_id), func.count(link.group_id))
+            .where(link.organization_id == organization_id, link.removed.is_(False))
+            .group_by(link.primary_asset_key, link.source)
+        )
+    ).all()
+    out: dict[str, dict[str, Any]] = {}
+    for primary_asset_key, source, records_count, groups_count in rows:
+        entry = out.setdefault(str(primary_asset_key), {"records": 0, "groups": 0, "by_source": {}})
+        entry["records"] += int(records_count)
+        entry["groups"] += int(groups_count)
+        name = str(source or "manual")
+        entry["by_source"][name] = entry["by_source"].get(name, 0) + int(records_count) + int(groups_count)
+    return out
+
+
 # ── Writes ────────────────────────────────────────────────────────────
 
 

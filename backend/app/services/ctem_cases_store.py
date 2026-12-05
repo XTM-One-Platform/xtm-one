@@ -203,11 +203,16 @@ async def apply_recompute(
     running_of: dict[uuid.UUID, tuple[str, ...] | None] = {}
     for c in cases:
         running = await ctem_case_versions.for_case(db, c, with_devices=True)
-        running_of[c.id] = ctem_case_versions.every_running_version(running)
+        # A patch case's versions are named per product (#3885): never compared with one issue's fix.
+        running_of[c.id] = (
+            ctem_case_versions.every_running_version(running) if c.remediation_kind == "upgrade" else None
+        )
         await version_history.record(db, c, running, history.get(c.id, []), at=now)
+        # A patch case is fixed in the inventory once every asset runs its product's fix or later (#3885).
+        known_fix = bool(c.fixed_version) or bool(ctem_case_versions.patch_products(c))
         if (
             c.state in (*OPEN_STATES, "resolved")
-            and c.fixed_version
+            and known_fix
             and running is not None
             and ctem_case_versions.all_on_fixed(running)
         ):

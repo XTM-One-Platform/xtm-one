@@ -279,6 +279,18 @@ source of that field; an asset already counted by a software row of the product
 is not counted twice (#1430). The affected assets of the case page join the
 same way.
 
+A patch case whose fix is known (#3885) reads its running versions too: each
+product of its `fixed_versions` (`{product: version}`, #2883), or its
+`product_label` with its single `fixed_version`, is read against its own fix
+(`ctem_case_versions.patch_versions`), one fixed build whatever the platform
+(`platform_neutral`); an asset running several of the products counts once with
+its worst status, and each version row names its `product` and `fixed_version`
+(`fix_per: product`). The recompute records the per-device history of a patch
+case and resolves it once every asset runs its fix or later
+(`fixed_in_inventory`), whatever the ticket status. Its affected assets carry
+their status, the exposed ones first, with `exposed_count` and `fixed_count`
+(`exposed_first`); an asset not read or not comparable stays exposed.
+
 - `versions`: one row per version of the case's product (its label, or vendor
   and product), the number of distinct assets running it and its sources, the
   most assets first, at most 50 (`more_versions` counts the rest);
@@ -937,9 +949,12 @@ then the existing AI assessment and facts grid unchanged.
   event carries the reason (`asset group: All MacOS x86_64 (12 of 15 affected assets)`,
   `fallback: CTEM decider (administrator)`) and, as JSON evidence, the routing version, whether it is a fallback
   and the contributors; the case read answers them as `owner_reason` and `owner_contributors`. The sweep's owner
-  pass (`route_open_cases`) re-routes at most `ROUTE_BATCH` open cases per sweep that this routing version did not
-  route (or routed to a fallback before an asset group or the profile changed), one `owner` event each, no
-  platform event, no agent run; a case where a person ever set or cleared the owner is never touched.
+  pass (`route_open_cases`) re-routes at most `ROUTE_BATCH` open cases per sweep whose routing mark
+  (`ctem_cases.owner_routed`, `routed_mark`) is stale: not routed by this version, or routed to a fallback before
+  its organization's owner texts changed (`owner_fingerprint`: asset group owners, primary asset owners, the
+  instance default; a sync that rewrites the same owners keeps it). An `owner` event is written only when the owner
+  or the owning team changes, never for a routing that lands on the same owner (#3892); no platform event, no agent
+  run; a case where a person ever set or cleared the owner is never touched.
 - **Team owner (#2577)**: an asset group or primary asset owner text that names a platform group (its name,
   case-insensitive) with an active member routes the case to that team: `ctem_cases.owner_group_id` (nullable,
   `ON DELETE SET NULL`) holds the group, `owner_user_id` its lead (first active manager, else first active member
@@ -1508,6 +1523,10 @@ A reconcile burst opens hundreds of cases at once; one card per case for one per
 - **Consolidation.** The scheduled case sweep folds the open per-case items of a groupable kind into their groups (`consolidate`, 500 per pass): their cards are closed without a notification. A re-run finds none left and changes nothing.
 - **Cases closed or deleted (#2816).** `ctem_case_delete.cancel_case_work` (a delete, a signal purge, a retired-asset resolve, a close) prunes the groups its cancelled items waited on (`prune_groups`, under the group lock): the card is rewritten with its live members (title count, list, ask, due date, priority), and a group left with no live member is cancelled with `needs_human` cleared and the result "No decision left". The case sweep runs `prune_open_groups` (200 open groups per pass) after `consolidate`, so a card left stale before #2816 heals; a group whose members are all live is left as it is.
 - **Waits on someone.** The stall sweep and the case page's "decision filed" count a grouped item as a filed decision.
+
+### 9bis.2bis A case waiting on evidence waits for a decision
+
+An open evidence request (`update_ctem_case evidence_request`, the fact scoping could not read) is a question to a person, so the case leaves Analyzing: `ctem_case_status.after_evidence_request` moves a case in `new` or `analyzing` to `waiting_decision` with the reason `waits on evidence: <what>` (and the count of the other open requests). The case card then shows who it waits on and since when, the same as a gate wait, and the SLA keeps running. When the last open request is answered, the case parked this way goes back to `analyzing` and scoping resumes; a case waiting on a gate, or past scoping, is never moved by a request. The close gates stay refused while a request is open, `waiting_decision` included (`ctem_gate_order.EVIDENCE_HOLD_STATES`). The case sweep (`ctem_case_loop.sweep_evidence_waits`, 200 cases per pass) applies the same rule from each case's history, which moves the cases parked before the rule existed and catches an answer written by another path. No platform event: the board reads the status.
 
 ### 9bis.3 The CTEM passes run off the scheduler tick (#2774)
 
