@@ -149,8 +149,10 @@ OPENAEV_PLATFORMS: tuple[str, ...] = (
     "Internal",
     "Unknown",
 )
-#: Entities read at most per import (the source's own count is still reported).
-MAX_ROWS = 1000
+#: The limit an import passes its source readers: none (#3923). Every reader pages its source (200 to
+#: 1,000 rows a request) until the last page, so any estate size is read; the bound only keeps the
+#: readers' ``limit`` contract.
+READ_ALL = 1 << 62
 #: Rows of the preview sample.
 SAMPLE_SIZE = 20
 #: OpenCRQ criticality, lowest first; a threshold keeps it and everything above.
@@ -186,7 +188,7 @@ class ReadResult:
     #: The source's own count of matching entities (``totalElements``, ``globalCount``); ``None`` unknown.
     total: int | None = None
     error: str | None = None
-    #: True when the source holds more matching entities than :data:`MAX_ROWS`.
+    #: True when a reader stopped before the source's last page (kept for the readers' contract).
     truncated: bool = False
     #: Rows that took the batch type because the source gave them none (OpenCTI Systems without a category).
     batch_typed: int = 0
@@ -1055,7 +1057,7 @@ async def _openaev_search(
     result = ReadResult()
     page = 0
     items: list[dict[str, Any]] = []
-    while len(items) < MAX_ROWS:
+    while len(items) < READ_ALL:
         resp, err = await _api(
             base_url,
             headers,
@@ -1076,8 +1078,8 @@ async def _openaev_search(
         if len(content) < 200 or (result.total is not None and len(items) >= result.total):
             break
         page += 1
-    result.truncated = result.total is not None and result.total > MAX_ROWS
-    result.rows = items[:MAX_ROWS]
+    result.truncated = result.total is not None and result.total > READ_ALL
+    result.rows = items[:READ_ALL]
     return result
 
 
@@ -1121,8 +1123,8 @@ async def _openaev_inventory(
         if str(r.get("asset_type") or "").strip().lower() not in _OPENAEV_TYPES_READ_ELSEWHERE
         and str(r.get("asset_id") or "") not in seen
     ]
-    read.rows = (read.rows + others)[:MAX_ROWS]
-    read.truncated = read.truncated or rest.truncated or (bool(others) and len(read.rows) >= MAX_ROWS)
+    read.rows = (read.rows + others)[:READ_ALL]
+    read.truncated = read.truncated or rest.truncated or (bool(others) and len(read.rows) >= READ_ALL)
     if read.total is not None:
         read.total += len(others)
     return read
@@ -1320,7 +1322,7 @@ async def _read_opencti(
         query = opencti_systems_query(taxonomy)
         variables: dict[str, Any] = {"first": 200, "after": None, "filters": opencti_filter_group(filters)}
         nodes: list[dict[str, Any]] = []
-        while len(nodes) < MAX_ROWS:
+        while len(nodes) < READ_ALL:
             data, err = await _graphql(client, base_url, headers, query, variables)
             if err:
                 return ReadResult(error=f"OpenCTI: {err}")
@@ -1332,9 +1334,9 @@ async def _read_opencti(
             if not info.get("hasNextPage") or not info.get("endCursor"):
                 break
             variables["after"] = info["endCursor"]
-    result.truncated = result.total is not None and result.total > MAX_ROWS
-    result.rows = [r for r in (opencti_system(n, batch_type) for n in nodes[:MAX_ROWS]) if r]
-    result.batch_typed = sum(1 for n in nodes[:MAX_ROWS] if not opencti_system_has_type(n))
+    result.truncated = result.total is not None and result.total > READ_ALL
+    result.rows = [r for r in (opencti_system(n, batch_type) for n in nodes[:READ_ALL]) if r]
+    result.batch_typed = sum(1 for n in nodes[:READ_ALL] if not opencti_system_has_type(n))
     return result
 
 
@@ -1375,7 +1377,7 @@ async def _read_microsoft(db: AsyncSession, user_id: str, source: str, filters: 
     if not token:
         return ReadResult(error=f"{source}: {reason}")
     reader = microsoft.read_intune if source == microsoft.INTUNE else microsoft.read_defender
-    read = await reader(token, filters, limit=MAX_ROWS)
+    read = await reader(token, filters, limit=READ_ALL)
     result = ReadResult(total=read.total, truncated=read.truncated, error=read.error)
     if read.error:
         return result
@@ -1399,7 +1401,7 @@ async def _read_endpoint(db: AsyncSession, user_id: str, source: str, filters: d
     token, reason = await endpoints.credential(db, user_id, source)
     if not token:
         return ReadResult(error=f"{source}: {reason}")
-    read = await endpoints.READERS[source](token, filters, limit=MAX_ROWS)
+    read = await endpoints.READERS[source](token, filters, limit=READ_ALL)
     result = ReadResult(total=read.total, truncated=read.truncated, error=read.error)
     if read.error:
         return result
@@ -1418,7 +1420,7 @@ async def _read_groups(db: AsyncSession, user_id: str, source: str, filters: dic
     """Asset groups and their members from Intune, Tanium, CrowdStrike Falcon or ServiceNow (#1556)."""
     from app.services import organization_context_groups as groups
 
-    read = await groups.read_groups(db, user_id, source, filters, limit=MAX_ROWS)
+    read = await groups.read_groups(db, user_id, source, filters, limit=READ_ALL)
     result = ReadResult(total=read.total, truncated=read.truncated, error=read.error)
     if read.error:
         return result
@@ -1441,7 +1443,7 @@ async def _read_code(db: AsyncSession, user_id: str, source: str, filters: dict[
     token, api, reason = await code_sources.access_token(db, user_id, source)
     if not token:
         return ReadResult(error=f"{source}: {reason}")
-    read = await code_sources.read_repositories(source, token, api, filters, limit=MAX_ROWS)
+    read = await code_sources.read_repositories(source, token, api, filters, limit=READ_ALL)
     result = ReadResult(total=read.total, truncated=read.truncated, error=read.error)
     if read.error:
         return result

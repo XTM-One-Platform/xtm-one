@@ -9,20 +9,17 @@
  * connected or not readable for this administrator is shown disabled with the
  * reason), the filters that source supports as pickers fed live from it
  * (GET /organization-context/import/options), the mapping of each profile field
- * with its source attribute, its fallback and an example read from the source,
- * then the preview: the source's own count, N new, N updated, N unchanged and
- * N skipped rows, the rows a previous import wrote that the source no longer
- * returns (kept unless the administrator removes them), and a sample. "Import"
- * saves the next profile version; rows typed by hand are never overwritten.
- * "Keep in sync" on the preview also saves the import as a scheduled sync
- * (#11913), listed under Settings > Organization > Syncs.
+ * with its source attribute and its fallback, then the last step: "Import" reads
+ * the source whole and saves the next profile version (rows typed by hand are
+ * never overwritten), "Keep in sync" also saves the import as a scheduled sync
+ * (#11913), listed under Settings > Organization > Syncs. There is no preview
+ * (#3923): a row-level plan does not hold on an estate of thousands of rows.
  */
 import { useState, type ElementType, type KeyboardEvent } from "react";
 import { Icon, Spinner, type IconName } from "@filigran/design-system";
 
 import { isRunAsModule, ModuleRunAsField } from "@/components/module-run-as/ModuleRunAsField";
 import { Button } from "@/components/ui/button";
-import { CompactFigure } from "@/components/ui/compact-figure";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { OptionCard } from "@/components/ui/option-card";
 import { ProviderLogo } from "@/components/ui/provider-logo";
@@ -35,23 +32,17 @@ import {
   useCreateOrganizationSync,
   useOrganizationImportSources,
   useOrganizationSyncDirections,
-  usePreviewNewOutboundSync,
-  usePreviewOrganizationImport,
-  type ImportPreviewResponse,
   type ImportSectionKey,
   type ImportSourceKey,
   type SyncDirection,
 } from "@/hooks/api/useOrganizationContextApi";
-import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { useFormatter } from "@/i18n";
-import { ASSET_CRITICALITY_LABELS, typeLabel, typeOptions } from "@/lib/asset-taxonomy";
-import { ENVIRONMENT_LABELS, EXPOSURE_LABELS } from "@/lib/organization-import-filters";
+import { typeOptions } from "@/lib/asset-taxonomy";
 import { outboundSections, outboundSources } from "@/lib/organization-outbound-filters";
 import { IMPORT_SOURCE_NAMES, IMPORT_SOURCE_PROVIDER } from "@/lib/organization-profile";
 import { defaultSchedule, type SyncSchedule } from "@/lib/organization-sync-schedule";
 import { OrganizationSharedContextNotice } from "./OrganizationSharedContextNotice";
 import { SyncFilterFields, type SyncFilters } from "./OrganizationSyncFilters";
-import { SyncPreviewError, SyncRowList } from "./OrganizationSyncPreviewParts";
 import { SyncScheduleFields } from "./OrganizationSyncSchedule";
 
 /** A library glyph handed to OptionCard, which takes a glyph component (no direct lucide-react import). */
@@ -124,25 +115,20 @@ const DIRECTION_LABELS = {
 const DIRECTION_GLYPHS: Record<SyncDirection, ElementType> = { inbound: glyph("cloud-download"), outbound: glyph("cloud-upload") };
 
 /** @i18n-keys */
-const OUTBOUND_COUNT_LABELS = { enter: "To create", update: "To update", leave: "To remove" } as const;
-
-/** @i18n-keys */
 const STEP_TITLES = {
   section: "What to import",
   source: "Source",
   filters: "Filters",
   mapping: "Mapping",
-  preview: "Preview",
+  save: "Import",
 } as const;
 type Step = keyof typeof STEP_TITLES;
-const INBOUND_STEPS: Step[] = ["section", "source", "filters", "mapping", "preview"];
+/** #3923: the stepper ends on Import / Keep in sync (inbound) or Save (outbound); there is no preview step. */
+const INBOUND_STEPS: Step[] = ["section", "source", "filters", "mapping", "save"];
 /** An outbound sync maps nothing: the profile's own fields are written (dev-docs/asset-model.md). */
-const OUTBOUND_STEPS: Step[] = ["section", "source", "filters", "preview"];
+const OUTBOUND_STEPS: Step[] = ["section", "source", "filters", "save"];
 /** The steps whose title says the push, not the import. @i18n-keys */
-const OUTBOUND_STEP_TITLES = { section: "What to push", source: "Target platform" } as const satisfies Partial<Record<Step, string>>;
-
-/** @i18n-keys */
-const OUTCOME_LABELS = { new: "New", updated: "Updated", unchanged: "Unchanged", skipped: "Skipped" } as const;
+const OUTBOUND_STEP_TITLES = { section: "What to push", source: "Target platform", save: "Schedule" } as const satisfies Partial<Record<Step, string>>;
 
 /** @i18n-keys */
 const PROFILE_FIELDS = {
@@ -406,13 +392,10 @@ export const INVENTORY_IMPORT_SECTIONS = ["assets", "asset_groups", "software", 
 
 export function OrganizationImportDialog({ open, onOpenChange, sections: offered, initialSection, initialSource }: Props) {
   const { t_i18n } = useFormatter();
-  const f = useNumberFormat();
   const { toast } = useToast();
   const sources = useOrganizationImportSources(open);
-  const preview = usePreviewOrganizationImport();
   const apply = useApplyOrganizationImport();
   const createSync = useCreateOrganizationSync();
-  const outboundPreview = usePreviewNewOutboundSync();
   const directionMatrix = useOrganizationSyncDirections(open);
   // #11994: the import reads, and a sync runs, with the signed-in administrator's permissions.
   const { data: me } = useMe(open);
@@ -428,7 +411,6 @@ export function OrganizationImportDialog({ open, onOpenChange, sections: offered
   // The batch's type on OpenAEV's taxonomy (#11781): the fallback of a row the source gives no category.
   const [batchType, setBatchType] = useState("generic_asset");
   const [removeGone, setRemoveGone] = useState(false);
-  const [result, setResult] = useState<ImportPreviewResponse | null>(null);
   // "Import once" (off) or "Import and keep in sync" (on, #11913) with its schedule.
   const [keepSync, setKeepSync] = useState(false);
   const [schedule, setSchedule] = useState<SyncSchedule>(defaultSchedule);
@@ -460,12 +442,9 @@ export function OrganizationImportDialog({ open, onOpenChange, sections: offered
       setSource(null);
       setFilters({});
       setRemoveGone(false);
-      setResult(null);
       setKeepSync(false);
       setSchedule(defaultSchedule());
       setRunAs("");
-      preview.reset();
-      outboundPreview.reset();
       apply.reset();
       createSync.reset();
     }
@@ -479,25 +458,6 @@ export function OrganizationImportDialog({ open, onOpenChange, sections: offered
     const first = outbound ? readable.find((entry) => outboundSources(directionMatrix.data, next).includes(entry.source)) : readable[0];
     setSource(first?.source ?? null);
     setFilters({});
-    setResult(null);
-  };
-
-  // The preview is read when the mapping opens, so the mapping shows an example per field; "Preview" then shows it.
-  const readPreview = () => {
-    setResult(null);
-    preview.mutate(body(), { onSuccess: setResult });
-  };
-  // The first run of a new outbound sync (POST /syncs/outbound-preview); Try again asks for it once more.
-  const previewOutbound = () => {
-    if (!section || !source) return;
-    outboundPreview.mutate({ section, source, filters });
-  };
-
-  const showPreview = () => {
-    // A failed import belongs to the previous preview: a new preview starts with no error line.
-    apply.reset();
-    if (!result && !preview.isPending) readPreview();
-    setStep("preview");
   };
 
   /** The import saved as a sync: the same source, filters, batch type and removal policy, on the schedule picked. */
@@ -524,32 +484,25 @@ export function OrganizationImportDialog({ open, onOpenChange, sections: offered
     );
   };
 
+  // #3923: no preview. Import reads the source whole and saves; the sync, when asked, is saved after it.
   const runImport = () => {
-    if (!result) return;
     createSync.reset();
-    // Nothing new to import today: the sync alone is saved, its runs import what comes later.
     // The import already saved and only the sync failed: saving the sync again, never a second import.
-    if (keepSync && (importCount === 0 || apply.isSuccess)) return saveSync(apply.isSuccess);
-    apply.mutate(
-      { ...body(), based_on_version: result.based_on_version },
-      {
-        onSuccess: (saved) => {
-          if (keepSync) return saveSync(saved.applied);
-          if (saved.applied) toast({ title: t_i18n("Organization profile saved"), variant: "success" });
-          close(false);
-        },
+    if (keepSync && apply.isSuccess) return saveSync(true);
+    apply.mutate(body(), {
+      onSuccess: (saved) => {
+        if (keepSync) return saveSync(saved.applied);
+        toast({ title: saved.applied ? t_i18n("Organization profile saved") : t_i18n("Nothing new to import"), variant: "success" });
+        close(false);
       },
-    );
+    });
   };
 
   const next = () => {
-    if (step === "mapping") return showPreview();
     // The sources may have loaded after the section was picked: the first readable one is proposed then.
     if (step === "section" && source === null) setSource(sectionEntry?.sources.find((entry) => entry.available)?.source ?? null);
-    if (step === "filters" && outbound) {
-      createSync.reset();
-      previewOutbound();
-    } else if (step === "filters" && !result) readPreview();
+    apply.reset();
+    createSync.reset();
     setStep(steps[stepIndex + 1]);
   };
 
@@ -559,8 +512,6 @@ export function OrganizationImportDialog({ open, onOpenChange, sections: offered
     setSection(null);
     setSource(null);
     setFilters({});
-    setResult(null);
-    outboundPreview.reset();
   };
   const canNext =
     (step === "section" && section !== null) ||
@@ -568,10 +519,7 @@ export function OrganizationImportDialog({ open, onOpenChange, sections: offered
     step === "filters" ||
     step === "mapping";
 
-  const changeFilters = (next: SyncFilters) => {
-    setResult(null);
-    setFilters(next);
-  };
+  const changeFilters = (next: SyncFilters) => setFilters(next);
 
   const sectionKeys = (Object.keys(SECTION_LABELS) as ImportSectionKey[]).filter((key) => (outbound ? pushSections.includes(key) : !offered || offered.includes(key)));
   // Outbound lists only the platforms that take the section; inbound every platform that fills it.
@@ -581,7 +529,6 @@ export function OrganizationImportDialog({ open, onOpenChange, sections: offered
   const pickSource = (next: ImportSourceKey) => {
     setSource(next);
     setFilters({});
-    setResult(null);
   };
   const choiceId = (key: string) => `org-import-choice-${key}`;
 
@@ -720,40 +667,9 @@ export function OrganizationImportDialog({ open, onOpenChange, sections: offered
     </div>
   );
 
-  const plan = result?.plan;
-  const sample = plan?.sample[0] as Record<string, unknown> | undefined;
-  /** The example a field takes in the first row the source returned, in the profile's words. */
-  const example = (field: ProfileField): string => {
-    if (!sample) return "";
-    if (field === "type") return typeLabel(t_i18n, String(sample.category ?? ""), String(sample.subcategory ?? ""));
-    if (field === "criticality") {
-      const value = String(sample.criticality ?? "");
-      return value in ASSET_CRITICALITY_LABELS ? t_i18n(ASSET_CRITICALITY_LABELS[value as keyof typeof ASSET_CRITICALITY_LABELS]) : value;
-    }
-    if (field === "exposure") {
-      const value = String(sample.internet_facing ?? sample.exposure ?? "");
-      return value in EXPOSURE_LABELS ? t_i18n(EXPOSURE_LABELS[value as keyof typeof EXPOSURE_LABELS]) : value;
-    }
-    if (field === "environment") {
-      const value = String(sample.environment ?? "");
-      return value in ENVIRONMENT_LABELS ? t_i18n(ENVIRONMENT_LABELS[value as keyof typeof ENVIRONMENT_LABELS]) : "";
-    }
-    const value = sample[field];
-    return Array.isArray(value) ? value.join(", ") : String(value ?? "");
-  };
   const mapping = MAPPINGS[`${section}:${source}`];
   const mappedFields = new Set(mapping?.rows.map((row) => row.to));
   const notProvided = (mapping?.fields ?? []).filter((field) => !mappedFields.has(field));
-  const fallbackLine = (row: MappingRow) => {
-    if (!row.fallback) return null;
-    if (row.fallback === "batchType") {
-      const used = plan?.batch_typed;
-      return used === undefined
-        ? t_i18n(MAPPING_NOTES.batchType)
-        : t_i18n("{count, plural, =0 {The type you picked: used for no row} one {The type you picked: used for # row without a category} other {The type you picked: used for # rows without a category}}", { count: used });
-    }
-    return t_i18n(MAPPING_NOTES[row.fallback]);
-  };
 
   const mappingStep = (
     <div className="space-y-3">
@@ -761,21 +677,17 @@ export function OrganizationImportDialog({ open, onOpenChange, sections: offered
         <thead>
           <tr className="text-left text-default-secondary">
             <th className="py-1 pr-3 font-medium">{t_i18n("In the profile")}</th>
-            <th className="py-1 pr-3 font-medium">{t_i18n("In {platform}", { platform })}</th>
-            <th className="py-1 font-medium">{t_i18n("Example")}</th>
+            <th className="py-1 font-medium">{t_i18n("In {platform}", { platform })}</th>
           </tr>
         </thead>
         <tbody>
           {(mapping?.rows ?? []).map((row) => (
             <tr key={row.to} className="border-t border-elevation-subtle align-top">
               <td className="py-1.5 pr-3 text-default-primary">{t_i18n(PROFILE_FIELDS[row.to])}</td>
-              <td className="py-1.5 pr-3 text-default-primary">
+              <td className="py-1.5 text-default-primary">
                 {row.from.length > 0 && <code className="font-mono content-compact break-all">{row.from.join(" + ")}</code>}
                 {row.note && <span className="block text-default-secondary">{t_i18n(MAPPING_NOTES[row.note])}</span>}
-                {row.fallback && <span className="block text-default-secondary">{t_i18n("Fallback: {fallback}", { fallback: fallbackLine(row) ?? "" })}</span>}
-              </td>
-              <td className="max-w-40 truncate py-1.5 text-default-secondary" title={example(row.to)}>
-                {preview.isPending ? <Spinner size="sm" label={t_i18n("Loading")} /> : example(row.to) || t_i18n("Empty")}
+                {row.fallback && <span className="block text-default-secondary">{t_i18n("Fallback: {fallback}", { fallback: t_i18n(MAPPING_NOTES[row.fallback]) })}</span>}
               </td>
             </tr>
           ))}
@@ -789,83 +701,69 @@ export function OrganizationImportDialog({ open, onOpenChange, sections: offered
     </div>
   );
 
-  // Counts are compact, the exact figure on hover (Design standards s.5): the plural reads the number, {shown} draws it.
-  const totalLine = (count: number, kind: "read" | "match") => {
-    const name = IMPORT_SOURCE_NAMES[plan?.source ?? ""] ?? plan?.source ?? "";
-    const line = (shown: (value: number) => string) =>
-      kind === "read"
-        ? t_i18n("{count, plural, =0 {No entity read from {platform}} one {{shown} entity read from {platform}} other {{shown} entities read from {platform}}}", { count, shown: shown(count), platform: name })
-        : t_i18n("{count, plural, =0 {No entity matches in {platform}} one {{shown} entity matches in {platform}} other {{shown} entities match in {platform}}}", { count, shown: shown(count), platform: name });
-    return <CompactFigure className="whitespace-normal" exact={line(f.exactCount)}>{line(f.count)}</CompactFigure>;
+  /** The reason of a refused import or sync, as the backend words it (never "<platform> could not be read" for a local refusal, #3923). */
+  const reasonOf = (error: Error | null): string => {
+    const detail = (error as (Error & { detail?: unknown }) | null)?.detail;
+    return typeof detail === "string" ? detail : (error?.message ?? "");
   };
-  const goneCount = plan?.counts.gone ?? 0;
-  const previewStep = (
-    <div className="space-y-3" data-testid="org-import.preview">
-      {preview.isPending && (
-        <p className="flex items-center gap-2 content-compact text-default-secondary" aria-live="polite">
-          <Spinner size="sm" />
-          {t_i18n("Reading {platform}", { platform })}
-        </p>
+
+  // The last step (#3923: no preview): inbound, the import once or kept in sync; outbound, the schedule of the push.
+  const saveStep = outbound ? (
+    <div className="space-y-3" data-testid="org-import.save">
+      <p className="content-compact text-default-secondary">
+        {t_i18n("Each run writes the selected rows to {platform}, whatever their number. Later runs update and remove only what this sync created; the rest of {platform} is never touched.", { platform })}
+      </p>
+      <SettingsField id="org-import-sync" label={t_i18n("Schedule")} helper={t_i18n("The sync runs on this schedule, with these filters.")}>
+        <SyncScheduleFields idPrefix="org-import-sync" value={schedule} onChange={setSchedule} direction="outbound" />
+      </SettingsField>
+      {isRunAsModule(source) ? (
+        <ModuleRunAsField module={source} value={runAs} onChange={setRunAs} active={open} disabled={createSync.isPending} />
+      ) : (
+        <OrganizationSharedContextNotice elevation={1} direction="outbound" actor={{ mode: "runs", who: meLabel }} />
       )}
-      <SyncPreviewError platform={platform} requestError={preview.isError ? preview.error : null} onRetry={readPreview} retrying={preview.isPending} testId="org-import.preview-error" />
-      {plan?.error && (
-        <div className="space-y-1" data-testid="org-import.read-error">
-          <p className="content-compact text-feedback-error-primary">
-            {t_i18n("{platform} could not be read. Nothing will be saved.", { platform: IMPORT_SOURCE_NAMES[plan.source] ?? plan.source })}
-          </p>
-          {/* The cause and what to grant (Design standards s.5): only the reasons the backend words itself, never a platform's raw text. */}
-          {plan.error_reason && <p className="content-compact text-default-secondary">{t_i18n("Reason: {reason}", { reason: plan.error_reason })}</p>}
+      {createSync.isError && (
+        <div className="space-y-1" data-testid="org-import.sync-error">
+          <p className="content-compact text-feedback-error-primary">{t_i18n("The sync was not saved.")}</p>
+          {reasonOf(createSync.error) && <p className="content-compact text-default-secondary">{t_i18n("Reason: {reason}", { reason: reasonOf(createSync.error) })}</p>}
         </div>
       )}
-      {plan && !plan.error && (
-        <>
-          <p className="content-base text-default-primary" data-testid="org-import.source-total">
-            {plan.source_total === null ? totalLine(plan.read, "read") : totalLine(plan.source_total, "match")}
-          </p>
-          {plan.truncated && <p className="content-compact text-default-secondary">{t_i18n("{count, plural, one {Only the first # entity is imported in one run; narrow the filters for the rest.} other {Only the first # entities are imported in one run; narrow the filters for the rest.}}", { count: plan.read })}</p>}
-          <dl className="grid grid-cols-4 gap-2" data-testid="org-import.counts">
-            {(Object.keys(OUTCOME_LABELS) as (keyof typeof OUTCOME_LABELS)[]).map((key) => (
-              <div key={key} className="rounded-sm border border-elevation-subtle px-3 py-2">
-                <dt className="content-compact text-default-secondary">{t_i18n(OUTCOME_LABELS[key])}</dt>
-                <dd className="content-base font-semibold text-default-primary">
-                  <CompactFigure exact={f.exactCount(plan.counts[key])}>{f.count(plan.counts[key])}</CompactFigure>
-                </dd>
-              </div>
-            ))}
-          </dl>
-          <p className="content-compact text-default-secondary">
-            {t_i18n("Updated: rows a previous import from this platform wrote. Skipped: a row typed by hand has the same name, and it is kept as typed.")}
-          </p>
-          {goneCount > 0 && (
-            <SettingsSwitchField
-              id="org-import-remove-gone"
-              label={t_i18n("{count, plural, one {# row is no longer in {platform}} other {# rows are no longer in {platform}}}", { count: goneCount, platform })}
-              helper={t_i18n("A previous import wrote them; this read with these filters no longer returns them. Kept unless you remove them.")}
-              info={(plan.gone ?? []).slice(0, 10).join(", ")}
-              checked={removeGone}
-              onCheckedChange={setRemoveGone}
-            />
-          )}
-          {plan.sample.length > 0 && (
-            <SyncRowList rows={plan.sample.map((row) => String(row.name ?? row.product ?? ""))} testId="org-import.sample" />
-          )}
-        </>
+    </div>
+  ) : (
+    <div className="space-y-3" data-testid="org-import.save">
+      <p className="content-compact text-default-secondary">
+        {t_i18n("Import reads {platform} whole, page by page, whatever its size. Rows typed by hand are kept as typed.", { platform })}
+      </p>
+      <SettingsSwitchField
+        id="org-import-remove-gone"
+        label={t_i18n("Remove the rows {platform} no longer returns", { platform })}
+        helper={t_i18n("Only rows a previous import from {platform} wrote; off, they are kept.", { platform })}
+        checked={removeGone}
+        onCheckedChange={setRemoveGone}
+      />
+      <SettingsSwitchField
+        id="org-import-keep-sync"
+        label={t_i18n("Keep in sync")}
+        helper={keepSync ? t_i18n("This import runs again on the schedule below, with the same filters and the same choice for the rows that left.") : t_i18n("Off: the import runs once. On: it also runs again on a schedule.")}
+        info={t_i18n("A run saves a new profile version only when something changed, and never overwrites a row typed by hand. Edit, pause or delete it under Syncs on this page.")}
+        checked={keepSync}
+        onCheckedChange={setKeepSync}
+      >
+        {keepSync && <SyncScheduleFields idPrefix="org-import-sync" value={schedule} onChange={setSchedule} />}
+        {keepSync && isRunAsModule(source) && <ModuleRunAsField module={source} value={runAs} onChange={setRunAs} active={open} disabled={createSync.isPending} />}
+      </SettingsSwitchField>
+      {!(keepSync && isRunAsModule(source)) && <OrganizationSharedContextNotice elevation={1} actor={{ mode: keepSync ? "runs" : "reads", who: meLabel }} />}
+      {apply.isPending && (
+        <p className="flex items-center gap-2 content-compact text-default-secondary" aria-live="polite">
+          <Spinner size="sm" />
+          {t_i18n("Importing from {platform}", { platform })}
+        </p>
       )}
-      {plan && !plan.error && (
-        <SettingsSwitchField
-          id="org-import-keep-sync"
-          label={t_i18n("Keep in sync")}
-          helper={keepSync ? t_i18n("This import runs again on the schedule below, with the same filters and the same choice for the rows that left.") : t_i18n("Off: the import runs once. On: it also runs again on a schedule.")}
-          info={t_i18n("A run saves a new profile version only when something changed, and never overwrites a row typed by hand. Edit, pause or delete it under Syncs on this page.")}
-          checked={keepSync}
-          onCheckedChange={setKeepSync}
-        >
-          {keepSync && <SyncScheduleFields idPrefix="org-import-sync" value={schedule} onChange={setSchedule} />}
-          {keepSync && isRunAsModule(source) && <ModuleRunAsField module={source} value={runAs} onChange={setRunAs} active={open} disabled={createSync.isPending} />}
-        </SettingsSwitchField>
+      {apply.isError && (
+        <div className="space-y-1" data-testid="org-import.apply-error">
+          <p className="content-compact text-feedback-error-primary">{t_i18n("The import was not saved.")}</p>
+          {reasonOf(apply.error) && <p className="content-compact text-default-secondary">{t_i18n("Reason: {reason}", { reason: reasonOf(apply.error) })}</p>}
+        </div>
       )}
-      {plan && !plan.error && !(keepSync && isRunAsModule(source)) && <OrganizationSharedContextNotice elevation={1} actor={{ mode: keepSync ? "runs" : "reads", who: meLabel }} />}
-      {apply.isError && <p className="content-compact text-feedback-error-primary">{t_i18n("The import was not saved. Preview again, then import.")}</p>}
       {createSync.isError && (
         <p className="content-compact text-feedback-error-primary" data-testid="org-import.sync-error">
           {apply.isSuccess ? t_i18n("The import was saved, but not the sync. Try Keep in sync again.") : t_i18n("The sync was not saved. Try again in a moment.")}
@@ -874,68 +772,10 @@ export function OrganizationImportDialog({ open, onOpenChange, sections: offered
     </div>
   );
 
-  // Outbound (#1982 S4): the first run's plan from POST /syncs/outbound-preview; nothing is written before Save.
-  const pushed = outboundPreview.data;
-  const outboundPreviewStep = (
-    <div className="space-y-3" data-testid="org-import.outbound-preview">
-      {outboundPreview.isPending && (
-        <p className="flex items-center gap-2 content-compact text-default-secondary" aria-live="polite">
-          <Spinner size="sm" />
-          {t_i18n("Reading {platform}", { platform })}
-        </p>
-      )}
-      <SyncPreviewError
-        platform={platform}
-        requestError={outboundPreview.isError ? outboundPreview.error : null}
-        readFailed={Boolean(pushed?.error)}
-        cause={pushed?.error}
-        onRetry={previewOutbound}
-        retrying={outboundPreview.isPending}
-        testId="org-import.read-error"
-      />
-      {pushed && !pushed.error && (
-        <>
-          <dl className="grid grid-cols-3 gap-2" data-testid="org-import.outbound-counts">
-            {(Object.keys(OUTBOUND_COUNT_LABELS) as (keyof typeof OUTBOUND_COUNT_LABELS)[]).map((key) => (
-              <div key={key} className="rounded-sm border border-elevation-subtle px-3 py-2">
-                <dt className="content-compact text-default-secondary">{t_i18n(OUTBOUND_COUNT_LABELS[key])}</dt>
-                <dd className="content-base font-semibold text-default-primary">
-                  <CompactFigure exact={f.exactCount(pushed.counts[key])}>{f.count(pushed.counts[key])}</CompactFigure>
-                </dd>
-              </div>
-            ))}
-          </dl>
-          <p className="content-compact text-default-secondary">
-            {t_i18n("The first run writes these rows to {platform}. Later runs update and remove only what this sync created; the rest of {platform} is never touched.", { platform })}
-          </p>
-          {pushed.enter.length > 0 && (
-            <div className="space-y-1">
-              <p className="content-compact font-medium text-default-primary">{t_i18n("Rows the first run creates in {platform}", { platform })}</p>
-              <SyncRowList rows={pushed.enter} total={Math.max(pushed.counts.enter, pushed.enter.length)} testId="org-import.sample" />
-            </div>
-          )}
-          <SettingsField id="org-import-sync" label={t_i18n("Schedule")} helper={t_i18n("The sync runs on this schedule, with these filters.")}>
-            <SyncScheduleFields idPrefix="org-import-sync" value={schedule} onChange={setSchedule} direction="outbound" />
-          </SettingsField>
-          {isRunAsModule(source) ? (
-            <ModuleRunAsField module={source} value={runAs} onChange={setRunAs} active={open} disabled={createSync.isPending} />
-          ) : (
-            <OrganizationSharedContextNotice elevation={1} direction="outbound" actor={{ mode: "runs", who: meLabel }} />
-          )}
-        </>
-      )}
-      {createSync.isError && (
-        <p className="content-compact text-feedback-error-primary" data-testid="org-import.sync-error">
-          {t_i18n("The sync was not saved. Try again in a moment.")}
-        </p>
-      )}
-    </div>
-  );
-
-  const content = { section: sectionStep, source: sourceStep, filters: filtersStep, mapping: mappingStep, preview: outbound ? outboundPreviewStep : previewStep }[step];
+  const content = { section: sectionStep, source: sourceStep, filters: filtersStep, mapping: mappingStep, save: saveStep }[step];
   // A sync of a module saves only once somebody is chosen to act as there (#2650).
   const runAsMissing = isRunAsModule(source) && !runAs;
-  const importCount = (plan?.counts.new ?? 0) + (plan?.counts.updated ?? 0) + (removeGone ? goneCount : 0);
+  const busy = apply.isPending || createSync.isPending;
 
   return (
     <Dialog open={open} onOpenChange={close}>
@@ -959,33 +799,22 @@ export function OrganizationImportDialog({ open, onOpenChange, sections: offered
             {t_i18n("Cancel")}
           </Button>
           {stepIndex > 0 && (
-            <Button variant="secondary" onClick={() => setStep(steps[stepIndex - 1])}>
+            <Button variant="secondary" onClick={() => setStep(steps[stepIndex - 1])} disabled={busy}>
               {t_i18n("Back")}
             </Button>
           )}
-          {step === "preview" && outbound ? (
+          {step === "save" ? (
             <Button
-              onClick={() => saveSync(false)}
-              disabled={!pushed || Boolean(pushed.error) || createSync.isPending || runAsMissing}
-              aria-busy={createSync.isPending || undefined}
+              onClick={outbound ? () => saveSync(false) : runImport}
+              disabled={busy || ((outbound || keepSync) && runAsMissing)}
+              aria-busy={busy || undefined}
             >
-              {createSync.isPending && <Spinner size="sm" tone="inherit" label={t_i18n("Saving...")} />}
-              {t_i18n("Save the sync")}
-            </Button>
-          ) : step === "preview" ? (
-            <Button
-              onClick={runImport}
-              disabled={!plan || Boolean(plan.error) || (importCount === 0 && !keepSync) || apply.isPending || createSync.isPending || (keepSync && runAsMissing)}
-              aria-busy={apply.isPending || createSync.isPending || undefined}
-            >
-              {(apply.isPending || createSync.isPending) && <Spinner size="sm" tone="inherit" label={t_i18n("Saving...")} />}
-              {keepSync
-                ? t_i18n("{count, plural, =0 {Save the sync} one {Import {shown} row and keep in sync} other {Import {shown} rows and keep in sync}}", { count: importCount, shown: f.count(importCount) })
-                : t_i18n("{count, plural, =0 {Nothing to import} one {Import {shown} row} other {Import {shown} rows}}", { count: importCount, shown: f.count(importCount) })}
+              {busy && <Spinner size="sm" tone="inherit" label={t_i18n("Saving...")} />}
+              {outbound ? t_i18n("Save the sync") : keepSync ? t_i18n("Import and keep in sync") : t_i18n("Import")}
             </Button>
           ) : (
             <Button onClick={next} disabled={!canNext}>
-              {step === "mapping" ? t_i18n("Preview") : t_i18n("Next")}
+              {t_i18n("Next")}
             </Button>
           )}
         </DialogFooter>

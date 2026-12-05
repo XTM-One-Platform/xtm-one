@@ -23243,5 +23243,14 @@
   "Asks the provider for a JSON object, through its JSON mode where it has one, and scores the JSON in the answer, without a code fence or text around it, as for an agent whose output format is JSON. Off, the answer is scored as the model wrote it.": "プロバイダーに JSON オブジェクトを要求し (JSON モードがあればそれを使用)、出力形式が JSON のエージェントと同様に、コードブロックや前後のテキストを除いた回答内の JSON を採点します。オフの場合、回答はモデルが書いたとおりに採点されます。",
   "What JSON output changes": "JSON 出力で変わること",
   "For training": "トレーニング用",
-  "Built from agent runs for training: its entries copy those evaluations already score, so evaluating it would score a model on what it was trained on. No evaluation can link it.": "トレーニング用にエージェントの実行から作成されています。エントリは評価がすでに採点しているエントリのコピーのため、これを評価するとモデルを学習した内容で採点することになります。どの評価にもリンクできません。"
+  "Built from agent runs for training: its entries copy those evaluations already score, so evaluating it would score a model on what it was trained on. No evaluation can link it.": "トレーニング用にエージェントの実行から作成されています。エントリは評価がすでに採点しているエントリのコピーのため、これを評価するとモデルを学習した内容で採点することになります。どの評価にもリンクできません。",
+  "The sync was not saved.": "同期は保存されませんでした。",
+  "Each run writes the selected rows to {platform}, whatever their number. Later runs update and remove only what this sync created; the rest of {platform} is never touched.": "各実行は、件数にかかわらず選択した行を {platform} に書き込みます。以降の実行は、この同期が作成したものだけを更新・削除します。{platform} のその他のデータには一切触れません。",
+  "Import reads {platform} whole, page by page, whatever its size. Rows typed by hand are kept as typed.": "インポートは、サイズにかかわらず {platform} 全体をページごとに読み込みます。手入力した行はそのまま保持されます。",
+  "Remove the rows {platform} no longer returns": "{platform} が返さなくなった行を削除",
+  "Only rows a previous import from {platform} wrote; off, they are kept.": "{platform} からの以前のインポートが書き込んだ行のみ。オフの場合は保持されます。",
+  "Importing from {platform}": "{platform} からインポート中",
+  "The import was not saved.": "インポートは保存されませんでした。",
+  "Import and keep in sync": "インポートして同期を維持",
+  "Nothing new to import": "新しくインポートするものはありません"
 }

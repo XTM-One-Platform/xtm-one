@@ -23243,5 +23243,14 @@
   "Asks the provider for a JSON object, through its JSON mode where it has one, and scores the JSON in the answer, without a code fence or text around it, as for an agent whose output format is JSON. Off, the answer is scored as the model wrote it.": "Asks the provider for a JSON object, through its JSON mode where it has one, and scores the JSON in the answer, without a code fence or text around it, as for an agent whose output format is JSON. Off, the answer is scored as the model wrote it.",
   "What JSON output changes": "What JSON output changes",
   "For training": "For training",
-  "Built from agent runs for training: its entries copy those evaluations already score, so evaluating it would score a model on what it was trained on. No evaluation can link it.": "Built from agent runs for training: its entries copy those evaluations already score, so evaluating it would score a model on what it was trained on. No evaluation can link it."
+  "Built from agent runs for training: its entries copy those evaluations already score, so evaluating it would score a model on what it was trained on. No evaluation can link it.": "Built from agent runs for training: its entries copy those evaluations already score, so evaluating it would score a model on what it was trained on. No evaluation can link it.",
+  "The sync was not saved.": "The sync was not saved.",
+  "Each run writes the selected rows to {platform}, whatever their number. Later runs update and remove only what this sync created; the rest of {platform} is never touched.": "Each run writes the selected rows to {platform}, whatever their number. Later runs update and remove only what this sync created; the rest of {platform} is never touched.",
+  "Import reads {platform} whole, page by page, whatever its size. Rows typed by hand are kept as typed.": "Import reads {platform} whole, page by page, whatever its size. Rows typed by hand are kept as typed.",
+  "Remove the rows {platform} no longer returns": "Remove the rows {platform} no longer returns",
+  "Only rows a previous import from {platform} wrote; off, they are kept.": "Only rows a previous import from {platform} wrote; off, they are kept.",
+  "Importing from {platform}": "Importing from {platform}",
+  "The import was not saved.": "The import was not saved.",
+  "Import and keep in sync": "Import and keep in sync",
+  "Nothing new to import": "Nothing new to import"
 }
