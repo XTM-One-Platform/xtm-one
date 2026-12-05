@@ -130,6 +130,36 @@ def stricter_than(
     return over
 
 
+#: Relationship types whose source cites its target, so the source must carry
+#: at least the target's markings (#3883).
+CITING_RELATIONSHIPS = frozenset({"derived-from", "related-to", "based-on", "indicates"})
+
+
+def draft_marking_downgrades(
+    marked: dict[str, list[dict[str, Any]]],
+    references: list[tuple[str, str, str]],
+) -> list[tuple[str, dict[str, Any] | None, str, dict[str, Any]]]:
+    """Every object marked lower than an object it references, per marking type (#3883).
+
+    *marked* maps an object id to its markings; *references* lists
+    ``(object id, referenced id, how)`` pairs (a relationship and its ends, a
+    container and its members, a citing relationship's source and target).
+    Each entry is ``(object id, its marking of that type or None, referenced
+    id, the stricter marking)``, the strictest per object and type. A pair
+    whose markings are unknown on either side is left out.
+    """
+    worst: dict[tuple[str, str], tuple[str, dict[str, Any] | None, str, dict[str, Any]]] = {}
+    for obj, ref, _how in references:
+        if obj == ref or obj not in marked or ref not in marked:
+            continue
+        for node, source in marking_floor(marked[obj], {ref: marked[ref]}):
+            kind = marking_type(node)
+            held = strictest_by_type(marked[obj]).get(kind)
+            known = worst.get((obj, kind))
+            if known is None or marking_order(node) > marking_order(known[3]):
+                worst[(obj, kind)] = (obj, held, source, node)
+    return list(worst.values())
+
 
 async def fetch_markings(
     gql: Gql, search: str = "", limit: int = _CATALOG_SIZE
