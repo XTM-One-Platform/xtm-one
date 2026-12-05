@@ -3981,6 +3981,27 @@ async def _test_integration(
         )
         return {"status": "ok" if ok else "error", "message": message}
 
+    # Microsoft Azure mints an ARM token from the app registration's client
+    # credentials (tenant id in extra_config) and lists the subscriptions.
+    if integration.provider == "azure":
+        from app.integrations.providers.azure import (
+            validate_connection as azure_validate,
+        )
+
+        azure_extra: dict[str, Any] = {}
+        if integration.extra_config_enc:
+            with suppress(Exception):
+                decoded = decrypt_json(integration.extra_config_enc)
+                azure_extra = decoded if isinstance(decoded, dict) else {}
+        azure_client_id = (decrypt_value(integration.client_id_enc) if integration.client_id_enc else "").strip()
+        azure_secret = ((await reveal_field(integration, "client_secret_enc")) or "").strip()
+        ok, message = await azure_validate(
+            str(azure_extra.get("tenant_id") or "").strip(),
+            azure_client_id,
+            azure_secret,
+        )
+        return {"status": "ok" if ok else "error", "message": message}
+
     # Aikido Security mints a bearer from an API client (client credentials)
     # on the workspace's regional host: the secret is in api_key_enc, the
     # region and client id in extra_config. Validate by reading the workspace.

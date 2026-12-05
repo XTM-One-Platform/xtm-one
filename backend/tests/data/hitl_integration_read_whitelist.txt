@@ -277,6 +277,11 @@ aws_security:list_guardduty_detectors
 aws_security:list_guardduty_findings
 aws_security:list_securityhub_insights
 aws_security:lookup_cloudtrail_events
+azure:get_azure_resource
+azure:list_azure_resource_groups
+azure:list_azure_resources
+azure:list_azure_subscriptions
+azure:query_azure_resource_graph
 bluesky:get_bluesky_author_feed
 bluesky:get_bluesky_followers
 bluesky:get_bluesky_following
