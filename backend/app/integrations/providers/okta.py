@@ -241,6 +241,11 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         search: str = "", query: str = "", status: str = "", count: int = 25, after: str = ""
     ) -> str:
         """List Okta users by SCIM search expression, free-text query or status."""
+        if query.strip() and (search.strip() or status.strip()):
+            return (
+                "Error: query cannot be combined with search or status (Okta ignores q when search is set). "
+                'Use search alone, e.g. search=\'profile.login sw "ada" and status eq "ACTIVE"\', or query alone.'
+            )
         params: dict[str, Any] = {"limit": _limit(count), "after": after}
         expressions = [search.strip()] if search.strip() else []
         if status.strip():

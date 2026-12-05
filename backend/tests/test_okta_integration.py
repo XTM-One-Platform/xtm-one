@@ -176,6 +176,15 @@ async def test_list_users_free_text_uses_q_and_caps_the_page(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("extra", [{"status": "ACTIVE"}, {"search": 'profile.department eq "Finance"'}])
+async def test_list_users_refuses_query_with_search_or_status(monkeypatch, extra):
+    router = _Router({"/users": ([USER], "")})
+    result = await _run(_build(monkeypatch, router), "list_okta_users", query="ada", **extra)
+    assert result.content.startswith("Error: query cannot be combined with search or status")
+    assert router.calls == []
+
+
+@pytest.mark.asyncio
 async def test_get_user_reads_the_profile_and_dates(monkeypatch):
     router = _Router({"/users/ada@acme.example": (USER, "")})
     result = await _run(_build(monkeypatch, router), "get_okta_user", user_id="ada@acme.example")
