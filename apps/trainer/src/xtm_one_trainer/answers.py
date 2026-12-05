@@ -19,7 +19,8 @@ disabled (``base``). Each answer is one ``answer`` event; the platform imports
 both sets into an evaluation, which scores them with its own metrics and
 judge. Decoding is greedy, so the two answers differ by the adapter only; the
 prompt is the row's own conversation through the model's chat template, as in
-training.
+training. A leading reasoning block is left out of the answer, as vLLM's
+reasoning parser leaves it out of what the platform scores.
 """
 
 from __future__ import annotations
@@ -30,6 +31,9 @@ from typing import Any
 from xtm_one_trainer.events import emit
 
 SUBJECTS = ("fine_tuned", "base")
+#: The reasoning block open-weight chat models write before their answer, as
+#: vLLM's reasoning parsers split it off: the platform never scores it.
+REASONING_OPEN, REASONING_CLOSE = "<think>", "</think>"
 #: Most prompts generated together.
 MAX_BATCH = 8
 
@@ -45,6 +49,41 @@ def entry_key(row: dict[str, Any], index: int) -> str:
     """The id the platform gave the row, else its position in the file."""
     value = row.get("id")
     return value if isinstance(value, str) and value else str(index)
+
+
+def prompt_ids(tokenizer: Any, messages: list[dict[str, str]]) -> list[int]:
+    """The token ids of a prompt, ready for the answer to follow.
+
+    transformers 5 returns a mapping (``input_ids``, ``attention_mask``) where
+    older versions returned the list itself; a tokenizer may keep a batch axis.
+    """
+    result = tokenizer.apply_chat_template(messages, tokenize=True, add_generation_prompt=True)
+    if hasattr(result, "keys"):
+        result = result["input_ids"]
+    if hasattr(result, "tolist"):
+        result = result.tolist()
+    ids = list(result)
+    if len(ids) == 1 and isinstance(ids[0], list | tuple):
+        ids = list(ids[0])
+    return [int(token) for token in ids]
+
+
+def without_reasoning(text: str) -> tuple[str, bool]:
+    """The answer after a leading reasoning block, and whether there was one.
+
+    A block left open (the length limit hit while reasoning) leaves no answer.
+    """
+    stripped = text.lstrip()
+    if stripped.startswith(REASONING_OPEN):
+        end = stripped.find(REASONING_CLOSE)
+        if end < 0:
+            return "", True
+        return stripped[end + len(REASONING_CLOSE) :].strip(), True
+    # A template that opens the block itself leaves only its end in the output.
+    end = stripped.find(REASONING_CLOSE)
+    if end >= 0 and REASONING_OPEN not in stripped[:end]:
+        return stripped[end + len(REASONING_CLOSE) :].strip(), True
+    return text.strip(), False
 
 
 def left_pad(sequences: list[list[int]], pad_id: int) -> tuple[list[list[int]], list[list[int]]]:
@@ -105,10 +144,7 @@ def answer_held_out(
 ) -> int:
     """Emit an ``answer`` event per row and subject; the answers emitted."""
     prompts = [
-        (
-            entry_key(row, index),
-            tokenizer.apply_chat_template(prompt_messages(row, method), tokenize=True, add_generation_prompt=True),
-        )
+        (entry_key(row, index), prompt_ids(tokenizer, prompt_messages(row, method)))
         for index, row in enumerate(rows)
     ]
     model.eval()
@@ -125,11 +161,13 @@ def answer_held_out(
             else:
                 answers = _generate(model, tokenizer, [ids for _, ids in chunk], max_new_tokens)
             for (key, ids), (text, tokens) in zip(chunk, answers, strict=True):
+                answer, reasoned = without_reasoning(text)
                 emit(
                     "answer",
                     subject=subject,
                     entry=key,
-                    answer=text,
+                    answer=answer,
+                    reasoned=reasoned,
                     prompt_tokens=len(ids),
                     answer_tokens=tokens,
                     cut=tokens >= max_new_tokens,

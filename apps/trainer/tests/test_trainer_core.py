@@ -276,9 +276,11 @@ def test_every_held_out_row_is_answered_by_the_fine_tuned_model_then_its_base(mo
             self.adapter_on = True
 
     class Tokenizer:
+        # transformers 5: a mapping, not the ids themselves.
         def apply_chat_template(self, messages, tokenize, add_generation_prompt):
             assert tokenize and add_generation_prompt
-            return [1] * len(messages[-1]["content"])
+            ids = [1] * len(messages[-1]["content"])
+            return {"input_ids": ids, "attention_mask": [1] * len(ids)}
 
     model = Model()
 
@@ -301,3 +303,33 @@ def test_every_held_out_row_is_answered_by_the_fine_tuned_model_then_its_base(mo
     # A cancel stops at the next batch.
     assert answers.answer_held_out(model, Tokenizer(), rows, "sft", max_new_tokens=8, batch_size=2,
                                    should_stop=lambda: True) == 0
+
+
+@pytest.mark.parametrize(
+    "returned",
+    [[5, 6, 7], [[5, 6, 7]], {"input_ids": [5, 6, 7], "attention_mask": [1, 1, 1]}, {"input_ids": [[5, 6, 7]]}],
+)
+def test_a_prompt_is_read_as_flat_token_ids_whatever_the_template_returns(returned):
+    from xtm_one_trainer import answers
+
+    class Tokenizer:
+        def apply_chat_template(self, messages, tokenize, add_generation_prompt):
+            return returned
+
+    assert answers.prompt_ids(Tokenizer(), [{"role": "user", "content": "x"}]) == [5, 6, 7]
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("Plain answer. ", ("Plain answer.", False)),
+        ("<think>\n\n</think>\n\nIn STIX 2.1...", ("In STIX 2.1...", True)),
+        ("<think>Let me recall what STIX is", ("", True)),
+        ("reasoning only after the template opened it</think>\nAnswer", ("Answer", True)),
+        ("An answer that names <think> blocks", ("An answer that names <think> blocks", False)),
+    ],
+)
+def test_the_reasoning_before_an_answer_is_not_scored(text, expected):
+    from xtm_one_trainer import answers
+
+    assert answers.without_reasoning(text) == expected

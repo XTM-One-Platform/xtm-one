@@ -127,7 +127,7 @@ back do not.
   `elapsed_s`, `remaining_s`, `throughput_tokens_s`, `total_tokens`, VRAM),
   `gpu` (NVML samples: utilisation, memory, temperature, power), `artifact`,
   `answer` (one held-out entry answered: `subject` `fine_tuned` or `base`,
-  `entry`, `answer`, `prompt_tokens`, `answer_tokens`, `cut`), `finished`
+  `entry`, `answer`, `reasoned`, `prompt_tokens`, `answer_tokens`, `cut`), `finished`
   (`answer_error` when the answers failed after a good training). Non-finite numbers are sent as `null`. The runner rewrites an
   `artifact` path under `/work` to the same file in the job's directory on the
   machine: the container is gone once the job ends.
@@ -229,7 +229,10 @@ platform scores.
   (`fine_tuned`) and with it disabled (`base`). The prompt is the row's own
   conversation without its answer (SFT) or its `prompt` (DPO), through the chat
   template; decoding is greedy, batched (at most 8), up to
-  `answer_max_new_tokens` (default `max_seq_length`). Each answer is an `answer`
+  `answer_max_new_tokens` (default `max_seq_length`). A leading reasoning block
+  (`<think>…</think>`) is left out of the answer, as vLLM's reasoning parser
+  leaves it out of what the platform scores (`reasoned` says there was one; a
+  block the length limit cut leaves an empty answer). Each answer is an `answer`
   event (`held_out_answers` on the job, 200 000 characters at most each). A
   failure there leaves the training completed and is reported as
   `answer_error`; a cancel stops it.
