@@ -5385,6 +5385,10 @@ PROVIDER_CATALOG = {
                 "/graphql)"
             ),
             "client_id": "Wiz service account client ID",
+            "webhook_secret": (
+                "Webhook token (optional - for Wiz Automation Rule deliveries; add it in Wiz as "
+                "the custom header X-Wiz-Webhook-Token)"
+            ),
         },
         "setup_guide": {
             "title": "Wiz Service Account Setup",
@@ -5392,7 +5396,7 @@ PROVIDER_CATALOG = {
             "steps": [
                 "Log in to the Wiz portal as an admin and go to Settings > Access Management > Service Accounts.",
                 "Click 'Add Service Account', give it a descriptive name (e.g. 'XTM One agent'), and select the type 'Custom Integration (GraphQL API)'.",
-                "Grant the API scopes the agent needs: read:issues, read:vulnerabilities, read:resources, read:cloud_accounts, read:projects, read:security_frameworks, read:cloud_configuration, read:secret_instances, and update:issues for issue triage (status updates, resolutions, and notes). Prefer least privilege - read-only scopes still enable every read tool.",
+                "Grant the API scopes the agent needs: read:issues, read:vulnerabilities, read:resources, read:cloud_accounts, read:projects, read:security_frameworks, read:cloud_configuration, read:secret_instances, read:automation_rules, update:issues for issue triage (status updates, resolutions, due dates, and notes), and update:automation_rules to turn automation rules on or off. Prefer least privilege - read-only scopes still enable every read tool.",
                 "Copy the client ID and client secret immediately - the secret is only shown once at creation and cannot be recovered.",
                 "Find your tenant's API endpoint URL in the Wiz portal under Profile > User Settings > API Endpoint URL (format https://api.<region>.app.wiz.io, e.g. https://api.us1.app.wiz.io).",
                 "Enter the API endpoint URL in 'api_endpoint_url' and the client ID in 'client_id', then paste the client secret in the 'API Key' field below (it is stored encrypted and exchanged for short-lived bearer tokens).",
@@ -5431,9 +5435,17 @@ PROVIDER_CATALOG = {
                     "scope": "update:issues",
                     "description": (
                         "Update issue status, due dates, and resolutions, and "
-                        "add investigation notes (only needed for the two "
+                        "add investigation notes (only needed for the issue "
                         "write tools)"
                     ),
+                },
+                {
+                    "scope": "read:automation_rules",
+                    "description": "List and read Automation Rules",
+                },
+                {
+                    "scope": "update:automation_rules",
+                    "description": "Turn Automation Rules on or off (only needed for that write tool)",
                 },
             ],
             "notes": (
@@ -9329,6 +9341,58 @@ PROVIDER_CATALOG = {
             ),
         },
     },
+    "snyk": {
+        "name": "Snyk",
+        "description": "Application security (Snyk) - organizations, projects and their issue counts, issues across open source, code, container, IaC, license and secrets, the fix information of a project's issues (nearest fixed version), project SBOMs, ignores and import jobs; writes: ignore and unignore issues, activate and deactivate projects, tags and attributes, automatic fix pull requests and pull request tests, import (re-test) a repository, delete a project",
+        "logo": "/logos/snyk.svg",
+        "category": "integration",
+        "integration_category": "exposure_management",
+        # As Aikido: application_security puts it in the Application security capability
+        # of a fleet and keeps it out of the Vulnerability scanner one (#1434).
+        "integration_types": ["vulnerability_management", "application_security"],
+        # Snyk's API takes an API token or service account token (Authorization: token <token>).
+        "auth_type": "api_key",
+        "supported_auth_types": ["api_key"],
+        "fields": ["api_key"],
+        "extra_fields": {
+            "base_url": "API URL for a regional tenant (https://api.eu.snyk.io, https://api.au.snyk.io, https://api.us.snyk.io); leave empty for https://api.snyk.io",
+        },
+        "setup_guide": {
+            "title": "Snyk API Token Setup",
+            "url": "https://docs.snyk.io/snyk-api/authentication-for-api",
+            "steps": [
+                "In Snyk, open the group or organization settings and go to Service Accounts.",
+                "Create a service account with a role: Org Collaborator (or a custom role with view rights) for the reads alone; Org Admin for the writes it should make (ignores, project settings, imports, deletion).",
+                "Copy the token (it is shown once) into the API Key field below.",
+                "For a regional tenant, set its API URL (e.g. https://api.eu.snyk.io); leave it empty otherwise.",
+                "Click Test Connection.",
+            ],
+            "permissions": [
+                {
+                    "scope": "View Organization, View Projects, View Project history, View Project Ignores",
+                    "description": "Read organizations, projects, issues, SBOMs, ignores and import jobs",
+                },
+                {
+                    "scope": "Create, Edit and Remove Project Ignores",
+                    "description": "Ignore and unignore issues",
+                },
+                {
+                    "scope": "Edit Project, Project Status, Edit Project Tags, Edit Project Attributes",
+                    "description": "Activate and deactivate projects, set tags, attributes and fix pull request settings",
+                },
+                {
+                    "scope": "Add Project (import), Remove Project",
+                    "description": "Import (re-test) a repository and delete a project",
+                },
+            ],
+            "notes": (
+                "A personal API token acts with its user's rights; a service account token is the "
+                "recommended credential. The write tools change the Snyk organization: bind the "
+                "integration read-only to withhold them. Snyk opens fix pull requests itself once "
+                "they are turned on for a project; its API opens none on demand."
+            ),
+        },
+    },
     "harfanglab": {
         "name": "HarfangLab",
         "description": "Endpoint security (EDR) — security events (triage, status), threats (details, notes, status), endpoints (search, isolate/deisolate), telemetry hunting (processes, network, DNS, authentications), IOC management, and investigation jobs",
@@ -10759,6 +10823,8 @@ _URL_DUMMY_PROVIDERS = {
     "okta",
     # HarfangLab's compound token is base_url||api_token.
     "harfanglab",
+    # Snyk's compound token is base_url||api_token (an empty base URL is api.snyk.io).
+    "snyk",
     # AttackIQ's compound token is base_url||api_token.
     "attackiq",
     # Elastic Security's compound token is kibana_url||es_url||api_key||space.

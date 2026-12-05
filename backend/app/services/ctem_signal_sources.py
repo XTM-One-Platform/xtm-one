@@ -171,6 +171,14 @@ PATH_SOURCES: dict[str, tuple[Source, ...]] = {
         Source("opencti", "pir_playbook", "The PIR playbook flags a vulnerability in one of your PIRs"),
         Source("opencti", "cases_reader", "The cases recompute reads a vulnerability on your inventory software"),
         Source("github", "listener", "A security advisory is published on one of your repositories"),
+        # #3925: Wiz sources are new after #2436 and mirror no default-on source: off until switched on.
+        Source(
+            "wiz",
+            "listener",
+            "A Wiz automation rule reports a vulnerability finding on a cloud workload",
+            name="vulnerability",
+            default_on=False,
+        ),
     ),
     "relevant_threat": (
         Source("opencti", "listener", "An intrusion set, threat actor, campaign or malware is created or updated"),
@@ -193,6 +201,13 @@ PATH_SOURCES: dict[str, tuple[Source, ...]] = {
             name="code_scanning",
             default_on=False,
         ),
+        Source(
+            "wiz",
+            "listener",
+            "A Wiz automation rule reports a cloud configuration finding",
+            name="configuration",
+            default_on=False,
+        ),
     ),
     "proven_exploitable": (
         Source("openaev", "listener", "A finished simulation reached a high or very high criticality asset"),
@@ -205,6 +220,13 @@ PATH_SOURCES: dict[str, tuple[Source, ...]] = {
             "listener",
             "A finding is created on one of your assets",
             name="finding_created",
+            default_on=False,
+        ),
+        Source(
+            "wiz",
+            "listener",
+            "A Wiz automation rule reports a cloud resource exposed to the internet",
+            name="exposure",
             default_on=False,
         ),
         *(
@@ -244,6 +266,13 @@ PATH_SOURCES: dict[str, tuple[Source, ...]] = {
             "listener",
             "A secret scanning alert is opened or reopened on one of your repositories",
             name="secret_scanning",
+            default_on=False,
+        ),
+        Source(
+            "wiz",
+            "listener",
+            "A Wiz automation rule reports a secret on a cloud workload",
+            name="secret",
             default_on=False,
         ),
     ),
