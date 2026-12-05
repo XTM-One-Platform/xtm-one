@@ -21,15 +21,20 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * last row the page holds.
  */
 import { useEffect, useRef, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, getToken, API_BASE } from "@/lib/api";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { api, getToken, API_BASE, isOutageOverDataOnScreen, type QueryOnScreen } from "@/lib/api";
 import { saveBlobAs } from "@/lib/utils";
 import type {
   CreateTrainingJobRequest,
+  CreateTrajectoryDatasetRequest,
+  DatasetTrajectorySummary,
   TrainerComponent,
   TrainingEvaluationOption,
   TrainingJob,
   TrainingMetricRow,
+  TrajectoryDatasetCreated,
+  TrajectoryPreview,
+  TrajectorySelectionRequest,
 } from "@/types";
 
 const BASE = "/evaluation-training";
@@ -74,6 +79,50 @@ export function useTrainingEvaluations(datasetId: string | null | undefined) {
   return useQuery<TrainingEvaluationOption[]>({
     queryKey: ["training-evaluations", datasetId],
     queryFn: () => api.get(`${BASE}/evaluations?dataset_id=${encodeURIComponent(datasetId ?? "")}`),
+    enabled: !!datasetId,
+  });
+}
+
+/** A selection the server refuses with its reason (runs of two families, a metric that is not a quality one). */
+function isRefusedSelection(error: unknown): boolean {
+  return (error as { status?: number } | null)?.status === 422;
+}
+
+/**
+ * What a dataset built from these evaluation runs would hold, and why each
+ * other result is left out (`dev-docs/training.md` > Trajectories). The server
+ * reads the trace of every result it keeps: the last answer stays on screen
+ * while the next one is computed, and a window focus does not ask again. A
+ * refused selection is the form's to show (`error`), never the page's fault.
+ */
+export function useTrajectoryPreview(selection: TrajectorySelectionRequest, enabled = true) {
+  return useQuery<TrajectoryPreview>({
+    queryKey: ["training-trajectory-preview", selection],
+    queryFn: () => api.post(`${BASE}/trajectories/preview`, selection),
+    enabled: enabled && selection.run_ids.length > 0,
+    placeholderData: keepPreviousData,
+    refetchOnWindowFocus: false,
+    retry: false,
+    throwOnError: (error: Error, query?: QueryOnScreen) =>
+      !isRefusedSelection(error) && !isOutageOverDataOnScreen(error, query),
+  });
+}
+
+/** A new dataset whose entries hold the agent runs the selection keeps. */
+export function useCreateTrajectoryDataset() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: CreateTrajectoryDatasetRequest) =>
+      api.post<TrajectoryDatasetCreated>(`${BASE}/trajectories/datasets`, body),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["datasets"] }),
+  });
+}
+
+/** How many of a dataset's entries hold an agent run: what kind of rows a job on it trains on. */
+export function useDatasetTrajectories(datasetId: string | null | undefined) {
+  return useQuery<DatasetTrajectorySummary>({
+    queryKey: ["training-dataset-trajectories", datasetId],
+    queryFn: () => api.get(`${BASE}/datasets/${encodeURIComponent(datasetId ?? "")}/trajectories`),
     enabled: !!datasetId,
   });
 }

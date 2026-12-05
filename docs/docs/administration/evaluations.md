@@ -371,6 +371,58 @@ agent. To evaluate it as your agents use it, serve the adapter with its base
 model (the job page gives the `vllm serve` line), add the model to an
 integration, and run an evaluation on the held-out entries.
 
+### Train a model to work as an agent
+
+A dataset of expected answers teaches a model the answer. To have an
+open-weight model do an agent's work, calling the agent's tools itself, train
+it on the runs the agent did well. Each training row is then a whole run: the
+agent's system prompt, the tools it was offered, every tool call, every tool
+result and the answer.
+
+1. Run an evaluation of the agent, with a model that does the work well, on
+   entries you keep for training. Never use the entries that will measure the
+   trained model.
+2. In **Evaluations > Training**, click **Dataset from traces**, then pick:
+    - **Evaluation runs to read**: the finished runs of an agent;
+    - **Minimum score** and **Scored on**: the judge's score, or one of the
+      quality metrics of the runs. A result under it is left out, and one run
+      is kept per prompt, the best scored;
+    - **Keep apart the entries of**: the evaluations that will measure the
+      trained model. None of their entries is written, nor the same prompt
+      held by another dataset.
+3. Read the preview: how many runs are kept, the tools they call, the longest
+   run, and each result with its score, its assistant turns and its tool
+   calls. A result left out says why; hover the reason to read what to do.
+4. Click **Create and train**: the dataset is created and a training job
+   opens on it. The job is marked **Agent trajectories** where an ordinary
+   job is **Single-turn**.
+
+| Reason | What it means |
+|---|---|
+| Below the minimum score | the run did not do well enough to learn from |
+| Entry of an evaluation kept apart | the entry measures the trained model: it never trains it |
+| Tools not recorded | the run was made before runs kept their tool definitions: run the evaluation again |
+| No final answer | the run stopped before answering (a budget, a cancel) |
+| Another run answers this prompt better | one run is kept per prompt |
+| Too large | the run does not fit in a training row |
+
+What to know before training:
+
+- The base model must support tool calls: its chat template has to render the
+  tool definitions, the calls and their results. The trainer checks it before
+  loading the model, and the job fails at once, naming the row, when it does
+  not.
+- A run longer than **Max sequence length** is cut, and what follows is not
+  learned. The form gives the longest run in characters and the trainer's log
+  in tokens: a run of dozens of tool calls needs a long sequence, and the
+  memory that goes with it.
+- Only the agent's own turns are learned. What a tool does on its side, such
+  as asking a model of its own, is not.
+- **Evaluate the trained model after training** is not offered: that step asks
+  the model without its tools. Serve the adapter with its base model, with
+  tool calling turned on in the server, add the model to an integration, and
+  run the evaluation you kept apart with the agent on that model.
+
 ## Next step
 
 Build a dataset from the questions your agents answer every day, then create an evaluation on it and run it on two models: the `Overview` tells you which one to keep.

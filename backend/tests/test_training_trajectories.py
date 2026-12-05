@@ -43,6 +43,8 @@ SCHEMAS = [
     {"name": "lookup", "description": "Look a name up.", "parameters": LOOKUP},
     {"name": "export", "description": "Return the bundle.", "parameters": {"type": "object", "properties": {}}},
 ]
+#: The same tools as a model call's own trace lists them: no schema.
+OFFERED = [{"name": tool["name"], "description": tool["description"]} for tool in SCHEMAS]
 
 
 def _trainer_data() -> Any:
@@ -130,6 +132,19 @@ def test_a_run_a_tool_result_ended_stops_on_the_call_of_that_tool():
 def test_a_run_that_used_no_tool_needs_no_tool_schema():
     trajectory = trajectory_from_trace(_transcript()[:2], "The answer.", None)
     assert (trajectory.tools, trajectory.assistant_turns) == ([], 1)
+
+
+def test_a_run_offered_tools_whose_schemas_were_not_kept_gives_no_trajectory():
+    """It called none of them and the model still read them: the row would hide what it was served."""
+    with pytest.raises(NoTrajectoryError) as refused:
+        trajectory_from_trace(_transcript()[:2], "The answer.", None, offered=OFFERED)
+    assert refused.value.reason == trajectories.NO_TOOL_SCHEMAS
+    # One schema short is as much: the tool would be missing from the row.
+    with pytest.raises(NoTrajectoryError) as refused:
+        trajectory_from_trace(_transcript()[:2], "The answer.", SCHEMAS[1:], offered=OFFERED)
+    assert refused.value.reason == trajectories.NO_TOOL_SCHEMAS
+    kept = trajectory_from_trace(_transcript()[:2], "The answer.", SCHEMAS, offered=OFFERED)
+    assert [tool["function"]["name"] for tool in kept.tools] == ["lookup", "export"]
 
 
 def _no_result(transcript: list[dict[str, Any]]) -> None:
@@ -520,7 +535,7 @@ async def test_the_runs_that_scored_well_become_a_dataset_a_job_trains_on():
                     _span(trace.id, 1, lft.LLM_GENERATION_OBSERVATION_KIND, "GENERATION",
                           input={"messages": _transcript()[:2]}, output={"content": "", "tool_calls": []}),
                     _span(trace.id, 2, lft.LLM_GENERATION_OBSERVATION_KIND, "GENERATION",
-                          input={"messages": _transcript()}, output=answer),
+                          input={"messages": _transcript(), "tools": OFFERED}, output=answer),
                     _span(trace.id, 3, "tool", "TOOL",
                           metadata={lft.FINAL_LLM_CALL_SKIPPED_KEY: True} if ended_on_tool else {}),
                     _span(trace.id, 4, "direct_generation", "GENERATION", input={"messages": []}, output="inner"),

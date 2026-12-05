@@ -34,8 +34,8 @@ Where each part comes from:
   (``langfuse_tracing.keep_tool_schemas``, asked by the turn an evaluation
   scores), every tool the run was offered at some call. A trace written
   before schemas were kept has names and descriptions only, and gives no
-  trajectory: a tool rendered without its parameters is not what the model is
-  served.
+  trajectory, whether or not the run called one of them: a tool rendered
+  without its parameters, or left out, is not what the model is served.
 
 Selection (:func:`collect`): the results of the chosen runs, scored at or
 above a minimum on the judge's score or on one quality metric, **never an
@@ -246,6 +246,13 @@ def _function_tools(schemas: Any) -> list[dict[str, Any]]:
     return openai_function_tools(definitions, None) or []
 
 
+def _offered_names(recorded: Any) -> set[str]:
+    """The names of the tools a model call's trace says it was offered."""
+    if not isinstance(recorded, list):
+        return set()
+    return {str(item["name"]) for item in recorded if isinstance(item, dict) and item.get("name")}
+
+
 def pairing_problem(messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> bool:
     """Whether the conversation breaks what the trainer requires of a trajectory row.
 
@@ -273,14 +280,16 @@ def pairing_problem(messages: list[dict[str, Any]], tools: list[dict[str, Any]])
 
 
 def trajectory_from_trace(
-    transcript: Any, output: Any, tool_schemas: Any, *, ended_on_tool: bool = False
+    transcript: Any, output: Any, tool_schemas: Any, *, offered: Any = None, ended_on_tool: bool = False
 ) -> Trajectory:
     """The conversation of one run: its last model call's input, then what the call returned.
 
     *transcript* is that call's recorded messages, *output* what it returned,
-    *tool_schemas* the tools the trace recorded; *ended_on_tool* says a tool's
-    result ended the run as its answer. Raises :class:`NoTrajectoryError` with
-    the reason when the trace gives no trajectory.
+    *tool_schemas* the tools the trace recorded with their schema and *offered*
+    the tools it says that call was given (name and description, as every
+    trace records them); *ended_on_tool* says a tool's result ended the run as
+    its answer. Raises :class:`NoTrajectoryError` with the reason when the
+    trace gives no trajectory.
     """
     messages = build_openai_messages([*_chat_messages(transcript), _last_turn(output, ended_on_tool)])
     for message in messages:
@@ -288,7 +297,9 @@ def trajectory_from_trace(
             # No text beside the calls is an empty text, as the trainer renders it.
             message["content"] = message["content"] or ""
     tools = _function_tools(tool_schemas)
-    if any(m.get("tool_calls") or m["role"] == "tool" for m in messages) and not tools:
+    used = any(m.get("tool_calls") or m["role"] == "tool" for m in messages)
+    # A tool the model read without calling it is part of what it was served too.
+    if (used and not tools) or _offered_names(offered) - {tool["function"]["name"] for tool in tools}:
         raise NoTrajectoryError(NO_TOOL_SCHEMAS)
     if pairing_problem(messages, tools):
         raise NoTrajectoryError(UNPAIRED_TOOL_CALLS)
@@ -350,6 +361,7 @@ async def load_trajectory(db: AsyncSession, trace_id: uuid.UUID) -> Trajectory:
         call_input.get("messages") if isinstance(call_input, dict) else None,
         call_output,
         trace_input.get(TOOL_SCHEMAS_KEY) if isinstance(trace_input, dict) else None,
+        offered=call_input.get("tools") if isinstance(call_input, dict) else None,
         ended_on_tool=any(_metadata(spans[i]).get(FINAL_LLM_CALL_SKIPPED_KEY) is True for i in after),
     )
 

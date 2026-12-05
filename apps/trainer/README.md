@@ -15,6 +15,14 @@ The runner mounts the job directory on `/work` (`config.json`, `data/train.jsonl
 line: `XTM-TRAINER-EVENT {"v":1,"type":"metric",...}`. The adapter lands in
 `/work/output/adapter`.
 
+An SFT row is one answer (`{"messages": [system?, user, assistant]}`) or a
+whole agent run, a **trajectory**: the same messages with the tools the agent
+had (`tools`), its tool calls (`tool_calls`) and each tool's result (role
+`tool`). A trajectory is rendered by the model's own chat template with its
+tools and trained on the assistant turns only; a model whose template does not
+render tools is refused before it is loaded
+([`dev-docs/training.md`](../../dev-docs/training.md) > Trainer package).
+
 ## Build
 
 The release workflow (`XTM-One-Platform/release`) builds and publishes

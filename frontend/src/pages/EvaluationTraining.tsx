@@ -29,10 +29,17 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { ListPageHeader } from "@/components/ui/list-page-header";
 import { NewTrainingJobDialog } from "@/components/evaluation/training/NewTrainingJobDialog";
 import { TrainerRunnersPanel } from "@/components/evaluation/training/TrainerRunnersPanel";
+import { TrajectoryDatasetDialog } from "@/components/evaluation/training/TrajectoryDatasetDialog";
 import { glyph } from "@/components/evaluation/training/glyph";
 import { useTrainingJobs } from "@/hooks/api/useTrainingApi";
 import { useFormatter } from "@/i18n";
-import { TRAINING_STATUS_LABEL, TRAINING_STATUS_VARIANT, formatDuration, formatMetric } from "@/lib/evaluation-training";
+import {
+  TRAINING_STATUS_LABEL,
+  TRAINING_STATUS_VARIANT,
+  formatDuration,
+  formatMetric,
+  trainingRowsKindLabel,
+} from "@/lib/evaluation-training";
 import type { TrainingJob } from "@/types";
 
 type Tab = "jobs" | "trainers";
@@ -51,6 +58,7 @@ function JobRow({ job }: { job: TrainingJob }) {
               <span className="truncate content-base font-semibold text-default-primary">{job.name}</span>
               <Badge variant={TRAINING_STATUS_VARIANT[job.status]}>{t_i18n(TRAINING_STATUS_LABEL[job.status])}</Badge>
               <Badge variant="outline">{job.method.toUpperCase()}</Badge>
+              <Badge variant="outline">{t_i18n(trainingRowsKindLabel(job.rows_kind))}</Badge>
             </div>
             <p className="truncate content-compact text-default-secondary">
               <span className="font-mono">{job.base_model}</span>
@@ -91,7 +99,14 @@ export default function EvaluationTraining() {
   const { tab } = useParams<{ tab?: string }>();
   const active: Tab = tab === "trainers" ? "trainers" : "jobs";
   const [creating, setCreating] = useState(false);
+  const [building, setBuilding] = useState(false);
+  // The dataset a new job opens on: the one just built from traces, else none.
+  const [trainOn, setTrainOn] = useState<string | null>(null);
   const { data: jobs, isLoading } = useTrainingJobs();
+  const newJob = (datasetId: string | null) => {
+    setTrainOn(datasetId);
+    setCreating(true);
+  };
 
   return (
     <div className="space-y-6">
@@ -103,9 +118,14 @@ export default function EvaluationTraining() {
           "Fine-tune a model on a dataset (SFT) or on an evaluation run's weak answers (DPO), on the GPUs of a runner: a DGX or a workstation, or a Kubernetes node through a headless runner. Follow the loss, the learning rate, the throughput and the GPUs live, then evaluate the adapter on the held-out entries.",
         )}
         actions={
-          <Button className="gap-1.5" onClick={() => setCreating(true)}>
-            <Icon name="plus" size={16} aria-hidden /> {t_i18n("New training job")}
-          </Button>
+          <>
+            <Button variant="outline" className="gap-1.5" onClick={() => setBuilding(true)}>
+              <Icon name="list-tree" size={16} aria-hidden /> {t_i18n("Dataset from traces")}
+            </Button>
+            <Button className="gap-1.5" onClick={() => newJob(null)}>
+              <Icon name="plus" size={16} aria-hidden /> {t_i18n("New training job")}
+            </Button>
+          </>
         }
       />
       <DetailTabs<Tab>
@@ -129,7 +149,7 @@ export default function EvaluationTraining() {
           title={t_i18n("No training job yet")}
           description={t_i18n("Create a job from a dataset: STIX bundles, structured JSON, labels or prose all make training pairs.")}
           actionLabel={t_i18n("New training job")}
-          onAction={() => setCreating(true)}
+          onAction={() => newJob(null)}
         />
       ) : (
         <div className="space-y-2">
@@ -138,7 +158,9 @@ export default function EvaluationTraining() {
           ))}
         </div>
       )}
-      <NewTrainingJobDialog open={creating} onOpenChange={setCreating} />
+      {/* Keyed on the dataset it opens on: a job on a dataset just built starts from a fresh form. */}
+      <NewTrainingJobDialog key={trainOn ?? "new"} open={creating} onOpenChange={setCreating} initialDatasetId={trainOn} />
+      <TrajectoryDatasetDialog open={building} onOpenChange={setBuilding} onTrain={newJob} />
     </div>
   );
 }

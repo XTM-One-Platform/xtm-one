@@ -101,7 +101,7 @@ The root `AGENTS.md` keeps one line per entry, because every agent session loads
 | `/api/v1/shared-state` | Cross-run shared state store (list, upsert, delete); `ownership` (mine / shared / all) on the list, count and bulk delete |
 | `/api/v1/datasets` | Evaluation dataset CRUD. Behind `EVALUATION` and the copilot or dev mode |
 | `/api/v1/evaluations` | Agent evaluation runs and scoring, the signed resume callback included. Behind `EVALUATION` and the copilot or dev mode |
-| `/api/v1/evaluation-training` | Fine-tuning jobs, their metrics and data, and the trainer on each runner (admin; `dev-docs/training.md`). Behind `EVALUATION`, like `/api/v1/evaluations` |
+| `/api/v1/evaluation-training` | Fine-tuning jobs, their metrics and data, the datasets built from the traces of evaluation runs (`/trajectories/preview`, `/trajectories/datasets`), and the trainer on each runner (admin; `dev-docs/training.md`). Behind `EVALUATION`, like `/api/v1/evaluations` |
 | `/api/v1/runners/training` | Runner-credential side of training: trainer reports, job events, the JSONL splits (`dev-docs/training.md`). Registered before `/api/v1/runners` |
 | `/api/v1/intents`, `/api/v1/verticals` | Intent + vertical CRUD and agent bindings (AI capability routing) |
 | `/api/v1/variables` | Variable CRUD (encrypted key-value pairs for assignments) |
