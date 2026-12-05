@@ -3021,15 +3021,14 @@ function buffers(video, from, to) {
 // flash an exposure burst.
 function applyTransition(prev, next, sc, t) {
   const tr = sc.transition_in || { type: 'cut', duration: 0 };
-  const p = tr.duration > 0 ? clamp((t - sc.start) / tr.duration, 0, 1) : 1;
-  const e = easeOf('move')(p);
+  const p0 = tr.duration > 0 ? clamp((t - sc.start) / tr.duration, 0, 1) : 1;
   // The styles of the frame are worked out first and written once, each only where it changed: rewriting every
   // layer's filter, clip and mask each frame re-styled both playing takes through the ramp, and the browser presented
   // both late together (#3762, PLAYER-JITTER on f92e9e2e: out and in repeating from +0.12..+0.22 s, crossfade 68,
   // blur 47, slide 70, wipe 36, against cut 2).
   const P = restStyle(), N = restStyle();
   next.wipe = null;
-  if (!prev || p >= 1) {
+  if (!prev || p0 >= 1) {
     next.heldTo = null;
     commitStyle(next.layer, N); if (prev) commitStyle(prev.layer, P);
     return;
@@ -3038,10 +3037,16 @@ function applyTransition(prev, next, sc, t) {
   // all but transparent; once its take presents, its ramp starts from there (`q`), never jumping to where `p` stands:
   // the jump from PRESHOW_ALPHA to 0.96 p in one frame drew the stage flat (#3762, PLAYER-BLINKS on ec6b53f6: zoom
   // flat at progress 0.076..0.225, the hold ending on the take's first frame or at FRESH_MAX_MS). A render never holds.
-  const holding = S.media && HOLDS_FRESH.has(tr.type) && next.sources.some((s) => s.fresh);
-  if (next.heldTo != null && p < next.heldTo) next.heldTo = null;
-  if (holding) next.heldTo = p;
-  const q = next.heldTo != null && next.heldTo < 1 ? clamp((p - next.heldTo) / (1 - next.heldTo), 0, 1) : p;
+  // Playing in the preview, the scene left stands frozen on its boundary frame (`renderFrame`, `S.freezing`), so every
+  // transition holds the same way and runs its whole move on `q`, from the frame the take coming in presents: the
+  // frozen frame stays painted, whole and in place, until then (#3762, PLAYER-BLINKS on cc57acc3: crossfade dark at
+  // +0.22..+0.28 s, slide_left at +0.09..+0.16 s, the ramp revealing a take that had not drawn a frame yet).
+  const holding = S.media && (S.playing || HOLDS_FRESH.has(tr.type)) && next.sources.some((s) => s.fresh);
+  if (next.heldTo != null && p0 < next.heldTo) next.heldTo = null;
+  if (holding) next.heldTo = p0;
+  const q = next.heldTo != null && next.heldTo < 1 ? clamp((p0 - next.heldTo) / (1 - next.heldTo), 0, 1) : p0;
+  const p = S.media && S.playing ? q : p0;
+  const e = easeOf('move')(p);
   const peak = Math.sin(Math.PI * p);
   switch (tr.type) {
     case 'fade_black':

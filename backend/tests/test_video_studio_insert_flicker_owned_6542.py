@@ -312,7 +312,10 @@ def test_the_page_s_progress_and_incoming_opacity_are_the_ones_the_fixture_reads
     (``FrameOwners.owner``); the fixture's :func:`_incoming` reads the page's ``N``."""
     script = compositor_page.page_html("")
     for line in (
-        "const p = tr.duration > 0 ? clamp((t - sc.start) / tr.duration, 0, 1) : 1;",
+        "const p0 = tr.duration > 0 ? clamp((t - sc.start) / tr.duration, 0, 1) : 1;",
+        # A render runs the move on the clock's progress; the playing preview on `q`, from the frame the take coming
+        # in presents, the scene left frozen and whole until then (#3762, blinks on cc57acc3).
+        "const p = S.media && S.playing ? q : p0;",
         "const e = easeOf('move')(p);",
         "N.opacity = String(out3(clamp(p * 2 - 1, 0, 1)));",
         # A render's zoom is ``out3(p)``; the preview ramps it linearly to DISSOLVE_MAX, never stepping from
@@ -339,8 +342,8 @@ def test_the_page_s_progress_and_incoming_opacity_are_the_ones_the_fixture_reads
         # In the preview the scene coming in over an opaque scene left (zoom, blur) waits all but
         # transparent until its take presents a frame from the boundary (at most FRESH_MAX_MS); a render never waits.
         # Its ramp then starts from the progress the hold ended at, never jumping to where the transition stands.
-        "const holding = S.media && HOLDS_FRESH.has(tr.type) && next.sources.some((s) => s.fresh);",
-        "const q = next.heldTo != null && next.heldTo < 1 ? clamp((p - next.heldTo) / (1 - next.heldTo), 0, 1) : p;",
+        "const holding = S.media && (S.playing || HOLDS_FRESH.has(tr.type)) && next.sources.some((s) => s.fresh);",
+        "const q = next.heldTo != null && next.heldTo < 1 ? clamp((p0 - next.heldTo) / (1 - next.heldTo), 0, 1) : p0;",
         "if (holding) N.opacity = PRESHOW_ALPHA;",
         "const HOLDS_FRESH = new Set(['zoom', 'blur']);",
         "const FRESH_MAX_MS = 220;",
