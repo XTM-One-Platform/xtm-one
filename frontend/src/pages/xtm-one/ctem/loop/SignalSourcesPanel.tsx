@@ -35,6 +35,7 @@ import {
   useCtemSignalPaths,
 } from "@/hooks/api/useCtemSignalsApi";
 import { useIntegrations } from "@/hooks/api/useIntegrationApi";
+import { useOrganizationContext } from "@/hooks/api/useOrganizationContextApi";
 import type { Integration } from "@/types";
 import { useAuth } from "@/hooks/useAuth";
 import { useNumberFormat } from "@/hooks/useNumberFormat";
@@ -63,6 +64,7 @@ import {
   pathStatusLabel,
   SOURCE_KIND_LABEL,
   connectedProviders,
+  type PassProfile,
   type SourceState,
   sourceDisplayState,
   sourceIntegrationNames,
@@ -131,12 +133,15 @@ function SourceChip({
   connected,
   platform,
   integrations,
+  profile,
 }: {
   source: CtemSignalPathSource;
   pathId: string;
   connected: ReadonlySet<string>;
   platform: readonly CtemPlatformSource[];
   integrations: readonly Integration[];
+  /** The scheduled passes' settings: a pass chip names the integrations its pass runs on (#3934). */
+  profile?: PassProfile;
 }) {
   const { t_i18n } = useFormatter();
   // The row opens the path's sources (#1445): it is the one tab stop, the tooltip triggers add none.
@@ -145,7 +150,7 @@ function SourceChip({
   const name = sourceShortName(source, pathId, providerName, t_i18n);
   const icon = sourceStateIcon(state);
   const event = source.event ? t_i18n(source.event) : null;
-  const via = sourceIntegrationNames(source, platform, integrations);
+  const via = sourceIntegrationNames(source, platform, integrations, profile);
   const tip = [
     `${name} (${sourceKindText(t_i18n, source)}): ${t_i18n(icon.label)}`,
     event,
@@ -288,6 +293,7 @@ function SourceList({
   connected,
   platform,
   integrations,
+  profile,
   className,
   compact,
 }: {
@@ -295,6 +301,7 @@ function SourceList({
   connected: ReadonlySet<string>;
   platform: readonly CtemPlatformSource[];
   integrations: readonly Integration[];
+  profile?: PassProfile;
   className?: string;
   compact?: boolean;
 }) {
@@ -327,7 +334,7 @@ function SourceList({
   return (
     <span className={cn("flex min-w-0 flex-wrap items-center gap-1", className)} data-testid="ctem-signal-sources-line">
       {shown.map((s) => (
-        <SourceChip key={s.key ?? `${s.provider}:${s.kind}:${s.name ?? ""}`} source={s} pathId={path.id} connected={connected} platform={platform} integrations={integrations} />
+        <SourceChip key={s.key ?? `${s.provider}:${s.kind}:${s.name ?? ""}`} source={s} pathId={path.id} connected={connected} platform={platform} integrations={integrations} profile={profile} />
       ))}
     </span>
   );
@@ -380,6 +387,9 @@ export function SignalSourcesPanel() {
   // A reader whose integrations read fails or answers no list still sees every chip (#2736).
   const { data: integrationList } = useIntegrations();
   const integrations = Array.isArray(integrationList) ? integrationList : [];
+  // A scheduled pass chip names the integrations its pass runs on, as the path's sources panel does (#3934).
+  const { data: organization } = useOrganizationContext();
+  const profile = organization?.profile;
   const sourcesOn = (path: CtemSignalPath) =>
     (path.sources ?? []).filter((s) => sourceDisplayState(s, connected, platformSources) === "bound").length;
 
@@ -400,7 +410,7 @@ export function SignalSourcesPanel() {
               <span className="hidden truncate content-caption text-default-secondary @min-[88rem]:block">{t_i18n(path.description)}</span>
             )}
             <span className="flex min-w-0 items-center gap-3 whitespace-nowrap content-caption text-default-secondary @min-[88rem]:hidden">
-              <SourceList path={path} connected={connected} platform={platformSources} integrations={integrations} compact />
+              <SourceList path={path} connected={connected} platform={platformSources} integrations={integrations} profile={profile} compact />
               {path.last_signal_at && <span className="shrink-0 @4xl:hidden">{lastSignal(path)}</span>}
             </span>
           </span>
@@ -416,7 +426,7 @@ export function SignalSourcesPanel() {
       width: SOURCES_COLUMN_WIDTH,
       hideable: true,
       // Not interactive (#2736): a click anywhere on the chips opens the path's sources like the rest of the row.
-      cell: (path) => <SourceList path={path} connected={connected} platform={platformSources} integrations={integrations} />,
+      cell: (path) => <SourceList path={path} connected={connected} platform={platformSources} integrations={integrations} profile={profile} />,
     },
     {
       // Sources on, of every source of the path (#2736): the chips on the row and this count always agree; the
