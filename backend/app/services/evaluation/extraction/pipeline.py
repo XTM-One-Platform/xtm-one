@@ -38,6 +38,7 @@ from app.services.evaluation.metric_package import (
     QualityConfig,
     failed_answer_outcomes,
     run_quality,
+    run_source_text_quality,
     to_persistable,
     unscorable_outcomes,
 )
@@ -129,18 +130,33 @@ def quality_with_extraction(
         return failed(outcome.failure)
 
     prediction = outcome.prediction or ""
-    return ScoredEntry(
-        metric_results=dict(
-            to_persistable(
-                run_quality(
-                    family=family,
-                    reference=reference,
-                    prediction=prediction,
-                    output_schema=output_schema,
-                    config=config,
-                )
+    metric_results = dict(
+        to_persistable(
+            run_quality(
+                family=family,
+                reference=reference,
+                prediction=prediction,
+                output_schema=output_schema,
+                config=config,
             )
-        ),
+        )
+    )
+    # The metrics that judge how the answer is written read what the extractor read, not
+    # what it extracted: a bundle it had to dig out of a fence scores for its content on
+    # the others, and keeps the form's 0 here.
+    metric_results.update(
+        to_persistable(
+            run_source_text_quality(
+                family=family,
+                reference=reference,
+                source_text=source_text or "",
+                output_schema=output_schema,
+                config=config,
+            )
+        )
+    )
+    return ScoredEntry(
+        metric_results=metric_results,
         extracted=ExtractedPrediction(
             prediction=prediction,
             output_kind=str(extractor.get("output_kind") or "") or None,

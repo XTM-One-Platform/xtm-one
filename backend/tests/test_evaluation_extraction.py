@@ -831,7 +831,9 @@ def test_a_malformed_extractor_is_refused_at_authoring_time(
         ("STRUCTURED_JSON", "array", True),
         ("STRUCTURED_JSON", "label_set", False),
         ("PROSE", "object", False),
-        ("STIX_BUNDLE", "object", False),
+        ("STIX_BUNDLE", "object", True),
+        ("STIX_BUNDLE", "array", False),
+        ("STIX_BUNDLE", "label_set", False),
     ],
 )
 def test_v1_support_matrix(family: str, output_kind: str, ok: bool) -> None:
@@ -839,6 +841,8 @@ def test_v1_support_matrix(family: str, output_kind: str, ok: bool) -> None:
     assert (problem is None) is ok
     if problem and family in ("PROSE", "STIX_BUNDLE"):
         assert "not supported in this version" in problem
+    if problem and family == "STIX_BUNDLE":
+        assert "supported: object" in problem
 
 
 def test_a_missing_family_is_refused_rather_than_assumed() -> None:

@@ -78,7 +78,7 @@ from app.services.evaluation.metric_package.families import (
     STRUCTURED_JSON,
     resolve_family,
 )
-from app.services.evaluation.metric_package.registry import HIDDEN_QUALITY_KEYS
+from app.services.evaluation.metric_package.registry import HIDDEN_QUALITY_KEYS, SOURCE_TEXT_QUALITY_KEYS
 from app.services.evaluation.metric_package.results import MetricOutcome, MetricStatus
 from app.services.structured_output import extract_json_text
 
@@ -459,6 +459,39 @@ def run_quality(
     return outcomes
 
 
+def run_source_text_quality(
+    *,
+    family: str,
+    reference: object,
+    source_text: str,
+    output_schema: Mapping[str, Any] | None,
+    config: QualityConfig,
+) -> list[MetricOutcome]:
+    """The family's form metrics (``SOURCE_TEXT_QUALITY_KEYS``) for the text an output
+    extractor read, as written.
+
+    An extractor hands the family's other metrics the value it extracted; the metrics
+    that judge how the answer is written keep reading what the agent wrote, so an answer
+    that wraps its bundle in a fence still scores 0 on them while its bundle is scored for
+    its content. Empty for a family with none. Raises :class:`QualityConfigError` as
+    :func:`run_quality` does.
+    """
+    keys = SOURCE_TEXT_QUALITY_KEYS.get(family)
+    if not keys:
+        return []
+    return [
+        outcome
+        for outcome in run_quality(
+            family=family,
+            reference=reference,
+            prediction=source_text,
+            output_schema=output_schema,
+            config=config,
+        )
+        if outcome.key in keys
+    ]
+
+
 #: Added to the reason of a 0 the answer's wrapping caused: scoring stays strict,
 #: since a consumer of the agent's answer parses it strictly too, but says why and what to
 #: change. Only the JSON family can extract its answer (``extraction.spec``). Each names
@@ -473,8 +506,10 @@ WRAPPED_JSON_HINTS: Final[Mapping[str, str]] = {
     ),
     STIX_BUNDLE: (
         "The answer holds a valid JSON bundle inside a code fence or surrounding text, and "
-        "is scored as written. Declare the agent's output format as JSON. For a bare "
-        "model, add it again with JSON output."
+        "is scored as written. Declare the agent's output format as JSON, or start its "
+        "extractor with 'Find JSON in text': the bundle is then scored for its content, "
+        "and this metric still reads the answer as written. For a bare model, add it "
+        "again with JSON output."
     ),
 }
 
@@ -852,6 +887,7 @@ __all__ = [
     "parse_labels",
     "pointer_from_tokens",
     "run_quality",
+    "run_source_text_quality",
     "stix_reference_error",
     "to_persistable",
     "unscorable_outcomes",

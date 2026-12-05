@@ -1428,10 +1428,10 @@ def test_an_empty_free_text_field_on_both_sides_is_correct() -> None:
 
 def test_a_fenced_stix_bundle_says_why_its_not_well_formed_zeros_scored_0() -> None:
     """The hint goes to the zeros the wrapping caused, and only to them: semantic validity
-    fails for its own reason. STIX has no extractor, so the hint does not offer one."""
+    fails for its own reason. An extractor can dig the bundle out, so the hint offers it."""
     outcomes = _stix_outcomes(f"```json\n{json.dumps(_STIX_BUNDLE)}\n```")
     hint = WRAPPED_JSON_HINTS["STIX_BUNDLE"]
-    assert "extractor" not in hint
+    assert "Find JSON in text" in hint
     for key in ("stix.envelope_validity", "stix.entity_prf", "stix.relationship_prf"):
         assert outcomes[key].serialized["detail"]["hint"] == hint, key
     semantic = outcomes["stix.semantic_validity"]
