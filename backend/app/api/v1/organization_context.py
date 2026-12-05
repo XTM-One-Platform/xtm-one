@@ -2409,22 +2409,12 @@ class ImportSourcesResponse(BaseModel):
 class ImportRequest(BaseModel):
     section: Literal["assets", "asset_groups", "software", "primary_assets", "pirs"]
     source: Literal[
-        "openaev",
-        "opencti",
-        "opencrq",
-        "intune",
-        "defender",
-        "tanium",
-        "crowdstrike",
-        "servicenow",
-        "github",
-        "gitlab",
-        "wiz",
+        "openaev", "opencti", "opencrq", "intune", "defender", "tanium", "crowdstrike", "servicenow", "github", "gitlab"
     ]
     filters: dict[str, Any] = {}
     #: The asset type of the batch, for a source without a type taxonomy (OpenCTI Systems).
     batch_type: str = ""
-    #: With apply: the version the preview was computed on; another save since is 409.
+    #: Optional: the profile version the dialog opened on; another save since is 409.
     based_on_version: int | None = None
     #: Remove the rows this source wrote before that it no longer returns (default: kept).
     remove_gone: bool = False
@@ -2486,17 +2476,7 @@ class ImportFilterOptionsResponse(BaseModel):
 async def list_organization_import_options(
     section: Literal["assets", "asset_groups", "software", "primary_assets", "pirs"],
     source: Literal[
-        "openaev",
-        "opencti",
-        "opencrq",
-        "intune",
-        "defender",
-        "tanium",
-        "crowdstrike",
-        "servicenow",
-        "github",
-        "gitlab",
-        "wiz",
+        "openaev", "opencti", "opencrq", "intune", "defender", "tanium", "crowdstrike", "servicenow", "github", "gitlab"
     ],
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(require_admin),
@@ -2511,33 +2491,6 @@ async def list_organization_import_options(
     )
 
 
-@router.post("/import/preview", response_model=ImportPreviewResponse)
-async def preview_organization_import(
-    body: ImportRequest,
-    db: AsyncSession = Depends(get_db),
-    admin: User = Depends(require_admin),
-) -> ImportPreviewResponse:
-    """What importing one section from one platform would do, before anything is written (#11780).
-
-    No model call: the source's own count of matching entities, then new,
-    updated, unchanged and skipped rows, and a sample.
-    """
-    from app.services import organization_context_import as imp
-
-    plan, version = await imp.preview_import(
-        db,
-        user_id=admin.id,
-        section=body.section,
-        source=body.source,
-        filters=body.filters,
-        batch_type=body.batch_type,
-        remove_gone=body.remove_gone,
-    )
-    # The plan of assets and groups reads the records; their first touch imports the profile rows (#1543).
-    await db.commit()
-    return ImportPreviewResponse(based_on_version=version, plan=plan.as_dict())
-
-
 @router.post("/import/apply", response_model=ImportPreviewResponse)
 async def apply_organization_import(
     body: ImportRequest,
@@ -2546,9 +2499,9 @@ async def apply_organization_import(
 ) -> ImportPreviewResponse:
     """Import one section from one platform and save the next profile version (#11780).
 
-    The source is read again: what is saved is what the preview counted
-    unless the platform changed in between. A platform that cannot be read is
-    422 with its reason, nothing saved; another save since the preview is 409.
+    The source is read whole, page by page, whatever its size (#3923: no preview
+    step, no run cap). A platform that cannot be read is 422 with its reason,
+    nothing saved; another save since *based_on_version* (when given) is 409.
     """
     from app.services import organization_context_import as imp
 
@@ -2566,7 +2519,7 @@ async def apply_organization_import(
     if plan.error:
         raise HTTPException(status_code=422, detail=plan.error)
     if body.based_on_version is not None and body.based_on_version != version:
-        raise HTTPException(status_code=409, detail="The profile changed since the preview. Preview again.")
+        raise HTTPException(status_code=409, detail="The profile changed while importing. Import again.")
     response = ImportPreviewResponse(based_on_version=version, plan=plan.as_dict())
     if plan.on_records:
         # Assets and asset groups (#1543): row writes on the records, no profile version, no 5,000 cap.
@@ -2626,7 +2579,6 @@ class OrganizationSyncRequest(BaseModel):
         "servicenow",
         "github",
         "gitlab",
-        "wiz",
         "",
     ] = ""
     filters: dict[str, Any] = {}
@@ -2844,101 +2796,6 @@ async def update_organization_sync(
     )
     await db.commit()
     return await _sync_response(db, row)
-
-
-class SyncChangeRequest(BaseModel):
-    """The settings of a sync as the Edit dialog would save them (#1982 S2)."""
-
-    filters: dict[str, Any] = {}
-    batch_type: str = ""
-    remove_gone: bool = True
-    #: Omitted: the stored list is kept.
-    excluded_external_ids: list[str] | None = None
-
-
-class SyncChangePreviewResponse(BaseModel):
-    direction: str
-    #: enter, update, leave, kept -> how many rows.
-    counts: dict[str, int]
-    #: Inbound: rows the platform would add; outbound: platform rows the run would create.
-    enter: list[str]
-    update: list[str]
-    #: Rows this sync wrote that the next run removes (outbound: the platform rows it deletes).
-    leave: list[str]
-    #: Inbound: rows that left the filters but stay, another writer wrote them.
-    kept: list[str]
-    error: str | None = None
-
-
-@router.post("/syncs/{sync_id}/preview", response_model=SyncChangePreviewResponse)
-async def preview_organization_sync_change(
-    sync_id: uuid.UUID,
-    body: SyncChangeRequest,
-    db: AsyncSession = Depends(get_db),
-    admin: User = Depends(require_admin),
-) -> SyncChangePreviewResponse:
-    """What the next run of a sync would do with new filters, before they are saved (#1982 S2).
-
-    Reads with this administrator's token, the one saving makes the runs read with; nothing is
-    written to the platform or to the sync. No model call.
-    """
-    from app.services import organization_context_sync as osync
-
-    row = await _sync_or_404(db, sync_id)
-    if row.section == osync.ALL_SECTIONS:
-        raise HTTPException(status_code=422, detail="Sync all has no filters: preview a section sync.")
-    excluded = (
-        body.excluded_external_ids if body.excluded_external_ids is not None else list(row.excluded_external_ids or [])
-    )
-    change = await osync.preview_change(
-        db,
-        row,
-        user_id=admin.id,
-        filters=body.filters,
-        batch_type=body.batch_type,
-        remove_gone=body.remove_gone,
-        excluded_ids=excluded,
-    )
-    # The plan of assets and groups reads the records; their first touch imports the profile rows (#1543).
-    await db.commit()
-    return SyncChangePreviewResponse(**change)
-
-
-class OutboundPreviewRequest(BaseModel):
-    """A new outbound sync as the Add a sync dialog would save it (#1982 S4)."""
-
-    section: Literal["assets", "asset_groups", "software", "primary_assets", "pirs"]
-    source: Literal["openaev", "opencti", "opencrq"]
-    filters: dict[str, Any] = {}
-
-
-@router.post("/syncs/outbound-preview", response_model=SyncChangePreviewResponse)
-async def preview_new_outbound_sync(
-    body: OutboundPreviewRequest,
-    db: AsyncSession = Depends(get_db),
-    admin: User = Depends(require_admin),
-) -> SyncChangePreviewResponse:
-    """What the first run of a new outbound sync would write, before it is saved (#1982 S4).
-
-    The same plan as the preview of an existing sync, with no platform row created yet; read with
-    this administrator's token. Nothing is written to the platform or saved. No model call.
-    """
-    from types import SimpleNamespace
-
-    from app.services import organization_context_outbound as outbound
-    from app.services import organization_context_sync as osync
-
-    if not outbound.supports(body.section, body.source, "outbound"):
-        raise HTTPException(status_code=422, detail=outbound.directions(body.section, body.source)[1])
-    # A sync not saved yet: the planner reads only these attributes of a stored one.
-    proposed: Any = SimpleNamespace(
-        id=None, section=body.section, source=body.source, direction="outbound", filters={}, outbound_ids={}
-    )
-    change = await osync.preview_change(
-        db, proposed, user_id=admin.id, filters=body.filters, batch_type="", remove_gone=True, excluded_ids=None
-    )
-    await db.commit()
-    return SyncChangePreviewResponse(**change)
 
 
 @router.delete("/syncs/{sync_id}", status_code=204)
