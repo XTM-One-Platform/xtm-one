@@ -918,6 +918,11 @@ async def open_from_signal(
         signal.decision = {**decision, "outcome": "review", "state": "to_validate", "reason": NOTHING_TO_UPGRADE}
         return None
     severity, hours, scenarios = severity_of(decision)
+    if fix.key.startswith("migrate_cryptography:pqc_readiness/"):
+        # #3939: a readiness case is high on a classical-only key exchange or TLS below 1.2, medium on certificate debt.
+        from app.services import ctem_pqc_readiness
+
+        severity = ctem_pqc_readiness.case_severity(signal.evidence, severity)
     # #2558: the lookup and the insert under the key's lock, so two openings of one fix meet.
     if fix.family:
         # #3197: two fixed versions of one package in one repository meet on the family's lock first.

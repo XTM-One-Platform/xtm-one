@@ -37,6 +37,8 @@ RSA and elliptic-curve cryptography are not broken today. The point is the lead 
 6. **Software, firmware and suppliers.** Components that cannot move yet are recorded on the case with the vendor they wait for; a vendor that must act first becomes a supplier event, which OpenCTI keeps watching.
 7. **Contain and monitor.** For what stays exposed, OpenCRQ gives the "harvest now, decrypt later" loss. The loop keeps running: every migration case is retested.
 
+The outside lens does not wait for the assistant: from its first reading of your TLS endpoints, the attack surface pass opens one **post-quantum readiness** case per asset group (the group of the declared asset, otherwise the owned domain the host sits under). The case lists the endpoints with a classical-only key exchange, those accepting a protocol below TLS 1.2, the certificates below RSA 3072 or on an ECDSA P-256 authority, and the endpoints whose key exchange the provider did not state, with that reason. It is high when an endpoint has a classical-only key exchange or accepts TLS below 1.2, medium when only certificates need work; a group whose endpoints are all hybrid gets no case. An OpenAEV TLS and post-quantum readiness result on an endpoint wins over the passive reading. The next pass updates the same case instead of opening a second one, and changes nothing when the set of endpoints is the same.
+
 Follow the result in `CTEM` > `Signals` (see [CTEM signals](../ctem-signals.md)) and `CTEM` > `Cases`.
 
 ## Prioritize with your data classification
@@ -69,6 +71,6 @@ Without Microsoft Purview nothing changes: the OpenCRQ scenario keeps the values
 
 ## Closing a migration case
 
-A migrate cryptography case closes only on a passing retest: a new OpenAEV run or a new reading of the endpoint that shows post-quantum key exchange negotiated or the certificate replaced. A ticket marked done, a change request or a statement is not proof. When no retest can run, the case stays open; only a person with the right to close without a retest can close it that way.
+A migrate cryptography case closes only on a passing retest: a new OpenAEV run or a new reading of the endpoint that shows post-quantum key exchange negotiated or the certificate replaced. A post-quantum readiness case closes when an attack surface pass reads every endpoint of its group hybrid. A ticket marked done, a change request or a statement is not proof. When no retest can run, the case stays open; only a person with the right to close without a retest can close it that way.
 
 A FIPS-validated deployment whose validated module does not include ML-KEM keeps classical key exchange until a validated module does: it is recorded as an accepted risk with an owner and an expiry, never as fixed.
