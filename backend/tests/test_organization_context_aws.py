@@ -227,3 +227,15 @@ async def test_account_group_holds_every_resource() -> None:
     assert len(read.members["aws:account:123456789012"]) == 7
     empty = await aws.read_groups(TOKEN, {"search": "nothing"}, limit=10, call=_all())
     assert empty.rows == []
+
+
+def test_an_xml_answer_declaring_entities_is_refused() -> None:
+    """AWS XML is parsed with defusedxml: a DTD entity declaration (billion laughs, XXE) is refused."""
+    from defusedxml import EntitiesForbidden  # type: ignore[import-untyped]
+
+    bomb = (
+        b'<?xml version="1.0"?><!DOCTYPE r [<!ENTITY a "aaaa">]>'
+        b"<GetCallerIdentityResponse><Account>&a;</Account></GetCallerIdentityResponse>"
+    )
+    with pytest.raises(EntitiesForbidden):
+        aws.parse_account(bomb)

@@ -23,10 +23,11 @@ from __future__ import annotations
 
 import json
 import logging
-import xml.etree.ElementTree as ET
 from collections.abc import Awaitable, Callable
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlencode
+
+import defusedxml.ElementTree as DefusedET  # type: ignore[import-untyped]
 
 from app.core.utils import format_exception_message
 from app.services.organization_context_microsoft import (
@@ -40,6 +41,8 @@ from app.services.organization_context_microsoft import (
 )
 
 if TYPE_CHECKING:
+    from xml.etree.ElementTree import Element
+
     from app.services.organization_context_groups import GroupRead
 
 logger = logging.getLogger(__name__)
@@ -254,9 +257,9 @@ def account_group_row(account: str) -> dict[str, Any]:
 # ── Parsing (no I/O) ──────────────────────────────────────────────────
 
 
-def _xml(body: bytes) -> ET.Element:
-    # AWS answers (trusted); stdlib ElementTree resolves no external entity.
-    return ET.fromstring(body or b"<empty/>")  # noqa: S314
+def _xml(body: bytes) -> Element:
+    # defusedxml refuses DTD entity declarations (entity expansion, external entities).
+    return cast("Element", DefusedET.fromstring(body or b"<empty/>"))
 
 
 def parse_account(body: bytes) -> str:
