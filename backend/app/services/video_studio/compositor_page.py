@@ -2944,12 +2944,6 @@ function prepareAhead(T, active, ahead = AHEAD_S) {
   const last = active.length ? active[active.length - 1] : -1;
   const kept = new Set(active);
   let loading = 0;
-  // A warm-up starts a third decoder: never while two takes play (a transition, or a take that left still in its
-  // LEAVE_GRACE_MS), when both presented a frame late at once (#3762, PLAYER-JITTER repeatAt on 55510fed: 235 of 320
-  // repeats paired out and in at +0.15..+0.32 s, the instant the next scene's lead entered WAKE_S on 1.7 s scenes).
-  let playing = 0;
-  for (const s of S.sources) if (!s.video.paused) playing++;
-  const busy = playing > 1;
   for (let i = last + 1, n = 0; i < S.scenes.length && (n < AHEAD_SCENES || S.scenes[i].start - T <= reach); i++, n++) {
     kept.add(i);
     let b = S.built.get(i);
@@ -2959,7 +2953,7 @@ function prepareAhead(T, active, ahead = AHEAD_S) {
       S.built.set(i, b);
     }
     const lead = S.scenes[i].start - T;
-    const waking = S.playing && !busy && lead > WAKE_AFTER_S && lead <= WAKE_S;
+    const waking = S.playing && lead > WAKE_AFTER_S && lead <= WAKE_S;
     for (const source of b.sources) {
       if (waking && source.wake) source.wake();
       if (S.playing && lead > 0 && lead <= PREROLL_S && source.preroll) source.preroll(lead);

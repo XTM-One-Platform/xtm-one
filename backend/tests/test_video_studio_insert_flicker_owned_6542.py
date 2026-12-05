@@ -344,9 +344,5 @@ def test_the_page_s_progress_and_incoming_opacity_are_the_ones_the_fixture_reads
         "if (holding) N.opacity = PRESHOW_ALPHA;",
         "const HOLDS_FRESH = new Set(['zoom', 'blur']);",
         "const FRESH_MAX_MS = 220;",
-        # A take is never woken while two takes play: its third decoder made both present a frame late at once
-        # (#3762, 55510fed: paired out/in repeats at +0.15..+0.32 s).
-        "const busy = playing > 1;",
-        "const waking = S.playing && !busy && lead > WAKE_AFTER_S && lead <= WAKE_S;",
     ):
         assert line in script, line
