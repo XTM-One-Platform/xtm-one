@@ -58,4 +58,13 @@ describe("Intune and Defender as import sources (#1251)", () => {
       "Retired (ServiceNow status)",
     ]);
   });
+
+  it("names Wiz, opens it from a Wiz integration and words its resource types (#3925)", () => {
+    expect(IMPORT_SOURCE_NAMES.wiz).toBe("Wiz");
+    expect(importSourcesOfProvider("wiz")).toEqual(["wiz"]);
+    expect(filterValueLabel(t, "entity_type", "VIRTUAL_MACHINE")).toBe("Virtual machines");
+    expect(filterValueLabel(t, "entity_type", "BUCKET")).toBe("Storage buckets");
+    expect(filterValueLabel(t, "cloud_platform", "AWS")).toBe("AWS");
+    expect(filtersSummary(t, "en", { entity_type: ["KUBERNETES_CLUSTER"], cloud_platform: "GCP" })).toBe("Resource type: Kubernetes clusters; Cloud platform: GCP");
+  });
 });

@@ -640,6 +640,7 @@ export const IMPORT_SOURCE_NAMES: Record<string, string> = {
   servicenow: "ServiceNow",
   github: "GitHub",
   gitlab: "GitLab",
+  wiz: "Wiz",
 };
 
 /**
@@ -655,6 +656,7 @@ export const IMPORT_SOURCE_PROVIDER: Record<string, string> = {
   servicenow: "servicenow",
   github: "github",
   gitlab: "gitlab",
+  wiz: "wiz",
 };
 
 /** The import sources a connected integration provider opens (an Intune integration opens Intune, a Defender one Defender). */
