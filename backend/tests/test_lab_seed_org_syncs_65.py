@@ -1,4 +1,4 @@
-"""The organization syncs and import preview seed of the lab (#65)."""
+"""The organization syncs seed of the lab (#65); the import preview is gone (#3923)."""
 
 from __future__ import annotations
 
@@ -149,7 +149,7 @@ def test_the_seed_saves_both_syncs_pauses_one_reads_back_and_logs_it():
         "{'role': 'user'}",
         "/run",
         "paused_reason",
-        "/organization-context/import/preview",
+        "/organization-context/import/sources",
         "seeded organization syncs:",
         "/settings/organization",
     ):
