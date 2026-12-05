@@ -21,6 +21,11 @@ NEW_SOURCES = {
     ("credential_leak", "github", "secret_scanning"),
     ("new_exposure", "openaev", "finding_created"),
     ("surface_drift", "openaev", "asset_created"),
+    # #3925: Wiz Automation Rule deliveries.
+    ("new_vulnerability", "wiz", "vulnerability"),
+    ("credential_leak", "wiz", "secret"),
+    ("new_exposure", "wiz", "exposure"),
+    ("code_flaw", "wiz", "configuration"),
 }
 
 
