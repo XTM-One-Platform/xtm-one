@@ -23259,5 +23259,13 @@
   "Internet-facing when Wiz says the resource is reachable from the internet": "Exposé à Internet quand Wiz indique que la ressource est joignable depuis Internet",
   "The resource type, cloud platform, region, cloud account and the cloud tags": "Le type de ressource, la plateforme cloud, la région, le compte cloud et les tags cloud",
   "The cloud's own resource ID (ARN, Azure or GCP ID), kept across a rename": "L'identifiant de la ressource dans le cloud (ARN, ID Azure ou GCP), conservé lors d'un renommage",
-  "The technologies Wiz detected on the workload, version unknown when Wiz gives none": "Les technologies détectées par Wiz sur la charge de travail, version inconnue quand Wiz n'en donne pas"
+  "The technologies Wiz detected on the workload, version unknown when Wiz gives none": "Les technologies détectées par Wiz sur la charge de travail, version inconnue quand Wiz n'en donne pas",
+  "Only these resource types. Empty: every type listed.": "Uniquement ces types de ressource. Vide : tous les types listés.",
+  "The Wiz resource types read as assets: virtual machines, containers, container images, Kubernetes clusters, serverless functions, buckets and databases.": "Les types de ressource Wiz lus comme actifs : machines virtuelles, conteneurs, images de conteneur, clusters Kubernetes, fonctions serverless, buckets et bases de données.",
+  "Only resources on these clouds. Empty: every cloud.": "Uniquement les ressources de ces clouds. Vide : tous les clouds.",
+  "The cloud platform Wiz gives the resource, such as AWS, Azure or GCP.": "La plateforme cloud que Wiz donne à la ressource, comme AWS, Azure ou GCP.",
+  "Only resources of these cloud accounts, separated by commas. Empty: every account Wiz scans.": "Uniquement les ressources de ces comptes cloud, séparés par des virgules. Vide : tous les comptes analysés par Wiz.",
+  "The AWS account, Azure subscription or GCP project ID, as Wiz names it.": "L'ID du compte AWS, de l'abonnement Azure ou du projet GCP, tel que Wiz le nomme.",
+  "Only resources of this Wiz project. Empty: every project the service account sees.": "Uniquement les ressources de ce projet Wiz. Vide : tous les projets visibles par le compte de service.",
+  "The ID of a Wiz project, from its URL in Wiz.": "L'ID d'un projet Wiz, tiré de son URL dans Wiz."
 }
