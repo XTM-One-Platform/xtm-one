@@ -160,6 +160,10 @@ result) replaces the passive class of that endpoint.
 A group with debt records one `new_exposure` signal (detail `pqc_readiness`)
 carrying `pqc_readiness` (endpoints, counts, unknowns, a fingerprint of the debt
 set), `quantum_vulnerable` and a `case_fix` keyed
+`migrate_cryptography:pqc_readiness/<group>`. The listed endpoints, unknowns and
+hostnames are halved until the evidence fits 6,000 characters (under the signal
+store's 8,000), the totals (`endpoints_total`, `unknown_total`, the counts) stay
+whole, so a group of any size records its finding. The key is
 `migrate_cryptography:pqc_readiness/<group>`: one open "Migrate cryptography"
 case per (organization, group), with its retest plan, behind the scope gate as
 any signal. A pass whose debt set matches the stored fingerprint records

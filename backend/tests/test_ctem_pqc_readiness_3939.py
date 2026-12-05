@@ -49,6 +49,35 @@ def test_n_classical_endpoints_in_one_group_make_one_finding() -> None:
     assert group.title() == "Post-quantum readiness of Web shop: migrate 3 endpoints"
 
 
+def test_a_large_group_keeps_its_evidence_under_the_signal_limit() -> None:
+    from app.services import ctem_signals
+
+    postures = {
+        f"service-{i:04d}.long-subdomain-name.corp.example": {"443/tcp": CLASSICAL, "8443/tcp": UNKNOWN}
+        for i in range(400)
+    }
+    rolled = readiness.rollup(postures, dict.fromkeys(postures, readiness.UNGROUPED))
+    group = rolled[readiness.UNGROUPED]
+    data = group.evidence()
+    assert len(repr(data)) <= readiness.EVIDENCE_BUDGET
+    assert data["pqc_readiness"]["endpoints_total"] == 400
+    assert data["pqc_readiness"]["classical_kex"] == 400
+    assert data["pqc_readiness"]["unknown_total"] == 400
+    assert 0 < len(data["pqc_readiness"]["endpoints"]) < 400
+    assert data["pqc_readiness"]["fingerprint"] == group.fingerprint
+    signal = ctem_signals.normalize(
+        ctem_signals.SignalInput(
+            trigger_path="new_exposure",
+            source_provider="censys",
+            subject_kind="asset",
+            subject_ref=readiness.UNGROUPED,
+            lens="outside",
+            evidence={"source": "attack_surface", "provider": "censys", "passive": True, **data},
+        )
+    )
+    assert signal.evidence["pqc_readiness"]["endpoints_total"] == 400
+
+
 def test_same_set_same_fingerprint_changed_set_new_one() -> None:
     postures = {"a.corp.example": {"443/tcp": CLASSICAL}}
     first = readiness.rollup(postures, {"a.corp.example": "g"})["g"].fingerprint

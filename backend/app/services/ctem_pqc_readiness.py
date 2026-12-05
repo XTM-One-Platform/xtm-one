@@ -40,8 +40,11 @@ CASE_KEY_PREFIX = "migrate_cryptography:pqc_readiness/"
 MEASURED_EVIDENCE = "tls_pqc"
 #: The group of a host that is neither declared in a group nor under an owned domain.
 UNGROUPED = "ungrouped"
-#: Endpoints a finding names (the counts stay whole).
+#: Endpoints a finding names at most (the counts stay whole).
 ENDPOINT_CAP = 100
+#: The serialized size a finding's evidence keeps under: ``ctem_signals.MAX_EVIDENCE_CHARS`` (8000)
+#: refuses a larger one, and the signal merge adds its provenance keys on top.
+EVIDENCE_BUDGET = 6000
 #: The smallest RSA leaf key that carries no certificate debt.
 RSA_FLOOR = 3072
 _LEGACY = ("SSL 2.0", "SSL 3.0", "TLS 1.0", "TLS 1.1")
@@ -145,24 +148,37 @@ class ReadinessGroup:
         return f"Post-quantum readiness of {self.group}: migrate {count} {noun}"[:255]
 
     def evidence(self) -> dict[str, Any]:
-        """The finding's evidence: the endpoints by issue, the unknowns with their reason, and the case it opens."""
+        """The finding's evidence: the endpoints by issue, the unknowns with their reason, and the case it opens.
+
+        The listed endpoints, unknowns and hostnames are halved until the serialized evidence fits
+        :data:`EVIDENCE_BUDGET`; the totals stay whole, so a large group still records its case.
+        """
+        cap = ENDPOINT_CAP
+        while True:
+            out = self._evidence(cap)
+            if cap == 0 or len(repr(out)) <= EVIDENCE_BUDGET:
+                return out
+            cap //= 2
+
+    def _evidence(self, cap: int) -> dict[str, Any]:
         debt = self.debt
+        unknowns = self.unknowns
         return {
             "pqc_readiness": {
                 "group": self.group,
                 "severity": self.severity,
-                "endpoints": [e.as_dict() for e in debt[:ENDPOINT_CAP]],
+                "endpoints": [e.as_dict() for e in debt[:cap]],
                 "endpoints_total": len(debt),
                 "classical_kex": sum(1 for e in debt if CLASSICAL_KEX in e.issues),
                 "legacy_tls": sum(1 for e in debt if LEGACY_TLS in e.issues),
                 "cert_debt": sum(1 for e in debt if CERT_DEBT in e.issues),
                 "unknown": [
-                    {"endpoint": e.key, "reason": "the source did not state the key exchange"}
-                    for e in self.unknowns[:ENDPOINT_CAP]
+                    {"endpoint": e.key, "reason": "the source did not state the key exchange"} for e in unknowns[:cap]
                 ],
+                "unknown_total": len(unknowns),
                 "fingerprint": self.fingerprint,
             },
-            "hostnames": sorted({e.host for e in debt})[:ENDPOINT_CAP],
+            "hostnames": sorted({e.host for e in debt})[:cap],
             "quantum_vulnerable": True,
             "case_fix": {"key": case_key(self.group), "kind": "migrate_cryptography", "title": self.title()},
         }
