@@ -47,7 +47,6 @@ API (``/v1``).
 
 from __future__ import annotations
 
-import json
 import logging
 from typing import Any
 from urllib.parse import parse_qs, quote, urlparse
@@ -728,14 +727,12 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             return refusal
         body = {
             "pullRequestTestEnabled": bool(pull_request_tests),
-            "autoRemediationPrs": json.dumps(
-                {
-                    "freshPrsEnabled": bool(fresh_prs),
-                    "backlogPrsEnabled": bool(backlog_prs),
-                    "usePatchRemediation": False,
-                },
-                separators=(",", ":"),
-            ),
+            # Snyk v1 project settings take autoRemediationPrs as a JSON object.
+            "autoRemediationPrs": {
+                "freshPrsEnabled": bool(fresh_prs),
+                "backlogPrsEnabled": bool(backlog_prs),
+                "usePatchRemediation": False,
+            },
         }
         _data, _resp, err = await _send(
             "put",

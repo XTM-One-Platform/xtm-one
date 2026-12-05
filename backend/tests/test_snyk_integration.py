@@ -7,7 +7,6 @@ reference), so no network is touched and no tenant is needed.
 
 from __future__ import annotations
 
-import json
 from typing import Any
 
 import pytest
@@ -539,7 +538,7 @@ async def test_fix_pull_requests_write_the_project_settings(monkeypatch):
     call = router.calls[0]
     assert call["method"] == "put" and call["url"].endswith(f"/project/{PROJECT}/settings")
     assert call["json"]["pullRequestTestEnabled"] is True
-    assert json.loads(call["json"]["autoRemediationPrs"]) == {
+    assert call["json"]["autoRemediationPrs"] == {
         "freshPrsEnabled": True,
         "backlogPrsEnabled": True,
         "usePatchRemediation": False,
