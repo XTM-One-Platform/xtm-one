@@ -3011,6 +3011,14 @@ function applyTransition(prev, next, sc, t) {
       if (!S.media) N.filter = `blur(${(1 - e) * 10}px)`;
       break;
     case 'blur':
+      // In the preview neither layer is blurred and the scene left stays opaque under the one coming in, as the dissolve
+      // draws it: a blur on the layer of a playing take moves it off its video plane and both takes presented their
+      // frames late through the ramp (#3507, PLAYER-JITTER repeatAt on bec1d87e: blur 67 late frames in 24 attempts,
+      // the most of any transition, 26 of them on the take coming in). A render draws frame images.
+      if (S.media) {
+        N.opacity = String(DISSOLVE_MAX * p); N.transform = `scale(${1.04 - 0.04 * e})`;
+        break;
+      }
       P.filter = `blur(${e * 14}px)`; P.opacity = String(1 - e);
       N.filter = `blur(${(1 - e) * 14}px)`; N.opacity = String(e); N.transform = `scale(${1.04 - 0.04 * e})`;
       break;
@@ -3023,8 +3031,10 @@ function applyTransition(prev, next, sc, t) {
       break;
     }
     case 'whip':
-      P.transform = `translateX(${-e * S.W * 0.55}px)`; P.filter = `blur(${peak * 26}px)`;
-      N.transform = `translateX(${(1 - e) * S.W * 0.55}px)`; N.filter = `blur(${peak * 26}px)`;
+      // The pan alone in the preview, for the same reason as the blur (bec1d87e: whip 47 late frames, 40 outgoing).
+      P.transform = `translateX(${-e * S.W * 0.55}px)`;
+      N.transform = `translateX(${(1 - e) * S.W * 0.55}px)`;
+      if (!S.media) { P.filter = `blur(${peak * 26}px)`; N.filter = `blur(${peak * 26}px)`; }
       N.opacity = String(clamp((p - 0.3) / 0.25, 0, 1));
       break;
     case 'flash': {

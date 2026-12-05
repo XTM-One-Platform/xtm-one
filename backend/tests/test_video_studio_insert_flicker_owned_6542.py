@@ -330,5 +330,9 @@ def test_the_page_s_progress_and_incoming_opacity_are_the_ones_the_fixture_reads
         "if (S.media && S.playing && lead > 0 && lead <= PRESHOW_S) {",
         # A slide dims the scene left in the preview too: without the filter the slides blinked more (a9e1ff76).
         "P.filter = `brightness(${1 - 0.45 * e})`;",
+        # The blur and the whip blur no layer in the preview (a blurred playing take presents its frames late); a
+        # render keeps them.
+        "N.opacity = String(DISSOLVE_MAX * p); N.transform = `scale(${1.04 - 0.04 * e})`;",
+        "if (!S.media) { P.filter = `blur(${peak * 26}px)`; N.filter = `blur(${peak * 26}px)`; }",
     ):
         assert line in script, line
