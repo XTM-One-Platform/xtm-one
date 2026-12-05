@@ -23243,5 +23243,14 @@
   "Asks the provider for a JSON object, through its JSON mode where it has one, and scores the JSON in the answer, without a code fence or text around it, as for an agent whose output format is JSON. Off, the answer is scored as the model wrote it.": "Pide al proveedor un objeto JSON, mediante su modo JSON si lo tiene, y puntúa el JSON de la respuesta, sin bloque de código ni texto alrededor, como para un agente cuyo formato de salida es JSON. Desactivada, la respuesta se puntúa tal como la escribió el modelo.",
   "What JSON output changes": "Qué cambia la salida JSON",
   "For training": "Para entrenamiento",
-  "Built from agent runs for training: its entries copy those evaluations already score, so evaluating it would score a model on what it was trained on. No evaluation can link it.": "Creado a partir de ejecuciones de agentes para el entrenamiento: sus entradas copian las que las evaluaciones ya puntúan, así que evaluarlo puntuaría un modelo sobre aquello con lo que se entrenó. Ninguna evaluación puede vincularlo."
+  "Built from agent runs for training: its entries copy those evaluations already score, so evaluating it would score a model on what it was trained on. No evaluation can link it.": "Creado a partir de ejecuciones de agentes para el entrenamiento: sus entradas copian las que las evaluaciones ya puntúan, así que evaluarlo puntuaría un modelo sobre aquello con lo que se entrenó. Ninguna evaluación puede vincularlo.",
+  "The sync was not saved.": "La sincronización no se guardó.",
+  "Each run writes the selected rows to {platform}, whatever their number. Later runs update and remove only what this sync created; the rest of {platform} is never touched.": "Cada ejecución escribe las filas seleccionadas en {platform}, sea cual sea su número. Las ejecuciones siguientes solo actualizan y eliminan lo que creó esta sincronización; el resto de {platform} nunca se modifica.",
+  "Import reads {platform} whole, page by page, whatever its size. Rows typed by hand are kept as typed.": "La importación lee {platform} completo, página a página, sea cual sea su tamaño. Las filas escritas a mano se conservan tal cual.",
+  "Remove the rows {platform} no longer returns": "Eliminar las filas que {platform} ya no devuelve",
+  "Only rows a previous import from {platform} wrote; off, they are kept.": "Solo las filas que escribió una importación anterior desde {platform}; desactivado, se conservan.",
+  "Importing from {platform}": "Importando desde {platform}",
+  "The import was not saved.": "La importación no se guardó.",
+  "Import and keep in sync": "Importar y mantener sincronizado",
+  "Nothing new to import": "Nada nuevo que importar"
 }
