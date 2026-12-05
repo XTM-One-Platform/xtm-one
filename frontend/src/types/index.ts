@@ -8253,6 +8253,8 @@ export interface Dataset {
   access_restricted?: boolean;
   evaluation_count: number;
   entry_count: number;
+  /** Built from agent runs: for training only, never linked to an evaluation. */
+  for_training?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -8315,6 +8317,8 @@ export interface LinkedDataset {
   /** The dataset's output family; `null` while it has none, which blocks a launch (`needs_family`). */
   family: EvaluationFamily | null;
   needs_family: boolean;
+  /** Built from agent runs and linked before linking refused it: the evaluation does not launch until it is unlinked. */
+  for_training?: boolean;
   /** Set when the dataset's family and the evaluation's are both declared and differ:
    *  left by a later family change, reported, never fixed. */
   family_conflict: string | null;

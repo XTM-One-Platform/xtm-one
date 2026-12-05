@@ -23,6 +23,7 @@ from app.core.database import json_serializer
 from app.models.agent import Agent
 from app.models.audit_log import AuditLog
 from app.models.dataset import Dataset, DatasetEntry, EvaluationDataset
+from app.models.dataset_trajectory import DatasetTrajectory
 from app.models.dataset_version import DatasetVersion, DatasetVersionEntry
 from app.models.evaluation import (
     Evaluation,
@@ -63,6 +64,7 @@ _TABLES = [
     # so the curated subset has to carry the table it reads.
     EvaluationEpisode.__table__,
     Dataset.__table__,
+    DatasetTrajectory.__table__,
     DatasetEntry.__table__,
     DatasetVersion.__table__,
     DatasetVersionEntry.__table__,

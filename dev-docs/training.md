@@ -397,8 +397,16 @@ rule is the caller's to state: nothing is excluded by default.
 **The dataset** (`build_dataset`): a new private dataset of the runs' family,
 one entry per kept trajectory, each a copy of its source entry (description,
 prompt, expected answer, judge instructions, answer schema; the label
-vocabulary for a classification family), with its first version cut. It is an
-ordinary dataset: it can be evaluated, edited and shared. Each
+vocabulary for a classification family), with its first version cut. It can be edited and shared, but it is **for
+training only** (`training/dataset_use.py`): its entries copy entries
+evaluations already score, so evaluating it would score a model on what it was
+trained on. The dataset payloads flag it (`for_training`, a "For training"
+badge on its card and page), the evaluation pickers leave it out, linking it is
+refused (409, on `POST /datasets/{id}/link/{evaluation_id}` and on an
+evaluation's creation), and `check_launchable` and the answer import refuse an
+evaluation that linked one before the rule (409) until it is unlinked. Only
+`build_dataset` writes trajectories, always into a new dataset; a copy or an
+export leaves them behind and is an ordinary dataset. Each
 `dataset_trajectories` row holds `messages`, `tools`, what the lists show
 without reading them (`assistant_turns`, `tool_calls`, `tool_names`,
 `characters`), the score that selected it (`score_metric` null: the judge's)
