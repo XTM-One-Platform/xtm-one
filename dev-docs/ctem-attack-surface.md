@@ -145,6 +145,31 @@ signal: the pass counts it in `counts.crypto` (`tls_services`,
 `classical_only`, `pqc_hybrid_stated`, `unknown_key_exchange`, `ca_p256`,
 `classical_only_hosts`), the input of the post-quantum readiness work.
 
+### Post-quantum readiness roll-up (#3939)
+
+From the first crypto reading on, the pass (`services/ctem_pqc_readiness.py`)
+rolls every TLS endpoint up per readiness group: the declared asset's `group`,
+else the owned domain the host sits under, else `ungrouped`. Per endpoint it
+lists `classical_kex` (a classical-only key exchange the source states),
+`legacy_tls` (a protocol below TLS 1.2), `cert_debt` (an RSA leaf below 3072
+bits or an ECDSA P-256 authority) and `unknown` (the key exchange not stated,
+listed with its reason, never a case alone). A measured verdict wins: a signal
+whose evidence carries `tls_pqc: {host, port, kex_class}` (an OpenAEV `tls-pqc`
+result) replaces the passive class of that endpoint.
+
+A group with debt records one `new_exposure` signal (detail `pqc_readiness`)
+carrying `pqc_readiness` (endpoints, counts, unknowns, a fingerprint of the debt
+set), `quantum_vulnerable` and a `case_fix` keyed
+`migrate_cryptography:pqc_readiness/<group>`: one open "Migrate cryptography"
+case per (organization, group), with its retest plan, behind the scope gate as
+any signal. A pass whose debt set matches the stored fingerprint records
+nothing. Severity floors the gate's: `high` (P2) on a classical-only key
+exchange or TLS below 1.2, `medium` (P3) on certificate debt only. A group whose
+every endpoint reads hybrid opens no case, and closes its open readiness case
+on a passing rescan validation. The pass counts it in `counts.pqc_readiness`
+(`groups`, `with_debt`, `unchanged`, `ready`, `endpoints`, `closed`). The drift
+rules above are unchanged.
+
 ## 2quater. Read completeness and the pass summary (#1498)
 
 A host missing from the baseline is only new when the previous pass could have
