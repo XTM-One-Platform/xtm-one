@@ -2903,8 +2903,9 @@ _OPENAEV_HEADER = "X-OpenAEV-Token"
 
 # Request headers that carry credentials or replayable authentication
 # material and therefore must never be persisted in a run's trigger payload:
-# ``X-Webhook-Token`` / ``X-Webhook-Secret`` / ``X-OpenCTI-Token`` are the raw
-# webhook secret itself, ``Authorization`` / ``Cookie`` / API-key headers are
+# ``X-Webhook-Token`` / ``X-Webhook-Secret`` / ``X-OpenCTI-Token`` /
+# ``X-OpenAEV-Token`` / ``X-Wiz-Webhook-Token`` are the raw webhook secret
+# itself, ``Authorization`` / ``Cookie`` / API-key headers are
 # bearer credentials (``Authorization: Bearer <secret>`` is an accepted
 # static-token scheme, so it carries the live secret too), and HMAC signature
 # headers would let anyone who can read the stored run replay the same body
@@ -2914,7 +2915,7 @@ _OPENAEV_HEADER = "X-OpenAEV-Token"
 # LinkedIn, Perk, and HubSpot v1/v2 signatures are body-bound HMACs with no
 # timestamp component, so a persisted value stays replayable indefinitely.
 _SENSITIVE_WEBHOOK_HEADERS: frozenset[str] = frozenset(
-    {header.lower() for header in (*_STATIC_TOKEN_HEADERS, _OPENCTI_HEADER, _OPENAEV_HEADER)}
+    {header.lower() for header in (*_STATIC_TOKEN_HEADERS, _OPENCTI_HEADER, _OPENAEV_HEADER, WIZ_TOKEN_HEADER)}
     | {
         "authorization",
         "proxy-authorization",
