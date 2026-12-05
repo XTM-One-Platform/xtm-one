@@ -217,6 +217,41 @@ def decode_soundtrack_token(token: str) -> tuple[str, uuid.UUID]:
         raise MediaTokenError("malformed soundtrack token") from exc
 
 
+#: A piece of the editor preview's one picture stream (``preview_picture``): the digest it is kept under, windowed
+#: like a soundtrack's so the editor's player keeps its source across previews.
+PICTURE_TOKEN_SCOPE = "video_studio_picture"  # noqa: S105 - a claim value, not a secret
+
+
+def mint_picture_token(digest: str, user_id: uuid.UUID) -> tuple[str, int]:
+    issued = _window_start()
+    expires = issued + MEDIA_TOKEN_TTL
+    payload = {
+        "sub": str(user_id),
+        "scope": PICTURE_TOKEN_SCOPE,
+        "picture": digest,
+        "iat": int(issued.timestamp()),
+        "exp": expires,
+    }
+    return jwt.encode(payload, settings.secret_key, algorithm=settings.jwt_algorithm), int(expires.timestamp())
+
+
+def decode_picture_token(token: str) -> tuple[str, uuid.UUID]:
+    """``(picture piece digest, reader)`` of a live picture token, or :class:`MediaTokenError`."""
+    try:
+        payload = jwt.decode(
+            token, settings.secret_key, algorithms=[settings.jwt_algorithm], leeway=JWT_CLOCK_SKEW_LEEWAY
+        )
+    except jwt.PyJWTError as exc:
+        raise MediaTokenError("invalid or expired picture token") from exc
+    digest = payload.get("picture")
+    if payload.get("scope") != PICTURE_TOKEN_SCOPE or not isinstance(digest, str) or not _DIGEST_RE.match(digest):
+        raise MediaTokenError("not a picture token")
+    try:
+        return digest, uuid.UUID(str(payload["sub"]))
+    except (KeyError, ValueError, TypeError) as exc:
+        raise MediaTokenError("malformed picture token") from exc
+
+
 FIGURE_TOKEN_SCOPE = "video_studio_figure"  # noqa: S105 - a claim value, not a secret
 
 

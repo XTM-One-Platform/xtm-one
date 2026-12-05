@@ -3610,7 +3610,8 @@ CTEM_RELEVANCE_WEIGHTS: dict[str, int] = {
     "pir": 15,
     "activity": 10,
 }
-#: The one relevance rule of the threat response seed (#1678): the analyst persona, the
+#: The one relevance rule of the threat response seed (#1678), with its exploitation floor (#3948,
+#: enforced by ``ctem_relevance_score``): the analyst persona, the
 #: orchestrator persona and the prompts below read it word for word. Its PIR half is the floor of
 #: the threat signal run (event field pir_floor_met, services/ctem_trigger_rules.pir_floor_met).
 CTEM_RELEVANCE_RULE = (
@@ -3618,7 +3619,9 @@ CTEM_RELEVANCE_RULE = (
     "relevance_min_score_threat (read live in the organization context, never a remembered value), or when an "
     "organization PIR flags it with a PIR score at or above the prioritization policy's "
     "pir_min_score_threat; a PIR flag below that threshold is one factor of the score, never "
-    "relevance by itself."
+    "relevance by itself. A vulnerability known to be exploited (in CISA KEV or reported exploited in "
+    "the wild) with a confirmed exposure (a running version proven vulnerable) is relevant whatever its "
+    "score: a sector or region with nothing to match never sends it under the bar."
 )
 _LISTEN_ONLY_PROMPT = (
     "This assignment only listens: its filter drops every OpenCTI delivery, the platform records "

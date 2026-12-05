@@ -471,7 +471,8 @@ export type ImportSourceKey =
   | "servicenow"
   | "github"
   | "gitlab"
-  | "wiz";
+  | "wiz"
+  | "aws";
 
 export interface ImportSourcesResponse {
   sections: {

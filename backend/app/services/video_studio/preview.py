@@ -605,6 +605,24 @@ async def _soundtrack(
     }
 
 
+async def _picture(
+    db: AsyncSession, project: VideoProject, user: User, applied: Any, plan: Any, *, queue: bool
+) -> list[dict[str, Any]]:
+    """The film's one picture stream, piece by piece (``preview_picture.ranges``), planned before the plan's document
+    carries the editor's ``preview_*`` keys. Nothing is cut nor drawn in the request; a plan that cannot read it
+    answers no pieces, and the editor plays its compositor."""
+    from app.services.video_studio import preview_picture
+
+    try:
+        pieces = await preview_picture.ranges(
+            db, project, user, applied.spec, getattr(applied, "template", None), plan.document, queue=queue
+        )
+    except Exception as exc:
+        logger.info("The preview picture of video %s was not planned: %s", project.id, exc)
+        return []
+    return [piece.as_dict() for piece in pieces]
+
+
 async def _voice(
     db: AsyncSession, spec: Any, user: User, *, speak: bool, lexicon: Any = None
 ) -> tuple[dict | None, dict[str, dict]]:
@@ -965,6 +983,7 @@ async def build_preview(
             )
     music = await _music(db, spec, plan, user)
     soundtrack = await _soundtrack(db, spec, plan, narration, music, user)
+    picture = await _picture(db, project, user, applied, plan, queue=draw)
     media = await media_state(db, applied.spec)
     return {
         "revision": project.revision,
@@ -976,6 +995,8 @@ async def build_preview(
         "music": music,
         # The narrations and the bed mixed as one track (#3507): the editor plays it alone once it is ready.
         "soundtrack": soundtrack,
+        # The film's picture, one piece per scene cut from its draft preview (#3507): the next slice's player plays it.
+        "picture": picture,
         "template_scenes": list(applied.added_scenes),
         "notes": notes + plan.notes,
         # Changes when a shot, a recording or a track it shows does, without a save.

@@ -68,6 +68,7 @@ const SOURCE_LOGOS: Record<ImportSourceKey, ElementType> = {
   github: logo("github"),
   gitlab: logo("gitlab"),
   wiz: logo("wiz"),
+  aws: logo("aws"),
 };
 
 /** @i18n-keys */
@@ -183,6 +184,11 @@ const MAPPING_NOTES = {
   wizTags: "The resource type, cloud platform, region, cloud account and the cloud tags",
   wizKey: "The cloud's own resource ID (ARN, Azure or GCP ID), kept across a rename",
   wizTechnologies: "The technologies Wiz detected on the workload, version unknown when Wiz gives none",
+  awsTaxonomy: "The AWS service: EC2 instance, RDS database, load balancer, Lambda function, EKS cluster or S3 bucket",
+  awsExposure: "Internet-facing when the instance has a public IP, the database is publicly accessible or the load balancer is internet-facing",
+  awsTags: "The service, region, account and the resource's AWS tags",
+  awsKey: "The resource ARN, the key Wiz gives the same resource",
+  awsSoftware: "The RDS engine with its version, the Lambda runtime",
 } as const;
 
 /** One profile field: the source attribute(s) it reads, and the fallback when the source gives none. */
@@ -352,6 +358,21 @@ const MAPPINGS: Record<string, { fields: ProfileField[]; rows: MappingRow[] }> =
       { to: "software", from: ["technologies"], note: "wizTechnologies" },
     ],
   },
+  "assets:aws": {
+    fields: [...ASSET_FIELDS, "resource_id", "fqdn", "os_family", "software"],
+    rows: [
+      { to: "name", from: ["Name tag", "resource name"] },
+      { to: "type", from: ["service"], note: "awsTaxonomy" },
+      { to: "exposure", from: ["ipAddress", "PubliclyAccessible", "Scheme"], note: "awsExposure" },
+      { to: "environment", from: ["env tag"] },
+      { to: "tags", from: ["service", "region", "account", "tags"], note: "awsTags" },
+      { to: "external_id", from: ["ARN"] },
+      { to: "resource_id", from: ["ARN"], note: "awsKey" },
+      { to: "fqdn", from: ["dnsName", "Endpoint.Address", "DNSName"] },
+      { to: "os_family", from: ["platformDetails"] },
+      { to: "software", from: ["Engine", "EngineVersion", "Runtime"], note: "awsSoftware" },
+    ],
+  },
   "asset_groups:openaev": { fields: ["name", "external_id"], rows: [{ to: "name", from: ["asset_group_name"] }, { to: "external_id", from: ["asset_group_id"] }] },
   // #1556: the groups of the endpoint sources, their members kept in sync at each run.
   "asset_groups:intune": {
@@ -380,6 +401,13 @@ const MAPPINGS: Record<string, { fields: ProfileField[]; rows: MappingRow[] }> =
     rows: [
       { to: "name", from: ["cmdb_ci_service.name"] },
       { to: "external_id", from: ["sys_id"] },
+    ],
+  },
+  "asset_groups:aws": {
+    fields: ["name", "external_id"],
+    rows: [
+      { to: "name", from: ["Account"] },
+      { to: "external_id", from: ["Account"] },
     ],
   },
   "asset_groups:wiz": {

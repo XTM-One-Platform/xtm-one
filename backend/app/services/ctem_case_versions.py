@@ -865,7 +865,10 @@ async def read_running_versions(
         a for row in rows if matches_case(product_label, row["vendor"], row["product"]) for a in row["asset_ids"]
     }
     rows += os_rows(os_assets, product_label=product_label, skip=counted_assets)
-    rows, elsewhere = scoped_rows(rows, in_scope, product_label=product_label)
+    rows, elsewhere_ids = split_scope(rows, in_scope, product_label=product_label)
+    elsewhere = (
+        {"asset_count": len(elsewhere_ids), "asset_ids": elsewhere_ids[:MAX_ROW_ASSET_IDS]} if elsewhere_ids else None
+    )
     answer = running_versions(
         rows,
         product_label=product_label,
@@ -877,8 +880,14 @@ async def read_running_versions(
         fixed_lines=fixed_lines,
     )
     if answer is None and with_devices:
-        return {"devices": {}}
+        answer = {"devices": {}}
+        if elsewhere_ids:
+            answer["devices_elsewhere"] = elsewhere_ids
+        return answer
     if answer is not None:
+        if with_devices and elsewhere_ids:
+            # Uncapped, for the history only (#3940): never served, like ``devices``.
+            answer["devices_elsewhere"] = elsewhere_ids
         if ecosystems:
             answer["ecosystems"] = sorted(ecosystems)
         if elsewhere:
@@ -1767,9 +1776,23 @@ def scoped_rows(
     counted in the totals: it is reported apart as ``same_product_elsewhere``
     ``{asset_count, asset_ids}``, ``None`` when there is none.
     """
+    kept, ordered = split_scope(rows, in_scope, product_label=product_label)
+    if not ordered:
+        return kept, None
+    return kept, {"asset_count": len(ordered), "asset_ids": ordered[:MAX_ROW_ASSET_IDS]}
+
+
+def split_scope(
+    rows: Iterable[Mapping[str, Any]], in_scope: set[str] | None, *, product_label: str | None
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """*rows* kept to the case's assets, and every other asset running the product, sorted and uncapped (pure).
+
+    :func:`scoped_rows` serves the second part capped; the per-device history needs it whole
+    (#3940), so an asset that only left the case's scope is never written as gone from the inventory.
+    """
     copied = [dict(r) for r in rows]
     if not in_scope:  # not scoped, or no asset of the inventory bears the case's names: every row counts
-        return copied, None
+        return copied, []
     kept: list[dict[str, Any]] = []
     elsewhere: set[str] = set()
     for row in copied:
@@ -1780,10 +1803,7 @@ def scoped_rows(
         if inside:
             kept.append({**row, "asset_ids": inside})
     elsewhere -= {a for row in kept for a in row["asset_ids"]}
-    if not elsewhere:
-        return kept, None
-    ordered = sorted(elsewhere)
-    return kept, {"asset_count": len(ordered), "asset_ids": ordered[:MAX_ROW_ASSET_IDS]}
+    return kept, sorted(elsewhere)
 
 
 async def _read_scope_ids(db: AsyncSession, organization_id: uuid.UUID, names: list[str]) -> set[str]:
