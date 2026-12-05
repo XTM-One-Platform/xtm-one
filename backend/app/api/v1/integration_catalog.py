@@ -1343,11 +1343,14 @@ PROVIDER_CATALOG = {
             "OnlineMeetings.Read OnlineMeetings.ReadWrite "
             "OnlineMeetingTranscript.Read.All OnlineMeetingRecording.Read.All "
             "OnlineMeetingArtifact.Read.All OnlineMeetingAiInsight.Read.All "
-            "CallTranscripts.Read.All"
+            "CallTranscripts.Read.All "
+            "Presence.ReadWrite"
         ),
         # Team member writes need admin consent in most tenants: a sign-in that
-        # does not obtain it keeps the integration usable (#1829).
-        "optional_scopes": "TeamMember.ReadWrite.All",
+        # does not obtain it keeps the integration usable (#1829). Presence.ReadWrite
+        # only lets a Teams agent account show itself available (#3877): an app
+        # registered before it keeps working, its agent account says what to grant.
+        "optional_scopes": "TeamMember.ReadWrite.All Presence.ReadWrite",
         "authorize_url": "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
         "token_url": "https://login.microsoftonline.com/common/oauth2/v2.0/token",
         "extra_fields": {
@@ -1406,6 +1409,10 @@ PROVIDER_CATALOG = {
                 {
                     "scope": "ChatMessage.Send",
                     "description": "Send messages in Teams chats",
+                },
+                {
+                    "scope": "Presence.ReadWrite",
+                    "description": "Show a Teams agent account as available while it answers",
                 },
                 {
                     "scope": "Team.ReadBasic.All",
