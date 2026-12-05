@@ -154,7 +154,8 @@ providers today), `tls_services` counts the distinct endpoints, and
 lists the first 100 endpoints with their provider, key exchange class and the
 names behind them, so the count reconciles with what the providers returned. A
 default certificate presented without SNI (a subject naming a fake or default
-certificate, or listed names covering none of the hostnames) is never lent to
+certificate, or listed names, the subject CN when the source lists none as
+Shodan does, covering none of the hostnames) is never lent to
 those names: its key and chain are dropped, its versions and key exchange kept.
 A crypto change of a shared reading is raised once, on the first name behind
 the endpoint, with `endpoint`, `endpoint_names` and `endpoint_names_total` in

@@ -145,6 +145,24 @@ def test_a_regression_of_a_shared_reading_raises_one_signal_not_one_per_name() -
     assert evidence["endpoint_names_total"] == 50 and len(evidence["endpoint_names"]) == 20
 
 
+def test_a_shodan_certificate_whose_cn_covers_no_name_is_not_lent() -> None:
+    def _banner(cn: str) -> crypto.TlsPosture | None:
+        hosts: dict[str, surface.Observation] = {}
+        match = {
+            "ip_str": IP,
+            "port": 443,
+            "hostnames": NAMES[:3],
+            "ssl": {"versions": ["TLSv1.3"], "cert": {"subject": {"CN": cn}, "pubkey": {"type": "rsa", "bits": 2048}}},
+        }
+        surface.ShodanSurfaceReader._banners([match], lambda n: hosts.setdefault(n, surface.Observation(host=n)))
+        return hosts[NAMES[0]].ports[0].tls
+
+    foreign = _banner("edge.other.example")
+    assert foreign is not None and foreign.leaf_key_type == ""
+    own = _banner("*.corp.example")
+    assert own is not None and (own.leaf_key_type, own.leaf_key_bits) == ("RSA", 2048)
+
+
 def test_a_certificate_covering_the_names_is_kept() -> None:
     assert crypto.is_default_certificate([], ["*.corp.example"], ["app1.corp.example"]) is False
     assert crypto.is_default_certificate([], ["other.example"], ["app1.corp.example"]) is True

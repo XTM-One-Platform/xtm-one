@@ -1945,7 +1945,9 @@ def _located(posture: TlsPosture | None, ip: str, provider: str, names: list[str
     subject = crypto.obj(cert.get("subject")) or crypto.obj(crypto.obj(cert.get("parsed")).get("subject"))
     common = subject.get("CN") or subject.get("common_name") or []
     commons = common if isinstance(common, list) else [common]
-    if crypto.is_default_certificate(commons, cert.get("names") or [], names):
+    # Shodan's ssl.cert carries subject.CN and no names list: the CN is then the name to cover.
+    listed = cert.get("names") or commons
+    if crypto.is_default_certificate(commons, listed if isinstance(listed, list) else [], names):
         posture = crypto.without_certificate(posture)
     return None if posture.empty else posture
 
