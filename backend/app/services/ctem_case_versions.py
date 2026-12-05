@@ -701,19 +701,26 @@ async def for_case(db: AsyncSession, case: Any, *, with_devices: bool = False) -
     asset runs the product is then ``{"devices": {}}`` (``None`` stays "not read").
     A case opened with no product label reads the package its signals name (#3485).
     A patch case with a known fix reads each of its products against its own fix (#3885).
+    A package case reads only the rows of its own ecosystem, and a repository dependency case
+    counts only its own repositories (#3891, :func:`package_case_scope`).
     """
     if getattr(case, "remediation_kind", None) == "patch":
         return await patch_versions(db, case, with_devices=with_devices)
     if getattr(case, "remediation_kind", None) != "upgrade":
         return None
+    evidences = await _signal_evidences(db, case) or []
+    label = getattr(case, "product_label", None)
+    ecosystems, scope = package_case_scope(evidences)
     return await read_running_versions(
         db,
         case.organization_id,
-        product_label=await signal_product_label(db, case),
+        product_label=label if isinstance(label, str) and label else product_label_of(evidences),
         fixed_version=case.fixed_version,
         fixed_versions_by_platform=_case_platform_fixes(case),
         with_devices=with_devices,
         case_id=getattr(case, "id", None),
+        ecosystems=ecosystems,
+        scope_names=scope,
     )
 
 
@@ -734,6 +741,8 @@ async def read_running_versions(
     case_id: uuid.UUID | None = None,
     platform_neutral: bool = False,
     newest_reading: bool = False,
+    ecosystems: frozenset[str] = frozenset(),
+    scope_names: list[str] | None = None,
 ) -> dict[str, Any] | None:
     """:func:`running_versions` over the organization's asset software (one grouped read).
 
@@ -742,6 +751,9 @@ async def read_running_versions(
     language package row counts only for a package case (:func:`package_case_rows`, #2223).
     *newest_reading* (a patch case, #3895): per asset and product only the newest inventory
     reading counts, whichever source sent it (:func:`_read_newest_versions`).
+    *ecosystems* (#3891): a language package row counts only when its purl type is one of them
+    (:func:`ecosystem_rows`). *scope_names*: the totals count only the assets of those names, the
+    other assets running the product are ``same_product_elsewhere`` (:func:`scoped_rows`).
     """
     keys = product_keys(product_label)
     if not keys:
@@ -763,9 +775,11 @@ async def read_running_versions(
     try:
         # A savepoint, so a failed read never leaves the caller's transaction aborted.
         async with db.begin_nested():
-            counted, named = await _read_rows(db, organization_id, keys, family, case_id)
+            by_ecosystem = {"ecosystems": ecosystems} if ecosystems else {}
+            counted, named = await _read_rows(db, organization_id, keys, family, case_id, **by_ecosystem)
             os_assets = await _read_os_assets(db, organization_id, family) if family else []
             platforms = await _read_platforms(db, organization_id, keys) if counted else {}
+            in_scope = await _read_scope_ids(db, organization_id, scope_names) if counted and scope_names else None
     except Exception:  # the inventory never breaks a case read
         logger.info("CTEM case running versions unavailable", exc_info=True)
         return None
@@ -785,6 +799,7 @@ async def read_running_versions(
         a for row in rows if matches_case(product_label, row["vendor"], row["product"]) for a in row["asset_ids"]
     }
     rows += os_rows(os_assets, product_label=product_label, skip=counted_assets)
+    rows, elsewhere = scoped_rows(rows, in_scope, product_label=product_label)
     answer = running_versions(
         rows,
         product_label=product_label,
@@ -796,6 +811,11 @@ async def read_running_versions(
     )
     if answer is None and with_devices:
         return {"devices": {}}
+    if answer is not None:
+        if ecosystems:
+            answer["ecosystems"] = sorted(ecosystems)
+        if elsewhere:
+            answer["same_product_elsewhere"] = elsewhere
     return answer
 
 
@@ -1614,6 +1634,89 @@ def package_case_rows(soft: Any, case_id: uuid.UUID | None) -> list[ColumnElemen
     return [or_(~language_package_row(soft), is_package_case)]
 
 
+#: Dependabot ``ecosystem`` names that differ from the purl type of :data:`ECOSYSTEM_TARGETS` (#3891).
+_ECOSYSTEM_ALIASES = {"pip": "pypi", "rubygems": "gem", "go": "golang", "rust": "cargo", "erlang": "hex"}
+
+
+def package_case_scope(evidences: Iterable[Mapping[str, Any]]) -> tuple[frozenset[str], list[str] | None]:
+    """The ecosystems and the repositories the signals of a package case name (pure, #3891).
+
+    The ecosystem is the purl type of a signal's ``purl`` (``pkg:npm/tar@7.5.22`` is ``npm``),
+    else its Dependabot ``ecosystem`` (``rust`` is ``cargo``): an npm case never counts the Rust
+    crate of the same name. The repositories are the ``repository`` of the signals that name a
+    package (``affected_package``): a repository dependency case counts only its repositories.
+    ``(frozenset(), None)`` for a case whose signals name neither (a server or OS case): unchanged.
+    """
+    from app.services.ctem_product_identity import ECOSYSTEM_TARGETS, ecosystem
+
+    kinds: set[str] = set()
+    repositories: dict[str, None] = {}
+    for evidence in evidences:
+        if not isinstance(evidence, Mapping):
+            continue
+        raw = str(evidence.get("ecosystem") or "").strip().lower()
+        kind = ecosystem(str(evidence.get("purl") or "")) or _ECOSYSTEM_ALIASES.get(raw, raw)
+        if kind in ECOSYSTEM_TARGETS:
+            kinds.add(kind)
+        repository = str(evidence.get("repository") or "").strip()
+        if repository and str(evidence.get("affected_package") or "").strip():
+            repositories[repository] = None
+    return frozenset(kinds), (list(repositories) or None)
+
+
+def ecosystem_rows(soft: Any, ecosystems: frozenset[str]) -> list[ColumnElement[bool]]:
+    """The condition a package case of *ecosystems* puts on language package rows (#3891), ``[]`` when none known.
+
+    A language package row of another ecosystem (``pkg:cargo/tar`` on an npm ``tar`` case) is a
+    different package that shares the name: it is left out. Rows with no language purl are kept.
+    """
+    if not ecosystems:
+        return []
+    same = or_(*(func.lower(soft.purl).like(f"pkg:{kind}/%") for kind in sorted(ecosystems)))
+    return [or_(~language_package_row(soft), same)]
+
+
+def scoped_rows(
+    rows: Iterable[Mapping[str, Any]], in_scope: set[str] | None, *, product_label: str | None
+) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+    """*rows* kept to the case's assets, and the other assets running the product (pure, #3891).
+
+    *in_scope* is the asset ids of the case's repositories (``None`` or empty: the case is not
+    scoped, or the inventory names none of them, every row kept). An asset outside it is not
+    counted in the totals: it is reported apart as ``same_product_elsewhere``
+    ``{asset_count, asset_ids}``, ``None`` when there is none.
+    """
+    copied = [dict(r) for r in rows]
+    if not in_scope:  # not scoped, or no asset of the inventory bears the case's names: every row counts
+        return copied, None
+    kept: list[dict[str, Any]] = []
+    elsewhere: set[str] = set()
+    for row in copied:
+        ids = [str(a) for a in row.get("asset_ids") or () if a]
+        inside = [a for a in ids if a in in_scope]
+        if matches_case(product_label, row.get("vendor"), row.get("product")):
+            elsewhere.update(a for a in ids if a not in in_scope)
+        if inside:
+            kept.append({**row, "asset_ids": inside})
+    elsewhere -= {a for row in kept for a in row["asset_ids"]}
+    if not elsewhere:
+        return kept, None
+    ordered = sorted(elsewhere)
+    return kept, {"asset_count": len(ordered), "asset_ids": ordered[:MAX_ROW_ASSET_IDS]}
+
+
+async def _read_scope_ids(db: AsyncSession, organization_id: uuid.UUID, names: list[str]) -> set[str]:
+    """The ids of the organization's assets named *names* (one read on ``name_key``, #3891)."""
+    keys = list(dict.fromkeys(_key(n)[:300] for n in names if _key(n)))
+    if not keys:
+        return set()
+    asset = OrganizationAsset
+    result = await db.execute(
+        select(asset.id).where(asset.organization_id == organization_id, asset.name_key.in_(keys))
+    )
+    return {str(asset_id) for (asset_id,) in result.all()}
+
+
 #: The trigger path of a repository dependency finding (#3244): its case is a language package case.
 DEPENDENCY_TRIGGER_PATH = "code_flaw"
 #: The ``sources`` entry of a running version read from the case's own signals (#3244).
@@ -1864,11 +1967,14 @@ async def _read_rows(
     keys: tuple[str, ...],
     family: str | None = None,
     case_id: uuid.UUID | None = None,
+    *,
+    ecosystems: frozenset[str] = frozenset(),
 ) -> tuple[list[Any], dict[tuple[str, str, str], set[str]]]:
     """The (vendor, product, version) groups with their distinct asset ids, and the sources of each.
 
     An operating system case (*family*) keeps only the rows :func:`os_case_rows` allows (#2036);
-    a case (*case_id*) keeps a language package row only as :func:`package_case_rows` says (#2223).
+    a case (*case_id*) keeps a language package row only as :func:`package_case_rows` says (#2223),
+    and only of its own *ecosystems* (:func:`ecosystem_rows`, #3891).
     """
     soft, asset = OrganizationAssetSoftware, OrganizationAsset
     where = (
@@ -1876,6 +1982,7 @@ async def _read_rows(
         product_filter(soft.product_key, keys),
         *os_case_rows(soft, asset, family),
         *package_case_rows(soft, case_id),
+        *ecosystem_rows(soft, ecosystems),
     )
     joined = family is not None
 
