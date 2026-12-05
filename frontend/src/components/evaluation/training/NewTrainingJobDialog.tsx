@@ -474,6 +474,7 @@ export function NewTrainingJobDialog({
                 <Label htmlFor="training-objective">{t_i18n("Objective (optional)")}</Label>
                 <Textarea
                   id="training-objective"
+                  aria-label={t_i18n("Objective (optional)")}
                   rows={2}
                   value={objective}
                   onChange={(e) => setObjective(e.target.value)}

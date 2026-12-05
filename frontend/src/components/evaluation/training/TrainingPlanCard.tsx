@@ -84,7 +84,7 @@ function EditPlanDialog({ item, open, onOpenChange }: { item: TrainingPlanItem; 
         <DialogBody className="space-y-3">
           <div className="space-y-1.5">
             <Label htmlFor="training-plan-objective">{t_i18n("Objective")}</Label>
-            <Textarea id="training-plan-objective" rows={3} value={objective} onChange={(e) => setObjective(e.target.value)} />
+            <Textarea id="training-plan-objective" aria-label={t_i18n("Objective")} rows={3} value={objective} onChange={(e) => setObjective(e.target.value)} />
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-1.5">

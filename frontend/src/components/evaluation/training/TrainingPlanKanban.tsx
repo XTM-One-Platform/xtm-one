@@ -184,6 +184,7 @@ export function DeliverDialog({ item, onClose }: { item: TrainingPlanItem | null
           <Label htmlFor="training-delivery-note">{t_i18n("Delivery note")}</Label>
           <Textarea
             id="training-delivery-note"
+            aria-label={t_i18n("Delivery note")}
             rows={4}
             value={note}
             onChange={(e) => setNote(e.target.value)}
