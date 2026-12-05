@@ -329,15 +329,25 @@ class _Graph:
         bearer = await self._bearer()
         if not bearer:
             return {}, f"{LABEL}: authentication failed, check the service account client id and secret"
-        resp = await self.client.post(
+        from app.integrations.http import TRANSIENT_RETRY_STATUSES, safe_request
+
+        # The shared retry: a 429 (about 3 requests per second per service account) and a
+        # 502/503/504 are retried with jitter; a GraphQL query is a read, safe to repeat.
+        resp, err = await safe_request(
+            self.client,
+            "post",
             f"{self.endpoint}/graphql",
+            LABEL,
+            "read wiz inventory",
             json={"query": query, "variables": variables},
             headers={"Authorization": f"Bearer {bearer}", "Content-Type": "application/json"},
+            expected_statuses={401, 403},
+            retry_statuses=TRANSIENT_RETRY_STATUSES,
         )
-        if resp.status_code in (401, 403):
+        if resp is not None and resp.status_code in (401, 403):
             return {}, missing_scope_message(resp.status_code)
-        if resp.status_code >= 400:
-            return {}, f"{WIZ}: HTTP {resp.status_code}"
+        if err or resp is None:
+            return {}, err or f"{WIZ}: no answer"
         try:
             body = resp.json()
         except ValueError:

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import httpx
 import pytest
 
 from app.services import organization_context_import as imp
@@ -47,24 +48,21 @@ BUCKET = {
 }
 
 
-class _Resp:
-    def __init__(self, body: Any, status: int = 200) -> None:
-        self._body = body
-        self.status_code = status
-
-    def json(self) -> Any:
-        return self._body
+def _resp(body: Any, status: int = 200, headers: dict[str, str] | None = None) -> httpx.Response:
+    """A recorded answer, a real response so the shared retry reads it as the API's."""
+    request = httpx.Request("POST", "https://api.us1.app.wiz.io/graphql")
+    return httpx.Response(status, json=body, headers=headers, request=request)
 
 
 class _Client:
     """Answers recorded GraphQL bodies in order and keeps every request."""
 
-    def __init__(self, *answers: _Resp) -> None:
+    def __init__(self, *answers: httpx.Response) -> None:
         self.answers = list(answers)
         self.calls: list[dict[str, Any]] = []
 
-    async def post(self, url: str, **kwargs: Any) -> _Resp:
-        self.calls.append({"url": url, **kwargs})
+    async def request(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
+        self.calls.append({"method": method, "url": url, **kwargs})
         return self.answers.pop(0)
 
 
@@ -76,8 +74,8 @@ def _bearer(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(wiz._Graph, "_bearer", _token)
 
 
-def _graph(*entities: dict[str, Any], total: int | None = None, next_cursor: str = "") -> _Resp:
-    return _Resp(
+def _graph(*entities: dict[str, Any], total: int | None = None, next_cursor: str = "") -> httpx.Response:
+    return _resp(
         {
             "data": {
                 "graphSearch": {
@@ -177,10 +175,23 @@ async def test_read_assets_skip_software_and_limit() -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_rate_limited_query_is_retried(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def _no_sleep(seconds: float) -> None:
+        return None
+
+    monkeypatch.setattr("app.integrations.http.asyncio.sleep", _no_sleep)
+    client = _Client(_resp({}, 429, {"Retry-After": "0"}), _graph(BUCKET))
+    read = await wiz.read_assets(TOKEN, {}, limit=10, client=client)
+    assert read.error is None
+    assert [r["external_id"] for r in read.rows] == ["b1"]
+    assert len(client.calls) == 2 and client.calls[0]["method"] == "POST"
+
+
+@pytest.mark.asyncio
 async def test_a_refusal_names_the_scopes() -> None:
-    read = await wiz.read_assets(TOKEN, {}, limit=10, client=_Client(_Resp({}, 403)))
+    read = await wiz.read_assets(TOKEN, {}, limit=10, client=_Client(_resp({}, 403)))
     assert read.error and "read:resources" in read.error
-    denied = _Resp({"errors": [{"message": "Unauthorized: missing permission"}]})
+    denied = _resp({"errors": [{"message": "Unauthorized: missing permission"}]})
     read = await wiz.read_assets(TOKEN, {}, limit=10, client=_Client(denied))
     assert read.error and "read:projects" in read.error
 
@@ -202,7 +213,7 @@ def test_project_rows_leave_folders_and_archived_out() -> None:
 
 @pytest.mark.asyncio
 async def test_read_groups_with_members() -> None:
-    projects = _Resp(
+    projects = _resp(
         {
             "data": {
                 "projects": {
@@ -227,7 +238,7 @@ async def test_read_groups_with_members() -> None:
 
 @pytest.mark.asyncio
 async def test_a_failed_member_read_keeps_the_stored_members() -> None:
-    projects = _Resp(
+    projects = _resp(
         {
             "data": {
                 "projects": {
@@ -237,7 +248,7 @@ async def test_a_failed_member_read_keeps_the_stored_members() -> None:
             }
         }
     )
-    client = _Client(projects, _Resp({}, 500))
+    client = _Client(projects, _resp({}, 500))
     read = await wiz.read_groups(TOKEN, {}, limit=10, client=client)
     assert read.members == {} and read.members_unread == {"p1"}
 
