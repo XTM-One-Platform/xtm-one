@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 
 import { api } from "@/lib/api";
+import { MemoryRouter } from "react-router-dom";
 import { renderWithProviders } from "@/testing/providers";
 import { OrganizationImportDialog } from "./OrganizationImportDialog";
 
@@ -67,7 +68,11 @@ beforeEach(() => {
 
 describe("OrganizationImportDialog, Push to a platform (#1982 S4)", () => {
   it("offers only the sections and platforms an outbound sync takes", async () => {
-    renderWithProviders(<OrganizationImportDialog open onOpenChange={() => {}} />);
+    renderWithProviders(
+      <MemoryRouter>
+        <OrganizationImportDialog open onOpenChange={() => {}} />
+      </MemoryRouter>,
+    );
     fireEvent.click(await choice("outbound"));
     expect(screen.getByRole("heading", { name: "Push to a platform" })).toBeTruthy();
     await choice("assets");
@@ -80,7 +85,11 @@ describe("OrganizationImportDialog, Push to a platform (#1982 S4)", () => {
   });
 
   it("filters on the profile's own values, then saves an outbound sync with no preview", async () => {
-    renderWithProviders(<OrganizationImportDialog open onOpenChange={() => {}} />);
+    renderWithProviders(
+      <MemoryRouter>
+        <OrganizationImportDialog open onOpenChange={() => {}} />
+      </MemoryRouter>,
+    );
     fireEvent.click(await choice("outbound"));
     fireEvent.click(await choice("assets"));
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
@@ -103,7 +112,11 @@ describe("OrganizationImportDialog, Push to a platform (#1982 S4)", () => {
     post.mockImplementation(async () => {
       throw Object.assign(new Error("Request failed"), { status: 422, detail: "OpenCTI: the connection lacks the Knowledge update capability." });
     });
-    renderWithProviders(<OrganizationImportDialog open onOpenChange={() => {}} />);
+    renderWithProviders(
+      <MemoryRouter>
+        <OrganizationImportDialog open onOpenChange={() => {}} />
+      </MemoryRouter>,
+    );
     fireEvent.click(await choice("outbound"));
     fireEvent.click(await choice("assets"));
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
@@ -118,7 +131,11 @@ describe("OrganizationImportDialog, Push to a platform (#1982 S4)", () => {
   });
 
   it("keeps the import alone when no section of the surface can be pushed", async () => {
-    renderWithProviders(<OrganizationImportDialog open onOpenChange={() => {}} sections={["primary_assets"]} />);
+    renderWithProviders(
+      <MemoryRouter>
+        <OrganizationImportDialog open onOpenChange={() => {}} sections={["primary_assets"]} />
+      </MemoryRouter>,
+    );
     await choice("primary_assets");
     expect(screen.queryByTestId("org-import.directions")).toBeNull();
   });
