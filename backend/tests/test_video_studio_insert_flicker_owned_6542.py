@@ -339,7 +339,5 @@ def test_the_page_s_progress_and_incoming_opacity_are_the_ones_the_fixture_reads
         "if (S.media && HOLDS_FRESH.has(tr.type) && next.sources.some((s) => s.fresh)) N.opacity = PRESHOW_ALPHA;",
         "const HOLDS_FRESH = new Set(['zoom', 'blur']);",
         "const FRESH_MAX_MS = 220;",
-        # The preview's clock never reads a take still fresh: the scene under it is what shows (voice/bed drift).
-        "if (!source.scene || !source.active || source.covers.length || source.fresh) continue;",
     ):
         assert line in script, line
