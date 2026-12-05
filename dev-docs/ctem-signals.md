@@ -247,6 +247,14 @@ is one signal; a resolved finding closes the members it opened
 (`close_signal_members`). It reads nothing while the source is off on the path
 (`is_excluded`).
 
+The pass keeps to the CTEM pass budget (review on #3969): each finding is written in
+its own savepoint, each batch of `BATCH_SIZE` findings is committed and its case
+events published, then the cursor (the page and the findings done in it) is kept in
+Redis (`ctem:wiz-findings:cursor`, one hour). Past the deadline it stops after the
+batch and the next cycle resumes from the cursor. The 6-hour slot is set only once a
+read reached its end (or `MAX_FINDINGS`); a read Wiz refused holds it
+`ERROR_RETRY_SECONDS` and keeps the cursor.
+
 ## 2bis. Signal sources (the dialog of the command center)
 
 `GET /api/v1/ctem-signals/paths` also names, per path, what fires it

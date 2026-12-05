@@ -195,15 +195,15 @@ async def _attack_surface(_deadline: float) -> None:
             logger.info("CTEM attack surface pass: %s", counts)
 
 
-async def _wiz_findings(_deadline: float) -> None:
-    """#3925 S3b: Wiz vulnerability findings read on a schedule, off until its source is switched on."""
+async def _wiz_findings(deadline: float) -> None:
+    """#3925 S3b: Wiz vulnerability findings read on a schedule, off until its source is switched on; batched to the deadline."""
     from app.core.database import async_session
     from app.services import ctem_wiz_findings
 
     if await _paused():
         return
     async with async_session() as db:
-        counts = await ctem_wiz_findings.scheduled_pass(db)
+        counts = await ctem_wiz_findings.scheduled_pass(db, deadline=deadline)
         if counts:
             logger.info("CTEM Wiz findings pass: %s", counts)
 
