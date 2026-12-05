@@ -148,7 +148,9 @@ deleting, inspecting and rolling back do not.
   runs before the model is loaded, so a refusal fails the job in seconds: a
   template that does not render tool definitions, tool calls or tool results,
   or that raises on the row, or in which a turn cannot be told from what
-  precedes it, is refused with the row's line. Training on it would teach a
+  precedes it (one that writes the system prompt only while the user's
+  message is the last, so the conversation before a turn changes once the
+  turn follows), is refused with the row's line. Training on it would teach a
   conversation the model never sees. TRL takes the rows with their labels
   (`completion_only_loss` off) and cuts a sample at `max_seq_length`: what it
   trains on past it is lost. The phase reports `train_samples`,

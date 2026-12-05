@@ -409,9 +409,11 @@ result and the answer.
 What to know before training:
 
 - The base model must support tool calls: its chat template has to render the
-  tool definitions, the calls and their results. The trainer checks it before
-  loading the model, and the job fails at once, naming the row, when it does
-  not.
+  tool definitions, the calls and their results, and keep the start of the
+  conversation as it was once the model has answered (some templates show the
+  system prompt only until the model's first answer). The trainer checks it
+  before loading the model, and the job fails at once, naming the row, when it
+  does not.
 - A run longer than **Max sequence length** is cut, and what follows is not
   learned. The form gives the longest run in characters and the trainer's log
   in tokens: a run of dozens of tool calls needs a long sequence, and the
