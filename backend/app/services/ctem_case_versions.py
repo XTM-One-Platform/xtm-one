@@ -1158,6 +1158,7 @@ def versions_on_assets(
     product_label: str | None,
     fixed_version: str | None,
     fixed_versions_by_platform: Mapping[str, str] | None = None,
+    platform_neutral: bool = False,
 ) -> dict[str, dict[str, Any]]:
     """Per asset name key, the versions of the case's product it runs (pure).
 
@@ -1166,9 +1167,17 @@ def versions_on_assets(
     With a fixed version known, each asset gets the worst status of its
     versions against the fix of its platform, as :func:`running_versions`
     counts it (``status_reason`` when the fix is not known for its platform).
+    *platform_neutral* (a patch case, #3885): the fixed build holds on every
+    platform, so assets of several platforms are compared with it, never
+    ``not_comparable``.
     """
     kept = [r for r in rows if matches_case(product_label, r.get("vendor"), r.get("product"))]
-    resolver = FixResolver(fixed_version, fixed_versions_by_platform, (_platform(r.get("platform")) for r in kept))
+    resolver = FixResolver(
+        fixed_version,
+        fixed_versions_by_platform,
+        (_platform(r.get("platform")) for r in kept),
+        platform_neutral=platform_neutral,
+    )
     out: dict[str, dict[str, Any]] = {}
     for row in kept:
         version = str(row.get("version") or "").strip() or UNKNOWN
@@ -1329,7 +1338,7 @@ async def _patch_assets(db: AsyncSession, case: Any, answer: dict[str, Any]) -> 
                 continue
             async with db.begin_nested():
                 found = await _read_asset_rows(db, case.organization_id, keys, names, None, getattr(case, "id", None))
-            by_asset = versions_on_assets(found, product_label=product, fixed_version=fixed)
+            by_asset = versions_on_assets(found, product_label=product, fixed_version=fixed, platform_neutral=True)
             for name, seen in by_asset.items():
                 entry = merged.setdefault(name, {"asset_id": seen.get("asset_id"), "versions": [], "sources": []})
                 entry["versions"] += [f"{product} {v}" for v in seen.get("versions") or ()]

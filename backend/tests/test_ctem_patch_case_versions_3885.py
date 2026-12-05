@@ -154,3 +154,46 @@ def test_the_exposed_assets_come_first_and_only_they_are_counted() -> None:
     shown = versions.exposed_first(answer)
     assert [a["name"] for a in shown["assets"]] == ["macbook-2", "laptop-3", "laptop-1", "laptop-4"]
     assert (shown["exposed_count"], shown["fixed_count"]) == (2, 2)
+
+
+def test_the_assets_read_compares_a_mixed_platform_patch_case_with_its_one_fix() -> None:
+    rows = [
+        {
+            "name": "laptop-1",
+            "asset_id": "a1",
+            "vendor": "Google",
+            "product": "Chrome",
+            "version": "157.0.8103.60",
+            "platform": "windows",
+            "sources": ["defender"],
+        },
+        {
+            "name": "macbook-2",
+            "asset_id": "a2",
+            "vendor": "Google",
+            "product": "Chrome",
+            "version": "157.0.8103.50",
+            "platform": "macos",
+            "sources": ["intune"],
+        },
+        {
+            "name": "laptop-3",
+            "asset_id": "a3",
+            "vendor": "Google",
+            "product": "Chrome",
+            "version": "156.0.1",
+            "platform": "windows",
+            "sources": ["defender"],
+        },
+    ]
+    neutral = versions.versions_on_assets(
+        rows, product_label="Google Chrome", fixed_version="157.0.8103.50", platform_neutral=True
+    )
+    assert {name: e["status"] for name, e in neutral.items()} == {
+        "laptop-1": "fixed",
+        "macbook-2": "fixed",
+        "laptop-3": "below_fixed",
+    }
+    assert not any("status_reason" in e for e in neutral.values())
+    strict = versions.versions_on_assets(rows, product_label="Google Chrome", fixed_version="157.0.8103.50")
+    assert strict["laptop-1"]["status"] == "not_comparable"
