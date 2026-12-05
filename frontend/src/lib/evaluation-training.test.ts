@@ -1,10 +1,16 @@
 import { describe, expect, it } from "vitest";
 import type { TrainingMetricRow } from "@/types";
 import {
+  HELD_OUT_VERDICT_FACE,
+  HELD_OUT_VERDICT_HINT,
+  HELD_OUT_VERDICT_LABEL,
+  HELD_OUT_VERDICT_TONE,
   bestValue,
   emaSmooth,
   formatDuration,
   formatMetric,
+  formatScore,
+  formatScoreDelta,
   gpuSeries,
   lastValue,
   preferenceKeys,
@@ -76,5 +82,25 @@ describe("formatting", () => {
     expect(formatMetric(0.00002)).toBe("2.00e-5");
     expect(formatMetric(1.25)).toBe("1.25");
     expect(formatMetric(1234.5)).toBe("1235");
+  });
+});
+
+describe("held-out verdict", () => {
+  it("gives every verdict a face, a tone, a label and a hint", () => {
+    for (const verdict of ["much_better", "better", "similar", "worse", "chaotic"] as const) {
+      expect(HELD_OUT_VERDICT_FACE[verdict]).toBeTruthy();
+      expect(HELD_OUT_VERDICT_TONE[verdict]).toMatch(/^text-/);
+      expect(HELD_OUT_VERDICT_LABEL[verdict]).toBeTruthy();
+      expect(HELD_OUT_VERDICT_HINT[verdict]).toBeTruthy();
+    }
+  });
+
+  it("signs a score difference and rounds it to one decimal", () => {
+    expect(formatScoreDelta(12.46)).toBe("+12.5");
+    expect(formatScoreDelta(-3)).toBe("−3");
+    expect(formatScoreDelta(0.04)).toBe("0");
+    expect(formatScoreDelta(null)).toBe("—");
+    expect(formatScore(71.25)).toBe("71.3");
+    expect(formatScore(undefined)).toBe("—");
   });
 });

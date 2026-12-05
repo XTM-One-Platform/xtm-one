@@ -340,7 +340,9 @@ The job page shows when the service was paused and resumed, and for how long.
       left empty, the experts stay frozen and only the other layers learn;
     - **Run the model repository's code** when the model ships its tokenizer
       as code (Qwen4 does); allow it only for a repository you trust;
-    - the share of entries held out for the evaluation, and the runner.
+    - the share of entries held out for the evaluation, and the runner;
+    - **Evaluate the trained model after training**, and an evaluation of the
+      dataset, to score the trained model against its base (see below).
 2. Click **Start**. The job page shows live the loss (raw and smoothed), the
    evaluation loss, the learning rate, the gradient norm, the throughput, the
    remaining time, every GPU's use, memory, temperature and power, and the
@@ -348,9 +350,26 @@ The job page shows when the service was paused and resumed, and for how long.
 3. Compare two jobs on the loss chart, or **Duplicate** a job to try other
    settings on the same split.
 
-The adapter is written on the runner. Serve it with its base model (the job page
-gives the `vllm serve` line), add the model to an integration, and run an
-evaluation on the held-out entries.
+### Check what training changed
+
+With **Evaluate the trained model after training** on, the trainer answers every
+held-out entry twice once the training ends: with the trained adapter and
+without it. The evaluation you chose scores both sets with its own metrics and
+judge, as two runs named after the job (**· fine-tuned** and **· base**). The job
+page then shows both scores and a verdict:
+
+| Verdict | When |
+|---|---|
+| 🤩 Much better | the trained model scores 10 points or more above its base, on average |
+| 🙂 Better | 2 points or more above |
+| 😐 About the same | within 2 points |
+| 🙁 Worse | 2 points or more below |
+| 😵‍💫 Chaotic | a quarter of the entries or more gained 15 points or more while a quarter or more lost as much: the average hides it, read the runs |
+
+The answers come from the model as the trainer loads it, without tools or an
+agent. To evaluate it as your agents use it, serve the adapter with its base
+model (the job page gives the `vllm serve` line), add the model to an
+integration, and run an evaluation on the held-out entries.
 
 ## Next step
 

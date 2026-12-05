@@ -33,6 +33,7 @@ import { EntityPageHeader } from "@/components/ui/entity-page-header";
 import { SearchableSelect, type SelectOption } from "@/components/ui/searchable-select";
 import { StatCard } from "@/components/ui/stat-card";
 import { useToast } from "@/components/ui/toast";
+import { HeldOutScoringCards } from "@/components/evaluation/training/HeldOutScoringCards";
 import { TrainingMetricChart } from "@/components/evaluation/training/TrainingMetricChart";
 import { glyph } from "@/components/evaluation/training/glyph";
 import { vllmServeCommand } from "@/components/evaluation/training/vllmServeCommand";
@@ -360,6 +361,8 @@ export default function EvaluationTrainingJob() {
           </div>
         </CardContent>
       </Card>
+
+      <HeldOutScoringCards scoring={job.held_out_scoring} />
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
         <StatCard icon={LOSS} label="Loss (smoothed)" value={formatMetric(smoothedLoss ?? progress.loss)} subtitle={t_i18n("raw {value}", { value: formatMetric(progress.loss) })} />

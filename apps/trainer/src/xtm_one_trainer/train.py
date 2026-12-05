@@ -249,6 +249,34 @@ def _common_args(config: TrainingConfig, has_eval: bool, dtype: Any) -> dict[str
     }
 
 
+def _answer_held_out(config: TrainingConfig, model: Any, tokenizer: Any, rows: list[dict[str, Any]]) -> str | None:
+    """Answer the held-out rows when the job asks; why it could not, else ``None``.
+
+    The adapter is saved by then: a failure here (memory, a model that cannot
+    generate) leaves the job completed and says why its entries have no answer.
+    """
+    if not config.answer_held_out or not rows:
+        return None
+    from xtm_one_trainer.answers import answer_held_out
+
+    hp = config.hyperparameters
+    emit("phase", phase="answering_held_out", entries=len(rows))
+    try:
+        answer_held_out(
+            model,
+            tokenizer,
+            rows,
+            config.method,
+            max_new_tokens=config.answer_max_new_tokens or hp["max_seq_length"],
+            batch_size=hp["per_device_train_batch_size"],
+            should_stop=lambda: _cancel_requested,
+        )
+    except Exception as exc:
+        traceback.print_exc()
+        return f"{type(exc).__name__}: {exc}"[:2000]
+    return None
+
+
 def _adapter_targets(config: TrainingConfig) -> dict[str, Any]:
     """What the adapter carries, for whoever serves it.
 
@@ -286,8 +314,12 @@ def run_training(config: TrainingConfig) -> int:
         from datasets import Dataset
         from peft import LoraConfig
 
+        held_out = list(eval_rows)
         if config.method == "sft":
             train_rows, eval_rows = _sft_rows(train_rows), _sft_rows(eval_rows)
+        else:
+            # A held-out row carries the platform's entry id, not a training column.
+            eval_rows = [{k: row[k] for k in ("prompt", "chosen", "rejected")} for row in eval_rows]
         train_ds = Dataset.from_list(train_rows)
         eval_ds = Dataset.from_list(eval_rows) if eval_rows else None
 
@@ -352,7 +384,11 @@ def run_training(config: TrainingConfig) -> int:
         )
         emit("artifact", kind="lora_adapter", path=str(adapter_dir), size_bytes=_adapter_size(adapter_dir),
              base_model=config.base_model, **targets)
-        emit("finished", status="completed")
+        answer_error = _answer_held_out(config, trainer.model, tokenizer, held_out)
+        if _cancel_requested:
+            emit("finished", status="cancelled")
+            return 0
+        emit("finished", status="completed", **({"answer_error": answer_error} if answer_error else {}))
         return 0
     except Exception as exc:
         traceback.print_exc()

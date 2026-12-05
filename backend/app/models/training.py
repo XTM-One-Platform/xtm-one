@@ -107,6 +107,15 @@ class TrainingJob(Base):
     train_rows: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     eval_rows: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
+    # Scoring the trained model on the held-out entries (#3873): the evaluation
+    # to score in (NULL: not asked; no FK, an evaluation deleted later leaves
+    # the job as it is), the answers the trainer relays per subject
+    # (``{"fine_tuned"|"base": {entry_id: {"answer", "cut"}}}``, never served
+    # to the page), and where the scoring stands (``held_out.py``).
+    evaluation_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    held_out_answers: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    held_out_scoring: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
     # Where it runs.
     runner_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("runners.id", ondelete="SET NULL"), nullable=True

@@ -17501,6 +17501,46 @@ interface TrainingProgress {
   eval_loss?: number;
 }
 
+/** How the trained model moved against its base, entry by entry (`held_out.verdict`). */
+export type HeldOutVerdict = "much_better" | "better" | "similar" | "worse" | "chaotic";
+
+interface HeldOutComparison {
+  verdict: HeldOutVerdict;
+  /** Mean of fine-tuned minus base score, in points (0-100). */
+  mean_delta: number;
+  entries: number;
+  improved: number;
+  regressed: number;
+  swings_up: number;
+  swings_down: number;
+}
+
+interface HeldOutRun {
+  id: string;
+  status: string;
+  score: number | null;
+}
+
+/** The scoring of the held-out entries in an evaluation, after training (#3873). */
+export interface HeldOutScoring {
+  status: "waiting" | "unanswered" | "scoring" | "scored" | "failed";
+  error: string | null;
+  evaluation_id: string;
+  evaluation_name: string | null;
+  entries: number;
+  answered: { fine_tuned: number; base: number };
+  cut: { fine_tuned: number; base: number };
+  runs?: { fine_tuned: HeldOutRun; base: HeldOutRun };
+  comparison?: HeldOutComparison | null;
+}
+
+/** An evaluation that scores a dataset, offered to score a job's held-out entries. */
+export interface TrainingEvaluationOption {
+  id: string;
+  name: string;
+  family: string | null;
+}
+
 export interface TrainingJob {
   id: string;
   name: string;
@@ -17527,6 +17567,8 @@ export interface TrainingJob {
   train_rows: number;
   eval_rows: number;
   eval_entry_ids: string[];
+  /** Null: the held-out entries are not scored after training. */
+  held_out_scoring: HeldOutScoring | null;
   runner_id: string | null;
   runner_name: string | null;
   runner_online: boolean;
@@ -17573,6 +17615,8 @@ export interface CreateTrainingJobRequest {
   source_run_id?: string | null;
   dpo_max_score?: number | null;
   runner_id?: string | null;
+  /** An evaluation of the dataset that scores the held-out entries after training. */
+  evaluation_id?: string | null;
 }
 
 /** One trainer log (train / eval / summary) or GPU sample of a job. */

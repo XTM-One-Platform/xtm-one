@@ -22,7 +22,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * gradient norm, every preference metric TRL logs (DPO rewards, margins,
  * accuracies, log-probabilities) and GPU utilisation, temperature and power.
  */
-import type { TrainingJobStatus, TrainingMetricRow } from "@/types";
+import type { HeldOutVerdict, TrainingJobStatus, TrainingMetricRow } from "@/types";
 
 /** TensorBoard's smoothing weight, as LLaMA-Factory's loss plot uses. */
 const DEFAULT_SMOOTHING = 0.6;
@@ -184,3 +184,54 @@ export const TRAINING_STATUS_LABEL = {
   failed: "Failed",
   cancelled: "Cancelled",
 } as const;
+
+/**
+ * How the trained model moved against its base on the held-out entries
+ * (`held_out.verdict` in the backend): the face, its tone and its words.
+ */
+export const HELD_OUT_VERDICT_FACE: Record<HeldOutVerdict, string> = {
+  much_better: "🤩",
+  better: "🙂",
+  similar: "😐",
+  worse: "🙁",
+  chaotic: "😵‍💫",
+};
+
+export const HELD_OUT_VERDICT_TONE: Record<HeldOutVerdict, string> = {
+  much_better: "text-feedback-success-primary",
+  better: "text-feedback-success-primary",
+  similar: "text-default-secondary",
+  worse: "text-feedback-error-primary",
+  chaotic: "text-feedback-warning-primary",
+};
+
+/** English ids of the verdicts, translated where drawn. @i18n-keys */
+export const HELD_OUT_VERDICT_LABEL = {
+  much_better: "Much better",
+  better: "Better",
+  similar: "About the same",
+  worse: "Worse",
+  chaotic: "Chaotic",
+} as const;
+
+/** What each verdict means, under its face. @i18n-keys */
+export const HELD_OUT_VERDICT_HINT = {
+  much_better: "Training lifted the score by 10 points or more.",
+  better: "Training lifted the score.",
+  similar: "Training barely moved the score.",
+  worse: "The trained model scores below its base.",
+  chaotic: "Many entries gained a lot while many others lost a lot: the mean hides it.",
+} as const;
+
+/** A score difference in points, signed: "+12.5", "−3", "0". */
+export function formatScoreDelta(delta: number | null | undefined): string {
+  if (delta == null || !Number.isFinite(delta)) return "—";
+  const rounded = Math.round(delta * 10) / 10;
+  if (rounded === 0) return "0";
+  return `${rounded > 0 ? "+" : "−"}${Math.abs(rounded)}`;
+}
+
+/** A run score (0-100), rounded to one decimal. */
+export function formatScore(score: number | null | undefined): string {
+  return score == null || !Number.isFinite(score) ? "—" : `${Math.round(score * 10) / 10}`;
+}
