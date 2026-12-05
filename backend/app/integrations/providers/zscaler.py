@@ -244,9 +244,14 @@ def _names(items: Any, limit: int = 5) -> str:
     return ", ".join(names[:limit]) + more
 
 
+def _list(value: Any) -> list[Any]:
+    """A JSON list, or an empty one for anything else."""
+    return value if isinstance(value, list) else []
+
+
 def _category_line(cat: dict[str, Any]) -> str:
     name = cat.get("configuredName") or cat.get("id") or "?"
-    urls = cat.get("urls") if isinstance(cat.get("urls"), list) else []
+    urls = _list(cat.get("urls"))
     kind = "custom" if cat.get("customCategory") else "predefined"
     return (
         f"- {cat.get('id', '?')}: {name} ({kind}, super category {cat.get('superCategory') or '?'}, "
@@ -291,8 +296,8 @@ def _fw_rule_line(rule: dict[str, Any]) -> str:
 
 
 def _segment_line(seg: dict[str, Any]) -> str:
-    domains = seg.get("domainNames") if isinstance(seg.get("domainNames"), list) else []
-    tcp = seg.get("tcpPortRanges") if isinstance(seg.get("tcpPortRanges"), list) else []
+    domains = _list(seg.get("domainNames"))
+    tcp = _list(seg.get("tcpPortRanges"))
     ports = ",".join(f"{tcp[i]}-{tcp[i + 1]}" for i in range(0, len(tcp) - 1, 2))
     return (
         f"- {seg.get('id', '?')}: {_trunc(seg.get('name'), 120)} "
