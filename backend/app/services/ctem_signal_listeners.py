@@ -968,7 +968,12 @@ _WIZ_EXPOSURE_WORDS = ("internet", "public", "exposed", "exposure")
 
 
 def _wiz_resource(payload: Mapping[str, Any], body: Mapping[str, Any]) -> dict[str, Any]:
-    for value in (payload.get("resource"), body.get("resource"), body.get("entitySnapshot"), body.get("vulnerableAsset")):
+    for value in (
+        payload.get("resource"),
+        body.get("resource"),
+        body.get("entitySnapshot"),
+        body.get("vulnerableAsset"),
+    ):
         if isinstance(value, dict) and value:
             return value
     return {}
@@ -988,7 +993,8 @@ def _wiz_is_exposure(body: Mapping[str, Any]) -> bool:
     """A Wiz issue that says its resource is reachable from the internet (never a threat detection)."""
     if _text(body.get("type")).upper() == "THREAT_DETECTION":
         return False
-    control = body.get("sourceRule") if isinstance(body.get("sourceRule"), dict) else {}
+    rule = body.get("sourceRule")
+    control: Mapping[str, Any] = rule if isinstance(rule, dict) else {}
     text = " ".join(_text(v).lower() for v in (body.get("title"), body.get("name"), control.get("name")))
     return any(word in text for word in _WIZ_EXPOSURE_WORDS)
 
@@ -1017,6 +1023,7 @@ def _wiz_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any] | N
     url = _text(body.get("url") or body.get("portalUrl"))
     if url:
         evidence["url"] = url
+    label: str | None
     if row.trigger_path == "new_vulnerability":
         cve = first_cve(body.get("name")) or first_cve(body.get("CVEDescription"))
         if not cve:

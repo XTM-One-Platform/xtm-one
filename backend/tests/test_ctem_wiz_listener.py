@@ -40,7 +40,13 @@ def _vuln(trigger: str = "Created", **finding) -> dict:
 def _issue(title: str, trigger: str = "Created", issue_type: str = "TOXIC_COMBINATION") -> dict:
     return {
         "trigger": {"type": trigger},
-        "issue": {"id": "iss-9", "type": issue_type, "severity": "HIGH", "status": "OPEN", "sourceRule": {"name": title}},
+        "issue": {
+            "id": "iss-9",
+            "type": issue_type,
+            "severity": "HIGH",
+            "status": "OPEN",
+            "sourceRule": {"name": title},
+        },
         "resource": dict(_RESOURCE),
     }
 
@@ -79,7 +85,13 @@ def test_a_vulnerability_finding_without_a_cve_is_nothing() -> None:
 def test_a_secret_finding_is_path_10_and_never_carries_the_secret() -> None:
     payload = {
         "trigger": {"type": "Created"},
-        "secretFinding": {"id": "sf-1", "name": "AWS key", "type": "CLOUD_KEY", "path": "/etc/app.env", "value": "AKIA..."},
+        "secretFinding": {
+            "id": "sf-1",
+            "name": "AWS key",
+            "type": "CLOUD_KEY",
+            "path": "/etc/app.env",
+            "value": "AKIA...",
+        },
         "resource": dict(_RESOURCE),
     }
     row, fields = listeners.match("wiz", "wiz_secret_finding_created", payload)
