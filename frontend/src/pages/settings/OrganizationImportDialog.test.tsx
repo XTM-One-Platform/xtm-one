@@ -1,5 +1,5 @@
 // The import stepper of Settings > Organization (#11780, #11886): section, source, filters picked from the source,
-// mapping with an example per field, preview with counts and the rows no longer in the source, then Import.
+// mapping with its fallbacks, then Import or Import and keep in sync (#3923: no preview step).
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
@@ -100,17 +100,17 @@ async function choice(key: string) {
   return card as unknown as HTMLButtonElement;
 }
 
-async function toPreview() {
+/** Section, source, filters, mapping, then the last step (#3923: no preview). */
+async function toSave() {
   fireEvent.click(await choice("assets"));
   fireEvent.click(screen.getByRole("button", { name: "Next" }));
   await choice("opencti");
   fireEvent.click(screen.getByRole("button", { name: "Next" }));
   fireEvent.click(screen.getByRole("button", { name: "Next" }));
   expect(await screen.findByTestId("org-import.mapping")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  expect(await screen.findByTestId("org-import.save")).toBeTruthy();
 }
-
-const PREVIEW = "/organization-context/import/preview";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -184,8 +184,7 @@ describe("OrganizationImportDialog (#11780)", () => {
     expect(screen.getByText("Labels")).toBeTruthy();
   });
 
-  it("maps each profile field with its OpenCTI attribute, its fallback and an example from the source", async () => {
-    post.mockResolvedValue(plan({ new: 3, updated: 0, unchanged: 0, skipped: 0 }));
+  it("maps each profile field with its OpenCTI attribute and its fallback, reading nothing from the source", async () => {
     open();
     fireEvent.click(await choice("assets"));
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
@@ -195,115 +194,60 @@ describe("OrganizationImportDialog (#11780)", () => {
     const mapping = await screen.findByTestId("org-import.mapping");
     expect(mapping.textContent).toContain("x_opencti_system_category + x_opencti_system_subcategory");
     expect(mapping.textContent).toContain("x_opencti_criticality");
-    await waitFor(() => expect(mapping.textContent).toContain("Infra team"));
-    expect(mapping.textContent).toContain("used for 1 row without a category");
     expect(screen.getByTestId("org-import.not-provided").textContent).toContain("Group");
-    // The preview is read once, when the mapping opens; "Preview" shows it.
-    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
-    await screen.findByTestId("org-import.source-total");
-    expect(post.mock.calls.filter(([path]) => path === PREVIEW)).toHaveLength(1);
+    // #3923: no preview, so nothing is posted when the mapping opens.
+    expect(post).not.toHaveBeenCalled();
   });
 
-  it("reports the rows no longer in the source, keeps them by default and removes them on demand", async () => {
-    post.mockImplementation(async (path: string, body?: unknown) => {
-      const removes = Boolean((body as { remove_gone?: boolean } | undefined)?.remove_gone);
-      if (path === PREVIEW) return plan({ new: 0, updated: 0, unchanged: 1, skipped: 0, gone: 2 });
-      return { ...plan({ new: 0, updated: 0, unchanged: 1, skipped: 0, gone: 2 }), applied: removes, version: 8 };
-    });
+  it("ends on the import step with no Preview step (#3923)", async () => {
     open();
-    await toPreview();
-    expect(await screen.findByText("2 rows are no longer in OpenCTI")).toBeTruthy();
-    expect((screen.getByRole("button", { name: "Nothing to import" }) as HTMLButtonElement).disabled).toBe(true);
+    await toSave();
+    expect(screen.getByTestId("org-import.step").textContent).toBe("Step 5 of 5: Import");
+    expect(screen.queryByRole("button", { name: "Preview" })).toBeNull();
+    expect(screen.getByTestId("org-import.save").textContent).toContain("Import reads OpenCTI whole, page by page, whatever its size.");
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("imports the source whole in one call, the removal policy picked", async () => {
+    post.mockResolvedValue({ ...plan({ new: 0, updated: 0, unchanged: 1, skipped: 0, gone: 2 }), applied: true, version: 8 });
+    open();
+    await toSave();
     fireEvent.click(document.getElementById("org-import-remove-gone") as HTMLElement);
-    fireEvent.click(await screen.findByRole("button", { name: "Import 2 rows" }));
+    fireEvent.click(screen.getByRole("button", { name: "Import" }));
     await waitFor(() =>
-      expect(post).toHaveBeenCalledWith("/organization-context/import/apply", expect.objectContaining({ remove_gone: true, based_on_version: 7 })),
+      expect(post).toHaveBeenCalledWith("/organization-context/import/apply", { section: "assets", source: "opencti", filters: {}, batch_type: "generic_asset", remove_gone: true }),
     );
-  });
-
-  it("shows the source's own count and the counts per outcome before anything is written, then imports", async () => {
-    post.mockImplementation(async (path: string) => {
-      if (path === "/organization-context/import/preview") return plan({ new: 2, updated: 0, unchanged: 0, skipped: 1 });
-      if (path === "/organization-context/import/apply") return { ...plan({ new: 2, updated: 0, unchanged: 0, skipped: 1 }), applied: true, version: 8 };
-      throw new Error(`unexpected POST ${path}`);
-    });
-    open();
-    await toPreview();
-    expect((await screen.findByTestId("org-import.source-total")).textContent).toBe("3 entities match in OpenCTI");
-    expect(screen.getByTestId("org-import.counts").textContent).toContain("Skipped1");
     expect(post).toHaveBeenCalledTimes(1);
-    expect(post).toHaveBeenCalledWith(PREVIEW, { section: "assets", source: "opencti", filters: {}, batch_type: "generic_asset" });
-    fireEvent.click(screen.getByRole("button", { name: "Import 2 rows" }));
-    await waitFor(() =>
-      expect(post).toHaveBeenCalledWith("/organization-context/import/apply", {
-        section: "assets",
-        source: "opencti",
-        filters: {},
-        batch_type: "generic_asset",
-        based_on_version: 7,
-      }),
-    );
-  });
-
-  it("says 1 entity in the singular and disables Import when nothing is new or updated", async () => {
-    post.mockResolvedValue(plan({ new: 0, updated: 0, unchanged: 1, skipped: 0 }, 1));
-    open();
-    await toPreview();
-    expect((await screen.findByTestId("org-import.source-total")).textContent).toBe("1 entity matches in OpenCTI");
-    expect((screen.getByRole("button", { name: "Nothing to import" }) as HTMLButtonElement).disabled).toBe(true);
-  });
-
-  it("draws a large count compact, the exact figure on hover", async () => {
-    post.mockResolvedValue(plan({ new: 1284, updated: 0, unchanged: 0, skipped: 0 }, 1284));
-    open();
-    await toPreview();
-    const total = await screen.findByTestId("org-import.source-total");
-    expect(total.textContent).not.toContain("1,284");
-    expect(total.querySelector("[title]")?.getAttribute("title")).toBe("1,284 entities match in OpenCTI");
-    expect(screen.queryByRole("button", { name: "Import 1,284 rows" })).toBeNull();
-  });
-
-  it("clears a failed import's error when a new preview is made", async () => {
-    post.mockImplementation(async (path: string) => {
-      if (path === "/organization-context/import/preview") return plan({ new: 2, updated: 0, unchanged: 0, skipped: 0 });
-      throw new Error("409");
-    });
-    open();
-    await toPreview();
-    fireEvent.click(await screen.findByRole("button", { name: "Import 2 rows" }));
-    expect(await screen.findByText("The import was not saved. Preview again, then import.")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Back" }));
-    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
-    await screen.findByTestId("org-import.source-total");
-    expect(screen.queryByText("The import was not saved. Preview again, then import.")).toBeNull();
   });
 
   it("imports and keeps in sync: the same source, filters and removal policy saved with the schedule picked (#11913)", async () => {
     post.mockImplementation(async (path: string) => {
-      if (path === PREVIEW) return plan({ new: 1, updated: 0, unchanged: 0, skipped: 0 });
       if (path === "/organization-context/import/apply") return { ...plan({ new: 1, updated: 0, unchanged: 0, skipped: 0 }), applied: true, version: 8 };
       if (path === "/organization-context/syncs") return { id: "s-1" };
       throw new Error(`unexpected POST ${path}`);
     });
     open();
-    await toPreview();
-    expect(await screen.findByRole("button", { name: "Import 1 row" })).toBeTruthy();
+    await toSave();
     fireEvent.click(screen.getByRole("switch", { name: "Keep in sync" }));
     expect(screen.getByTestId("org-import-sync.schedule")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Import 1 row and keep in sync" }));
+    fireEvent.click(screen.getByRole("button", { name: "Import and keep in sync" }));
     await waitFor(() =>
       expect(post).toHaveBeenCalledWith(
         "/organization-context/syncs",
         expect.objectContaining({ section: "assets", source: "opencti", filters: {}, batch_type: "generic_asset", remove_gone: false, frequency: "daily", hour: 6, minute: 0, enabled: true }),
       ),
     );
-    expect(post).toHaveBeenCalledWith("/organization-context/import/apply", expect.objectContaining({ based_on_version: 7 }));
+    expect(post).toHaveBeenCalledWith("/organization-context/import/apply", expect.objectContaining({ section: "assets", source: "opencti" }));
   });
 
-  it("saves the sync alone when nothing is new today, and never imports twice when only the sync failed", async () => {
+  it("never imports twice when only the sync failed", async () => {
     let syncCalls = 0;
+    let applyCalls = 0;
     post.mockImplementation(async (path: string) => {
-      if (path === PREVIEW) return plan({ new: 0, updated: 0, unchanged: 1, skipped: 0 });
+      if (path === "/organization-context/import/apply") {
+        applyCalls += 1;
+        return { ...plan({ new: 1, updated: 0, unchanged: 0, skipped: 0 }), applied: true, version: 8 };
+      }
       if (path === "/organization-context/syncs") {
         syncCalls += 1;
         if (syncCalls === 1) throw new Error("500");
@@ -312,13 +256,13 @@ describe("OrganizationImportDialog (#11780)", () => {
       throw new Error(`unexpected POST ${path}`);
     });
     open();
-    await toPreview();
-    fireEvent.click(await screen.findByRole("switch", { name: "Keep in sync" }));
-    fireEvent.click(screen.getByRole("button", { name: "Save the sync" }));
+    await toSave();
+    fireEvent.click(screen.getByRole("switch", { name: "Keep in sync" }));
+    fireEvent.click(screen.getByRole("button", { name: "Import and keep in sync" }));
     expect(await screen.findByTestId("org-import.sync-error")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Save the sync" }));
+    fireEvent.click(screen.getByRole("button", { name: "Import and keep in sync" }));
     await waitFor(() => expect(syncCalls).toBe(2));
-    expect(post).not.toHaveBeenCalledWith("/organization-context/import/apply", expect.anything());
+    expect(applyCalls).toBe(1);
   });
 
   it("warns on the source step that the context is shared and read with the importer's permissions (#11994)", async () => {
@@ -335,10 +279,8 @@ describe("OrganizationImportDialog (#11780)", () => {
   });
 
   it("names who the import reads as next to Import, and who the sync runs as once Keep in sync is on (#11994)", async () => {
-    post.mockResolvedValue(plan({ new: 1, updated: 0, unchanged: 0, skipped: 0 }));
     open();
-    await toPreview();
-    await screen.findByRole("button", { name: "Import 1 row" });
+    await toSave();
     await waitFor(() => expect(screen.getByTestId("org-shared-context.actor").textContent).toBe("Reads as me.admin@example.com"));
     fireEvent.click(screen.getByRole("switch", { name: "Keep in sync" }));
     // #2650: a sync of a module asks who it acts as there instead of naming the importer.
@@ -346,23 +288,15 @@ describe("OrganizationImportDialog (#11780)", () => {
     expect(screen.getAllByText("Act in OpenCTI as").length).toBeGreaterThan(0);
   });
 
-  it("reports a platform that fails, never its text, and saves nothing", async () => {
-    post.mockResolvedValue({ ...plan({ new: 0, updated: 0, unchanged: 0, skipped: 0 }), plan: { ...plan({ new: 0, updated: 0, unchanged: 0, skipped: 0 }).plan, error: "OpenCTI: upstream 502 tenant 42" } });
-    open();
-    await toPreview();
-    expect(await screen.findByText("OpenCTI could not be read. Nothing will be saved.")).toBeTruthy();
-    expect(screen.queryByText(/upstream 502/)).toBeNull();
-    expect(screen.queryByText(/^Reason:/)).toBeNull();
-  });
-
-  it("says why a source refused the read and which permission it needs (#1556, UX round 1 B1)", async () => {
+  it("says a refused import with the backend's reason and saves nothing, never '<platform> could not be read' (#1556, #3923)", async () => {
     const reason = "CrowdStrike Falcon refused the group read (HTTP 401): it needs an API client with the Host groups: Read and Hosts: Read scopes.";
-    const failed = plan({ new: 0, updated: 0, unchanged: 0, skipped: 0 });
-    post.mockResolvedValue({ ...failed, plan: { ...failed.plan, error: reason, error_reason: reason } });
+    post.mockRejectedValue(Object.assign(new Error("Request failed"), { status: 422, detail: reason }));
     open();
-    await toPreview();
-    const block = await screen.findByTestId("org-import.read-error");
-    expect(block.textContent).toContain("could not be read. Nothing will be saved.");
+    await toSave();
+    fireEvent.click(screen.getByRole("button", { name: "Import" }));
+    const block = await screen.findByTestId("org-import.apply-error");
+    expect(block.textContent).toContain("The import was not saved.");
     expect(block.textContent).toContain(`Reason: ${reason}`);
+    expect(block.textContent).not.toContain("could not be read");
   });
 });

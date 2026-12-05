@@ -1945,10 +1945,24 @@ async def asset_rows(
 
 
 async def profile_lists(
-    db: AsyncSession, organization_id: uuid.UUID, *, cap: int = 5000
+    db: AsyncSession, organization_id: uuid.UUID, *, cap: int | None = 5000
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], bool]:
-    """``(assets_exposure, asset_groups, truncated)`` built from the tables, for the readers of one release."""
-    page = await asset_rows(db, organization_id, limit=cap + 1)
+    """``(assets_exposure, asset_groups, truncated)`` built from the tables, for the readers of one release.
+
+    ``cap=None`` reads every record by keyset pages of :data:`MAX_BATCH` (an outbound sync, #3923).
+    """
+    if cap is None:
+        page: list[OrganizationAssetRecord] = []
+        after: tuple[str, uuid.UUID] | None = None
+        while True:
+            batch = await asset_rows(db, organization_id, limit=MAX_BATCH, after=after)
+            page.extend(batch)
+            if len(batch) < MAX_BATCH:
+                break
+            after = (batch[-1].name_key, batch[-1].id)
+        cap = len(page)
+    else:
+        page = await asset_rows(db, organization_id, limit=cap + 1)
     groups = list(
         (
             await db.execute(

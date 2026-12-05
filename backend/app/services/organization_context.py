@@ -1568,13 +1568,16 @@ async def agent_list_counts(db: AsyncSession, organization_id: uuid.UUID | None)
     return counts or None
 
 
-async def hydrated_profile(db: AsyncSession, row: OrganizationContextVersion | None) -> OrganizationProfile:
+async def hydrated_profile(
+    db: AsyncSession, row: OrganizationContextVersion | None, *, whole: bool = False
+) -> OrganizationProfile:
     """The profile of *row* with ``assets_exposure`` and ``asset_groups`` read from the asset records (#1543).
 
     The records are the source of truth once imported: a row API, agent or
     import write lands there and never in a profile version. Before the import
     the stored lists are the truth and are answered as they are. The lists are
-    capped at 5,000 assets (``profile_lists``), the bound the readers had.
+    capped at 5,000 assets (``profile_lists``), the bound the readers had, unless
+    *whole* asks for every record (an outbound sync pushes any estate size, #3923).
     """
     from app.services import organization_asset_records as records
     from app.services.organization_pirs import overlay_profile
@@ -1583,7 +1586,9 @@ async def hydrated_profile(db: AsyncSession, row: OrganizationContextVersion | N
     if row is None or row.organization_id is None or not await records.is_imported(db, row.organization_id):
         # The PIR fields come from the Intelligence policy once PIRs are stored (#2435).
         return await overlay_profile(db, profile) if row is not None else profile
-    asset_rows, group_rows, _truncated = await records.profile_lists(db, row.organization_id, cap=PROFILE_ASSET_CAP)
+    asset_rows, group_rows, _truncated = await records.profile_lists(
+        db, row.organization_id, cap=None if whole else PROFILE_ASSET_CAP
+    )
     assets: list[AssetEntry] = []
     for value in asset_rows:
         try:
