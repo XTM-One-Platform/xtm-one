@@ -22192,6 +22192,7 @@
   "Set by a person.": "ユーザーが設定しました。",
   "The cases recompute reads a vulnerability on your inventory software": "ケースの再計算がインベントリのソフトウェアの脆弱性を読み取る",
   "The cases recompute reads a CVE finding on one of your assets": "ケースの再計算が資産の CVE 検出結果を読み取る",
+  "The Defender asset sync reads a vulnerability on one of your devices": "Defender の資産同期がデバイスの脆弱性を読み取る",
   "Open the notifier in {platform}": "{platform} で通知先を開く",
   "Open the triggers in {platform}": "{platform} でトリガーを開く",
   "Open the playbook in {platform}": "{platform} でプレイブックを開く",
@@ -23296,5 +23297,6 @@
   "Internet-facing when the instance has a public IP, the database is publicly accessible or the load balancer is internet-facing": "インスタンスにパブリック IP がある、データベースがパブリックにアクセス可能、またはロードバランサーがインターネット向けの場合はインターネット公開",
   "The service, region, account and the resource's AWS tags": "サービス、リージョン、アカウント、およびリソースの AWS タグ",
   "The resource ARN, the key Wiz gives the same resource": "リソースの ARN。Wiz が同じリソースに付けるキー",
-  "The RDS engine with its version, the Lambda runtime": "RDS エンジンとそのバージョン、Lambda ランタイム"
+  "The RDS engine with its version, the Lambda runtime": "RDS エンジンとそのバージョン、Lambda ランタイム",
+  "Asset sync": "資産同期"
 }
