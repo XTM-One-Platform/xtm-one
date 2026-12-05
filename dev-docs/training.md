@@ -81,7 +81,11 @@ back do not.
   or rebuild it with `apps/trainer/scripts/release-build.sh <that version>
   [image]` from the release's tag; `trainer-ci.yml` runs its tests.
 - Commands: `xtm-one-trainer version`, `preflight` (CUDA, driver, GPUs, as
-  JSON) and `train --config /work/config.json`.
+  JSON) and `train --config /work/config.json`. `preflight` refuses a driver of
+  an older CUDA major version than the image's, and runs a bf16 matrix product
+  on the GPU. A driver of the same major version and an older minor one passes:
+  CUDA's minor version compatibility runs the 13.5 build of NGC 26.11 on a 580
+  driver (CUDA 13.0), and the GPU operation is what checks it holds.
 - Methods `sft` (TRL `SFTTrainer`, loss on the completion only, no packing:
   models with sparse attention or n-gram lookups do not keep packed
   conversations apart) and `dpo` (TRL `DPOTrainer`); adapters `lora` (the base
