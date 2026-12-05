@@ -334,9 +334,10 @@ def test_the_page_s_progress_and_incoming_opacity_are_the_ones_the_fixture_reads
         # render keeps them.
         "N.opacity = String(DISSOLVE_MAX * p); N.transform = `scale(${1.04 - 0.04 * e})`;",
         "if (!S.media) { P.filter = `blur(${peak * 26}px)`; N.filter = `blur(${peak * 26}px)`; }",
-        # In the preview the zoom's scene coming in waits all but transparent until its take presents a frame from the
-        # boundary (at most FRESH_MAX_MS); a render draws frame images and never waits.
-        "if (S.media && next.sources.some((s) => s.fresh)) N.opacity = PRESHOW_ALPHA;",
+        # In the preview the scene coming in over an opaque scene left (zoom, blur) waits all but
+        # transparent until its take presents a frame from the boundary (at most FRESH_MAX_MS); a render never waits.
+        "if (S.media && HOLDS_FRESH.has(tr.type) && next.sources.some((s) => s.fresh)) N.opacity = PRESHOW_ALPHA;",
+        "const HOLDS_FRESH = new Set(['zoom', 'blur']);",
         "const FRESH_MAX_MS = 220;",
     ):
         assert line in script, line

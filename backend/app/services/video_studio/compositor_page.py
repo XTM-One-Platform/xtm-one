@@ -3014,8 +3014,6 @@ function applyTransition(prev, next, sc, t) {
       // dark at +0.09..+0.17 s, 7 of 9 blinks, the outgoing take already scale-only). A render draws frame images.
       P.transform = `scale(${1 + 0.35 * e})`;
       N.transform = `scale(${1.18 - 0.18 * e})`; N.opacity = String(out3(p));
-      // Its take not yet on a frame from the boundary (`startFresh`), the scene coming in waits all but transparent.
-      if (S.media && next.sources.some((s) => s.fresh)) N.opacity = PRESHOW_ALPHA;
       if (!S.media) N.filter = `blur(${(1 - e) * 10}px)`;
       break;
     case 'blur':
@@ -3067,7 +3065,14 @@ function applyTransition(prev, next, sc, t) {
       N.opacity = String(S.media ? DISSOLVE_MAX * p : e); N.transform = `scale(${1.03 - 0.03 * e})`;
     }
   }
+  // Its take not yet on a frame from the boundary (`startFresh`), the scene coming in waits all but transparent over
+  // the scene left, which these transitions keep opaque and full frame under it (#3507, PLAYER-BLINKS on 7d211389:
+  // the hold cut the zoom's blinks from 6 to 3, the blur still dark at +0.18..+0.19 s). A render draws frame images.
+  if (S.media && HOLDS_FRESH.has(tr.type) && next.sources.some((s) => s.fresh)) N.opacity = PRESHOW_ALPHA;
 }
+// The transitions under which the scene left stays opaque and in place: a scene coming in held back shows it, never
+// the stage's background.
+const HOLDS_FRESH = new Set(['zoom', 'blur']);
 
 // The watermark leaves the stage to the cards that carry the brand - title
 // and closing cards, statements showing the logo - and comes back with the
