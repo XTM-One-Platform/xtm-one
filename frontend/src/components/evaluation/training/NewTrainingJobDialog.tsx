@@ -17,7 +17,9 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * New training job: the data (a dataset, its held-out share and seed; for DPO
  * the evaluation run whose weak answers are the rejected side), the model and
  * adapter, the hyper-parameters, and the runner. The split is frozen when the
- * job is saved (`dev-docs/training.md` > Data).
+ * job is saved (`dev-docs/training.md` > Data). With held-out entries, an
+ * evaluation of the dataset can score them after training, answered by the
+ * trained model and by its base (`dev-docs/training.md` > Held-out scoring).
  */
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -32,7 +34,7 @@ import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/components/ui/toast";
 import { useDatasets } from "@/hooks/api/useDatasetApi";
 import { useSearchRuns } from "@/hooks/api/useEvaluationApi";
-import { useCreateTrainingJob, useTrainerRunners } from "@/hooks/api/useTrainingApi";
+import { useCreateTrainingJob, useTrainerRunners, useTrainingEvaluations } from "@/hooks/api/useTrainingApi";
 import { useFormatter } from "@/i18n";
 import { formatShortDateTime } from "@/lib/utils";
 import type { TrainingAdapter, TrainingMethod } from "@/types";
@@ -110,9 +112,14 @@ export function NewTrainingJobDialog({ open, onOpenChange }: { open: boolean; on
   const [targetModules, setTargetModules] = useState("");
   const [targetParameters, setTargetParameters] = useState("");
   const [trustRemoteCode, setTrustRemoteCode] = useState(false);
+  const [scoreHeldOut, setScoreHeldOut] = useState(false);
+  const [evaluationId, setEvaluationId] = useState("");
 
   const dataset = datasets?.find((d) => d.id === datasetId);
   const runs = useSearchRuns({ dataset_version: null, limit: 200 }, open && method === "dpo");
+  const evaluations = useTrainingEvaluations(open ? datasetId : null);
+  const holdsOut = (Number(evalPercent) || 0) > 0;
+  const scoring = scoreHeldOut && holdsOut;
 
   const datasetOptions: SelectOption[] = useMemo(
     () => (datasets ?? []).map((d) => ({ value: d.id, label: d.name, description: d.family ?? undefined })),
@@ -139,11 +146,28 @@ export function NewTrainingJobDialog({ open, onOpenChange }: { open: boolean; on
         })),
     [runs.data, t_i18n],
   );
+  const evaluationOptions: SelectOption[] = useMemo(
+    () => (evaluations.data ?? []).map((e) => ({ value: e.id, label: e.name, description: e.family ?? undefined })),
+    [evaluations.data],
+  );
+  const chooseDataset = (id: string) => {
+    setDatasetId(id);
+    // An evaluation scores one dataset's entries: another dataset, another choice.
+    setEvaluationId("");
+  };
+  const toggleScoring = (on: boolean) => {
+    setScoreHeldOut(on);
+    if (on && !evaluationId && evaluationOptions.length) setEvaluationId(evaluationOptions[0].value);
+  };
 
   const submit = () => {
     // The job page cannot change the runner of a draft: it is chosen here.
     if (!name.trim() || !baseModel.trim() || !datasetId || !runnerId) {
       toast({ title: t_i18n("Name, base model, dataset and runner are required"), variant: "error" });
+      return;
+    }
+    if (scoring && !evaluationId) {
+      toast({ title: t_i18n("Choose the evaluation that scores the held-out entries"), variant: "error" });
       return;
     }
     const hyperparameters: Record<string, number> = {};
@@ -169,6 +193,7 @@ export function NewTrainingJobDialog({ open, onOpenChange }: { open: boolean; on
         lora_target_modules: names(targetModules) ?? "all-linear",
         lora_target_parameters: names(targetParameters),
         trust_remote_code: trustRemoteCode,
+        evaluation_id: scoring ? evaluationId : null,
       },
       {
         onSuccess: (job) => {
@@ -228,7 +253,7 @@ export function NewTrainingJobDialog({ open, onOpenChange }: { open: boolean; on
                 aria-label={t_i18n("Dataset")}
                 options={datasetOptions}
                 value={datasetId}
-                onValueChange={setDatasetId}
+                onValueChange={chooseDataset}
                 placeholder={t_i18n("Choose a dataset")}
                 className="w-full"
               />
@@ -246,6 +271,40 @@ export function NewTrainingJobDialog({ open, onOpenChange }: { open: boolean; on
               <Label htmlFor="training-seed">{t_i18n("Split seed")}</Label>
               <Input id="training-seed" aria-label={t_i18n("Split seed")} type="number" min={0} value={seed} onChange={(e) => setSeed(e.target.value)} />
             </div>
+            {dataset && holdsOut && (
+              <div className="space-y-2 sm:col-span-2">
+                <div className="flex items-start justify-between gap-4">
+                  <div className="space-y-0.5">
+                    <Label htmlFor="training-score-held-out">{t_i18n("Evaluate the trained model after training")}</Label>
+                    <p className="content-compact text-default-secondary">
+                      {t_i18n("The trained model and its base answer the held-out entries; an evaluation of the dataset scores both, so the job shows whether training helped.")}
+                    </p>
+                  </div>
+                  <Switch
+                    id="training-score-held-out"
+                    aria-label={t_i18n("Evaluate the trained model after training")}
+                    checked={scoreHeldOut}
+                    onCheckedChange={toggleScoring}
+                  />
+                </div>
+                {scoreHeldOut && (
+                  evaluations.isSuccess && !evaluationOptions.length ? (
+                    <p className="content-compact text-default-secondary">
+                      {t_i18n("No evaluation scores this dataset yet: create one first.")}
+                    </p>
+                  ) : (
+                    <SearchableSelect
+                      aria-label={t_i18n("Evaluation")}
+                      options={evaluationOptions}
+                      value={evaluationId}
+                      onValueChange={setEvaluationId}
+                      placeholder={evaluations.isLoading ? t_i18n("Loading") : t_i18n("Choose an evaluation")}
+                      className="w-full"
+                    />
+                  )
+                )}
+              </div>
+            )}
             {method === "dpo" && (
               <>
                 <div className="space-y-1.5">

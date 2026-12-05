@@ -129,4 +129,6 @@ def trainer_config(job: Any) -> dict[str, Any]:
         "lora_target_parameters": job.lora_target_parameters or None,
         "trust_remote_code": bool(job.trust_remote_code),
         "hyperparameters": dict(job.hyperparameters or {}),
+        # Answer the held-out entries once trained, for an evaluation to score (#3873).
+        "answer_held_out": bool(getattr(job, "evaluation_id", None) and job.eval_entry_ids),
     }

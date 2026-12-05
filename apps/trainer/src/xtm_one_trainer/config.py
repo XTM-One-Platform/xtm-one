@@ -70,6 +70,11 @@ class TrainingConfig:
     # Run the model repository's own Python (tokenizer, processor, model code).
     # Off unless the job asks: some checkpoints ship a tokenizer that needs it.
     trust_remote_code: bool = False
+    # After saving the adapter, answer every held-out entry twice, with the
+    # adapter and with the base model alone, for the platform to score both.
+    answer_held_out: bool = False
+    # Most tokens an answer may have; null: the job's max_seq_length.
+    answer_max_new_tokens: int | None = None
     bf16: bool = True
     gradient_checkpointing: bool = True
     hyperparameters: dict[str, Any] = field(default_factory=dict)
@@ -139,6 +144,12 @@ def parse_config(data: dict[str, Any]) -> TrainingConfig:
     trust = data.get("trust_remote_code", False)
     if not isinstance(trust, bool):
         raise ConfigError("trust_remote_code: true or false")
+    answer = data.get("answer_held_out", False)
+    if not isinstance(answer, bool):
+        raise ConfigError("answer_held_out: true or false")
+    max_new = data.get("answer_max_new_tokens")
+    if max_new is not None and (isinstance(max_new, bool) or not isinstance(max_new, int) or not 1 <= max_new <= 131072):
+        raise ConfigError("answer_max_new_tokens: an integer from 1 to 131072, or null")
     known = {f for f in TrainingConfig.__dataclass_fields__}
     unknown = sorted(set(data) - known)
     if unknown:
@@ -149,6 +160,8 @@ def parse_config(data: dict[str, Any]) -> TrainingConfig:
     values["lora_target_modules"] = targets
     values["lora_target_parameters"] = parameters
     values["trust_remote_code"] = trust
+    values["answer_held_out"] = answer
+    values["answer_max_new_tokens"] = max_new
     values["hyperparameters"] = resolve_hyperparameters(data.get("hyperparameters"))
     return TrainingConfig(**values)
 

@@ -27,6 +27,7 @@ import { saveBlobAs } from "@/lib/utils";
 import type {
   CreateTrainingJobRequest,
   TrainerComponent,
+  TrainingEvaluationOption,
   TrainingJob,
   TrainingMetricRow,
 } from "@/types";
@@ -34,6 +35,8 @@ import type {
 const BASE = "/evaluation-training";
 /** How often a live job, and the trainer list while an install runs, are read. */
 const TRAINING_POLL_MS = 2_000;
+/** How often a finished job is read while an evaluation scores its held-out answers. */
+const SCORING_POLL_MS = 10_000;
 
 export function isLiveTrainingJob(job: Pick<TrainingJob, "status"> | undefined | null): boolean {
   return job?.status === "queued" || job?.status === "running";
@@ -47,12 +50,31 @@ export function useTrainingJobs() {
   });
 }
 
+/** The evaluation scores the held-out answers a finished job sent (#3873). */
+function isScoringHeldOut(job: Pick<TrainingJob, "status" | "held_out_scoring"> | undefined | null): boolean {
+  return !isLiveTrainingJob(job) && job?.held_out_scoring?.status === "scoring";
+}
+
 export function useTrainingJob(id: string) {
   return useQuery<TrainingJob>({
     queryKey: ["training-job", id],
     queryFn: () => api.get(`${BASE}/jobs/${id}`),
     enabled: !!id,
-    refetchInterval: (query) => (isLiveTrainingJob(query.state.data) ? TRAINING_POLL_MS : false),
+    refetchInterval: (query) =>
+      isLiveTrainingJob(query.state.data)
+        ? TRAINING_POLL_MS
+        : isScoringHeldOut(query.state.data)
+          ? SCORING_POLL_MS
+          : false,
+  });
+}
+
+/** The evaluations that score a dataset: where a job's held-out entries can be scored. */
+export function useTrainingEvaluations(datasetId: string | null | undefined) {
+  return useQuery<TrainingEvaluationOption[]>({
+    queryKey: ["training-evaluations", datasetId],
+    queryFn: () => api.get(`${BASE}/evaluations?dataset_id=${encodeURIComponent(datasetId ?? "")}`),
+    enabled: !!datasetId,
   });
 }
 

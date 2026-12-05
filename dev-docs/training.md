@@ -126,7 +126,9 @@ back do not.
   train / eval / summary, `step`, `values`, `epoch`, `percentage`,
   `elapsed_s`, `remaining_s`, `throughput_tokens_s`, `total_tokens`, VRAM),
   `gpu` (NVML samples: utilisation, memory, temperature, power), `artifact`,
-  `finished`. Non-finite numbers are sent as `null`. The runner rewrites an
+  `answer` (one held-out entry answered: `subject` `fine_tuned` or `base`,
+  `entry`, `answer`, `prompt_tokens`, `answer_tokens`, `cut`), `finished`
+  (`answer_error` when the answers failed after a good training). Non-finite numbers are sent as `null`. The runner rewrites an
   `artifact` path under `/work` to the same file in the job's directory on the
   machine: the container is gone once the job ends.
 - SIGTERM stops the training at the next step; the adapter is not written.
@@ -213,6 +215,38 @@ when the job is created.
   silent for `TRAINING_STALE_AFTER_SECONDS` (default 900), is marked failed by
   the scheduler sweep (`stale_job_sweep`) and when the job is read.
 
+## Held-out scoring
+
+A job can name an evaluation that scores its dataset (`evaluation_id`, set at
+creation or on a draft, kept by Duplicate; the picker lists
+`GET /evaluations?dataset_id=`). It then needs held-out entries. The model is
+never served for it: the runner is pull-only, so the trainer answers and the
+platform scores.
+
+- The trainer config carries `answer_held_out: true`. Each eval row carries the
+  `id` of its dataset entry. After the adapter is saved, while the model is
+  loaded, the trainer answers every held-out row twice: with the adapter
+  (`fine_tuned`) and with it disabled (`base`). The prompt is the row's own
+  conversation without its answer (SFT) or its `prompt` (DPO), through the chat
+  template; decoding is greedy, batched (at most 8), up to
+  `answer_max_new_tokens` (default `max_seq_length`). Each answer is an `answer`
+  event (`held_out_answers` on the job, 200 000 characters at most each). A
+  failure there leaves the training completed and is reported as
+  `answer_error`; a cancel stops it.
+- When the job completes with both sets, `held_out.import_held_out` imports
+  them into the evaluation as two `imported_answers` subjects,
+  "<job> · fine-tuned" and "<job> · base" (reused by a later job of the same
+  name), labelled with the base model; the existing rescore scores them with the
+  evaluation's metrics and judge. Entries are matched by their dataset entry in
+  the evaluation's pinned version. The same family checks as a launch apply.
+- `held_out_scoring` on the job: `waiting`, then `scoring` (both run ids),
+  `scored` once both runs complete, `unanswered` (the job failed, was cancelled,
+  or sent no full answer set) or `failed` (refused import, failed run).
+- **Verdict** (`held_out.verdict`), on the entries both runs scored (0-100):
+  `chaotic` when at least 25 % gained 15 points or more AND at least 25 % lost
+  15 or more; otherwise by the mean difference: `much_better` ≥ 10,
+  `better` ≥ 2, `worse` ≤ −2, else `similar`.
+
 ## UI
 
 `/evaluations/training` lists the jobs; `/evaluations/training/trainers` shows
@@ -230,6 +264,10 @@ the trainer on each runner (Check, Install / Update, Roll back, auto-update);
   adapter path with the `vllm serve --enable-lora` line that serves it (the 3D
   MoE LoRA format, `--trust-remote-code` and `--max-lora-rank` when the job
   needs them), the configuration.
+- With held-out scoring, a card with both scores (links to the evaluation and
+  its runs) and a verdict card: 🤩 much better, 🙂 better, 😐 about the same,
+  🙁 worse, 😵‍💫 chaotic, with the mean difference. A finished job is read
+  every 10 seconds while the evaluation scores.
 
 The page polls a live job every 2 seconds and reads the metrics incrementally
 (`?after_id=`).
@@ -245,6 +283,7 @@ The page polls a live job every 2 seconds and reads the metrics incrementally
 | POST | `/jobs/{id}/start`, `/cancel`, `/duplicate` | |
 | GET | `/jobs/{id}/metrics?after_id=` | metric rows after an id |
 | GET | `/jobs/{id}/data/{train\|eval}` | the JSONL the runner trains on |
+| GET | `/evaluations?dataset_id=` | the evaluations that score a dataset (held-out scoring) |
 | GET | `/release` | the expected trainer release |
 | GET | `/runners` | each runner's trainer state |
 | POST | `/runners/{id}/inspect`, `/install`, `/rollback` | trainer commands |
@@ -268,6 +307,6 @@ reports the jobs it was given.
 ## Not in this version
 
 Full fine-tuning (only LoRA / QLoRA adapters), multi-node training, merging
-the adapter into the base weights, and evaluating the adapter automatically
-(serve it with vLLM, register the model, then run an evaluation on the held-out
-entries).
+the adapter into the base weights, and evaluating the adapter served
+(through vLLM, with tools or agents): the held-out scoring above asks the bare
+model, as the trainer loads it.

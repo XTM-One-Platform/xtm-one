@@ -39,6 +39,7 @@ from app.models.training import (
     TrainingJob,
     TrainingJobMetric,
 )
+from app.services.evaluation.training import held_out
 from app.services.evaluation.training.component import can_start_jobs, dispatch
 from app.services.evaluation.training.config import trainer_config
 from app.services.runners import is_runner_online
@@ -253,15 +254,23 @@ def _apply_event(db: AsyncSession, job: TrainingJob, event: dict[str, Any], now:
         db.add(TrainingJobMetric(job_id=job.id, kind="gpu", step=None, data={"gpus": gpus}, created_at=now))
     elif kind == "artifact":
         job.artifact = {k: event.get(k) for k in _ARTIFACT_FIELDS if k in event}
+    elif kind == "answer":
+        held_out.record_answer(job, event)
     elif kind == "finished":
         if isinstance(event.get("error"), str) and event["error"]:
             job.error = event["error"][:4000]
+        if isinstance(event.get("answer_error"), str) and event["answer_error"] and job.evaluation_id:
+            job.held_out_scoring = {**(job.held_out_scoring or {}), "answer_error": event["answer_error"][:2000]}
 
 
-async def ingest_report(db: AsyncSession, job: TrainingJob, body: dict[str, Any]) -> None:
-    """Apply one runner report (``training/jobs/{id}/events``). The caller commits."""
+async def ingest_report(db: AsyncSession, job: TrainingJob, body: dict[str, Any]) -> bool:
+    """Apply one runner report (``training/jobs/{id}/events``). The caller commits.
+
+    ``True`` when the report ended the job and staged the scoring of its
+    held-out answers: the caller wakes the orchestration once committed.
+    """
     if job.status in TRAINING_TERMINAL_STATUSES or job.status == "draft":
-        return
+        return False
     now = _now()
     job.last_event_at = now
     events = [e for e in (body.get("events") or [])[:MAX_EVENTS_PER_REPORT] if isinstance(e, dict)]
@@ -287,6 +296,9 @@ async def ingest_report(db: AsyncSession, job: TrainingJob, body: dict[str, Any]
         job.phase = None
         if component is not None and component.running_job_id == job.id:
             component.running_job_id = None
+        answer_error = (job.held_out_scoring or {}).get("answer_error")
+        return await held_out.import_held_out(db, job, answer_error)
+    return False
 
 
 async def reconcile(db: AsyncSession, job: TrainingJob, now: datetime | None = None) -> bool:

@@ -151,25 +151,33 @@ async def _rejected_answers(db: AsyncSession, run_id: uuid.UUID, max_score: floa
 
 
 async def build_rows(db: AsyncSession, job: TrainingJob, split: str) -> list[dict[str, Any]]:
-    """The rows of one split (``train`` or ``eval``) of a job."""
+    """The rows of one split (``train`` or ``eval``) of a job.
+
+    A held-out row names its entry (``id``, the frozen entry's id): the
+    trainer's answers to it come back under that id, to be scored in an
+    evaluation (#3873). The trainer reads the row's own fields only.
+    """
     ids = list(job.train_entry_ids if split == "train" else job.eval_entry_ids)
     entries = await _entries(db, ids)
     if job.method == "sft":
-        return [sft_row(job.system_prompt, job.dataset_family, e) for e in entries]
-    if job.source_run_id is None:
-        raise TrainingDataError("A DPO job needs an evaluation run whose answers are the rejected side.")
-    rejected = await _rejected_answers(
-        db, job.source_run_id, job.dpo_max_score if job.dpo_max_score is not None else DEFAULT_DPO_MAX_SCORE
-    )
-    rows = []
-    for entry in entries:
-        answer = rejected.get(str(entry.id))
-        if answer is None:
-            continue
-        if target_text(job.dataset_family, answer) == target_text(job.dataset_family, entry.expected_answer):
-            continue
-        rows.append(dpo_row(job.system_prompt, job.dataset_family, entry, answer))
-    return rows
+        pairs = [(e, sft_row(job.system_prompt, job.dataset_family, e)) for e in entries]
+    else:
+        if job.source_run_id is None:
+            raise TrainingDataError("A DPO job needs an evaluation run whose answers are the rejected side.")
+        rejected = await _rejected_answers(
+            db, job.source_run_id, job.dpo_max_score if job.dpo_max_score is not None else DEFAULT_DPO_MAX_SCORE
+        )
+        pairs = []
+        for entry in entries:
+            answer = rejected.get(str(entry.id))
+            if answer is None:
+                continue
+            if target_text(job.dataset_family, answer) == target_text(job.dataset_family, entry.expected_answer):
+                continue
+            pairs.append((entry, dpo_row(job.system_prompt, job.dataset_family, entry, answer)))
+    if split == "eval":
+        return [{"id": str(entry.id), **row} for entry, row in pairs]
+    return [row for _, row in pairs]
 
 
 def to_jsonl(rows: list[dict[str, Any]]) -> bytes:

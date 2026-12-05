@@ -47,6 +47,7 @@ from app.models.training import TrainingComponent, TrainingJob, TrainingJobMetri
 from app.models.user import User
 from app.services.audit import log_audit
 from app.services.evaluation.training import component as components
+from app.services.evaluation.training import held_out
 from app.services.evaluation.training import jobs as job_service
 from app.services.evaluation.training.config import (
     TrainingConfigError,
@@ -93,6 +94,8 @@ class TrainingJobCreate(BaseModel):
     source_run_id: uuid.UUID | None = None
     dpo_max_score: float | None = Field(default=None, ge=0.0, le=100.0)
     runner_id: uuid.UUID | None = None
+    # Score the trained model on the held-out entries in this evaluation (#3873).
+    evaluation_id: uuid.UUID | None = None
 
 
 class TrainingJobUpdate(BaseModel):
@@ -106,6 +109,7 @@ class TrainingJobUpdate(BaseModel):
     trust_remote_code: bool | None = None
     hyperparameters: dict[str, Any] | None = None
     runner_id: uuid.UUID | None = None
+    evaluation_id: uuid.UUID | None = None
 
 
 class ComponentUpdate(BaseModel):
@@ -132,7 +136,22 @@ async def _job(db: AsyncSession, job_id: uuid.UUID, *, lock: bool = False) -> Tr
 async def _serialize(db: AsyncSession, job: TrainingJob) -> dict[str, Any]:
     runner = await db.get(Runner, job.runner_id) if job.runner_id else None
     dataset_name = await db.scalar(select(Dataset.name).where(Dataset.id == job.dataset_id)) if job.dataset_id else None
-    return job_service.serialize_job(job, runner=runner, dataset_name=dataset_name)
+    return {
+        **job_service.serialize_job(job, runner=runner, dataset_name=dataset_name),
+        "held_out_scoring": await held_out.summary(db, job),
+    }
+
+
+async def _ask_held_out_scoring(db: AsyncSession, job: TrainingJob, evaluation_id: uuid.UUID | None) -> None:
+    """Set the evaluation the job's held-out entries are scored in, or clear it."""
+    if evaluation_id is not None:
+        if not job.eval_entry_ids:
+            raise _bad_request(ValueError("The job holds no entry out: raise the held-out share to score it."))
+        try:
+            await held_out.check_evaluation(db, evaluation_id, job.dataset_id)
+        except held_out.HeldOutError as exc:
+            raise _bad_request(exc) from exc
+    held_out.ask(job, evaluation_id)
 
 
 async def _runner(db: AsyncSession, runner_id: uuid.UUID) -> Runner:
@@ -219,6 +238,8 @@ async def create_job(body: TrainingJobCreate, user: User = Depends(require_admin
         job.eval_rows = len(await build_rows(db, job, "eval"))
     except TrainingDataError as exc:
         raise _bad_request(exc) from exc
+    if body.evaluation_id is not None:
+        await _ask_held_out_scoring(db, job, body.evaluation_id)
     if job.train_rows == 0:
         raise _bad_request(
             ValueError(
@@ -283,6 +304,8 @@ async def update_job(
         if body.runner_id is not None:
             await _runner(db, body.runner_id)
         job.runner_id = body.runner_id
+    if "evaluation_id" in fields:
+        await _ask_held_out_scoring(db, job, body.evaluation_id)
     await log_audit(
         db, user=user, action="update", entity_type="training_job", entity_id=str(job.id),
         entity_name=job.name, summary=f"Updated training job '{job.name}'",
@@ -364,6 +387,7 @@ async def duplicate_job(job_id: uuid.UUID, user: User = Depends(require_admin), 
             )
         },
     )
+    held_out.ask(copy, source.evaluation_id)
     db.add(copy)
     await db.flush()
     await log_audit(
@@ -373,6 +397,17 @@ async def duplicate_job(job_id: uuid.UUID, user: User = Depends(require_admin), 
     await db.commit()
     await db.refresh(copy)
     return await _serialize(db, copy)
+
+
+@router.get("/evaluations")
+async def evaluations_for_dataset(
+    dataset_id: uuid.UUID, user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)
+):
+    """The evaluations a job on this dataset can be scored in: those that score the dataset."""
+    return [
+        {"id": str(e.id), "name": e.name, "family": e.family}
+        for e in await held_out.evaluations_for_dataset(db, dataset_id)
+    ]
 
 
 @router.get("/jobs/{job_id}/metrics")
@@ -527,8 +562,13 @@ async def report_job_events(
 ):
     _require_runners()
     job = await _runner_job(db, runner, job_id, lock=True)
-    await job_service.ingest_report(db, job, body)
+    staged = await job_service.ingest_report(db, job, body)
     await db.commit()
+    if staged:
+        from app.services.orchestration_engine import notify_orchestration_wake
+
+        # The held-out answers' scoring is staged: start it now, not at the next sweep.
+        await notify_orchestration_wake()
     return {"ok": True, "status": job.status}
 
 

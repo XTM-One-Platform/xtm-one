@@ -74,6 +74,9 @@ def test_defaults_fill_every_hyperparameter():
         ({"lora_target_parameters": []}, "lora_target_parameters"),
         ({"lora_target_parameters": "mlp.experts"}, "lora_target_parameters"),
         ({"trust_remote_code": "yes"}, "trust_remote_code"),
+        ({"answer_held_out": 1}, "answer_held_out"),
+        ({"answer_max_new_tokens": 0}, "answer_max_new_tokens"),
+        ({"answer_max_new_tokens": True}, "answer_max_new_tokens"),
         ({"base_model": " "}, "base_model"),
     ],
 )
@@ -224,3 +227,77 @@ def test_a_tokenizer_already_following_the_contract_is_unchanged():
     tokenizer = _follow_chat_template_contract(Standard())
     assert tokenizer.apply_chat_template([{"role": "user", "content": "x"}], return_dict=True) == {"input_ids": [5, 6, 7]}
     assert tokenizer.apply_chat_template([{"role": "user", "content": "x"}]) == [5, 6, 7]
+
+
+def test_held_out_answers_are_off_unless_asked():
+    config = parse_config(_config())
+    assert config.answer_held_out is False and config.answer_max_new_tokens is None
+    asked = parse_config(_config(answer_held_out=True, answer_max_new_tokens=512))
+    assert asked.answer_held_out is True and asked.answer_max_new_tokens == 512
+
+
+def test_a_held_out_row_is_asked_what_comes_before_its_answer():
+    from xtm_one_trainer.answers import (
+        answer_length,
+        batches,
+        entry_key,
+        left_pad,
+        prompt_messages,
+    )
+
+    system = {"role": "system", "content": "s"}
+    user = {"role": "user", "content": "q"}
+    sft = {"id": "e-1", "messages": [system, user, {"role": "assistant", "content": "a"}]}
+    assert prompt_messages(sft, "sft") == [system, user]
+    assert prompt_messages({"prompt": [user], "chosen": [], "rejected": []}, "dpo") == [user]
+    assert entry_key(sft, 3) == "e-1"
+    assert entry_key({"messages": []}, 3) == "3"
+    assert left_pad([[5, 6, 7], [8]], 0) == ([[5, 6, 7], [0, 0, 8]], [[1, 1, 1], [0, 0, 1]])
+    assert answer_length([4, 9, 2, 0, 0], {2, 0}) == 2
+    assert answer_length([4, 9], {2}) == 2
+    assert [len(b) for b in batches(list(range(10)), 4)] == [4, 4, 2]
+
+
+def test_every_held_out_row_is_answered_by_the_fine_tuned_model_then_its_base(monkeypatch, capsys):
+    import contextlib
+
+    from xtm_one_trainer import answers
+
+    class Model:
+        adapter_on = True
+
+        def eval(self):
+            return self
+
+        @contextlib.contextmanager
+        def disable_adapter(self):
+            self.adapter_on = False
+            yield
+            self.adapter_on = True
+
+    class Tokenizer:
+        def apply_chat_template(self, messages, tokenize, add_generation_prompt):
+            assert tokenize and add_generation_prompt
+            return [1] * len(messages[-1]["content"])
+
+    model = Model()
+
+    def fake_generate(model_, tokenizer, prompts, max_new_tokens):
+        who = "tuned" if model_.adapter_on else "base"
+        return [(f"{who}:{len(p)}", 4 if who == "tuned" else max_new_tokens) for p in prompts]
+
+    monkeypatch.setattr(answers, "_generate", fake_generate)
+    rows = [{"id": f"e{i}", "messages": [{"role": "user", "content": "x" * (i + 1)},
+                                           {"role": "assistant", "content": "a"}]} for i in range(3)]
+    count = answers.answer_held_out(model, Tokenizer(), rows, "sft", max_new_tokens=8, batch_size=2,
+                                    should_stop=lambda: False)
+    assert count == 6
+    events = [parse_event(line) for line in capsys.readouterr().out.splitlines()]
+    assert [(e["subject"], e["entry"], e["answer"]) for e in events] == [
+        ("fine_tuned", "e0", "tuned:1"), ("fine_tuned", "e1", "tuned:2"), ("fine_tuned", "e2", "tuned:3"),
+        ("base", "e0", "base:1"), ("base", "e1", "base:2"), ("base", "e2", "base:3"),
+    ]
+    assert [e["cut"] for e in events] == [False, False, False, True, True, True]
+    # A cancel stops at the next batch.
+    assert answers.answer_held_out(model, Tokenizer(), rows, "sft", max_new_tokens=8, batch_size=2,
+                                   should_stop=lambda: True) == 0

@@ -40,6 +40,7 @@ EVENT_TYPES = frozenset(
         "metric",  # one trainer log: train or eval values at a step
         "gpu",  # one sample of every visible GPU
         "artifact",  # the saved adapter
+        "answer",  # one held-out entry answered, by the fine-tuned model or its base
         "finished",  # completed, cancelled or failed
     }
 )
