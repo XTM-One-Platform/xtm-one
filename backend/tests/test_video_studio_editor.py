@@ -69,13 +69,14 @@ def test_the_compositor_plays_media_in_preview_and_frames_in_a_render():
     assert "currentTime" not in wake
     # The last moments before its scene a take is held on its first frame, paused, and played from the boundary by
     # `drive` (#3507, PLAYER-JITTER repeatAt on 7d7ea9e0: the takes seeked 0.12 s ahead and preplayed cost the scene
-    # left 185 late frames in 24 attempts, the takes held on their first frame 55); seeked again only when a warm-up
-    # left it off that frame, never played ahead of the clock (b27c0f41), never played and paused back (e57de62e).
+    # left 185 late frames in 24 attempts, the takes held on their first frame 55); seeked to it whatever the warm-up
+    # left (skipped within a tolerance on f63a724f, the takes came on ahead of the clock: backward 5 to 141), never
+    # played ahead of the clock (b27c0f41), never played and paused back (e57de62e).
     assert "PREPLAY_S" not in js
     start = js.index("source.preroll = (lead) => {")
     preroll = js[start : js.index("return source;", start)]
     assert "if (lead > PREROLL_S) return;" in preroll
-    assert "if (!source.seeked || off < -0.02 || off > 0.25) video.currentTime = first;" in preroll
+    assert "video.currentTime = first;" in preroll and "off <" not in preroll
     assert "source.seeked = true;" in preroll and "source.holdAt = null;" in preroll
     assert "video.play()" not in preroll and "video.pause()" not in preroll
     assert "source.holdAt ?? first" in js

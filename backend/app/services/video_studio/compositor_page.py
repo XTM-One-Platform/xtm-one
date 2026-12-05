@@ -805,9 +805,11 @@ function readAhead(source, first) {
     }).catch(settle);
     setTimeout(settle, WAKE_MAX_MS);
   };
-  // `lead`: the seconds before its scene. Once per approach, every take is held on `first`, paused, and `drive` plays
-  // it from the boundary. It is moved only when a warm-up left it off that frame (the tolerance of `prime`): a take on
-  // its first frame is not seeked again. Seeked 0.12 s before `first` and played from there, its seek decoded
+  // `lead`: the seconds before its scene. Once per approach, every take is seeked to `first` and held there, paused,
+  // and `drive` plays it from the boundary. The seek is made whatever the warm-up left: kept only when off by more than
+  // the tolerance of `prime` (f63a724f), the takes a warm-up left a few frames past `first` came on ahead of the clock
+  // (seeks 0 to 92, backward 5 to 141, blinks 2 to 15 of 24 attempts; #3507, PLAYER-JITTER). Seeked 0.12 s before
+  // `first` and played from there, its seek decoded
   // from the keyframe before while the scene left was playing, and the scene left presented its frames late through the
   // boundary: the takes preplayed on 7d7ea9e0 cost 185 outgoing late frames, the ones held on their first frame 55
   // (#3507, PLAYER-JITTER repeatAt, 24 attempts). Played from PREROLL_S ahead (d06cc2cf) it repeated 2.0 frames per
@@ -821,8 +823,7 @@ function readAhead(source, first) {
     if (now - source.prerollAt < WAKE_EVERY_MS) return;
     source.prerollAt = now;
     source.holdAt = null;
-    const off = video.currentTime - first;
-    if (!source.seeked || off < -0.02 || off > 0.25) video.currentTime = first;
+    video.currentTime = first;
     source.seeked = true;
   };
   return source;
