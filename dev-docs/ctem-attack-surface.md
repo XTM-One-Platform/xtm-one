@@ -254,6 +254,35 @@ no `previous_pass_at` (raised before this rule), with the verdict
 `false_positive` and reason code `partial_previous_read`. The hosts stay in the
 baseline; a signal that opened a case is left to the case step.
 
+A provider added to the policy (#3950): a port of a known host is new only when at
+least one read that reports it (`Observation.port_reads`, kept per port by
+`merge_observations`) was complete in the previous pass; a port only reads absent
+or incomplete before report (the provider just added, a scope read for the first
+time) joins the baseline silently, counted in the pass as `new_port_withheld` and
+`new_port_withheld_by_reason`. Port findings carry `port_reads` and
+`previous_pass_at`. Rollback of a pass raised before this rule:
+`POST /api/v1/ctem-signals/attack-surface/rollback-provider-added` with
+`{"dry_run": false}` (administrators; `dry_run` true by default; `pass_at` names
+the pass, else the latest pass whose provider set grew) discards every drift and
+new-exposure signal that pass first raised (reason code `provider_added_pass`,
+`confirmed` ones the paced opener had not opened included) and closes the cases
+they opened as `not_relevant` once no other open member holds them, cancelling
+their pending gates and timers. The baseline keeps the hosts and ports.
+
+Per-pass cap (#3950): one pass sends at most `CTEM_SURFACE_PASS_SIGNAL_CAP`
+(default 100; 0 or less: no cap) drift and new-exposure findings to the gate,
+ranked declared assets' new exposure first, then new hosts, then ports and crypto
+changes of undeclared hosts. The rest are recorded held: on the watchlist with
+reason code `pass_cap_held`, no gate run, no case opened, their keys held on the
+baseline. The pass record counts them (`pass_cap`, `pass_cap_held`,
+`pass_cap_held_by_path`, `pass_cap_held_hosts`). An administrator reviews them as
+one batch: `POST /api/v1/ctem-signals/attack-surface/release-pass-held` with
+`{"dry_run": false}` puts them back to `new` for the scheduled drain, and the
+cases the gate confirms open through the paced opener (`CTEM_CASE_OPEN_PER_MINUTE`,
+#2570) with decision grouping as usual (a P1 case whose SLA ends within 72 hours
+keeps its own card, `ctem_decision_groups.NEAR_SLA`); the rollback above
+discards them instead.
+
 Baseline re-raise (#2969): `POST /api/v1/ctem-signals/attack-surface/reraise-baseline`
 with `{"dry_run": false}` (administrators; `dry_run` true by default answers the
 hosts) raises as a path 7 drift, dated now, every baseline host the latest
