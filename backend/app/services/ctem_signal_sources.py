@@ -179,6 +179,13 @@ PATH_SOURCES: dict[str, tuple[Source, ...]] = {
             name="vulnerability",
             default_on=False,
         ),
+        # #3925 S3b: the polled side of the same findings (``ctem_wiz_findings``), off until switched on.
+        Source(
+            "wiz",
+            "cases_reader",
+            "A scheduled read of Wiz finds a vulnerability finding on a cloud workload",
+            default_on=False,
+        ),
     ),
     "relevant_threat": (
         Source("opencti", "listener", "An intrusion set, threat actor, campaign or malware is created or updated"),

@@ -195,6 +195,19 @@ async def _attack_surface(_deadline: float) -> None:
             logger.info("CTEM attack surface pass: %s", counts)
 
 
+async def _wiz_findings(_deadline: float) -> None:
+    """#3925 S3b: Wiz vulnerability findings read on a schedule, off until its source is switched on."""
+    from app.core.database import async_session
+    from app.services import ctem_wiz_findings
+
+    if await _paused():
+        return
+    async with async_session() as db:
+        counts = await ctem_wiz_findings.scheduled_pass(db)
+        if counts:
+            logger.info("CTEM Wiz findings pass: %s", counts)
+
+
 async def _evidence_health(_deadline: float) -> None:
     """CTEM-28: evidence decay and blind spots from OpenCRQ, opt-in, its own cadence."""
     from app.core.database import async_session
@@ -260,6 +273,7 @@ PASSES: tuple[tuple[str, Pass], ...] = (
     ("case sweep", _case_sweep),
     ("cases recompute", _cases_refresh),
     ("attack surface", _attack_surface),
+    ("wiz findings", _wiz_findings),
     ("evidence health", _evidence_health),
     ("inventory evaluation", _inventory_evaluation),
     ("ticketing sync", _ticketing_sync),
