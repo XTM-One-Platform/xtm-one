@@ -162,6 +162,10 @@ class CtemCase(Base):
     owner_group_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("groups.id", ondelete="SET NULL"), nullable=True
     )
+    #: What the owner routing last saw (``ctem_case_owner.routed_mark``): the routing version, and for a case
+    #: routed to a fallback the fingerprint of its organization's owner texts. The sweep routes the case again
+    #: only when the mark no longer matches; ``None`` before the first routing.
+    owner_routed: Mapped[str | None] = mapped_column(String(40), nullable=True)
     due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     accepted_reason: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     accepted_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
