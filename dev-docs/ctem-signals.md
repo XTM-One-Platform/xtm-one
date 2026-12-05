@@ -235,15 +235,17 @@ resource's graph id (the Wiz inventory row's external id, #3938), its cloud id
 `deleted` delivery closes the members the finding or issue id opened and records
 nothing; an unsigned delivery closes nothing.
 
-The polled side (#3925 S3b, `services/ctem_wiz_findings.py`): the source
-`wiz:cases_reader` on path 1, off by default, reads the open and resolved
-vulnerability findings every 6 hours (`vulnerabilityFindings`, the query of
-`list_wiz_vulnerability_findings`) with the first connected Wiz integration, read as
-its owner, in the CTEM background passes. An open finding with a CVE records the
-same signal as the listener (provider `wiz`, the finding id as external id), so a
-finding both sides saw is one signal; a resolved finding closes the members it
-opened (`close_signal_members`). It reads nothing while its source is off or every
-Wiz source of the path is excluded (`reader_excluded`).
+The polled side (#3925 S3b, `services/ctem_wiz_findings.py`) shares the source
+`wiz:listener:vulnerability` on path 1 (UX round 1 on #3969: one source and one
+switch for both sides of the same findings, never a second chip), off by default. It
+reads the open and resolved vulnerability findings every 6 hours
+(`vulnerabilityFindings`, the query of `list_wiz_vulnerability_findings`) with the
+first connected Wiz integration not taken off that source, read as its owner, in the
+CTEM background passes. An open finding with a CVE records the same signal as the
+listener (provider `wiz`, the finding id as external id), so a finding both sides saw
+is one signal; a resolved finding closes the members it opened
+(`close_signal_members`). It reads nothing while the source is off on the path
+(`is_excluded`).
 
 ## 2bis. Signal sources (the dialog of the command center)
 

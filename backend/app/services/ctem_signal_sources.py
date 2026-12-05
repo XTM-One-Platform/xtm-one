@@ -172,18 +172,13 @@ PATH_SOURCES: dict[str, tuple[Source, ...]] = {
         Source("opencti", "cases_reader", "The cases recompute reads a vulnerability on your inventory software"),
         Source("github", "listener", "A security advisory is published on one of your repositories"),
         # #3925: Wiz sources are new after #2436 and mirror no default-on source: off until switched on.
+        # One source for both sides of the findings (UX round 1 on #3969, B1, B2): the Automation Rule
+        # delivery and the 6-hourly read of ``ctem_wiz_findings`` record the same signal, one switch.
         Source(
             "wiz",
             "listener",
-            "A Wiz automation rule reports a vulnerability finding on a cloud workload",
+            "A Wiz automation rule reports, or a read every 6 hours finds, a vulnerability finding on a cloud workload",
             name="vulnerability",
-            default_on=False,
-        ),
-        # #3925 S3b: the polled side of the same findings (``ctem_wiz_findings``), off until switched on.
-        Source(
-            "wiz",
-            "cases_reader",
-            "A scheduled read of Wiz finds a vulnerability finding on a cloud workload",
             default_on=False,
         ),
     ),

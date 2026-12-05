@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import uuid
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -160,15 +161,21 @@ async def test_record_findings_records_with_the_source_key_and_closes_resolved(m
         "wiz",
         "vf-1",
     )
-    assert signal.evidence[ctem_signals.SOURCE_KEY_EVIDENCE] == "wiz:cases_reader"
+    assert signal.evidence[ctem_signals.SOURCE_KEY_EVIDENCE] == "wiz:listener:vulnerability"
     assert closed == [("wiz", "vf-2")]
 
 
-def test_the_reader_is_a_default_off_source_of_path_1() -> None:
-    row = [s for s in sources.PATH_SOURCES["new_vulnerability"] if s.provider == "wiz" and s.kind == "cases_reader"]
-    assert len(row) == 1 and not row[0].default_on and row[0].key == findings.SOURCE_KEY
+def test_the_reader_shares_the_default_off_listener_source_of_path_1() -> None:
+    # UX round 1 on #3969 (B1, B2): one Wiz source on path 1 for the delivery and the scheduled read.
+    row = [s for s in sources.PATH_SOURCES["new_vulnerability"] if s.provider == "wiz"]
+    assert len(row) == 1 and row[0].kind == "listener" and not row[0].default_on and row[0].key == findings.SOURCE_KEY
     excluded = sources.parse_excluded(None)
-    assert sources.reader_excluded(excluded, "new_vulnerability", "wiz")
+    assert sources.is_excluded(excluded, "new_vulnerability", "wiz", findings.KIND, findings.NAME)
+    profile = SimpleNamespace(
+        signal_sources=SimpleNamespace(excluded={}, included={"new_vulnerability": [findings.SOURCE_KEY]})
+    )
+    included = sources.parse_excluded(profile)
+    assert not sources.is_excluded(included, "new_vulnerability", "wiz", findings.KIND, findings.NAME)
 
 
 def test_the_measurement_rule_names_wiz_for_a_cloud_workload() -> None:

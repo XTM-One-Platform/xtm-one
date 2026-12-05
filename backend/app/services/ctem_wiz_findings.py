@@ -17,11 +17,11 @@ administrator's connected Wiz integration, read-only.
 - A resolved finding closes the case members its signal opened
   (``ctem_case_loop.close_signal_members``), as a ``resolved`` delivery does.
 
-Its source is ``wiz:cases_reader`` on path 1, off by default (new after #2436, it
-mirrors no default-on source): it reads nothing until an administrator switches it on,
-and its switch (or every Wiz source of the path off) stops it
-(``ctem_signal_sources.reader_excluded``). The mapping is pure and tested on recorded
-GraphQL fixtures; no live tenant.
+It shares the listener's source ``wiz:listener:vulnerability`` on path 1 (UX round 1 on
+#3969: one source, one switch, for both sides of the same findings), off by default (new
+after #2436, it mirrors no default-on source): it reads nothing until an administrator
+switches that source on (``ctem_signal_sources.is_excluded``). The mapping is pure and
+tested on recorded GraphQL fixtures; no live tenant.
 """
 
 from __future__ import annotations
@@ -37,8 +37,10 @@ logger = logging.getLogger(__name__)
 
 WIZ = "wiz"
 PATH = "new_vulnerability"
-#: The source key stamped on every signal this reader records (the sources view counts it apart).
-SOURCE_KEY = "wiz:cases_reader"
+#: The listener source this reader feeds too (kind and name), and the key stamped on what it records.
+KIND = "listener"
+NAME = "vulnerability"
+SOURCE_KEY = "wiz:listener:vulnerability"
 #: Hours between two reads; the slot is held in Redis so one replica reads per window.
 CADENCE_HOURS = 6
 #: Findings read per page and per pass at most (Wiz allows about 3 requests per second).
@@ -207,25 +209,26 @@ async def _slot_due() -> bool:
         return True
 
 
-async def _token(db: AsyncSession) -> str | None:
-    """The compound token of the first connected Wiz integration, read as its owner."""
+async def _token(db: AsyncSession, skipped: set[str] | frozenset[str] = frozenset()) -> str | None:
+    """The compound token of the first connected Wiz integration not taken off the source, read as its owner."""
     from sqlalchemy import select
 
     from app.models.integration import Integration
     from app.services.integration_tools import _get_token
 
-    integration = (
+    rows = (
         (
             await db.execute(
                 select(Integration)
                 .where(Integration.provider == WIZ, Integration.status == "connected")
                 .order_by(Integration.created_at)
-                .limit(1)
             )
         )
         .scalars()
-        .first()
+        .all()
     )
+    # The integrations the drawer lists on the source, as it names them: one taken off it is never read (#2736).
+    integration = next((i for i in rows if str(i.id).lower() not in skipped), None)
     if integration is None:
         return None
     owner = str(integration.user_id) if integration.user_id else None
@@ -237,7 +240,7 @@ async def scheduled_pass(db: AsyncSession) -> dict[str, Any] | None:
     """The background pass: ``None`` when off, not due or not connected; else its counts."""
     from app.core.config import settings
     from app.services import ctem_case_loop
-    from app.services.ctem_signal_sources import excluded_sources, reader_excluded
+    from app.services.ctem_signal_sources import excluded_integrations, excluded_sources, is_excluded
     from app.services.organizations import get_primary
 
     if settings.is_copilot_like:
@@ -245,9 +248,10 @@ async def scheduled_pass(db: AsyncSession) -> dict[str, Any] | None:
     primary = await get_primary(db)
     if primary is None:
         return None
-    if reader_excluded(await excluded_sources(db, primary.id), PATH, WIZ):
+    if is_excluded(await excluded_sources(db, primary.id), PATH, WIZ, KIND, NAME):
         return None
-    token = await _token(db)
+    skipped = (await excluded_integrations(db, primary.id)).get(SOURCE_KEY, set())
+    token = await _token(db, skipped)
     if not token or not await _slot_due():
         return None
     nodes, error = await read_findings(token)
