@@ -9445,6 +9445,64 @@ PROVIDER_CATALOG = {
             ),
         },
     },
+    "zscaler": {
+        "name": "Zscaler",
+        "description": "Zero trust network security (Zscaler Internet Access and Private Access) - ZIA URL categories and the category lookup of URLs, URL filtering and cloud firewall rules, the blocklist and allowlist, locations and the activation status; ZPA application segments, segment groups, access policy rules and app connectors; writes: add or remove URLs of a URL category and of the blocklist, enable or disable a URL filtering rule or an application segment, activate the ZIA changes",
+        "logo": "/logos/zscaler.svg",
+        "category": "integration",
+        "integration_category": "detection_response",
+        # The edge control a validation or a CTEM case reads to say a destination
+        # is blocked before it is reached (#3929).
+        "integration_types": ["network_security"],
+        # A ZIdentity API client (OAuth2 client credentials, audience
+        # https://api.zscaler.com); the client secret is the stored secret.
+        "auth_type": "api_key",
+        "supported_auth_types": ["api_key"],
+        "fields": ["api_key"],
+        "extra_fields": {
+            "vanity_domain": "Vanity domain (the name before .zslogin.net)",
+            "client_id": "Client ID of the ZIdentity API client",
+            "customer_id": "ZPA customer ID (for the Private Access tools)",
+            "cloud": "Zscaler cloud; leave empty for production",
+        },
+        "extra_field_required_when": {"vanity_domain": {}, "client_id": {}},
+        "setup_guide": {
+            "title": "Zscaler OneAPI client setup",
+            "url": "https://help.zscaler.com/oneapi/understanding-oneapi",
+            "steps": [
+                "In the ZIdentity Admin Portal, go to Integration > API Clients and add an API client with a client secret.",
+                "Give it the API resources the agents need: ZIA and ZPA, with a read-only role for the reads alone or a full role for the writes it should make.",
+                "Copy the client ID and the client secret (shown once): the client ID into the client ID field, the secret into the API Key field below.",
+                "Enter the vanity domain: acme for https://acme.zslogin.net.",
+                "For the Private Access tools, enter the ZPA customer ID (ZPA Admin Portal > Configuration & Control > Public API > API Keys).",
+                "Leave the cloud empty unless Zscaler gave the tenant another one (e.g. beta).",
+                "Click Test Connection (gets a token, reads the ZIA status and, with a customer ID, ZPA).",
+            ],
+            "permissions": [
+                {
+                    "scope": "ZIA read-only role",
+                    "description": "Read URL categories, URL lookup, URL filtering and firewall rules, blocklist and allowlist, locations, activation status",
+                },
+                {
+                    "scope": "ZIA policy and activation",
+                    "description": "Edit URL categories, the blocklist and URL filtering rules, then activate the changes",
+                },
+                {
+                    "scope": "ZPA read-only role",
+                    "description": "Read application segments, segment groups, access policy rules and app connectors",
+                },
+                {
+                    "scope": "ZPA application segments: update",
+                    "description": "Enable or disable an application segment",
+                },
+            ],
+            "notes": (
+                "ZIA changes are saved pending and apply to every user only once activated "
+                "(activate_zscaler_changes, which always asks). Disabling a ZPA application segment "
+                "cuts access at once. Bind the integration read-only to withhold every write."
+            ),
+        },
+    },
     "harfanglab": {
         "name": "HarfangLab",
         "description": "Endpoint security (EDR) — security events (triage, status), threats (details, notes, status), endpoints (search, isolate/deisolate), telemetry hunting (processes, network, DNS, authentications), IOC management, and investigation jobs",
@@ -10974,6 +11032,8 @@ _SHAPED_DUMMIES: dict[str, str] = {
     "censys": "00000000-0000-0000-0000-000000000000||__dummy__",
     # Prisma Cloud's token is api_url||access_key_id||secret_key.
     "prisma_cloud": "https://dummy.example.com||__dummy__||__dummy__",
+    # Zscaler's token is vanity_domain||cloud||customer_id||client_id||client_secret.
+    "zscaler": "dummy||||__dummy__||__dummy__||__dummy__",
 }
 
 # Sentinel needs a 6-part compound token (tenant||client_id||secret||sub||rg||ws)

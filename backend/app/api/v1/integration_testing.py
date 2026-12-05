@@ -610,6 +610,19 @@ async def test_provider_connectivity(
             str(extra.get("api_url") or ""), str(extra.get("access_key_id") or ""), token or ""
         )
         return {"status": "ok" if ok else "error", "message": message}
+    elif provider == "zscaler":
+        # A ZIdentity token, then the ZIA activation status and, with a ZPA
+        # customer ID, one page of segment groups (a bearer, so no static check).
+        from app.integrations.providers.zscaler import validate_connection as zscaler_validate
+
+        ok, message = await zscaler_validate(
+            str(extra.get("vanity_domain") or ""),
+            str(extra.get("cloud") or ""),
+            str(extra.get("customer_id") or ""),
+            str(extra.get("client_id") or ""),
+            token or "",
+        )
+        return {"status": "ok" if ok else "error", "message": message}
     elif provider == "harfanglab":
         base_url = extra.get("base_url", "").strip().rstrip("/")
         if not base_url:
