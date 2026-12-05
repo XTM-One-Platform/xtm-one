@@ -9562,11 +9562,28 @@ in its window (`window_offset`), silent, 720p30, CRF 28, a keyframe every
 second and fragmented (`+frag_keyframe+empty_moov+default_base_moof`,
 `encode_args`), so the editor can append the pieces to one `<video>` through
 Media Source Extensions. A piece is kept in `render_cache` kind
-`preview-pictures` under `Piece.digest` (the scene's kept-preview digest, its
-offset and duration): a changed scene re-cuts its own piece only, any worker
-serves it (`served`, never cuts), and a piece is cut once (`cut`). Nothing
-calls it from a request yet: building the pieces on a plan (3c-2) and the
-one-stream player (3d) are the next slices.
+`preview-pictures` under `Piece.digest` (the scene's kept-preview digest and
+the piece's duration; the offset follows from the preview's window, read when
+it is cut): a changed scene re-cuts its own piece only, any worker serves it
+(`served`, never cuts), and a piece is cut once (`cut`).
+
+The plan names the pieces (#3507 slice 3c-2): `build_preview` answers
+`picture`, one `{scene_id, from, to, state, key, url, error}` per piece
+(`preview_picture.ranges`, the film's `piece_spans`). The scenes' kept-preview
+inputs are read once per plan (`kept_previews.shared`, then `inputs_from` per
+scene, the same digest a scene preview start computes). Nothing is cut or
+drawn in the request: a piece kept on this worker or in the store is `ready`
+with a `GET /video-studio/picture/{token}` URL (JWT scope
+`video_studio_picture`, `media.mint_picture_token`, byte ranges, 404 until
+cut); one whose scene has a ready preview made from what it is now
+(`kept_previews.kept`) is `cutting`, cut in a background task (its window
+planned and its preview downloaded on a session of its own); one without is
+`previewing`, and a manager's draft plan queues that scene's preview
+(`projects.start_scene_render` in a background task, once per kept digest and
+worker), the piece cut on a later plan; a piece that could not be cut is
+`failed` with why, never retried on every plan. At most
+`preview_picture.CONCURRENCY` cuts or preview starts run at once per worker.
+The editor ignores `picture` until the one-stream player (3d).
 
 ### Templates
 

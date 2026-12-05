@@ -1956,6 +1956,35 @@ async def stream_soundtrack(token: str) -> Response:
     )
 
 
+@router.get("/picture/{token}")
+async def stream_picture(token: str) -> Response:
+    """One piece of the editor preview's one picture stream (silent fragmented MP4, byte ranges): a scene's piece of
+    the film cut from its draft preview (#3507), named by the preview plan's ``picture``.
+
+    No auth dependency, like the soundtrack: the token, minted for the reader by the preview that planned it, is the
+    credential and names the piece by its digest. Nothing is cut here: 404 until it is.
+    """
+    from fastapi.responses import FileResponse
+
+    from app.services.video_studio import preview_picture
+
+    try:
+        digest, user_id = media.decode_picture_token(token)
+    except media.MediaTokenError:
+        raise _not_found() from None
+    async with async_session() as db:
+        if await db.get(User, user_id) is None:
+            raise _not_found()
+    path = await preview_picture.served(digest)
+    if path is None:
+        raise _not_found()
+    return FileResponse(
+        path,
+        media_type="video/mp4",
+        headers={"Cache-Control": "private, max-age=2700", "X-Content-Type-Options": "nosniff"},
+    )
+
+
 @router.get("/figure-preview/{token}")
 async def stream_figure_preview(token: str) -> Response:
     """The still of a figure the editor's preview shows, drawn when the video was saved.
