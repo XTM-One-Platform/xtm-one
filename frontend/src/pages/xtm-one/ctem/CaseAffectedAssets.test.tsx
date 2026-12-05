@@ -8,7 +8,7 @@ import { MemoryRouter } from "react-router-dom";
 
 import { renderWithProviders } from "@/testing/providers";
 import type { CtemCaseAffectedAssets } from "@/hooks/api/useCtemCasesApi";
-import { affectedAssetCaps, CaseAffectedAssets, shownAssets } from "./CaseAffectedAssets";
+import { affectedAssetCaps, CaseAffectedAssets, SHOW_FIXED_PARAM, shownAssets } from "./CaseAffectedAssets";
 
 function draw(data: CtemCaseAffectedAssets | undefined, paired = false, url = "/") {
   return renderWithProviders(
@@ -165,7 +165,8 @@ describe("CaseAffectedAssets (#1176 slice 3b)", () => {
   });
 
   it("keeps the switch in the URL, so a reload or a shared link lists the fixed assets (UX r1 B1 on #3902)", () => {
-    draw(PATCH_CASE, false, "/?a_fixed=1");
+    expect(SHOW_FIXED_PARAM).toBe("a_fixed");
+    draw(PATCH_CASE, false, `/?${SHOW_FIXED_PARAM}=1`);
     const names = screen.getAllByTestId("ctem-case-affected-asset-row").map((r) => r.textContent ?? "");
     expect(names).toHaveLength(3);
     expect(names.some((n) => n.includes("web-02"))).toBe(true);
