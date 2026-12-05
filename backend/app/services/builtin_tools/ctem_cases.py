@@ -1074,7 +1074,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 if applied_change is not None:
                     case_loop.record_applied_change(db, case, applied_change, actor=agent_id)
                 if evidence_request is not None:
-                    case_loop.record_evidence_request(db, case, evidence_request, actor=agent_id)
+                    # The request parks the case on the person asked, its last answer resumes scoping.
+                    case_loop.record_evidence_request(db, case, evidence_request, actor=agent_id, history=before)
                 if treatment_plan is not None:
                     history = (await store.events_of(db, [case.id])).get(case.id, [])
                     case_loop.record_treatment_plan(

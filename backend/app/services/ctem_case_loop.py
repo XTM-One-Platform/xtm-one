@@ -36,7 +36,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import (
@@ -1729,6 +1729,7 @@ def record_evidence_request(
     *,
     actor: str = rules.SYSTEM_ACTOR,
     now: datetime | None = None,
+    history: list[Any] | None = None,
 ) -> CtemCase:
     """Write an evidence request on the case (#2798): a fact scoping could not read, asked instead of a close.
 
@@ -1736,7 +1737,9 @@ def record_evidence_request(
     the default) or ``answered`` (the fact was read or confirmed; *what* names the request it answers).
     One ``evidence_request`` event: ``to`` the status, ``reason`` what, ``evidence`` the assets. While a
     request is open, the case goes to no close gate at scoping (``ctem_gate_order.close_at_scoping_refusal``).
-    The caller commits.
+    With *history* (the case events before this write), the request also moves the case status
+    (``ctem_case_status.after_evidence_request``): an open request parks a case in scoping on the person
+    asked (``waiting_decision``), the last answer sends it back to ``analyzing``. The caller commits.
     """
     if not isinstance(request, dict):
         raise rules.CaseRuleError("evidence_request must be an object with what, assets and status")
@@ -1749,8 +1752,67 @@ def record_evidence_request(
         raise rules.CaseRuleError("evidence_request needs what to confirm")
     if status == "open" and not assets:
         raise rules.CaseRuleError("an open evidence_request names the assets the fact is confirmed on")
-    db.add(_event(case.id, actor, "evidence_request", now or datetime.now(UTC), to_value=status, reason=what, evidence=assets or None))
+    at = now or datetime.now(UTC)
+    row = _event(case.id, actor, "evidence_request", at, to_value=status, reason=what, evidence=assets or None)
+    db.add(row)
+    if history is not None:
+        moved = _evidence_move(case, [*history, row], at, actor=actor)
+        if moved is not None:
+            db.add(moved)
     return case
+
+
+def _evidence_move(case: CtemCase, events: list[Any], at: datetime, *, actor: str) -> CtemCaseEvent | None:
+    """The status move the case's evidence requests imply, from its whole history (*events*); ``None``: none."""
+    from app.services.ctem_gate_order import open_evidence_requests
+
+    return case_status.after_evidence_request(
+        case,
+        at,
+        pending=open_evidence_requests(sorted(events, key=lambda e: rules.as_utc(e.at) or at)),
+        parked=case_status.parked_on_evidence(case, events),
+        actor=actor,
+    )
+
+
+#: Most cases one sweep moves on their evidence requests.
+EVIDENCE_WAIT_BATCH = 200
+
+
+async def sweep_evidence_waits(db: AsyncSession, *, now: datetime | None = None) -> int:
+    """Move the open cases their evidence requests disagree with; how many. The caller commits.
+
+    A case in scoping (``new``, ``analyzing``) with an open evidence request waits on the person
+    asked (``waiting_decision``); a case parked there by evidence requests that are all answered
+    goes back to ``analyzing``. It migrates the cases parked before the move existed and catches
+    an answer written by any other path. No platform event: the board reads the status.
+    """
+    now = now or datetime.now(UTC)
+    asked = exists().where(CtemCaseEvent.case_id == CtemCase.id, CtemCaseEvent.kind == "evidence_request")
+    cases = (
+        (
+            await db.execute(
+                select(CtemCase)
+                .where(
+                    CtemCase.state.in_((*case_status.EVIDENCE_PARK_FROM, "waiting_decision")),
+                    CtemCase.demo.is_(False),
+                    asked,
+                )
+                .order_by(CtemCase.updated_at.asc())
+                .limit(EVIDENCE_WAIT_BATCH)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    moved_count = 0
+    for case in cases:
+        events = (await db.execute(select(CtemCaseEvent).where(CtemCaseEvent.case_id == case.id))).scalars().all()
+        moved = _evidence_move(case, list(events), now, actor=rules.SYSTEM_ACTOR)
+        if moved is not None:
+            db.add(moved)
+            moved_count += 1
+    return moved_count
 
 
 #: How an applied change was carried out (#2061): the ``kind`` of an ``applied_change`` event.
@@ -2375,6 +2437,7 @@ async def sweep(
         "owned": 0,
         "merged": 0,
         "labelled": 0,
+        "evidence_waits": 0,
     }
     # #2558: every writer that takes several key locks (this sweep, a drain pass, a recompute) holds the
     # vertical's writer lock first, so their key locks never cross; a listener takes one key lock only.
@@ -2428,6 +2491,8 @@ async def sweep(
         counts["merged"] += await merge_first_measurement_cases(db, vertical=vertical, events=events, now=now)
     counts["labelled"] = await backfill_product_labels(db)
     counts["announced"] = await announce_unannounced(db, events=events, now=now)
+    # A case parked on an evidence request waits on a person, never in Analyzing; an answered one resumes.
+    counts["evidence_waits"] = await sweep_evidence_waits(db, now=now)
     # #1736: an open case no gate and no reminder waits on is raised once per stall window.
     from app.services.ctem_case_stall import sweep_stalled
 
