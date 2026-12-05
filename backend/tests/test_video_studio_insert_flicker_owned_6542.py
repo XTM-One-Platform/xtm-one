@@ -334,5 +334,8 @@ def test_the_page_s_progress_and_incoming_opacity_are_the_ones_the_fixture_reads
         # render keeps them.
         "N.opacity = String(DISSOLVE_MAX * p); N.transform = `scale(${1.04 - 0.04 * e})`;",
         "if (!S.media) { P.filter = `blur(${peak * 26}px)`; N.filter = `blur(${peak * 26}px)`; }",
+        # The zoom's take coming in is scaled as little as the blur's in the preview: from 1.18 it drew a flat frame of
+        # the stage while it came in (6d6de126, b8707893); a render keeps the push.
+        "N.transform = S.media ? `scale(${1.04 - 0.04 * e})` : `scale(${1.18 - 0.18 * e})`; N.opacity = String(out3(p));",
     ):
         assert line in script, line
