@@ -1341,8 +1341,15 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
         "remediation_kind": case.remediation_kind,
         "product_label": case.product_label,
         "fixed_version": case.fixed_version,
-        # The fix of each platform when the remediation names it (#1572), else {}.
-        "fixed_versions": dict(getattr(case, "fixed_versions", None) or {}),
+        # The fix of each platform when the remediation names it (#1572), else {}; a product fixed on
+        # several release lines is one text of its fixes, and fixed_lines lists them (#3954).
+        "fixed_versions": {
+            str(p): ", ".join(v) if isinstance(v, list) else v
+            for p, v in dict(getattr(case, "fixed_versions", None) or {}).items()
+        },
+        "fixed_lines": {
+            str(p): list(v) for p, v in dict(getattr(case, "fixed_versions", None) or {}).items() if isinstance(v, list)
+        },
         "state": case.state,
         "state_since": case.state_since.isoformat() if case.state_since else None,
         "owner_user_id": str(case.owner_user_id) if case.owner_user_id else None,

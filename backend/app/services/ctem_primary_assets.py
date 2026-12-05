@@ -94,8 +94,10 @@ def decision_assets(decision: Any) -> list[str]:
     # #3198: a threat case's assets come from the hops that set its criticality; a name-only hop
     # (no version verified, matched by a software name alone, #2780) stays a possible exposure in
     # the record and is never one of the case's assets.
+    # #3949: a vulnerability case likewise: ``Python`` met inside ``python-hyper brotlicffi`` proves no exposure.
     raw_inputs = decision.get("inputs")
-    threat = isinstance(raw_inputs, dict) and raw_inputs.get("trigger_path") == "relevant_threat"
+    name_proof_paths = ("relevant_threat", "new_vulnerability")
+    threat = isinstance(raw_inputs, dict) and raw_inputs.get("trigger_path") in name_proof_paths
     names += [
         hop.get("asset")
         for hop in hops

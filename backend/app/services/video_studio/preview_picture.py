@@ -28,8 +28,13 @@ compositor traded blinks for jitter (#3762). A video player plays ONE stream. Th
   (:class:`Piece`): the scene's kept-preview digest and its span. A changed scene re-cuts its own piece only, and any
   worker serves it.
 
-The sound is the preview's one soundtrack (``preview_soundtrack``). Building pieces on a plan and the player that
-plays them are the next slices of #3507; until then nothing calls this module from a request.
+The preview plan names the pieces (:func:`ranges`, the plan's ``picture``): per piece its scene, where it plays, its
+state and, once cut, its URL. A piece is never cut inside a request: a missing one is cut in the background from the
+scene's ready draft preview, and a scene with no ready preview made from what it is now has one queued in the preview
+lane (a manager's draft only), the piece cut on a later plan once it is ready.
+
+The sound is the preview's one soundtrack (``preview_soundtrack``). The player that plays the pieces is the next
+slice of #3507; until then the editor ignores ``picture``.
 """
 
 from __future__ import annotations
@@ -43,6 +48,7 @@ import os
 import shutil
 import tempfile
 import time
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -62,10 +68,29 @@ PRESET = "veryfast"
 #: Seconds between keyframes: what a seek inside a piece costs at most, and the fragment length.
 KEYFRAME_SECONDS = 1.0
 
+#: A piece's states in the plan: on this worker or in the store, being cut, waiting for its scene's draft preview,
+#: or not cut (with why).
+READY = "ready"
+CUTTING = "cutting"
+PREVIEWING = "previewing"
+FAILED = "failed"
+#: Pieces cut, or scene previews queued, at once by one worker: the rest wait, a film never floods the lane.
+CONCURRENCY = 2
+
 _DIR = Path(tempfile.gettempdir()) / "xtm-preview-pictures"
 _DIR_BYTES = 2 * 1024 * 1024 * 1024
 _LOCKS: dict[str, asyncio.Lock] = {}
 _SUFFIX = ".mp4"
+#: The pieces being cut and the scene previews being queued, by piece digest and by kept-preview digest (kept
+#: referenced until they end), and why a piece could not be cut.
+_CUTTING: dict[str, asyncio.Task[None]] = {}
+_PREVIEWING: dict[str, asyncio.Task[None]] = {}
+#: The kept-preview digests a scene preview was queued for on this worker: each is queued once, so a draft the
+#: stored video does not match yet never queues one on every plan.
+_QUEUED: dict[str, None] = {}
+_FAILED: dict[str, str] = {}
+_FAILED_KEPT = 512
+_GATE: asyncio.Semaphore | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,12 +108,13 @@ class Span:
 
 @dataclass(frozen=True, slots=True)
 class Piece:
-    """One piece to cut: the scene, the digest of its ready draft preview's inputs (``kept_previews.KeptInputs``),
-    where the scene starts in that preview (seconds) and how long its piece plays. Its :meth:`digest` is the key."""
+    """One piece to cut: the scene, the digest of its ready draft preview's inputs (``kept_previews.KeptInputs``)
+    and how long its piece plays. Its :meth:`digest` is the key. Where the scene starts in that preview follows from
+    the preview's inputs (its window, planned), so it is read when the piece is cut (:func:`window_offset`), never
+    inside a request."""
 
     scene_id: str
     preview_digest: str
-    offset: float
     duration: float
 
     def digest(self) -> str:
@@ -96,7 +122,6 @@ class Piece:
             "v": VERSION,
             "scene": self.scene_id,
             "preview": self.preview_digest,
-            "offset": round(self.offset, 3),
             "duration": round(self.duration, 3),
             "fps": FPS,
             "height": HEIGHT,
@@ -190,9 +215,9 @@ async def served(digest: str) -> Path | None:
     return None
 
 
-async def cut(piece: Piece, source: str) -> Path:
-    """The piece *piece*, cut once per digest from the ready draft preview at *source* and kept on disk and in the
-    store. A piece already kept is served, never cut again."""
+async def cut(piece: Piece, source: str, offset: float) -> Path:
+    """The piece *piece*, cut once per digest from the ready draft preview at *source*, from *offset* seconds of it
+    (:func:`window_offset`), and kept on disk and in the store. A piece already kept is served, never cut again."""
     from app.services.video_studio import encoder, render_cache
 
     digest = piece.digest()
@@ -206,7 +231,7 @@ async def cut(piece: Piece, source: str) -> Path:
             workdir = Path(tempfile.mkdtemp(prefix="xtm-preview-picture-"))
             try:
                 partial = workdir / f"piece{_SUFFIX}"
-                await encoder.ffmpeg(encode_args(source, str(partial), offset=piece.offset, duration=piece.duration))
+                await encoder.ffmpeg(encode_args(source, str(partial), offset=offset, duration=piece.duration))
                 await render_cache.put_file(KIND, digest, str(partial), suffix=_SUFFIX)
                 _DIR.mkdir(parents=True, exist_ok=True)
                 shutil.move(str(partial), target)
@@ -216,6 +241,179 @@ async def cut(piece: Piece, source: str) -> Path:
             _LOCKS.pop(digest, None)
     _trim()
     return target
+
+
+@dataclass(frozen=True, slots=True)
+class Range:
+    """One piece of the plan's ``picture``: its scene, where it plays in the film, its state, its key and, once
+    cut, the URL the editor reads it from (with byte ranges)."""
+
+    scene_id: str
+    start: float
+    end: float
+    state: str
+    key: str | None = None
+    url: str | None = None
+    error: str | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "scene_id": self.scene_id,
+            "from": self.start,
+            "to": self.end,
+            "state": self.state,
+            "key": self.key,
+            "url": self.url,
+            "error": self.error,
+        }
+
+
+def _gate() -> asyncio.Semaphore:
+    global _GATE
+    if _GATE is None:
+        _GATE = asyncio.Semaphore(CONCURRENCY)
+    return _GATE
+
+
+def _failed(digest: str, reason: str) -> None:
+    _FAILED[digest] = reason[:300]
+    while len(_FAILED) > _FAILED_KEPT:
+        _FAILED.pop(next(iter(_FAILED)))
+
+
+def _local_ready(digest: str) -> bool:
+    return _local(digest).exists()
+
+
+async def ranges(
+    db: Any, project: Any, user: Any, effective: dict[str, Any], template: Any, document: dict[str, Any], *, queue: bool
+) -> list[Range]:
+    """The pieces of the film planned as *document* from the *effective* spec, as the editor preview plays them.
+
+    Never cuts nor draws anything inside the request: a piece kept (this worker's disk or the store) is ``ready``
+    with its URL; one whose scene has a ready preview made from what the scene is now is cut in the background
+    (``cutting``); one without asks for that preview (``previewing``), queued in the preview lane in the background
+    when *queue* (a manager's draft), once per worker. A scene whose preview inputs cannot be read is ``failed``."""
+    from app.services.video_studio import kept_previews, media
+    from app.services.video_studio.projects import preview_quality
+
+    spans = piece_spans(document)
+    if not spans:
+        return []
+    try:
+        context = await kept_previews.shared(db, effective, template, user=user)
+    except Exception as exc:  # the editor plays its own compositor meanwhile
+        logger.info("The preview picture of video %s was not planned: %s", getattr(project, "id", ""), exc)
+        return [
+            Range(s.scene_id, s.start, s.end, FAILED, error="What the scenes are made from was not read.")
+            for s in spans
+        ]
+    out: list[Range] = []
+    for span in spans:
+        quality = preview_quality(effective, span.scene_id)[0]
+        made_from = kept_previews.inputs_from(context, scene_id=span.scene_id, quality=quality)
+        if made_from is None:
+            out.append(Range(span.scene_id, span.start, span.end, FAILED, error="Its drawing cannot be read."))
+            continue
+        piece = Piece(span.scene_id, made_from.digest, span.duration)
+        digest = piece.digest()
+        if _local_ready(digest) or await served(digest) is not None:
+            token, _expires = media.mint_picture_token(digest, user.id)
+            out.append(Range(span.scene_id, span.start, span.end, READY, digest, _url(token)))
+            continue
+        if digest in _FAILED:
+            out.append(Range(span.scene_id, span.start, span.end, FAILED, digest, error=_FAILED[digest]))
+            continue
+        if digest in _CUTTING:
+            out.append(Range(span.scene_id, span.start, span.end, CUTTING, digest))
+            continue
+        source = await kept_previews.kept(db, project.id, scene_id=span.scene_id, quality=quality, made_from=made_from)
+        if source is not None:
+            _start_cut(piece, source.render_id, context, span.scene_id)
+            out.append(Range(span.scene_id, span.start, span.end, CUTTING, digest))
+            continue
+        if queue:
+            _queue_preview(made_from.digest, project.id, user.id, span.scene_id)
+        out.append(Range(span.scene_id, span.start, span.end, PREVIEWING, digest))
+    return out
+
+
+def _url(token: str) -> str:
+    from app.core.base_path import with_base_path
+
+    return with_base_path(f"/api/v1/video-studio/picture/{token}")
+
+
+def _start_cut(piece: Piece, render_id: str, context: Any, scene_id: str) -> None:
+    """Cut *piece* in the background from the ready preview *render_id*: its window planned on a session of its own
+    (where the scene starts in it), its MP4 downloaded, the piece encoded and kept. One task per digest."""
+    digest = piece.digest()
+    if digest in _CUTTING:
+        return
+    from app.services.video_studio.render import scene_window
+
+    window, target = scene_window(context.effective, scene_id, context.full)
+
+    async def _run() -> None:
+        from app.core.database import async_session
+        from app.models.video_studio import VideoRender
+        from app.services.video_studio import assets
+        from app.services.video_studio.projects import estimate
+
+        try:
+            async with _gate():
+                async with async_session() as db:
+                    row = await db.get(VideoRender, uuid.UUID(render_id))
+                    file_id = row.file_id if row is not None else None
+                    offset = window_offset((await estimate(db, window)).document, target)
+                if file_id is None:
+                    raise RuntimeError("its scene preview is no longer stored")
+                with tempfile.TemporaryDirectory(prefix="xtm-preview-picture-src-") as work:
+                    source = Path(work) / "preview.mp4"
+                    if await assets.download_file(file_id, str(source)) is None:
+                        raise RuntimeError("its scene preview could not be read")
+                    await cut(piece, str(source), offset)
+        except Exception as exc:  # said on the next plan, never retried on every one
+            reason = str(exc) or type(exc).__name__
+            logger.warning("The preview picture piece %s was not cut: %s", digest[:12], reason)
+            _failed(digest, reason)
+        finally:
+            _CUTTING.pop(digest, None)
+
+    _CUTTING[digest] = asyncio.create_task(_run())
+
+
+def _queue_preview(kept_digest: str, project_id: object, user_id: object, scene_id: str) -> None:
+    """Queue a draft preview of *scene_id* in the preview lane, in the background, on a session of its own: the piece
+    is cut from it on a later plan. Once per kept-preview digest on this worker."""
+    if kept_digest in _QUEUED or kept_digest in _PREVIEWING:
+        return
+    _QUEUED[kept_digest] = None
+    while len(_QUEUED) > _FAILED_KEPT:
+        _QUEUED.pop(next(iter(_QUEUED)))
+
+    async def _run() -> None:
+        from app.core.database import async_session
+        from app.models.user import User
+        from app.models.video_studio import VideoProject
+        from app.services.video_studio import projects
+
+        try:
+            async with _gate():
+                async with async_session() as db:
+                    project = await db.get(VideoProject, project_id)
+                    user = await db.get(User, user_id)
+                    if project is None or user is None:
+                        return
+                    started = await projects.start_scene_render(db, project, user, scene=scene_id)
+                    await db.commit()
+                await projects.run_started(started)
+        except Exception as exc:  # a preview refused by its lint: the editor plays its compositor there
+            logger.info("The draft preview of scene %s for the preview picture was not queued: %s", scene_id, exc)
+        finally:
+            _PREVIEWING.pop(kept_digest, None)
+
+    _PREVIEWING[kept_digest] = asyncio.create_task(_run())
 
 
 def _trim() -> None:

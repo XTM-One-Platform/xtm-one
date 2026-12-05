@@ -450,6 +450,8 @@ def diff(
     for name, ip in foreign.items():
         if ip:
             names_by_ip.setdefault(ip, []).append(name)
+    # #3956: a reading made on an address without SNI is raised once, on the first name behind it.
+    owners = endpoint_owners(observations, set(foreign))
 
     def _evidence(obs: Observation, **extra: Any) -> dict[str, Any]:
         data: dict[str, Any] = {
@@ -518,8 +520,10 @@ def diff(
             # #3832: a crypto regression on a declared asset that may answer is new exposure (one
             # declared not internet-facing already raised "answers" above).
             if before is not None and asset.internet_facing != "no":
-                for port, change in _crypto_changes(obs, before):
-                    found.append(_crypto_finding("new_exposure", obs, port, change, _evidence, asset=asset.name))
+                for port, change in _crypto_changes(obs, before, owners):
+                    found.append(
+                        _crypto_finding("new_exposure", obs, port, change, _evidence, owners, asset=asset.name)
+                    )
             if before is not None:
                 for port in obs.ports:
                     if port.key not in before.ports:
@@ -565,11 +569,11 @@ def diff(
                     )
                 )
                 # #3832: a new host whose source states a classical-only key exchange.
-                for port, change in _crypto_changes(obs, None):
-                    found.append(_crypto_finding("surface_drift", obs, port, change, _evidence))
+                for port, change in _crypto_changes(obs, None, owners):
+                    found.append(_crypto_finding("surface_drift", obs, port, change, _evidence, owners))
         elif before is not None:
-            for port, change in _crypto_changes(obs, before):
-                found.append(_crypto_finding("surface_drift", obs, port, change, _evidence))
+            for port, change in _crypto_changes(obs, before, owners):
+                found.append(_crypto_finding("surface_drift", obs, port, change, _evidence, owners))
             for port in obs.ports:
                 if port.key not in before.ports:
                     found.append(
@@ -616,17 +620,40 @@ def diff(
     return [f for f in found if f.dedupe_key not in held.get(f.host, set())]
 
 
-def _crypto_changes(obs: Observation, before: Baseline | None) -> list[tuple[Port, crypto.CryptoChange]]:
+def endpoint_owners(observations: Iterable[Observation], skip: Iterable[str] = ()) -> dict[str, list[str]]:
+    """The names behind each endpoint read without SNI (#3956): ``<ip>:<port>`` to its hostnames,
+    sorted, so the first one carries the endpoint's crypto signals (no I/O)."""
+    out: dict[str, set[str]] = {}
+    skipped = set(skip)
+    for obs in observations:
+        host = host_key(obs.host)
+        if not host or host in skipped:
+            continue
+        for port in obs.ports:
+            if port.tls is not None and crypto.ip_level(port.tls):
+                out.setdefault(crypto.endpoint_key(host, port.key, port.tls), set()).add(host)
+    return {key: sorted(names) for key, names in out.items()}
+
+
+def _crypto_changes(
+    obs: Observation, before: Baseline | None, owners: dict[str, list[str]] | None = None
+) -> list[tuple[Port, crypto.CryptoChange]]:
     """The crypto changes of each TLS port of *obs* (#3832, no I/O).
 
     Against *before*: a port whose previous posture is known raises its regressions; a port
     seen with a posture for the first time joins the baseline silently. Without *before* (a new
-    host the caller raises): a classical-only key exchange the source states.
+    host the caller raises): a classical-only key exchange the source states. A posture read on
+    the address without SNI (#3956) is raised only by the first name of *owners* behind it.
     """
     out: list[tuple[Port, crypto.CryptoChange]] = []
+    host = host_key(obs.host)
     for port in obs.ports:
         if port.tls is None:
             continue
+        if owners and crypto.ip_level(port.tls):
+            names = owners.get(crypto.endpoint_key(host, port.key, port.tls)) or [host]
+            if names[0] != host:
+                continue
         if before is None:
             change = crypto.new_host_change(port.tls)
             if change is not None:
@@ -639,12 +666,23 @@ def _crypto_changes(obs: Observation, before: Baseline | None) -> list[tuple[Por
 
 
 def _crypto_finding(
-    path: str, obs: Observation, port: Port, change: crypto.CryptoChange, evidence: Any, **extra: Any
+    path: str,
+    obs: Observation,
+    port: Port,
+    change: crypto.CryptoChange,
+    evidence: Any,
+    owners: dict[str, list[str]] | None = None,
+    **extra: Any,
 ) -> Finding:
     """The finding of one crypto change of one port (#3832). Its evidence carries the posture the
     provider states, never a claim the source did not make; a quantum-vulnerable change carries
-    ``quantum_vulnerable`` so the case loop files it under the cryptography migration (#3824)."""
+    ``quantum_vulnerable`` so the case loop files it under the cryptography migration (#3824).
+    A posture read on the address without SNI names its endpoint and the names behind it (#3956)."""
     tls = port.tls.as_dict() if port.tls is not None else {}
+    if port.tls is not None and crypto.ip_level(port.tls):
+        key = crypto.endpoint_key(host_key(obs.host), port.key, port.tls)
+        names = (owners or {}).get(key) or [host_key(obs.host)]
+        extra = {**extra, "endpoint": key, "endpoint_names": names[:20], "endpoint_names_total": len(names)}
     data = evidence(obs, port=port.key, tls=tls, crypto_change=change.change, passive=True, **extra)
     if change.quantum_vulnerable:
         data["quantum_vulnerable"] = True
@@ -816,16 +854,31 @@ async def run_pass(
         counts["new_host_withheld_by_reason"] = dict(Counter(withheld.values()).most_common())
     counts["out_of_scope"] = len(out_of_scope)
     # #3832: the crypto inventory of the pass (counts, never signals), for the post-quantum readiness work.
-    by_host = {
-        host_key(obs.host): list(_postures(obs.ports).values())
-        for obs in observations
-        if host_key(obs.host) and host_key(obs.host) not in out_of_scope
-    }
-    postures = [p for found_postures in by_host.values() for p in found_postures]
-    if postures:
-        inventory = crypto.inventory(postures, by_host)
+    # #3956: counted per observed endpoint (address and port without SNI), never once per name behind it.
+    by_host: dict[str, list[TlsPosture]] = {}
+    endpoints: dict[str, TlsPosture] = {}
+    endpoint_names: dict[str, list[str]] = {}
+    for obs in observations:
+        host = host_key(obs.host)
+        if not host or host in out_of_scope:
+            continue
+        by_host[host] = list(_postures(obs.ports).values())
+        for port in obs.ports:
+            if port.tls is None:
+                continue
+            key = crypto.endpoint_key(host, port.key, port.tls)
+            known = endpoints.get(key)
+            endpoints[key] = port.tls if known is None else known.merged(port.tls)
+            endpoint_names.setdefault(key, []).append(host)
+    if endpoints:
+        inventory = crypto.inventory(list(endpoints.values()), by_host)
         hosts = inventory.pop("classical_only_hosts")
-        counts["crypto"] = {**inventory, "classical_only_hosts": hosts[:HOST_LIST_CAP]}
+        counts["crypto"] = {
+            **inventory,
+            "hostname_services": sum(len(p) for p in by_host.values()),
+            "classical_only_hosts": hosts[:HOST_LIST_CAP],
+            "endpoints": crypto.endpoint_rows(endpoints, endpoint_names, ENDPOINT_LIST_CAP),
+        }
     # #3939: one post-quantum readiness finding per asset group, from the first crypto reading on.
     readiness = await _readiness_findings(
         db, organization_id, profile, observations, out_of_scope, provider=reader.provider
@@ -992,13 +1045,26 @@ async def _readiness_findings(
     declared = _declared(profile)
     postures: dict[str, dict[str, TlsPosture]] = {}
     groups: dict[str, str] = {}
-    for obs in observations:
+    # #3956: an endpoint read on the address without SNI counts once per group, never per name.
+    counted: set[tuple[str, str]] = set()
+    for obs in sorted(observations, key=lambda o: host_key(o.host)):
         host = host_key(obs.host)
         found = _postures(obs.ports) if host and host not in out_of_scope else {}
         if not found:
             continue
-        postures[host] = found
-        groups[host] = readiness.group_of(host, declared_match(declared, host, obs.ip)[0], domains)
+        group = readiness.group_of(host, declared_match(declared, host, obs.ip)[0], domains)
+        kept: dict[str, TlsPosture] = {}
+        for port_key, posture in found.items():
+            if crypto.ip_level(posture):
+                endpoint = (group, crypto.endpoint_key(host, port_key, posture))
+                if endpoint in counted:
+                    continue
+                counted.add(endpoint)
+            kept[port_key] = posture
+        if not kept:
+            continue
+        postures[host] = kept
+        groups[host] = group
     rolled = readiness.rollup(postures, groups, await _measured_verdicts(db, organization_id) if postures else {})
     candidates: list[Finding] = []
     ready: list[str] = []
@@ -1246,6 +1312,8 @@ def baseline_drift(row: Baseline, declared: dict[str, Any], domains: list[str], 
 
 #: Hosts a pass record names per list (#3079): the counts stay whole, the names are capped.
 HOST_LIST_CAP = 200
+#: Endpoint postures listed on a pass outcome (#3956), so ``counts.crypto`` can be traced.
+ENDPOINT_LIST_CAP = 100
 
 
 def _unraised_baseline(
@@ -1841,8 +1909,9 @@ class ShodanSurfaceReader:
                     int(str(match.get("port"))),
                     str(match.get("transport") or "tcp"),
                     str(match.get("product") or ""),
-                    # #3832: the TLS posture the banner states (versions, leaf key, signature, chain).
-                    crypto.from_shodan(match.get("ssl")),
+                    # #3832: the TLS posture the banner states (versions, leaf key, signature, chain),
+                    # #3956: read on the address, so counted once per address and port.
+                    _located(crypto.from_shodan(match.get("ssl")), ip, "shodan", names, cert),
                 )
             except (TypeError, ValueError):
                 continue
@@ -1866,7 +1935,26 @@ _CENSYS_PAGE_SIZE = 100
 _CENSYS_CHAIN_MAX = 1000
 
 
-def _censys_port(service: dict[str, Any], chain_keys: dict[str, str]) -> Port | None:
+def _located(posture: TlsPosture | None, ip: str, provider: str, names: list[str], cert: dict[str, Any]) -> TlsPosture | None:
+    """*posture* stamped with where it was read (#3956): the provider scans the address without
+    SNI, so the reading is the address's; a default certificate it presented is never lent to the
+    names behind the address (its key exchange and versions stay, the terminator's)."""
+    if posture is None:
+        return None
+    posture = replace(posture, ip=ip, provider=provider, sni=False)
+    subject = crypto.obj(cert.get("subject")) or crypto.obj(crypto.obj(cert.get("parsed")).get("subject"))
+    common = subject.get("CN") or subject.get("common_name") or []
+    commons = common if isinstance(common, list) else [common]
+    # Shodan's ssl.cert carries subject.CN and no names list: the CN is then the name to cover.
+    listed = cert.get("names") or commons
+    if crypto.is_default_certificate(commons, listed if isinstance(listed, list) else [], names):
+        posture = crypto.without_certificate(posture)
+    return None if posture.empty else posture
+
+
+def _censys_port(
+    service: dict[str, Any], chain_keys: dict[str, str], ip: str = "", names: list[str] | None = None
+) -> Port | None:
     try:
         number = int(str(service.get("port")))
     except (TypeError, ValueError):
@@ -1878,7 +1966,8 @@ def _censys_port(service: dict[str, Any], chain_keys: dict[str, str]) -> Port | 
         (str(s.get("product")) for s in software if isinstance(s, dict) and s.get("product")),
         str(service.get("protocol") or ""),
     )
-    return Port(number, transport, product[:100], crypto.from_censys(service, chain_keys))
+    posture = _located(crypto.from_censys(service, chain_keys), ip, "censys", names or [], crypto.obj(service.get("cert")))
+    return Port(number, transport, product[:100], posture)
 
 
 class CensysSurfaceReader:
@@ -2043,7 +2132,7 @@ class CensysSurfaceReader:
             if not ip or not _in_ranges(ip, ranges):
                 return
             names = [ip]
-        ports = [p for p in (_censys_port(s, chain_keys) for s in services) if p is not None]
+        ports = [p for p in (_censys_port(s, chain_keys, ip, names) for s in services) if p is not None]
         read = read_key(self.provider, scope)
         for name in names:
             obs = hosts.setdefault(name, Observation(host=name))
