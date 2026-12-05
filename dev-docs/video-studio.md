@@ -9536,7 +9536,18 @@ failed, error}`; `null` while a narration is being spoken or an AI track is
 composed, or with nothing to hear. `GET /video-studio/soundtrack/{token}` (JWT
 scope `video_studio_soundtrack`, `media.mint_soundtrack_token`) serves it with
 byte ranges and never mixes: 404 until made. A clip's own sound is not in it
-(the compositor page plays it). The editor plays it alone once ready (#3507
+(the compositor page plays it). Beside it the plan answers `sound_stream`
+(#3507 slice 3c-3, same `{url, key, state, error}`): the sound of the
+one-stream player, the same mix with every clip's own sound in it as the render
+mixes it (`preview_soundtrack.ClipLine` from `plan.clip_audio` and the file the
+preview plays, `preview_media_ids`; measured, `encoder.clip_gain`, down under
+the narration), written fragmented (`STREAM_MOVFLAGS`: empty moov, a fragment
+about every second, passed as `encoder.mix_audio(container=...)`) so the next
+slice appends it to a `SourceBuffer`. `Inputs.stream` adds its keys to the
+digest only for the stream, so a soundtrack mixed before keeps its digest; a
+clip whose file is gone is left out. With only clips to hear, `soundtrack` is
+`null` and `sound_stream` alone is answered; the editor ignores `sound_stream`
+until the one-stream player (slice 3d-1). The editor plays it alone once ready (#3507
 slice 3b): `PreviewStage` mounts one `video.editor.soundtrack` `<audio>`
 (`preload="auto"`, its URL held by its key across token renewals) when
 `soundtrack.state` is `ready`; once it can play, it is the one sound the playing

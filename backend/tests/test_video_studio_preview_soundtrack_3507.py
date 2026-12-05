@@ -119,7 +119,7 @@ def test_made_once_kept_in_the_store_and_served_by_another_worker(
         Path(wav).write_bytes(b"bed")
         return []
 
-    async def _mix(*, out_path, duration, voice, clips, music, bitrate, span=None) -> None:
+    async def _mix(*, out_path, duration, voice, clips, music, bitrate, span=None, container=()) -> None:
         mixed.append({"duration": duration, "voice": voice is not None, "music": music, "bitrate": bitrate})
         Path(out_path).write_bytes(b"soundtrack")
 

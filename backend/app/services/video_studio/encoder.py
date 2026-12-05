@@ -1164,8 +1164,12 @@ async def mix_audio(
     music: MusicTrack | None,
     bitrate: str = "256k",
     span: tuple[float, float] | None = None,
+    container: Sequence[str] = (),
 ) -> None:
     """The soundtrack of a render, AAC at 48 kHz, exactly *duration* long, at :data:`MASTER_LUFS`.
+
+    *container* is the muxer's options written before *out_path* (the preview's fragmented stream,
+    ``preview_soundtrack.STREAM_MOVFLAGS``); none keeps the muxer's defaults.
 
     Two passes: the mix to a float file, then its loudness measured and
     brought to the target with one linear gain (a single dynamic pass pumps).
@@ -1199,6 +1203,7 @@ async def mix_audio(
                 bitrate,
                 "-ar",
                 "48000",
+                *container,
                 out_path,
             ]
         )
