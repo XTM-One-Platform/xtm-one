@@ -96,7 +96,7 @@ PAGE_CSS = r"""
 html, body { width: 100%; height: 100%; overflow: hidden; background: #000; }
 body { -webkit-font-smoothing: antialiased; text-rendering: geometricPrecision; }
 #stage { position: absolute; left: 0; top: 0; overflow: hidden; background: var(--bg); }
-.layer { position: absolute; inset: 0; overflow: hidden; display: none; will-change: transform, opacity, filter; }
+.layer { position: absolute; inset: 0; overflow: hidden; display: none; will-change: transform, opacity; }
 .bg { position: absolute; inset: -10%; background: var(--bg); }
 .blob { position: absolute; border-radius: 50%; will-change: transform; }
 .grid { position: absolute; inset: 0; opacity: .55;
@@ -2990,8 +2990,8 @@ function applyTransition(prev, next, sc, t) {
       // The scene left stays opaque under the one coming in (as the dissolve keeps it): two blurred, half-clear
       // layers let the stage's background through mid-zoom, read as a dark blink (#3507). It is scaled, not blurred:
       // a blur put on the layer of a playing take moves it off its video plane for the frames that follow, drawn
-      // black (#3507, PLAYER-BLINKS on a80ecd3c: zoom dark at +0.08..+0.16 s, 7 of 9 blinks). The `.layer`
-      // composites with its filter ready (`will-change`), so the blur coming onto the incoming one starts no new plane.
+      // black (#3507, PLAYER-BLINKS on a80ecd3c: zoom dark at +0.08..+0.16 s, 7 of 9 blinks). The `.layer` never
+      // declares `will-change: filter`: on 23889d4d it darkened every transition, cuts included, at +0.7 s (#3507).
       P.transform = `scale(${1 + 0.35 * e})`;
       N.transform = `scale(${1.18 - 0.18 * e})`; N.filter = `blur(${(1 - e) * 10}px)`; N.opacity = String(out3(p));
       break;
