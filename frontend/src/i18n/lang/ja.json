@@ -23277,5 +23277,20 @@
   "Only resources of these cloud accounts, separated by commas. Empty: every account Wiz scans.": "これらのクラウドアカウントのリソースのみ (カンマ区切り)。空の場合: Wiz がスキャンするすべてのアカウント。",
   "The AWS account, Azure subscription or GCP project ID, as Wiz names it.": "Wiz が示す AWS アカウント、Azure サブスクリプション、または GCP プロジェクトの ID。",
   "Only resources of this Wiz project. Empty: every project the service account sees.": "この Wiz プロジェクトのリソースのみ。空の場合: サービスアカウントが参照できるすべてのプロジェクト。",
-  "The ID of a Wiz project, from its URL in Wiz.": "Wiz での URL から取得した Wiz プロジェクトの ID。"
+  "The ID of a Wiz project, from its URL in Wiz.": "Wiz での URL から取得した Wiz プロジェクトの ID。",
+  "Regions": "リージョン",
+  "EC2 instances": "EC2 インスタンス",
+  "RDS databases": "RDS データベース",
+  "Load balancers": "ロードバランサー",
+  "Lambda functions": "Lambda 関数",
+  "EKS clusters": "EKS クラスター",
+  "S3 buckets": "S3 バケット",
+  "The AWS resources read as assets: EC2 instances, RDS databases, load balancers, Lambda functions, EKS clusters and S3 buckets.": "資産として読み込む AWS リソース: EC2 インスタンス、RDS データベース、ロードバランサー、Lambda 関数、EKS クラスター、S3 バケット。",
+  "Only these regions, separated by commas. Empty: the integration's region.": "これらのリージョンのみ(カンマ区切り)。空欄: 連携のリージョン。",
+  "AWS region codes, such as eu-west-1. S3 buckets are listed once for the whole account.": "eu-west-1 などの AWS リージョンコード。S3 バケットはアカウント全体で一度だけ一覧表示されます。",
+  "The AWS service: EC2 instance, RDS database, load balancer, Lambda function, EKS cluster or S3 bucket": "AWS サービス: EC2 インスタンス、RDS データベース、ロードバランサー、Lambda 関数、EKS クラスター、または S3 バケット",
+  "Internet-facing when the instance has a public IP, the database is publicly accessible or the load balancer is internet-facing": "インスタンスにパブリック IP がある、データベースがパブリックにアクセス可能、またはロードバランサーがインターネット向けの場合はインターネット公開",
+  "The service, region, account and the resource's AWS tags": "サービス、リージョン、アカウント、およびリソースの AWS タグ",
+  "The resource ARN, the key Wiz gives the same resource": "リソースの ARN。Wiz が同じリソースに付けるキー",
+  "The RDS engine with its version, the Lambda runtime": "RDS エンジンとそのバージョン、Lambda ランタイム"
 }
