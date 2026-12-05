@@ -4213,6 +4213,7 @@
   "Not set": "Non défini",
   "{count, plural, one {# member not set} other {# members not set}}": "{count, plural, one {# membre non défini} other {# membres non définis}}",
   "No integration": "Aucune intégration",
+  "Pass not set up": "Passe non configurée",
   "Not set (UTC used for AI context)": "Non défini (UTC utilisé pour le contexte IA)",
   "Not storing": "Pas de stockage",
   "Not suitable for chat": "Non adapté au chat",
