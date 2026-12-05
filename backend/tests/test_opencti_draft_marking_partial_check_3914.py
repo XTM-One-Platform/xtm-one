@@ -47,17 +47,18 @@ class _Graph:
         if "noteAdd(" in query:
             return {"noteAdd": {"id": "new-note", "entity_type": "Note", "name": "n"}}, None
         if "ObjectMarkings" in query:
-            self.batches.append(len(variables))
-            if bad := [v for v in variables.values() if v in self.failing]:
+            ids = variables["filters"]["filters"][0]["values"]
+            self.batches.append(len(ids))
+            if bad := [v for v in ids if v in self.failing]:
                 return {}, f"Forbidden: cannot read {bad[0]}"
-            answer: dict[str, Any] = {}
-            for alias, ident in variables.items():
+            edges: list[dict[str, Any]] = []
+            for ident in ids:
                 if ident in self.plain:
-                    answer[f"m{alias[2:]}"] = {}
-                    continue
-                nodes = self.marked.get(ident)
-                answer[f"m{alias[2:]}"] = None if nodes is None else {"id": ident, "objectMarking": nodes}
-            return answer, None
+                    edges.append({"node": {"id": ident, "standard_id": ident}})
+                elif (nodes := self.marked.get(ident)) is not None:
+                    edges.append({"node": {"id": ident, "standard_id": ident, "objectMarking": nodes}})
+            page = {"hasNextPage": False, "endCursor": None}
+            return {"stixObjectOrStixRelationships": {"edges": edges, "pageInfo": page}}, None
         if "DraftMarkings" in query:
             return self.draft, None
         return {}, None
