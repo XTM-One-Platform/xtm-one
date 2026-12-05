@@ -949,9 +949,12 @@ then the existing AI assessment and facts grid unchanged.
   event carries the reason (`asset group: All MacOS x86_64 (12 of 15 affected assets)`,
   `fallback: CTEM decider (administrator)`) and, as JSON evidence, the routing version, whether it is a fallback
   and the contributors; the case read answers them as `owner_reason` and `owner_contributors`. The sweep's owner
-  pass (`route_open_cases`) re-routes at most `ROUTE_BATCH` open cases per sweep that this routing version did not
-  route (or routed to a fallback before an asset group or the profile changed), one `owner` event each, no
-  platform event, no agent run; a case where a person ever set or cleared the owner is never touched.
+  pass (`route_open_cases`) re-routes at most `ROUTE_BATCH` open cases per sweep whose routing mark
+  (`ctem_cases.owner_routed`, `routed_mark`) is stale: not routed by this version, or routed to a fallback before
+  its organization's owner texts changed (`owner_fingerprint`: asset group owners, primary asset owners, the
+  instance default; a sync that rewrites the same owners keeps it). An `owner` event is written only when the owner
+  or the owning team changes, never for a routing that lands on the same owner (#3892); no platform event, no agent
+  run; a case where a person ever set or cleared the owner is never touched.
 - **Team owner (#2577)**: an asset group or primary asset owner text that names a platform group (its name,
   case-insensitive) with an active member routes the case to that team: `ctem_cases.owner_group_id` (nullable,
   `ON DELETE SET NULL`) holds the group, `owner_user_id` its lead (first active manager, else first active member
