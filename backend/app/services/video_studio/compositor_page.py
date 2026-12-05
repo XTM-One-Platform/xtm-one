@@ -464,7 +464,11 @@ const WAKE_MAX_MS = 250;
 // The last PREROLL_S before its scene a take built ahead is held on its first frame, paused, and plays from the
 // boundary (`preroll`; #3507, PLAYER-JITTER on 7d7ea9e0: the takes seeked ahead and played from 0.12 s before their
 // scene cost 228 late frames and 55 jittery boundaries in 24 attempts, the takes held on their first frame 124 and 30).
-const PREROLL_S = 0.4;
+// The hold is taken between PREROLL_S and PREROLL_LATE_S before the scene, right after the warm-up (`wake`) and never
+// inside the last half second: seeked 0.3-0.4 s before the boundary, its decode ran while the scene left presented its
+// last frames, which repeated (#3762 PLAYER-JITTER on 35f8d8f3: 303 repeated frames at -0.3..+0.55 s, 24 attempts).
+const PREROLL_S = 1.0;
+const PREROLL_LATE_S = 0.5;
 // How long a take that left the screen plays on, muted and hidden, before it pauses (`renderFrame`).
 const LEAVE_GRACE_MS = 250;
 // How opaque the scene coming in gets in the preview while the scene left is still painted under it (`applyTransition`).
@@ -472,7 +476,7 @@ const DISSOLVE_MAX = 0.96;
 // How opaque a scene's layer is in the PRESHOW_S before it starts in the preview (`renderFrame`): above zero, so the
 // browser composites it and its prerolling take presents frames, and invisible on the 8-bit frame.
 const PRESHOW_ALPHA = '0.001';
-// How long before its scene a layer is composited at PRESHOW_ALPHA: the last two frames, never the whole PREROLL_S.
+// How long before its scene a layer is composited at PRESHOW_ALPHA: the last two frames, never the whole pre-roll.
 // Composited over the whole 0.4 s, two playing takes on screen cost the scene leaving its frames (#3507,
 // PLAYER-JITTER on 4de24c36: 25.3 repeats per attempt, outgoing at -0.1 s) and the dissolve drew dark at +0.25 s.
 const PRESHOW_S = 0.07;
@@ -859,7 +863,7 @@ function readAhead(source, first) {
   source.holdAt = null;
   source.preroll = (lead) => {
     if (source.active || source.warming || !video.paused || video.seeking || video.readyState < 2) return;
-    if (lead > PREROLL_S) return;
+    if (lead > PREROLL_S || lead <= PREROLL_LATE_S) return;
     const now = performance.now();
     if (now - source.prerollAt < WAKE_EVERY_MS) return;
     source.prerollAt = now;
@@ -2956,7 +2960,7 @@ function prepareAhead(T, active, ahead = AHEAD_S) {
     const waking = S.playing && lead > WAKE_AFTER_S && lead <= WAKE_S;
     for (const source of b.sources) {
       if (waking && source.wake) source.wake();
-      if (S.playing && lead > 0 && lead <= PREROLL_S && source.preroll) source.preroll(lead);
+      if (S.playing && lead > PREROLL_LATE_S && lead <= PREROLL_S && source.preroll) source.preroll(lead);
       if (!source.want) { if (source.prime) source.prime(); continue; }
       if (source.want(loading < LOADING_AT_ONCE)) loading++;
     }
