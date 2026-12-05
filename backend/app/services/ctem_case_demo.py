@@ -76,6 +76,8 @@ COPIED_COLUMNS: tuple[str, ...] = (
     "accepted_until",
     "trigger_path",
     "risk_scenario_ids",
+    "risk_expected_loss",
+    "risk_currency",
     "severity",
     "sla_due_at",
     "sla_breached_at",

@@ -397,6 +397,75 @@ export interface CtemCaseRisk {
   repriced_at?: string | null;
 }
 
+/** One labelled data store behind an asset group, and why it maps there (#3879, `ctem_data_context.suggest_for_groups`). */
+interface CtemDataContextEvidence {
+  store: string;
+  store_id?: string;
+  qualified_name?: string | null;
+  /** What matched the store to the assets: cloud_resource_id, fqdn, hostname or name. */
+  matched_on: string;
+  assets: string[];
+  labels: { name: string; kind: string }[];
+  lifetime_years: number | null;
+  lifetime_source: "retention" | "default" | null;
+}
+
+/** The suggestion for one asset group: null lifetime when no label carries one (nothing invented). */
+export interface CtemDataContextGroupSuggestion {
+  group_name?: string;
+  classification: string | null;
+  sensitivity_lifetime_years: number | null;
+  decryption_horizon_years: number | null;
+  lifetime_source: "retention" | "default" | null;
+  evidence: CtemDataContextEvidence[];
+}
+
+/** A data store the platform labels that maps to no asset of the inventory: listed, never guessed. */
+interface CtemDataContextNotMapped {
+  store: string;
+  store_id?: string;
+  qualified_name?: string | null;
+  labels: string[];
+}
+
+/** The newest suggestion recorded on the case (`ctem_data_context_loop.suggest`). */
+export interface CtemDataContextSuggestion {
+  provider: string;
+  groups: Record<string, CtemDataContextGroupSuggestion>;
+  not_mapped: CtemDataContextNotMapped[];
+  warning?: string | null;
+  read_at?: string | null;
+  stage?: string;
+  at?: string | null;
+}
+
+/** One confirmed group, as the owner sent it. */
+export interface CtemDataContextConfirmedGroup {
+  group_id: string;
+  sensitivity_lifetime_years: number;
+  decryption_horizon_years: number;
+  classification: string | null;
+}
+
+/** The owner's confirmation, written to the OpenCRQ scenario (`ctem_data_context_loop.confirm`). */
+interface CtemDataContextConfirmation {
+  scenario_id: string;
+  groups: CtemDataContextConfirmedGroup[];
+  inputs: { sensitivity_lifetime_years: number; decryption_horizon_years: number };
+  at?: string | null;
+}
+
+/** The data context of a post-quantum case (#3879): the newest suggestion and confirmation. */
+export interface CtemCaseDataContext {
+  suggestion: CtemDataContextSuggestion | null;
+  confirmation: CtemDataContextConfirmation | null;
+}
+
+/** The answer of `POST /ctem-cases/{id}/data-context/suggest`. */
+export type CtemDataContextSuggestResult =
+  | ({ status: "suggested" | "nothing_mapped" } & CtemDataContextSuggestion)
+  | { status: "no_provider" | "not_applicable" | "error"; reason?: string };
+
 /**
  * The threat package the review step drafted for a case (CTEM-16-UI, #1115):
  * the OpenCTI Grouping and the security coverage requested on it. `restricted`
@@ -528,6 +597,8 @@ export interface CtemCaseDetail extends CtemCaseSummary {
   treatment_plan?: CtemCaseTreatmentPlan | null;
   /** Null while nothing is priced; absent on an API older than #3068. */
   risk?: CtemCaseRisk | null;
+  /** Post-quantum cases only: null before any suggestion; absent on an API older than #3879. */
+  data_context?: CtemCaseDataContext | null;
   /** Null when no package is attached; absent on an API older than #1115. */
   threat_package?: CtemCaseThreatPackage | null;
   /** Null when no scenario is recorded; absent on an API older than #2468. */
@@ -991,6 +1062,34 @@ export function useUpdateCtemCase(id: string) {
     mutationFn: (body) => api.patch(`/ctem-cases/${id}`, body),
     onSuccess: (data) => {
       qc.setQueryData(["ctem-cases", "case", id], data);
+      void qc.invalidateQueries({ queryKey: ["ctem-cases", "list"] });
+    },
+  });
+}
+
+/**
+ * Read the data-security platforms the caller sees and record the suggestion per asset group (#3879).
+ * Read-only on the platform; nothing reaches OpenCRQ. The card draws every outcome inline.
+ */
+export function useSuggestCtemCaseDataContext(id: string) {
+  const qc = useQueryClient();
+  return useMutation<CtemDataContextSuggestResult, Error, void>({
+    mutationFn: () => api.post(`/ctem-cases/${id}/data-context/suggest`, {}),
+    meta: { suppressGlobalErrorToast: true },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["ctem-cases", "case", id] });
+    },
+  });
+}
+
+/** The owner confirms the data context: only then is it written to the case's OpenCRQ scenario (#3879). */
+export function useConfirmCtemCaseDataContext(id: string) {
+  const qc = useQueryClient();
+  return useMutation<{ status: string }, Error, { groups: CtemDataContextConfirmedGroup[] }>({
+    mutationFn: (body) => api.post(`/ctem-cases/${id}/data-context/confirm`, body),
+    meta: { suppressGlobalErrorToast: true },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["ctem-cases", "case", id] });
       void qc.invalidateQueries({ queryKey: ["ctem-cases", "list"] });
     },
   });

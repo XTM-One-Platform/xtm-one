@@ -39,6 +39,22 @@ RSA and elliptic-curve cryptography are not broken today. The point is the lead 
 
 Follow the result in `CTEM` > `Signals` (see [CTEM signals](../ctem-signals.md)) and `CTEM` > `Cases`.
 
+## Prioritize with your data classification
+
+Harvest now, decrypt later hurts most where data stays sensitive the longest. When Microsoft Purview is connected to XTM One, a migrate cryptography case can take its inputs from the labels you already maintain, instead of numbers typed by hand.
+
+1. **Connect Microsoft Purview** in `Settings` > `Integrations` (see [integrations](../resources/integrations.md)). Sensitivity labels and retention labels are read from Microsoft Graph; the data stores come from the Purview Data Map when a governance account is set. XTM One only reads: nothing is created, labelled or changed in Purview.
+2. **Suggest from the case.** On a migrate cryptography case, `Suggest from data labels` maps each labelled data store to the inventory assets that expose it (cloud resource id, host name or FQDN, then name), and the assets to their asset groups. For each group it suggests:
+    - the **classification**: the most sensitive label of the data behind the group;
+    - the **sensitivity lifetime**: the longest retention label of that data; a sensitivity label without a retention period uses the default of its level (General 2 years, Internal 5, Confidential 10, Highly Confidential 25, Secret 30); Public data gets no lifetime;
+    - the **decryption horizon**: 8 years unless you change it.
+
+    Each suggestion lists its evidence: the store, the labels and how it was matched. A store that matches no asset is listed as not mapped, never attached to a guess.
+3. **Confirm.** The case owner reviews the values per group, edits them if needed, and confirms. Only then does XTM One write the sensitivity lifetime and the decryption horizon to the case's OpenCRQ harvest now, decrypt later scenario (the longest lifetime and the shortest horizon of the confirmed groups), run the scenario again in OpenCRQ and record the expected loss of that run. When the run fails or takes longer than a minute, the inputs stay confirmed and the case stays unpriced until it is confirmed again.
+4. **Order the work.** `CTEM` > `Cases` orders migrate cryptography cases by that expected loss, so the systems holding long-lived secrets come first.
+
+Without Microsoft Purview nothing changes: the OpenCRQ scenario keeps the values entered by hand. Another data-security platform plugs in through the same data-context interface.
+
 ## What each finding means
 
 | Finding | What it means | What happens |
