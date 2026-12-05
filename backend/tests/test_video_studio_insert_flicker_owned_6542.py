@@ -349,5 +349,12 @@ def test_the_page_s_progress_and_incoming_opacity_are_the_ones_the_fixture_reads
         "const WAKE_QUIET_S = 0.6;",
         "const quiet = last < 0 || T - S.scenes[last].start >= WAKE_QUIET_S;",
         "(quiet || lead <= WAKE_AFTER_S + WAKE_LATE_S)",
+        # A transition's styles are worked out on plain objects and written once, each only where it changed: the
+        # reset that rewrote both layers' filter, clip and mask every frame made both playing takes late together
+        # (#3762, PLAYER-JITTER on f92e9e2e).
+        "const P = restStyle(), N = restStyle();",
+        "commitStyle(next.layer, N); commitStyle(prev.layer, P);",
+        "for (const k in want) if (st[k] !== want[k]) st[k] = want[k];",
     ):
         assert line in script, line
+    assert "const reset = (l) => {" not in script

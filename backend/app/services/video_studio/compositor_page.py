@@ -3013,14 +3013,17 @@ function applyTransition(prev, next, sc, t) {
   const tr = sc.transition_in || { type: 'cut', duration: 0 };
   const p = tr.duration > 0 ? clamp((t - sc.start) / tr.duration, 0, 1) : 1;
   const e = easeOf('move')(p);
-  const reset = (l) => {
-    l.style.opacity = '1'; l.style.transform = 'none'; l.style.filter = 'none';
-    l.style.clipPath = 'none'; l.style.maskImage = 'none'; l.style.webkitMaskImage = 'none';
-  };
-  reset(next.layer); if (prev) reset(prev.layer);
+  // The styles of the frame are worked out first and written once, each only where it changed: rewriting every
+  // layer's filter, clip and mask each frame re-styled both playing takes through the ramp, and the browser presented
+  // both late together (#3762, PLAYER-JITTER on f92e9e2e: out and in repeating from +0.12..+0.22 s, crossfade 68,
+  // blur 47, slide 70, wipe 36, against cut 2).
+  const P = restStyle(), N = restStyle();
   next.wipe = null;
-  if (!prev || p >= 1) { next.heldTo = null; return; }
-  const P = prev.layer.style, N = next.layer.style;
+  if (!prev || p >= 1) {
+    next.heldTo = null;
+    commitStyle(next.layer, N); if (prev) commitStyle(prev.layer, P);
+    return;
+  }
   // Its take not yet on a frame from the boundary (`startFresh`), the scene coming in under a zoom or a blur is held
   // all but transparent; once its take presents, its ramp starts from there (`q`), never jumping to where `p` stands:
   // the jump from PRESHOW_ALPHA to 0.96 p in one frame drew the stage flat (#3762, PLAYER-BLINKS on ec6b53f6: zoom
@@ -3114,6 +3117,16 @@ function applyTransition(prev, next, sc, t) {
   // the scene left, which these transitions keep opaque and full frame under it (#3507, PLAYER-BLINKS on 7d211389:
   // the hold cut the zoom's blinks from 6 to 3, the blur still dark at +0.18..+0.19 s). A render draws frame images.
   if (holding) N.opacity = PRESHOW_ALPHA;
+  commitStyle(next.layer, N); commitStyle(prev.layer, P);
+}
+// A layer's styles at rest: whole, in place, unfiltered and unmasked.
+const restStyle = () => ({
+  opacity: '1', transform: 'none', filter: 'none', clipPath: 'none', maskImage: 'none', webkitMaskImage: 'none',
+});
+// Writes the styles a frame gives a layer, each only where it differs from what the layer holds.
+function commitStyle(layer, want) {
+  const st = layer.style;
+  for (const k in want) if (st[k] !== want[k]) st[k] = want[k];
 }
 // The transitions under which the scene left stays opaque and in place: a scene coming in held back shows it, never
 // the stage's background.
