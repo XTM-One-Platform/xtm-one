@@ -181,6 +181,7 @@ from app.integrations.providers.ses import build_tools as ses_tools
 from app.integrations.providers.shodan import build_tools as shodan_tools
 from app.integrations.providers.slack import build_tools as slack_tools
 from app.integrations.providers.slack_bot import build_tools as slack_bot_tools
+from app.integrations.providers.snyk import build_tools as snyk_tools
 from app.integrations.providers.socradar import build_tools as socradar_tools
 from app.integrations.providers.spendesk import build_tools as spendesk_tools
 from app.integrations.providers.splunk import build_tools as splunk_tools
@@ -1076,6 +1077,7 @@ PROVIDER_TOOLS = {
     "servicenow": servicenow_tools,
     "tenable": tenable_tools,
     "okta": okta_tools,
+    "snyk": snyk_tools,
     "thehive": thehive_tools,
     "threatconnect": threatconnect_tools,
     "cyware": cyware_tools,
@@ -4302,7 +4304,8 @@ async def _resolve_token(
     # required-base_url providers below emit. Picus also defaults its base URL,
     # and so does XTM Hub (https://hub.filigran.io), whose token is the
     # credential-less ``__no_auth__`` marker. GitLab defaults to
-    # https://gitlab.com; a self-managed instance sets its URL.
+    # https://gitlab.com; a self-managed instance sets its URL. Snyk defaults
+    # to https://api.snyk.io; a regional tenant sets api.eu/au/us.snyk.io.
     if provider in (
         "gitlab",
         "infoblox",
@@ -4312,6 +4315,7 @@ async def _resolve_token(
         "picus",
         "sublime",
         "flashpoint",
+        "snyk",
         "xtm_hub",
     ):
         base_url = ""

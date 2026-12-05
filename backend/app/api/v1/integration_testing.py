@@ -593,6 +593,14 @@ async def test_provider_connectivity(
             return {"status": "error", "message": "Missing base_url (the Okta org URL) in extra config"}
         # The token's own user: proves the org URL and the SSWS token.
         checks["okta"] = (f"{org_url}/api/v1/users/me", build_okta_headers(token or ""))
+    elif provider == "snyk":
+        from app.integrations.providers.snyk import REST_VERSION, build_snyk_headers, snyk_base_url
+
+        # The orgs the token reaches: proves the token and the regional host.
+        checks["snyk"] = (
+            f"{snyk_base_url(extra.get('base_url', ''))}/rest/orgs?version={REST_VERSION}&limit=10",
+            build_snyk_headers(token or "", json_api=True),
+        )
     elif provider == "harfanglab":
         base_url = extra.get("base_url", "").strip().rstrip("/")
         if not base_url:

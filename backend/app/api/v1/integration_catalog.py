@@ -9333,6 +9333,58 @@ PROVIDER_CATALOG = {
             ),
         },
     },
+    "snyk": {
+        "name": "Snyk",
+        "description": "Application security (Snyk) - organizations, projects and their issue counts, issues across open source, code, container, IaC, license and secrets, the fix information of a project's issues (nearest fixed version), project SBOMs, ignores and import jobs; writes: ignore and unignore issues, activate and deactivate projects, tags and attributes, automatic fix pull requests and pull request tests, import (re-test) a repository, delete a project",
+        "logo": "/logos/snyk.svg",
+        "category": "integration",
+        "integration_category": "exposure_management",
+        # As Aikido: application_security puts it in the Application security capability
+        # of a fleet and keeps it out of the Vulnerability scanner one (#1434).
+        "integration_types": ["vulnerability_management", "application_security"],
+        # Snyk's API takes an API token or service account token (Authorization: token <token>).
+        "auth_type": "api_key",
+        "supported_auth_types": ["api_key"],
+        "fields": ["api_key"],
+        "extra_fields": {
+            "base_url": "API URL for a regional tenant (https://api.eu.snyk.io, https://api.au.snyk.io, https://api.us.snyk.io); leave empty for https://api.snyk.io",
+        },
+        "setup_guide": {
+            "title": "Snyk API Token Setup",
+            "url": "https://docs.snyk.io/snyk-api/authentication-for-api",
+            "steps": [
+                "In Snyk, open the group or organization settings and go to Service Accounts.",
+                "Create a service account with a role: Org Collaborator (or a custom role with view rights) for the reads alone; Org Admin for the writes it should make (ignores, project settings, imports, deletion).",
+                "Copy the token (it is shown once) into the API Key field below.",
+                "For a regional tenant, set its API URL (e.g. https://api.eu.snyk.io); leave it empty otherwise.",
+                "Click Test Connection.",
+            ],
+            "permissions": [
+                {
+                    "scope": "View Organization, View Projects, View Project history, View Project Ignores",
+                    "description": "Read organizations, projects, issues, SBOMs, ignores and import jobs",
+                },
+                {
+                    "scope": "Create, Edit and Remove Project Ignores",
+                    "description": "Ignore and unignore issues",
+                },
+                {
+                    "scope": "Edit Project, Project Status, Edit Project Tags, Edit Project Attributes",
+                    "description": "Activate and deactivate projects, set tags, attributes and fix pull request settings",
+                },
+                {
+                    "scope": "Add Project (import), Remove Project",
+                    "description": "Import (re-test) a repository and delete a project",
+                },
+            ],
+            "notes": (
+                "A personal API token acts with its user's rights; a service account token is the "
+                "recommended credential. The write tools change the Snyk organization: bind the "
+                "integration read-only to withhold them. Snyk opens fix pull requests itself once "
+                "they are turned on for a project; its API opens none on demand."
+            ),
+        },
+    },
     "harfanglab": {
         "name": "HarfangLab",
         "description": "Endpoint security (EDR) — security events (triage, status), threats (details, notes, status), endpoints (search, isolate/deisolate), telemetry hunting (processes, network, DNS, authentications), IOC management, and investigation jobs",
@@ -10763,6 +10815,8 @@ _URL_DUMMY_PROVIDERS = {
     "okta",
     # HarfangLab's compound token is base_url||api_token.
     "harfanglab",
+    # Snyk's compound token is base_url||api_token (an empty base URL is api.snyk.io).
+    "snyk",
     # AttackIQ's compound token is base_url||api_token.
     "attackiq",
     # Elastic Security's compound token is kibana_url||es_url||api_key||space.

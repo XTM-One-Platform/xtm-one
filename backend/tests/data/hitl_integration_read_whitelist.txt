@@ -1945,6 +1945,15 @@ slack:read_slack_thread
 slack:search_slack_files
 slack:search_slack_messages
 slack:search_slack_users
+snyk:get_snyk_import_job
+snyk:get_snyk_issue
+snyk:get_snyk_project
+snyk:get_snyk_project_sbom
+snyk:list_snyk_issues
+snyk:list_snyk_orgs
+snyk:list_snyk_project_aggregated_issues
+snyk:list_snyk_project_ignores
+snyk:list_snyk_projects
 socradar:get_socradar_incident
 socradar:get_socradar_status
 socradar:get_socradar_takedown_progress
