@@ -23241,5 +23241,7 @@
   "Planning": "Planificación",
   "JSON output": "Salida JSON",
   "Asks the provider for a JSON object, through its JSON mode where it has one, and scores the JSON in the answer, without a code fence or text around it, as for an agent whose output format is JSON. Off, the answer is scored as the model wrote it.": "Pide al proveedor un objeto JSON, mediante su modo JSON si lo tiene, y puntúa el JSON de la respuesta, sin bloque de código ni texto alrededor, como para un agente cuyo formato de salida es JSON. Desactivada, la respuesta se puntúa tal como la escribió el modelo.",
-  "What JSON output changes": "Qué cambia la salida JSON"
+  "What JSON output changes": "Qué cambia la salida JSON",
+  "For training": "Para entrenamiento",
+  "Built from agent runs for training: its entries copy those evaluations already score, so evaluating it would score a model on what it was trained on. No evaluation can link it.": "Creado a partir de ejecuciones de agentes para el entrenamiento: sus entradas copian las que las evaluaciones ya puntúan, así que evaluarlo puntuaría un modelo sobre aquello con lo que se entrenó. Ninguna evaluación puede vincularlo."
 }

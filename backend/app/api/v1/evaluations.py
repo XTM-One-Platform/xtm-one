@@ -198,6 +198,7 @@ from app.services.evaluation.launch import (
     check_family,
     check_launchable,
     check_models_served,
+    check_no_training_datasets,
     check_runs_served,
     check_runs_subjects_visible,
     family_gate_error,
@@ -248,6 +249,8 @@ from app.services.evaluation.tags import (
     merge_effective_tags,
     strip_reserved_keys,
 )
+from app.services.evaluation.training.dataset_use import refusal as refusal_for_training
+from app.services.evaluation.training.dataset_use import training_datasets
 from app.services.evaluation_continuation import (
     TERMINAL_RUN_STATUSES,
     CallbackOutcome,
@@ -328,6 +331,18 @@ async def _require_dataset_families_set(db: AsyncSession, evaluation) -> None:
     """
     try:
         await check_dataset_families(db, evaluation)
+    except LaunchRefusedError as refused:
+        raise _http_refusal(refused) from None
+
+
+async def _require_no_training_datasets(db: AsyncSession, evaluation) -> None:
+    """Refuse (409) an evaluation that links a dataset for training only.
+
+    For the answer import, which runs no agent; a launch that does gets it from
+    :func:`_require_launchable`.
+    """
+    try:
+        await check_no_training_datasets(db, evaluation)
     except LaunchRefusedError as refused:
         raise _http_refusal(refused) from None
 
@@ -3195,8 +3210,10 @@ async def create_evaluation(
         await apply_agent_extractors(db, evaluation.id, body.agent_extractors)
 
     if body.dataset_ids:
-        for pos, did_str in enumerate(body.dataset_ids):
-            did = parse_uuid(did_str, label="Dataset ID")
+        requested = [parse_uuid(did_str, label="Dataset ID") for did_str in body.dataset_ids]
+        if (reason := refusal_for_training(await training_datasets(db, requested))) is not None:
+            raise HTTPException(status_code=409, detail=reason)
+        for pos, did in enumerate(requested):
             ds_result = await db.execute(select(Dataset).where(Dataset.id == did))
             ds = ds_result.scalar_one_or_none()
             if ds:
@@ -4892,6 +4909,7 @@ async def import_external_answers(
     _, subject = await _get_linked_external_subject_or_404(db, evaluation.id, sid)
     _require_runnable_family(evaluation)
     await _require_dataset_families_set(db, evaluation)
+    await _require_no_training_datasets(db, evaluation)
     answers: list[ImportedAnswer] = []
     for item in body.answers:
         dataset_id = safe_uuid(item.dataset_id)

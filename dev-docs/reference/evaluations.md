@@ -956,4 +956,6 @@ result scored well reads back as the whole conversation the model had, a
 **trajectory**. `POST /api/v1/evaluation-training/trajectories/datasets` builds
 a dataset whose entries hold them, from the runs and the minimum score chosen,
 leaving out every entry of the evaluations named as the ones that will measure
-the trained model (`dev-docs/training.md` > Trajectories).
+the trained model. Such a dataset is for training only (`for_training`): no
+evaluation links it or launches on it (`training/dataset_use.py`,
+`dev-docs/training.md` > Trajectories).

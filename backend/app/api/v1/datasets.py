@@ -102,6 +102,8 @@ from app.services.evaluation.scorers.classification_vocabulary import (
     validate_reference_labels,
 )
 from app.services.evaluation.scorers.structured_output import validate_output_schema
+from app.services.evaluation.training.dataset_use import is_for_training, training_datasets
+from app.services.evaluation.training.dataset_use import refusal as refusal_for_training
 from app.services.file_storage import objects_deleted_on_failure
 
 logger = logging.getLogger(__name__)
@@ -402,6 +404,8 @@ async def _build_dataset_response(
         "access_restricted": dataset.access_restricted,
         "evaluation_count": evaluation_count,
         "entry_count": entry_count,
+        # Built from agent runs: for training only, never in an evaluation.
+        "for_training": await is_for_training(db, dataset.id),
         "created_at": dataset.created_at.isoformat(),
         "updated_at": dataset.updated_at.isoformat(),
         "import_source": dataset.import_source,
@@ -2388,6 +2392,9 @@ async def link_dataset_to_evaluation(
     if existing.scalar_one_or_none():
         raise HTTPException(status_code=409, detail="Dataset already linked to this evaluation")
 
+    if (reason := refusal_for_training(await training_datasets(db, [dataset.id]))) is not None:
+        raise HTTPException(status_code=409, detail=reason)
+
     # Reject only when both sides declare a family and they conflict: a
     # family-less side never blocks a link.
     conflict = check_family_compatibility(dataset.family, evaluation.family)
@@ -2490,6 +2497,7 @@ async def list_evaluation_datasets(
                 "created_at": ed.created_at.isoformat(),
                 "family": ds.family,
                 "needs_family": ds.family is None,
+                "for_training": await is_for_training(db, ds.id),
                 "family_conflict": check_family_compatibility(
                     ds.family, evaluation_family
                 ),

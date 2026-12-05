@@ -22,6 +22,7 @@ import app.models  # noqa: F401 - register model metadata
 from app.api.v1 import datasets as datasets_api
 from app.api.v1.schemas.dataset import GitHubConversionPreviewRequest, GitHubImportRequest
 from app.models.dataset import Dataset, DatasetEntry, EvaluationDataset
+from app.models.dataset_trajectory import DatasetTrajectory
 from app.models.dataset_version import DatasetVersion, DatasetVersionEntry
 from app.models.evaluation import Evaluation
 from app.models.group import Group
@@ -364,6 +365,7 @@ _TABLES = [
     Group.__table__,
     Evaluation.__table__,
     Dataset.__table__,
+    DatasetTrajectory.__table__,
     DatasetEntry.__table__,
     DatasetVersion.__table__,
     DatasetVersionEntry.__table__,

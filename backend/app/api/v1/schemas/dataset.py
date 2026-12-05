@@ -153,6 +153,9 @@ class DatasetResponse(BaseModel):
     access_restricted: bool | None = None
     evaluation_count: int = 0
     entry_count: int = 0
+    # Built from agent runs (``dataset_trajectories``): for training only, no
+    # evaluation links it (``services/evaluation/training/dataset_use.py``).
+    for_training: bool = False
     created_at: str
     updated_at: str
     # Set only when an update's family change conflicts with an already-linked
@@ -271,6 +274,9 @@ class LinkedDatasetResponse(BaseModel):
     # flagged wherever it can be selected for an evaluation.
     family: str | None = None
     needs_family: bool = True
+    # Linked before linking refused it: the evaluation does not launch until it
+    # is unlinked.
+    for_training: bool = False
     # The conflict message when the dataset's family and the evaluation's are both
     # declared and differ (``check_family_compatibility``); ``None`` otherwise.
     family_conflict: str | None = None

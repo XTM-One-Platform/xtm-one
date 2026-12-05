@@ -398,6 +398,13 @@ result and the answer.
    opens on it. The job is marked **Agent trajectories** where an ordinary
    job is **Single-turn**.
 
+The dataset is marked **For training** in **Evaluations > Datasets**. It is
+for training only: its entries copy those your evaluations already score, so
+evaluating it would score a model on what it was trained on. The evaluation
+dataset pickers leave it out, linking it is refused, and an evaluation that
+linked one earlier does not run until you unlink it. To measure the trained
+model, evaluate the datasets the runs come from.
+
 | Reason | What it means |
 |---|---|
 | Below the minimum score | the run did not do well enough to learn from |
