@@ -16,7 +16,7 @@
  * the assets are patched; each row names the newest inventory reading its version comes from
  * ("Version synced": the source and the sync date).
  */
-import { useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { CASE_SECTION_ICON, CaseCardTitleText } from "./case-icons";
 import { DataTable, type DataTableColumn, type DataTableFilter } from "@/components/ui/data-table";
@@ -90,6 +90,9 @@ function SyncedDate({ text, tip }: { text: string; tip: string }) {
   );
 }
 
+/** The URL key of the "Show fixed assets" switch, under the table's `a_` prefix. */
+export const SHOW_FIXED_PARAM = "a_fixed";
+
 /** The assets a table shows: every one, or without those the inventory reads on the fix (#3885). */
 export function shownAssets(assets: CtemCaseAffectedAsset[], showFixed: boolean): CtemCaseAffectedAsset[] {
   return showFixed ? assets : assets.filter((a) => a.status !== "fixed");
@@ -97,7 +100,26 @@ export function shownAssets(assets: CtemCaseAffectedAsset[], showFixed: boolean)
 
 export function CaseAffectedAssets({ data, paired = false }: { data: CtemCaseAffectedAssets | undefined; paired?: boolean }) {
   const { t_i18n, intl } = useFormatter();
-  const [showFixed, setShowFixed] = useState(false);
+  // The switch lives in the URL under the table's prefix, so a reload or a shared link keeps it (UX r1 B1 on #3902).
+  const [searchParams, setSearchParams] = useSearchParams();
+  const showFixed = searchParams.get(SHOW_FIXED_PARAM) === "1";
+  const setShowFixed = (on: boolean) =>
+    setSearchParams(
+      (prev) => {
+        const params = new URLSearchParams(prev);
+        if (on) params.set(SHOW_FIXED_PARAM, "1");
+        else {
+          params.delete(SHOW_FIXED_PARAM);
+          // A Status filter on "fixed" would leave an empty table once they are hidden.
+          const statuses = params.getAll("a_f_status").filter((s) => s !== "fixed");
+          params.delete("a_f_status");
+          for (const s of statuses) params.append("a_f_status", s);
+        }
+        params.delete("a_page");
+        return params;
+      },
+      { replace: true },
+    );
   const { asset: assetCap, version: versionCap } = affectedAssetCaps(paired);
   if (!data || data.asset_count === 0) return null;
   const fromInventory = data.version_source === "inventory";
@@ -233,7 +255,10 @@ export function CaseAffectedAssets({ data, paired = false }: { data: CtemCaseAff
             key: "status",
             label: "Status",
             values: (a: CtemCaseAffectedAsset) => [a.status],
-            options: (Object.keys(STATUS_LABEL) as (keyof typeof STATUS_LABEL)[]).map((s) => ({ value: s, label: t_i18n(STATUS_LABEL[s]) })),
+            // While fixed assets are hidden, the Status filter does not offer them (UX r1 A3 on #3902).
+            options: (Object.keys(STATUS_LABEL) as (keyof typeof STATUS_LABEL)[])
+              .filter((s) => s !== "fixed" || showFixed || fixedListed === 0)
+              .map((s) => ({ value: s, label: t_i18n(STATUS_LABEL[s]) })),
           } satisfies DataTableFilter<CtemCaseAffectedAsset>,
         ]
       : []),
