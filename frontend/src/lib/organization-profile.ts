@@ -641,6 +641,7 @@ export const IMPORT_SOURCE_NAMES: Record<string, string> = {
   github: "GitHub",
   gitlab: "GitLab",
   wiz: "Wiz",
+  aws: "AWS",
 };
 
 /**
@@ -657,6 +658,7 @@ export const IMPORT_SOURCE_PROVIDER: Record<string, string> = {
   github: "github",
   gitlab: "gitlab",
   wiz: "wiz",
+  aws: "aws_security",
 };
 
 /** The import sources a connected integration provider opens (an Intune integration opens Intune, a Defender one Defender). */

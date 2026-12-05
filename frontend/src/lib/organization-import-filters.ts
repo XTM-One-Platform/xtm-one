@@ -54,6 +54,9 @@ export const FILTER_LABELS = {
   cloud_platform: "Cloud platform",
   subscription: "Cloud account",
   project: "Wiz project",
+  // AWS native resources (#3928).
+  resource_type: "Resource type",
+  regions: "Regions",
 } as const;
 export type FilterKey = keyof typeof FILTER_LABELS;
 
@@ -123,6 +126,16 @@ const ENTITY_TYPE_LABELS = {
   DATABASE: "Databases",
 } as const;
 
+/** The AWS resource types a sync may read (#3928). @i18n-keys */
+const RESOURCE_TYPE_LABELS = {
+  instance: "EC2 instances",
+  database: "RDS databases",
+  load_balancer: "Load balancers",
+  function: "Lambda functions",
+  kubernetes_cluster: "EKS clusters",
+  bucket: "S3 buckets",
+} as const;
+
 /** The filters whose values are ids of the source (labels, markings, authors, groups, tags, PIRs, tenant): counted, never printed. */
 const ID_FILTERS: ReadonlySet<string> = new Set(["labels", "markings", "created_by", "creator", "asset_groups", "tags", "pir_ids", "tenant_id"]);
 
@@ -156,6 +169,7 @@ export function filterValueLabel(t: Translate, key: string, value: string): stri
   if (key === "operational_status" && value in OPERATIONAL_STATUS_LABELS) return t(OPERATIONAL_STATUS_LABELS[value as keyof typeof OPERATIONAL_STATUS_LABELS]);
   if (key === "ci_class" && value in CI_CLASS_LABELS) return t(CI_CLASS_LABELS[value as keyof typeof CI_CLASS_LABELS]);
   if (key === "entity_type" && value in ENTITY_TYPE_LABELS) return t(ENTITY_TYPE_LABELS[value as keyof typeof ENTITY_TYPE_LABELS]);
+  if (key === "resource_type" && value in RESOURCE_TYPE_LABELS) return t(RESOURCE_TYPE_LABELS[value as keyof typeof RESOURCE_TYPE_LABELS]);
   if (key === "last_seen_days" && /^\d+$/.test(value)) return t("{count, plural, one {Within # day} other {Within # days}}", { count: Number(value) });
   if (key in SWITCH_VALUE_LABELS) return t(SWITCH_VALUE_LABELS[key as keyof typeof SWITCH_VALUE_LABELS]);
   if (key === "link_supporting_assets") return linkOptionOn({ link_supporting_assets: value }) ? t("On") : t("Off");
