@@ -47,6 +47,10 @@ const JITTER_BEFORE_S = 0.3;
 const JITTER_AFTER_S = 0.7;
 /** How far before a boundary the incoming take's events are traced (its warm-up starts 1.5 s before its scene). */
 const IN_TRACE_S = 2;
+/** How far past its first frame the incoming take's events are still traced: a take whose `play` lands after its
+ * first frame (a seeked frame shown paused) starts behind the sound and stays there below the half-second catch-up
+ * (#3507, drift 0.15..0.18 s peaking just past the first boundary on e0b9bbd2 and 0c719241). */
+const IN_TRACE_AFTER_S = 0.3;
 /** One frame of the fixture film (30 fps): a picture step past two of them is a skip, a hold past two a repeat. */
 const FRAME_S = 1 / 30;
 /** A sound whose time moves away from the wall clock by more than this between two reads is heard as a jump. */
@@ -488,7 +492,7 @@ function jitter(log: JitterLog & { origin: number }, lines: Line[], from: number
       for (const e of log.events) {
         if (e.el !== el) continue;
         const t = filmAt(e.at);
-        if (t === null || t < b.boundary - IN_TRACE_S || t > first) continue;
+        if (t === null || t < b.boundary - IN_TRACE_S || t > first + IN_TRACE_AFTER_S) continue;
         b.inTrace.push(`${e.kind}${e.ready ?? ''}@${(t - b.boundary).toFixed(3)}`);
       }
       b.inTrace.push(`frame@${(first - b.boundary).toFixed(3)}`);
