@@ -9461,9 +9461,9 @@ PROVIDER_CATALOG = {
         "fields": ["api_key"],
         "extra_fields": {
             "vanity_domain": "Vanity domain (the name before .zslogin.net)",
-            "client_id": "Client ID of the ZIdentity API client",
-            "customer_id": "ZPA customer ID (for the Private Access tools)",
-            "cloud": "Zscaler cloud; leave empty for production",
+            "client_id": "Client ID (ZIdentity API client)",
+            "customer_id": "ZPA customer ID (optional - for the Private Access tools)",
+            "cloud": "Zscaler cloud (optional - leave empty for production)",
         },
         "extra_field_required_when": {"vanity_domain": {}, "client_id": {}},
         "setup_guide": {

@@ -75,7 +75,7 @@ _CLOUD = re.compile(r"^[a-z0-9]{1,32}$")
 _AUTH_ERROR = (
     "Error: Failed to authenticate with Zscaler. Check the ZIdentity API client ID and "
     "secret (ZIdentity Admin Portal > Integration > API Clients), that the client is "
-    "active, that the vanity domain is the one of https://<vanity>.zslogin.net and that "
+    "active, that the vanity domain is the name before .zslogin.net (acme for https://acme.zslogin.net) and that "
     "the client's API resources include ZIA and ZPA."
 )
 
@@ -112,7 +112,7 @@ def _config_error(vanity: str, cloud: str, client_id: str, secret: str) -> str |
             "ZIdentity API client ID in extra config and the client secret in the API Key field."
         )
     if not _VANITY.match(zscaler_vanity(vanity)):
-        return "Error: the Zscaler vanity domain is not valid (the <vanity> of https://<vanity>.zslogin.net)."
+        return "Error: the Zscaler vanity domain is not valid: enter the name before .zslogin.net (acme for https://acme.zslogin.net)."
     if not _CLOUD.match(zscaler_cloud(cloud)):
         return "Error: the Zscaler cloud is not valid (production, or the cloud name Zscaler gave, e.g. beta)."
     return None
