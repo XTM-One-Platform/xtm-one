@@ -708,6 +708,97 @@ def _crypto_finding(
     )
 
 
+# ── the per-pass cap (#3950) ─────────────────────────────────────────────
+
+#: The paths a pass caps: drift and new exposure (stale assets and readiness groups are never capped).
+PASS_CAP_PATHS: tuple[str, ...] = ("surface_drift", "new_exposure")
+#: Most drift and new-exposure signals one pass sends to the gate when ``CTEM_SURFACE_PASS_SIGNAL_CAP``
+#: is not set; the rest are recorded held for review (0 or less: no cap).
+PASS_SIGNAL_CAP_DEFAULT = 100
+#: The reason code of a signal the cap held: on the watchlist, no gate run, no case opened.
+CAP_HELD_REASON_CODE = "pass_cap_held"
+
+
+def pass_signal_cap() -> int:
+    """``CTEM_SURFACE_PASS_SIGNAL_CAP`` (0 or less: no cap), else :data:`PASS_SIGNAL_CAP_DEFAULT`."""
+    import os
+
+    try:
+        return int(os.environ.get("CTEM_SURFACE_PASS_SIGNAL_CAP") or PASS_SIGNAL_CAP_DEFAULT)
+    except ValueError:
+        return PASS_SIGNAL_CAP_DEFAULT
+
+
+def _cap_rank(finding: Finding) -> int:
+    """Which capped findings go to the gate first: a declared asset's new exposure, then a new
+    host, then a port or crypto change of an undeclared host."""
+    if finding.trigger_path == "new_exposure":
+        return 0
+    return 1 if finding.detail == "new_host" else 2
+
+
+def cap_findings(findings: list[Finding], cap: int) -> tuple[list[Finding], list[Finding]]:
+    """The findings a pass sends to the gate and the ones it holds for review (no I/O, #3950).
+
+    Past *cap* drift and new-exposure findings, the rest are held: a burst (a provider added, a
+    scope read for the first time) never opens one case each. The paths outside
+    :data:`PASS_CAP_PATHS` are never held. A *cap* of 0 or less holds nothing.
+    """
+    capped = [f for f in findings if f.trigger_path in PASS_CAP_PATHS]
+    if cap <= 0 or len(capped) <= cap:
+        return findings, []
+    ranked = sorted(capped, key=_cap_rank)
+    held_keys = {f.dedupe_key for f in ranked[cap:]}
+    return [f for f in findings if f.dedupe_key not in held_keys], [f for f in findings if f.dedupe_key in held_keys]
+
+
+async def release_pass_held(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    *,
+    dry_run: bool = True,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Send the signals the per-pass cap held to the gate (#3950); the caller commits.
+
+    Each held signal goes back to ``new``, dated one grace back, so the scheduled drain decides
+    it at its next tick; a confirmed one opens its case through the paced opener
+    (``CTEM_CASE_OPEN_PER_MINUTE``), and a P1 case near its SLA keeps its own card. *dry_run*
+    answers the count by path and writes nothing. A rollback discards held signals instead.
+    """
+    from app.models.ctem_signal import CtemSignal
+    from app.services.ctem_scope_gate_store import UNDECIDED_GRACE
+
+    at = now or datetime.now(UTC)
+    rows = list(
+        (
+            await db.execute(
+                select(CtemSignal)
+                .where(
+                    CtemSignal.organization_id == organization_id,
+                    CtemSignal.state == "watchlist",
+                    CtemSignal.decision["reason_code"].as_string() == CAP_HELD_REASON_CODE,
+                )
+                .limit(ROLLBACK_BATCH)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not dry_run:
+        for row in rows:
+            row.state = "new"
+            row.decision = {"released": {"from": CAP_HELD_REASON_CODE, "at": at.isoformat()}}
+            row.updated_at = at - UNDECIDED_GRACE - timedelta(seconds=1)
+        await db.flush()
+    return {
+        "dry_run": dry_run,
+        "signals": len(rows),
+        "signals_by_path": dict(Counter(r.trigger_path for r in rows).most_common()),
+        "truncated": len(rows) >= ROLLBACK_BATCH,
+    }
+
+
 # ── the pass ────────────────────────────────────────────────────────────
 
 
@@ -856,10 +947,13 @@ async def run_pass(
 
     seen_by = {host_key(obs.host): list(obs.providers or [reader.provider]) for obs in observations}
     counts: dict[str, Any] = {"observed": len(observations), "recorded": 0}
+    # #3950: past the per-pass cap, drift and new-exposure findings are recorded held for review.
+    cap = pass_signal_cap()
+    gated, capped = cap_findings(findings, cap)
     pending = await _record_findings(
         db,
         organization_id=organization_id,
-        findings=findings,
+        findings=gated,
         rows=rows,
         provider=reader.provider,
         at=at,
@@ -867,6 +961,21 @@ async def run_pass(
         seen_by=seen_by,
         counts=counts,
     )
+    if capped:
+        await _record_findings(
+            db,
+            organization_id=organization_id,
+            findings=capped,
+            rows=rows,
+            provider=reader.provider,
+            at=at,
+            excluded=parse_excluded(profile),
+            seen_by=seen_by,
+            counts=counts,
+            hold=True,
+        )
+        counts["pass_cap"] = cap
+        counts["pass_cap_held_hosts"] = sorted({f.host for f in capped})[:HOST_LIST_CAP]
     counts["new_host_withheld"] = len(withheld)
     if withheld:
         # #2969: why path 7 stayed quiet, per reason (read_truncated, no_previous_pass, ...).
@@ -959,10 +1068,15 @@ async def _record_findings(
     at: datetime,
     excluded: dict[str, set[tuple[str, ...]]],
     seen_by: dict[str, list[str]],
-    counts: dict[str, int],
+    counts: dict[str, Any],
+    hold: bool = False,
 ) -> Any:
     """Record each finding as an outside-lens signal and hold its key on the host row; the case
-    events to publish after the commit. *counts* gains ``recorded``, ``excluded`` and one count per path."""
+    events to publish after the commit. *counts* gains ``recorded``, ``excluded`` and one count per path.
+
+    *hold* (#3950, the per-pass cap): a new signal is put on the watchlist with the reason code
+    :data:`CAP_HELD_REASON_CODE`, no gate run and no case opened, counted under ``pass_cap_held`` and
+    ``pass_cap_held_by_path``; :func:`release_pass_held` sends them to the gate."""
     from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals
 
     pending = ctem_case_loop.PendingEvents()
@@ -995,7 +1109,22 @@ async def _record_findings(
             recorded_by=ctem_signals.SYSTEM_ACTOR,
             now=at,
         )
-        events = await ctem_scope_gate_store.evaluate_after_record(db, signal, created=created)
+        if hold:
+            if created:
+                signal.state = "watchlist"
+                signal.decision = {
+                    "outcome": "watchlist",
+                    "state": "watchlist",
+                    "reason": "held by the per-pass cap of the attack surface pass, for review",
+                    "reason_code": CAP_HELD_REASON_CODE,
+                    "decided_at": at.isoformat(),
+                }
+                counts["pass_cap_held"] = counts.get("pass_cap_held", 0) + 1
+                by_path = counts.setdefault("pass_cap_held_by_path", {})
+                by_path[finding.trigger_path] = by_path.get(finding.trigger_path, 0) + 1
+            events = None
+        else:
+            events = await ctem_scope_gate_store.evaluate_after_record(db, signal, created=created)
         if events:
             pending.items.extend(events.items)
             pending.verticals |= events.verticals

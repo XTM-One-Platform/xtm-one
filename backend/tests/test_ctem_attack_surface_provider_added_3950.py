@@ -183,3 +183,81 @@ def test_merge_keeps_the_reads_that_reported_each_port() -> None:
         ]
     )
     assert merged[0].port_reads == {"22/tcp": [SHODAN, CENSYS], "443/tcp": [CENSYS]}
+
+
+def _finding(path: str, host: str, detail: str) -> surface.Finding:
+    return surface.Finding(path, host, "r", detail, {})
+
+
+def test_the_per_pass_cap_holds_the_drift_and_exposure_past_it_ranked() -> None:
+    findings = [
+        _finding("surface_drift", "a.corp.example", "port:80/tcp"),
+        _finding("surface_drift", "b.corp.example", "new_host"),
+        _finding("new_exposure", "shop.corp.example", "port:8443/tcp"),
+        _finding("stale_asset", "old.corp.example", "unseen"),
+    ]
+    gated, held = surface.cap_findings(findings, 2)
+    assert [(f.trigger_path, f.host) for f in gated] == [
+        ("surface_drift", "b.corp.example"),
+        ("new_exposure", "shop.corp.example"),
+        ("stale_asset", "old.corp.example"),
+    ]
+    assert [(f.trigger_path, f.host) for f in held] == [("surface_drift", "a.corp.example")]
+
+
+def test_the_per_pass_cap_holds_nothing_under_it_or_when_off() -> None:
+    findings = [_finding("surface_drift", f"h{i}.corp.example", "new_host") for i in range(3)]
+    assert surface.cap_findings(findings, 3) == (findings, [])
+    assert surface.cap_findings(findings, 0) == (findings, [])
+
+
+def test_the_per_pass_cap_reads_its_setting(monkeypatch: Any) -> None:
+    monkeypatch.delenv("CTEM_SURFACE_PASS_SIGNAL_CAP", raising=False)
+    assert surface.pass_signal_cap() == surface.PASS_SIGNAL_CAP_DEFAULT
+    monkeypatch.setenv("CTEM_SURFACE_PASS_SIGNAL_CAP", "0")
+    assert surface.pass_signal_cap() == 0
+    monkeypatch.setenv("CTEM_SURFACE_PASS_SIGNAL_CAP", "many")
+    assert surface.pass_signal_cap() == surface.PASS_SIGNAL_CAP_DEFAULT
+
+
+async def test_a_held_finding_is_recorded_on_the_watchlist_without_gate_or_case(monkeypatch: Any) -> None:
+    from types import SimpleNamespace
+
+    from app.services import ctem_scope_gate_store, ctem_signals
+
+    rows: list[Any] = []
+
+    async def record(db: Any, **kw: Any) -> tuple[Any, bool]:
+        row = SimpleNamespace(state="new", decision=None)
+        rows.append(row)
+        return row, True
+
+    async def gate(*a: Any, **kw: Any) -> Any:
+        raise AssertionError("a held finding never reaches the gate")
+
+    monkeypatch.setattr(ctem_signals, "record_signal", record)
+    monkeypatch.setattr(ctem_scope_gate_store, "evaluate_after_record", gate)
+    counts: dict[str, Any] = {}
+    pending = await surface._record_findings(
+        None,  # type: ignore[arg-type]
+        organization_id=None,  # type: ignore[arg-type]
+        findings=[_finding("new_exposure", "shop.corp.example", "port:80/tcp")],
+        rows={},
+        provider="shodan+censys",
+        at=NOW,
+        excluded={},
+        seen_by={},
+        counts=counts,
+        hold=True,
+    )
+    assert rows[0].state == "watchlist"
+    assert rows[0].decision["reason_code"] == surface.CAP_HELD_REASON_CODE
+    assert counts["pass_cap_held"] == 1 and counts["pass_cap_held_by_path"] == {"new_exposure": 1}
+    assert pending.items == []
+
+
+def test_the_release_route_is_registered_for_administrators() -> None:
+    from app.api.v1 import ctem_signals
+
+    paths = {getattr(r, "path", "") for r in ctem_signals.router.routes}
+    assert any(p.endswith("/attack-surface/release-pass-held") for p in paths)

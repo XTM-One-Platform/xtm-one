@@ -253,6 +253,20 @@ new-exposure signal that pass first raised (reason code `provider_added_pass`,
 they opened as `not_relevant` once no other open member holds them, cancelling
 their pending gates and timers. The baseline keeps the hosts and ports.
 
+Per-pass cap (#3950): one pass sends at most `CTEM_SURFACE_PASS_SIGNAL_CAP`
+(default 100; 0 or less: no cap) drift and new-exposure findings to the gate,
+ranked declared assets' new exposure first, then new hosts, then ports and crypto
+changes of undeclared hosts. The rest are recorded held: on the watchlist with
+reason code `pass_cap_held`, no gate run, no case opened, their keys held on the
+baseline. The pass record counts them (`pass_cap`, `pass_cap_held`,
+`pass_cap_held_by_path`, `pass_cap_held_hosts`). An administrator reviews them as
+one batch: `POST /api/v1/ctem-signals/attack-surface/release-pass-held` with
+`{"dry_run": false}` puts them back to `new` for the scheduled drain, and the
+cases the gate confirms open through the paced opener (`CTEM_CASE_OPEN_PER_MINUTE`,
+#2570) with decision grouping as usual (a P1 case whose SLA ends within 72 hours
+keeps its own card, `ctem_decision_groups.NEAR_SLA`); the rollback above
+discards them instead.
+
 Baseline re-raise (#2969): `POST /api/v1/ctem-signals/attack-surface/reraise-baseline`
 with `{"dry_run": false}` (administrators; `dry_run` true by default answers the
 hosts) raises as a path 7 drift, dated now, every baseline host the latest

@@ -940,6 +940,25 @@ async def rollback_attack_surface_provider_added(
     return result
 
 
+@router.post("/attack-surface/release-pass-held")
+async def release_attack_surface_pass_held(
+    body: SurfaceRepair,
+    db: AsyncSession = Depends(get_db),
+    _admin: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Send the drift and new-exposure signals the per-pass cap held to the gate (#3950).
+
+    Administrators, ``dry_run`` by default: each held signal goes back to ``new`` for the
+    scheduled drain; confirmed ones open their cases through the paced opener.
+    """
+    _require_xtm_one()
+    from app.services import ctem_attack_surface as surface
+
+    result = await surface.release_pass_held(db, await _organization_id(db), dry_run=body.dry_run)
+    await db.commit()
+    return result
+
+
 @router.post("/attack-surface/reraise-baseline")
 async def reraise_attack_surface_baseline(
     body: SurfaceRepair,
