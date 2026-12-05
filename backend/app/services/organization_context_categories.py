@@ -247,6 +247,33 @@ def agent_rows_of(profile: OrganizationProfile, category: Category) -> list[Any]
     ]
 
 
+def with_link_counts(rows: list[Any], coverage: dict[str, dict[str, Any]]) -> list[Any]:
+    """The ``primary_assets`` rows with their live link counts (#3880).
+
+    *coverage* is ``organization_asset_records.primary_asset_link_coverage``: the
+    records and groups rules, OpenCRQ and a person linked. Each row gains
+    ``linked_records``, ``linked_groups`` and ``links_by_source``; a row with no
+    link says 0, so "not linked" is explicit. ``asset_names`` stays the list a
+    person typed.
+    """
+    out: list[Any] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            out.append(row)
+            continue
+        key = " ".join(str(row.get("name") or "").split()).casefold()[:200]
+        found = coverage.get(key) or {}
+        out.append(
+            {
+                **row,
+                "linked_records": int(found.get("records") or 0),
+                "linked_groups": int(found.get("groups") or 0),
+                "links_by_source": dict(found.get("by_source") or {}),
+            }
+        )
+    return out
+
+
 def attack_surface_rows(profile: OrganizationProfile) -> list[dict[str, Any]]:
     """The attack surface pass as one row of its settings; none while every setting is the default (#1691)."""
     from app.services.organization_context import AttackSurfacePass
