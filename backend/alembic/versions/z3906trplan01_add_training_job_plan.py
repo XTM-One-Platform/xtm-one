@@ -15,7 +15,7 @@ the ALTER behind itself in a rolling deploy. Canonical pre-flight: idempotency
 probe -> terminate_lock_holders -> set_lock_timeout -> guarded DDL.
 
 Revision ID: z3906trplan01
-Revises: z3879pqcloss01
+Revises: ztrajrows0001
 """
 
 from collections.abc import Sequence
@@ -29,7 +29,7 @@ from app.core.migration_ddl import set_lock_timeout, terminate_lock_holders
 revision: str = "z3906trplan01"
 # NOT a constant: must always be main's CURRENT head, re-pointed on every rebase
 # (backend/AGENTS.md > "Database migrations (safety)", rule 1).
-down_revision: str | None = "z3879pqcloss01"
+down_revision: str | None = "ztrajrows0001"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

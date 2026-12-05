@@ -112,6 +112,10 @@ class TrainingJob(Base):
     eval_entry_ids: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     train_rows: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     eval_rows: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # Frozen with the split: ``{dataset_version_entry id: dataset_trajectories
+    # id}`` of the entries that train as a whole agent run (SFT only). NULL or
+    # empty: every row is single-turn.
+    trajectory_ids: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
     # Scoring the trained model on the held-out entries (#3873): the evaluation
     # to score in (NULL: not asked; no FK, an evaluation deleted later leaves

@@ -64,6 +64,7 @@ from app.services.evaluation.training.data import (
     TrainingDataError,
     build_rows,
     freeze_split,
+    rows_kind,
 )
 from app.services.runners import is_runner_online
 
@@ -154,6 +155,8 @@ def serialize_job(job: TrainingJob, *, runner: Runner | None = None, dataset_nam
         "train_rows": job.train_rows,
         "eval_rows": job.eval_rows,
         "eval_entry_ids": job.eval_entry_ids or [],
+        "rows_kind": rows_kind(job),
+        "trajectory_rows": len(job.trajectory_ids or {}),
         "runner_id": str(job.runner_id) if job.runner_id else None,
         "runner_name": runner.name if runner else None,
         "runner_online": is_runner_online(runner) if runner else False,
@@ -201,6 +204,11 @@ async def active_runner(db: AsyncSession, runner_id: uuid.UUID) -> Runner:
 
 async def set_held_out_scoring(db: AsyncSession, job: TrainingJob, evaluation_id: uuid.UUID | None) -> None:
     """Set the evaluation the job's held-out entries are scored in, or clear it."""
+    if evaluation_id is not None and job.trajectory_ids:
+        raise TrainingJobInvalidError(
+            "Held-out scoring asks the bare model, without tools: a job of trajectory rows is scored by "
+            "serving its adapter to the agent."
+        )
     if evaluation_id is not None:
         if not job.eval_entry_ids:
             raise TrainingJobInvalidError("The job holds no entry out: raise the held-out share to score it.")
@@ -269,7 +277,7 @@ async def create_job(db: AsyncSession, user_id: Any, spec: dict[str, Any]) -> Tr
     if not 0.0 <= eval_ratio <= 0.5:
         raise TrainingJobInvalidError("eval_ratio: between 0 and 0.5.")
     try:
-        split = await freeze_split(db, dataset, eval_ratio, split_seed)
+        split = await freeze_split(db, dataset, eval_ratio, split_seed, method)
     except TrainingDataError as exc:
         raise TrainingJobInvalidError(str(exc)) from exc
     dpo_max_score = spec.get("dpo_max_score")
@@ -298,6 +306,7 @@ async def create_job(db: AsyncSession, user_id: Any, spec: dict[str, Any]) -> Tr
         split_seed=split_seed,
         train_entry_ids=split.train,
         eval_entry_ids=split.eval,
+        trajectory_ids=split.trajectories or None,
         runner_id=runner_id,
         priority="normal",
     )
@@ -335,7 +344,7 @@ def duplicate_job(source: TrainingJob, user_id: Any) -> TrainingJob:
                 "lora_target_parameters", "trust_remote_code",
                 "hyperparameters", "system_prompt", "dataset_id", "dataset_version", "dataset_family",
                 "source_run_id", "dpo_max_score", "eval_ratio", "split_seed", "train_entry_ids",
-                "eval_entry_ids", "train_rows", "eval_rows", "runner_id",
+                "eval_entry_ids", "trajectory_ids", "train_rows", "eval_rows", "runner_id",
                 "objective", "priority", "acceptance_verdict",
             )
         },

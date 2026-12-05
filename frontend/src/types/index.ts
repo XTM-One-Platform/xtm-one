@@ -17472,6 +17472,8 @@ interface HealthTriggerSettings {
 export type TrainingMethod = "sft" | "dpo";
 export type TrainingAdapter = "lora" | "qlora";
 export type TrainingJobStatus = "draft" | "queued" | "running" | "completed" | "failed" | "cancelled";
+/** What a job's rows are: one answer each, or whole agent runs with their tool calls. */
+export type TrainingRowsKind = "single_turn" | "trajectory";
 
 /** One GPU as the trainer (NVML) or the runner (nvidia-smi) reported it. */
 export interface TrainingGpu {
@@ -17541,6 +17543,75 @@ export interface TrainingEvaluationOption {
   family: string | null;
 }
 
+/** Which evaluation results become trajectories (`POST /evaluation-training/trajectories/preview`). */
+export interface TrajectorySelectionRequest {
+  run_ids: string[];
+  /** 0-100, on `metric_key`. */
+  min_score: number;
+  /** The quality metric the minimum is set on; null: the judge's score. */
+  metric_key: string | null;
+  /** Never train on an entry one of these evaluations scores on. */
+  excluded_evaluation_ids: string[];
+}
+
+export interface CreateTrajectoryDatasetRequest extends TrajectorySelectionRequest {
+  name: string;
+  description?: string | null;
+}
+
+/** One evaluation result of the chosen runs: the trajectory it gives, or why it gives none. */
+export interface TrajectoryCandidate {
+  result_id: string;
+  run_id: string;
+  evaluation_id: string;
+  agent_name: string | null;
+  model: string | null;
+  entry_description: string | null;
+  prompt_excerpt: string;
+  score: number | null;
+  /** Null: kept. Else the reason, a key of `TRAJECTORY_SKIP_LABEL` (`lib/evaluation-training.ts`). */
+  skipped: string | null;
+  /** The four below only when the result's trace gave a trajectory. */
+  assistant_turns?: number;
+  tool_calls?: number;
+  tool_names?: string[];
+  characters?: number;
+}
+
+export interface TrajectoryPreview {
+  family: string | null;
+  /** The quality metrics the runs logged, a minimum may be set on. */
+  metric_keys: string[];
+  /** Whether a run carries the judge's score. */
+  judge_scored: boolean;
+  results: number;
+  kept: number;
+  /** Results left out, counted by reason. */
+  skipped: Record<string, number>;
+  tool_names: string[];
+  longest_characters: number;
+  /** Kept first, then the rest, best scored first; cut at 500 (`truncated`). */
+  trajectories: TrajectoryCandidate[];
+  truncated: boolean;
+}
+
+export interface TrajectoryDatasetCreated {
+  dataset_id: string;
+  name: string;
+  trajectories: number;
+  skipped: Record<string, number>;
+}
+
+/** How many of a dataset's entries hold an agent run (`GET /evaluation-training/datasets/{id}/trajectories`). */
+export interface DatasetTrajectorySummary {
+  entries: number;
+  trajectories: number;
+  assistant_turns: number;
+  tool_calls: number;
+  tool_names: string[];
+  longest_characters: number;
+}
+
 export interface TrainingJob {
   id: string;
   name: string;
@@ -17567,6 +17638,10 @@ export interface TrainingJob {
   train_rows: number;
   eval_rows: number;
   eval_entry_ids: string[];
+  /** `trajectory` as soon as one row is a whole agent run (frozen with the split). */
+  rows_kind: TrainingRowsKind;
+  /** How many of the job's rows are agent runs. */
+  trajectory_rows: number;
   /** Null: the held-out entries are not scored after training. */
   held_out_scoring: HeldOutScoring | null;
   runner_id: string | null;

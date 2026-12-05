@@ -45,7 +45,7 @@ from app.models.training import TrainingComponent, TrainingJob, TrainingJobMetri
 from app.models.user import User
 from app.services.audit import log_audit
 from app.services.evaluation.training import component as components
-from app.services.evaluation.training import held_out
+from app.services.evaluation.training import held_out, trajectories
 from app.services.evaluation.training import jobs as job_service
 from app.services.evaluation.training import plan as training_plan
 from app.services.evaluation.training.config import (
@@ -119,6 +119,23 @@ class TrainingJobUpdate(BaseModel):
 
 class ComponentUpdate(BaseModel):
     auto_update: bool
+
+
+class TrajectorySelection(BaseModel):
+    """Which evaluation results become trajectories (``trajectories.collect``)."""
+
+    run_ids: list[uuid.UUID] = Field(min_length=1, max_length=trajectories.MAX_SOURCE_RUNS)
+    min_score: float = Field(default=80.0, ge=0.0, le=100.0)
+    # The quality metric the minimum is set on; null: the judge's score.
+    metric_key: str | None = Field(default=None, max_length=100)
+    # Never train on an entry one of these evaluations scores on.
+    excluded_evaluation_ids: list[uuid.UUID] = Field(default_factory=list, max_length=200)
+
+
+class TrajectoryDatasetCreate(TrajectorySelection):
+    name: str = Field(min_length=1, max_length=200)
+    description: str | None = Field(default=None, max_length=5000)
+    max_entries: int = Field(default=trajectories.MAX_ENTRIES, ge=1, le=trajectories.MAX_ENTRIES)
 
 
 # ── Helpers ─────────────────────────────────────────────────────────────────
@@ -386,6 +403,79 @@ async def evaluations_for_dataset(
         {"id": str(e.id), "name": e.name, "family": e.family}
         for e in await held_out.evaluations_for_dataset(db, dataset_id)
     ]
+
+
+# ── Datasets of trajectories ────────────────────────────────────────────────
+
+
+async def _select_trajectories(db: AsyncSession, body: TrajectorySelection, max_entries: int) -> trajectories.Selection:
+    try:
+        return await trajectories.collect(
+            db,
+            run_ids=body.run_ids,
+            min_score=body.min_score,
+            metric_key=body.metric_key,
+            excluded_evaluation_ids=body.excluded_evaluation_ids,
+            max_entries=max_entries,
+        )
+    except trajectories.TrajectoryBuildError as exc:
+        raise _bad_request(exc) from exc
+
+
+@router.post("/trajectories/preview")
+async def preview_trajectories(
+    body: TrajectorySelection, user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)
+):
+    """What a dataset built from these runs would hold, and why each other result is left out."""
+    return trajectories.preview(await _select_trajectories(db, body, trajectories.MAX_ENTRIES))
+
+
+@router.post("/trajectories/datasets", status_code=status.HTTP_201_CREATED)
+async def create_trajectory_dataset(
+    body: TrajectoryDatasetCreate, user: User = Depends(require_admin), db: AsyncSession = Depends(get_db),
+    _agentic_gate: None = Depends(require_agentic_ai),
+):
+    """A new dataset whose entries hold the agent runs these evaluation runs scored well."""
+    selection = await _select_trajectories(db, body, body.max_entries)
+    try:
+        dataset = await trajectories.build_dataset(
+            db,
+            selection,
+            name=body.name,
+            description=body.description,
+            user_id=user.id,
+            metric_key=trajectories.check_metric(body.metric_key),
+        )
+    except trajectories.TrajectoryBuildError as exc:
+        raise _bad_request(exc) from exc
+    kept = len(selection.kept)
+    await log_audit(
+        db,
+        user=user,
+        action="create",
+        entity_type="dataset",
+        entity_id=str(dataset.id),
+        entity_name=dataset.name,
+        summary=f"Built dataset '{dataset.name}' from {kept} agent trajectories",
+        details={
+            "run_ids": [str(i) for i in body.run_ids],
+            "min_score": body.min_score,
+            "metric_key": body.metric_key,
+            "excluded_evaluation_ids": [str(i) for i in body.excluded_evaluation_ids],
+        },
+    )
+    await db.commit()
+    return {"dataset_id": str(dataset.id), "name": dataset.name, "trajectories": kept, "skipped": selection.skipped}
+
+
+@router.get("/datasets/{dataset_id}/trajectories")
+async def dataset_trajectories(
+    dataset_id: uuid.UUID, user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)
+):
+    """How many of a dataset's entries hold a trajectory: what kind of rows a job on it trains on."""
+    if await db.scalar(select(Dataset.id).where(Dataset.id == dataset_id)) is None:
+        raise HTTPException(status_code=404, detail="Dataset not found")
+    return await trajectories.dataset_trajectory_summary(db, dataset_id)
 
 
 @router.get("/jobs/{job_id}/metrics")

@@ -13,6 +13,10 @@
 
 """One training run: SFT or DPO, LoRA or QLoRA, on TRL + PEFT.
 
+An SFT file holding trajectory rows (``data.py``) is tokenized here, the loss
+on the assistant turns only (``trajectories.py``), before the model is loaded:
+a row the model's chat template cannot render fails the job in seconds.
+
 Everything the page shows comes out of here as events (``events.py``): the
 phases, a ``metric`` per trainer log, a ``gpu`` sample on a fixed period, the
 saved adapter, and the end. ``SIGTERM`` (``docker stop``, the job's Cancel)
@@ -30,10 +34,11 @@ from typing import Any
 
 from xtm_one_trainer import __version__
 from xtm_one_trainer.config import TrainingConfig
-from xtm_one_trainer.data import read_rows
+from xtm_one_trainer.data import read_numbered_rows, rows_kind
 from xtm_one_trainer.events import emit
 from xtm_one_trainer.gpu import GpuSampler
 from xtm_one_trainer.metrics import build_metric
+from xtm_one_trainer.trajectories import count_longer_than, tokenize_trajectories
 
 _cancel_requested = False
 
@@ -176,9 +181,20 @@ def _checkpoint_quantization(config: TrainingConfig) -> str | None:
     return str(getattr(quantization, "quant_method", None) or "quantized")
 
 
+def _load_tokenizer(config: TrainingConfig) -> Any:
+    from transformers import AutoTokenizer
+
+    tokenizer = _follow_chat_template_contract(
+        AutoTokenizer.from_pretrained(config.base_model, trust_remote_code=config.trust_remote_code)
+    )
+    if tokenizer.pad_token is None:
+        tokenizer.pad_token = tokenizer.eos_token
+    return tokenizer
+
+
 def _load_model(config: TrainingConfig):
     import torch
-    from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
+    from transformers import AutoModelForCausalLM, BitsAndBytesConfig
 
     dtype = torch.bfloat16 if config.bf16 and torch.cuda.is_bf16_supported() else torch.float16
     kwargs: dict[str, Any] = {
@@ -207,13 +223,7 @@ def _load_model(config: TrainingConfig):
             bnb_4bit_compute_dtype=dtype,
             bnb_4bit_use_double_quant=True,
         )
-    tokenizer = _follow_chat_template_contract(
-        AutoTokenizer.from_pretrained(config.base_model, trust_remote_code=config.trust_remote_code)
-    )
-    if tokenizer.pad_token is None:
-        tokenizer.pad_token = tokenizer.eos_token
-    model = AutoModelForCausalLM.from_pretrained(config.base_model, **kwargs)
-    return model, tokenizer, dtype
+    return AutoModelForCausalLM.from_pretrained(config.base_model, **kwargs), dtype
 
 
 def _common_args(config: TrainingConfig, has_eval: bool, dtype: Any) -> dict[str, Any]:
@@ -257,6 +267,9 @@ def _answer_held_out(config: TrainingConfig, model: Any, tokenizer: Any, rows: l
     """
     if not config.answer_held_out or not rows:
         return None
+    if rows_kind(rows, config.method) == "trajectory":
+        # Its tool calls need the tools to run: only the adapter served to the agent answers it.
+        return "held-out trajectory rows are not answered by the bare model"
     from xtm_one_trainer.answers import answer_held_out
 
     hp = config.hyperparameters
@@ -303,19 +316,39 @@ def run_training(config: TrainingConfig) -> int:
     sampler = GpuSampler(lambda gpus: emit("gpu", gpus=gpus), config.gpu_sample_seconds).start()
     try:
         emit("phase", phase="preparing_data")
-        train_rows = read_rows(config.train_file, config.method)
-        eval_rows = (
-            read_rows(config.eval_file, config.method)
+        numbered_train = read_numbered_rows(config.train_file, config.method)
+        numbered_eval = (
+            read_numbered_rows(config.eval_file, config.method)
             if config.eval_file and Path(config.eval_file).exists()
             else []
         )
-        emit("phase", phase="preparing_data", train_rows=len(train_rows), eval_rows=len(eval_rows))
+        train_rows = [row for _number, row in numbered_train]
+        eval_rows = [row for _number, row in numbered_eval]
+        kind = rows_kind(train_rows + eval_rows, config.method)
+        emit("phase", phase="preparing_data", train_rows=len(train_rows), eval_rows=len(eval_rows), rows_kind=kind)
 
         from datasets import Dataset
         from peft import LoraConfig
 
+        hp = config.hyperparameters
+        tokenizer = _load_tokenizer(config)
         held_out = list(eval_rows)
-        if config.method == "sft":
+        if kind == "trajectory":
+            # One trajectory row makes the whole file train that way: a
+            # single-turn row is a trajectory of one assistant turn.
+            rows = len(train_rows), len(eval_rows)
+            train_rows = tokenize_trajectories(tokenizer, numbered_train, config.train_file)
+            eval_rows = tokenize_trajectories(tokenizer, numbered_eval, config.eval_file or "")
+            truncated = count_longer_than(train_rows + eval_rows, hp["max_seq_length"])
+            longest = max(len(sample["input_ids"]) for sample in train_rows + eval_rows)
+            emit("phase", phase="preparing_data", rows_kind=kind, train_samples=len(train_rows),
+                 eval_samples=len(eval_rows), truncated_samples=truncated, longest_sample_tokens=longest)
+            # A log line too: the job page shows the log, not a phase's fields.
+            print(f"trajectory rows: {rows[0]} train and {rows[1]} held out, as {len(train_rows)} and "
+                  f"{len(eval_rows)} samples, the longest {longest} tokens; {truncated} longer than "
+                  f"max_seq_length ({hp['max_seq_length']}) are cut there, and what they train on past it is lost",
+                  flush=True)
+        elif config.method == "sft":
             train_rows, eval_rows = _sft_rows(train_rows), _sft_rows(eval_rows)
         else:
             # A held-out row carries the platform's entry id, not a training column.
@@ -324,8 +357,7 @@ def run_training(config: TrainingConfig) -> int:
         eval_ds = Dataset.from_list(eval_rows) if eval_rows else None
 
         emit("phase", phase="loading_model")
-        model, tokenizer, dtype = _load_model(config)
-        hp = config.hyperparameters
+        model, dtype = _load_model(config)
         peft_config = LoraConfig(
             r=hp["lora_r"],
             lora_alpha=hp["lora_alpha"],
@@ -343,7 +375,10 @@ def run_training(config: TrainingConfig) -> int:
                 model=model,
                 # Packing would join conversations into one sequence, which
                 # models with sparse attention or n-gram lookups do not keep apart.
-                args=SFTConfig(max_length=hp["max_seq_length"], completion_only_loss=True, packing=False, **args),
+                # Trajectory rows come tokenized with their own labels, which
+                # TRL uses as they are and cuts to max_length.
+                args=SFTConfig(max_length=hp["max_seq_length"], completion_only_loss=kind != "trajectory",
+                               packing=False, **args),
                 train_dataset=train_ds,
                 eval_dataset=eval_ds,
                 processing_class=tokenizer,
@@ -378,7 +413,7 @@ def run_training(config: TrainingConfig) -> int:
             json.dumps({"job_id": config.job_id, "trainer_version": __version__,
                         "base_model": config.base_model, "method": config.method,
                         "adapter": config.adapter, "hyperparameters": config.hyperparameters,
-                        **targets},
+                        "rows_kind": kind, **targets},
                        indent=2, sort_keys=True),
             encoding="utf-8",
         )

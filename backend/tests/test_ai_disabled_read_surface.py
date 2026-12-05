@@ -977,6 +977,12 @@ _EXEMPT_READ_IN_POST = {
     # model, nothing written. A POST only because up to 200 groups of result
     # ids do not fit a query string (the single review is a GET).
     "get_bundle_reviews",
+    # The preview of a training dataset built from agent traces (#3908): the
+    # chosen runs' results, scores and LLM traces, read to count what a build
+    # would keep and why each other result is left out - no model, nothing
+    # written. A POST only because the run ids and the evaluations kept apart
+    # travel in the body; building the dataset stays gated.
+    "preview_trajectories",
     # The Video Studio media token: a short-lived signature over
     # files the caller can already read, so the player can stream them.
     "media_token",

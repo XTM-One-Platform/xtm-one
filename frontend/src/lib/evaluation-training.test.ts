@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { TrainingMetricRow } from "@/types";
 import {
@@ -5,16 +7,21 @@ import {
   HELD_OUT_VERDICT_HINT,
   HELD_OUT_VERDICT_LABEL,
   HELD_OUT_VERDICT_TONE,
+  TRAJECTORY_SKIP_REASONS,
   bestValue,
   emaSmooth,
   formatDuration,
   formatMetric,
   formatScore,
   formatScoreDelta,
+  givesTrajectories,
   gpuSeries,
   lastValue,
   preferenceKeys,
   stepSeries,
+  trainingRowsKindLabel,
+  trajectorySkipHint,
+  trajectorySkipLabel,
 } from "./evaluation-training";
 
 let nextId = 1;
@@ -102,5 +109,60 @@ describe("held-out verdict", () => {
     expect(formatScoreDelta(null)).toBe("—");
     expect(formatScore(71.25)).toBe("71.3");
     expect(formatScore(undefined)).toBe("—");
+  });
+});
+
+describe("trajectories", () => {
+  /** The reasons the backend gives for a result without a trajectory, in its order. */
+  function backendSkipReasons(): string[] {
+    // vitest runs from frontend/: the backend sits beside it.
+    const source = readFileSync(
+      join(process.cwd(), "..", "backend", "app", "services", "evaluation", "training", "trajectories.py"),
+      "utf8",
+    );
+    const block = source.match(/# Why a result gives no trajectory[^\n]*\n((?:[A-Z_]+ = "[a-z_]+"\n)+)/)?.[1];
+    expect(block, "the skip reasons of trajectories.py").toBeTruthy();
+    return [...(block as string).matchAll(/= "([a-z_]+)"/g)].map((match) => match[1]);
+  }
+
+  it("names every reason the backend can send, and no other", () => {
+    const reasons = backendSkipReasons();
+    expect(reasons).toContain("no_tool_schemas");
+    expect(TRAJECTORY_SKIP_REASONS).toEqual(reasons);
+  });
+
+  it("gives every reason a label and a hint", () => {
+    for (const reason of TRAJECTORY_SKIP_REASONS) {
+      expect(trajectorySkipLabel(reason)).toBeTruthy();
+      expect(trajectorySkipHint(reason)).toBeTruthy();
+    }
+  });
+
+  it("names no reason this build does not know, an inherited property included", () => {
+    expect(trajectorySkipLabel("a_reason_added_later")).toBeNull();
+    expect(trajectorySkipHint("a_reason_added_later")).toBeNull();
+    expect(trajectorySkipLabel("constructor")).toBeNull();
+  });
+
+  it("offers the finished runs of an agent, never a flow, a bare model or a placebo arm", () => {
+    const run = { status: "completed", agent_id: "agent-1" };
+    expect(givesTrajectories(run)).toBe(true);
+    expect(givesTrajectories({ ...run, arm: "real" })).toBe(true);
+    // A run that failed or was stopped still scored the entries it answered.
+    expect(givesTrajectories({ ...run, status: "failed" })).toBe(true);
+    expect(givesTrajectories({ ...run, status: "cancelled" })).toBe(true);
+    expect(givesTrajectories({ ...run, status: "running" })).toBe(false);
+    expect(givesTrajectories({ ...run, status: "pending" })).toBe(false);
+    expect(givesTrajectories({ ...run, agent_id: null })).toBe(false);
+    expect(givesTrajectories({ ...run, flow_id: "flow-1" })).toBe(false);
+    expect(givesTrajectories({ ...run, arm: "placebo" })).toBe(false);
+    expect(givesTrajectories({ ...run, arm: "no_target" })).toBe(false);
+  });
+
+  it("names what a job's rows are", () => {
+    expect(trainingRowsKindLabel("trajectory")).toBe("Agent trajectories");
+    expect(trainingRowsKindLabel("single_turn")).toBe("Single-turn");
+    // A job read from an older API carries no kind: its rows are single-turn.
+    expect(trainingRowsKindLabel(undefined)).toBe("Single-turn");
   });
 });

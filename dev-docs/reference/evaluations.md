@@ -948,3 +948,11 @@ open-weight model on it (SFT), or on an evaluation run's answers scored at or
 below a threshold (DPO, the rejected side), on a runner's GPUs. The split it
 holds out is frozen on the job so the adapter is evaluated on entries it never
 saw. Contract: `dev-docs/training.md`.
+
+A run's traces also train: the agent turn an evaluation scores keeps the JSON
+schema of every tool it was offered in its trace (`keep_tool_schemas`), so a
+result scored well reads back as the whole conversation the model had, a
+**trajectory**. `POST /api/v1/evaluation-training/trajectories/datasets` builds
+a dataset whose entries hold them, from the runs and the minimum score chosen,
+leaving out every entry of the evaluations named as the ones that will measure
+the trained model (`dev-docs/training.md` > Trajectories).

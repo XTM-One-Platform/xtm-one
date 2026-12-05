@@ -145,6 +145,7 @@ Columns: **S** search, **F** filters, **O** sort, **P** pagination, **E** empty 
 | `/evaluations/runs/:id` | `pages/EvaluationRunDetail.tsx` | 1k | - | - | - | - | y | y | y | - | - | - | server | 5 |
 | `/evaluations/:id/compare` | `pages/EvaluationRunCompare.tsx` | 1k | - | - | - | - | - | y | y | - | - | y | client | 5 |
 | placebo comparisons | `components/evaluation/PlaceboComparisonsCard.tsx` | 10 | y | y | y | y | y | y | - | - | - | y | client | 5 (done on standard v2: DataTable, search agent/model/target, verdict and target filters, sort on every figure, CSV, URL `pc_`, Columns and page size kept per user, two-line rows: the row warnings and the skill share in their own columns) |
+| trajectory preview (Dataset from traces) | `components/evaluation/training/TrajectoryDatasetDialog.tsx` | 500 | y | y | y | y | y | ~ | ~ | - | - | - | client | 5 (born on standard v2: DataTable, search entry/agent/model/tool, status filter, sort on every column, CSV, Columns and page size kept per user, two-line rows; a preview inside a dialog: the dialog shows the loading and the server's refusal, no URL state, no row action) |
 | placebo snapshot | `components/evaluation/PlaceboSnapshotCard.tsx` | 10 | - | - | - | - | - | - | - | - | - | - | content | 5 (content: the part lengths of one element, at most four rows; allow-listed in `CONTENT`) |
 
 ### Admin and adoption: slice 6
