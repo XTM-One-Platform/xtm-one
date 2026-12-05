@@ -67,6 +67,7 @@ const SOURCE_LOGOS: Record<ImportSourceKey, ElementType> = {
   servicenow: logo("servicenow"),
   github: logo("github"),
   gitlab: logo("gitlab"),
+  wiz: logo("wiz"),
 };
 
 /** @i18n-keys */
@@ -177,6 +178,11 @@ const MAPPING_NOTES = {
   repoKey: "The host and the repository's numeric ID, kept across a rename",
   githubSbom: "The dependency graph SBOM (SPDX): name, version, PURL",
   gitlabDependencies: "The dependency list (GitLab Ultimate): name, version, PURL from the package manager",
+  wizTaxonomy: "The Wiz resource type: virtual machine, container, container image, Kubernetes cluster, serverless function, bucket or database",
+  wizExposure: "Internet-facing when Wiz says the resource is reachable from the internet",
+  wizTags: "The resource type, cloud platform, region, cloud account and the cloud tags",
+  wizKey: "The cloud's own resource ID (ARN, Azure or GCP ID), kept across a rename",
+  wizTechnologies: "The technologies Wiz detected on the workload, version unknown when Wiz gives none",
 } as const;
 
 /** One profile field: the source attribute(s) it reads, and the fallback when the source gives none. */
@@ -192,6 +198,8 @@ const ASSET_FIELDS: ProfileField[] = ["name", "type", "criticality", "exposure",
 const DEVICE_FIELDS: ProfileField[] = [...ASSET_FIELDS, "hostname", "fqdn", "serial", "device_id", "os_family", "os_version", "os_build", "last_seen"];
 /** A code source fills the repository's identity key, its link and its dependencies. */
 const REPOSITORY_FIELDS: ProfileField[] = [...ASSET_FIELDS, "resource_id", "url", "last_seen", "software"];
+/** A cloud source fills the resource's identity key, a VM's host name and the workload's software (#3925). */
+const CLOUD_FIELDS: ProfileField[] = [...ASSET_FIELDS, "resource_id", "hostname", "fqdn", "os_family", "last_seen", "software"];
 
 /** How the source's attributes map to the profile, per section and source; the profile fields absent here are "not provided". */
 const MAPPINGS: Record<string, { fields: ProfileField[]; rows: MappingRow[] }> = {
@@ -327,6 +335,23 @@ const MAPPINGS: Record<string, { fields: ProfileField[]; rows: MappingRow[] }> =
       { to: "software", from: ["dependencies"], note: "gitlabDependencies" },
     ],
   },
+  "assets:wiz": {
+    fields: CLOUD_FIELDS,
+    rows: [
+      { to: "name", from: ["name"] },
+      { to: "type", from: ["type"], note: "wizTaxonomy" },
+      { to: "exposure", from: ["isAccessibleFromInternet"], note: "wizExposure" },
+      { to: "environment", from: ["environments"] },
+      { to: "tags", from: ["type", "cloudPlatform", "region", "subscriptionExternalId", "tags"], note: "wizTags" },
+      { to: "external_id", from: ["id"] },
+      { to: "resource_id", from: ["providerUniqueId"], note: "wizKey" },
+      { to: "hostname", from: ["hostname"] },
+      { to: "fqdn", from: ["hostname"], note: "hostDomain" },
+      { to: "os_family", from: ["operatingSystem"] },
+      { to: "last_seen", from: ["updatedAt"] },
+      { to: "software", from: ["technologies"], note: "wizTechnologies" },
+    ],
+  },
   "asset_groups:openaev": { fields: ["name", "external_id"], rows: [{ to: "name", from: ["asset_group_name"] }, { to: "external_id", from: ["asset_group_id"] }] },
   // #1556: the groups of the endpoint sources, their members kept in sync at each run.
   "asset_groups:intune": {
@@ -355,6 +380,13 @@ const MAPPINGS: Record<string, { fields: ProfileField[]; rows: MappingRow[] }> =
     rows: [
       { to: "name", from: ["cmdb_ci_service.name"] },
       { to: "external_id", from: ["sys_id"] },
+    ],
+  },
+  "asset_groups:wiz": {
+    fields: ["name", "external_id"],
+    rows: [
+      { to: "name", from: ["projects.name"] },
+      { to: "external_id", from: ["projects.id"] },
     ],
   },
   "software:openaev": { fields: ["product"], rows: [{ to: "product", from: ["security_platform_name"] }] },
