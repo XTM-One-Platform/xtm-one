@@ -23259,5 +23259,13 @@
   "Internet-facing when Wiz says the resource is reachable from the internet": "Wiz がリソースにインターネットから到達できると示す場合はインターネットに公開",
   "The resource type, cloud platform, region, cloud account and the cloud tags": "リソースの種類、クラウドプラットフォーム、リージョン、クラウドアカウント、クラウドのタグ",
   "The cloud's own resource ID (ARN, Azure or GCP ID), kept across a rename": "クラウド独自のリソース ID (ARN、Azure または GCP の ID)。名前を変更しても保持されます",
-  "The technologies Wiz detected on the workload, version unknown when Wiz gives none": "Wiz がワークロードで検出したテクノロジー。Wiz がバージョンを示さない場合は不明"
+  "The technologies Wiz detected on the workload, version unknown when Wiz gives none": "Wiz がワークロードで検出したテクノロジー。Wiz がバージョンを示さない場合は不明",
+  "Only these resource types. Empty: every type listed.": "これらのリソースの種類のみ。空の場合: 一覧のすべての種類。",
+  "The Wiz resource types read as assets: virtual machines, containers, container images, Kubernetes clusters, serverless functions, buckets and databases.": "資産として読み込む Wiz のリソースの種類: 仮想マシン、コンテナー、コンテナーイメージ、Kubernetes クラスター、サーバーレス関数、バケット、データベース。",
+  "Only resources on these clouds. Empty: every cloud.": "これらのクラウド上のリソースのみ。空の場合: すべてのクラウド。",
+  "The cloud platform Wiz gives the resource, such as AWS, Azure or GCP.": "Wiz がリソースに付けるクラウドプラットフォーム (AWS、Azure、GCP など)。",
+  "Only resources of these cloud accounts, separated by commas. Empty: every account Wiz scans.": "これらのクラウドアカウントのリソースのみ (カンマ区切り)。空の場合: Wiz がスキャンするすべてのアカウント。",
+  "The AWS account, Azure subscription or GCP project ID, as Wiz names it.": "Wiz が示す AWS アカウント、Azure サブスクリプション、または GCP プロジェクトの ID。",
+  "Only resources of this Wiz project. Empty: every project the service account sees.": "この Wiz プロジェクトのリソースのみ。空の場合: サービスアカウントが参照できるすべてのプロジェクト。",
+  "The ID of a Wiz project, from its URL in Wiz.": "Wiz での URL から取得した Wiz プロジェクトの ID。"
 }
