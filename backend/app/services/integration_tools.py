@@ -215,6 +215,7 @@ from app.integrations.providers.xsoar import build_tools as xsoar_tools
 from app.integrations.providers.xtm_hub import build_tools as xtm_hub_tools
 from app.integrations.providers.youtrack import build_tools as youtrack_tools
 from app.integrations.providers.zendesk import build_tools as zendesk_tools
+from app.integrations.providers.zscaler import build_tools as zscaler_tools
 from app.integrations.service_token_exchange import (
     oauth_exchange_spec,
     read_service_token_answer,
@@ -1080,6 +1081,7 @@ PROVIDER_TOOLS = {
     "okta": okta_tools,
     "snyk": snyk_tools,
     "prisma_cloud": prisma_cloud_tools,
+    "zscaler": zscaler_tools,
     "thehive": thehive_tools,
     "threatconnect": threatconnect_tools,
     "cyware": cyware_tools,
@@ -3707,6 +3709,33 @@ async def _resolve_token(
                 integ.name,
             )
         return f"{prisma_url}||{access_key_id}||{secret_key}"
+
+    # --- Zscaler (ZIdentity client credentials, ZIA and ZPA through OneAPI) ---
+    # The provider needs ``vanity_domain||cloud||customer_id||client_id||client_secret``:
+    # the client secret lives in api_key_enc, the rest in extra_config (an empty
+    # cloud is production, an empty customer ID withholds nothing but makes the
+    # ZPA tools answer a configuration error). The secret is the FINAL segment,
+    # parsed with greedy_last. A partial compound keeps the tools (as Wiz).
+    if provider == "zscaler":
+        extra = {}
+        if integ.extra_config_enc:
+            try:
+                extra = await _reveal_extra(integ)
+            except Exception as exc:
+                logger.warning(
+                    "Failed to decrypt extra_config for '%s' (zscaler): %s",
+                    integ.name,
+                    format_exception_message(exc),
+                )
+        client_secret = (await reveal_field(integ, "api_key_enc")) or ""
+        parts = [(extra.get(key) or "").strip() for key in ("vanity_domain", "cloud", "customer_id", "client_id")]
+        if not (parts[0] and parts[3] and client_secret):
+            logger.warning(
+                "Integration '%s' (zscaler) is missing the vanity domain, the client ID or the client secret. "
+                "Set them in extra config and the client secret in the API Key field.",
+                integ.name,
+            )
+        return "||".join([*parts, client_secret])
 
     # --- Databricks (PAT *or* OAuth machine-to-machine on a workspace host) ---
     # The provider needs ``workspace_url||client_id||warehouse_id||secret``. The

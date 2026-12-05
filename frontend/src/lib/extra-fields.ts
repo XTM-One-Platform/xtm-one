@@ -388,7 +388,7 @@ const PROPER_NOUNS: ReadonlySet<string> = new Set([
   "databricks", "elastic", "elasticsearch", "entra", "github", "gitlab", "gmail", "google", "jira", "kibana",
   "meta", "microsoft", "notion", "okta", "opencti", "openaev", "opencrq", "pennylane", "prisma", "rydoo",
   "salesforce", "sentinel", "servicenow", "sharepoint", "shodan", "slack", "splunk", "supabase", "teams", "whatsapp",
-  "windows", "wiz",
+  "windows", "wiz", "zpa", "zscaler",
 ]);
 
 /**
