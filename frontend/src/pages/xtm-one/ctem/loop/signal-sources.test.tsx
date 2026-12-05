@@ -16,7 +16,9 @@ import {
   connectedCount,
   connectedProviders,
   pathStatus,
+  passSourceRunsOn,
   silentReasonText,
+  sourceIntegrationList,
   sourceIntegrationNames,
   sourceState,
   sourceStateIcon,
@@ -260,6 +262,24 @@ describe("SignalSourcesPanel", () => {
     // #2736: a GitHub listener is named by every connected GitHub integration, never "None" beside "On".
     expect(sourceIntegrationNames({ provider: "github", kind: "listener" }, lines, INTEGRATIONS)).toBe("GitHub Filigran, GitHub Labs");
     expect(sourceIntegrationNames({ provider: "opencti", kind: "listener" }, [], INTEGRATIONS)).toBe("");
+    // #3934: a scheduled pass is named by the integrations its pass runs on, kept on its provider.
+    const passIntegrations = [
+      { id: "sh-1", provider: "shodan", name: "Shodan prod", status: "connected" },
+      { id: "sh-2", provider: "shodan", name: "Shodan labs", status: "connected" },
+      { id: "cs-1", provider: "censys", name: "Censys", status: "connected" },
+      { id: "crq-1", provider: "opencrq", name: "OpenCRQ risk", status: "connected" },
+    ];
+    const surface = { enabled: true, integration: "sh-2", integrations: ["cs-1"], cadence_hours: 24, stale_after_days: 14 };
+    expect(sourceIntegrationList({ provider: "shodan", kind: "pass" }, [], passIntegrations, { attack_surface: surface })).toEqual(["Shodan labs"]);
+    expect(sourceIntegrationList({ provider: "censys", kind: "pass" }, [], passIntegrations, { attack_surface: surface })).toEqual(["Censys"]);
+    expect(sourceIntegrationList({ provider: "shodan", kind: "pass" }, [], passIntegrations, { attack_surface: { ...surface, integration: "", integrations: [] } })).toEqual([]);
+    expect(sourceIntegrationList({ provider: "shodan", kind: "pass" }, [], passIntegrations)).toEqual([]);
+    // The evidence health pass: the declared OpenCRQ, else the single connected one (#1937).
+    expect(sourceIntegrationList({ provider: "opencrq", kind: "pass" }, [], passIntegrations, {})).toEqual(["OpenCRQ risk"]);
+    expect(passSourceRunsOn({ provider: "opencrq", kind: "pass" }, { evidence_health: { integration: "crq-1" } }, passIntegrations)).toEqual(["OpenCRQ risk"]);
+    expect(
+      passSourceRunsOn({ provider: "opencrq", kind: "pass" }, {}, [...passIntegrations, { id: "crq-2", provider: "opencrq", name: "OpenCRQ two", status: "connected" }]),
+    ).toEqual([]);
     get.mockResolvedValue({ paths: all });
     renderWithProviders(
       <MemoryRouter>

@@ -4217,6 +4217,7 @@
   "Not set": "Not set",
   "{count, plural, one {# member not set} other {# members not set}}": "{count, plural, one {# member not set} other {# members not set}}",
   "No integration": "No integration",
+  "Pass not set up": "Pass not set up",
   "Not set (UTC used for AI context)": "Not set (UTC used for AI context)",
   "Not storing": "Not storing",
   "Not suitable for chat": "Not suitable for chat",

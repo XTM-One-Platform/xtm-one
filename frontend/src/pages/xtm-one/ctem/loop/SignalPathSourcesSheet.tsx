@@ -74,6 +74,7 @@ import {
   noDeliveryYet,
   connectHref,
   connectNeedsAdmin,
+  profilePassField,
 } from "./signal-sources";
 
 function providerName(provider: string): string {
@@ -91,6 +92,19 @@ interface SourceTableRow {
   integrations: string[];
   /** The run-as user ids of its enabled platform lines, joined (a source XTM One provisions). */
   runAs: string;
+}
+
+/**
+ * The Integrations cell of a row naming none (#3934): a webhook has its own receiver; a connected scheduled pass that
+ * runs on no integration of its provider says the pass is not set up, never "No integration" beside its state; "No
+ * integration" stays for a provider with none connected. @i18n-keys
+ */
+const EMPTY_INTEGRATION_LABEL = { webhook: "Its own receiver", pass: "Pass not set up", none: "No integration" } as const;
+
+function emptyIntegrationLabel(row: { state: SourceState; source: CtemSignalPathSource }): string {
+  if (row.source.kind === "webhook") return EMPTY_INTEGRATION_LABEL.webhook;
+  if (profilePassField(row.source) && row.state !== "not_connected") return EMPTY_INTEGRATION_LABEL.pass;
+  return EMPTY_INTEGRATION_LABEL.none;
 }
 
 /** The sort order of the states: what needs a look first. */
@@ -236,8 +250,9 @@ export function SignalPathSourcesSheet({
     state: sourceDisplayState(source, connected, platformSources),
     // The name the list chip shows, so both say the same (UX advisory A1 on #2741); the kind word is its own column.
     name: sourceShortName(source, path?.id ?? "", providerName, t_i18n),
-    integration: sourceIntegrationNames(source, platformSources, integrations),
-    integrations: sourceIntegrationList(source, platformSources, integrations),
+    // A scheduled pass is named by the integrations its pass runs on, as its opened row's Runs on (#3934).
+    integration: sourceIntegrationNames(source, platformSources, integrations, profile),
+    integrations: sourceIntegrationList(source, platformSources, integrations, profile),
     runAs: runAsUsers(source, platformSources),
   }));
   // The header's summary (#2822): how many sources wait for their webhook and how many are not connected.
@@ -328,7 +343,7 @@ export function SignalPathSourcesSheet({
           </Tip>
         ) : (
           <span className="truncate text-default-secondary" data-testid="ctem-path-source-integration">
-            {row.source.kind === "webhook" ? t_i18n("Its own receiver") : t_i18n("No integration")}
+            {t_i18n(emptyIntegrationLabel(row))}
           </span>
         ),
     },
