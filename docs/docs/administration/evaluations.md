@@ -139,8 +139,9 @@ Add a bare model with the `Bare model` kind. A bare model receives each entry's 
 
 - `System prompt`: optional. Left empty, the model receives the entry alone, as in a chat window.
 - `Temperature`: optional, from 0 to 2. Left empty, the vendors' default, 1.
+- `JSON output`: off by default. On, the platform asks the provider for a JSON object, through the provider's JSON mode where it has one (OpenAI and OpenAI-compatible endpoints, LM Studio, Gemini; Anthropic and Bedrock have none), and scores the JSON in the answer without a code fence or text around it, as for an agent whose output format is JSON. Turn it on for a `STIX Bundle` or `Structured JSON` evaluation: off, a bundle wrapped in a ```` ```json ```` fence is scored as written, and scores 0 for its wrapping. It does not fix the content: a bundle with a wrong type or broken JSON still scores what it is worth. OpenAI's JSON mode needs the word JSON somewhere in the request: if the entries do not say it, say it in the system prompt, or the provider refuses each entry.
 
-Both are fixed once the bare model is added: to try another setup, add another bare model. Its runs are labeled `Bare model`. An evaluation with a bare model cannot be exported, and a placebo comparison or callback mode applies to agents only.
+These settings are fixed once the bare model is added: to try another setup, add another bare model. Its runs are labeled `Bare model`. An evaluation with a bare model cannot be exported, and a placebo comparison or callback mode applies to agents only.
 
 The model is reached through the providers the platform uses, not through a vendor's chat application, which adds its own instructions and tools: a bare model measures the model, not the application.
 
@@ -424,6 +425,29 @@ What to know before training:
   the model without its tools. Serve the adapter with its base model, with
   tool calling turned on in the server, add the model to an integration, and
   run the evaluation you kept apart with the agent on that model.
+### Plan the trainings on your GPUs
+
+**Training > Planning** shows every training job as a card on a board, by stage
+(Planned, Queued, Training, Scoring, Review, Delivered, Failed or cancelled) or
+by runner. When you create a job, give it a plan: an **objective**, a
+**priority**, a **planned start** (empty: as soon as its runner is free) and
+**Delivered when** (the held-out verdict the job must reach). Each card shows
+the model, the data, the runner and its GPUs, the progress, the verdict and the
+next action, so it says on its own what to do.
+
+Drag a card to act on it: from Planned to Queued starts the job, from Queued or
+Training to Failed stops it, from Review to Delivered delivers it with a note
+(where the adapter is served), and an ended job dragged to Planned runs again.
+By runner, drag a planned job to another runner to train it there.
+
+An agent can deliver the board for you. The platform raises
+`training_job.planned`, `training_job.due` (the planned start is reached),
+`training_job.status_changed`, `training_job.scored` and
+`training_job.delivered`; an administrator's assignment subscribed to them
+(scope **Every object**) wakes on each and works the board with the training
+tools (`get_training_job`, `next_training_job`, `start_training_job`,
+`deliver_training_job`...): start each job at its planned start, start the
+next job when a runner is freed, deliver the jobs that reach their verdict.
 
 ## Next step
 

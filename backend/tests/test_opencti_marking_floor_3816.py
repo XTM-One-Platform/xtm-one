@@ -143,7 +143,7 @@ async def test_unreadable_source_markings_are_said(monkeypatch: pytest.MonkeyPat
     answer = await handler(
         items=[_rule("r", "src-gone")], pattern_type="sigma", confidence=50, object_marking=["TLP:CLEAR"]
     )
-    assert "markings of 1 source(s) not read: src-gone" in answer
+    assert "markings of 1 source(s) not read: not found: 1 (src-gone)" in answer
 
 
 @pytest.mark.asyncio

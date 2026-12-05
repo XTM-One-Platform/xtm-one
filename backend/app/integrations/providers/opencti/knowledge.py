@@ -101,6 +101,7 @@ from .markings import (
     marking_matches,
     marking_type,
     resolve_markings,
+    statements_not_carried,
     stricter_than,
 )
 from .workflow import (
@@ -323,6 +324,25 @@ _RULE_RECONCILED_LINK_TYPES = (_RULE_SOURCE_LINK, "indicates")
 _OBJECT_MARKING_FIELDS = "id standard_id definition definition_type x_opencti_order"
 #: Objects read per marking query (one alias each).
 _MARKING_READ_BATCH = 50
+#: Unread ids listed per reason in a markings receipt (#3914).
+_UNREAD_IDS_SHOWN = 20
+
+
+def _unread_by_reason(unread: list[str], reasons: dict[str, str]) -> str:
+    """Unread ids grouped by why they were not read, with counts (#3914).
+
+    ``not found: 2 (a, b); error: Forbidden: 1 (c)``, at most
+    ``_UNREAD_IDS_SHOWN`` ids per reason, the rest counted.
+    """
+    groups: dict[str, list[str]] = {}
+    for ident in unread:
+        groups.setdefault(reasons.get(ident) or "not read", []).append(ident)
+    parts = []
+    for reason, idents in sorted(groups.items(), key=lambda kv: (-len(kv[1]), kv[0])):
+        shown = ", ".join(idents[:_UNREAD_IDS_SHOWN])
+        more = f", {len(idents) - _UNREAD_IDS_SHOWN} more" if len(idents) > _UNREAD_IDS_SHOWN else ""
+        parts.append(f"{reason}: {len(idents)} ({shown}{more})")
+    return "; ".join(parts)
 
 
 def _offers_file_download(surface: tuple[ToolDefinition, ...] | list[ToolDefinition] | None) -> bool:
@@ -3864,17 +3884,28 @@ def register_knowledge(
         return nodes, None
 
     async def _object_markings(
-        ids: list[str], known: dict[str, list[dict[str, Any]] | None], read_headers: dict[str, str] | None = None
+        ids: list[str],
+        known: dict[str, list[dict[str, Any]] | None],
+        read_headers: dict[str, str] | None = None,
+        reasons: dict[str, str] | None = None,
     ) -> None:
         """Read the markings of each object in *ids* not yet in *known* (None when unreadable) (#3816).
 
         An object is any STIX core object or relationship (an indicator, a
         threat entity, a container); read in batches of aliases, as the
-        confidences are (``_source_confidences``).
+        confidences are (``_source_confidences``). One failing alias fails its
+        whole GraphQL document, so a batch that errors is split in halves until
+        each error is pinned to its own id: a bad id costs only itself (#3914).
+        *reasons* receives, per unread id, why: ``not found``, ``error: ...`` or
+        ``not a core object or relationship``.
         """
         missing = [i for i in dict.fromkeys(ids) if i and i not in known]
-        for start in range(0, len(missing), _MARKING_READ_BATCH):
-            batch = missing[start : start + _MARKING_READ_BATCH]
+        hdrs = headers if read_headers is None else read_headers
+        why: dict[str, str] = {} if reasons is None else reasons
+        # A transport failure errors every split too: bound the extra reads.
+        splits = [len(missing) // 5 + 20]
+
+        async def read(batch: list[str]) -> None:
             fields = " ".join(
                 f"m{n}: stixObjectOrStixRelationship(id: $id{n}) {{"
                 f" ... on StixCoreObject {{ id objectMarking {{ {_OBJECT_MARKING_FIELDS} }} }}"
@@ -3883,17 +3914,32 @@ def register_knowledge(
             )
             params = ", ".join(f"$id{n}: String!" for n in range(len(batch)))
             variables = {f"id{n}": value for n, value in enumerate(batch)}
-            hdrs = headers if read_headers is None else read_headers
             async with _client(hdrs, timeout=30) as client:
                 data, err = await _graphql(
                     client, base_url, hdrs, f"query ObjectMarkings({params}) {{ {fields} }}", variables
                 )
+            if err and len(batch) > 1 and splits[0] > 0:
+                splits[0] -= 1
+                half = len(batch) // 2
+                await read(batch[:half])
+                await read(batch[half:])
+                return
             for n, ident in enumerate(batch):
                 node = None if err else (data or {}).get(f"m{n}")
                 found = node.get("objectMarking") if isinstance(node, dict) else None
-                known[ident] = (
-                    [m for m in found if isinstance(m, dict) and m.get("id")] if isinstance(found, list) else None
-                )
+                if isinstance(found, list):
+                    known[ident] = [m for m in found if isinstance(m, dict) and m.get("id")]
+                    continue
+                known[ident] = None
+                if err:
+                    why[ident] = f"error: {(err.strip().splitlines() or [''])[0][:200]}"
+                elif isinstance(node, dict):
+                    why[ident] = "not a core object or relationship"
+                else:
+                    why[ident] = "not found"
+
+        for start in range(0, len(missing), _MARKING_READ_BATCH):
+            await read(missing[start : start + _MARKING_READ_BATCH])
 
     async def _source_confidences(ids: list[str], known: dict[str, int | None]) -> None:
         """Read the confidence of each indicator in *ids* not yet in *known* (None when unreadable)."""
@@ -4133,6 +4179,7 @@ def register_knowledge(
         lines = [f"{mode} over {len(records)} collected item(s); markings: {', '.join(marking_names) or 'none'}"]
         indicated_ids = match_targets(indicates_ids)
         object_markings: dict[str, list[dict[str, Any]] | None] = {}
+        unread_reasons: dict[str, str] = {}
 
         async def item_markings(index: int, sources: list[str]) -> tuple[list[str], str]:
             """The markings an item's rule is written with, and the receipt note (#3816).
@@ -4143,7 +4190,7 @@ def register_knowledge(
             rule ending stricter than its container is reported.
             """
             cited = list(dict.fromkeys([*sources, *indicated_ids]))
-            await _object_markings(cited, object_markings)
+            await _object_markings(cited, object_markings, reasons=unread_reasons)
             read = {s: object_markings[s] or [] for s in cited if object_markings.get(s) is not None}
             raises = marking_floor(base_nodes, read)
             ids = list(markings)
@@ -4156,7 +4203,9 @@ def register_knowledge(
                     nodes.append(node)
                 notes.append(f"marking raised to {marking_label(node)} (source {source})")
             if unread := [s for s in cited if object_markings.get(s) is None]:
-                notes.append(f"markings of {len(unread)} source(s) not read: {', '.join(unread[:5])}")
+                notes.append(
+                    f"markings of {len(unread)} source(s) not read: {_unread_by_reason(unread, unread_reasons)}"
+                )
             if container_id:
                 for node, held in stricter_than(nodes, container_nodes):
                     lines.append(
@@ -4865,7 +4914,8 @@ def register_knowledge(
         if not cited:
             return marking_ids, marking_names, ""
         known: dict[str, list[dict[str, Any]] | None] = {}
-        await _object_markings(cited, known)
+        reasons: dict[str, str] = {}
+        await _object_markings(cited, known, reasons=reasons)
         current = [_resolved_markings[m.lower()] for m in marking_ids if m.lower() in _resolved_markings]
         read = {s: known[s] or [] for s in dict.fromkeys(cited) if known.get(s) is not None}
         ids, names = list(marking_ids), list(marking_names)
@@ -4877,7 +4927,7 @@ def register_knowledge(
                 names.append(marking_label(node))
             notes.append(f"marking raised to {marking_label(node)} (source {source})")
         if unread := [s for s in dict.fromkeys(cited) if known.get(s) is None]:
-            notes.append(f"markings of {len(unread)} source(s) not read: {', '.join(unread[:5])}")
+            notes.append(f"markings of {len(unread)} source(s) not read: {_unread_by_reason(unread, reasons)}")
         return ids, names, (f" Markings check: {'; '.join(notes)}." if notes else "")
 
     async def _prepare_create_input(
@@ -5054,12 +5104,15 @@ def register_knowledge(
         if err:
             return f"\nMarkings not compared: the container's could not be read ({err.splitlines()[0][:200]})."
         known: dict[str, list[dict[str, Any]] | None] = {}
-        await _object_markings(added, known)
+        reasons: dict[str, str] = {}
+        await _object_markings(added, known, reasons=reasons)
         warnings: list[str] = []
         for eid in added:
             nodes = known.get(eid)
             if nodes is None:
-                warnings.append(f"{eid}: markings not read, not compared with the container")
+                warnings.append(
+                    f"{eid}: markings not read ({reasons.get(eid) or 'not read'}), not compared with the container"
+                )
                 continue
             for node, held in stricter_than(nodes, container_nodes):
                 warnings.append(
@@ -6395,10 +6448,14 @@ def register_knowledge(
         if not marked:
             return f"Draft `{did}` holds no object to check. Markings checked: no downgrade."
         known: dict[str, list[dict[str, Any]] | None] = dict(marked)
-        await _object_markings([ref for pair in references for ref in pair[:2]], known, dh)
+        reasons: dict[str, str] = {}
+        await _object_markings([ref for pair in references for ref in pair[:2]], known, dh, reasons=reasons)
         unread = sorted({r for pair in references for r in pair[:2] if known.get(r) is None})
-        found = draft_marking_downgrades({k: v for k, v in known.items() if v is not None}, references)
+        readable = {k: v for k, v in known.items() if v is not None}
+        found = draft_marking_downgrades(readable, references)
+        statements = statements_not_carried(readable, references)
         lines = [f"Draft `{did}`: {len(marked)} object(s) checked against {len(references)} reference(s)."]
+        partial = bool(unread) or cut
         if found:
             lines.append(f"{len(found)} downgrade(s): raise each object with add_opencti_marking, or drop the reference:")
             for obj, held, ref, node in found:
@@ -6406,12 +6463,30 @@ def register_knowledge(
                     f"- {obj} is marked {marking_label(held) if held else 'with no ' + marking_type(node) + ' marking'}, "
                     f"lower than {ref} ({marking_label(node)}); raise it to {marking_label(node)} (id {node['id']})"
                 )
-        else:
+        elif not partial:
             lines.append("Markings checked: no downgrade.")
+        if statements:
+            # #3913: a statement is not a classification level; informative only.
+            labels = sorted({marking_label(node) for _obj, _ref, node in statements})
+            objects = sorted({obj for obj, _ref, _node in statements})
+            lines.append(
+                f"Informative, not a downgrade: {len(objects)} object(s) do not carry a statement marking "
+                f"of an object they reference ({'; '.join(labels[:3])}); statements are never copied."
+            )
         if unread:
-            lines.append(f"Markings of {len(unread)} referenced object(s) not read: {', '.join(unread[:5])}")
+            lines.append(
+                f"Markings of {len(unread)} referenced object(s) not read, by reason: "
+                f"{_unread_by_reason(unread, reasons)}"
+            )
         if cut:
             lines.append(f"Only the first {_DRAFT_CHECK_LIMIT} entities and relationships were read: not a full check.")
+        if partial:
+            # #3914: a check that did not compare every reference is never a pass.
+            not_read = f"{len(unread)} reference(s) not read" if unread else "the draft was not read whole"
+            lines.append(
+                f"Partial check: {not_read}; not a pass. Run the check again; if it stays partial, "
+                "name the unread references and their reasons to the person who validates the draft."
+            )
         return "\n".join(lines)
 
     executor.register("check_opencti_draft_markings", check_opencti_draft_markings)

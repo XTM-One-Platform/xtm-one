@@ -257,7 +257,10 @@ _MARKING_CHECK = (
     "Before you file a draft's approval item, run check_opencti_draft_markings on that draft. "
     "Each object it lists as marked lower than an object it references: raise it to the stricter "
     "marking with add_opencti_marking, or remove the citing text or link, then run the check "
-    "again; file the item only once the check says no downgrade. The ask card states markings "
+    "again; file the item only once the check says no downgrade. A partial check (it says Partial "
+    "check: some references were not read, or the draft was not read whole) is not a pass: run it "
+    "once more; if it is still partial, file the item naming the unread references and their "
+    "reasons on the ask card, and never state no downgrade. The ask card states markings "
     "checked: no downgrade, or names what was corrected, and names any downgrade you could not "
     "correct, never hiding it."
 )

@@ -8570,8 +8570,8 @@ export interface AnswerSheetEntry {
 /**
  * A subject an evaluation defines itself (#2508). A `bare_model` runs once per
  * model of the evaluation: each entry's prompt and files, its own system prompt
- * when set, no persona, tool, knowledge base or memory. Its system prompt and
- * temperature are fixed at creation.
+ * when set, no persona, tool, knowledge base or memory. Its system prompt,
+ * temperature and output format are fixed at creation.
  */
 export interface EvaluationExternalSubject {
   id: string;
@@ -8581,6 +8581,12 @@ export interface EvaluationExternalSubject {
   system_prompt: string | null;
   /** `null`: the vendors' default, 1.0. */
   temperature: number | null;
+  /**
+   * `json`: JSON asked of the provider (its JSON mode, where it has one) and the
+   * answer delivered as an agent declared as a JSON producer delivers it.
+   * `null`: text, the answer as the model wrote it.
+   */
+  output_format?: "json" | null;
   tags?: Record<string, string> | null;
   is_baseline?: boolean;
 }
@@ -17664,6 +17670,13 @@ export interface TrainingJob {
   } | null;
   error: string | null;
   exit_code: number | null;
+  /** The plan (dev-docs/training.md > Planning board). */
+  objective: string | null;
+  priority: TrainingPriority;
+  planned_start_at: string | null;
+  acceptance_verdict: TrainingAcceptanceVerdict | null;
+  delivered_at: string | null;
+  delivery_note: string | null;
   cancel_requested_at: string | null;
   started_at: string | null;
   finished_at: string | null;
@@ -17692,6 +17705,78 @@ export interface CreateTrainingJobRequest {
   runner_id?: string | null;
   /** An evaluation of the dataset that scores the held-out entries after training. */
   evaluation_id?: string | null;
+  objective?: string | null;
+  priority?: TrainingPriority;
+  /** ISO 8601 with its offset; null: as soon as the runner is free. */
+  planned_start_at?: string | null;
+  acceptance_verdict?: TrainingAcceptanceVerdict | null;
+}
+
+/** The Training planning board (dev-docs/training.md > Planning board). */
+export type TrainingPriority = "low" | "normal" | "high" | "urgent";
+export type TrainingAcceptanceVerdict = "much_better" | "better" | "similar";
+export type TrainingPlanStage = "planned" | "queued" | "training" | "scoring" | "review" | "delivered" | "failed";
+export type TrainingNextActionKind =
+  | "choose_runner"
+  | "wait_planned_start"
+  | "wait_runner"
+  | "start"
+  | "monitor"
+  | "wait_scoring"
+  | "deliver"
+  | "review"
+  | "diagnose"
+  | "none";
+
+/** One job of the board: self-contained, as `get_training_job` serves it to an agent. */
+export interface TrainingPlanItem {
+  id: string;
+  name: string;
+  description: string | null;
+  stage: TrainingPlanStage;
+  status: TrainingJobStatus;
+  objective: string | null;
+  priority: TrainingPriority;
+  planned_start_at: string | null;
+  acceptance_verdict: TrainingAcceptanceVerdict | null;
+  training: { method: TrainingMethod; base_model: string; adapter: TrainingAdapter; hyperparameters: Record<string, number> };
+  data: {
+    dataset_id: string | null;
+    dataset_name: string | null;
+    dataset_version: number | null;
+    family: string | null;
+    train_rows: number;
+    eval_rows: number;
+  };
+  runner: {
+    id: string;
+    name: string | null;
+    online: boolean;
+    gpus: { index?: number; name?: string; memory_total_mb?: number }[];
+    trainer_version: string | null;
+    trainer_state: string | null;
+    busy_with: { job_id: string; name: string; status: TrainingJobStatus } | null;
+  } | null;
+  evaluation: { id: string; name: string | null } | null;
+  progress: { percentage?: number; step?: number; total_steps?: number; loss?: number; eval_loss?: number; remaining_s?: number };
+  phase: string | null;
+  scoring: { status: string; verdict?: string | null; mean_delta?: number | null; error?: string | null } | null;
+  accepted: boolean | null;
+  error: string | null;
+  delivered_at: string | null;
+  delivery_note: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  created_at: string | null;
+  next_action: { kind: TrainingNextActionKind; reason: string; tool?: string };
+  path: string;
+}
+
+export interface TrainingPlan {
+  stages: TrainingPlanStage[];
+  priorities: TrainingPriority[];
+  acceptance_verdicts: TrainingAcceptanceVerdict[];
+  items: TrainingPlanItem[];
 }
 
 /** One trainer log (train / eval / summary) or GPU sample of a job. */

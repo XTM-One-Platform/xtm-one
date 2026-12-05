@@ -278,6 +278,23 @@ _CTEM_SIGNAL_KEYS = (
     "pir_floor_met",
     "facts",
 )
+#: A training job event carries the job's plan fields and routing (``dev-docs/training.md`` >
+#: Planning board): the run reads the whole item with get_training_job, as an administrator.
+_TRAINING_JOB_KEYS = (
+    "job_id",
+    "name",
+    "status",
+    "previous_status",
+    "stage",
+    "priority",
+    "runner_id",
+    "base_model",
+    "method",
+    "evaluation_id",
+    "planned_start_at",
+    "verdict",
+    "accepted",
+)
 _VIDEO_KEYS = (
     "job_kind",
     "job_id",
@@ -636,6 +653,48 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
         ),
         "filter_keys": (*_CTEM_SIGNAL_KEYS, "previous_verdict"),
     },
+    "training_job.planned": {
+        "description": (
+            "A training job was planned (created or duplicated as a draft) on the Training planning board "
+            "(services/evaluation/training/plan.py): read it with get_training_job, which carries everything "
+            "needed to deliver it (objective, model, data, runner and GPUs, evaluation, next action). Payload: "
+            "the job fields (job_id, name, status, stage, priority, runner_id, base_model, method, "
+            "evaluation_id, planned_start_at). Heard only by administrators (training jobs are theirs)."
+        ),
+        "filter_keys": _TRAINING_JOB_KEYS,
+    },
+    "training_job.due": {
+        "description": (
+            "A planned training job reached its planned start (raised once per planned start by the "
+            "scheduler sweep): start it with start_training_job when its runner is free, else wait for "
+            "training_job.status_changed on that runner. Payload: the job fields. Heard only by administrators."
+        ),
+        "filter_keys": _TRAINING_JOB_KEYS,
+    },
+    "training_job.status_changed": {
+        "description": (
+            "A training job changed status: queued (sent to its runner), running, completed, failed or "
+            "cancelled; an ending frees its runner for the next planned job (next_training_job). Payload: the "
+            "job fields, status and previous_status. Heard only by administrators."
+        ),
+        "filter_keys": _TRAINING_JOB_KEYS,
+    },
+    "training_job.scored": {
+        "description": (
+            "The evaluation finished scoring a completed job's held-out answers (once per job): the verdict "
+            "(much_better, better, similar, worse, chaotic, or null when the scoring failed) and accepted "
+            "(the verdict meets the job's acceptance verdict): deliver it with deliver_training_job, or plan "
+            "another run. Payload: the job fields, verdict and accepted. Heard only by administrators."
+        ),
+        "filter_keys": _TRAINING_JOB_KEYS,
+    },
+    "training_job.delivered": {
+        "description": (
+            "A completed training job was delivered (its adapter handed over, with a delivery note): the plan "
+            "item is done. Payload: the job fields. Heard only by administrators."
+        ),
+        "filter_keys": _TRAINING_JOB_KEYS,
+    },
     "timer.due": {
         "description": (
             "A timer an agent armed with arm_timer reached its due time (services/platform_timers.py): "
@@ -658,6 +717,15 @@ PLATFORM_WIDE_EVENTS: frozenset[str] = frozenset(
     }
 )
 
+#: The events about a training job (Training planning board).
+TRAINING_JOB_EVENTS: tuple[str, ...] = (
+    "training_job.planned",
+    "training_job.due",
+    "training_job.status_changed",
+    "training_job.scored",
+    "training_job.delivered",
+)
+
 #: The events about an object whose readers only the object's own view decides
 #: (#933): a CTEM case is shared, its visibility is per viewer
 #: (``services/ctem_cases_view``); a CTEM signal is read by administrators and
@@ -676,6 +744,8 @@ VIEWER_CHECKED_EVENTS: frozenset[str] = frozenset(
         "ctem_case.retest_requested",
         "ctem_signal.recorded",
         "ctem_signal.triaged",
+        # A training job is an administrator's object (dev-docs/training.md > Access).
+        *TRAINING_JOB_EVENTS,
     }
 )
 
@@ -1797,12 +1867,18 @@ def object_identities(sub: Subscription) -> set[str]:
 async def user_reads_object(user_id: str, payload: Mapping[str, Any]) -> bool:
     """Whether *user_id* reads the object of a viewer-checked event; any failure refuses."""
     kind = payload.get("object_type")
-    if kind not in ("ctem_case", "ctem_signal", "openaev_simulation"):
+    if kind not in ("ctem_case", "ctem_signal", "openaev_simulation", "training_job"):
         return False  # a viewer-checked event of no known object reaches no one
     from app.core.database import async_session
 
     try:
         async with async_session() as db:
+            if kind == "training_job":
+                # Training jobs are administrators' only, as the Training page.
+                from app.models.user import User
+
+                user = await db.get(User, uuid.UUID(str(user_id)))
+                return bool(user is not None and user.is_active and user.is_admin)
             if kind == "openaev_simulation":
                 # A caseless validation window (#3620): no case decides its readers, a CTEM right does.
                 from app.services import ctem_access

@@ -35,6 +35,10 @@ import type {
   TrajectoryDatasetCreated,
   TrajectoryPreview,
   TrajectorySelectionRequest,
+  TrainingPlan,
+  TrainingPlanItem,
+  TrainingAcceptanceVerdict,
+  TrainingPriority,
 } from "@/types";
 
 const BASE = "/evaluation-training";
@@ -170,8 +174,58 @@ export function useTrainingMetrics(id: string, live: boolean): { rows: TrainingM
   return { rows, isLoading };
 }
 
+/** The planning board (dev-docs/training.md > Planning board), read every 2 seconds while a job runs. */
+export function useTrainingPlan() {
+  return useQuery<TrainingPlan>({
+    queryKey: ["training-plan"],
+    queryFn: () => api.get(`${BASE}/plan`),
+    refetchInterval: (query) =>
+      (query.state.data?.items ?? []).some((i) => i.stage === "queued" || i.stage === "training")
+        ? TRAINING_POLL_MS
+        : (query.state.data?.items ?? []).some((i) => i.stage === "scoring")
+          ? SCORING_POLL_MS
+          : 30_000,
+  });
+}
+
+/** One job as a self-contained plan item (what an agent reads). */
+export function useTrainingPlanItem(id: string) {
+  return useQuery<TrainingPlanItem>({
+    queryKey: ["training-plan-item", id],
+    queryFn: () => api.get(`${BASE}/jobs/${id}/plan`),
+    enabled: !!id,
+  });
+}
+
+export interface TrainingPlanUpdate {
+  objective?: string | null;
+  priority?: TrainingPriority;
+  planned_start_at?: string | null;
+  acceptance_verdict?: TrainingAcceptanceVerdict | null;
+  /** A planned (draft) job's runner; null: none. */
+  runner_id?: string | null;
+}
+
+export function useUpdateTrainingPlan() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...body }: TrainingPlanUpdate & { id: string }) => api.patch<TrainingJob>(`${BASE}/jobs/${id}`, body),
+    onSuccess: (_job, { id }) => invalidateJobs(qc, id),
+  });
+}
+
+export function useDeliverTrainingJob() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, note }: { id: string; note: string }) => api.post<TrainingJob>(`${BASE}/jobs/${id}/deliver`, { note }),
+    onSuccess: (_job, { id }) => invalidateJobs(qc, id),
+  });
+}
+
 function invalidateJobs(qc: ReturnType<typeof useQueryClient>, id?: string) {
   void qc.invalidateQueries({ queryKey: ["training-jobs"] });
+  void qc.invalidateQueries({ queryKey: ["training-plan"] });
+  if (id) void qc.invalidateQueries({ queryKey: ["training-plan-item", id] });
   if (id) void qc.invalidateQueries({ queryKey: ["training-job", id] });
 }
 
