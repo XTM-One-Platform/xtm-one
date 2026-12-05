@@ -1558,7 +1558,7 @@ class FlowWalker:
                     writer=writer,
                 )
             else:
-                from app.services.work_item import complete_work_item
+                from app.services.work_item import WorkItemOrigin, complete_work_item
 
                 await complete_work_item(
                     str(item_id),
@@ -1568,6 +1568,8 @@ class FlowWalker:
                     ],
                     status="done",
                     writer=writer,
+                    # This flow run's result: private work marks the item.
+                    origin=WorkItemOrigin(flow_run_id=self.run.id),
                 )
         except Exception:
             logger.exception(
@@ -2088,6 +2090,60 @@ class FlowWalker:
 
         return {"source": SANDBOX_RUN_SOURCE}
 
+    def _private_lane_child_context(self) -> dict:
+        """What a sub-flow this run calls carries when this run was started
+        from work that reads a person's agent memory: the same mark, so the
+        assignments it starts keep a person's lane too."""
+        from app.services.assignment_engine import PRIVATE_MEMORY_LANE_CONTEXT
+
+        if not (self.run.trigger_context or {}).get(PRIVATE_MEMORY_LANE_CONTEXT):
+            return {}
+        return {PRIVATE_MEMORY_LANE_CONTEXT: True}
+
+    async def _mark_private_lane(self) -> None:
+        """Mark this run as carrying private work: before an agent node's
+        turn, which reads its user's agent memory (a person's lane), and when a
+        resumed node takes private work's output (``_take_private_lane_of``).
+        What the run hands on from then on (the assignments, sub-flows and
+        work items it starts or writes, and an agent node's own tools) keeps a
+        person's lane. Committed, so a check in another session sees it;
+        never cleared."""
+        from app.services.assignment_engine import PRIVATE_MEMORY_LANE_CONTEXT
+
+        context = self.run.trigger_context or {}
+        if context.get(PRIVATE_MEMORY_LANE_CONTEXT):
+            return
+        self.run.trigger_context = {**context, PRIVATE_MEMORY_LANE_CONTEXT: True}
+        await self.db.commit()
+
+    async def _take_private_lane_of(
+        self,
+        *,
+        run_id: Any = None,
+        flow_run_id: Any = None,
+        work_item_id: Any = None,
+    ) -> None:
+        """Mark this run when the parked node it resumes takes the output of
+        private work: an assignment run in a person's lane, a sub-flow marked
+        in turn, or a work item private work wrote (an event private work
+        emitted says so itself: ``FlowEvent.carries_private_work``)
+        (``assignment_engine.carried_work_is_private``,
+        ``work_item_carries_private_work``). What the run hands on after it
+        then keeps a person's lane."""
+        from app.services.assignment_engine import (
+            PRIVATE_MEMORY_LANE_CONTEXT,
+            carried_work_is_private,
+            work_item_carries_private_work,
+        )
+
+        if (self.run.trigger_context or {}).get(PRIVATE_MEMORY_LANE_CONTEXT):
+            return
+        private = await carried_work_is_private(self.db, run_id=run_id, flow_run_id=flow_run_id) or (
+            work_item_id is not None and await work_item_carries_private_work(self.db, work_item_id)
+        )
+        if private:
+            await self._mark_private_lane()
+
     async def _record_sandbox(self) -> None:
         """Carry the burst's sandbox counts onto the run and its report row."""
         if self._sandbox is None:
@@ -2382,6 +2438,8 @@ class FlowWalker:
             ):
                 on_delegate_configs.append(cap_source.get("config") or {})
 
+        if self._sandbox is None:
+            await self._mark_private_lane()
         delegations: list[dict] = []
         handovers: list[dict] = []
         messages_out: list = []
@@ -3340,6 +3398,8 @@ class FlowWalker:
                 continue
         if not task_ids:
             return
+        from app.services.assignment_engine import PRIVATE_MEMORY_LANE_CONTEXT
+
         chain_depth = (
             int((self.run.trigger_context or {}).get("chain_depth") or 0) + 1
         )
@@ -3352,6 +3412,9 @@ class FlowWalker:
                 "flow_id": str(self.run.flow_id),
                 "user_id": str(self.user.id),
                 "chain_depth": chain_depth,
+                # Frozen now: the task outlives this run, whose row may be
+                # deleted with its flow before the completion is emitted.
+                "carries_private_work": bool((self.run.trigger_context or {}).get(PRIVATE_MEMORY_LANE_CONTEXT)),
             }
             for cfg in configs
             if cfg.get("event_type_id")
@@ -3626,7 +3689,7 @@ class FlowWalker:
             CompanyManagedWriteRefusedError,
             flow_writer,
         )
-        from app.services.work_item import complete_work_item, update_work_item
+        from app.services.work_item import WorkItemOrigin, complete_work_item, update_work_item
 
         item_ref = self._render(config.get("work_item_id") or "")
         text = self._render(config.get("text") or "")
@@ -3640,12 +3703,15 @@ class FlowWalker:
             is_company_managed=bool(self.run.is_company_managed), flow_id=self.run.flow_id
         )
         user_id = str(self.user.id)
+        # Where these writes come from: a flow run started from private work
+        # marks the item (``carries_private_work``).
+        origin = WorkItemOrigin(flow_run_id=self.run.id)
         try:
             if operation == "note":
                 if not text.text.strip():
                     return _NodeResult(error="The note is empty.")
                 item = await update_work_item(
-                    work_item_id, user_id=user_id, note=text.text, writer=writer
+                    work_item_id, user_id=user_id, note=text.text, writer=writer, origin=origin
                 )
             elif operation == "status":
                 if status not in WORK_ITEM_STATUSES:
@@ -3664,7 +3730,7 @@ class FlowWalker:
                 # its end is reported like any other completion.
                 item = (
                     await complete_work_item(
-                        work_item_id, user_id=user_id, status=status, writer=writer
+                        work_item_id, user_id=user_id, status=status, writer=writer, origin=origin
                     )
                     if status in WORK_ITEM_TERMINAL_STATUSES
                     else await update_work_item(
@@ -3672,6 +3738,7 @@ class FlowWalker:
                         user_id=user_id,
                         status=status,
                         writer=writer,
+                        origin=origin,
                     )
                 )
             elif operation == "complete":
@@ -3681,6 +3748,7 @@ class FlowWalker:
                     result=text.text.strip() or None,
                     status=status if status in WORK_ITEM_TERMINAL_STATUSES else "done",
                     writer=writer,
+                    origin=origin,
                 )
             else:
                 return _NodeResult(error=f"Unknown operation `{operation}`.")
@@ -4140,7 +4208,7 @@ class FlowWalker:
     ) -> _NodeResult:
         from app.models.agent import Agent
         from app.models.assignment import Assignment
-        from app.services.assignment_engine import trigger_assignment
+        from app.services.assignment_engine import PRIVATE_MEMORY_LANE_CONTEXT, trigger_assignment
 
         assignment = (
             await self.db.execute(
@@ -4199,6 +4267,9 @@ class FlowWalker:
                     "memory_chain": _memory_chain_handoff(),
                 },
                 triggered_by_user_id=self.user.id,
+                # A flow run started from work that reads a person's
+                # agent memory hands it on.
+                carries_private_lane=bool((self.run.trigger_context or {}).get(PRIVATE_MEMORY_LANE_CONTEXT)),
             )
         except HTTPException as exc:
             from app.services.assignment_pause import (
@@ -4931,6 +5002,7 @@ class FlowWalker:
                     **({"budget_overrides": child_budget} if child_budget else {}),
                     **({"run_scope": dict(self.state["run_scope"])} if self.state.get("run_scope") else {}),
                     **self._sandbox_child_context(),
+                    **self._private_lane_child_context(),
                 },
                 user_id=self.user.id,
                 parent_run_id=self.run.id,
@@ -5553,6 +5625,7 @@ class FlowWalker:
                     return await self._fail_parked_node(
                         node, waiting, f"Assignment run ended `{run_row.status}`."
                     )
+                await self._take_private_lane_of(run_id=run_row.id)
                 await self._finish_parked_node(
                     node,
                     waiting,
@@ -5585,6 +5658,7 @@ class FlowWalker:
                 )
             status = item.get("status") or ""
             if status == "done":
+                await self._take_private_lane_of(work_item_id=item.get("id"))
                 await self._finish_parked_node(
                     node,
                     waiting,
@@ -5658,6 +5732,8 @@ class FlowWalker:
                 after_iso=waiting.get("parked_at"),
             )
             if event is not None:
+                if event.carries_private_work:
+                    await self._mark_private_lane()
                 await self._finish_parked_node(
                     node,
                     waiting,
@@ -5819,6 +5895,7 @@ class FlowWalker:
             child_tainted = bool(waiting.get("tainted")) or bool(
                 (child.trigger_context or {}).get("untrusted")
             )
+            await self._take_private_lane_of(flow_run_id=child.id)
             await self._finish_parked_node(
                 node,
                 waiting,

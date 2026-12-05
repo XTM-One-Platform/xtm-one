@@ -826,6 +826,42 @@ async def test_agent_node_renders_prompt_and_respects_allow_handover(monkeypatch
 
 
 @pytest.mark.asyncio
+async def test_an_agent_node_turn_starts_with_its_flow_run_carrying_private_work(monkeypatch):
+    """The agent node's turn reads its user's agent memory: before it starts,
+    the flow run is marked and committed, so its tools, checked in their own
+    session, and the nodes after it hand the work on as private."""
+    from app.core import database
+    from app.services.assignment_engine import PRIVATE_MEMORY_LANE_CONTEXT, carried_work_is_private
+
+    seen = {}
+
+    async def fake_run_agent_chat(db, user_id, agent, history, user_message, **kw):
+        async with database.async_session() as own:
+            seen["private"] = await carried_work_is_private(own, flow_run_id=kw["flow_run_id"])
+        return "ok", None
+
+    import app.services.agent_chat as agent_chat
+
+    monkeypatch.setattr(agent_chat, "run_agent_chat", fake_run_agent_chat)
+    graph = {
+        "nodes": [_node("t1", "trigger.manual"), _node("ag", "agent", agent_id="X", prompt="fais")],
+        "edges": [_edge("t1", "ag")],
+        "viewport": {"x": 0, "y": 0, "zoom": 1},
+    }
+    async with _temp_database() as sessions, sessions() as session:
+        user, flow = await _seed(session, graph=graph)
+        agent = Agent(id=uuid.uuid4(), user_id=user.id, name="X")
+        session.add(agent)
+        await session.commit()
+        flow.graph["nodes"][1]["config"]["agent_id"] = str(agent.id)
+
+        run, outcome = await _run_to_outcome(session, user, flow)
+        assert outcome.kind == "completed", run.error
+        assert seen == {"private": True}
+        assert run.trigger_context == {"type": "manual", PRIVATE_MEMORY_LANE_CONTEXT: True}
+
+
+@pytest.mark.asyncio
 async def test_agent_node_execution_overrides_reach_run_agent_chat(monkeypatch):
     seen = {}
 
@@ -1340,6 +1376,145 @@ async def test_flow_call_runs_the_child_and_passes_the_result_back():
             if s.node_id == "call" and s.status == "completed"
         )
         assert "output" in (call_step.output or {})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("private", [True, False], ids=["private", "shared"])
+@pytest.mark.parametrize("kind", ["flow_call", "assignment", "work_item", "event"])
+async def test_a_run_resumed_on_private_works_output_carries_private_work(kind, private):
+    """A parked node resumes on what a sub-flow, an assignment run, a work
+    item or an event hands back: when that work read a person's agent memory,
+    the waiting run is marked, so what it hands on after keeps a person's
+    lane; shared work leaves it unmarked."""
+    from app.models.assignment import AssignmentRun
+    from app.models.work_item import WorkItem
+    from app.services.assignment_engine import PRIVATE_MEMORY_LANE_CONTEXT
+
+    mark = {PRIVATE_MEMORY_LANE_CONTEXT: True} if private else {}
+    graph = {
+        "nodes": [_node("t1", "trigger.manual"), _node("w", "condition.if", left="x", operator="is_not_empty")],
+        "edges": [_edge("t1", "w")],
+        "viewport": {"x": 0, "y": 0, "zoom": 1},
+    }
+    async with _temp_database() as sessions, sessions() as session:
+        user, flow = await _seed(session, graph=graph)
+        run = await create_flow_run(
+            session, flow, trigger_type="manual", trigger_payload={}, trigger_context={"type": "manual"}, user_id=user.id
+        )
+        await session.commit()
+        parked_at = datetime.now(UTC) - timedelta(minutes=1)
+        if kind == "flow_call":
+            child = await create_flow_run(
+                session,
+                flow,
+                trigger_type="flow_call",
+                trigger_payload={},
+                trigger_context={"parent_flow_run_id": str(run.id), **mark},
+                user_id=user.id,
+                parent_run_id=run.id,
+                parent_node_id="w",
+                depth=1,
+            )
+            child.status = "completed"
+            child.result_summary = "The child's answer."
+            waiting = {"kind": kind, "child_run_id": str(child.id)}
+        elif kind == "assignment":
+            # The owner's run of an agent lending all it binds shares memory
+            # unless it was kept in the owner's lane.
+            agent = Agent(id=uuid.uuid4(), user_id=user.id, name="Analyst")
+            session.add(agent)
+            await session.flush()
+            child = AssignmentRun(
+                agent_id=agent.id,
+                user_id=user.id,
+                status="completed",
+                result_summary="The run's answer.",
+                trigger_context=mark or None,
+            )
+            session.add(child)
+            await session.flush()
+            waiting = {"kind": kind, "assignment_run_id": str(child.id)}
+        elif kind == "work_item":
+            item = WorkItem(
+                user_id=user.id, title="Check it", status="done", result="Done.", carries_private_work=private
+            )
+            session.add(item)
+            await session.flush()
+            waiting = {"kind": kind, "work_item_id": str(item.id)}
+        else:
+            event_type = FlowEventType(id=uuid.uuid4(), user_id=user.id, name="Ping", fields=[])
+            session.add(event_type)
+            await session.flush()
+            session.add(
+                FlowEvent(
+                    event_type_id=event_type.id,
+                    user_id=user.id,
+                    flow_id=flow.id,
+                    scope="flow",
+                    payload={},
+                    carries_private_work=private,
+                )
+            )
+            waiting = {"kind": kind, "event_type_id": str(event_type.id), "parked_at": parked_at.isoformat()}
+        await session.commit()
+
+        assert await FlowWalker(session, run, user)._resume_waiting({"node": "w", **waiting}) is None
+        await session.commit()
+        await session.refresh(run)
+        assert bool((run.trigger_context or {}).get(PRIVATE_MEMORY_LANE_CONTEXT)) is private
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("private", [True, False], ids=["private", "shared"])
+async def test_an_event_a_flow_run_emits_carries_its_private_work(private):
+    """An event emitted by a flow run carrying private work says so, and the
+    listener run it starts carries the mark; a shared run's event does not."""
+    from app.services.assignment_engine import PRIVATE_MEMORY_LANE_CONTEXT
+    from app.services.flow_events import emit_flow_event
+
+    mark = {PRIVATE_MEMORY_LANE_CONTEXT: True} if private else {}
+    async with _temp_database() as sessions, sessions() as session:
+        user, emitter = await _seed(session, graph={"nodes": [], "edges": []}, name="Emitter")
+        event_type = FlowEventType(id=uuid.uuid4(), user_id=user.id, name="Ping", fields=[])
+        session.add(event_type)
+        listener = Flow(
+            id=uuid.uuid4(),
+            user_id=user.id,
+            name="Listener",
+            status="active",
+            graph={
+                "nodes": [_node("t1", "trigger.event", event_type_id=str(event_type.id))],
+                "edges": [],
+                "viewport": {"x": 0, "y": 0, "zoom": 1},
+            },
+        )
+        session.add(listener)
+        run = await create_flow_run(
+            session,
+            emitter,
+            trigger_type="manual",
+            trigger_payload={},
+            trigger_context={"type": "manual", **mark},
+            user_id=user.id,
+        )
+        await session.commit()
+
+        result = await emit_flow_event(
+            session,
+            event_type=event_type,
+            user_id=user.id,
+            flow_id=emitter.id,
+            run_id=run.id,
+            scope="global",
+            payload={},
+            chain_depth=1,
+        )
+        await session.commit()
+
+        assert result.event.carries_private_work is private
+        (started,) = result.started_run_ids
+        listener_run = await session.get(FlowRun, uuid.UUID(started))
+        assert bool(listener_run.trigger_context.get(PRIVATE_MEMORY_LANE_CONTEXT)) is private
 
 
 @pytest.mark.asyncio
@@ -3953,6 +4128,13 @@ async def test_on_delegate_completion_join_carries_the_result(monkeypatch):
             specs = (task.metadata_json or {}).get("flow_completion_emissions")
             assert specs and specs[0]["scope"] == "run"
             assert specs[0]["run_id"] == str(run.id)
+            # The agent node's turn read the user's lane: the spec keeps that
+            # for the completion, which the origin run row may not outlive.
+            assert specs[0]["carries_private_work"] is True
+            run.trigger_context = {
+                k: v for k, v in run.trigger_context.items() if k != "private_memory_lane"
+            }
+            await session.commit()
 
             # The background task ends: the terminal transition fires the
             # completion event with the RESULT.
@@ -3968,6 +4150,8 @@ async def test_on_delegate_completion_join_carries_the_result(monkeypatch):
                 )
             ) == 1
             await session.commit()
+            event = await session.scalar(select(FlowEvent))
+            assert event.carries_private_work is True
 
             outcome2 = await FlowWalker(session, run, user).run_burst()
             await session.commit()

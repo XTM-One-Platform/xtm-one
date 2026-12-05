@@ -128,6 +128,9 @@ class _CaptureDB:
             one_or_none=lambda: SimpleNamespace(role="user", is_active=True),
         )
 
+    async def get(self, *_args, **_kwargs):
+        return None
+
     async def flush(self):
         return None
 
@@ -156,13 +159,14 @@ def _assignment(*, company: bool, hide_runs: bool | None = None):
         enabled=True,
         user_id=uuid.uuid4(),
         run_as_user_id=None,
+        run_as_all_users=False,
         is_company_managed=company,
         hide_runs=hide_runs,
     )
 
 
 def _agent():
-    return SimpleNamespace(enabled=True, name="Reporter", hide_runs=False)
+    return SimpleNamespace(enabled=True, name="Reporter", hide_runs=False, user_id=uuid.uuid4())
 
 
 async def _created_run(assignment, *, source_company: bool | None, clicker=None):
@@ -171,7 +175,14 @@ async def _created_run(assignment, *, source_company: bool | None, clicker=None)
         None
         if source_company is None
         # Run by the identity the new run takes, who can open it.
-        else SimpleNamespace(id=uuid.uuid4(), is_company_managed=source_company, user_id=clicker or assignment.user_id)
+        else SimpleNamespace(
+            id=uuid.uuid4(),
+            agent_id=uuid.uuid4(),
+            assignment_id=None,
+            trigger_context=None,
+            is_company_managed=source_company,
+            user_id=clicker or assignment.user_id,
+        )
     )
     await assignment_engine.trigger_assignment(
         assignment,

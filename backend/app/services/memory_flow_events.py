@@ -365,6 +365,8 @@ async def emit_memory_persisted(db: AsyncSession, entry: AgentMemoryEntry) -> No
         chain_depth=(chain.chain_depth + 1) if chain else 0,
         # Layer 1: the writing flow never hears its own write.
         exclude_flow_id=chain.flow_id if chain else None,
+        # A memory of a person's lane is that person's private memory.
+        carries_private_work=entry.user_id is not None,
     )
     await _delete_superseded(db, event_type.id, result.event)
 

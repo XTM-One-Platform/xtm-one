@@ -444,7 +444,7 @@ async def test_a_flow_node_that_starts_it_fails_with_the_reason(monkeypatch):
     walker = SimpleNamespace(
         db=_DB(),
         _renderer=None,
-        run=SimpleNamespace(id=uuid.uuid4()),
+        run=SimpleNamespace(id=uuid.uuid4(), trigger_context=None),
         user=SimpleNamespace(id=uuid.uuid4()),
     )
 

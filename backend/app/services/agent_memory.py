@@ -44,16 +44,23 @@ caller context:
   ``scope_id=user_id`` → key ``agent_mem:{tier}:{agent_id}:scope:{user_id}``
   Each user has a private memory lane with each agent.
 
-- **Assignment run**: the lane of the user the run acts as
-  (``assignment_helpers.assignment_memory_scope``: ``run.user_id``, else the
-  agent's owner), the same lane that user's chat with the agent reads. A run
-  never writes the agent-level lane, so what its acting user's integrations
-  and knowledge bases returned reaches no other user.
+- **Assignment run** (``assignment_helpers.assignment_memory_scope``): a run
+  acting as a person other than the agent's owner uses that person's lane,
+  the one their chat with the agent reads; so does every run of a per-user
+  fan-out, and every run carrying on the work of a run kept in a person's
+  lane or in a conversation (a chain, a follow-up, a retry, a delegation,
+  an assignment a builder tool or a flow starts), and every run a flow
+  starts after one of its agent nodes, whose turn read its user's lane, or
+  after it took such work's output (a sub-flow, a run, a work item, an
+  event). The
+  owner's other runs use the agent-level lane; a run with no person writes
+  no agent memory.
 
 - **Agent-level** (``scope_id=None`` → key ``agent_mem:{tier}:{agent_id}``):
-  written only by the designated agent-level writer inside a trusted
-  autonomous run (``agent_chat._derive_memory_scope_id``); its consolidation
-  persists with ``user_id = NULL``, which every user's chat reads.
+  written by those assignment runs and by the designated agent-level writer
+  inside a trusted autonomous run (``agent_chat._derive_memory_scope_id``);
+  its consolidation persists with ``user_id = NULL``, which every user's
+  chat reads.
 
 - **Public chat** (embedded widget):
   Agent memory is **not used** at all — visitors only get per-visitor

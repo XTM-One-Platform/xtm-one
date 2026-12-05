@@ -111,8 +111,17 @@ def _event_type_refusal(exc: ValidationError) -> str:
 def build_flow_builder_tool(
     db: AsyncSession,
     user_id: str,
+    *,
+    run_id: str | None = None,
+    conversation_id: str | None = None,
+    flow_run_id: str | None = None,
 ) -> tuple[list[ToolDefinition], CallableToolExecutor]:
     """Build the flow-builder tool set for *user_id*.
+
+    *run_id*, *conversation_id* and *flow_run_id* are the assignment run, the
+    conversation or the flow run the tools are called from, if any: a flow run started from private work
+    is marked so the assignments it starts keep a person's agent-memory lane
+    (``assignment_engine.carried_work_is_private``).
 
     Thin wrappers over the flow service layer with the same permission
     gates as the REST API: visibility is own + group-shared +
@@ -699,15 +708,22 @@ def build_flow_builder_tool(
         except TriggerParametersError as exc:
             return "Run parameters do not match the trigger's declaration:\n- " + "\n- ".join(exc.errors)
 
+        from app.services.assignment_engine import PRIVATE_MEMORY_LANE_CONTEXT, carried_work_is_private
         from app.services.assignment_pause import FlowOwnerDeactivatedError
 
+        private = await carried_work_is_private(
+            db, run_id=run_id, conversation_id=conversation_id, flow_run_id=flow_run_id
+        )
         try:
             run = await create_flow_run(
                 db,
                 flow,
                 trigger_type=trigger_type,
                 trigger_payload=trigger_payload,
-                trigger_context={"source": "flow_builder_tool"},
+                trigger_context={
+                    "source": "flow_builder_tool",
+                    **({PRIVATE_MEMORY_LANE_CONTEXT: True} if private else {}),
+                },
                 user_id=caller_id,
             )
         except FlowOwnerDeactivatedError:

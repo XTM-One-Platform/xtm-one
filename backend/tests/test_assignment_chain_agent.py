@@ -19,7 +19,7 @@ import app.services.assignment_engine as engine
 
 
 def _agent(**over) -> SimpleNamespace:
-    base = dict(id=uuid.uuid4(), name="Agent", enabled=True, hide_runs=False)
+    base = dict(id=uuid.uuid4(), name="Agent", enabled=True, hide_runs=False, user_id=None)
     base.update(over)
     return SimpleNamespace(**base)
 

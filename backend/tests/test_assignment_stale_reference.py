@@ -726,6 +726,11 @@ class _EngineSession:
             return _EngineResult(scalar=self._queue.pop(0))
         return _EngineResult(rows=[(uuid.UUID(INTEGRATION_ID), "Filigran Copilot - Prod")])
 
+    async def scalar(self, _stmt, *_args, **_kwargs):
+        # The lending check: none of the agent's integrations is per user.
+        self.statements.append(_stmt)
+        return None
+
     async def commit(self):
         self.commits += 1
 

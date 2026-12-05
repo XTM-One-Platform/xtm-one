@@ -994,6 +994,7 @@ async def process_work_item_flows(db: AsyncSession) -> int:
     (``FlowWalker._settle_trigger_work_item``).
     """
     from app.services import orchestration_engine as engine
+    from app.services.assignment_engine import PRIVATE_MEMORY_LANE_CONTEXT, work_item_carries_private_work
     from app.services.work_item import claim_work_item, list_dispatchable_work_items
 
     count = 0
@@ -1057,6 +1058,13 @@ async def process_work_item_flows(db: AsyncSession) -> int:
                             "type": "work_item",
                             "trigger_node_id": node.get("id"),
                             "work_item_id": str(claimed.get("id")),
+                            # An item filed from private work hands it on to
+                            # the assignments the flow starts.
+                            **(
+                                {PRIVATE_MEMORY_LANE_CONTEXT: True}
+                                if await work_item_carries_private_work(db, claimed.get("id"))
+                                else {}
+                            ),
                             "correlation_key": claimed.get("correlation_key"),
                         },
                         user_id=flow.user_id,
@@ -1293,6 +1301,7 @@ async def dispatch_flow_platform_event(name: str, payload: dict) -> list[str]:
     one outcome string per run started or refused, for the dispatcher's log.
     """
     from app.services import orchestration_engine as engine
+    from app.services.assignment_engine import event_private_lane_context
     from app.services.flow_catalog import PLATFORM_EVENT_TRIGGER_KIND
 
     outcomes: list[str] = []
@@ -1318,6 +1327,9 @@ async def dispatch_flow_platform_event(name: str, payload: dict) -> list[str]:
                         "event_id": event_id,
                         "object_type": payload.get("object_type"),
                         "object_id": payload.get("object_id"),
+                        # An event about a work item private work wrote hands
+                        # it on to the assignments the flow starts.
+                        **await event_private_lane_context(db, payload),
                     }
                     # Serialised per flow: two deliveries of one event read the
                     # dedupe one after the other. Every outcome commits, which

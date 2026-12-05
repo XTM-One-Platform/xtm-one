@@ -420,9 +420,9 @@ class TestAnAssignmentAPartnerTaskStartsStaysInItsScope:
         assignment = SimpleNamespace(
             id=uuid.uuid4(), agent_id=uuid.uuid4(), name="Fix it", enabled=True, delay=None,
             timeout_seconds=300, max_iterations=None, user_id=uuid.uuid4(), run_as_user_id=None,
-            is_company_managed=True,
+            run_as_all_users=False, is_company_managed=True,
         )
-        agent = SimpleNamespace(enabled=True, name="Operator", max_iterations=None)
+        agent = SimpleNamespace(enabled=True, name="Operator", max_iterations=None, user_id=None)
         db = self._CaptureDB()
         await assignment_engine.trigger_assignment(
             assignment, agent, payload=payload or {"trigger_type": "delegation", "task": "do it"}, db=db

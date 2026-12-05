@@ -204,6 +204,31 @@ def lent_integration_ids(agent: Any) -> set[str]:
     return bound - withheld_integration_ids(agent)
 
 
+async def agent_lends_everything_it_binds(db: AsyncSession, agent: Any) -> bool:
+    """Whether every integration *agent* binds reaches the people it is shared
+    with as its owner's work uses it: its owner withholds none
+    (:func:`withheld_integration_ids`), it binds none per user
+    (``integration_template_bindings`` resolve each person's own account) and
+    none of the integrations it binds is ``per_user``. Only then may its
+    owner's assignment runs write the memory every user of the agent reads:
+    otherwise they read what its users cannot reach, and keep the owner's own
+    lane (``assignment_engine.trigger_assignment``)."""
+    if withheld_integration_ids(agent) or getattr(agent, "integration_template_bindings", None):
+        return False
+    bound = canonical_integration_ids(flatten_binding_ids(getattr(agent, "integration_bindings", None)))
+    if not bound:
+        return True
+    per_user = await db.scalar(
+        select(Integration.id)
+        .where(
+            Integration.id.in_([uuid.UUID(i) for i in bound]),
+            Integration.credential_mode == PER_USER_CREDENTIAL_MODE,
+        )
+        .limit(1)
+    )
+    return per_user is None
+
+
 async def shared_agent_personal_integrations(db: AsyncSession, agent: Any) -> list[dict[str, Any]]:
     """The owner's personal integrations a shared *agent* binds that the people
     it is shared with would not get otherwise: ``{id, name, provider}`` each,
