@@ -73,11 +73,21 @@ async def test_jira_site_url_resolves_once_and_caches_it_on_the_integration(monk
         calls.append((token, cloud_id))
         return SITE
 
-    monkeypatch.setattr(jira, "fetch_site_url", fetch)
     integration = _integration({"cloud_id": CLOUD})
+    kept: list[tuple[Any, str]] = []
+
+    async def store(integration_id: Any, site: str) -> None:
+        # The write goes through a session of its own, never the caller's (#3930).
+        kept.append((integration_id, site))
+        extra = decrypt_json(integration.extra_config_enc)
+        integration.extra_config_enc = encrypt_value(json.dumps({**extra, "site_url": site}))
+
+    monkeypatch.setattr(jira, "fetch_site_url", fetch)
+    monkeypatch.setattr(tk, "_store_jira_site_url", store)
     assert await tk.jira_site_url(integration) == ""  # no token: no network read
     assert await tk.jira_site_url(integration, access_token="tok") == SITE
     assert calls == [("tok", CLOUD)]
+    assert kept == [(integration.id, SITE)]
     stored = decrypt_json(integration.extra_config_enc)
     assert stored["site_url"] == SITE and stored["cloud_id"] == CLOUD
     assert await tk.jira_site_url(integration, access_token="tok") == SITE
@@ -89,10 +99,22 @@ async def test_jira_site_url_without_an_answer_stores_nothing(monkeypatch):
     async def fetch(token: str, cloud_id: str) -> str:
         return ""
 
+    async def store(integration_id: Any, site: str) -> None:
+        raise AssertionError("nothing is stored without a site")
+
     monkeypatch.setattr(jira, "fetch_site_url", fetch)
+    monkeypatch.setattr(tk, "_store_jira_site_url", store)
     integration = _integration({"cloud_id": CLOUD})
     before = integration.extra_config_enc
     assert await tk.jira_site_url(integration, access_token="tok") == ""
+    assert integration.extra_config_enc == before
+
+
+def test_the_read_routes_read_the_stored_site_and_never_write():
+    integration = _integration({"cloud_id": CLOUD, "sites": [{"id": CLOUD, "url": SITE}]})
+    before = integration.extra_config_enc
+    assert tk.stored_jira_site_url(integration) == SITE
+    assert tk.stored_jira_site_url(_integration({"cloud_id": CLOUD})) == ""
     assert integration.extra_config_enc == before
 
 

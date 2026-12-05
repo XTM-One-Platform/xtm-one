@@ -1921,14 +1921,27 @@ def _jira_extra(integration: Any) -> dict[str, Any]:
         return {}
 
 
+def stored_jira_site_url(integration: Any) -> str:
+    """The Jira site stored on *integration*, read only (``""`` when none is stored, #3924).
+
+    The read routes serve ticket links with it: they never write the
+    integration, so their answer never waits on an uncommitted change.
+    """
+    from app.integrations.providers.jira._common import site_url_of
+
+    return site_url_of(_jira_extra(integration))
+
+
 async def jira_site_url(integration: Any, *, access_token: str = "") -> str:
     """The Jira site a person opens for *integration* (``https://<site>.atlassian.net``, #3924).
 
     Read from the stored config (``site_url``, else the accessible site of the
     ``cloud_id``). An integration connected before either was stored is resolved
     once with *access_token* from the OAuth accessible resources and the answer
-    kept in its ``extra_config`` (written with the caller's commit). ``""`` when
-    no site can be known: the ticket key is then shown without a link.
+    kept in its ``extra_config``, written and committed in a session of its own
+    (:func:`_store_jira_site_url`), so the caller's request session never holds
+    the write past its response; the read routes use :func:`stored_jira_site_url`.
+    ``""`` when no site can be known: the ticket key is then shown without a link.
     """
     from app.integrations.providers.jira._common import fetch_site_url, site_url_of
 
@@ -1938,12 +1951,36 @@ async def jira_site_url(integration: Any, *, access_token: str = "") -> str:
         return site
     site = await fetch_site_url(access_token, str(extra.get("cloud_id") or ""))
     if site:
-        import json
-
-        from app.core.security import encrypt_value
-
-        integration.extra_config_enc = encrypt_value(json.dumps({**extra, "site_url": site}))
+        await _store_jira_site_url(getattr(integration, "id", None), site)
     return site
+
+
+async def _store_jira_site_url(integration_id: Any, site: str) -> None:
+    """Keep *site* as the integration's ``site_url``, committed in a session of its own (#3924).
+
+    The config is re-read in that session so a concurrent change to another key
+    is kept. A failed write is logged: the site is resolved again next time.
+    """
+    import json
+
+    from app.core.database import async_session
+    from app.core.security import encrypt_value
+    from app.models.integration import Integration
+
+    if integration_id is None:
+        return
+    try:
+        async with async_session() as session:
+            row = await session.get(Integration, integration_id)
+            if row is None:
+                return
+            extra = _jira_extra(row)
+            if extra.get("site_url") == site:
+                return
+            row.extra_config_enc = encrypt_value(json.dumps({**extra, "site_url": site}))
+            await session.commit()
+    except Exception:  # the cache is an optimisation: a failed write never fails the sync
+        logger.warning("CTEM ticketing: the Jira site URL could not be stored on the integration")
 
 
 async def person_ticket_links(db: AsyncSession, rendered: Sequence[dict[str, Any]]) -> None:
@@ -1973,7 +2010,7 @@ async def person_ticket_links(db: AsyncSession, rendered: Sequence[dict[str, Any
             integration = await db.get(Integration, uuid.UUID(integration_id))
         except ValueError:
             integration = None
-        sites[integration_id] = await jira_site_url(integration) if integration is not None else ""
+        sites[integration_id] = stored_jira_site_url(integration) if integration is not None else ""
     for row in rendered:
         tickets = row.get("tickets")
         if not tickets:
