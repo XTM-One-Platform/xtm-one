@@ -27,6 +27,11 @@ Rows are the trainer's shapes (``apps/trainer/src/xtm_one_trainer/data.py``):
 * DPO, one row per entry an evaluation run answered at or below
   ``dpo_max_score``: the expected answer chosen, the run's answer rejected.
 
+* SFT, an entry that holds a **trajectory** (``trajectories.py``): the whole
+  agent run, ``{"messages": [...], "tools": [...]}``, with the tool calls and
+  the tool results. Which entries hold one is frozen with the split
+  (``trajectory_ids``): the job's rows are ``trajectory`` as soon as one does.
+
 An entry without an input prompt (files only) is left out: the trainer reads
 text, not files.
 """
@@ -36,7 +41,7 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from sqlalchemy import select
@@ -48,6 +53,7 @@ from app.models.evaluation import EvaluationResult
 from app.models.training import TrainingJob
 from app.services.evaluation.dataset_versioning import bump_version, get_version, load_version_entries
 from app.services.evaluation.metric_package.families import STIX_BUNDLE, STRUCTURED_JSON
+from app.services.evaluation.training.trajectories import frozen_trajectory_ids, trajectory_rows
 
 #: Default ceiling of a rejected answer's score (0-100) for DPO.
 DEFAULT_DPO_MAX_SCORE = 50.0
@@ -58,11 +64,23 @@ class TrainingDataError(ValueError):
     """The data cannot make a training set; the message says why."""
 
 
+#: What a job's rows are: one answer each, or whole agent runs.
+SINGLE_TURN = "single_turn"
+TRAJECTORY = "trajectory"
+
+
 @dataclass
 class Split:
     dataset_version: int
     train: list[str]
     eval: list[str]
+    #: ``{version entry id: trajectory id}`` of the entries that train as a whole agent run.
+    trajectories: dict[str, str] = field(default_factory=dict)
+
+
+def rows_kind(job: TrainingJob) -> str:
+    """``trajectory`` when an entry of the job trains as a whole agent run."""
+    return TRAJECTORY if job.trajectory_ids else SINGLE_TURN
 
 
 def split_entries(entry_ids: list[str], eval_ratio: float, seed: int) -> tuple[list[str], list[str]]:
@@ -110,8 +128,14 @@ def dpo_row(
     }
 
 
-async def freeze_split(db: AsyncSession, dataset: Dataset, eval_ratio: float, seed: int) -> Split:
-    """Pin the dataset's current version (cutting one if it has none) and split it."""
+async def freeze_split(
+    db: AsyncSession, dataset: Dataset, eval_ratio: float, seed: int, method: str = "sft"
+) -> Split:
+    """Pin the dataset's current version (cutting one if it has none) and split it.
+
+    An SFT job also freezes which entries hold a trajectory; a DPO job trains
+    on an answer and its rejected twin, never on a run.
+    """
     if (dataset.current_version or 0) == 0:
         await bump_version(db, dataset)
     version = await get_version(db, dataset.id, dataset.current_version)
@@ -121,7 +145,8 @@ async def freeze_split(db: AsyncSession, dataset: Dataset, eval_ratio: float, se
     if not entries:
         raise TrainingDataError("The dataset has no entry with an input prompt.")
     train, held_out = split_entries([str(e.id) for e in entries], eval_ratio, seed)
-    return Split(dataset_version=dataset.current_version, train=train, eval=held_out)
+    trajectories = await frozen_trajectory_ids(db, train + held_out) if method == "sft" else {}
+    return Split(dataset_version=dataset.current_version, train=train, eval=held_out, trajectories=trajectories)
 
 
 async def _entries(db: AsyncSession, ids: list[str]) -> list[DatasetVersionEntry]:
@@ -160,7 +185,18 @@ async def build_rows(db: AsyncSession, job: TrainingJob, split: str) -> list[dic
     ids = list(job.train_entry_ids if split == "train" else job.eval_entry_ids)
     entries = await _entries(db, ids)
     if job.method == "sft":
-        pairs = [(e, sft_row(job.system_prompt, job.dataset_family, e)) for e in entries]
+        frozen = dict(job.trajectory_ids or {})
+        runs = await trajectory_rows(db, [frozen[str(e.id)] for e in entries if str(e.id) in frozen])
+        pairs = []
+        for entry in entries:
+            trajectory_id = frozen.get(str(entry.id))
+            if trajectory_id is None:
+                pairs.append((entry, sft_row(job.system_prompt, job.dataset_family, entry)))
+            elif trajectory_id in runs:
+                pairs.append((entry, runs[trajectory_id]))
+            else:
+                # Never the entry's single-turn row instead: the job would train another task.
+                raise TrainingDataError("A trajectory this job trains on is no longer stored.")
     else:
         if job.source_run_id is None:
             raise TrainingDataError("A DPO job needs an evaluation run whose answers are the rejected side.")

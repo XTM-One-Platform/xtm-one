@@ -20,10 +20,11 @@ import math
 import pytest
 
 from xtm_one_trainer.config import ConfigError, parse_config, resolve_hyperparameters
-from xtm_one_trainer.data import DataError, read_rows
+from xtm_one_trainer.data import DataError, read_numbered_rows, read_rows, rows_kind
 from xtm_one_trainer.events import EVENT_PREFIX, emit, format_event, parse_event
 from xtm_one_trainer.metrics import build_metric, log_kind
 from xtm_one_trainer.preflight import cuda_version_problem, gpu_operation_problem
+from xtm_one_trainer.trajectories import IGNORED, tokenize_trajectory
 
 
 def test_an_event_round_trips_and_non_finite_numbers_become_null():
@@ -395,3 +396,284 @@ def test_a_gpu_whose_cuda_operation_runs_passes():
 def test_a_gpu_whose_cuda_operation_fails_or_is_wrong_is_refused():
     assert "fails on the GPU: no kernel image" in gpu_operation_problem(_FakeTorch(fail="no kernel image"))
     assert "wrong result" in gpu_operation_problem(_FakeTorch(scale=0.5))
+
+
+# ── Trajectory rows ─────────────────────────────────────────────────────────
+
+
+_TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "lookup",
+            "description": "Look a name up.",
+            "parameters": {"type": "object", "properties": {"q": {"type": "string"}}, "required": ["q"]},
+        },
+    }
+]
+
+
+def _call(call_id, arguments, name="lookup"):
+    return {"id": call_id, "type": "function", "function": {"name": name, "arguments": arguments}}
+
+
+def _trajectory(**over):
+    row = {
+        "messages": [
+            {"role": "system", "content": "You extract."},
+            {"role": "user", "content": "Report A"},
+            {"role": "assistant", "content": None, "tool_calls": [_call("c1", '{"q": "apt"}')]},
+            {"role": "tool", "tool_call_id": "c1", "content": "found"},
+            {"role": "assistant", "content": "Looking again.", "tool_calls": [_call("c2", {"q": "ttp"})]},
+            {"role": "tool", "tool_call_id": "c2", "content": "none"},
+            {"role": "assistant", "content": "The bundle."},
+        ],
+        "tools": _TOOLS,
+    }
+    row.update(over)
+    return row
+
+
+def _write_rows(tmp_path, *rows):
+    path = tmp_path / "train.jsonl"
+    path.write_text("\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8")
+    return path
+
+
+class _ChatTemplate:
+    """A chat template over one token per character, as a tokenizer applies it.
+
+    ``tools``, ``calls`` and ``results`` switch off what a template without
+    tool support leaves out; ``stable`` off makes it open on something that
+    depends on the whole conversation, ``prompt`` off gives it no generation
+    prompt. ``live_turn`` is written before the last assistant turn only (a
+    reasoning block history does not keep), ``closing`` after a message that
+    another one follows.
+    """
+
+    def __init__(self, *, tools=True, calls=True, results=True, stable=True, tool_role=True, prompt=True,
+                 live_turn="", closing=""):
+        self.tools, self.calls, self.results, self.stable, self.tool_role = tools, calls, results, stable, tool_role
+        self.prompt, self.live_turn, self.closing = prompt, live_turn, closing
+
+    def text(self, conversation, tools=None, add_generation_prompt=False):
+        out = "" if self.stable else f"<{len(conversation)} messages>"
+        if tools and self.tools:
+            out += "<tools>" + json.dumps(tools, sort_keys=True) + "</tools>"
+        for index, message in enumerate(conversation):
+            role = message["role"]
+            if role == "tool":
+                if not self.tool_role:
+                    raise ValueError("Conversation roles must alternate user/assistant")
+                if not self.results:
+                    continue
+            body = message["content"]
+            last = index == len(conversation) - 1
+            for call in message.get("tool_calls") or []:
+                if self.calls:
+                    assert isinstance(call["function"]["arguments"], dict)
+                    body += "<call>" + json.dumps(call["function"], sort_keys=True) + "</call>"
+            opening = f"<{role}>" if role != "assistant" or self.prompt else ""
+            if role == "assistant" and last:
+                body = self.live_turn + body
+            out += f"{opening}{body}<end>" + ("" if last and not add_generation_prompt else self.closing)
+        if add_generation_prompt and self.prompt:
+            out += "<assistant>"
+        return out
+
+    def apply_chat_template(self, conversation, tools=None, tokenize=True, add_generation_prompt=False):
+        return [ord(char) for char in self.text(conversation, tools, add_generation_prompt)]
+
+
+def _trained_text(samples):
+    """The text the loss is computed on in a row's only sample, turn by turn."""
+    (tokens,) = samples
+    return _sample_text(tokens)
+
+
+def _sample_text(tokens):
+    turns, current = [], ""
+    for token, label in zip(tokens["input_ids"], tokens["labels"], strict=True):
+        if label == IGNORED:
+            if current:
+                turns.append(current)
+            current = ""
+        else:
+            assert label == token
+            current += chr(token)
+    return [*turns, current] if current else turns
+
+
+def test_a_trajectory_row_is_read_with_its_tools_calls_and_results(tmp_path):
+    path = _write_rows(tmp_path, _trajectory())
+    assert read_numbered_rows(path, "sft")[0][0] == 1
+    rows = read_rows(path, "sft")
+    assert rows_kind(rows, "sft") == "trajectory"
+    assert rows_kind([{"messages": [{"role": "user", "content": "q"}, {"role": "assistant", "content": "a"}]}], "sft") == "single_turn"
+    assert rows_kind(rows, "dpo") == "single_turn"
+
+
+def _without_result(row):
+    row["messages"].pop(3)
+
+
+def _unknown_tool(row):
+    row["messages"][2]["tool_calls"][0]["function"]["name"] = "delete_everything"
+
+
+def _orphan_result(row):
+    row["messages"][3]["tool_call_id"] = "c9"
+
+
+def _arguments_not_an_object(row):
+    row["messages"][2]["tool_calls"][0]["function"]["arguments"] = "[1, 2]"
+
+
+def _ending_on_a_result(row):
+    del row["messages"][6:]
+
+
+def _same_id_twice_in_a_turn(row):
+    row["messages"][2]["tool_calls"].append(dict(row["messages"][2]["tool_calls"][0]))
+
+
+def _tool_defined_twice(row):
+    row["tools"] = _TOOLS * 2
+
+
+@pytest.mark.parametrize(
+    ("damage", "message"),
+    [
+        (_without_result, "has no result"),
+        (_unknown_tool, "not among the row's tools"),
+        (_orphan_result, "must answer a call"),
+        (_arguments_not_an_object, "arguments must be a JSON object"),
+        (_ending_on_a_result, "the last message must be the assistant's"),
+        (_same_id_twice_in_a_turn, "used twice in the turn"),
+        (_tool_defined_twice, "defined twice"),
+    ],
+)
+def test_a_broken_trajectory_row_is_refused_with_its_line(tmp_path, damage, message):
+    good, bad = _trajectory(), _trajectory()
+    bad["messages"] = json.loads(json.dumps(bad["messages"]))
+    damage(bad)
+    path = _write_rows(tmp_path, good, bad)
+    with pytest.raises(DataError, match=f"train.jsonl:2.*{message}"):
+        read_rows(path, "sft")
+
+
+def test_a_run_a_tool_result_ended_trains_the_turn_that_calls_the_tool(tmp_path):
+    """The loop returns such a tool's output as the answer: the model's last turn is the call."""
+    row = _trajectory()
+    row["messages"] = json.loads(json.dumps(row["messages"][:5]))
+    assert read_rows(_write_rows(tmp_path, row), "sft") == [row]
+    tokens = tokenize_trajectory(_ChatTemplate(), row, "train.jsonl:1")
+    call_1 = json.dumps({"name": "lookup", "arguments": {"q": "apt"}}, sort_keys=True)
+    call_2 = json.dumps({"name": "lookup", "arguments": {"q": "ttp"}}, sort_keys=True)
+    assert _trained_text(tokens) == [f"<call>{call_1}</call><end>", f"Looking again.<call>{call_2}</call><end>"]
+    # A run of one turn, the call itself: no tool result to render.
+    row["messages"] = row["messages"][:3]
+    assert _trained_text(tokenize_trajectory(_ChatTemplate(), row, "train.jsonl:1")) == [f"<call>{call_1}</call><end>"]
+
+
+def test_a_call_id_may_come_back_in_a_later_turn(tmp_path):
+    """An id names a call within its turn: some providers number each turn's calls from one."""
+    row = _trajectory()
+    row["messages"] = json.loads(json.dumps(row["messages"]))
+    row["messages"][4]["tool_calls"][0]["id"] = "c1"
+    row["messages"][5]["tool_call_id"] = "c1"
+    assert read_rows(_write_rows(tmp_path, row), "sft") == [row]
+    assert len(tokenize_trajectory(_ChatTemplate(), row, "train.jsonl:1")) == 1
+
+
+def test_a_trajectory_trains_on_the_assistant_turns_only():
+    tokens = tokenize_trajectory(_ChatTemplate(), _trajectory(), "train.jsonl:1")
+    assert len(tokens) == 1 and len(tokens[0]["input_ids"]) == len(tokens[0]["labels"])
+    call_1 = json.dumps({"name": "lookup", "arguments": {"q": "apt"}}, sort_keys=True)
+    call_2 = json.dumps({"name": "lookup", "arguments": {"q": "ttp"}}, sort_keys=True)
+    assert _trained_text(tokens) == [
+        f"<call>{call_1}</call><end>",
+        f"Looking again.<call>{call_2}</call><end>",
+        "The bundle.<end>",
+    ]
+    rendered = "".join(chr(token) for token in tokens[0]["input_ids"])
+    # The tools, the system prompt, the report and each tool result are read, never trained on.
+    for read_only in ("<tools>", "You extract.", "Report A", "<tool>found<end>", "<tool>none<end>"):
+        assert read_only in rendered
+        assert all(read_only not in turn for turn in _trained_text(tokens))
+
+
+def test_a_single_turn_row_in_a_trajectory_file_trains_on_its_answer():
+    row = {"messages": [{"role": "user", "content": "q"}, {"role": "assistant", "content": "the answer"}]}
+    assert _trained_text(tokenize_trajectory(_ChatTemplate(), row, "train.jsonl:1")) == ["the answer<end>"]
+
+
+@pytest.mark.parametrize(
+    ("template", "message"),
+    [
+        (_ChatTemplate(tools=False), "does not render tool definitions"),
+        (_ChatTemplate(calls=False), "does not render tool calls"),
+        (_ChatTemplate(results=False), "does not render tool results"),
+        (_ChatTemplate(tool_role=False), "cannot render this row .*roles must alternate"),
+        (_ChatTemplate(prompt=False, stable=False), "cannot be told apart"),
+    ],
+)
+def test_a_chat_template_that_cannot_render_a_trajectory_is_refused_with_the_line(template, message):
+    with pytest.raises(DataError, match=f"train.jsonl:7: .*{message}"):
+        tokenize_trajectory(template, _trajectory(), "train.jsonl:7")
+
+
+class _MergingTemplate(_ChatTemplate):
+    """A tokenizer that merges the generation prompt's last character with the answer's first."""
+
+    def apply_chat_template(self, conversation, tools=None, tokenize=True, add_generation_prompt=False):
+        text = self.text(conversation, tools, add_generation_prompt)
+        return [ord(char) for char in text.replace("<assistant>T", "<assistant\x00")]
+
+
+def test_a_token_merged_across_the_start_of_a_turn_is_trained_with_it():
+    row = {"messages": [{"role": "user", "content": "q"}, {"role": "assistant", "content": "The answer"}]}
+    tokens = tokenize_trajectory(_MergingTemplate(), row, "train.jsonl:1")
+    assert _trained_text(tokens) == ["\x00he answer<end>"]
+
+
+def test_a_message_closed_differently_once_a_turn_follows_it_still_gives_one_sample():
+    # The tool result before a turn ends on "<end>" when the model is asked for
+    # the turn and on "<end>~" once the turn is there: the turn is the same.
+    samples = tokenize_trajectory(_ChatTemplate(closing="~"), _trajectory(), "train.jsonl:1")
+    assert len(samples) == 1
+    assert _trained_text(samples)[-1] == "The bundle.<end>"
+    assert all(turn.startswith(("<call>", "Looking again.", "The bundle.")) for turn in _trained_text(samples))
+
+
+def test_a_template_that_rewrites_history_gives_one_sample_per_assistant_turn():
+    # The reasoning block is written on the last turn only: in the full
+    # conversation the first two turns read as the model never writes them.
+    samples = tokenize_trajectory(_ChatTemplate(live_turn="<think></think>"), _trajectory(), "train.jsonl:1")
+    assert len(samples) == 3
+    trained = [_sample_text(sample) for sample in samples]
+    assert [len(turns) for turns in trained] == [1, 1, 1]
+    assert trained[0][0].startswith("<think></think><call>")
+    assert trained[1][0].startswith("<think></think>Looking again.<call>")
+    assert trained[2] == ["<think></think>The bundle.<end>"]
+    # Each sample is the conversation up to its turn, as the model is given it, then the turn.
+    texts = ["".join(chr(token) for token in sample["input_ids"]) for sample in samples]
+    assert "<tool>found<end>" not in texts[0] and "<tool>found<end>" in texts[1]
+    assert texts[2].count("<think></think>") == 1
+
+
+def test_a_sample_per_turn_opens_on_what_the_model_is_given_at_that_step():
+    # The template opens on the number of messages: the context of a turn is
+    # the conversation before it, not the one that holds the turn.
+    samples = tokenize_trajectory(_ChatTemplate(stable=False), _trajectory(), "train.jsonl:1")
+    texts = ["".join(chr(token) for token in sample["input_ids"]) for sample in samples]
+    assert [text.split(">")[0] for text in texts] == ["<2 messages", "<4 messages", "<6 messages"]
+    assert [_sample_text(sample)[0].split("<")[0] for sample in samples] == ["", "Looking again.", "The bundle."]
+    assert _sample_text(samples[2]) == ["The bundle.<end>"]
+
+
+def test_the_trainer_does_not_answer_held_out_trajectory_rows():
+    from xtm_one_trainer.train import _answer_held_out
+
+    config = parse_config(_config(answer_held_out=True))
+    assert "not answered" in _answer_held_out(config, None, None, [{"id": "e1", **_trajectory()}])

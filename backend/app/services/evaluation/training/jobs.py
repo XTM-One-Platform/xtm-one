@@ -42,6 +42,7 @@ from app.models.training import (
 from app.services.evaluation.training import held_out
 from app.services.evaluation.training.component import can_start_jobs, dispatch
 from app.services.evaluation.training.config import trainer_config
+from app.services.evaluation.training.data import rows_kind
 from app.services.runners import is_runner_online
 
 logger = logging.getLogger(__name__)
@@ -112,6 +113,8 @@ def serialize_job(job: TrainingJob, *, runner: Runner | None = None, dataset_nam
         "train_rows": job.train_rows,
         "eval_rows": job.eval_rows,
         "eval_entry_ids": job.eval_entry_ids or [],
+        "rows_kind": rows_kind(job),
+        "trajectory_rows": len(job.trajectory_ids or {}),
         "runner_id": str(job.runner_id) if job.runner_id else None,
         "runner_name": runner.name if runner else None,
         "runner_online": is_runner_online(runner) if runner else False,
