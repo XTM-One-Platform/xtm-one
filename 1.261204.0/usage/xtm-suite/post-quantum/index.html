@@ -3005,6 +3005,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#prioritize-with-your-data-classification" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Prioritize with your data classification
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#what-each-finding-means" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3872,6 +3883,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#prioritize-with-your-data-classification" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Prioritize with your data classification
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#what-each-finding-means" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4053,6 +4075,23 @@
 </li>
 </ol>
 <p>Follow the result in <code>CTEM</code> &gt; <code>Signals</code> (see <a href="../../ctem-signals/">CTEM signals</a>) and <code>CTEM</code> &gt; <code>Cases</code>.</p>
+<h2 id="prioritize-with-your-data-classification">Prioritize with your data classification</h2>
+<p>Harvest now, decrypt later hurts most where data stays sensitive the longest. When Microsoft Purview is connected to XTM One, a migrate cryptography case can take its inputs from the labels you already maintain, instead of numbers typed by hand.</p>
+<ol>
+<li><strong>Connect Microsoft Purview</strong> in <code>Settings</code> &gt; <code>Integrations</code> (see <a href="../../resources/integrations/">integrations</a>). Sensitivity labels and retention labels are read from Microsoft Graph; the data stores come from the Purview Data Map when a governance account is set. XTM One only reads: nothing is created, labelled or changed in Purview.</li>
+<li>
+<p><strong>Suggest from the case.</strong> On a migrate cryptography case, <code>Suggest from data labels</code> maps each labelled data store to the inventory assets that expose it (cloud resource id, host name or FQDN, then name), and the assets to their asset groups. For each group it suggests:</p>
+<ul>
+<li>the <strong>classification</strong>: the most sensitive label of the data behind the group;</li>
+<li>the <strong>sensitivity lifetime</strong>: the longest retention label of that data; a sensitivity label without a retention period uses the default of its level (General 2 years, Internal 5, Confidential 10, Highly Confidential 25, Secret 30); Public data gets no lifetime;</li>
+<li>the <strong>decryption horizon</strong>: 8 years unless you change it.</li>
+</ul>
+<p>Each suggestion lists its evidence: the store, the labels and how it was matched. A store that matches no asset is listed as not mapped, never attached to a guess.
+3. <strong>Confirm.</strong> The case owner reviews the values per group, edits them if needed, and confirms. Only then does XTM One write the sensitivity lifetime and the decryption horizon to the case's OpenCRQ harvest now, decrypt later scenario (the longest lifetime and the shortest horizon of the confirmed groups), run the scenario again in OpenCRQ and record the expected loss of that run. When the run fails or takes longer than a minute, the inputs stay confirmed and the case stays unpriced until it is confirmed again.
+4. <strong>Order the work.</strong> <code>CTEM</code> &gt; <code>Cases</code> orders migrate cryptography cases by that expected loss, so the systems holding long-lived secrets come first.</p>
+</li>
+</ol>
+<p>Without Microsoft Purview nothing changes: the OpenCRQ scenario keeps the values entered by hand. Another data-security platform plugs in through the same data-context interface.</p>
 <h2 id="what-each-finding-means">What each finding means</h2>
 <table>
 <thead>
@@ -4125,7 +4164,7 @@
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 4, 2026 16:19:56 UTC"><span class="timeago" datetime="2026-12-04T16:19:56+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 4, 2026 16:19:56 UTC">2026-12-04</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 5, 2026 12:09:05 UTC"><span class="timeago" datetime="2026-12-05T12:09:05+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 5, 2026 12:09:05 UTC">2026-12-05</span>
   </span>
 
     
