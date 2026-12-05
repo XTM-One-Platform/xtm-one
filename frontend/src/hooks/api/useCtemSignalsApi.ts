@@ -275,7 +275,7 @@ export type CtemSignalPathStatus = "enabled" | "partly_enabled" | "error" | "not
 /** One way a trigger path is fired (#1189): an integration listener, a scheduled pass or the OpenCTI PIR playbook. */
 export interface CtemSignalPathSource {
   provider: string;
-  kind: "listener" | "pass" | "pir_playbook" | "webhook" | "cases_reader";
+  kind: "listener" | "pass" | "pir_playbook" | "webhook" | "cases_reader" | "sync";
   /** The English line naming the event that fires the path (an i18n key). */
   event: string;
   /** Bound for the caller: a connected integration they can see (and, for a pass, the pass runs on it). */
