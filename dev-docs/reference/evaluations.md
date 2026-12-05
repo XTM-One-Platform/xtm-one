@@ -102,7 +102,7 @@ evaluation_runs.placebo_comparison_id ··> evaluation_placebo_comparisons
 
 - **`trigger_config`** (`evaluations`): `schedule` (cron), `on_agent_change` (bool), `await_callback` (bool), `callback_timeout_seconds` (int, default `timeout_seconds`), `resume_secret_enc`. The secret is written in clear as `resume_secret`, stored Fernet-encrypted, served as `"***"`, never exported (`services/evaluation/resume_secret.py`); sending the mask or omitting it keeps it, `null` or `""` removes it. Update merge rules: §3.
 - **`field_scoring_overrides`** (`evaluations`): `{field_modes: {pointer: "exact" | "free_text" | "excluded"}, field_weights: {pointer: number ≥ 0}}`, keyed by JSON Pointer; any other key, and a weight on an excluded path, is refused on write (`validate_field_scoring_overrides`, `services/evaluation/metric_package/quality_adapter.py`). An absent pointer is derived from the schema.
-- **`output_extractor`** (`evaluation_agents`): `{source: {kind, tool_name?}, operations: [{op, path?}], output_kind}`. `kind` is `agent_output`, `tool_output` or `tool_input`; `tool_name` (≤ 128 characters) is required for a tool source and refused otherwise. 1 to `extraction_max_operations` (8) operations from the catalog in `services/evaluation/extraction/spec.py`. `output_kind` is `label_set` (CLASSIFICATION) or `object` / `array` (STRUCTURED_JSON); other families take no extractor. NULL scores the raw answer (§9).
+- **`output_extractor`** (`evaluation_agents`): `{source: {kind, tool_name?}, operations: [{op, path?}], output_kind}`. `kind` is `agent_output`, `tool_output` or `tool_input`; `tool_name` (≤ 128 characters) is required for a tool source and refused otherwise. 1 to `extraction_max_operations` (8) operations from the catalog in `services/evaluation/extraction/spec.py`. `output_kind` is `label_set` (CLASSIFICATION), `object` / `array` (STRUCTURED_JSON) or `object` (STIX_BUNDLE); PROSE takes no extractor. NULL scores the raw answer (§9).
 - **`headline_details`** (`evaluation_runs`): `quality_metric_keys`, `quality_contributions`, `excluded` (`[{key, reason}]`), `quality_coverage` (`{entries, counted, left_out}`), `performance_metric_keys`, `performance_contributions`, `performance_excluded` (`[{key, reason, run_ids}]`), `metric_entry_counts` (`{key: n}` for both halves). Each half is merged in by its own pass. Meaning: §6.
 - **`execution_details`** (`evaluation_results`): §10.
 
@@ -580,8 +580,10 @@ Save-time validation (`validate_extractor_chain`, 422): 1 to `extraction_max_ope
 |---|---|
 | `CLASSIFICATION` | `label_set` |
 | `STRUCTURED_JSON` | `object`, `array` |
+| `STIX_BUNDLE` | `object` |
 | other, or none | refused |
 
+A `STIX_BUNDLE` extractor (typically `find_json`, `parse_json`) digs the bundle out of a fenced or prose-wrapped answer, and the content metrics (entity and relationship scores, aligned or not) score what it extracted. The two form metrics, `stix.envelope_validity` (Readable Bundle) and `stix.semantic_validity` (Valid STIX 2.1), stay on the text the extractor read (`SOURCE_TEXT_QUALITY_KEYS` in `metric_package/registry.py`, run by `quality_with_extraction` through `run_source_text_quality`): an answer that is not a bare bundle keeps their 0, so the wrapping is still penalised while its content is scored. That penalty reaches Overall Quality only through the composition: the default one counts Entity and Relationship F1, so add Readable Bundle to it to charge the wrapping there. A bare model, which has no extractor of its own, declares its output as JSON instead.
 A family change orphaning a stored extractor is refused unless the same update replaces it.
 
 ### Limits

@@ -114,7 +114,9 @@ An agent rarely answers in exactly the shape the evaluation scores: it may wrap 
 
 - **Source**: the agent's answer, or the output or input of the agent's last successful call to a named tool.
 - **Operations**, run in order, each on the previous one's result: find the JSON in a text, read a text as JSON, take the value at a path, list an object's keys or values, and others.
-- **Output kind**: what the last operation must produce: a label set for `Classification`, an object or an array for `JSON`.
+- **Output kind**: what the last operation must produce: a label set for `Classification`, an object or an array for `JSON`, an object for `STIX bundle`.
+
+On a STIX bundle evaluation, an extractor that finds the bundle in a fenced or wrapped answer lets its entities and relationships be scored. `Readable Bundle` and `Valid STIX 2.1` still read the answer as written, so a wrapped bundle keeps their penalty: add `Readable Bundle` to the `Overall Score Composition` to count it in the overall score.
 
 The preview runs the extractor on a stored result or a pasted sample, so you can check it before saving. An agent with no extractor is scored on its raw answer. On a run's page, an entry shows the extracted answer next to the raw one, or why the extraction failed.
 

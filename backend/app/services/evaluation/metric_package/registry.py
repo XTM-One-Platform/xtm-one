@@ -65,6 +65,16 @@ HIDDEN_QUALITY_KEYS: Final[frozenset[str]] = frozenset(
 # A family is listed only once the adapter can compute it, so no metric is advertised that
 # no run can populate. PROSE is computable because the adapter supplies the required
 # ``ProseConfig.policy`` (``quality_adapter.PROSE_NORMALIZATION_POLICY``).
+# Metrics that judge how an answer is written, not what it says. With an output extractor
+# they are still computed on the text the extractor read, never on what it extracted:
+# an answer that wraps its bundle in a fence scores as written on these, while the
+# extracted bundle is scored for its content on every other metric. Keyed by family, as
+# the one family where it applies today is the only one whose extractor leaves the
+# form's metrics to this rule.
+SOURCE_TEXT_QUALITY_KEYS: Final[dict[str, frozenset[str]]] = {
+    families.STIX_BUNDLE: frozenset({"stix.envelope_validity", "stix.semantic_validity"}),
+}
+
 FAMILY_MODULES: Final[dict[str, str]] = {
     families.STIX_BUNDLE: "stix_bundle",
     families.STRUCTURED_JSON: "structured_json",
@@ -334,6 +344,7 @@ __all__ = [
     "HIDDEN_QUALITY_KEYS",
     "HIGHER_IS_BETTER",
     "LOWER_IS_BETTER",
+    "SOURCE_TEXT_QUALITY_KEYS",
     "VALID_DIRECTIONS",
     "Half",
     "MetricDefinition",
