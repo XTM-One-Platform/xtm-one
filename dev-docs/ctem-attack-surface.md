@@ -238,6 +238,21 @@ no `previous_pass_at` (raised before this rule), with the verdict
 `false_positive` and reason code `partial_previous_read`. The hosts stay in the
 baseline; a signal that opened a case is left to the case step.
 
+A provider added to the policy (#3950): a port of a known host is new only when at
+least one read that reports it (`Observation.port_reads`, kept per port by
+`merge_observations`) was complete in the previous pass; a port only reads absent
+or incomplete before report (the provider just added, a scope read for the first
+time) joins the baseline silently, counted in the pass as `new_port_withheld` and
+`new_port_withheld_by_reason`. Port findings carry `port_reads` and
+`previous_pass_at`. Rollback of a pass raised before this rule:
+`POST /api/v1/ctem-signals/attack-surface/rollback-provider-added` with
+`{"dry_run": false}` (administrators; `dry_run` true by default; `pass_at` names
+the pass, else the latest pass whose provider set grew) discards every drift and
+new-exposure signal that pass first raised (reason code `provider_added_pass`,
+`confirmed` ones the paced opener had not opened included) and closes the cases
+they opened as `not_relevant` once no other open member holds them, cancelling
+their pending gates and timers. The baseline keeps the hosts and ports.
+
 Baseline re-raise (#2969): `POST /api/v1/ctem-signals/attack-surface/reraise-baseline`
 with `{"dry_run": false}` (administrators; `dry_run` true by default answers the
 hosts) raises as a path 7 drift, dated now, every baseline host the latest

@@ -32,9 +32,7 @@ def _base(host: str, *ports: int) -> surface.Baseline:
 
 
 def _obs(host: str, read: str, *ports: int) -> surface.Observation:
-    return surface.Observation(
-        host=host, ip="203.0.113.10", ports=[surface.Port(p) for p in ports], reads=[read]
-    )
+    return surface.Observation(host=host, ip="203.0.113.10", ports=[surface.Port(p) for p in ports], reads=[read])
 
 
 def _pass(statuses: dict[str, str]) -> surface.PreviousPass:
@@ -136,6 +134,45 @@ def test_without_a_recorded_previous_pass_the_ports_compare_with_the_baseline_as
         _profile(), merged, {"dev.corp.example": _base("dev.corp.example")}, now=NOW, provider="censys"
     )
     assert _port_findings(found) == [("surface_drift", "dev.corp.example", "port:443/tcp")]
+
+
+class _Pass:
+    def __init__(self, at: datetime, provider: str) -> None:
+        self.at = at
+        self.provider = provider
+
+
+def test_the_rollback_finds_the_latest_pass_that_added_a_provider() -> None:
+    passes = [
+        _Pass(NOW, "shodan+censys"),
+        _Pass(NOW - timedelta(hours=2), "shodan+censys"),
+        _Pass(NOW - timedelta(hours=4), "shodan"),
+    ]
+    found = surface.provider_added_pass(passes)
+    assert found is not None
+    assert found[0].at == NOW - timedelta(hours=2)
+    assert found[1] == ["censys"]
+
+
+def test_the_rollback_refuses_a_pass_that_added_no_provider() -> None:
+    passes = [_Pass(NOW, "shodan+censys"), _Pass(NOW - timedelta(hours=2), "shodan+censys")]
+    assert surface.provider_added_pass(passes) is None
+    assert surface.provider_added_pass(passes, NOW) is None
+    assert surface.provider_added_pass([_Pass(NOW, "shodan")]) is None
+
+
+def test_the_rollback_takes_the_named_pass_when_it_added_a_provider() -> None:
+    passes = [_Pass(NOW, "shodan+censys+gti"), _Pass(NOW - timedelta(hours=2), "shodan+censys")]
+    found = surface.provider_added_pass(passes, NOW)
+    assert found is not None and found[1] == ["gti"]
+
+
+def test_the_rollback_route_is_registered_for_administrators() -> None:
+    from app.api.v1 import ctem_signals
+
+    paths = {getattr(r, "path", "") for r in ctem_signals.router.routes}
+    assert any(p.endswith("/attack-surface/rollback-provider-added") for p in paths)
+    assert ctem_signals.SurfaceRollback().dry_run is True
 
 
 def test_merge_keeps_the_reads_that_reported_each_port() -> None:

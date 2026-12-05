@@ -1698,6 +1698,207 @@ async def repair_partial_read_new_hosts(
     return {"dry_run": dry_run, "discarded": len(chosen), "hosts": hosts[:200], "signals": signals[:200]}
 
 
+# ── rollback of a provider-added pass (#3950) ─────────────────────────────
+
+#: The paths a provider-added pass floods: drift and new exposure (never the post-quantum readiness group).
+ROLLBACK_PATHS: tuple[str, ...] = ("surface_drift", "new_exposure")
+#: The reason code a rollback writes on each signal it discards and each case it closes.
+ROLLBACK_REASON_CODE = "provider_added_pass"
+#: The evidence written on the case members and the cases a rollback closes.
+ROLLBACK_EVIDENCE = "attack-surface provider added"
+#: Most signals one rollback reads.
+ROLLBACK_BATCH = 5000
+
+
+def pass_providers(provider: str) -> list[str]:
+    """The providers of a pass, from its ``provider`` label (``shodan+censys``)."""
+    return [p for p in (provider or "").split("+") if p]
+
+
+async def _passes(db: AsyncSession, organization_id: uuid.UUID) -> list[CtemSurfacePass]:
+    return list(
+        (
+            await db.execute(
+                select(CtemSurfacePass)
+                .where(CtemSurfacePass.organization_id == organization_id)
+                .order_by(CtemSurfacePass.at.desc())
+                .limit(50)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+
+def _utc(value: datetime) -> datetime:
+    return value if value.tzinfo else value.replace(tzinfo=UTC)
+
+
+def provider_added_pass(passes: list[Any], at: datetime | None = None) -> tuple[Any, list[str]] | None:
+    """The latest pass (or the one at *at*) whose provider set grew against the pass before it,
+    with the providers it added; ``None`` when no such pass is recorded (no I/O, *passes* newest first)."""
+    for index, row in enumerate(passes):
+        if at is not None and _utc(row.at) != _utc(at):
+            continue
+        before = passes[index + 1] if index + 1 < len(passes) else None
+        if before is None:
+            return None
+        added = [p for p in pass_providers(row.provider) if p not in pass_providers(before.provider)]
+        if added:
+            return row, added
+        if at is not None:
+            return None
+    return None
+
+
+async def rollback_provider_added_pass(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    *,
+    pass_at: datetime | None = None,
+    dry_run: bool = True,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Roll back what a pass that added an attack-surface provider raised (#3950).
+
+    The pass is the latest one whose provider set grew against the pass before it, or the
+    one at *pass_at* (refused when that pass added no provider). Every drift and new-exposure
+    signal it first raised (``first_seen_at`` at the pass time) is discarded with the reason
+    code ``provider_added_pass``, a ``confirmed`` one the paced opener had not opened yet
+    included; every case such a signal opened is closed as not relevant once no other open
+    member holds it, its pending gates and timers cancelled (decision groups pruned) and its
+    open evidence requests answered. The hosts and ports stay in the baseline, their keys held,
+    so the next pass does not raise them again. The caller commits and publishes ``pending``;
+    *dry_run* answers what it would do and writes nothing.
+    """
+    from app.models.ctem_case import OPEN_STATES, CtemCaseIssue
+    from app.models.ctem_signal import CtemSignal
+    from app.services import ctem_case_loop as loop
+    from app.services import ctem_cases as rules
+    from app.services.ctem_case_delete import cancel_case_work
+    from app.services.ctem_cases_store import answer_open_evidence_requests
+    from app.services.ctem_signals import SYSTEM_ACTOR
+
+    at = now or datetime.now(UTC)
+    found = provider_added_pass(await _passes(db, organization_id), pass_at)
+    if found is None:
+        why = "no recorded pass added a provider" if pass_at is None else "that pass added no provider"
+        return {"dry_run": dry_run, "refused": why, "signals": 0, "cases": 0}
+    row, added = found
+    pass_at_utc = _utc(row.at)
+    signals = list(
+        (
+            await db.execute(
+                select(CtemSignal)
+                .where(
+                    CtemSignal.organization_id == organization_id,
+                    CtemSignal.recorded_by == SYSTEM_ACTOR,
+                    CtemSignal.lens == "outside",
+                    CtemSignal.trigger_path.in_(ROLLBACK_PATHS),
+                    CtemSignal.first_seen_at == pass_at_utc,
+                    CtemSignal.dedupe_key.like(f"%:{SOURCE}:%"),
+                    CtemSignal.state != "discarded",
+                )
+                .limit(ROLLBACK_BATCH)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    signals = [s for s in signals if not s.dedupe_key.endswith(":pqc_readiness")]
+    rolled = {str(s.id) for s in signals}
+    by_state = dict(Counter(s.state for s in signals).most_common())
+    case_ids = list(dict.fromkeys(s.case_id for s in signals if s.case_id))
+    pending = loop.PendingEvents()
+    closed: list[str] = []
+    kept_open: list[str] = []
+    cancelled_items = 0
+    reason = f"raised by the pass of {pass_at_utc.isoformat()} that added {', '.join(added)} (#3950)"[:300]
+    for case_id in case_ids:
+        members = list(
+            (
+                await db.execute(
+                    select(CtemCaseIssue).where(CtemCaseIssue.case_id == case_id, CtemCaseIssue.open.is_(True))
+                )
+            )
+            .scalars()
+            .all()
+        )
+        ours = [m for m in members if m.source == loop.SIGNAL_SOURCE and m.external_id in rolled]
+        others = [m for m in members if m not in ours]
+        if dry_run:
+            (kept_open if others else closed).append(str(case_id))
+            continue
+        case = await loop.locked_case(db, case_id)
+        if case is None or case.state not in OPEN_STATES:
+            continue
+        for member in ours:
+            member.open = False
+            db.add(
+                loop._event(
+                    case.id,
+                    rules.SYSTEM_ACTOR,
+                    "issue_closed",
+                    at,
+                    issue=f"{loop.SIGNAL_SOURCE}:{member.external_id}",
+                    evidence=ROLLBACK_EVIDENCE,
+                    reason=reason,
+                )
+            )
+        if others:
+            kept_open.append(str(case.id))
+            continue
+        db.add(loop._transition(case, "resolved", at, reason=reason, evidence=ROLLBACK_EVIDENCE))
+        case.resolution_kind = rules.NOT_RELEVANT
+        items, _ = await cancel_case_work(
+            db,
+            case,
+            item_result=f"Cancelled: CTEM case {case.id} closed as not relevant, {reason}.",
+            timer_outcome=f"cancelled: CTEM case {case.id} closed as not relevant ({ROLLBACK_REASON_CODE})",
+            now=at,
+        )
+        cancelled_items += len(items)
+        await answer_open_evidence_requests(db, case, now=at)
+        closed.append(str(case.id))
+        pending.add(
+            loop.CASE_RESOLVED,
+            loop.case_data(case),
+            loop._event_id(loop.CASE_RESOLVED, case, f"rollback:{at.isoformat()}"),
+        )
+        pending.verticals.add(case.vertical)
+        pending.frame(case, "state", at)
+    if not dry_run:
+        for signal in signals:
+            signal.evidence = {**(signal.evidence or {}), "rolled_back": ROLLBACK_REASON_CODE}
+            if signal.state != "case_opened":
+                signal.state = "discarded"
+            signal.decision = {
+                **(signal.decision or {}),
+                "outcome": "discarded",
+                "reason": reason,
+                "reason_code": ROLLBACK_REASON_CODE,
+                "decided_at": at.isoformat(),
+            }
+            signal.updated_at = at
+        await db.flush()
+    out: dict[str, Any] = {
+        "dry_run": dry_run,
+        "pass_at": pass_at_utc.isoformat(),
+        "providers_added": added,
+        "signals": len(signals),
+        "signals_by_state": by_state,
+        "signals_by_path": dict(Counter(s.trigger_path for s in signals).most_common()),
+        "cases": len(closed),
+        "cases_closed" if not dry_run else "cases_to_close": closed[:HOST_LIST_CAP],
+        "cases_kept_open": kept_open[:HOST_LIST_CAP],
+        "gates_cancelled": cancelled_items,
+        "truncated": len(signals) >= ROLLBACK_BATCH,
+    }
+    if not dry_run:
+        out["pending"] = pending
+    return out
+
+
 # ── the provider reader: Shodan ─────────────────────────────────────────
 
 _SHODAN_URL = "https://api.shodan.io"

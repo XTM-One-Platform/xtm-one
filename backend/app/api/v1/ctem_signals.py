@@ -908,6 +908,38 @@ async def repair_attack_surface_new_hosts(
     return result
 
 
+class SurfaceRollback(BaseModel):
+    #: ``true`` (default) answers what the rollback would discard and close, and writes nothing.
+    dry_run: bool = True
+    #: The pass to roll back (its ``at``); empty: the latest pass that added a provider.
+    pass_at: datetime | None = None
+
+
+@router.post("/attack-surface/rollback-provider-added")
+async def rollback_attack_surface_provider_added(
+    body: SurfaceRollback,
+    db: AsyncSession = Depends(get_db),
+    _admin: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Roll back the drift and new-exposure signals of a pass that added a provider (#3950).
+
+    Administrators, ``dry_run`` by default: the signals are discarded, the cases they opened
+    closed as not relevant with their pending gates cancelled; the baseline is kept.
+    """
+    _require_xtm_one()
+    from app.services import ctem_attack_surface as surface
+    from app.services import ctem_case_loop as case_loop
+
+    result = await surface.rollback_provider_added_pass(
+        db, await _organization_id(db), pass_at=body.pass_at, dry_run=body.dry_run
+    )
+    await db.commit()
+    pending = result.pop("pending", None)
+    if pending is not None:
+        await case_loop.publish_pending(pending)
+    return result
+
+
 @router.post("/attack-surface/reraise-baseline")
 async def reraise_attack_surface_baseline(
     body: SurfaceRepair,
