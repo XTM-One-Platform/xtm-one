@@ -14,7 +14,7 @@ Downgrade: reverts the moves this migration wrote (their state event carries
 its stamp) on cases still standing where it put them, and removes those events.
 
 Revision ID: c3887evwait1
-Revises: z3877presence1
+Revises: b3892ownerrt1
 Create Date: 2026-12-05 10:00:00.000000
 """
 
@@ -27,7 +27,7 @@ from alembic import op
 revision: str = "c3887evwait1"
 # NOT a constant: must always be main's CURRENT head, re-pointed whenever main
 # gains a migration (backend/AGENTS.md > "Database migrations (safety)", rule 1).
-down_revision: str | Sequence[str] | None = "z3877presence1"
+down_revision: str | Sequence[str] | None = "b3892ownerrt1"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
