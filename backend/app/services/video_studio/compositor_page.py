@@ -470,6 +470,9 @@ const PREPLAY_S = 0.12;
 const LEAVE_GRACE_MS = 250;
 // How opaque the scene coming in gets in the preview while the scene left is still painted under it (`applyTransition`).
 const DISSOLVE_MAX = 0.96;
+// How opaque a scene's layer is in the PREROLL_S before it starts in the preview (`renderFrame`): above zero, so the
+// browser composites it and its prerolling take presents frames, and invisible on the 8-bit frame.
+const PRESHOW_ALPHA = '0.001';
 const READY_EVENTS = ['loadeddata', 'seeked', 'canplay', 'playing'];
 
 const mediaId = (key) => key + '\n' + (S.ids[key] || S.media[key]);
@@ -3325,6 +3328,17 @@ async function renderFrame(index) {
     if (!S.media && S.scenes[i].end <= T) { b.layer.remove(); S.built.delete(i); continue; }
     // A scene that left is taken out of the layout in the frame it left: keeping it composited (opacity 0) for a
     // grace cost more frames than it saved (#3507, PLAYER-JITTER repeatAt on cb4fbe6d: repeats spread to +0.4..+0.7 s).
+    // A scene the preview is about to show (its takes prerolling, `preroll`) is laid out and composited ahead,
+    // all but transparent (PRESHOW_ALPHA), so the boundary only changes its opacity: shown from `display: none` in
+    // the frame its scene starts, its playing take got a new layer there and both takes repeated a frame at once
+    // (#3507, PLAYER-JITTER repeatAt on 815d5b00: in and out together at +0.0 s, 83 of 360) and the zoom's incoming
+    // drew dark until its first frame (+0.11..+0.14 s).
+    const lead = S.scenes[i].start - T;
+    if (S.media && S.playing && lead > 0 && lead <= PREROLL_S) {
+      b.layer.style.display = 'block';
+      b.layer.style.opacity = PRESHOW_ALPHA;
+      continue;
+    }
     b.layer.style.display = 'none';
   }
   for (const s of S.sources) s.active = false;
