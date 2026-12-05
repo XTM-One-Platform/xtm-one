@@ -121,6 +121,9 @@ class Observation:
     #: The earliest time the provider's own data shows the host existed (a DNS record's
     #: ``last_seen``, a banner's ``timestamp``, an ASM entity's ``first_seen``).
     known_since: datetime | None = None
+    #: The reads that reported each port, by port key (set by ``merge_observations``, #3950);
+    #: a port absent from it was reported by every read of :attr:`reads`.
+    port_reads: dict[str, list[str]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -285,6 +288,47 @@ def new_host_withheld(obs: Observation, previous: PreviousPass | None, statuses:
     return ""
 
 
+def new_port_withheld(obs: Observation, port_key: str, previous: PreviousPass | None) -> str:
+    """Why a port absent from a known host's baseline is not a new port (#3950), or ``""``.
+
+    A port is new only when at least one read that reports it was complete in the previous
+    pass: that read could have seen the port then and did not. A port only reads that the
+    previous pass did not complete report (a provider added to the policy, a scope read for
+    the first time) joins the baseline silently, as a first TLS posture does (#3832).
+    Without a recorded previous pass the port is compared with the baseline as before.
+    """
+    if previous is None:
+        return ""
+    reads = obs.port_reads.get(port_key) or obs.reads
+    if not reads:
+        return ""
+    statuses = [previous.statuses.get(read) or "missing" for read in reads]
+    if "complete" in statuses:
+        return ""
+    return f"previous_read_{statuses[0]}"
+
+
+def new_ports(
+    obs: Observation,
+    before: Baseline,
+    previous: PreviousPass | None,
+    withheld: dict[str, str] | None,
+) -> list[Port]:
+    """The ports of *obs* not in *before* that count as new (#3950); the others land in
+    *withheld* as ``<host> <port>`` with the reason."""
+    out: list[Port] = []
+    for port in obs.ports:
+        if port.key in before.ports:
+            continue
+        why = new_port_withheld(obs, port.key, previous)
+        if why:
+            if withheld is not None:
+                withheld[f"{host_key(obs.host)} {port.key}"] = why
+            continue
+        out.append(port)
+    return out
+
+
 # ── the diff, pure ──────────────────────────────────────────────────────
 
 
@@ -415,6 +459,7 @@ def diff(
     withheld: dict[str, str] | None = None,
     out_of_scope: dict[str, str] | None = None,
     unread: Iterable[str] = (),
+    withheld_ports: dict[str, str] | None = None,
 ) -> list[Finding]:
     """The differences between this pass, the previous one and the profile (no I/O).
 
@@ -428,6 +473,10 @@ def diff(
 
     *unread* names the scopes (owned domains, ranges) a failed query left unread: a
     baseline host under one of them is not aged into path 6 ``unseen`` by this pass.
+
+    A port of a known host that only reads absent or incomplete in the previous pass report
+    (a provider just added) is no new port (:func:`new_port_withheld`, #3950): it lands in
+    *withheld_ports* and joins the baseline silently.
     """
     surface = getattr(profile, "attack_surface", None)
     stale_days = int(getattr(surface, "stale_after_days", 14) or 14)
@@ -521,25 +570,26 @@ def diff(
                 for port, change in _crypto_changes(obs, before):
                     found.append(_crypto_finding("new_exposure", obs, port, change, _evidence, asset=asset.name))
             if before is not None:
-                for port in obs.ports:
-                    if port.key not in before.ports:
-                        found.append(
-                            Finding(
-                                "new_exposure",
-                                host,
-                                f"{asset.name} answers on {port.key}"
-                                + (f" ({port.product})" if port.product else "")
-                                + ", not seen by the previous pass",
-                                f"port:{port.key}",
-                                _evidence(
-                                    obs,
-                                    asset=asset.name,
-                                    declared_by=declared_by,
-                                    new_port=port.key,
-                                    previous_ports=list(before.ports),
-                                ),
-                            )
+                for port in new_ports(obs, before, previous, withheld_ports):
+                    found.append(
+                        Finding(
+                            "new_exposure",
+                            host,
+                            f"{asset.name} answers on {port.key}"
+                            + (f" ({port.product})" if port.product else "")
+                            + ", not seen by the previous pass",
+                            f"port:{port.key}",
+                            _evidence(
+                                obs,
+                                asset=asset.name,
+                                declared_by=declared_by,
+                                new_port=port.key,
+                                previous_ports=list(before.ports),
+                                port_reads=list(obs.port_reads.get(port.key) or obs.reads),
+                                previous_pass_at=previous.at.isoformat() if previous else None,
+                            ),
                         )
+                    )
             continue
         # path 7: anything new against the baseline (never on the first pass, which sets it).
         # A host the purge re-armed (#2578) is raised again once, whatever the provider dates.
@@ -570,17 +620,22 @@ def diff(
         elif before is not None:
             for port, change in _crypto_changes(obs, before):
                 found.append(_crypto_finding("surface_drift", obs, port, change, _evidence))
-            for port in obs.ports:
-                if port.key not in before.ports:
-                    found.append(
-                        Finding(
-                            "surface_drift",
-                            host,
-                            f"an undeclared host answers on {port.key}, not seen by the previous pass",
-                            f"port:{port.key}",
-                            _evidence(obs, new_port=port.key, previous_ports=list(before.ports)),
-                        )
+            for port in new_ports(obs, before, previous, withheld_ports):
+                found.append(
+                    Finding(
+                        "surface_drift",
+                        host,
+                        f"an undeclared host answers on {port.key}, not seen by the previous pass",
+                        f"port:{port.key}",
+                        _evidence(
+                            obs,
+                            new_port=port.key,
+                            previous_ports=list(before.ports),
+                            port_reads=list(obs.port_reads.get(port.key) or obs.reads),
+                            previous_pass_at=previous.at.isoformat() if previous else None,
+                        ),
                     )
+                )
 
     # path 6: a host an earlier pass saw that no longer appears for N days.
     limit = now - timedelta(days=stale_days)
@@ -762,6 +817,7 @@ async def run_pass(
     previous = await _previous_pass(db, organization_id)
     rows = await _baseline(db, organization_id)
     withheld: dict[str, str] = {}
+    withheld_ports: dict[str, str] = {}
     out_of_scope: dict[str, str] = {}
     findings = diff(
         profile,
@@ -774,6 +830,7 @@ async def run_pass(
         withheld=withheld,
         out_of_scope=out_of_scope,
         unread=unread,
+        withheld_ports=withheld_ports,
     )
 
     for obs in observations:
@@ -815,6 +872,11 @@ async def run_pass(
         # #2969: why path 7 stayed quiet, per reason (read_truncated, no_previous_pass, ...).
         counts["new_host_withheld_by_reason"] = dict(Counter(withheld.values()).most_common())
     counts["out_of_scope"] = len(out_of_scope)
+    # #3950: ports of known hosts first reported by a read the previous pass did not complete
+    # (a provider added to the policy) join the baseline silently, counted here.
+    counts["new_port_withheld"] = len(withheld_ports)
+    if withheld_ports:
+        counts["new_port_withheld_by_reason"] = dict(Counter(withheld_ports.values()).most_common())
     # #3832: the crypto inventory of the pass (counts, never signals), for the post-quantum readiness work.
     by_host = {
         host_key(obs.host): list(_postures(obs.ports).values())
@@ -2226,6 +2288,9 @@ def merge_observations(per_reader: list[tuple[str, list[Observation]]]) -> list[
                 into.known_since = obs.known_since
             for port in obs.ports:
                 _add_port(into.ports, port)
+                # #3950: which reads reported the port, so a port only a new provider reports is told apart.
+                reported = obs.port_reads.get(port.key) or obs.reads
+                into.port_reads[port.key] = list(dict.fromkeys([*into.port_reads.get(port.key, []), *reported]))
             into.cert_names = list(dict.fromkeys([*into.cert_names, *obs.cert_names]))
             if provider not in into.providers:
                 into.providers.append(provider)
