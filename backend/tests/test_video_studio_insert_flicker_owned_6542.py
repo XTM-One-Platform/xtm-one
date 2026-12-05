@@ -328,5 +328,7 @@ def test_the_page_s_progress_and_incoming_opacity_are_the_ones_the_fixture_reads
         "const PRESHOW_ALPHA = '0.001';",
         "const PRESHOW_S = 0.07;",
         "if (S.media && S.playing && lead > 0 && lead <= PRESHOW_S) {",
+        # A slide dims the scene left with a filter in a render only: on a playing take it drew black in the preview.
+        "if (!S.media) P.filter = `brightness(${1 - 0.45 * e})`;",
     ):
         assert line in script, line
