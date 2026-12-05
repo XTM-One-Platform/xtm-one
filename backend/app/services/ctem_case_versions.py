@@ -244,14 +244,20 @@ class FixResolver:
     """
 
     def __init__(
-        self, generic: str | None, by_platform: Mapping[str, str] | None, platforms: Iterable[str | None]
+        self,
+        generic: str | None,
+        by_platform: Mapping[str, str] | None,
+        platforms: Iterable[str | None],
+        *,
+        platform_neutral: bool = False,
     ) -> None:
         self.generic = (generic or "").strip() or None
         self.by_platform = {
             _key(p): str(v).strip() for p, v in (by_platform or {}).items() if _key(p) and str(v or "").strip()
         }
         known = {_key(p) for p in platforms if p}
-        self.unverified = bool(self.generic) and not self.by_platform and len(known) > 1
+        # A patch case's fix is the product's fixed build (#3885): one version whatever the platform.
+        self.unverified = bool(self.generic) and not self.by_platform and len(known) > 1 and not platform_neutral
 
     @property
     def known(self) -> bool:
@@ -363,6 +369,7 @@ def running_versions(
     fixed_versions_by_platform: Mapping[str, str] | None = None,
     asset_platforms: Mapping[str, str | None] | None = None,
     with_devices: bool = False,
+    platform_neutral: bool = False,
 ) -> dict[str, Any] | None:
     """The running versions of the case's product (pure); ``None`` when no asset runs it.
 
@@ -399,7 +406,12 @@ def running_versions(
             entry["sources"].update(str(s) for s in row.get("sources") or () if s)
     if not merged:
         return None
-    resolver = FixResolver(fixed_version, fixed_versions_by_platform, (e["platform"] for e in merged.values()))
+    resolver = FixResolver(
+        fixed_version,
+        fixed_versions_by_platform,
+        (e["platform"] for e in merged.values()),
+        platform_neutral=platform_neutral,
+    )
     # Per asset, the worst status of its versions: below_fixed, then not_comparable, then fixed.
     asset_status: dict[str, str] = {}
     asset_reason: dict[str, str] = {}
@@ -523,9 +535,128 @@ def every_running_version(answer: Mapping[str, Any] | None) -> tuple[str, ...] |
     return tuple(sorted(versions)) or None
 
 
+#: The remediation kinds whose running versions the inventory reads: an upgrade, and a patch with a known fix (#3885).
+VERSION_KINDS: tuple[str, ...] = ("upgrade", "patch")
+
+
+def tracks_versions(kind: str | None) -> bool:
+    """Whether a case of remediation *kind* reads its running versions from the inventory (pure, #3885)."""
+    return kind in VERSION_KINDS
+
+
+def patch_products(case: Any) -> list[tuple[str, str]]:
+    """The ``(product, fixed version)`` pairs a patch *case* is compared with (pure, #3885).
+
+    A CVE case keeps one fix per product in ``fixed_versions`` (#2883, ``{product: version}``,
+    never per platform); without it, its ``product_label`` and single ``fixed_version``. ``[]``
+    for any other case, or a patch case whose fix is not known: nothing to compare with.
+    """
+    if getattr(case, "remediation_kind", None) != "patch":
+        return []
+    raw = getattr(case, "fixed_versions", None)
+    pairs = (
+        [(str(p).strip(), str(v).strip()) for p, v in raw.items() if str(p or "").strip() and str(v or "").strip()]
+        if isinstance(raw, dict)
+        else []
+    )
+    if pairs:
+        return sorted(pairs, key=lambda pair: _key(pair[0]))
+    label = str(getattr(case, "product_label", None) or "").strip()
+    fixed = str(getattr(case, "fixed_version", None) or "").strip()
+    return [(label, fixed)] if label and fixed else []
+
+
+def merge_product_answers(
+    answers: Iterable[tuple[str, str, Mapping[str, Any] | None]], *, with_devices: bool = False
+) -> dict[str, Any] | None:
+    """One running-versions answer over the products of a patch case (pure, #3885).
+
+    *answers* hold ``(product, fixed version, answer)``, each answer read ``with_devices``
+    against its product's own fix. An asset running several of the products counts once,
+    with the worst status of them (below the fix, then not comparable, then fixed), so the
+    totals add up to ``asset_count`` as :func:`running_versions` counts them. ``None`` when
+    no product could be read; an inventory that answers with no asset running any of them is
+    ``{"devices": {}}`` with *with_devices*, else ``None``.
+    """
+    read = False
+    fixes: dict[str, str] = {}
+    devices: dict[str, dict[str, Any]] = {}
+    rows: list[dict[str, Any]] = []
+    for product, fixed, read_one in answers:
+        if read_one is None:
+            continue
+        read = True
+        for asset, device in (read_one.get("devices") or {}).items():
+            fixes[product] = fixed
+            entry = devices.setdefault(str(asset), {"versions": [], "status": None, "sources": []})
+            entry["versions"] += [f"{product} {v}" for v in device.get("versions") or ()]
+            entry["sources"] = sorted({*entry["sources"], *(str(s) for s in device.get("sources") or ())})
+            status = device.get("status")
+            if status in _RANK and (entry["status"] is None or _RANK[status] < _RANK[entry["status"]]):
+                entry["status"] = status
+        rows += [{**row, "product": product, "fixed_version": fixed} for row in read_one.get("versions") or ()]
+    if not read:
+        return None
+    if not devices:
+        return {"devices": {}} if with_devices else None
+    rows.sort(key=lambda r: (-int(r.get("asset_count") or 0), _key(r["product"]), str(r.get("version") or "")))
+    statuses = [d["status"] for d in devices.values()]
+    shared = set(fixes.values())
+    answer: dict[str, Any] = {
+        "product_label": ", ".join(sorted(fixes, key=_key)),
+        "fixed_version": next(iter(shared)) if len(shared) == 1 else None,
+        "fixed_versions": dict(sorted(fixes.items(), key=lambda pair: _key(pair[0]))),
+        "fix_per": "product",
+        "versions": rows[:MAX_VERSIONS],
+        "more_versions": max(0, len(rows) - MAX_VERSIONS),
+        "version_count": len({(r["product"], r.get("version")) for r in rows}),
+        "asset_count": len(devices),
+        "assets_multi_version": sum(1 for d in devices.values() if len(d["versions"]) > 1),
+        "version_row_asset_sum": sum(int(r.get("asset_count") or 0) for r in rows),
+        "version_rows_note": VERSION_ROWS_NOTE,
+        "platforms": sorted({str(r["platform"]) for r in rows if r.get("platform")}),
+        "sources": sorted({s for d in devices.values() for s in d["sources"]}),
+        "platform_unverified": False,
+        "assets_below_fixed": statuses.count("below_fixed"),
+        "assets_on_fixed": statuses.count("fixed"),
+        "assets_not_comparable": sum(1 for s in statuses if s not in ("below_fixed", "fixed")),
+        "assets_fix_not_known_for_platform": 0,
+    }
+    if with_devices:
+        answer["devices"] = {asset: devices[asset] for asset in sorted(devices)}
+    return answer
+
+
+async def patch_versions(db: AsyncSession, case: Any, *, with_devices: bool = False) -> dict[str, Any] | None:
+    """The running versions of a patch *case*'s products, each against its own fix (#3885), else ``None``."""
+    products = patch_products(case)
+    if not products:
+        return None
+    answers = [
+        (
+            product,
+            fixed,
+            await read_running_versions(
+                db,
+                case.organization_id,
+                product_label=product,
+                fixed_version=fixed,
+                with_devices=True,
+                case_id=getattr(case, "id", None),
+                platform_neutral=True,
+            ),
+        )
+        for product, fixed in products
+    ]
+    return merge_product_answers(answers, with_devices=with_devices)
+
+
 async def fixed_in_inventory(db: AsyncSession, case: Any) -> bool:
-    """Whether the inventory shows an upgrade *case* fixed on every asset (it leaves the case scope)."""
-    if getattr(case, "remediation_kind", None) != "upgrade" or not getattr(case, "fixed_version", None):
+    """Whether the inventory shows an upgrade or patch *case* fixed on every asset (it leaves the case scope)."""
+    kind = getattr(case, "remediation_kind", None)
+    if kind == "patch":
+        return bool(patch_products(case)) and all_on_fixed(await for_case(db, case))
+    if kind != "upgrade" or not getattr(case, "fixed_version", None):
         return False
     return all_on_fixed(await for_case(db, case))
 
@@ -536,7 +667,10 @@ async def for_case(db: AsyncSession, case: Any, *, with_devices: bool = False) -
     *with_devices*: see :func:`running_versions`; an inventory that answers but where no
     asset runs the product is then ``{"devices": {}}`` (``None`` stays "not read").
     A case opened with no product label reads the package its signals name (#3485).
+    A patch case with a known fix reads each of its products against its own fix (#3885).
     """
+    if getattr(case, "remediation_kind", None) == "patch":
+        return await patch_versions(db, case, with_devices=with_devices)
     if getattr(case, "remediation_kind", None) != "upgrade":
         return None
     return await read_running_versions(
@@ -565,6 +699,7 @@ async def read_running_versions(
     fixed_versions_by_platform: Mapping[str, str] | None = None,
     with_devices: bool = False,
     case_id: uuid.UUID | None = None,
+    platform_neutral: bool = False,
 ) -> dict[str, Any] | None:
     """:func:`running_versions` over the organization's asset software (one grouped read).
 
@@ -608,6 +743,7 @@ async def read_running_versions(
         fixed_versions_by_platform=fixed_versions_by_platform,
         asset_platforms=platforms,
         with_devices=with_devices,
+        platform_neutral=platform_neutral,
     )
     if answer is None and with_devices:
         return {"devices": {}}
@@ -1119,6 +1255,8 @@ async def assets_for_case(db: AsyncSession, case: Any, issues: Iterable[Mapping[
     """
     answer = affected_assets(issues)
     answer["version_source"] = "none"
+    if getattr(case, "remediation_kind", None) == "patch" and answer["assets"]:
+        return await _patch_assets(db, case, answer)
     if getattr(case, "remediation_kind", None) != "upgrade" or not answer["assets"]:
         return answer
     # A case opened with no product label is named by its signals' package (#3485).
@@ -1153,6 +1291,63 @@ async def assets_for_case(db: AsyncSession, case: Any, issues: Iterable[Mapping[
         if seen:
             row.update(seen)
     return answer
+
+
+def exposed_first(answer: dict[str, Any]) -> dict[str, Any]:
+    """*answer* (:func:`assets_for_case`) with the assets still exposed first and ``exposed_count`` (pure, #3885).
+
+    An asset the inventory reads at or above the fix (``status`` ``fixed``) is not exposed and
+    goes after the others, its order kept; an asset not read, or not comparable, stays exposed:
+    doubt counts as exposure.
+    """
+    assets = answer.get("assets") or []
+    answer["assets"] = [a for a in assets if a.get("status") != "fixed"] + [
+        a for a in assets if a.get("status") == "fixed"
+    ]
+    fixed = sum(1 for a in assets if a.get("status") == "fixed")
+    answer["fixed_count"] = fixed
+    answer["exposed_count"] = max(0, int(answer.get("asset_count") or len(assets)) - fixed)
+    return answer
+
+
+async def _patch_assets(db: AsyncSession, case: Any, answer: dict[str, Any]) -> dict[str, Any]:
+    """The affected assets of a patch *case* with the versions of its products each runs (#3885).
+
+    Each product is compared with its own fix; an asset running several of them takes the
+    worst status. A patch case whose fix is not known, or an inventory that cannot be read,
+    keeps ``version_source`` ``none``.
+    """
+    products = patch_products(case)
+    if not products:
+        return answer
+    names = [_key(a["name"]) for a in answer["assets"]]
+    merged: dict[str, dict[str, Any]] = {}
+    try:
+        for product, fixed in products:
+            keys = product_keys(product)
+            if not keys:
+                continue
+            async with db.begin_nested():
+                found = await _read_asset_rows(db, case.organization_id, keys, names, None, getattr(case, "id", None))
+            by_asset = versions_on_assets(found, product_label=product, fixed_version=fixed)
+            for name, seen in by_asset.items():
+                entry = merged.setdefault(name, {"asset_id": seen.get("asset_id"), "versions": [], "sources": []})
+                entry["versions"] += [f"{product} {v}" for v in seen.get("versions") or ()]
+                entry["sources"] = sorted({*entry["sources"], *(seen.get("sources") or ())})
+                status = seen.get("status")
+                if status in _RANK and (entry.get("status") is None or _RANK[status] < _RANK[entry["status"]]):
+                    entry["status"] = status
+    except Exception:  # the inventory never breaks a case read
+        logger.info("CTEM patch case asset versions unavailable", exc_info=True)
+        return answer
+    answer["platform_unverified"] = False
+    answer["version_source"] = "inventory"
+    for row in answer["assets"]:
+        held = merged.get(_key(row["name"]))
+        row["in_inventory"] = held is not None
+        if held:
+            row.update(held)
+    return exposed_first(answer)
 
 
 def os_case_rows(soft: Any, asset: Any, family: str | None) -> list[ColumnElement[bool]]:

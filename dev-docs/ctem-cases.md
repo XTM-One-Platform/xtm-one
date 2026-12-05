@@ -279,6 +279,18 @@ source of that field; an asset already counted by a software row of the product
 is not counted twice (#1430). The affected assets of the case page join the
 same way.
 
+A patch case whose fix is known (#3885) reads its running versions too: each
+product of its `fixed_versions` (`{product: version}`, #2883), or its
+`product_label` with its single `fixed_version`, is read against its own fix
+(`ctem_case_versions.patch_versions`), one fixed build whatever the platform
+(`platform_neutral`); an asset running several of the products counts once with
+its worst status, and each version row names its `product` and `fixed_version`
+(`fix_per: product`). The recompute records the per-device history of a patch
+case and resolves it once every asset runs its fix or later
+(`fixed_in_inventory`), whatever the ticket status. Its affected assets carry
+their status, the exposed ones first, with `exposed_count` and `fixed_count`
+(`exposed_first`); an asset not read or not comparable stays exposed.
+
 - `versions`: one row per version of the case's product (its label, or vendor
   and product), the number of distinct assets running it and its sources, the
   most assets first, at most 50 (`more_versions` counts the rest);
