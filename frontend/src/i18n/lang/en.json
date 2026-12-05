@@ -2051,6 +2051,7 @@
   "CTEM case resolved": "CTEM case resolved",
   "CTEM case past its SLA": "CTEM case past its SLA",
   "CTEM case waiting on nobody": "CTEM case waiting on nobody",
+  "CTEM case moved to a new fixed version": "CTEM case moved to a new fixed version",
   "CTEM case validation started": "CTEM case validation started",
   "CTEM case validation finished": "CTEM case validation finished",
   "CTEM case re-test requested": "CTEM case re-test requested",

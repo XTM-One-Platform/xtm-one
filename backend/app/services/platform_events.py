@@ -566,6 +566,16 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
         ),
         "filter_keys": _CTEM_CASE_KEYS,
     },
+    "ctem_case.retargeted": {
+        "description": (
+            "An upgrade CTEM case moved to a higher fixed version and its open decisions filed for the old "
+            "one were flagged stale (#3484, #3882): cancel each with a note naming its replacement and file it "
+            "again for the new version. Raised once per case and new version, only when a decision was "
+            "flagged. Payload: case_id, vertical, state, trigger_path, from_version, to_version, decision_ids. "
+            "Heard only by readers of the case."
+        ),
+        "filter_keys": (*_CTEM_CASE_KEYS, "from_version", "to_version"),
+    },
     "ctem_case.validation_started": {
         "description": (
             "A CTEM validation or re-test simulation was launched in OpenAEV (manage_openaev_scenario launch, "
@@ -660,6 +670,7 @@ VIEWER_CHECKED_EVENTS: frozenset[str] = frozenset(
         "ctem_case.resolved",
         "ctem_case.sla_breached",
         "ctem_case.stalled",
+        "ctem_case.retargeted",
         "ctem_case.validation_started",
         "ctem_case.validation_finished",
         "ctem_case.retest_requested",

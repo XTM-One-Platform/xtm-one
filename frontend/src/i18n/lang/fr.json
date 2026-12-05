@@ -2048,6 +2048,7 @@
   "CTEM case resolved": "Cas CTEM résolu",
   "CTEM case past its SLA": "Cas CTEM hors délai",
   "CTEM case waiting on nobody": "Cas CTEM sans personne en charge",
+  "CTEM case moved to a new fixed version": "Cas CTEM passé à une nouvelle version corrective",
   "CTEM case validation started": "Validation du cas CTEM démarrée",
   "CTEM case validation finished": "Validation du cas CTEM terminée",
   "CTEM case re-test requested": "Nouveau test du cas CTEM demandé",

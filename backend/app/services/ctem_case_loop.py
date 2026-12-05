@@ -61,7 +61,16 @@ CASE_REOPENED = "ctem_case.reopened"
 CASE_RESOLVED = "ctem_case.resolved"
 CASE_SLA_BREACHED = "ctem_case.sla_breached"
 CASE_STALLED = "ctem_case.stalled"
-CASE_EVENTS: tuple[str, ...] = (CASE_OPENED, CASE_REOPENED, CASE_RESOLVED, CASE_SLA_BREACHED, CASE_STALLED)
+#: A retarget flagged open decisions filed for the old fixed version (#3882): the case's run refiles them.
+CASE_RETARGETED = "ctem_case.retargeted"
+CASE_EVENTS: tuple[str, ...] = (
+    CASE_OPENED,
+    CASE_REOPENED,
+    CASE_RESOLVED,
+    CASE_SLA_BREACHED,
+    CASE_STALLED,
+    CASE_RETARGETED,
+)
 
 #: SLA per severity when the decision record carries none (dev-docs/ctem-scope-gate.md section 4).
 DEFAULT_SLA_HOURS: dict[str, int] = {"P1": 24, "P2": 72, "P3": 720}
@@ -678,6 +687,25 @@ def _event(case_id: uuid.UUID, actor: str, kind: str, at: datetime, **kw: Any) -
     return CtemCaseEvent(case_id=case_id, actor=actor, kind=kind, at=at, **kw)
 
 
+def queue_retargeted(
+    events: PendingEvents | None, case: CtemCase, *, old: str | None, new: str | None, flagged: list[Any]
+) -> bool:
+    """Queue ``ctem_case.retargeted`` when a retarget flagged open decisions of *case* (#3882); whether queued.
+
+    The flag alone (#3484) left the stale decision open until someone noticed: the event starts the
+    case's run, which cancels each flagged decision and files it again for *new*. No flagged
+    decision, no event; the id is one per case and new version, so a replayed retarget raises none.
+    """
+    if events is None or not flagged or not new:
+        return False
+    data = case_data(case)
+    data["from_version"] = old or None
+    data["to_version"] = new
+    data["decision_ids"] = sorted(str(getattr(item, "id", "")) for item in flagged if getattr(item, "id", None))
+    events.add(CASE_RETARGETED, data, _event_id(CASE_RETARGETED, case, new))
+    return True
+
+
 def _is_postgres(db: AsyncSession) -> bool:
     """Whether *db* runs on PostgreSQL, the only database the advisory locks exist on."""
     get_bind = getattr(db, "get_bind", None)
@@ -743,7 +771,13 @@ async def _open_case_for_key(
 
 
 async def _open_case_for_family(
-    db: AsyncSession, organization_id: uuid.UUID, vertical: str, fix: CaseFix, *, now: datetime
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    vertical: str,
+    fix: CaseFix,
+    *,
+    now: datetime,
+    events: PendingEvents | None = None,
 ) -> CtemCase | None:
     """The open upgrade case of *fix*'s repository and package under another fixed version, joined (#3197).
 
@@ -751,7 +785,8 @@ async def _open_case_for_family(
     versions are one fix: upgrading to the higher version fixes both. The case keeps every
     key it receives, and its ``fixed_version`` and title move to the highest comparable
     version (never lowered; a version that cannot be compared leaves them as they are).
-    ``None`` when *fix* has no family or no open case holds a key of it.
+    ``None`` when *fix* has no family or no open case holds a key of it. A retarget that flags open
+    decisions queues ``ctem_case.retargeted`` on *events* (#3882).
     """
     if not fix.family:
         return None
@@ -789,7 +824,9 @@ async def _open_case_for_family(
             # Its open decisions were filed for the old target: each says so and is marked stale (#3484).
             from app.services.ctem_decision_retarget import flag_open_decisions
 
-            await flag_open_decisions(db, case, old=held or None, new=offered, now=now)
+            flagged = await flag_open_decisions(db, case, old=held or None, new=offered, now=now)
+            # The flag asks for a refile; the event starts the run that does it (#3882).
+            queue_retargeted(events, case, old=held or None, new=offered, flagged=flagged)
         return case
     return None
 
@@ -888,7 +925,7 @@ async def open_from_signal(
     await hold_key_lock(db, signal.organization_id, vertical, fix.key)
     case = await _open_case_for_key(db, signal.organization_id, vertical, fix.key, fix.aliases)
     if case is None and fix.family:
-        case = await _open_case_for_family(db, signal.organization_id, vertical, fix, now=now)
+        case = await _open_case_for_family(db, signal.organization_id, vertical, fix, now=now, events=events)
     if case is None and fix.kind == "manual":
         # #2700: an exposure an open patch or upgrade case already holds joins that case, its key added there.
         case = await _exposure_case(db, signal, vertical)
