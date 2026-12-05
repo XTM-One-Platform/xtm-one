@@ -708,12 +708,28 @@ function drive(source, video, t, rate, audible, shown) {
     video.muted = S.muted || !audible;
     video.volume = clamp(source.volume * envelopeAt(source.duck, S.T), 0, 1);
     if (!video.seeking && Math.abs(gap) > 0.5) video.currentTime = t;
+    // The take of a scene starting to play is `fresh` until it presents its first frame from there (`applyTransition`).
+    if (video.paused && video === source.video) startFresh(source, video);
     // A browser that refuses sound without a gesture still plays it silent.
     if (video.paused) video.play().catch(() => { video.muted = true; video.play().catch(() => {}); });
   } else {
     if (!video.paused) video.pause();
     if (Math.abs(video.currentTime - t) > 0.02) { video.currentTime = t; if (shown) S.loads.push(seeked(video)); }
   }
+}
+
+// A take set playing is `fresh` until it presents a frame, at most FRESH_MAX_MS: the zoom keeps the layer it comes in
+// on at PRESHOW_ALPHA meanwhile, over the opaque scene left (#3507, PLAYER-BLINKS: the zoom drew dark at +0.06..+0.18 s
+// whatever the scales of either layer, 6d6de126, 8e4c73c4, ebe4c7d8: the incoming layer shown before its take decoded
+// a frame from the boundary). Never 0: a layer left uncomposited presents no frame.
+const FRESH_MAX_MS = 220;
+function startFresh(source, video) {
+  const token = {};
+  source.fresh = token;
+  const done = () => { if (source.fresh === token) source.fresh = null; };
+  if (typeof video.requestVideoFrameCallback === 'function') video.requestVideoFrameCallback(done);
+  else done();
+  setTimeout(done, FRESH_MAX_MS);
 }
 
 const videosOf = (source) => [source.video, ...source.covers.filter(c => c.video).map(c => c.video)];
@@ -2996,12 +3012,10 @@ function applyTransition(prev, next, sc, t) {
       // In the preview the scene coming in is not blurred either, for the same reason: its take starts playing at the
       // boundary, and blurred it drew black frames over the opaque scene left (#3507, PLAYER-BLINKS on eb3e05d7: zoom
       // dark at +0.09..+0.17 s, 7 of 9 blinks, the outgoing take already scale-only). A render draws frame images.
-      // In the preview the scene left is not pushed: it stays at its own scale under the take coming in, as the blur
-      // and the crossfade leave it (0 and 1 blinks). Pushed from 1 to 1.35 it drew a dark frame at about +0.18 s whatever
-      // the take coming in did (#3507, PLAYER-BLINKS: zoom 6 of 8 blinks on 6d6de126 with the take coming in at 1.18,
-      // 10 of 11 on 8e4c73c4 at 1.04, offset 0.18 s on both). A render keeps the push.
-      if (!S.media) P.transform = `scale(${1 + 0.35 * e})`;
+      P.transform = `scale(${1 + 0.35 * e})`;
       N.transform = `scale(${1.18 - 0.18 * e})`; N.opacity = String(out3(p));
+      // Its take not yet on a frame from the boundary (`startFresh`), the scene coming in waits all but transparent.
+      if (S.media && next.sources.some((s) => s.fresh)) N.opacity = PRESHOW_ALPHA;
       if (!S.media) N.filter = `blur(${(1 - e) * 10}px)`;
       break;
     case 'blur':
