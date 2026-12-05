@@ -39,6 +39,7 @@ type Gate =
   | "deepInvestigation"
   | "videoStudio"
   | "dashboardStudio"
+  | "filigranExperience"
   | "evaluation"
   | "health";
 
@@ -50,6 +51,7 @@ const GATES: readonly Gate[] = [
   "deepInvestigation",
   "videoStudio",
   "dashboardStudio",
+  "filigranExperience",
   "evaluation",
   "health",
 ];
@@ -68,7 +70,7 @@ interface Reach {
    *  locked `unlicensed` on Community Edition only, open with AI off. */
   lock?: "ai" | "license";
   guard: Guard;
-  /** Listed in XTM One mode only: domain content of the XTM platforms (Intents, #445; CTEM cases, #1135). */
+  /** Listed in XTM One mode only: domain content of the XTM platforms (Intents, #445; CTEM cases, #1135; Filigran Experience, #3594). */
   xtmOneOnly?: true;
 }
 
@@ -127,6 +129,7 @@ const REACHABILITY: readonly Reach[] = [
   { to: "/users-and-groups/groups", roles: ADMIN, guard: "none" },
   { to: "/objects", roles: ADMIN, guard: "AdminRoute" },
   { to: "/logs", roles: ADMIN, guard: "AdminRoute" },
+  { to: "/filigran-experience", roles: ADMIN, gate: "filigranExperience", guard: "AdminRoute", xtmOneOnly: true },
   { to: "/settings", roles: ADMIN, guard: "AdminRoute" },
 ];
 
@@ -176,8 +179,8 @@ test("every role, mode, flag set and AI state reaches exactly the pages of the t
     for (const xtmOne of [false, true]) {
       for (const flagSet of FLAG_SETS) {
         for (const ai of AI_STATES) {
-          // `intents` and `ctemCases` follow the mode, as Sidebar.tsx and use-nav-group.ts set them.
-          const flags: NavFlags = { ...flagSet.gates, xtmOne, intents: xtmOne, ctemCases: xtmOne, aiEnabled: ai.aiEnabled, aiLicensed: ai.aiLicensed };
+          // `intents`, `ctemCases` and `filigranExperience` follow the mode, as Sidebar.tsx and use-nav-group.ts set them.
+          const flags: NavFlags = { ...flagSet.gates, filigranExperience: flagSet.gates.filigranExperience && xtmOne, xtmOne, intents: xtmOne, ctemCases: xtmOne, aiEnabled: ai.aiEnabled, aiLicensed: ai.aiLicensed };
           const combination = `${role}, ${xtmOne ? "XTM One" : "Copilot"} mode, ${flagSet.name}, ${ai.name}`;
           assert.deepEqual(actual(role, flags), expected(role, flags), combination);
           combinations += 1;
