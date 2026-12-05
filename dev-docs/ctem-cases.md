@@ -301,7 +301,12 @@ read keeps the newest reading per asset and product in SQL (a window on
 runs off the event loop (`patch_product_states`) and a joined asset shows its
 `OrganizationAsset.name`. No inventory asset joins while the issues name more
 assets than `MAX_ASSETS` (`more_assets` above 0): one past the cap would count
-twice.
+twice. The running versions of a patch case (so its per-device history,
+`fixed_in_inventory` and the auto resolve) follow the same newest reading
+(#3897, `read_running_versions(newest_reading=True)`, `_read_newest_versions`):
+an older source still listing the version before the upgrade no longer keeps a
+patched asset below the fix. A read cut at `MAX_INVENTORY_JOIN_ROWS` is partial
+and falls back to the grouped read, so it never answers a case fixed.
 
 - `versions`: one row per version of the case's product (its label, or vendor
   and product), the number of distinct assets running it and its sources, the
