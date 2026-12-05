@@ -568,6 +568,10 @@ export interface CtemCaseAffectedAsset {
   versions?: string[];
   sources?: string[];
   status?: "below_fixed" | "fixed" | "not_comparable";
+  /** Patch cases (#3885): the newest inventory reading the versions come from, its sources and sync date. */
+  version_reading?: { sources: string[]; synced_at: string } | null;
+  /** Patch cases (#3885): set when the issues do not name the asset and the inventory runs it below the fix. */
+  joined_from?: "inventory";
 }
 
 /** The assets of a case and where their versions come from: the asset inventory, or none yet. */
@@ -576,6 +580,11 @@ export interface CtemCaseAffectedAssets {
   asset_count: number;
   more_assets: number;
   version_source: "inventory" | "none";
+  /** Patch cases (#3885): assets still below the fix or not read, and assets read on the fix. Absent on an older API. */
+  exposed_count?: number;
+  fixed_count?: number;
+  /** Patch cases (#3885): inventory assets the issues do not name that joined the case. */
+  joined_count?: number;
 }
 
 export interface CtemCaseDetail extends CtemCaseSummary {
