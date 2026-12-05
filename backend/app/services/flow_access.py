@@ -46,6 +46,8 @@ from app.services.flow_catalog import (
     SOURCE_AGENTS,
     SOURCE_ASSIGNMENTS,
     SOURCE_CUSTOM_TOOLS,
+    SOURCE_DATASETS,
+    SOURCE_EVALUATIONS,
     SOURCE_EVENT_TYPES,
     SOURCE_FLEETS,
     SOURCE_FLOWS,
@@ -268,6 +270,19 @@ async def catalog_sources(
         report_templates = await search_containers(
             db, user_id=user.id, user_group_ids=user_group_ids, kind=REPORT_KIND
         )
+
+    # Evaluations and datasets are an administrator's (the Evaluation module):
+    # anyone else is offered none, whatever the bypass a tool passes.
+    evaluations: list = []
+    datasets: list = []
+    if user.is_admin and _want(SOURCE_EVALUATIONS, SOURCE_DATASETS):
+        from app.models.dataset import Dataset
+        from app.models.evaluation import Evaluation
+
+        if _want(SOURCE_EVALUATIONS):
+            evaluations = list((await db.execute(select(Evaluation).order_by(Evaluation.name))).scalars().all())
+        if _want(SOURCE_DATASETS):
+            datasets = list((await db.execute(select(Dataset).order_by(Dataset.name))).scalars().all())
 
     # Assignments carry no audience of their own — they inherit their agent's,
     # with the same admin bypass as the agents above.
@@ -576,6 +591,14 @@ async def catalog_sources(
                 "icon": "Boxes",
             }
             for f in fleets
+        ],
+        SOURCE_EVALUATIONS: [
+            {"value": str(e.id), "label": e.name, "description": _desc(e.description), "icon": "ChartBar"}
+            for e in evaluations
+        ],
+        SOURCE_DATASETS: [
+            {"value": str(d.id), "label": d.name, "description": _desc(getattr(d, "description", None)), "icon": "Database"}
+            for d in datasets
         ],
         SOURCE_REPORT_TEMPLATES: [
             {

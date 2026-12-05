@@ -56,6 +56,12 @@ TRAINING_ACTIVE_STATUSES: tuple[str, ...] = ("queued", "running")
 # What a metric row holds: a trainer log (train / eval / summary) or a GPU sample.
 TRAINING_METRIC_KINDS: tuple[str, ...] = ("train", "eval", "summary", "gpu")
 
+# The training plan (``dev-docs/training.md`` > Planning board): how urgent a
+# job is, lowest first, and the lowest held-out verdict that lets it be
+# delivered (``held_out.VERDICTS`` minus ``chaotic``, best first).
+TRAINING_PRIORITIES: tuple[str, ...] = ("low", "normal", "high", "urgent")
+TRAINING_ACCEPTANCE_VERDICTS: tuple[str, ...] = ("much_better", "better", "similar")
+
 
 def _now() -> datetime:
     return datetime.now(UTC)
@@ -132,6 +138,20 @@ class TrainingJob(Base):
     artifact: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     exit_code: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+    # The plan (``services/evaluation/training/plan.py``): what the job must
+    # achieve (the brief an agent delivering it reads), how urgent it is, when
+    # it may start (NULL: as soon as its runner is free), the lowest held-out
+    # verdict that delivers it (NULL: any completed training), when
+    # ``training_job.due`` was raised for that start, and its delivery (the
+    # adapter handed over, with a note: where it is served, what was decided).
+    objective: Mapped[str | None] = mapped_column(Text, nullable=True)
+    priority: Mapped[str] = mapped_column(String(10), nullable=False, default="normal", server_default="normal")
+    planned_start_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    acceptance_verdict: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    due_event_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    delivery_note: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

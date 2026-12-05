@@ -39,9 +39,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_current_runner, require_admin, require_agentic_ai
 from app.core.config import settings
 from app.core.database import get_db
-from app.core.utils import fit_copy_name
 from app.models.dataset import Dataset
-from app.models.evaluation import EvaluationRun
 from app.models.runner import Runner
 from app.models.training import TrainingComponent, TrainingJob, TrainingJobMetric
 from app.models.user import User
@@ -49,23 +47,17 @@ from app.services.audit import log_audit
 from app.services.evaluation.training import component as components
 from app.services.evaluation.training import held_out
 from app.services.evaluation.training import jobs as job_service
+from app.services.evaluation.training import plan as training_plan
 from app.services.evaluation.training.config import (
     TrainingConfigError,
     check_adapter,
     check_base_model,
-    check_method,
     check_scheduler,
     check_target_modules,
     check_target_parameters,
     resolve_hyperparameters,
 )
-from app.services.evaluation.training.data import (
-    DEFAULT_DPO_MAX_SCORE,
-    TrainingDataError,
-    build_rows,
-    freeze_split,
-    to_jsonl,
-)
+from app.services.evaluation.training.data import build_rows, to_jsonl
 
 router = APIRouter()
 runner_router = APIRouter()
@@ -96,6 +88,15 @@ class TrainingJobCreate(BaseModel):
     runner_id: uuid.UUID | None = None
     # Score the trained model on the held-out entries in this evaluation (#3873).
     evaluation_id: uuid.UUID | None = None
+    # The plan (dev-docs/training.md > Planning board).
+    objective: str | None = Field(default=None, max_length=5000)
+    priority: str | None = None
+    planned_start_at: str | None = None
+    acceptance_verdict: str | None = None
+
+
+class TrainingJobDeliver(BaseModel):
+    note: str | None = Field(default=None, max_length=5000)
 
 
 class TrainingJobUpdate(BaseModel):
@@ -110,6 +111,10 @@ class TrainingJobUpdate(BaseModel):
     hyperparameters: dict[str, Any] | None = None
     runner_id: uuid.UUID | None = None
     evaluation_id: uuid.UUID | None = None
+    objective: str | None = Field(default=None, max_length=5000)
+    priority: str | None = None
+    planned_start_at: str | None = None
+    acceptance_verdict: str | None = None
 
 
 class ComponentUpdate(BaseModel):
@@ -121,6 +126,15 @@ class ComponentUpdate(BaseModel):
 
 def _bad_request(exc: Exception) -> HTTPException:
     return HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
+
+
+def _service_error(exc: Exception) -> HTTPException:
+    """The HTTP answer of a jobs-service refusal."""
+    if isinstance(exc, job_service.TrainingNotFoundError):
+        return HTTPException(status_code=404, detail=str(exc))
+    if isinstance(exc, job_service.TrainingJobError):
+        return HTTPException(status_code=409, detail=str(exc))
+    return _bad_request(exc)
 
 
 async def _job(db: AsyncSession, job_id: uuid.UUID, *, lock: bool = False) -> TrainingJob:
@@ -142,23 +156,11 @@ async def _serialize(db: AsyncSession, job: TrainingJob) -> dict[str, Any]:
     }
 
 
-async def _ask_held_out_scoring(db: AsyncSession, job: TrainingJob, evaluation_id: uuid.UUID | None) -> None:
-    """Set the evaluation the job's held-out entries are scored in, or clear it."""
-    if evaluation_id is not None:
-        if not job.eval_entry_ids:
-            raise _bad_request(ValueError("The job holds no entry out: raise the held-out share to score it."))
-        try:
-            await held_out.check_evaluation(db, evaluation_id, job.dataset_id)
-        except held_out.HeldOutError as exc:
-            raise _bad_request(exc) from exc
-    held_out.ask(job, evaluation_id)
-
-
 async def _runner(db: AsyncSession, runner_id: uuid.UUID) -> Runner:
-    runner = await db.get(Runner, runner_id)
-    if runner is None or not runner.is_active:
-        raise HTTPException(status_code=404, detail="Runner not found")
-    return runner
+    try:
+        return await job_service.active_runner(db, runner_id)
+    except job_service.TrainingNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 def _require_runners() -> None:
@@ -175,79 +177,28 @@ async def list_jobs(user: User = Depends(require_admin), db: AsyncSession = Depe
     return [await _serialize(db, job) for job in jobs]
 
 
+@router.get("/plan")
+async def get_plan(
+    stage: list[str] | None = Query(default=None),
+    runner_id: uuid.UUID | None = None,
+    user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """The planning board: every job as a self-contained plan item, with the plan's vocabularies."""
+    return {
+        **training_plan.vocabularies(),
+        "items": await training_plan.load_plan(db, stages=stage, runner_id=runner_id),
+    }
+
+
 @router.post("/jobs", status_code=status.HTTP_201_CREATED)
 async def create_job(body: TrainingJobCreate, user: User = Depends(require_admin), db: AsyncSession = Depends(get_db),
     _agentic_gate: None = Depends(require_agentic_ai),
 ):
     try:
-        method = check_method(body.method)
-        base_model = check_base_model(body.base_model)
-        adapter = check_adapter(body.adapter)
-        scheduler = check_scheduler(body.lr_scheduler_type)
-        targets = check_target_modules(body.lora_target_modules)
-        target_parameters = check_target_parameters(body.lora_target_parameters)
-        hyperparameters = resolve_hyperparameters(body.hyperparameters)
-    except TrainingConfigError as exc:
-        raise _bad_request(exc) from exc
-    dataset = await db.scalar(select(Dataset).where(Dataset.id == body.dataset_id).with_for_update())
-    if dataset is None:
-        raise HTTPException(status_code=404, detail="Dataset not found")
-    if method == "dpo":
-        if body.source_run_id is None:
-            raise _bad_request(ValueError("A DPO job needs the evaluation run whose answers are rejected."))
-        run = await db.get(EvaluationRun, body.source_run_id)
-        if run is None:
-            raise HTTPException(status_code=404, detail="Evaluation run not found")
-    if body.runner_id is not None:
-        await _runner(db, body.runner_id)
-    try:
-        split = await freeze_split(db, dataset, body.eval_ratio, body.split_seed)
-    except TrainingDataError as exc:
-        raise _bad_request(exc) from exc
-    job = TrainingJob(
-        user_id=user.id,
-        name=body.name.strip(),
-        description=body.description,
-        status="draft",
-        method=method,
-        base_model=base_model,
-        adapter=adapter,
-        lr_scheduler_type=scheduler,
-        lora_target_modules=targets,
-        lora_target_parameters=target_parameters,
-        trust_remote_code=body.trust_remote_code,
-        hyperparameters=hyperparameters,
-        system_prompt=body.system_prompt,
-        dataset_id=dataset.id,
-        dataset_version=split.dataset_version,
-        dataset_family=dataset.family,
-        source_run_id=body.source_run_id,
-        dpo_max_score=(body.dpo_max_score if body.dpo_max_score is not None else DEFAULT_DPO_MAX_SCORE)
-        if method == "dpo"
-        else None,
-        eval_ratio=body.eval_ratio,
-        split_seed=body.split_seed,
-        train_entry_ids=split.train,
-        eval_entry_ids=split.eval,
-        runner_id=body.runner_id,
-    )
-    db.add(job)
-    await db.flush()
-    try:
-        job.train_rows = len(await build_rows(db, job, "train"))
-        job.eval_rows = len(await build_rows(db, job, "eval"))
-    except TrainingDataError as exc:
-        raise _bad_request(exc) from exc
-    if body.evaluation_id is not None:
-        await _ask_held_out_scoring(db, job, body.evaluation_id)
-    if job.train_rows == 0:
-        raise _bad_request(
-            ValueError(
-                "No training row: the run has no answer at or below the score ceiling."
-                if method == "dpo"
-                else "No training row."
-            )
-        )
+        job = await job_service.create_job(db, user.id, body.model_dump(exclude_unset=False))
+    except (job_service.TrainingJobInvalidError, job_service.TrainingNotFoundError) as exc:
+        raise _service_error(exc) from exc
     await log_audit(
         db,
         user=user,
@@ -255,20 +206,29 @@ async def create_job(body: TrainingJobCreate, user: User = Depends(require_admin
         entity_type="training_job",
         entity_id=str(job.id),
         entity_name=job.name,
-        summary=f"Created training job '{job.name}' ({method}, {base_model})",
+        summary=f"Created training job '{job.name}' ({job.method}, {job.base_model})",
     )
     await db.commit()
     await db.refresh(job)
+    await training_plan.publish(training_plan.EVENT_PLANNED, job)
     return await _serialize(db, job)
 
 
 @router.get("/jobs/{job_id}")
 async def get_job(job_id: uuid.UUID, user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
     job = await _job(db, job_id)
+    previous = job.status
     await job_service.reconcile(db, job)
     await db.commit()
     await db.refresh(job)
+    await training_plan.announce_status(job, previous)
     return await _serialize(db, job)
+
+
+@router.get("/jobs/{job_id}/plan")
+async def get_job_plan_item(job_id: uuid.UUID, user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
+    """One job as a self-contained plan item (what ``get_training_job`` serves an agent)."""
+    return await training_plan.plan_item(db, await _job(db, job_id))
 
 
 @router.patch("/jobs/{job_id}")
@@ -277,8 +237,10 @@ async def update_job(
 ):
     job = await _job(db, job_id, lock=True)
     fields = body.model_fields_set
-    if fields - {"name", "description"} and job.status != "draft":
+    if fields & job_service.DRAFT_ONLY_FIELDS and job.status != "draft":
         raise HTTPException(status_code=409, detail="Only a draft job's training settings can change.")
+    if fields & job_service.PLAN_FIELDS and job.delivered_at is not None:
+        raise HTTPException(status_code=409, detail="A delivered job's plan no longer changes.")
     try:
         if "name" in fields and body.name:
             job.name = body.name.strip()
@@ -304,8 +266,12 @@ async def update_job(
         if body.runner_id is not None:
             await _runner(db, body.runner_id)
         job.runner_id = body.runner_id
-    if "evaluation_id" in fields:
-        await _ask_held_out_scoring(db, job, body.evaluation_id)
+    try:
+        if "evaluation_id" in fields:
+            await job_service.set_held_out_scoring(db, job, body.evaluation_id)
+        job_service.apply_plan(job, {k: getattr(body, k) for k in fields & job_service.PLAN_FIELDS})
+    except job_service.TrainingJobInvalidError as exc:
+        raise _bad_request(exc) from exc
     await log_audit(
         db, user=user, action="update", entity_type="training_job", entity_id=str(job.id),
         entity_name=job.name, summary=f"Updated training job '{job.name}'",
@@ -335,6 +301,7 @@ async def start_job(job_id: uuid.UUID, user: User = Depends(require_admin), db: 
 ):
     _require_runners()
     job = await _job(db, job_id, lock=True)
+    previous = job.status
     try:
         await job_service.start_job(db, job, user.id)
     except job_service.TrainingJobError as exc:
@@ -346,12 +313,14 @@ async def start_job(job_id: uuid.UUID, user: User = Depends(require_admin), db: 
     )
     await db.commit()
     await db.refresh(job)
+    await training_plan.announce_status(job, previous)
     return await _serialize(db, job)
 
 
 @router.post("/jobs/{job_id}/cancel")
 async def cancel_job(job_id: uuid.UUID, user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
     job = await _job(db, job_id, lock=True)
+    previous = job.status
     try:
         await job_service.cancel_job(db, job, user.id)
     except job_service.TrainingJobError as exc:
@@ -362,6 +331,30 @@ async def cancel_job(job_id: uuid.UUID, user: User = Depends(require_admin), db:
     )
     await db.commit()
     await db.refresh(job)
+    await training_plan.announce_status(job, previous)
+    return await _serialize(db, job)
+
+
+@router.post("/jobs/{job_id}/deliver")
+async def deliver_job(
+    job_id: uuid.UUID,
+    body: TrainingJobDeliver,
+    user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Mark a completed job delivered: its adapter handed over, with a note (where it is served, what was decided)."""
+    job = await _job(db, job_id, lock=True)
+    try:
+        job_service.deliver_job(job, body.note)
+    except (job_service.TrainingJobError, job_service.TrainingJobInvalidError) as exc:
+        raise _service_error(exc) from exc
+    await log_audit(
+        db, user=user, action="update", entity_type="training_job", entity_id=str(job.id),
+        entity_name=job.name, summary=f"Delivered training job '{job.name}'",
+    )
+    await db.commit()
+    await db.refresh(job)
+    await training_plan.publish(training_plan.EVENT_DELIVERED, job)
     return await _serialize(db, job)
 
 
@@ -369,25 +362,9 @@ async def cancel_job(job_id: uuid.UUID, user: User = Depends(require_admin), db:
 async def duplicate_job(job_id: uuid.UUID, user: User = Depends(require_admin), db: AsyncSession = Depends(get_db),
     _agentic_gate: None = Depends(require_agentic_ai),
 ):
-    """A new draft with the same settings and the same frozen split."""
+    """A new draft with the same settings, the same frozen split and the same plan (not its delivery)."""
     source = await _job(db, job_id)
-    copy = TrainingJob(
-        user_id=user.id,
-        name=fit_copy_name(source.name, TrainingJob.__table__.c.name, suffix=" (copy)"),
-        description=source.description,
-        status="draft",
-        **{
-            field: getattr(source, field)
-            for field in (
-                "method", "base_model", "adapter", "lr_scheduler_type", "lora_target_modules",
-                "lora_target_parameters", "trust_remote_code",
-                "hyperparameters", "system_prompt", "dataset_id", "dataset_version", "dataset_family",
-                "source_run_id", "dpo_max_score", "eval_ratio", "split_seed", "train_entry_ids",
-                "eval_entry_ids", "train_rows", "eval_rows", "runner_id",
-            )
-        },
-    )
-    held_out.ask(copy, source.evaluation_id)
+    copy = job_service.duplicate_job(source, user.id)
     db.add(copy)
     await db.flush()
     await log_audit(
@@ -396,6 +373,7 @@ async def duplicate_job(job_id: uuid.UUID, user: User = Depends(require_admin), 
     )
     await db.commit()
     await db.refresh(copy)
+    await training_plan.publish(training_plan.EVENT_PLANNED, copy)
     return await _serialize(db, copy)
 
 
@@ -562,8 +540,10 @@ async def report_job_events(
 ):
     _require_runners()
     job = await _runner_job(db, runner, job_id, lock=True)
+    previous = job.status
     staged = await job_service.ingest_report(db, job, body)
     await db.commit()
+    await training_plan.announce_status(job, previous)
     if staged:
         from app.services.orchestration_engine import notify_orchestration_wake
 

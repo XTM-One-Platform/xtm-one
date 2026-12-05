@@ -34,6 +34,7 @@ import { SearchableSelect, type SelectOption } from "@/components/ui/searchable-
 import { StatCard } from "@/components/ui/stat-card";
 import { useToast } from "@/components/ui/toast";
 import { HeldOutScoringCards } from "@/components/evaluation/training/HeldOutScoringCards";
+import { TrainingPlanCard } from "@/components/evaluation/training/TrainingPlanCard";
 import { TrainingMetricChart } from "@/components/evaluation/training/TrainingMetricChart";
 import { glyph } from "@/components/evaluation/training/glyph";
 import { vllmServeCommand } from "@/components/evaluation/training/vllmServeCommand";
@@ -361,6 +362,8 @@ export default function EvaluationTrainingJob() {
           </div>
         </CardContent>
       </Card>
+
+      <TrainingPlanCard jobId={job.id} />
 
       <HeldOutScoringCards scoring={job.held_out_scoring} />
 

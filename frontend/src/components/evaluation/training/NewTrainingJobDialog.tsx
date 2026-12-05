@@ -37,7 +37,9 @@ import { useSearchRuns } from "@/hooks/api/useEvaluationApi";
 import { useCreateTrainingJob, useTrainerRunners, useTrainingEvaluations } from "@/hooks/api/useTrainingApi";
 import { useFormatter } from "@/i18n";
 import { formatShortDateTime } from "@/lib/utils";
-import type { TrainingAdapter, TrainingMethod } from "@/types";
+import { HELD_OUT_VERDICT_LABEL } from "@/lib/evaluation-training";
+import type { TrainingAdapter, TrainingMethod, TrainingPriority } from "@/types";
+import { PLAN_ACCEPTANCE_OPTIONS, PLAN_PRIORITIES, PLAN_PRIORITY_LABEL, plannedStartIso, type PlanAcceptanceOption } from "./plan";
 
 /** The hyper-parameter labels the form shows. @i18n-keys */
 const FIELD_LABELS = {
@@ -114,6 +116,11 @@ export function NewTrainingJobDialog({ open, onOpenChange }: { open: boolean; on
   const [trustRemoteCode, setTrustRemoteCode] = useState(false);
   const [scoreHeldOut, setScoreHeldOut] = useState(false);
   const [evaluationId, setEvaluationId] = useState("");
+  // The plan (dev-docs/training.md > Planning board).
+  const [objective, setObjective] = useState("");
+  const [priority, setPriority] = useState<TrainingPriority>("normal");
+  const [plannedStart, setPlannedStart] = useState("");
+  const [acceptance, setAcceptance] = useState<PlanAcceptanceOption>("any");
 
   const dataset = datasets?.find((d) => d.id === datasetId);
   const runs = useSearchRuns({ dataset_version: null, limit: 200 }, open && method === "dpo");
@@ -194,6 +201,10 @@ export function NewTrainingJobDialog({ open, onOpenChange }: { open: boolean; on
         lora_target_parameters: names(targetParameters),
         trust_remote_code: trustRemoteCode,
         evaluation_id: scoring ? evaluationId : null,
+        objective: objective.trim() || null,
+        priority,
+        planned_start_at: plannedStartIso(plannedStart),
+        acceptance_verdict: acceptance === "any" ? null : acceptance,
       },
       {
         onSuccess: (job) => {
@@ -402,6 +413,66 @@ export function NewTrainingJobDialog({ open, onOpenChange }: { open: boolean; on
               className="w-full"
             />
           </div>
+          <fieldset className="space-y-2">
+            <legend className="content-compact font-semibold text-default-primary">{t_i18n("Plan")}</legend>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div className="space-y-1.5 sm:col-span-3">
+                <Label htmlFor="training-objective">{t_i18n("Objective (optional)")}</Label>
+                <Textarea
+                  id="training-objective"
+                  rows={2}
+                  value={objective}
+                  onChange={(e) => setObjective(e.target.value)}
+                  placeholder={t_i18n("What the training must achieve, read by whoever delivers it")}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>{t_i18n("Priority")}</Label>
+                <Select value={priority} onValueChange={(v) => setPriority(v as TrainingPriority)}>
+                  <SelectTrigger className="w-full" aria-label={t_i18n("Priority")}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {PLAN_PRIORITIES.map((p) => (
+                      <SelectItem key={p} value={p}>
+                        {t_i18n(PLAN_PRIORITY_LABEL[p])}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="training-planned-start">{t_i18n("Planned start (optional)")}</Label>
+                <Input
+                  id="training-planned-start"
+                  aria-label={t_i18n("Planned start (optional)")}
+                  type="datetime-local"
+                  value={plannedStart}
+                  onChange={(e) => setPlannedStart(e.target.value)}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>{t_i18n("Delivered when")}</Label>
+                <Select value={acceptance} onValueChange={(v) => setAcceptance(v as PlanAcceptanceOption)}>
+                  <SelectTrigger className="w-full" aria-label={t_i18n("Delivered when")}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {PLAN_ACCEPTANCE_OPTIONS.map((option) => (
+                      <SelectItem key={option} value={option}>
+                        {option === "any"
+                          ? t_i18n("The training completes")
+                          : t_i18n("Held-out verdict at least: {verdict}", { verdict: t_i18n(HELD_OUT_VERDICT_LABEL[option]) })}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+            <p className="content-compact text-default-secondary">
+              {t_i18n("The planning board shows the job with its plan; at its planned start, the training_job.due event wakes the agents and flows that deliver the board.")}
+            </p>
+          </fieldset>
         </DialogBody>
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>
