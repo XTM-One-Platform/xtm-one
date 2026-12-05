@@ -131,6 +131,31 @@ async def ctem_mcp_read_tools(db: Any, user: Any) -> tuple[list[ToolDefinition],
     return [d for d in defs if d.name in CTEM_MCP_READ_TOOLS], executor
 
 
+#: The CTEM administrator tools ``/mcp/xtm`` offers an administrator (#3946): run a pass, read its outcomes.
+CTEM_MCP_ADMIN_TOOLS: tuple[str, ...] = ("run_ctem_pass", "get_ctem_pass_outcomes")
+
+
+def ctem_mcp_admin_tools(user_id: str) -> tuple[list[ToolDefinition], CallableToolExecutor] | None:
+    """The CTEM pass tools of ``/mcp/xtm`` acting for *user_id* in XTM One mode (#3946), else ``None``.
+
+    An administrator's agent of another instance runs the attack-surface pass
+    after configuring a provider, instead of asking a CTEM agent over A2A.
+    The executor (``ctem_admin._admin``) re-reads the administrator check at
+    each call and refuses anyone else; every other administrator function is
+    left out.
+    """
+    from app.core.config import settings
+
+    from .ctem_admin import build_ctem_admin_tools
+
+    if settings.is_copilot_like:
+        return None
+    defs, executor = build_ctem_admin_tools(user_id=user_id)
+    for name in {d.name for d in defs} - set(CTEM_MCP_ADMIN_TOOLS):
+        executor.unregister(name)
+    return [d for d in defs if d.name in CTEM_MCP_ADMIN_TOOLS], executor
+
+
 def _dump(payload: dict[str, Any]) -> str:
     return json.dumps(payload, ensure_ascii=False, default=str)
 
