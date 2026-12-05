@@ -2996,9 +2996,17 @@ function applyTransition(prev, next, sc, t) {
       // In the preview the scene coming in is not blurred either, for the same reason: its take starts playing at the
       // boundary, and blurred it drew black frames over the opaque scene left (#3507, PLAYER-BLINKS on eb3e05d7: zoom
       // dark at +0.09..+0.17 s, 7 of 9 blinks, the outgoing take already scale-only). A render draws frame images.
+      // In the preview the scene left is not scaled either and the one coming in ramps linearly to DISSOLVE_MAX, as the
+      // blur does: with the scene left scaling up under an incoming layer on the steep out3 ramp, the stage drew a flat
+      // frame at +0.07..+0.12 s on every head (#3507, PLAYER-BLINKS on 6d6de126: zoom flat at +0.082..+0.100 s, 6 of 8
+      // blinks, while the incoming take presented its first frame at +0.015 s), and the blur, drawn this way, blinks no more.
+      if (S.media) {
+        N.opacity = String(DISSOLVE_MAX * p); N.transform = `scale(${1.18 - 0.18 * e})`;
+        break;
+      }
       P.transform = `scale(${1 + 0.35 * e})`;
       N.transform = `scale(${1.18 - 0.18 * e})`; N.opacity = String(out3(p));
-      if (!S.media) N.filter = `blur(${(1 - e) * 10}px)`;
+      N.filter = `blur(${(1 - e) * 10}px)`;
       break;
     case 'blur':
       // In the preview neither layer is blurred and the scene left stays opaque under the one coming in, as the dissolve
