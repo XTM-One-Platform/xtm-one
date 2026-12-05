@@ -95,6 +95,7 @@ async def test_404_failure_redacts_token_from_url_in_warning(caplog):
 
     with (
         patch("app.core.database.release_db_connection_before_loop", new_callable=AsyncMock),
+        patch("app.services.skill_versioning.version_skill_if_changed", new_callable=AsyncMock),
         patch("httpx.AsyncClient", return_value=mock_client),
         caplog.at_level(logging.WARNING, logger="app.services.autonomous"),
     ):
@@ -141,6 +142,7 @@ async def test_network_error_redacts_token_from_url_in_warning(caplog):
 
     with (
         patch("app.core.database.release_db_connection_before_loop", new_callable=AsyncMock),
+        patch("app.services.skill_versioning.version_skill_if_changed", new_callable=AsyncMock),
         patch("httpx.AsyncClient", return_value=mock_client),
         caplog.at_level(logging.WARNING, logger="app.services.autonomous"),
     ):
@@ -180,6 +182,7 @@ async def test_successful_refresh_redacts_token_from_url_in_debug(caplog):
 
     with (
         patch("app.core.database.release_db_connection_before_loop", new_callable=AsyncMock),
+        patch("app.services.skill_versioning.version_skill_if_changed", new_callable=AsyncMock),
         patch("httpx.AsyncClient", return_value=mock_client),
         caplog.at_level(logging.DEBUG, logger="app.services.autonomous"),
     ):
@@ -220,6 +223,7 @@ async def test_404_failure_logs_path_when_no_token(caplog):
 
     with (
         patch("app.core.database.release_db_connection_before_loop", new_callable=AsyncMock),
+        patch("app.services.skill_versioning.version_skill_if_changed", new_callable=AsyncMock),
         patch("httpx.AsyncClient", return_value=mock_client),
         caplog.at_level(logging.WARNING, logger="app.services.autonomous"),
     ):
@@ -260,6 +264,7 @@ async def test_404_increments_refresh_failure_count(caplog):
 
     with (
         patch("app.core.database.release_db_connection_before_loop", new_callable=AsyncMock),
+        patch("app.services.skill_versioning.version_skill_if_changed", new_callable=AsyncMock),
         patch("httpx.AsyncClient", return_value=mock_client),
         caplog.at_level(logging.WARNING, logger="app.services.autonomous"),
     ):
@@ -292,6 +297,7 @@ async def test_404_at_threshold_logs_quarantine_error(caplog):
 
     with (
         patch("app.core.database.release_db_connection_before_loop", new_callable=AsyncMock),
+        patch("app.services.skill_versioning.version_skill_if_changed", new_callable=AsyncMock),
         patch("httpx.AsyncClient", return_value=mock_client),
         # Default threshold is 3 — keep it at 3 for this test.
         patch("app.core.config.settings.skill_refresh_quarantine_threshold", 3),
@@ -325,6 +331,7 @@ async def test_successful_refresh_resets_failure_count():
 
     with (
         patch("app.core.database.release_db_connection_before_loop", new_callable=AsyncMock),
+        patch("app.services.skill_versioning.version_skill_if_changed", new_callable=AsyncMock),
         patch("httpx.AsyncClient", return_value=mock_client),
     ):
         await _refresh_stale_skills(db)
@@ -357,6 +364,7 @@ async def test_5xx_does_not_change_failure_count():
 
     with (
         patch("app.core.database.release_db_connection_before_loop", new_callable=AsyncMock),
+        patch("app.services.skill_versioning.version_skill_if_changed", new_callable=AsyncMock),
         patch("httpx.AsyncClient", return_value=mock_client),
     ):
         await _refresh_stale_skills(db)
@@ -389,6 +397,7 @@ async def test_429_does_not_change_failure_count():
 
     with (
         patch("app.core.database.release_db_connection_before_loop", new_callable=AsyncMock),
+        patch("app.services.skill_versioning.version_skill_if_changed", new_callable=AsyncMock),
         patch("httpx.AsyncClient", return_value=mock_client),
     ):
         await _refresh_stale_skills(db)
@@ -419,6 +428,7 @@ async def test_network_error_does_not_change_failure_count():
 
     with (
         patch("app.core.database.release_db_connection_before_loop", new_callable=AsyncMock),
+        patch("app.services.skill_versioning.version_skill_if_changed", new_callable=AsyncMock),
         patch("httpx.AsyncClient", return_value=mock_client),
     ):
         await _refresh_stale_skills(db)

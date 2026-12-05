@@ -80,6 +80,7 @@ from app.services.builtin_allowed_tools import with_implicit_scope
 from app.services.builtin_customer_layer import seed_keeps_field, seed_keeps_model
 from app.services.builtin_tool_aliases import canonical_builtin_selection, platform_scoped_groups
 from app.services.kb_helpers import bump_kb_revision, reset_changed_document
+from app.services.skill_versioning import version_skill_if_changed
 
 logger = logging.getLogger(__name__)
 
@@ -1688,6 +1689,9 @@ async def seed_builtin_skills(
                 existing.user_id = owner_id
             _sync_skill_fields(existing, skill_data)
             existing.tags = tags_with_slug
+            await version_skill_if_changed(
+                db, existing, author_id=None, commit_message="Built-in skill updated"
+            )
             if _declares_resources(skill_data):
                 await _sync_skill_resources(db, existing, skill_data)
             continue
@@ -1706,6 +1710,9 @@ async def seed_builtin_skills(
         )
         db.add(skill)
         await db.flush()
+        await version_skill_if_changed(
+            db, skill, author_id=None, commit_message="Initial version"
+        )
         if _declares_resources(skill_data):
             await _sync_skill_resources(db, skill, skill_data)
         slug_to_skill[slug] = skill

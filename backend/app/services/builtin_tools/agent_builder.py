@@ -10667,6 +10667,12 @@ def build_agent_builder_tool(
             )
             _db.add(skill)
             try:
+                from app.services.skill_versioning import version_skill_if_changed
+
+                await _db.flush()
+                await version_skill_if_changed(
+                    _db, skill, author_id=uid, commit_message="Initial version"
+                )
                 await _db.commit()
             except Exception:
                 logger.exception(
