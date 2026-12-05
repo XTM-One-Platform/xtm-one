@@ -3456,13 +3456,18 @@ window.__xtm = {
   },
   // The preview's master clock, playing: the output time the picture on screen shows, read off the video of the
   // newest scene on screen that plays one (it is what the eye follows); null where none plays (a card, a still).
+  // A take still `fresh` (`startFresh`: started at its boundary, no frame of it presented yet) is not what the eye
+  // follows: the scene it comes in under shows meanwhile, so the clock reads that one (#3507, PLAYER-METRICS on
+  // e0b9bbd2, the first gate with the first-frame hold: voice and bed drift up to 0.146 and 0.175 s, the cases over
+  // 0.1 s peaking at 2.08..2.48 s, just past the first transition). Where no other take plays, the wall clock carries on.
   clock() {
     if (!S.media || !S.playing) return null;
     for (const i of [...(S.active || [])].reverse()) {
       const b = S.built.get(i);
       for (const source of (b ? b.sources : [])) {
         const video = source.video;
-        if (!source.scene || !source.active || source.covers.length || video.paused || video.seeking || video.readyState < 2) continue;
+        if (!source.scene || !source.active || source.covers.length || source.fresh) continue;
+        if (video.paused || video.seeking || video.readyState < 2) continue;
         const t = outputTime(source, S.T);
         if (Number.isFinite(t)) return t;
       }
