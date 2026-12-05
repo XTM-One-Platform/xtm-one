@@ -2992,8 +2992,12 @@ function applyTransition(prev, next, sc, t) {
       // a blur put on the layer of a playing take moves it off its video plane for the frames that follow, drawn
       // black (#3507, PLAYER-BLINKS on a80ecd3c: zoom dark at +0.08..+0.16 s, 7 of 9 blinks). The `.layer` never
       // declares `will-change: filter`: on 23889d4d it darkened every transition, cuts included, at +0.7 s (#3507).
+      // In the preview the scene coming in is not blurred either, for the same reason: its take starts playing at the
+      // boundary, and blurred it drew black frames over the opaque scene left (#3507, PLAYER-BLINKS on eb3e05d7: zoom
+      // dark at +0.09..+0.17 s, 7 of 9 blinks, the outgoing take already scale-only). A render draws frame images.
       P.transform = `scale(${1 + 0.35 * e})`;
-      N.transform = `scale(${1.18 - 0.18 * e})`; N.filter = `blur(${(1 - e) * 10}px)`; N.opacity = String(out3(p));
+      N.transform = `scale(${1.18 - 0.18 * e})`; N.opacity = String(out3(p));
+      if (!S.media) N.filter = `blur(${(1 - e) * 10}px)`;
       break;
     case 'blur':
       P.filter = `blur(${e * 14}px)`; P.opacity = String(1 - e);
