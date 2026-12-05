@@ -11,7 +11,7 @@
 # distributed under the License is distributed on an "AS IS" BASIS,
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 
-"""The trainer's pure modules: events, configuration, data and metrics."""
+"""The trainer's pure modules: events, configuration, data, metrics and the preflight checks."""
 
 import io
 import json
@@ -23,6 +23,7 @@ from xtm_one_trainer.config import ConfigError, parse_config, resolve_hyperparam
 from xtm_one_trainer.data import DataError, read_rows
 from xtm_one_trainer.events import EVENT_PREFIX, emit, format_event, parse_event
 from xtm_one_trainer.metrics import build_metric, log_kind
+from xtm_one_trainer.preflight import cuda_version_problem, gpu_operation_problem
 
 
 def test_an_event_round_trips_and_non_finite_numbers_become_null():
@@ -333,3 +334,64 @@ def test_the_reasoning_before_an_answer_is_not_scored(text, expected):
     from xtm_one_trainer import answers
 
     assert answers.without_reasoning(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("build", "driver", "refused"),
+    [
+        ("13.5", "13.0", False),  # minor version compatibility
+        ("13.0", "13.0", False),
+        ("12.8", "13.0", False),
+        ("13.0", "12.9", True),
+        (None, "13.0", False),
+        ("13.5", None, False),
+    ],
+)
+def test_the_driver_is_refused_only_for_an_older_cuda_major_version(build, driver, refused):
+    problem = cuda_version_problem(build, driver)
+    assert (problem is not None) is refused
+    if refused:
+        assert "update the NVIDIA driver" in problem
+
+
+class _FakeTensor:
+    def __init__(self, value):
+        self.value = value
+
+    def __matmul__(self, other):
+        return _FakeTensor(self.value * other.value * 64)
+
+    def float(self):
+        return self
+
+    def sum(self):
+        return _FakeTensor(self.value * 64 * 64)
+
+    def item(self):
+        return self.value
+
+
+class _FakeTorch:
+    bfloat16 = "bf16"
+
+    def __init__(self, fail=None, scale=1.0):
+        self.fail = fail
+        self.scale = scale
+        self.cuda = self
+
+    def ones(self, shape, device, dtype):
+        if self.fail:
+            raise RuntimeError(self.fail)
+        return _FakeTensor(self.scale)
+
+    def synchronize(self):
+        pass
+
+
+def test_a_gpu_whose_cuda_operation_runs_passes():
+    assert gpu_operation_problem(_FakeTorch()) is None
+
+
+def test_a_gpu_whose_cuda_operation_fails_or_is_wrong_is_refused():
+    assert "fails on the GPU: no kernel image" in gpu_operation_problem(_FakeTorch(fail="no kernel image"))
+    assert "wrong result" in gpu_operation_problem(_FakeTorch(scale=0.5))
