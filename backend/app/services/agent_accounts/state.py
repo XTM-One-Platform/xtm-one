@@ -395,6 +395,74 @@ async def clear_synced(account_id: str) -> None:
         logger.debug("Could not clear an agent account sync marker", exc_info=True)
 
 
+#: How long a presence set (or cleared) on the platform stands before a sync
+#: sets it again: well inside the platform's own session (Teams: 4 hours).
+PRESENCE_REFRESH_SECONDS = 30 * 60
+PRESENCE_REFUSED_DETAIL_CHARS = 600
+
+
+async def presence_refresh_due(account_id: str, wanted: bool) -> bool:
+    """Whether the account's presence must be set (*wanted*, none set lately) or cleared (one set).
+
+    Without Redis an account that wants it is set at every sync, one that does
+    not is left: the platform's own session expires by itself.
+    """
+    redis = await _redis()
+    if redis is None:
+        return wanted
+    try:
+        shown = bool(await redis.exists(_key("presence", account_id)))
+    except Exception:
+        return wanted
+    return wanted != shown
+
+
+async def mark_presence(account_id: str, shown: bool) -> None:
+    """Record that the account's presence was set (refreshed after ``PRESENCE_REFRESH_SECONDS``) or cleared."""
+    redis = await _redis()
+    if redis is None:
+        return
+    try:
+        if shown:
+            await redis.set(_key("presence", account_id), "1", ex=PRESENCE_REFRESH_SECONDS)
+        else:
+            await redis.delete(_key("presence", account_id))
+    except Exception:
+        logger.debug("Could not record an agent account presence", exc_info=True)
+
+
+async def note_presence_refused(account_id: str, detail: str | None) -> None:
+    """Keep the platform's refusal of the presence until the next attempt (``None``: it succeeded)."""
+    redis = await _redis()
+    if redis is None:
+        return
+    try:
+        if detail is None:
+            await redis.delete(_key("presence_refused", account_id))
+        else:
+            await redis.set(
+                _key("presence_refused", account_id),
+                detail[:PRESENCE_REFUSED_DETAIL_CHARS] or "refused",
+                ex=PRESENCE_REFRESH_SECONDS * 2,
+            )
+    except Exception:
+        logger.debug("Could not record a refused agent account presence", exc_info=True)
+
+
+async def presence_refused(account_id: str) -> str | None:
+    """The platform's words when it refused the account's presence lately, or ``None``."""
+    redis = await _redis()
+    if redis is None:
+        return None
+    try:
+        raw = await redis.get(_key("presence_refused", account_id))
+    except Exception:
+        return None
+    if raw is None:
+        return None
+    return raw.decode() if isinstance(raw, bytes) else str(raw)
+
+
 #: The sorted set of channel threads read for their follow-ups, scored by due time.
 FOLLOWED_THREADS_KEY = "agent_account:followed_threads"
 #: How often a followed thread is read.

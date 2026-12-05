@@ -37,6 +37,9 @@ match, and the answers posted there are checked periodically instead
 
 from __future__ import annotations
 
+import base64
+import binascii
+import json
 import logging
 import mimetypes
 import re
@@ -122,6 +125,14 @@ CHANGE_WITH_REACTIONS = "created,updated"
 #: The delegated permissions the subscriptions need, as an Entra ID administrator grants them.
 CHAT_PERMISSION = "Chat.Read"
 CHANNEL_PERMISSION = "ChannelMessage.Read.All"
+#: The delegated permission that lets the account show itself available (#3877).
+PRESENCE_PERMISSION = "Presence.ReadWrite"
+#: How long the presence the account sets lasts at Teams: the application's
+#: session and the preferred presence alike, so a platform that stops
+#: refreshing it (account disabled while the platform was down) never leaves
+#: the account Available for longer. Refreshed every
+#: ``state.PRESENCE_REFRESH_SECONDS``, well inside it.
+PRESENCE_EXPIRATION = "PT1H"
 
 
 _chats = _TTLCache()
@@ -249,6 +260,27 @@ def _message_attachments(msg: dict, route: dict[str, Any]) -> tuple[AccountAttac
 _BODY_TAG = re.compile(r"<\s*([A-Za-z][A-Za-z0-9:-]*)")
 
 
+def token_application_id(token: str) -> str:
+    """The application a Graph access token was issued to (``appid``, or v2.0's ``azp``).
+
+    Read, never verified: it only names the presence session Teams expects
+    (``sessionId`` must be the calling application's id); the token itself
+    is checked by Graph on the call.
+    """
+    parts = token.split(".")
+    if len(parts) == 3:
+        payload = parts[1] + "=" * (-len(parts[1]) % 4)
+        try:
+            claims = json.loads(base64.urlsafe_b64decode(payload))
+        except (binascii.Error, ValueError):
+            claims = None
+        if isinstance(claims, dict):
+            app_id = claims.get("appid") or claims.get("azp")
+            if isinstance(app_id, str) and app_id:
+                return app_id
+    raise ProviderError("The account's token does not name the Microsoft application it was issued to.")
+
+
 def message_shape(msg: dict) -> str:
     """What an empty-looking message is made of, without its content: for the log.
 
@@ -310,15 +342,66 @@ class MicrosoftTeamsProvider(MicrosoftGraphProvider):
     platform = "teams"
     capabilities = ProviderCapabilities(
         direct=True, group=True, channel=True, push=True, poll=True, reactions=True, threads=True,
-        verified_sender=True,
+        verified_sender=True, presence=True,
     )
     subscription_lifetime_minutes = SUBSCRIPTION_MINUTES
+    presence_permission = PRESENCE_PERMISSION
     reply_mention_hint = (
         "To mention a member of this conversation, write @ and their full name as Teams shows it "
         "(@Jane Doe), their email (@jane.doe@example.com) or, when no one else shares it, their "
         "first name (@Jane): it becomes a real mention. A name that matches nobody, or several "
         "people, stays plain text."
     )
+
+    # -- presence -----------------------------------------------------------
+
+    def _presence_url(self, session: ProviderSession, action: str) -> str:
+        if not session.account_external_id:
+            raise ProviderError("The account's Microsoft id is not known yet.")
+        return f"{GRAPH}/users/{_segment(session.account_external_id, 'user id')}/presence/{action}"
+
+    async def set_presence(self, session: ProviderSession) -> None:
+        """Show the account Available in Teams, with no Teams client signed in.
+
+        ``setPresence`` opens the application's presence session (without one,
+        or a client, the account reads Offline); an Available session fades to
+        Away after five idle minutes, so the preferred presence, which wins
+        over every session state, holds it Available. Both last
+        ``PRESENCE_EXPIRATION``. Delegated ``Presence.ReadWrite``.
+        """
+        await self._call(
+            session,
+            "POST",
+            self._presence_url(session, "setPresence"),
+            payload={
+                "sessionId": token_application_id(session.headers["Authorization"].removeprefix("Bearer ")),
+                "availability": "Available",
+                "activity": "Available",
+                "expirationDuration": PRESENCE_EXPIRATION,
+            },
+        )
+        await self._call(
+            session,
+            "POST",
+            self._presence_url(session, "setUserPreferredPresence"),
+            payload={"availability": "Available", "activity": "Available", "expirationDuration": PRESENCE_EXPIRATION},
+        )
+
+    async def clear_presence(self, session: ProviderSession) -> None:
+        """Drop the preferred presence and the application's session: the account reads as Teams says again.
+
+        A session already gone (404) is not an error.
+        """
+        await self._call(
+            session, "POST", self._presence_url(session, "clearUserPreferredPresence"), payload={}, allow_missing=True
+        )
+        await self._call(
+            session,
+            "POST",
+            self._presence_url(session, "clearPresence"),
+            payload={"sessionId": token_application_id(session.headers["Authorization"].removeprefix("Bearer "))},
+            allow_missing=True,
+        )
 
     # -- names --------------------------------------------------------------
 

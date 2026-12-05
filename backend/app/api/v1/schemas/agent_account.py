@@ -61,6 +61,9 @@ class AgentAccountWrite(BaseModel):
     reaction_feedback: ReactionFeedbackConfig | None = None
     #: Notify the owner of each reply the account posts on its own.
     notify_on_send: bool | None = None
+    #: Show the account available on its platform while enabled and inside its
+    #: active hours (Teams presence); unset: on for an AI user, off for a delegate.
+    show_presence: bool | None = None
     #: What a mailbox files on each email the agent triaged; normalized
     #: by ``triage.normalize_mailbox_actions`` (400 on a fault).
     mailbox_actions: dict[str, Any] | None = None
@@ -153,6 +156,8 @@ class AgentAccountResponse(BaseModel):
     #: The setting in effect, the defaults when the account never set one.
     reaction_feedback: dict[str, Any]
     notify_on_send: bool = True
+    #: Whether the account shows itself available (its setting, else its mode's default).
+    show_presence: bool = False
     #: The mailbox actions in effect, the defaults when never set; read on a mailbox only.
     mailbox_actions: dict[str, Any]
     #: Where the signature of its replies comes from.
