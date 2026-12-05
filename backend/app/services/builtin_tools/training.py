@@ -52,43 +52,31 @@ TRAINING_TOOL_NAMES: frozenset[str] = frozenset(
 )
 
 _PLAN_PROPERTIES: dict[str, Any] = {
-    "objective": {
-        "type": "string",
-        "description": "What the training must achieve, read by whoever delivers it (the brief).",
-    },
+    "objective": {"type": "string", "description": "The brief."},
     "priority": {"type": "string", "enum": ["low", "normal", "high", "urgent"]},
-    "planned_start_at": {
-        "type": "string",
-        "description": (
-            "When the job may start, ISO 8601 with its offset (2026-12-06T22:00:00Z); empty: as soon as its "
-            "runner is free. training_job.due is raised then."
-        ),
-    },
+    "planned_start_at": {"type": "string", "description": "ISO 8601 with offset; empty: when its runner is free."},
     "acceptance_verdict": {
         "type": "string",
         "enum": ["much_better", "better", "similar", ""],
-        "description": "The lowest held-out verdict that delivers the job; empty: any completed training.",
+        "description": "Lowest held-out verdict that delivers it.",
     },
 }
 
 
 def _definitions() -> list[ToolDefinition]:
-    job_id = {"type": "string", "description": "Training job UUID."}
+    job_id = {"type": "string"}
+    only_job = {"type": "object", "properties": {"job_id": job_id}, "required": ["job_id"]}
     return [
         ToolDefinition(
             name="list_training_plan",
             source="builtin:platform",
-            description=(
-                "Read the Training planning board: every training job as a plan item (stage, priority, planned "
-                f"start, model, data, runner and its GPUs, verdict, next action), most urgent first. Stages: "
-                f"{', '.join(STAGES)}. Administrators only."
-            ),
+            description="The Training planning board: every job as a plan item, most urgent first.",
             input_schema={
                 "type": "object",
                 "properties": {
                     "stages": {"type": "array", "items": {"type": "string", "enum": list(STAGES)}},
-                    "runner_id": {"type": "string", "description": "Only the jobs of this runner."},
-                    "limit": {"type": "integer", "default": 50},
+                    "runner_id": {"type": "string"},
+                    "limit": {"type": "integer"},
                 },
             },
         ),
@@ -96,48 +84,37 @@ def _definitions() -> list[ToolDefinition]:
             name="get_training_job",
             source="builtin:platform",
             description=(
-                "Read one training job as a self-contained plan item: objective and acceptance, the training "
-                "settings, the data, the runner (online, GPUs, trainer, what else it trains), progress, held-out "
-                "scoring and verdict, error and the end of its log, delivery, and next_action {kind, reason, tool}: "
-                "what to do next. Read it first when a training_job.* event wakes you."
+                "One training job as a self-contained plan item: plan, settings, data, runner and GPUs, progress, "
+                "verdict, error, log tail and next_action {kind, reason, tool}."
             ),
-            input_schema={"type": "object", "properties": {"job_id": job_id}, "required": ["job_id"]},
+            input_schema=only_job,
         ),
         ToolDefinition(
             name="next_training_job",
             source="builtin:platform",
-            description=(
-                "The planned job to start next: due (no planned start, or reached), its runner online, its trainer "
-                "ready and nothing else training on it; the most urgent, then the earliest planned. null when none. "
-                "Optionally on one runner (the one a training_job.status_changed just freed)."
-            ),
-            input_schema={
-                "type": "object",
-                "properties": {"runner_id": {"type": "string", "description": "Only this runner's jobs."}},
-            },
+            description="The planned job to start next (due, its runner online and free), or null.",
+            input_schema={"type": "object", "properties": {"runner_id": {"type": "string"}}},
         ),
         ToolDefinition(
             name="plan_training_job",
             source="builtin:platform",
             description=(
-                "Plan a training job: create it as a draft on the board, its dataset split frozen. SFT trains on a "
-                "dataset's expected outputs; DPO on an evaluation run's weak answers (source_run_id). Name a runner "
-                "(its GPUs train it) and, to score it on its held-out entries, an evaluation of the same dataset."
+                "Plan a training job as a draft. SFT trains on a dataset; DPO on a run's weak answers "
+                "(source_run_id). evaluation_id scores its held-out entries."
             ),
             input_schema={
                 "type": "object",
                 "properties": {
                     "name": {"type": "string"},
-                    "description": {"type": "string"},
-                    "base_model": {"type": "string", "description": "A Hugging Face model id, such as Qwen/Qwen3-8B."},
-                    "method": {"type": "string", "enum": ["sft", "dpo"], "default": "sft"},
-                    "adapter": {"type": "string", "enum": ["lora", "qlora"], "default": "lora"},
+                    "base_model": {"type": "string", "description": "Hugging Face id."},
+                    "method": {"type": "string", "enum": ["sft", "dpo"]},
+                    "adapter": {"type": "string", "enum": ["lora", "qlora"]},
                     "dataset_id": {"type": "string"},
                     "runner_id": {"type": "string"},
-                    "evaluation_id": {"type": "string", "description": "Score the trained model's held-out answers here."},
-                    "source_run_id": {"type": "string", "description": "DPO: the evaluation run whose answers are rejected."},
-                    "eval_ratio": {"type": "number", "default": 0.1, "description": "The held-out share, 0 to 0.5."},
-                    "hyperparameters": {"type": "object", "description": "learning_rate, num_train_epochs, lora_r..."},
+                    "evaluation_id": {"type": "string"},
+                    "source_run_id": {"type": "string"},
+                    "eval_ratio": {"type": "number", "description": "Held-out share, 0 to 0.5."},
+                    "hyperparameters": {"type": "object"},
                     "system_prompt": {"type": "string"},
                     **_PLAN_PROPERTIES,
                 },
@@ -147,60 +124,39 @@ def _definitions() -> list[ToolDefinition]:
         ToolDefinition(
             name="update_training_plan",
             source="builtin:platform",
-            description=(
-                "Change a training job's plan: objective, priority, planned start, acceptance verdict, and on a "
-                "draft its runner. Only the fields given change."
-            ),
+            description="Change a job's plan, and a draft's runner; only the fields given.",
             input_schema={
                 "type": "object",
-                "properties": {
-                    "job_id": job_id,
-                    "runner_id": {"type": "string", "description": "A draft's runner (empty: none)."},
-                    **_PLAN_PROPERTIES,
-                },
+                "properties": {"job_id": job_id, "runner_id": {"type": "string"}, **_PLAN_PROPERTIES},
                 "required": ["job_id"],
             },
         ),
         ToolDefinition(
             name="start_training_job",
             source="builtin:platform",
-            description=(
-                "Start a planned (draft) training job on its runner. Refused, with the reason, when the runner is "
-                "offline, its trainer cannot start jobs or it already trains another job."
-            ),
-            input_schema={"type": "object", "properties": {"job_id": job_id}, "required": ["job_id"]},
+            description="Start a planned job on its runner; refused with the reason.",
+            input_schema=only_job,
         ),
         ToolDefinition(
             name="cancel_training_job",
             source="builtin:platform",
-            description="Stop a queued or running training job; the adapter is not written.",
-            input_schema={"type": "object", "properties": {"job_id": job_id}, "required": ["job_id"]},
+            description="Stop a queued or running training job.",
+            input_schema=only_job,
         ),
         ToolDefinition(
             name="rerun_training_job",
             source="builtin:platform",
-            description=(
-                "Run a job again: a new draft with its settings, frozen split and plan (plan fields given here "
-                "change on the copy), started at once unless start is false. The ended job keeps its record. "
-                "started says whether it started; start_error why not (it then waits on the board)."
-            ),
+            description="Run a job again as a new draft (plan fields change the copy), started unless start is false.",
             input_schema={
                 "type": "object",
-                "properties": {
-                    "job_id": job_id,
-                    "start": {"type": "boolean", "default": True},
-                    **_PLAN_PROPERTIES,
-                },
+                "properties": {"job_id": job_id, "start": {"type": "boolean"}, **_PLAN_PROPERTIES},
                 "required": ["job_id"],
             },
         ),
         ToolDefinition(
             name="deliver_training_job",
             source="builtin:platform",
-            description=(
-                "Deliver a completed training job: its adapter handed over. The note says where it is served "
-                "(the vllm serve line of the job page) or what was decided; the item moves to delivered."
-            ),
+            description="Deliver a completed job; the note says where its adapter is served.",
             input_schema={
                 "type": "object",
                 "properties": {"job_id": job_id, "note": {"type": "string"}},
