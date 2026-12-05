@@ -596,17 +596,21 @@ async def _soundtrack(
     )
     try:
         answer = None if inputs.empty else _soundtrack_answer(inputs, user)
-        streamed = None if stream.empty else _soundtrack_answer(stream, user)
+        # The stream is mixed only once the soundtrack the player plays today is ready: both mixes at once on one
+        # worker starved the playing preview (the merge queue's player-plays gate stalled on #3968).
+        start = answer is None or answer["state"] != preview_soundtrack.MAKING
+        streamed = None if stream.empty else _soundtrack_answer(stream, user, start=start)
     except RuntimeError:  # no running loop: a synchronous caller plans without the soundtrack
         return None, None
     return answer, streamed
 
 
-def _soundtrack_answer(inputs: Any, user: User) -> dict[str, Any]:
-    """One soundtrack of the plan, started in the background: its URL, key, state and why it failed."""
+def _soundtrack_answer(inputs: Any, user: User, *, start: bool = True) -> dict[str, Any]:
+    """One soundtrack of the plan, started in the background unless *start* is false: its URL, key, state and why
+    it failed."""
     from app.services.video_studio import preview_soundtrack
 
-    digest = preview_soundtrack.warm(inputs)
+    digest = preview_soundtrack.warm(inputs) if start else inputs.digest()
     token, _expires = media.mint_soundtrack_token(digest, user.id)
     return {
         "url": with_base_path(f"/api/v1/video-studio/soundtrack/{token}"),

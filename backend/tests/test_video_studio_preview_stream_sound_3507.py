@@ -49,6 +49,27 @@ def test_the_compositor_soundtrack_keeps_its_digest_and_ignores_clips() -> None:
     assert _inputs(clips=(_clip(),), voice_windows=((0.5, 3.0),)).digest() == plain.digest()
 
 
+def test_the_stream_is_mixed_only_once_the_played_soundtrack_is_ready(monkeypatch) -> None:
+    """Both mixes at once on one worker starved the playing preview: the stream waits for the soundtrack."""
+    started: list[bool] = []
+
+    def _warm(inputs):
+        started.append(inputs.stream)
+        return inputs.digest()
+
+    monkeypatch.setattr(preview_soundtrack, "warm", _warm)
+    monkeypatch.setattr(preview_soundtrack, "state", lambda digest: preview_soundtrack.MAKING)
+    monkeypatch.setattr(preview_soundtrack, "failure", lambda digest: None)
+    monkeypatch.setattr(preview.media, "mint_soundtrack_token", lambda digest, user_id: ("tok", None))
+    user = SimpleNamespace(id="u1")
+    stream = _inputs(stream=True, clips=(_clip(),))
+
+    answer = preview._soundtrack_answer(stream, user, start=False)
+    assert started == [] and answer["key"] == stream.digest() and answer["state"] == preview_soundtrack.MAKING
+    preview._soundtrack_answer(stream, user)
+    assert started == [True]
+
+
 def test_the_stream_digest_follows_its_clips() -> None:
     stream = _inputs(stream=True, clips=(_clip(),), voice_windows=((0.5, 3.0),))
     assert stream.digest() != _inputs().digest()

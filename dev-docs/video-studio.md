@@ -9545,8 +9545,11 @@ the narration), written fragmented (`STREAM_MOVFLAGS`: empty moov, a fragment
 about every second, passed as `encoder.mix_audio(container=...)`) so the next
 slice appends it to a `SourceBuffer`. `Inputs.stream` adds its keys to the
 digest only for the stream, so a soundtrack mixed before keeps its digest; a
-clip whose file is gone is left out. With only clips to hear, `soundtrack` is
-`null` and `sound_stream` alone is answered; the editor ignores `sound_stream`
+clip whose file is gone is left out. The stream is started only once
+`soundtrack` is no longer `making` (two mixes at once on one worker starved the
+playing preview in the merge queue's player-plays gate); until then
+`sound_stream` answers its key with state `making`. With only clips to hear,
+`soundtrack` is `null` and `sound_stream` alone is answered; the editor ignores `sound_stream`
 until the one-stream player (slice 3d-1). The editor plays it alone once ready (#3507
 slice 3b): `PreviewStage` mounts one `video.editor.soundtrack` `<audio>`
 (`preload="auto"`, its URL held by its key across token renewals) when
