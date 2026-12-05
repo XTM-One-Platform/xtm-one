@@ -712,11 +712,21 @@ function nearestPainted(spans, t) {
 // set playing (#3762 PLAYER-JITTER on 5165757e: the take of a scene coming in was seeked at +0.01..+0.18 s from the
 // boundary, its first-frame latency read as drift, and each seek cost a decode stall).
 const CATCH_UP_S = 0.08;
+// How far a frozen take may stand from its boundary frame before it is moved there (`drive`, `S.freezing`).
+const FREEZE_TOLERANCE_S = 0.25;
 const CATCH_UP_EVERY_MS = 1000;
 const CATCH_UP_HOLD_MS = 300;
 const caughtUp = new WeakMap();
 const driftSince = new WeakMap();
 function drive(source, video, t, rate, audible, shown) {
+  // The scene leaving under a transition, in the preview (`S.freezing`, `renderFrame`): its takes stand on the frame
+  // they reached at the boundary, paused and silent, moved only when they hold no frame or stand far from it.
+  if (S.freezing) {
+    if (!video.paused) video.pause();
+    video.muted = true;
+    if (!video.seeking && (video.readyState < 2 || Math.abs(video.currentTime - t) > FREEZE_TOLERANCE_S)) video.currentTime = t;
+    return;
+  }
   if (S.playing && rate > 0) {
     const base = rate * S.rate;
     const gap = video.seeking ? 0 : (t - video.currentTime) / base;
@@ -3445,15 +3455,27 @@ async function renderFrame(index) {
   for (const s of S.sources) s.active = false;
   let prev = null;
   S.flash = 0;
-  for (const i of active) {
+  active.forEach((i, k) => {
     const sc = S.scenes[i];
     if (!S.built.has(i)) S.built.set(i, build(sc, i));
     const b = S.built.get(i);
     b.layer.style.display = 'block';
-    b.update(Math.max(0, T - sc.start));
+    // Playing in the preview, the scene a later one has started over (a transition) freezes on its frame at that
+    // boundary, so one video plays at a time: two takes decoding through the ramp held the picture at the boundary
+    // (#3762, PLAYER-JITTER on c5545a41: 574 repeated frames in 24 attempts; Sam, 5 Dec 2026, option A). A render
+    // and a paused preview draw both scenes frame-exact.
+    const over = k < active.length - 1 ? S.scenes[active[k + 1]] : null;
+    const freeze = !!(S.media && S.playing && over);
+    const local = Math.max(0, T - sc.start);
+    S.freezing = freeze;
+    try {
+      b.update(freeze ? Math.min(local, Math.max(0, over.start - sc.start)) : local);
+    } finally {
+      S.freezing = false;
+    }
     applyTransition(prev, b, sc, T);
     prev = b;
-  }
+  });
   document.getElementById('flash').style.opacity = String(S.flash);
   updateCaption(T);
   const wm = document.getElementById('watermark');

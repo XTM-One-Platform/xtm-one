@@ -359,6 +359,12 @@ def test_the_page_s_progress_and_incoming_opacity_are_the_ones_the_fixture_reads
         # stops and restarts its playing take's compositing (#3762, PLAYER-JITTER on fa33046c).
         "if (S.media) { keepComposited(N); keepComposited(P); }",
         "if (Number(style.opacity) < Number(PRESHOW_ALPHA)) style.opacity = PRESHOW_ALPHA;",
+        # Playing in the preview, the scene leaving under a transition freezes on its boundary frame, paused and
+        # silent, so one video plays at a time (#3762, Sam's option A, 5 Dec 2026); a render draws both frame-exact.
+        "const freeze = !!(S.media && S.playing && over);",
+        "b.update(freeze ? Math.min(local, Math.max(0, over.start - sc.start)) : local);",
+        "if (S.freezing) {",
+        "if (!video.paused) video.pause();\n    video.muted = true;",
     ):
         assert line in script, line
     assert "const reset = (l) => {" not in script
