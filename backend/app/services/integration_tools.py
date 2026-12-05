@@ -59,7 +59,7 @@ from app.integrations.providers.anyrun import build_tools as anyrun_tools
 from app.integrations.providers.ashby import build_tools as ashby_tools
 from app.integrations.providers.attackiq import build_tools as attackiq_tools
 from app.integrations.providers.aws_security import build_tools as aws_security_tools
-from app.integrations.providers.azure import build_tools as azure_tools
+from app.integrations.providers.azure_cloud import build_tools as azure_tools
 from app.integrations.providers.bluesky import build_tools as bluesky_tools
 from app.integrations.providers.brave_search import build_tools as brave_search_tools
 from app.integrations.providers.censys import build_tools as censys_tools
@@ -1044,7 +1044,7 @@ PROVIDER_TOOLS = {
     "intune": intune_tools,
     "defender": defender_tools,
     "entra": entra_tools,
-    "azure": azure_tools,
+    "azure_cloud": azure_tools,
     "purview": purview_tools,
     "tanium": tanium_tools,
     "xsoar": xsoar_tools,
@@ -2703,14 +2703,14 @@ async def _resolve_token(
     # --- Microsoft Azure (Resource Manager, app-only client credentials) ---
     # Same compound as Entra's app-only mode: tenant_id (extra config) and the
     # client id and secret columns; the provider mints its own ARM token.
-    if provider == "azure":
+    if provider == "azure_cloud":
         extra = {}
         if integ.extra_config_enc:
             try:
                 extra = await _reveal_extra(integ)
             except Exception as exc:
                 logger.warning(
-                    "Failed to decrypt extra_config for '%s' (azure): %s",
+                    "Failed to decrypt extra_config for '%s' (azure_cloud): %s",
                     integ.name,
                     format_exception_message(exc),
                 )
@@ -2721,7 +2721,7 @@ async def _resolve_token(
         client_secret = ((await reveal_field(integ, "client_secret_enc")) or "").strip()
         if not (tenant_id and client_id and client_secret):
             logger.warning(
-                "Integration '%s' (azure) is missing the tenant ID, client ID or client secret.",
+                "Integration '%s' (azure_cloud) is missing the tenant ID, client ID or client secret.",
                 integ.name,
             )
         # Partial compound (not None): the provider names what to fix at call time.

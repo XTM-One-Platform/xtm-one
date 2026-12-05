@@ -3983,8 +3983,8 @@ async def _test_integration(
 
     # Microsoft Azure mints an ARM token from the app registration's client
     # credentials (tenant id in extra_config) and lists the subscriptions.
-    if integration.provider == "azure":
-        from app.integrations.providers.azure import (
+    if integration.provider == "azure_cloud":
+        from app.integrations.providers.azure_cloud import (
             validate_connection as azure_validate,
         )
 

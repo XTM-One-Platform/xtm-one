@@ -13,7 +13,7 @@ import httpx
 import pytest
 
 from app.api.v1.integration_catalog import PROVIDER_CATALOG, build_tools_for_provider
-from app.integrations.providers import azure
+from app.integrations.providers import azure_cloud as azure
 from app.services.integration_tools import PROVIDER_TOOLS
 from app.tools.base import CallableToolExecutor, ToolCall
 
@@ -77,12 +77,12 @@ async def _run(executor: CallableToolExecutor, name: str, **args: Any) -> str:
 
 
 def test_registered_in_catalog_and_registry() -> None:
-    assert PROVIDER_TOOLS["azure"] is azure.build_tools
-    entry = PROVIDER_CATALOG["azure"]
+    assert PROVIDER_TOOLS["azure_cloud"] is azure.build_tools
+    entry = PROVIDER_CATALOG["azure_cloud"]
     assert isinstance(entry, dict)
     assert entry["fields"] == ["client_id", "client_secret"]
     assert "tenant_id" in entry["extra_fields"]
-    names = {t.name for t in build_tools_for_provider("azure") or []}
+    names = {t.name for t in build_tools_for_provider("azure_cloud") or []}
     assert {"query_azure_resource_graph", "isolate_azure_nsg"} <= names
 
 

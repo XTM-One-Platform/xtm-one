@@ -51,7 +51,7 @@ from app.tools.base import CallableToolExecutor, ToolDefinition
 logger = logging.getLogger(__name__)
 
 _PROVIDER = "Microsoft Azure"
-_SOURCE = "integration:azure"
+_SOURCE = "integration:azure_cloud"
 ARM = "https://management.azure.com"
 ARM_SCOPE = "https://management.azure.com/.default"
 #: API versions pinned for the calls this module makes.
@@ -89,7 +89,7 @@ async def get_arm_token(tenant_id: str, client_id: str, client_secret: str) -> s
     """An app-only Azure Resource Manager token (cached in-process), or ``None`` when refused."""
     if not (tenant_id and client_id and client_secret):
         return None
-    cache_key = app_token_cache_key("azure", tenant_id, client_id, client_secret, ARM_SCOPE)
+    cache_key = app_token_cache_key("azure_cloud", tenant_id, client_id, client_secret, ARM_SCOPE)
     if cached := get_cached_app_token(cache_key):
         return cached
     url = f"https://login.microsoftonline.com/{quote(tenant_id, safe='')}/oauth2/v2.0/token"

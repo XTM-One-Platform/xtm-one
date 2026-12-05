@@ -9341,7 +9341,7 @@ PROVIDER_CATALOG = {
             ),
         },
     },
-    "azure": {
+    "azure_cloud": {
         "name": "Microsoft Azure",
         "description": "Microsoft Azure cloud resources (Azure Resource Manager) - subscriptions, resource groups, Azure Resource Graph queries, resources by type and one resource with its properties; writes: tags, start, stop and deallocate a virtual machine, managed disk snapshots, network security group isolation rules. Also the source of Azure native resources in the organization inventory",
         "logo": "/logos/azure.svg",
@@ -10888,7 +10888,7 @@ _URL_DUMMY_PROVIDERS = {
     # AWS Security's compound token is region||access_key_id||secret.
     "aws_security",
     # Azure's compound token is tenant_id||client_id||client_secret.
-    "azure",
+    "azure_cloud",
     # ThreatConnect's compound token is base_url||access_id||secret_key.
     "threatconnect",
     # Cyware's compound token is base_url||access_id||secret_key.
