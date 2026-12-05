@@ -156,6 +156,9 @@ XTM_MCP_READ_TOOLS: frozenset[str] = frozenset(
     {
         # Improvement proposals (#8256).
         "list_improvements",
+        # Organization proposals and CTEM pass outcomes, administrators (#3946).
+        "list_organization_proposals",
+        "get_ctem_pass_outcomes",
         # Agent builder: the list / get half of every entity.
         "list_agents",
         "get_agent",
@@ -423,6 +426,24 @@ async def _build_xtm_tools(
     ctem_reads = await ctem_mcp_read_tools(db, user)
     if ctem_reads is not None:
         composite.add_tools(*ctem_reads)
+
+    # The integration page's Test button (#3946): the route runs, with its own visibility check.
+    from app.services.builtin_tools.integration_connection_test import build_integration_connection_test_tool
+
+    composite.add_tools(*build_integration_connection_test_tool(user_id=user_id))
+
+    # Administration of this instance by an administrator's agent of another one (#3946):
+    # the organization proposal review of Settings > Organization, and, in XTM One mode,
+    # the CTEM passes. Each executor re-reads the administrator check at the call and
+    # refuses anyone else, as the Platform Health sandbox tools above do.
+    from app.services.builtin_tools.organization_proposal_review import build_organization_proposal_review_tools
+
+    composite.add_tools(*build_organization_proposal_review_tools(user_id=user_id))
+    from app.services.builtin_tools.ctem import ctem_mcp_admin_tools
+
+    ctem_admin = ctem_mcp_admin_tools(user_id)
+    if ctem_admin is not None:
+        composite.add_tools(*ctem_admin)
 
     # A read-only API key keeps the read list; the executor is scoped to it too.
     definitions = mcp_tools_for_key(user, composite.all_tools, XTM_MCP_READ_TOOLS)

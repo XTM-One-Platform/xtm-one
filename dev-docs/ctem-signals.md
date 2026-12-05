@@ -218,6 +218,23 @@ evidence names the GHSA and CVE ids, severity, CVSS score, summary, advisory
 link, affected packages with their vulnerable range and patched versions, and
 writes the repository to `evidence.assets` as for a Dependabot alert.
 
+A Wiz Automation Rule delivery (#3925 S3) reaches the provider webhook route
+with the custom header `X-Wiz-Webhook-Token`, compared in constant time with the
+Wiz integration's `webhook_secret`. Its event key is `wiz_<object>_<trigger>`
+(`integrations/providers/wiz_webhooks.event_key`: `wiz_issue_created`,
+`wiz_vulnerability_finding_resolved`). Four listener sources, each off by default
+(new after #2436, none mirrors a default-on source): `wiz:listener:vulnerability`
+(path 1, lens inside: a vulnerability finding with a CVE, subject the CVE so it
+joins OpenCTI's subject, `fixed_version` keying the upgrade case), `wiz:listener:secret`
+(path 10: the secret's type and path, never its value),
+`wiz:listener:exposure` (path 5: an issue whose title or control says internet,
+public or exposed; a `THREAT_DETECTION` issue never records, OpenCTI's `wiz-cloud`
+connector holds incidents) and `wiz:listener:configuration` (path 3). The
+resource's graph id (the Wiz inventory row's external id, #3938), its cloud id
+(`providerUniqueId`) and name go to `evidence.assets`. A `resolved`, `rejected` or
+`deleted` delivery closes the members the finding or issue id opened and records
+nothing; an unsigned delivery closes nothing.
+
 ## 2bis. Signal sources (the dialog of the command center)
 
 `GET /api/v1/ctem-signals/paths` also names, per path, what fires it

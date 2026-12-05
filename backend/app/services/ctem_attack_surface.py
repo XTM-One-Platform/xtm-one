@@ -826,6 +826,29 @@ async def run_pass(
         inventory = crypto.inventory(postures, by_host)
         hosts = inventory.pop("classical_only_hosts")
         counts["crypto"] = {**inventory, "classical_only_hosts": hosts[:HOST_LIST_CAP]}
+    # #3939: one post-quantum readiness finding per asset group, from the first crypto reading on.
+    readiness = await _readiness_findings(
+        db, organization_id, profile, observations, out_of_scope, provider=reader.provider
+    )
+    if readiness["groups"]:
+        counts["pqc_readiness"] = readiness["counts"]
+        extra = await _record_findings(
+            db,
+            organization_id=organization_id,
+            findings=readiness["findings"],
+            rows={},
+            provider=reader.provider,
+            at=at,
+            excluded=parse_excluded(profile),
+            seen_by={},
+            counts=counts,
+        )
+        pending.items.extend(extra.items)
+        pending.verticals |= extra.verticals
+        pending.frames.extend(extra.frames)
+        counts["pqc_readiness"]["closed"] = await _close_ready_groups(
+            db, organization_id, readiness["ready"], events=pending, now=at
+        )
     if unread:
         counts["unread_scopes"] = len(unread)
     # #3079: every withheld host is named with its reason, and every undeclared in-scope baseline
@@ -921,6 +944,135 @@ async def _record_findings(
         counts["recorded"] += 1
         counts[finding.trigger_path] = counts.get(finding.trigger_path, 0) + 1
     return pending
+
+
+# ── post-quantum readiness (#3939) ──────────────────────────────────────────
+
+#: Measured ``tls-pqc`` verdicts read per pass (the latest first).
+MEASURED_READ_CAP = 2000
+
+
+async def _measured_verdicts(db: AsyncSession, organization_id: uuid.UUID) -> dict[str, str]:
+    """Endpoint key to the key exchange class an OpenAEV ``tls-pqc`` result measured (latest wins)."""
+    from app.models.ctem_signal import CtemSignal
+    from app.services import ctem_pqc_readiness as readiness
+
+    rows = (
+        await db.execute(
+            select(CtemSignal.evidence)
+            .where(
+                CtemSignal.organization_id == organization_id,
+                cast(CtemSignal.evidence, Text).contains(f'"{readiness.MEASURED_EVIDENCE}"'),
+            )
+            .order_by(CtemSignal.last_seen_at.asc())
+            .limit(MEASURED_READ_CAP)
+        )
+    ).scalars()
+    out: dict[str, str] = {}
+    for evidence in rows:
+        found = readiness.measured_of(evidence)
+        if found is not None:
+            out[found[0]] = found[1]
+    return out
+
+
+async def _readiness_findings(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    profile: Any,
+    observations: list[Observation],
+    out_of_scope: dict[str, str],
+    *,
+    provider: str,
+) -> dict[str, Any]:
+    """The readiness findings of a pass (one per group with debt) and the groups with none."""
+    from app.services import ctem_pqc_readiness as readiness
+
+    domains = list(getattr(profile, "owned_domains", []) or [])
+    declared = _declared(profile)
+    postures: dict[str, dict[str, TlsPosture]] = {}
+    groups: dict[str, str] = {}
+    for obs in observations:
+        host = host_key(obs.host)
+        found = _postures(obs.ports) if host and host not in out_of_scope else {}
+        if not found:
+            continue
+        postures[host] = found
+        groups[host] = readiness.group_of(host, declared_match(declared, host, obs.ip)[0], domains)
+    rolled = readiness.rollup(postures, groups, await _measured_verdicts(db, organization_id) if postures else {})
+    candidates: list[Finding] = []
+    ready: list[str] = []
+    for name, group in sorted(rolled.items()):
+        if group.severity is None:
+            # Closed only when every endpoint reads hybrid: an unknown key exchange proves nothing.
+            if group.endpoints and all(not e.issues for e in group.endpoints):
+                ready.append(name)
+            continue
+        evidence = {"source": SOURCE, "provider": provider, "passive": True, **group.evidence()}
+        candidates.append(Finding("new_exposure", name, group.title(), readiness.DETAIL, evidence))
+    stored = await _stored_fingerprints(db, organization_id, [f.dedupe_key for f in candidates])
+    # The same debt set as the stored signal records nothing: a second pass changes nothing.
+    findings = [f for f in candidates if stored.get(f.dedupe_key) != f.evidence["pqc_readiness"]["fingerprint"]]
+    counts = {
+        "groups": len(rolled),
+        "with_debt": len(candidates),
+        "unchanged": len(candidates) - len(findings),
+        "ready": len(ready),
+        "endpoints": sum(len(g.endpoints) for g in rolled.values()),
+    }
+    return {"groups": rolled, "findings": findings, "ready": ready, "counts": counts}
+
+
+async def _stored_fingerprints(db: AsyncSession, organization_id: uuid.UUID, keys: list[str]) -> dict[str, str]:
+    """The debt fingerprint each stored readiness signal carries, by dedupe key."""
+    if not keys:
+        return {}
+    from app.models.ctem_signal import CtemSignal
+    from app.services import ctem_signals
+
+    rows = await db.execute(
+        select(CtemSignal.dedupe_key, CtemSignal.evidence).where(
+            CtemSignal.organization_id == organization_id,
+            CtemSignal.recorded_by == ctem_signals.SYSTEM_ACTOR,
+            CtemSignal.dedupe_key.in_(keys),
+        )
+    )
+    out: dict[str, str] = {}
+    for key, evidence in rows:
+        data = evidence.get("pqc_readiness") if isinstance(evidence, dict) else None
+        if isinstance(data, dict) and data.get("fingerprint"):
+            out[key] = str(data["fingerprint"])
+    return out
+
+
+async def _close_ready_groups(
+    db: AsyncSession, organization_id: uuid.UUID, ready: list[str], *, events: Any, now: datetime
+) -> int:
+    """A group whose every endpoint now reads hybrid closes its open readiness case on a passing retest."""
+    if not ready:
+        return 0
+    from app.services import ctem_case_loop
+    from app.services import ctem_pqc_readiness as readiness
+
+    closed = 0
+    for name in ready:
+        case = await ctem_case_loop._open_case_for_key(db, organization_id, "cyber", readiness.case_key(name))
+        if case is None:
+            continue
+        await ctem_case_loop.record_validation(
+            db,
+            case,
+            provider=SOURCE,
+            kind=ctem_case_loop.RESCAN_KIND,
+            ref=f"pqc_readiness:{readiness.case_key(name)}@{now.isoformat()}",
+            result="passed",
+            conclusive=True,
+            note=f"every TLS endpoint of {name} reads a post-quantum hybrid key exchange",
+            events=events,
+            now=now,
+        )
+        closed += 1
+    return closed
 
 
 # ── the purge re-raise (#2634) ──────────────────────────────────────────────
