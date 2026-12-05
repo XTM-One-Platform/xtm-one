@@ -711,6 +711,7 @@ export const IMPORT_SOURCE_CATEGORY: Record<string, ImportSourceCategory> = {
   github: "code",
   gitlab: "code",
   wiz: "cloud",
+  aws: "cloud",
 };
 
 /** The category of a source, "other" for one that declares none. */
