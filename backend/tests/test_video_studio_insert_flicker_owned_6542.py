@@ -319,6 +319,25 @@ def test_the_page_s_progress_and_incoming_opacity_are_the_ones_the_fixture_reads
         "N.filter = `blur(${(1 - e) * 14}px)`; N.opacity = String(e);",
         "N.opacity = String(clamp((p - 0.3) / 0.25, 0, 1));",
         "const swap = clamp((p - 0.44) / 0.12, 0, 1);",
-        "N.opacity = String(e); N.transform = `scale(${1.03 - 0.03 * e})`;",
+        # A render's dissolve is ``e``; the preview ramps the scene coming in linearly up to DISSOLVE_MAX, never
+        # standing still on a cap before the ramp ends and never snapped opaque.
+        "N.opacity = String(S.media ? DISSOLVE_MAX * p : e); N.transform = `scale(${1.03 - 0.03 * e})`;",
+        "const DISSOLVE_MAX = 0.96;",
+        # The scene about to come in is composited in its last two frames, all but transparent, never shown from
+        # display none, and never over the whole preroll (two playing takes composited cost the outgoing its frames).
+        "const PRESHOW_ALPHA = '0.001';",
+        "const PRESHOW_S = 0.07;",
+        "if (S.media && S.playing && lead > 0 && lead <= PRESHOW_S) {",
+        # A slide dims the scene left in the preview too: without the filter the slides blinked more (a9e1ff76).
+        "P.filter = `brightness(${1 - 0.45 * e})`;",
+        # The blur and the whip blur no layer in the preview (a blurred playing take presents its frames late); a
+        # render keeps them.
+        "N.opacity = String(DISSOLVE_MAX * p); N.transform = `scale(${1.04 - 0.04 * e})`;",
+        "if (!S.media) { P.filter = `blur(${peak * 26}px)`; N.filter = `blur(${peak * 26}px)`; }",
+        # In the preview the scene coming in over an opaque scene left (zoom, blur) waits all but
+        # transparent until its take presents a frame from the boundary (at most FRESH_MAX_MS); a render never waits.
+        "if (S.media && HOLDS_FRESH.has(tr.type) && next.sources.some((s) => s.fresh)) N.opacity = PRESHOW_ALPHA;",
+        "const HOLDS_FRESH = new Set(['zoom', 'blur']);",
+        "const FRESH_MAX_MS = 220;",
     ):
         assert line in script, line

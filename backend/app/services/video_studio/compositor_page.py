@@ -448,6 +448,34 @@ const AHEAD_S = 30;
 const AHEAD_SCENES = 2;
 const LOADING_AT_ONCE = 2;
 const PRIME_S = 5;
+// A take built ahead waits paused, often for longer than the browser keeps an idle player's decoder (it suspends it):
+// WAKE_S before its scene it plays muted until it presents one frame, then pauses, so its decoder runs again when it
+// comes on screen (#3507: repeated frames and an empty incoming layer at the take start). It is never seeked for
+// that (a seek ahead of a boundary was itself a write the eye could catch, 58f0990e), and never inside the last
+// WAKE_AFTER_S, so the frame it presents is a second or more before the take's own. WAKE_MAX_MS bounds the play
+// when no frame comes (a hidden layer may present none): the take is then at most that far past its first frame,
+// which `prime` and `drive` leave as it is.
+const WAKE_S = 1.5;
+const WAKE_AFTER_S = 1.05;
+// Once per approach of a scene (its window is 0.45 s wide), not once per 10 s: a take serving two scenes close
+// together was never warmed for the second and came in 1.4 s late (#3507, boundary 7 on d4c368a0).
+const WAKE_EVERY_MS = 2000;
+const WAKE_MAX_MS = 250;
+// The last PREROLL_S before its scene a take built ahead is held on its first frame, paused, and plays from the
+// boundary (`preroll`; #3507, PLAYER-JITTER on 7d7ea9e0: the takes seeked ahead and played from 0.12 s before their
+// scene cost 228 late frames and 55 jittery boundaries in 24 attempts, the takes held on their first frame 124 and 30).
+const PREROLL_S = 0.4;
+// How long a take that left the screen plays on, muted and hidden, before it pauses (`renderFrame`).
+const LEAVE_GRACE_MS = 250;
+// How opaque the scene coming in gets in the preview while the scene left is still painted under it (`applyTransition`).
+const DISSOLVE_MAX = 0.96;
+// How opaque a scene's layer is in the PRESHOW_S before it starts in the preview (`renderFrame`): above zero, so the
+// browser composites it and its prerolling take presents frames, and invisible on the 8-bit frame.
+const PRESHOW_ALPHA = '0.001';
+// How long before its scene a layer is composited at PRESHOW_ALPHA: the last two frames, never the whole PREROLL_S.
+// Composited over the whole 0.4 s, two playing takes on screen cost the scene leaving its frames (#3507,
+// PLAYER-JITTER on 4de24c36: 25.3 repeats per attempt, outgoing at -0.1 s) and the dissolve drew dark at +0.25 s.
+const PRESHOW_S = 0.07;
 const READY_EVENTS = ['loadeddata', 'seeked', 'canplay', 'playing'];
 
 const mediaId = (key) => key + '\n' + (S.ids[key] || S.media[key]);
@@ -680,12 +708,28 @@ function drive(source, video, t, rate, audible, shown) {
     video.muted = S.muted || !audible;
     video.volume = clamp(source.volume * envelopeAt(source.duck, S.T), 0, 1);
     if (!video.seeking && Math.abs(gap) > 0.5) video.currentTime = t;
+    // The take of a scene starting to play is `fresh` until it presents its first frame from there (`applyTransition`).
+    if (video.paused && video === source.video) startFresh(source, video);
     // A browser that refuses sound without a gesture still plays it silent.
     if (video.paused) video.play().catch(() => { video.muted = true; video.play().catch(() => {}); });
   } else {
     if (!video.paused) video.pause();
     if (Math.abs(video.currentTime - t) > 0.02) { video.currentTime = t; if (shown) S.loads.push(seeked(video)); }
   }
+}
+
+// A take set playing is `fresh` until it presents a frame, at most FRESH_MAX_MS: the zoom keeps the layer it comes in
+// on at PRESHOW_ALPHA meanwhile, over the opaque scene left (#3507, PLAYER-BLINKS: the zoom drew dark at +0.06..+0.18 s
+// whatever the scales of either layer, 6d6de126, 8e4c73c4, ebe4c7d8: the incoming layer shown before its take decoded
+// a frame from the boundary). Never 0: a layer left uncomposited presents no frame.
+const FRESH_MAX_MS = 220;
+function startFresh(source, video) {
+  const token = {};
+  source.fresh = token;
+  const done = () => { if (source.fresh === token) source.fresh = null; };
+  if (typeof video.requestVideoFrameCallback === 'function') video.requestVideoFrameCallback(done);
+  else done();
+  setTimeout(done, FRESH_MAX_MS);
 }
 
 const videosOf = (source) => [source.video, ...source.covers.filter(c => c.video).map(c => c.video)];
@@ -698,6 +742,8 @@ function previewSource(parent, sc) {
   const owner = sc.id || String(S.scenes.indexOf(sc));
   const entry = poolVideo(key, owner);
   const video = entry.video;
+  // Its part, for the player gate's trace (#3507: which element comes in late at a boundary).
+  video.dataset.testid = 'take';
   parent.appendChild(video);
   const heard = sc.preview_audio || {};
   const first = mapTime(sc.time_map, 0);
@@ -709,6 +755,8 @@ function previewSource(parent, sc) {
   return {
     show(t, rate) {
       source.active = true;
+      source.warming = false;
+      source.holdAt = null;
       if (video.preload !== 'auto') video.preload = 'auto';
       drive(source, video, t, rate, source.audio, !source.covers.length);
       for (const c of source.covers) if (c.video) drive(source, c.video, t, rate, false, true);
@@ -726,15 +774,74 @@ function previewSource(parent, sc) {
 function readAhead(source, first) {
   const video = source.video;
   source.first = first;
-  source.prime = () => { if (!source.active && video.paused && Math.abs(video.currentTime - first) > 0.02) video.currentTime = first; };
+  // A take a warm-up (`wake`) moved a frame or two past `first` is left there: no seek just before its scene.
+  // Its first prime always seeks, even when the element already stands at `first` (a take cut from 0:00): a
+  // video never seeked decodes no frame ahead, so its scene came in 0.15-0.33 s late on an empty layer and the
+  // warm-up, which waits for a decoded frame, skipped it (#3507, PLAYER-JITTER inFirstFrameS on 83ea9c1c).
+  source.seeked = false;
+  source.prime = () => {
+    if (source.active || source.warming || !video.paused) return;
+    // A take the pre-roll holds before its first frame (`holdAt`) is left there.
+    const off = video.currentTime - (source.holdAt ?? first);
+    if (!source.seeked || off < -0.02 || off > 0.25) { video.currentTime = first; source.seeked = true; source.holdAt = null; }
+  };
+  // A take whose first seconds came with its metadata (one cut from 0:00: the head of the file) is still primed:
+  // without it, it was never seeked, decoded no frame and came in 0.2-0.4 s late on every other boundary (#3507,
+  // PLAYER-JITTER inFirstFrameS on f2ba3696, where the first-prime seek alone changed nothing).
   source.want = (turn) => {
-    if (source.active || buffers(video, first, first + PRIME_S)) return false;
+    if (source.active) return false;
+    if (buffers(video, first, first + PRIME_S)) { source.prime(); return false; }
     if (!turn) return false;
     if (video.preload !== 'auto') video.preload = 'auto';
     source.prime();
     return true;
   };
   source.rest = () => { if (!source.active && video.paused && video.readyState < 2 && video.preload === 'auto') video.preload = 'metadata'; };
+  source.wakeAt = -Infinity;
+  source.warming = false;
+  source.wake = () => {
+    const now = performance.now();
+    if (source.active || source.warming || !video.paused || video.seeking || video.readyState < 2) return;
+    if (now - source.wakeAt < WAKE_EVERY_MS) return;
+    source.wakeAt = now;
+    source.warming = true;
+    let done = false;
+    const settle = () => {
+      if (done) return;
+      done = true;
+      source.warming = false;
+      // On screen meanwhile: `drive` owns it.
+      if (!source.active && !video.paused) video.pause();
+    };
+    source.warmUntil = now + WAKE_MAX_MS + 100;
+    video.muted = true;
+    video.play().then(() => {
+      if (typeof video.requestVideoFrameCallback === 'function') video.requestVideoFrameCallback(settle);
+      else settle();
+    }).catch(settle);
+    setTimeout(settle, WAKE_MAX_MS);
+  };
+  // `lead`: the seconds before its scene. Once per approach, every take is seeked to `first` and held there, paused,
+  // and `drive` plays it from the boundary. The seek is made whatever the warm-up left: kept only when off by more than
+  // the tolerance of `prime` (f63a724f), the takes a warm-up left a few frames past `first` came on ahead of the clock
+  // (seeks 0 to 92, backward 5 to 141, blinks 2 to 15 of 24 attempts; #3507, PLAYER-JITTER). Seeked 0.12 s before
+  // `first` and played from there, its seek decoded
+  // from the keyframe before while the scene left was playing, and the scene left presented its frames late through the
+  // boundary: the takes preplayed on 7d7ea9e0 cost 185 outgoing late frames, the ones held on their first frame 55
+  // (#3507, PLAYER-JITTER repeatAt, 24 attempts). Played from PREROLL_S ahead (d06cc2cf) it repeated 2.0 frames per
+  // boundary. Never played ahead of the clock (b27c0f41), never played then paused back (e57de62e ran it backward).
+  source.prerollAt = -Infinity;
+  source.holdAt = null;
+  source.preroll = (lead) => {
+    if (source.active || source.warming || !video.paused || video.seeking || video.readyState < 2) return;
+    if (lead > PREROLL_S) return;
+    const now = performance.now();
+    if (now - source.prerollAt < WAKE_EVERY_MS) return;
+    source.prerollAt = now;
+    source.holdAt = null;
+    video.currentTime = first;
+    source.seeked = true;
+  };
   return source;
 }
 
@@ -745,6 +852,7 @@ function loopLayer(parent, sc) {
   if (!url) return { node: el('div', '', parent), show() {}, prime() {} };
   const video = el('video', '', parent);
   video.muted = true; video.playsInline = true; video.preload = 'auto'; video.src = url;
+  video.dataset.testid = 'loop';
   const source = { video, volume: 0, duck: null };
   return { node: video, show(t, rate) { drive(source, video, t, rate, false, true); }, prime() {} };
 }
@@ -832,6 +940,7 @@ function previewBuild(host, ins) {
   const box = el('div', 'insprev', host);
   Object.assign(box.style, { left: '0', top: '0', width: '100%', height: '100%', transform: 'none' });
   const video = poolVideo(key).video;
+  video.dataset.testid = 'build';
   box.appendChild(video);
   video.style.objectFit = 'fill';
   const last = Math.max((ins.build.duration || 0) - 0.01, 0);
@@ -929,6 +1038,7 @@ function previewInsert(host, ins, w, h) {
   let media, show = null;
   if (ins.kind === 'video') {
     media = poolVideo(ins.src).video;
+    media.dataset.testid = 'insert';
     box.appendChild(media);
     // Its source plays at the scene's time, as the render's does, while its build is drawn.
     // In the read-ahead like a take (`readAhead`); `insert`: the load gate's `pictureWaits` holds the clock on it.
@@ -2817,7 +2927,11 @@ function prepareAhead(T, active, ahead = AHEAD_S) {
       b.layer.style.display = 'none';
       S.built.set(i, b);
     }
+    const lead = S.scenes[i].start - T;
+    const waking = S.playing && lead > WAKE_AFTER_S && lead <= WAKE_S;
     for (const source of b.sources) {
+      if (waking && source.wake) source.wake();
+      if (S.playing && lead > 0 && lead <= PREROLL_S && source.preroll) source.preroll(lead);
       if (!source.want) { if (source.prime) source.prime(); continue; }
       if (source.want(loading < LOADING_AT_ONCE)) loading++;
     }
@@ -2883,15 +2997,34 @@ function applyTransition(prev, next, sc, t) {
     case 'slide_up': {
       const axis = tr.type === 'slide_left' ? 'X' : 'Y', span = tr.type === 'slide_left' ? S.W : S.H;
       P.transform = `translate${axis}(${-e * span * 0.3}px) scale(${1 - 0.04 * e})`;
+      // The scene left keeps its dimming in the preview too: without it (a9e1ff76) the slides blinked more, not less
+      // (#3507, PLAYER-BLINKS: 19 slide dark frames on a9e1ff76 against 1 on bec1d87e, 24 attempts each).
       P.filter = `brightness(${1 - 0.45 * e})`;
       N.transform = `translate${axis}(${(1 - e) * span}px)`;
       break;
     }
     case 'zoom':
-      P.transform = `scale(${1 + 0.35 * e})`; P.filter = `blur(${e * 10}px)`; P.opacity = String(1 - out3(p));
-      N.transform = `scale(${1.18 - 0.18 * e})`; N.filter = `blur(${(1 - e) * 10}px)`; N.opacity = String(out3(p));
+      // The scene left stays opaque under the one coming in (as the dissolve keeps it): two blurred, half-clear
+      // layers let the stage's background through mid-zoom, read as a dark blink (#3507). It is scaled, not blurred:
+      // a blur put on the layer of a playing take moves it off its video plane for the frames that follow, drawn
+      // black (#3507, PLAYER-BLINKS on a80ecd3c: zoom dark at +0.08..+0.16 s, 7 of 9 blinks). The `.layer` never
+      // declares `will-change: filter`: on 23889d4d it darkened every transition, cuts included, at +0.7 s (#3507).
+      // In the preview the scene coming in is not blurred either, for the same reason: its take starts playing at the
+      // boundary, and blurred it drew black frames over the opaque scene left (#3507, PLAYER-BLINKS on eb3e05d7: zoom
+      // dark at +0.09..+0.17 s, 7 of 9 blinks, the outgoing take already scale-only). A render draws frame images.
+      P.transform = `scale(${1 + 0.35 * e})`;
+      N.transform = `scale(${1.18 - 0.18 * e})`; N.opacity = String(out3(p));
+      if (!S.media) N.filter = `blur(${(1 - e) * 10}px)`;
       break;
     case 'blur':
+      // In the preview neither layer is blurred and the scene left stays opaque under the one coming in, as the dissolve
+      // draws it: a blur on the layer of a playing take moves it off its video plane and both takes presented their
+      // frames late through the ramp (#3507, PLAYER-JITTER repeatAt on bec1d87e: blur 67 late frames in 24 attempts,
+      // the most of any transition, 26 of them on the take coming in). A render draws frame images.
+      if (S.media) {
+        N.opacity = String(DISSOLVE_MAX * p); N.transform = `scale(${1.04 - 0.04 * e})`;
+        break;
+      }
       P.filter = `blur(${e * 14}px)`; P.opacity = String(1 - e);
       N.filter = `blur(${(1 - e) * 14}px)`; N.opacity = String(e); N.transform = `scale(${1.04 - 0.04 * e})`;
       break;
@@ -2904,8 +3037,10 @@ function applyTransition(prev, next, sc, t) {
       break;
     }
     case 'whip':
-      P.transform = `translateX(${-e * S.W * 0.55}px)`; P.filter = `blur(${peak * 26}px)`;
-      N.transform = `translateX(${(1 - e) * S.W * 0.55}px)`; N.filter = `blur(${peak * 26}px)`;
+      // The pan alone in the preview, for the same reason as the blur (bec1d87e: whip 47 late frames, 40 outgoing).
+      P.transform = `translateX(${-e * S.W * 0.55}px)`;
+      N.transform = `translateX(${(1 - e) * S.W * 0.55}px)`;
+      if (!S.media) { P.filter = `blur(${peak * 26}px)`; N.filter = `blur(${peak * 26}px)`; }
       N.opacity = String(clamp((p - 0.3) / 0.25, 0, 1));
       break;
     case 'flash': {
@@ -2917,10 +3052,27 @@ function applyTransition(prev, next, sc, t) {
       P.opacity = String(1 - swap); N.opacity = String(swap);
       break;
     }
-    default:
-      N.opacity = String(e); N.transform = `scale(${1.03 - 0.03 * e})`;
+    default: {
+      // In the preview the scene coming in stays on its ramp, scaled and never fully opaque (DISSOLVE_MAX) while the scene
+      // left is painted under it: it turns opaque in the frame the scene left goes. A take turned opaque over another
+      // playing take changes how the browser composites the two videos and drew a flat frame of the stage: at the end of
+      // the ramp (#3507, PLAYER-BLINKS on f5408bea: crossfade flat at +0.22..+0.25 s of 0.3 s, 7 of 11 blinks) and at a
+      // settle point snapped opaque and unscaled (d50744b5: +0.19 s, 22 of 24). Its opacity rises linearly to
+      // DISSOLVE_MAX at the ramp's end and never stands still before it: capped on the eased ramp it stood at
+      // DISSOLVE_MAX from p 0.79 and the stage drew flat in the frames it stopped changing (#3507, PLAYER-BLINKS on
+      // e186201c: crossfade at +0.246..+0.269 s, 6 of 8 blinks, the eased ramp reaching 0.96 at +0.237 s). A render
+      // draws frame images.
+      N.opacity = String(S.media ? DISSOLVE_MAX * p : e); N.transform = `scale(${1.03 - 0.03 * e})`;
+    }
   }
+  // Its take not yet on a frame from the boundary (`startFresh`), the scene coming in waits all but transparent over
+  // the scene left, which these transitions keep opaque and full frame under it (#3507, PLAYER-BLINKS on 7d211389:
+  // the hold cut the zoom's blinks from 6 to 3, the blur still dark at +0.18..+0.19 s). A render draws frame images.
+  if (S.media && HOLDS_FRESH.has(tr.type) && next.sources.some((s) => s.fresh)) N.opacity = PRESHOW_ALPHA;
 }
+// The transitions under which the scene left stays opaque and in place: a scene coming in held back shows it, never
+// the stage's background.
+const HOLDS_FRESH = new Set(['zoom', 'blur']);
 
 // The watermark leaves the stage to the cards that carry the brand - title
 // and closing cards, statements showing the logo - and comes back with the
@@ -3206,8 +3358,21 @@ async function renderFrame(index) {
     if (active.includes(i)) continue;
     // A render draws forward: a scene that has ended is dropped with its last frame,
     // so the page holds what is on screen, never the whole video (built again if asked).
-    if (!S.media && S.scenes[i].end <= T) { b.layer.remove(); S.built.delete(i); }
-    else b.layer.style.display = 'none';
+    if (!S.media && S.scenes[i].end <= T) { b.layer.remove(); S.built.delete(i); continue; }
+    // A scene that left is taken out of the layout in the frame it left: keeping it composited (opacity 0) for a
+    // grace cost more frames than it saved (#3507, PLAYER-JITTER repeatAt on cb4fbe6d: repeats spread to +0.4..+0.7 s).
+    // A scene the preview is about to show (its takes prerolling, `preroll`) is laid out and composited in its last
+    // PRESHOW_S, all but transparent (PRESHOW_ALPHA), so the boundary only changes its opacity: shown from
+    // `display: none` in the frame its scene starts, its playing take got a new layer there and both takes repeated
+    // a frame at once (#3507, PLAYER-JITTER repeatAt on 815d5b00: in and out together at +0.0 s, 83 of 360) and the
+    // zoom's incoming drew dark until its first frame (+0.11..+0.14 s).
+    const lead = S.scenes[i].start - T;
+    if (S.media && S.playing && lead > 0 && lead <= PRESHOW_S) {
+      b.layer.style.display = 'block';
+      b.layer.style.opacity = PRESHOW_ALPHA;
+      continue;
+    }
+    b.layer.style.display = 'none';
   }
   for (const s of S.sources) s.active = false;
   let prev = null;
@@ -3238,7 +3403,22 @@ async function renderFrame(index) {
     S.drop = [];
   }
   // A scene off screen is silent: its video stops where it is.
-  for (const s of S.sources) if (!s.active) for (const video of videosOf(s)) if (!video.paused) video.pause();
+  // A take warming up before its scene (`wake`, `preroll`) runs on while the film plays, until its own deadline.
+  // A take that just left the screen is muted at once and paused LEAVE_GRACE_MS later, never in the frame its layer
+  // is hidden: a pause there dropped a frame on the take still on screen (#3507, PLAYER-JITTER repeatAt on 0b369dd7,
+  // a peak of repeats at the transition's end).
+  const now = performance.now();
+  for (const s of S.sources) {
+    if (s.active) { s.shownLast = true; continue; }
+    if (s.warming && S.playing && now < s.warmUntil) continue;
+    s.warming = false;
+    if (S.media && S.playing) {
+      if (s.shownLast) { s.shownLast = false; s.leftAt = now; for (const video of videosOf(s)) video.muted = true; }
+      if (now - (s.leftAt || 0) < LEAVE_GRACE_MS) continue;
+    }
+    s.shownLast = false;
+    for (const video of videosOf(s)) if (!video.paused) video.pause();
+  }
   const pending = S.loads; S.loads = [];
   // Playing, the preview never waits on a load: the clock runs, and what loads shows as soon as it can.
   if (S.media && S.playing) return true;

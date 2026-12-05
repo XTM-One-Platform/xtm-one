@@ -191,7 +191,7 @@ def transition_layers(kind: str, p: float) -> tuple[LayerStyle, LayerStyle, floa
     if kind == "fade_black":
         return LayerStyle(opacity=1.0 - out3(clamp01(p * 2))), LayerStyle(opacity=out3(clamp01(p * 2 - 1))), 0.0
     if kind == "zoom":
-        leaving = LayerStyle(opacity=1.0 - out3(p), scale=1.0 + 0.35 * e, blur=e * 10)
+        leaving = LayerStyle(scale=1.0 + 0.35 * e, blur=e * 10)
         return leaving, LayerStyle(opacity=out3(p), scale=1.18 - 0.18 * e, blur=(1.0 - e) * 10), 0.0
     if kind == "blur":
         return LayerStyle(opacity=1.0 - e, blur=e * 14), LayerStyle(opacity=e, blur=(1.0 - e) * 14, scale=1.04 - 0.04 * e), 0.0
