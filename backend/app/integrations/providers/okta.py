@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""Okta (Workforce Identity) integration: read-only identity reads for agents.
+"""Okta (Workforce Identity) integration: identity reads and writes for agents.
 
-The identity surface an agentic security or CTEM fleet needs from Okta, read
-only (#3929, slice 1):
+The identity surface an agentic security or CTEM fleet needs from Okta
+(#3929). Reads:
 
 - Users: search and list, one user with profile and status, the groups, the
   enrolled MFA factors and the admin roles of a user.
@@ -15,12 +15,24 @@ only (#3929, slice 1):
   activity events (ThreatInsight, Identity Threat Protection risk changes, a
   user reporting suspicious activity), and the ThreatInsight configuration.
 
+Writes (each declared ``writes``, so a read-only binding withholds it and the
+write approval rules apply):
+
+- User lifecycle: suspend, unsuspend, unlock, deactivate (refused on a user
+  already deprovisioned, since a second deactivate deletes the user in Okta).
+- Sessions and credentials: clear every session (and optionally the OAuth
+  tokens), reset the MFA factors, reset the password (optionally emailing the
+  link), expire the password.
+- Group membership: add and remove a user.
+- Applications: assign a user to an application and unassign it.
+- Admin roles: assign a standard admin role to a user and remove an assignment.
+
 Authentication is an Okta API token (``Authorization: SSWS <token>``) against
 the org URL (``https://<org>.okta.com``). The integration stores the org URL in
 ``extra_config.base_url`` and the token in ``api_key_enc``; the compound
-``base_url||api_token`` is assembled by ``integration_tools._get_token``. A
-token created by a Read-Only Administrator reads everything these tools read
-and can change nothing: no tool here writes.
+``base_url||api_token`` is assembled by ``integration_tools._get_token``. The
+token acts with the admin roles of the user who created it: a Read-Only
+Administrator token reads everything and every write answers Okta's 403.
 
 Okta pages lists with a ``Link: <...>; rel="next"`` header carrying an ``after``
 cursor: every list tool takes ``after`` and ends with the cursor of the next
@@ -32,7 +44,7 @@ from __future__ import annotations
 import logging
 import re
 from typing import Any
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 
 from app.core.egress import egress_client
 from app.integrations.http import (
@@ -80,6 +92,27 @@ _STATUS_ICONS: dict[str, str] = {
 _SEVERITY_ICONS: dict[str, str] = {"ERROR": "🔴", "WARN": "🟠", "INFO": "🔵", "DEBUG": "⚪"}
 
 _ORG_URL_HINT = "the Okta org URL, for example https://acme.okta.com"
+
+#: The standard admin role types ``assign_okta_admin_role`` takes (Okta's
+#: ``POST /users/{id}/roles`` ``type``); a custom role needs a resource set and
+#: is not assigned by this tool.
+ADMIN_ROLE_TYPES: tuple[str, ...] = (
+    "SUPER_ADMIN",
+    "ORG_ADMIN",
+    "APP_ADMIN",
+    "USER_ADMIN",
+    "HELP_DESK_ADMIN",
+    "GROUP_MEMBERSHIP_ADMIN",
+    "READ_ONLY_ADMIN",
+    "MOBILE_ADMIN",
+    "API_ACCESS_MANAGEMENT_ADMIN",
+    "REPORT_ADMIN",
+)
+
+
+def _seg(value: str) -> str:
+    """One path segment, encoded: a login such as ``ada@acme.example`` stays one segment."""
+    return quote(value.strip(), safe="")
 
 
 def okta_org_url(base_url: str) -> str:
@@ -231,6 +264,33 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         except Exception:
             data = None
         return data, next_cursor(resp.headers.get("link")), None
+
+    async def _send(
+        method: str,
+        path: str,
+        action: str,
+        params: dict[str, Any] | None = None,
+        body: dict[str, Any] | None = None,
+    ) -> tuple[Any, str | None]:
+        """A write: ``(json or None, error)``. Never retried on a 5xx: the change may have landed."""
+        if not org_url:
+            return None, f"Error: Okta org URL is not configured. Edit the integration and set {_ORG_URL_HINT}."
+        if not api_token:
+            return None, "Error: Okta API token is not configured. Edit the integration and set the API token."
+        kwargs: dict[str, Any] = {"headers": headers}
+        if params:
+            kwargs["params"] = params
+        if body is not None:
+            kwargs["json"] = body
+        async with egress_client(timeout=_DEFAULT_TIMEOUT) as client:
+            resp, err = await safe_request(client, method, f"{api_base}{path}", _PROVIDER, action, **kwargs)
+        if err or resp is None:
+            return None, err or f"Error: Okta {action} returned no response."
+        try:
+            data = resp.json()
+        except Exception:
+            data = None
+        return data, None
 
     def _items(data: Any) -> list[dict[str, Any]]:
         return [d for d in data if isinstance(d, dict)] if isinstance(data, list) else []
@@ -454,6 +514,154 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         zones = ", ".join(str(z) for z in (data.get("excludeZones") or [])) or "none"
         return f"ThreatInsight action: {action} ({meaning})\nExcluded network zones: {zones}\nLast updated: {_dt(data.get('lastUpdated'))}"
 
+    # ── Writes ────────────────────────────────────────────────────────────
+
+    def _need(**ids: str) -> str | None:
+        missing = [name for name, value in ids.items() if not (value or "").strip()]
+        return f"Error: {' and '.join(missing)} {'is' if len(missing) == 1 else 'are'} required." if missing else None
+
+    async def _lifecycle(user_id: str, step: str, done: str, params: dict[str, Any] | None = None) -> str:
+        if refusal := _need(user_id=user_id):
+            return refusal
+        _data, err = await _send("post", f"/users/{_seg(user_id)}/lifecycle/{step}", f"{step} user {user_id}", params)
+        return err or f"User {user_id.strip()} {done}."
+
+    async def suspend_okta_user(user_id: str) -> str:
+        """Suspend an active user: no sign-in until unsuspended, assignments kept."""
+        return await _lifecycle(user_id, "suspend", "suspended: no sign-in until unsuspended")
+
+    async def unsuspend_okta_user(user_id: str) -> str:
+        """Return a suspended user to active."""
+        return await _lifecycle(user_id, "unsuspend", "unsuspended: active again")
+
+    async def unlock_okta_user(user_id: str) -> str:
+        """Unlock a user locked out by failed sign-ins."""
+        return await _lifecycle(user_id, "unlock", "unlocked")
+
+    async def deactivate_okta_user(user_id: str, send_email: bool = False) -> str:
+        """Deactivate a user (deprovisioned); refused on a user already deprovisioned."""
+        if refusal := _need(user_id=user_id):
+            return refusal
+        data, _cursor, err = await _get(f"/users/{_seg(user_id)}", f"get user {user_id}")
+        if err:
+            return err
+        if isinstance(data, dict) and str(data.get("status") or "") == "DEPROVISIONED":
+            return (
+                f"Error: user {user_id.strip()} is already deactivated; a second deactivate would delete the "
+                "user in Okta, which this tool never does."
+            )
+        return await _lifecycle(
+            user_id,
+            "deactivate",
+            "deactivated: sign-in and application access removed",
+            {"sendEmail": "true" if send_email else "false"},
+        )
+
+    async def clear_okta_user_sessions(user_id: str, revoke_oauth_tokens: bool = True) -> str:
+        """End every session of a user, and revoke the OAuth tokens it was issued."""
+        if refusal := _need(user_id=user_id):
+            return refusal
+        _data, err = await _send(
+            "delete",
+            f"/users/{_seg(user_id)}/sessions",
+            f"clear sessions of user {user_id}",
+            {"oauthTokens": "true" if revoke_oauth_tokens else "false"},
+        )
+        tokens = " and OAuth tokens revoked" if revoke_oauth_tokens else ""
+        return err or f"Every session of user {user_id.strip()} ended{tokens}."
+
+    async def reset_okta_user_factors(user_id: str) -> str:
+        """Reset every MFA factor of a user: the user enrolls again at next sign-in."""
+        return await _lifecycle(user_id, "reset_factors", "has no MFA factor left: enrollment is asked at next sign-in")
+
+    async def reset_okta_user_password(user_id: str) -> str:
+        """Start a password reset: Okta emails the user a one-time reset link."""
+        # sendEmail=true always: with false Okta answers the reset link itself,
+        # a credential that never belongs in an agent's context.
+        return await _lifecycle(
+            user_id, "reset_password", "must set a new password: Okta emailed the reset link", {"sendEmail": "true"}
+        )
+
+    async def expire_okta_user_password(user_id: str) -> str:
+        """Expire a user's password: a new one is asked at next sign-in."""
+        return await _lifecycle(
+            user_id, "expire_password", "has an expired password: a new one is asked at next sign-in"
+        )
+
+    async def add_okta_group_member(group_id: str, user_id: str) -> str:
+        """Add a user to an Okta group."""
+        if refusal := _need(group_id=group_id, user_id=user_id):
+            return refusal
+        _data, err = await _send(
+            "put", f"/groups/{_seg(group_id)}/users/{_seg(user_id)}", f"add user {user_id} to group {group_id}"
+        )
+        return err or f"User {user_id.strip()} added to group {group_id.strip()}."
+
+    async def remove_okta_group_member(group_id: str, user_id: str) -> str:
+        """Remove a user from an Okta group."""
+        if refusal := _need(group_id=group_id, user_id=user_id):
+            return refusal
+        _data, err = await _send(
+            "delete", f"/groups/{_seg(group_id)}/users/{_seg(user_id)}", f"remove user {user_id} from group {group_id}"
+        )
+        return err or f"User {user_id.strip()} removed from group {group_id.strip()}."
+
+    async def assign_okta_app_user(app_id: str, user_id: str) -> str:
+        """Assign a user to an Okta application."""
+        if refusal := _need(app_id=app_id, user_id=user_id):
+            return refusal
+        data, err = await _send(
+            "post",
+            f"/apps/{_seg(app_id)}/users",
+            f"assign user {user_id} to application {app_id}",
+            body={"id": user_id.strip(), "scope": "USER"},
+        )
+        if err:
+            return err
+        status = data.get("status") if isinstance(data, dict) else None
+        return f"User {user_id.strip()} assigned to application {app_id.strip()}" + (
+            f" (status: {status})." if status else "."
+        )
+
+    async def unassign_okta_app_user(app_id: str, user_id: str) -> str:
+        """Remove a user's direct assignment to an Okta application."""
+        if refusal := _need(app_id=app_id, user_id=user_id):
+            return refusal
+        _data, err = await _send(
+            "delete",
+            f"/apps/{_seg(app_id)}/users/{_seg(user_id)}",
+            f"unassign user {user_id} from application {app_id}",
+        )
+        return err or f"User {user_id.strip()} unassigned from application {app_id.strip()}."
+
+    async def assign_okta_admin_role(user_id: str, role_type: str) -> str:
+        """Assign a standard admin role to a user."""
+        if refusal := _need(user_id=user_id, role_type=role_type):
+            return refusal
+        role = role_type.strip().upper()
+        if role not in ADMIN_ROLE_TYPES:
+            return f"Error: role_type must be one of {', '.join(ADMIN_ROLE_TYPES)}."
+        data, err = await _send(
+            "post", f"/users/{_seg(user_id)}/roles", f"assign role {role} to user {user_id}", body={"type": role}
+        )
+        if err:
+            return err
+        assignment = data.get("id") if isinstance(data, dict) else None
+        return f"Role {role} assigned to user {user_id.strip()}" + (
+            f" (role assignment id: {assignment})." if assignment else "."
+        )
+
+    async def remove_okta_admin_role(user_id: str, role_assignment_id: str) -> str:
+        """Remove one admin role assignment from a user."""
+        if refusal := _need(user_id=user_id, role_assignment_id=role_assignment_id):
+            return refusal
+        _data, err = await _send(
+            "delete",
+            f"/users/{_seg(user_id)}/roles/{_seg(role_assignment_id)}",
+            f"remove role {role_assignment_id} from user {user_id}",
+        )
+        return err or f"Role assignment {role_assignment_id.strip()} removed from user {user_id.strip()}."
+
     tools: dict[str, Any] = {
         "list_okta_users": list_okta_users,
         "get_okta_user": get_okta_user,
@@ -468,6 +676,20 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         "list_okta_system_log": list_okta_system_log,
         "list_okta_security_events": list_okta_security_events,
         "get_okta_threatinsight_config": get_okta_threatinsight_config,
+        "suspend_okta_user": suspend_okta_user,
+        "unsuspend_okta_user": unsuspend_okta_user,
+        "unlock_okta_user": unlock_okta_user,
+        "deactivate_okta_user": deactivate_okta_user,
+        "clear_okta_user_sessions": clear_okta_user_sessions,
+        "reset_okta_user_factors": reset_okta_user_factors,
+        "reset_okta_user_password": reset_okta_user_password,
+        "expire_okta_user_password": expire_okta_user_password,
+        "add_okta_group_member": add_okta_group_member,
+        "remove_okta_group_member": remove_okta_group_member,
+        "assign_okta_app_user": assign_okta_app_user,
+        "unassign_okta_app_user": unassign_okta_app_user,
+        "assign_okta_admin_role": assign_okta_admin_role,
+        "remove_okta_admin_role": remove_okta_admin_role,
     }
     for name, fn in tools.items():
         executor.register(name, fn)
@@ -490,7 +712,101 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             read_only=True,
         )
 
-    return [
+    def _write(
+        name: str,
+        description: str,
+        properties: dict[str, Any],
+        required: list[str],
+        *,
+        always_ask: bool = False,
+    ) -> ToolDefinition:
+        return ToolDefinition(
+            name=name,
+            description=description,
+            input_schema={"type": "object", "properties": properties, "required": required},
+            source=_SOURCE,
+            writes=True,
+            always_ask=always_ask,
+        )
+
+    user = {"user_id": {"type": "string", "description": "Okta user id or login."}}
+    user_id_only = {"user_id": {"type": "string", "description": "Okta user id."}}
+
+    writes = [
+        _write("suspend_okta_user", "Suspend an active Okta user: no sign-in until unsuspended.", user, ["user_id"]),
+        _write("unsuspend_okta_user", "Return a suspended Okta user to active.", user, ["user_id"]),
+        _write("unlock_okta_user", "Unlock an Okta user locked out by failed sign-ins.", user, ["user_id"]),
+        _write(
+            "deactivate_okta_user",
+            "Deactivate an Okta user: sign-in and app access removed. Refused if already deactivated.",
+            {**user, "send_email": {"type": "boolean", "description": "Email the org admins, default false."}},
+            ["user_id"],
+            always_ask=True,
+        ),
+        _write(
+            "clear_okta_user_sessions",
+            "End every Okta session of a user and, by default, revoke its OAuth tokens.",
+            {**user, "revoke_oauth_tokens": {"type": "boolean", "description": "Default true."}},
+            ["user_id"],
+        ),
+        _write(
+            "reset_okta_user_factors",
+            "Reset every MFA factor of an Okta user: enrollment is asked at next sign-in.",
+            user,
+            ["user_id"],
+        ),
+        _write(
+            "reset_okta_user_password",
+            "Start an Okta password reset: Okta emails the user a one-time link.",
+            user,
+            ["user_id"],
+        ),
+        _write(
+            "expire_okta_user_password",
+            "Expire an Okta user's password: a new one is asked at next sign-in.",
+            user,
+            ["user_id"],
+        ),
+        _write(
+            "add_okta_group_member",
+            "Add a user to an Okta group.",
+            {"group_id": {"type": "string"}, **user_id_only},
+            ["group_id", "user_id"],
+        ),
+        _write(
+            "remove_okta_group_member",
+            "Remove a user from an Okta group.",
+            {"group_id": {"type": "string"}, **user_id_only},
+            ["group_id", "user_id"],
+        ),
+        _write(
+            "assign_okta_app_user",
+            "Assign a user to an Okta application.",
+            {"app_id": {"type": "string"}, **user_id_only},
+            ["app_id", "user_id"],
+        ),
+        _write(
+            "unassign_okta_app_user",
+            "Remove a user's direct assignment to an Okta application.",
+            {"app_id": {"type": "string"}, **user_id_only},
+            ["app_id", "user_id"],
+        ),
+        _write(
+            "assign_okta_admin_role",
+            "Assign a standard Okta admin role to a user.",
+            {**user, "role_type": {"type": "string", "enum": list(ADMIN_ROLE_TYPES)}},
+            ["user_id", "role_type"],
+            always_ask=True,
+        ),
+        _write(
+            "remove_okta_admin_role",
+            "Remove an admin role assignment from an Okta user; ids come from list_okta_user_roles.",
+            {**user, "role_assignment_id": {"type": "string"}},
+            ["user_id", "role_assignment_id"],
+        ),
+    ]
+
+    reads = [
         _def(
             "list_okta_users",
             'List Okta users: search (SCIM expression, e.g. profile.department eq "IT"), query (name or email '
@@ -583,6 +899,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             {},
         ),
     ]
+    return reads + writes
 
 
 async def validate_connection(base_url: str, api_token: str) -> tuple[bool, str]:

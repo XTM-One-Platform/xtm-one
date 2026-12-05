@@ -9278,12 +9278,12 @@ PROVIDER_CATALOG = {
     },
     "okta": {
         "name": "Okta",
-        "description": "Workforce identity (Okta) - users (profile, status, groups, MFA factors, admin roles), groups and members, applications and their assigned users, admin role holders, the System Log and the threat, risk and suspicious activity events (ThreatInsight, Identity Threat Protection), read only",
+        "description": "Workforce identity (Okta) - users (profile, status, groups, MFA factors, admin roles), groups and members, applications and their assigned users, admin role holders, the System Log and the threat, risk and suspicious activity events (ThreatInsight, Identity Threat Protection); writes: suspend, unsuspend, unlock and deactivate users, clear sessions, reset MFA factors and passwords, group membership, application assignment and admin roles",
         "logo": "/logos/okta.svg",
         "category": "integration",
         "integration_category": "identity_access",
         "integration_types": ["identity", "iam", "directory"],
-        # Okta's management API takes an API token (Authorization: SSWS <token>); every tool reads.
+        # Okta's management API takes an API token (Authorization: SSWS <token>); the token acts with its creator's admin roles.
         "auth_type": "api_key",
         "supported_auth_types": ["api_key"],
         "fields": ["api_key"],
@@ -9296,7 +9296,7 @@ PROVIDER_CATALOG = {
             "url": "https://developer.okta.com/docs/guides/create-an-api-token/",
             "steps": [
                 "Sign in to the Okta Admin Console as a super administrator.",
-                "Create a dedicated service user (Directory > People) and give it the Read-Only Administrator role (Security > Administrators), so the token can read and never change anything.",
+                "Create a dedicated service user (Directory > People) and give it an admin role (Security > Administrators): Read-Only Administrator for the reads alone; Group Membership, Help Desk or Organization Administrator for the writes it should make (Super Administrator to assign admin roles).",
                 "Sign in as that user and go to Security > API > Tokens, then click Create token and name it.",
                 "Copy the token (it is shown once) into the API Key field below.",
                 "Set the Okta org URL (e.g. https://yourcompany.okta.com, without -admin).",
@@ -9307,12 +9307,25 @@ PROVIDER_CATALOG = {
                     "scope": "Read-Only Administrator",
                     "description": "Read users, groups, applications, admin role assignments, MFA factors, the System Log and the ThreatInsight configuration",
                 },
+                {
+                    "scope": "Help Desk Administrator",
+                    "description": "Unlock users, reset passwords and MFA factors, clear sessions",
+                },
+                {
+                    "scope": "Organization Administrator",
+                    "description": "Suspend, unsuspend and deactivate users, change group membership and application assignments",
+                },
+                {
+                    "scope": "Super Administrator",
+                    "description": "Assign and remove admin roles",
+                },
             ],
             "notes": (
                 "An Okta API token acts with the permissions of the administrator who created it and "
-                "expires after 30 days without use. Every tool of this integration reads; none changes "
-                "the tenant. The security events read the System Log, so they cover the org's log "
-                "retention (90 days by default)."
+                "expires after 30 days without use. The write tools change the tenant: bind the "
+                "integration read-only to withhold them, and a token of a Read-Only Administrator "
+                "makes every write answer 403. The security events read the System Log, so they "
+                "cover the org's log retention (90 days by default)."
             ),
         },
     },

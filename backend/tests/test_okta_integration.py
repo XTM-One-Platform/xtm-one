@@ -1,4 +1,4 @@
-"""Okta integration (#3929, slice 1): read-only identity tools on recorded fixtures.
+"""Okta integration (#3929): identity read and write tools on recorded fixtures.
 
 Every Okta call goes through ``safe_request``, monkeypatched here with a router
 that answers recorded Okta API v1 payloads (shapes from the Okta management API
@@ -98,12 +98,37 @@ def test_the_provider_is_registered_with_a_url_dummy_and_lists_its_tools():
     assert {"list_okta_users", "list_okta_security_events", "get_okta_threatinsight_config"} <= names
 
 
-def test_every_tool_is_declared_read_only_and_none_writes():
+WRITE_TOOLS = {
+    "suspend_okta_user",
+    "unsuspend_okta_user",
+    "unlock_okta_user",
+    "deactivate_okta_user",
+    "clear_okta_user_sessions",
+    "reset_okta_user_factors",
+    "reset_okta_user_password",
+    "expire_okta_user_password",
+    "add_okta_group_member",
+    "remove_okta_group_member",
+    "assign_okta_app_user",
+    "unassign_okta_app_user",
+    "assign_okta_admin_role",
+    "remove_okta_admin_role",
+}
+
+
+def test_reads_are_read_only_and_writes_declare_writes():
     defs = okta.build_tools(build_dummy_token("okta"), CallableToolExecutor())
-    assert len(defs) == 13
-    assert all(d.read_only and not d.writes for d in defs)
+    assert len(defs) == 27
+    reads = [d for d in defs if d.name not in WRITE_TOOLS]
+    writes = [d for d in defs if d.name in WRITE_TOOLS]
+    assert len(reads) == 13 and len(writes) == len(WRITE_TOOLS)
+    assert all(d.read_only and not d.writes for d in reads)
+    assert all(d.writes and not d.read_only for d in writes)
+    assert {d.name for d in writes if d.always_ask} == {"deactivate_okta_user", "assign_okta_admin_role"}
     assert all(d.source == "integration:okta" for d in defs)
-    assert {t.tool_type for t in build_provider_tools()["okta"]} == {"read"}
+    types = {t.name: t.tool_type for t in build_provider_tools()["okta"]}
+    assert {types[n] for n in WRITE_TOOLS} == {"write"}
+    assert {types[d.name] for d in reads} == {"read"}
 
 
 def test_the_catalog_entry_asks_for_the_org_url_and_the_token():
@@ -348,6 +373,110 @@ async def test_a_missing_org_url_or_token_is_said_without_a_call(monkeypatch, to
     result = await _run(_build(monkeypatch, router, token), "list_okta_groups")
     assert needle in result.content and result.content.startswith("Error: ")
     assert router.calls == []
+
+
+# --- Writes -------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("tool", "step"),
+    [
+        ("suspend_okta_user", "suspend"),
+        ("unsuspend_okta_user", "unsuspend"),
+        ("unlock_okta_user", "unlock"),
+        ("reset_okta_user_factors", "reset_factors"),
+        ("expire_okta_user_password", "expire_password"),
+    ],
+)
+async def test_lifecycle_writes_post_the_step_and_encode_a_login(monkeypatch, tool, step):
+    router = _Router()
+    result = await _run(_build(monkeypatch, router), tool, user_id="ada@acme.example")
+    assert not result.content.startswith("Error")
+    call = router.calls[0]
+    assert call["method"] == "post"
+    assert call["url"] == f"https://acme.okta.com/api/v1/users/ada%40acme.example/lifecycle/{step}"
+    assert "retry_statuses" not in call
+
+
+@pytest.mark.asyncio
+async def test_reset_password_always_has_okta_email_the_link(monkeypatch):
+    router = _Router()
+    result = await _run(_build(monkeypatch, router), "reset_okta_user_password", user_id="00u1")
+    assert router.calls[0]["params"] == {"sendEmail": "true"}
+    assert "emailed" in result.content
+
+
+@pytest.mark.asyncio
+async def test_deactivate_reads_the_user_first_and_refuses_a_deprovisioned_one(monkeypatch):
+    router = _Router({"/users/00u1abcd": ({**USER, "status": "DEPROVISIONED"}, "")})
+    result = await _run(_build(monkeypatch, router), "deactivate_okta_user", user_id="00u1abcd")
+    assert result.content.startswith("Error: ") and "delete" in result.content
+    assert [c["method"] for c in router.calls] == ["get"]
+
+
+@pytest.mark.asyncio
+async def test_deactivate_an_active_user(monkeypatch):
+    router = _Router({"/users/00u1abcd": ({**USER, "status": "ACTIVE"}, "")})
+    result = await _run(_build(monkeypatch, router), "deactivate_okta_user", user_id="00u1abcd")
+    assert "deactivated" in result.content
+    post = router.calls[1]
+    assert post["method"] == "post" and post["url"].endswith("/users/00u1abcd/lifecycle/deactivate")
+    assert post["params"] == {"sendEmail": "false"}
+
+
+@pytest.mark.asyncio
+async def test_clear_sessions_revokes_oauth_tokens_by_default(monkeypatch):
+    router = _Router()
+    executor = _build(monkeypatch, router)
+    await _run(executor, "clear_okta_user_sessions", user_id="00u1")
+    await _run(executor, "clear_okta_user_sessions", user_id="00u1", revoke_oauth_tokens=False)
+    assert [c["method"] for c in router.calls] == ["delete", "delete"]
+    assert router.calls[0]["url"].endswith("/users/00u1/sessions")
+    assert [c["params"]["oauthTokens"] for c in router.calls] == ["true", "false"]
+
+
+@pytest.mark.asyncio
+async def test_group_membership_and_app_assignment(monkeypatch):
+    router = _Router({"/apps/0oa1/users": ({"id": "00u1", "status": "PROVISIONED"}, "")})
+    executor = _build(monkeypatch, router)
+    await _run(executor, "add_okta_group_member", group_id="00g1", user_id="00u1")
+    await _run(executor, "remove_okta_group_member", group_id="00g1", user_id="00u1")
+    assigned = await _run(executor, "assign_okta_app_user", app_id="0oa1", user_id="00u1")
+    await _run(executor, "unassign_okta_app_user", app_id="0oa1", user_id="00u1")
+    shapes = [(c["method"], c["url"].split("/api/v1", 1)[1]) for c in router.calls]
+    assert shapes == [
+        ("put", "/groups/00g1/users/00u1"),
+        ("delete", "/groups/00g1/users/00u1"),
+        ("post", "/apps/0oa1/users"),
+        ("delete", "/apps/0oa1/users/00u1"),
+    ]
+    assert router.calls[2]["json"] == {"id": "00u1", "scope": "USER"}
+    assert "status: PROVISIONED" in assigned.content
+
+
+@pytest.mark.asyncio
+async def test_admin_roles_are_checked_assigned_and_removed(monkeypatch):
+    router = _Router({"/users/00u1/roles": ({"id": "ra1", "type": "HELP_DESK_ADMIN"}, "")})
+    executor = _build(monkeypatch, router)
+    refused = await _run(executor, "assign_okta_admin_role", user_id="00u1", role_type="CUSTOM")
+    assert refused.content.startswith("Error: role_type must be one of") and router.calls == []
+    assigned = await _run(executor, "assign_okta_admin_role", user_id="00u1", role_type="help_desk_admin")
+    assert router.calls[0]["json"] == {"type": "HELP_DESK_ADMIN"}
+    assert "ra1" in assigned.content
+    await _run(executor, "remove_okta_admin_role", user_id="00u1", role_assignment_id="ra1")
+    assert router.calls[1]["method"] == "delete" and router.calls[1]["url"].endswith("/users/00u1/roles/ra1")
+
+
+@pytest.mark.asyncio
+async def test_a_write_with_a_missing_id_or_a_provider_error(monkeypatch):
+    router = _Router()
+    executor = _build(monkeypatch, router)
+    missing = await _run(executor, "add_okta_group_member", group_id=" ", user_id="")
+    assert missing.content == "Error: group_id and user_id are required."
+    assert router.calls == []
+    failing = _build(monkeypatch, _Router(error="Error: Okta suspend user 00u1 failed (HTTP 403): forbidden"))
+    assert (await _run(failing, "suspend_okta_user", user_id="00u1")).content.startswith("Error: Okta suspend")
 
 
 @pytest.mark.asyncio
