@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.ctem_case import CtemCase, CtemCaseEvent
@@ -47,9 +47,23 @@ def _load_revision() -> Any:
 revision = _load_revision()
 
 
-def _run(sync_conn: Any, step: Any) -> None:
-    with Operations.context(MigrationContext.configure(sync_conn)):
-        step()
+async def _run_revision(engine: Any, step: Any) -> None:
+    """Run *step* as ``env.py`` runs a revision: the migration context owns the
+    transaction, which the revision's ``autocommit_block`` commits and reopens."""
+
+    def _call(sync_conn: Any) -> None:
+        context = MigrationContext.configure(sync_conn)
+        with Operations.context(context), context.begin_transaction():
+            step()
+
+    async with engine.connect() as conn:
+        await conn.run_sync(_call)
+
+
+_CTEM_CASES_EXCLUSIVE = text(
+    "SELECT count(*) FROM pg_locks l JOIN pg_class c ON c.oid = l.relation "
+    "WHERE c.relname = 'ctem_cases' AND l.mode = 'AccessExclusiveLock' AND l.pid = pg_backend_pid()"
+)
 
 
 async def _world(session: Any, cases: int) -> tuple[uuid.UUID, uuid.UUID, list[uuid.UUID]]:
@@ -91,7 +105,19 @@ def _owner_event(case_id: uuid.UUID, at: datetime, frm: Any, to: Any, *, actor: 
 
 
 @pytest.mark.asyncio
-async def test_the_cleanup_keeps_the_first_owner_event_and_removes_only_the_no_op_system_ones() -> None:
+async def test_the_cleanup_keeps_the_first_owner_event_and_removes_only_the_no_op_system_ones(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # One event per batch, so the cleanup commits several batches; each batch
+    # also records whether its connection still held the ADD COLUMN's lock.
+    held: list[int] = []
+    cleanup = revision.remove_no_op_owner_events
+
+    def one_per_batch(conn: Any) -> int:
+        held.append(conn.execute(_CTEM_CASES_EXCLUSIVE).scalar())
+        return cleanup(conn, batch_size=1)
+
+    monkeypatch.setattr(revision, "remove_no_op_owner_events", one_per_batch)
     async with scratch_database("ctemownerevents", tables=ALL_TABLES, extensions=("vector",)) as db:
         async with db.sessions() as session:
             _org, owner, (case, other) = await _world(session, 2)
@@ -113,17 +139,28 @@ async def test_the_cleanup_keeps_the_first_owner_event_and_removes_only_the_no_o
                     )
                 ).scalars()
             )
+        # The models create the column: drop it so the upgrade takes the ADD COLUMN path.
         async with db.engine.begin() as conn:
-            await conn.run_sync(_run, revision.upgrade)
+            await conn.execute(text("ALTER TABLE ctem_cases DROP COLUMN owner_routed"))
+        await _run_revision(db.engine, revision.upgrade)
+        # The ADD COLUMN was committed before the cleanup: no ctem_cases lock held.
+        assert held == [0]
         async with db.sessions() as session:
             rows = (await session.execute(select(CtemCaseEvent).order_by(CtemCaseEvent.at))).scalars().all()
             assert [(r.case_id, r.at) for r in rows if r.case_id == case] == [(case, NOW)]
             assert len([r for r in rows if r.case_id == other]) == 3
             assert owner_of.owner_details([r for r in rows if r.case_id == case]) == details_before
         # A re-run removes nothing more; the downgrade drops the column.
-        async with db.engine.begin() as conn:
-            await conn.run_sync(_run, revision.upgrade)
-            await conn.run_sync(_run, revision.downgrade)
+        await _run_revision(db.engine, revision.upgrade)
+        await _run_revision(db.engine, revision.downgrade)
+        async with db.engine.connect() as conn:
+            columns = await conn.execute(
+                text(
+                    "SELECT 1 FROM information_schema.columns "
+                    "WHERE table_name = 'ctem_cases' AND column_name = 'owner_routed'"
+                )
+            )
+            assert columns.first() is None
 
 
 @pytest.mark.asyncio

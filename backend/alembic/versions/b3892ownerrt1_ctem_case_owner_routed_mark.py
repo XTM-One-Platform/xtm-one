@@ -17,8 +17,14 @@ the case read explains the owner as before.
 Lock profile: ``ADD COLUMN ... VARCHAR`` with no default is metadata-only but
 takes ACCESS EXCLUSIVE on ``ctem_cases``, read by every sweep: canonical
 pre-flight (idempotency probe, terminate_lock_holders, set_lock_timeout). The
-cleanup deletes by id in bounded batches (row locks only). The downgrade drops
-the column; the removed events carried no information and are not restored.
+cleanup runs after it in an ``autocommit_block``: the block first commits the
+migration transaction, which releases the ``ctem_cases`` lock the ``ADD
+COLUMN`` took, then every batch is one ``DELETE`` committed on its own, so no
+transaction holds more than ``_BATCH`` row locks on ``ctem_case_events`` and
+``lock_timeout`` bounds each batch's wait. An interrupted run resumes where it
+stopped: the column probe skips the ``ADD COLUMN`` and a removed event no
+longer matches. The downgrade drops the column; the removed events carried no
+information and are not restored.
 
 Revision ID: b3892ownerrt1
 Revises: z3877presence1
@@ -29,7 +35,7 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 
 from alembic import op
-from app.core.migration_ddl import set_lock_timeout, terminate_lock_holders
+from app.core.migration_ddl import DEFAULT_LOCK_TIMEOUT, set_lock_timeout, terminate_lock_holders
 
 # revision identifiers, used by Alembic.
 revision: str = "b3892ownerrt1"
@@ -43,9 +49,11 @@ _TABLE = "ctem_cases"
 _COLUMN = "owner_routed"
 _BATCH = 5000
 
-# The system owner events that change nothing and repeat the owner event before them.
-_NO_OP_OWNER_EVENTS = sa.text(
+# Delete one batch of the system owner events that change nothing and repeat the
+# owner event before them.
+_DELETE_NO_OP_OWNER_EVENTS = sa.text(
     """
+    DELETE FROM ctem_case_events WHERE id IN (
     SELECT id FROM (
         SELECT id, actor, from_value, to_value, reason, evidence,
                ROW_NUMBER() OVER w AS n,
@@ -63,6 +71,7 @@ _NO_OP_OWNER_EVENTS = sa.text(
       AND reason IS NOT DISTINCT FROM previous_reason
       AND evidence IS NOT DISTINCT FROM previous_evidence
     LIMIT :batch
+    )
     """
 )
 
@@ -82,15 +91,24 @@ def _column_exists(conn: sa.engine.Connection, table: str, column: str) -> bool:
     )
 
 
-def remove_no_op_owner_events(conn: sa.engine.Connection) -> int:
-    """Delete the no-op system owner events in batches of ``_BATCH``; how many were removed."""
+def remove_no_op_owner_events(conn: sa.engine.Connection, batch_size: int = _BATCH) -> int:
+    """Delete the no-op system owner events *batch_size* at a time; how many were removed.
+
+    Meant for an autocommit connection, where every statement is its own
+    transaction: ``lock_timeout`` is therefore set for the session and put back
+    afterwards (``SET LOCAL`` would not outlive the statement).
+    """
+    previous = conn.execute(sa.text("SELECT current_setting('lock_timeout')")).scalar()
+    conn.execute(sa.text("SELECT set_config('lock_timeout', :t, false)"), {"t": DEFAULT_LOCK_TIMEOUT})
     removed = 0
-    while True:
-        ids = [row[0] for row in conn.execute(_NO_OP_OWNER_EVENTS, {"batch": _BATCH})]
-        if not ids:
-            return removed
-        conn.execute(sa.text("DELETE FROM ctem_case_events WHERE id = ANY(:ids)"), {"ids": ids})
-        removed += len(ids)
+    try:
+        while True:
+            deleted = conn.execute(_DELETE_NO_OP_OWNER_EVENTS, {"batch": batch_size}).rowcount
+            if not deleted:
+                return removed
+            removed += deleted
+    finally:
+        conn.execute(sa.text("SELECT set_config('lock_timeout', :t, false)"), {"t": previous})
 
 
 def upgrade() -> None:
@@ -99,7 +117,9 @@ def upgrade() -> None:
         terminate_lock_holders(conn, _TABLE)
         set_lock_timeout(conn)
         op.execute(f"ALTER TABLE {_TABLE} ADD COLUMN IF NOT EXISTS {_COLUMN} VARCHAR(40)")
-    remove_no_op_owner_events(conn)
+    # Commits the ADD COLUMN first: the cleanup never runs under the ctem_cases lock.
+    with op.get_context().autocommit_block():
+        remove_no_op_owner_events(op.get_bind())
 
 
 def downgrade() -> None:
