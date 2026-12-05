@@ -20,6 +20,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 import { InfoLabel, InfoTip } from "@/components/ui/info-tip";
 import { Tip } from "@/components/ui/tooltip";
 import {
@@ -59,8 +60,8 @@ type ExternalKind = EvaluationExternalSubject["kind"];
  * evaluation's baseline.
  *
  * - A bare model hands each entry's prompt and files to a model and nothing else, once per
- *   model of the evaluation. What shapes its answers (system prompt, temperature) is fixed
- *   once added: a different setup is another bare model.
+ *   model of the evaluation. What shapes its answers (system prompt, temperature, JSON
+ *   output) is fixed once added: a different setup is another bare model.
  * - Imported answers are collected by hand in a vendor's chat application and imported
  *   (`ImportAnswersDialog`): nothing runs them, each import is a run of its own.
  */
@@ -82,6 +83,7 @@ export function EvaluationBareModelCard({
     name: useId(),
     systemPrompt: useId(),
     temperature: useId(),
+    jsonOutput: useId(),
   };
   const [kind, setKind] = useState<ExternalKind>("bare_model");
   const [importing, setImporting] = useState<EvaluationExternalSubject | null>(
@@ -90,6 +92,7 @@ export function EvaluationBareModelCard({
   const [name, setName] = useState("");
   const [systemPrompt, setSystemPrompt] = useState("");
   const [temperature, setTemperature] = useState("");
+  const [jsonOutput, setJsonOutput] = useState(false);
 
   const parsedTemperature =
     temperature.trim() === "" ? null : Number(temperature);
@@ -115,12 +118,14 @@ export function EvaluationBareModelCard({
               name: name.trim(),
               systemPrompt,
               temperature: parsedTemperature,
+              outputFormat: jsonOutput ? "json" : null,
             }
           : { kind, name: name.trim() },
       });
       setName("");
       setSystemPrompt("");
       setTemperature("");
+      setJsonOutput(false);
       toast({
         title: bare
           ? t_i18n("Bare model added")
@@ -230,6 +235,8 @@ export function EvaluationBareModelCard({
                         {t_i18n("Temperature {value}", {
                           value: subject.temperature ?? 1,
                         })}
+                        {subject.output_format === "json" &&
+                          ` · ${t_i18n("JSON output")}`}
                       </p>
                     ) : (
                       <p className="content-caption text-default-secondary truncate">
@@ -385,6 +392,23 @@ export function EvaluationBareModelCard({
                     value={temperature}
                     onChange={(e) => setTemperature(e.target.value)}
                     placeholder="1"
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-3">
+                  <Label htmlFor={ids.jsonOutput} className={HEADING}>
+                    {t_i18n("JSON output")}
+                    <InfoTip
+                      content={t_i18n(
+                        "Asks the provider for a JSON object, through its JSON mode where it has one, and scores the JSON in the answer, without a code fence or text around it, as for an agent whose output format is JSON. Off, the answer is scored as the model wrote it.",
+                      )}
+                      label={t_i18n("What JSON output changes")}
+                    />
+                  </Label>
+                  <Switch
+                    id={ids.jsonOutput}
+                    aria-label={t_i18n("JSON output")}
+                    checked={jsonOutput}
+                    onCheckedChange={setJsonOutput}
                   />
                 </div>
               </>

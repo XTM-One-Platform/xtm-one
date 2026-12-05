@@ -425,6 +425,9 @@ class EvaluationExternalSubjectSummary(BaseModel):
     name: str
     system_prompt: str | None = None
     temperature: float | None = None
+    # ``None``: text. ``json``: JSON asked of the provider, the answer delivered
+    # as a JSON producer's.
+    output_format: str | None = None
     tags: dict | None = None
     is_baseline: bool = False
 
@@ -434,9 +437,15 @@ class CreateExternalSubjectRequest(BaseModel):
     handed to a model, nothing else) or imported answers (collected outside the
     platform and imported by hand, never run).
 
-    A bare model's ``system_prompt`` and ``temperature`` shape every answer and
-    are fixed at creation: a different setup is a new subject. Imported answers
-    take neither.
+    A bare model's ``system_prompt``, ``temperature`` and ``output_format``
+    shape every answer and are fixed at creation: a different setup is a new
+    subject. Imported answers take none of them.
+
+    ``output_format`` ``json`` asks the provider for a JSON answer (its JSON
+    mode, ``build_native_json_mode``, where it has one) and delivers the answer
+    as an agent declared as a JSON producer delivers it (``deliver_json_answer``:
+    a fence or surrounding prose removed). ``text``, or absent: the model's
+    answer as written.
     """
 
     model_config = {"extra": "forbid"}
@@ -447,13 +456,19 @@ class CreateExternalSubjectRequest(BaseModel):
     system_prompt: str | None = Field(None, max_length=100_000)
     # Absent: the vendors' default, 1.0.
     temperature: float | None = Field(None, ge=0.0, le=2.0)
+    # Absent or ``text``: the model's answer as written.
+    output_format: Literal["text", "json"] | None = None
 
     @model_validator(mode="after")
     def _imported_answers_take_no_setup(self) -> "CreateExternalSubjectRequest":
         if self.kind == "imported_answers" and (
-            (self.system_prompt and self.system_prompt.strip()) or self.temperature is not None
+            (self.system_prompt and self.system_prompt.strip())
+            or self.temperature is not None
+            or self.output_format == "json"
         ):
-            raise ValueError("Imported answers take no system prompt or temperature: nothing runs them")
+            raise ValueError(
+                "Imported answers take no system prompt, temperature or output format: nothing runs them"
+            )
         return self
 
 

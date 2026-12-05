@@ -1439,6 +1439,15 @@ def test_a_fenced_stix_bundle_says_why_its_not_well_formed_zeros_scored_0() -> N
     assert "hint" not in semantic.serialized["detail"]
 
 
+@pytest.mark.parametrize("family", ["STRUCTURED_JSON", "STIX_BUNDLE"])
+def test_the_wrapped_json_hint_names_a_bare_models_remedy(family: str) -> None:
+    """A bare model has no agent output format or extractor: the hint names what it has,
+    JSON output chosen when it is added."""
+    hint = WRAPPED_JSON_HINTS[family]
+    assert "agent's output format as JSON" in hint
+    assert "bare model, add it again with JSON output" in hint
+
+
 def test_a_bare_bundle_is_never_said_to_be_wrapped() -> None:
     """A fence inside one of its strings does not make a bare JSON answer "wrapped"."""
     bundle = {

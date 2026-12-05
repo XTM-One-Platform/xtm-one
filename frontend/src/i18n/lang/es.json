@@ -23193,5 +23193,8 @@
   "Only the first {count, plural, one {# result is} other {# results are}} listed; the counts above cover them all.": "{count, plural, one {Solo se lista # resultado} other {Solo se listan los primeros # resultados}}; los recuentos de arriba los cubren todos.",
   "{entries, plural, one {# entry} other {# entries}}, {runs, number} with an agent run: the job trains on whole conversations, tool calls included ({turns, plural, one {# assistant turn} other {# assistant turns}}, {calls, plural, one {# tool call} other {# tool calls}}).": "{entries, plural, one {# entrada} other {# entradas}}, {runs, number} con una ejecución de agente: el trabajo entrena con conversaciones completas, llamadas a herramientas incluidas ({turns, plural, one {# turno del asistente} other {# turnos del asistente}}, {calls, plural, one {# llamada a herramientas} other {# llamadas a herramientas}}).",
   "{runs, plural, one {# agent run with its tool calls} other {# agent runs with their tool calls}}, of {rows, plural, one {# row} other {# rows}}": "{runs, plural, one {# ejecución de agente con sus llamadas a herramientas} other {# ejecuciones de agente con sus llamadas a herramientas}}, de {rows, plural, one {# fila} other {# filas}}",
-  "Turns": "Turnos"
+  "Turns": "Turnos",
+  "JSON output": "Salida JSON",
+  "Asks the provider for a JSON object, through its JSON mode where it has one, and scores the JSON in the answer, without a code fence or text around it, as for an agent whose output format is JSON. Off, the answer is scored as the model wrote it.": "Pide al proveedor un objeto JSON, mediante su modo JSON si lo tiene, y puntúa el JSON de la respuesta, sin bloque de código ni texto alrededor, como para un agente cuyo formato de salida es JSON. Desactivada, la respuesta se puntúa tal como la escribió el modelo.",
+  "What JSON output changes": "Qué cambia la salida JSON"
 }

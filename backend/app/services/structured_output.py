@@ -28,6 +28,7 @@ Gemini ``response_schema``) bypass steps 2–3 but still run validation.
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import logging
 import math
@@ -1489,3 +1490,21 @@ def build_native_structured_output(
     if provider == "bedrock":
         return build_bedrock_structured_output(schema)
     return None
+
+
+def build_native_json_mode(llm: object) -> dict | None:
+    """The provider-native request for a JSON answer of any shape, if the provider has one.
+
+    The schema-less counterpart of :func:`build_native_structured_output`: the
+    provider's own JSON mode (``BaseLLMProvider.native_json_mode``), passed as
+    the ``structured_output`` kwarg. ``None`` when the provider has none, or
+    does not take ``structured_output`` on a streamed call
+    (``supports_streaming_structured_output``): the answer is then the model's
+    unconstrained text. A failover wrapper is read through its primary, the
+    provider the request goes to first; its fallbacks never receive the kwarg.
+    """
+    target = unwrap_failover_llm(llm)
+    if not getattr(llm, "supports_streaming_structured_output", False):
+        return None
+    mode = getattr(target, "native_json_mode", None)
+    return copy.deepcopy(mode) if isinstance(mode, dict) else None

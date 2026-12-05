@@ -163,7 +163,11 @@ from app.services.evaluation.aggregation import (
     run_quality_figures,
 )
 from app.services.evaluation.bundle_review import BundleReviewRefusedError, load_bundle_review, load_bundle_reviews
-from app.services.evaluation.constants import IMPORTED_ANSWERS_EXECUTION_MODE, IMPORTED_ANSWERS_NOT_RUN
+from app.services.evaluation.constants import (
+    BARE_MODEL_OUTPUT_FORMAT_JSON,
+    IMPORTED_ANSWERS_EXECUTION_MODE,
+    IMPORTED_ANSWERS_NOT_RUN,
+)
 from app.services.evaluation.cost_visibility import (
     cost_data_masked,
     served_aggregate,
@@ -584,6 +588,7 @@ async def _build_evaluation_response(
             "name": subject.name,
             "system_prompt": subject.system_prompt,
             "temperature": subject.temperature,
+            "output_format": subject.output_format,
             "tags": tags or None,
             "is_baseline": bool(is_baseline),
         }
@@ -3305,6 +3310,7 @@ async def copy_evaluation(
             name=source_subject.name,
             system_prompt=source_subject.system_prompt,
             temperature=source_subject.temperature,
+            output_format=source_subject.output_format,
         )
         db.add(copied_subject)
         await db.flush()
@@ -4756,6 +4762,8 @@ async def add_external_subject(
         name=body.name.strip() or body.name,
         system_prompt=system_prompt,
         temperature=body.temperature,
+        # Text is stored as NULL, as every subject created before the format.
+        output_format=BARE_MODEL_OUTPUT_FORMAT_JSON if body.output_format == "json" else None,
     )
     db.add(subject)
     await db.flush()
@@ -4768,7 +4776,11 @@ async def add_external_subject(
         entity_id=str(evaluation.id),
         entity_name=evaluation.name,
         summary=f"Added {subject.kind.replace('_', ' ')} subject {subject.name}",
-        details={"external_subject_id": str(subject.id), "kind": subject.kind},
+        details={
+            "external_subject_id": str(subject.id),
+            "kind": subject.kind,
+            **({"output_format": subject.output_format} if subject.output_format else {}),
+        },
     )
     await db.commit()
     return await _build_evaluation_response(
