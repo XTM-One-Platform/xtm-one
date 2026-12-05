@@ -11,7 +11,8 @@ import pytest
 
 from app.services import organization_context_aws as aws
 from app.services import organization_context_import as imp
-from app.services.organization_asset_identity import BUILTIN_SOURCE_CLASSES
+from app.services import organization_context_wiz as wiz
+from app.services.organization_asset_identity import BUILTIN_SOURCE_CLASSES, dedupe_section
 from app.services.organization_asset_store import ENDPOINT_SOFTWARE_FORMATS
 from app.services.organization_context import AssetEntry, AssetGroupEntry
 from app.services.organization_context_sources import DISPLAY_NAMES
@@ -132,7 +133,7 @@ def test_instances_map_to_hosts_keyed_by_arn() -> None:
     assert token == ""
     web = AssetEntry.model_validate(aws.instance_row(items[0], region="eu-west-1", account=ACCOUNT))
     assert (web.category, web.subcategory) == ("host", "virtual_machine")
-    # The ARN is the key Wiz writes (wiz:<providerUniqueId>) for the same instance.
+    # The ARN is the key Wiz writes (its providerUniqueId, bare) for the same instance.
     assert web.cloud_resource_id == "arn:aws:ec2:eu-west-1:123456789012:instance/i-0abc"
     assert web.name == "web-01" and web.environment == "production"
     assert web.internet_facing == "yes" and web.ip == ["10.0.0.5", "203.0.113.10"]
@@ -142,6 +143,23 @@ def test_instances_map_to_hosts_keyed_by_arn() -> None:
     stopped = AssetEntry.model_validate(aws.instance_row(items[1], region="eu-west-1", account=ACCOUNT))
     assert stopped.name == "i-0def" and stopped.internet_facing == "no"
     assert stopped.os_family == "Windows" and stopped.status == "inactive"
+
+
+def test_an_instance_read_from_aws_and_from_wiz_is_one_asset() -> None:
+    items, _ = aws.parse_instances(EC2)
+    aws_row = aws.instance_row(items[0], region="eu-west-1", account=ACCOUNT)
+    wiz_row = wiz.asset_row(
+        {
+            "id": "wiz-graph-vm-1",
+            "name": "web-01",
+            "type": "VIRTUAL_MACHINE",
+            "properties": {"providerUniqueId": "arn:aws:ec2:eu-west-1:123456789012:instance/i-0abc"},
+        }
+    )
+    assert wiz_row["cloud_resource_id"] == aws_row["cloud_resource_id"]
+    [canonical] = dedupe_section("assets", [aws_row, wiz_row])
+    assert canonical.sources == ["aws", "wiz"]
+    assert canonical.explanation().startswith("merged on cloud resource id")
 
 
 def test_rds_elb_lambda_eks_s3_rows() -> None:

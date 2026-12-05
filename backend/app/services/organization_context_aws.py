@@ -14,7 +14,7 @@ read-only, over the services' own APIs:
   every resource read as its member (the #1556 model).
 
 Each row carries ``cloud_resource_id`` = the resource ARN, the strong identity key Wiz
-(#3925) writes for the same resource, so one instance read from AWS and from Wiz merges into
+(#3925) writes bare (its ``providerUniqueId``) for the same resource, so one instance read from AWS and from Wiz merges into
 one asset. AWS is registered as a ``cspm`` source. The mapping is pure (no I/O) and tested
 on recorded API answers.
 """

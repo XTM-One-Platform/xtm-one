@@ -13,8 +13,8 @@ secret, OAuth client credentials), read-only, through the Security Graph:
 - ``asset_groups``: Wiz projects, their members read with a ``graphSearch`` scoped to the
   project (the #1556 model: memberships kept in sync at each run).
 
-Each asset row carries ``cloud_resource_id`` (``wiz:<providerUniqueId>``, the cloud's own
-ARN / resource id, else the Wiz graph id), a strong identity key of
+Each asset row carries ``cloud_resource_id`` (the cloud's own ARN / resource id written
+bare, the key the cloud provider sources write, else ``wiz:<graph id>``), a strong identity key of
 ``organization_asset_identity``, plus the hostname of a virtual machine, so the same VM read
 from Defender, CrowdStrike, Intune or OpenAEV merges into one asset. Wiz is registered as a
 ``cspm`` source. The mapping is pure (no I/O) and tested on recorded GraphQL fixtures.
@@ -112,10 +112,13 @@ def _values(filters: dict[str, Any], key: str) -> list[str]:
 
 
 def resource_key(entity: dict[str, Any]) -> str:
-    """The identity key of a Wiz resource: ``wiz:<providerUniqueId>`` (the cloud's id), else its graph id."""
+    """The identity key of a Wiz resource: the cloud's own id (``providerUniqueId``, an ARN or an
+    Azure / GCP resource id) written bare, so the same resource read from its cloud provider
+    (AWS, #3928) carries the same key and merges; else ``wiz:<graph id>``, a key only Wiz writes.
+    """
     props = entity.get("properties") if isinstance(entity.get("properties"), dict) else {}
-    native = _text(props.get("providerUniqueId") or props.get("externalId"), 280)
-    return f"wiz:{native or _text(entity.get('id'), 280)}"[:300]
+    native = _text(props.get("providerUniqueId") or props.get("externalId"), 300)
+    return native or f"wiz:{_text(entity.get('id'), 280)}"[:300]
 
 
 def _exposure(props: dict[str, Any]) -> str:
