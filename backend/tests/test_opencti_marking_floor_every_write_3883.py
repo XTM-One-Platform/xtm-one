@@ -18,7 +18,7 @@ import pytest
 from app.agents import opencti_pir_desk as pir
 from app.agents.builtin_agents import BUILTIN_ASSIGNMENTS
 from app.integrations.providers.opencti import knowledge
-from app.integrations.providers.opencti.markings import draft_marking_downgrades
+from app.integrations.providers.opencti.markings import draft_marking_downgrades, statements_not_carried
 from app.tools.base import CallableToolExecutor
 
 CLEAR = {"id": "m-clear", "standard_id": "", "definition": "TLP:CLEAR", "definition_type": "TLP", "x_opencti_order": 1}
@@ -161,6 +161,118 @@ def test_a_citing_relationship_source_is_compared_with_its_target() -> None:
     assert [(o, h["definition"] if h else None, r, n["definition"]) for o, h, r, n in found] == [
         ("rule", "TLP:CLEAR", "src", "TLP:AMBER+STRICT")
     ]
+
+
+# #3913: a statement (the MITRE ATT&CK copyright carried by every imported
+# attack pattern) is not a classification level: never floored, never a downgrade.
+MITRE = {
+    "id": "m-mitre",
+    "standard_id": "",
+    "definition": "Copyright 2015-2026, The MITRE Corporation",
+    "definition_type": "statement",
+    "x_opencti_order": 0,
+}
+AMBER = {"id": "m-amber", "standard_id": "", "definition": "TLP:AMBER", "definition_type": "TLP", "x_opencti_order": 2}
+
+_STATEMENT_CASES = [
+    (
+        "create_opencti_relationship",
+        "stixCoreRelationshipAdd",
+        {"from_id": "src-clear", "to_id": "attack-pattern", "relationship_type": "uses"},
+    ),
+    ("create_opencti_note", "noteAdd", {"content": "quotes attack-pattern", "object_ids": ["attack-pattern"]}),
+    (
+        "create_opencti_indicator",
+        "indicatorAdd",
+        {"name": "i", "pattern": "[ipv4-addr:value = '1.2.3.4']", "based_on": ["attack-pattern"]},
+    ),
+    (
+        "create_opencti_container",
+        "reportAdd",
+        {
+            "container_type": "Report",
+            "name": "r",
+            "published": "2026-12-05T00:00:00Z",
+            "object_ids": ["attack-pattern"],
+        },
+    ),
+    ("create_opencti_entity", "malwareAdd", {"type": "Malware", "name": "m", "source_ids": ["attack-pattern"]}),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("tool", "root", "args"), _STATEMENT_CASES, ids=[c[0] for c in _STATEMENT_CASES])
+async def test_a_write_never_copies_a_source_statement(
+    monkeypatch: pytest.MonkeyPatch, tool: str, root: str, args: dict[str, Any]
+) -> None:
+    graph = _Graph({"attack-pattern": [CLEAR, MITRE], "src-clear": [CLEAR]})
+    answer = await _tools(monkeypatch, graph)[tool](object_marking=["TLP:CLEAR"], **args)
+    text = answer if isinstance(answer, str) else answer.content
+    assert graph.created[root]["objectMarking"] == ["m-clear"]
+    assert "marking raised" not in text
+    assert "MITRE" not in text
+
+
+@pytest.mark.asyncio
+async def test_a_write_still_floors_the_tlp_of_a_source_carrying_a_statement(monkeypatch: pytest.MonkeyPatch) -> None:
+    graph = _Graph({"attack-pattern": [AMBER_STRICT, MITRE], "src-clear": [CLEAR]})
+    answer = await _tools(monkeypatch, graph)["create_opencti_relationship"](
+        object_marking=["TLP:CLEAR"], from_id="src-clear", to_id="attack-pattern", relationship_type="uses"
+    )
+    assert graph.created["stixCoreRelationshipAdd"]["objectMarking"] == ["m-clear", "m-amber-strict"]
+    assert "marking raised to TLP:AMBER+STRICT (source attack-pattern)" in answer
+    assert "MITRE" not in answer
+
+
+def test_a_statement_on_a_cited_object_is_no_downgrade() -> None:
+    found = draft_marking_downgrades(
+        {"report": [AMBER], "attack-pattern": [CLEAR, MITRE]},
+        [("report", "attack-pattern", "member")],
+    )
+    assert found == []
+
+
+def test_a_real_tlp_downgrade_is_still_reported_beside_a_statement() -> None:
+    found = draft_marking_downgrades(
+        {"obj": [AMBER_STRICT], "red": [RED, MITRE]},
+        [("obj", "red", "end")],
+    )
+    assert [(o, h["definition"] if h else None, r, n["definition"]) for o, h, r, n in found] == [
+        ("obj", "TLP:AMBER+STRICT", "red", "TLP:RED")
+    ]
+
+
+def test_statements_not_carried_is_informative_only() -> None:
+    found = statements_not_carried(
+        {"report": [AMBER], "ap-1": [CLEAR, MITRE], "ap-2": [MITRE], "carrier": [MITRE]},
+        [("report", "ap-1", "member"), ("report", "ap-2", "member"), ("carrier", "ap-1", "member")],
+    )
+    assert [(o, r, n["id"]) for o, r, n in found] == [("report", "ap-1", "m-mitre")]
+
+
+@pytest.mark.asyncio
+async def test_the_draft_check_reports_statements_apart_from_downgrades(monkeypatch: pytest.MonkeyPatch) -> None:
+    draft = {
+        "draftWorkspaceEntities": {
+            "pageInfo": {"hasNextPage": False},
+            "edges": [
+                {
+                    "node": {
+                        "id": "report-1",
+                        "objectMarking": [AMBER],
+                        "objects": {"edges": [{"node": {"id": "attack-pattern"}}]},
+                    }
+                },
+            ],
+        },
+        "draftWorkspaceRelationships": {"pageInfo": {"hasNextPage": False}, "edges": []},
+    }
+    graph = _Graph({"attack-pattern": [CLEAR, MITRE]}, draft=draft)
+    answer = await _tools(monkeypatch, graph)["check_opencti_draft_markings"](draft_id="d-1")
+    assert "Markings checked: no downgrade." in answer
+    assert "downgrade(s)" not in answer
+    assert "no STATEMENT marking" not in answer
+    assert "Informative, not a downgrade: 1 object(s)" in answer
 
 
 def _seeded(name: str) -> dict[str, Any]:

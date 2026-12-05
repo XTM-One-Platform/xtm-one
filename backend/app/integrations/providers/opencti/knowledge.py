@@ -101,6 +101,7 @@ from .markings import (
     marking_matches,
     marking_type,
     resolve_markings,
+    statements_not_carried,
     stricter_than,
 )
 from .workflow import (
@@ -6397,7 +6398,9 @@ def register_knowledge(
         known: dict[str, list[dict[str, Any]] | None] = dict(marked)
         await _object_markings([ref for pair in references for ref in pair[:2]], known, dh)
         unread = sorted({r for pair in references for r in pair[:2] if known.get(r) is None})
-        found = draft_marking_downgrades({k: v for k, v in known.items() if v is not None}, references)
+        readable = {k: v for k, v in known.items() if v is not None}
+        found = draft_marking_downgrades(readable, references)
+        statements = statements_not_carried(readable, references)
         lines = [f"Draft `{did}`: {len(marked)} object(s) checked against {len(references)} reference(s)."]
         if found:
             lines.append(f"{len(found)} downgrade(s): raise each object with add_opencti_marking, or drop the reference:")
@@ -6408,6 +6411,14 @@ def register_knowledge(
                 )
         else:
             lines.append("Markings checked: no downgrade.")
+        if statements:
+            # #3913: a statement is not a classification level; informative only.
+            labels = sorted({marking_label(node) for _obj, _ref, node in statements})
+            objects = sorted({obj for obj, _ref, _node in statements})
+            lines.append(
+                f"Informative, not a downgrade: {len(objects)} object(s) do not carry a statement marking "
+                f"of an object they reference ({'; '.join(labels[:3])}); statements are never copied."
+            )
         if unread:
             lines.append(f"Markings of {len(unread)} referenced object(s) not read: {', '.join(unread[:5])}")
         if cut:
