@@ -54,6 +54,10 @@ def _text(value: Any) -> str:
     return " ".join(str(value or "").split())
 
 
+def _mapping(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def finding_signal(node: dict[str, Any]) -> dict[str, Any] | None:
     """The signal fields of one open finding (``external_id``, ``ref``, ``label``, ``evidence``), ``None`` without a CVE."""
     from app.services.ctem_signal_listeners import first_cve
@@ -65,7 +69,7 @@ def finding_signal(node: dict[str, Any]) -> dict[str, Any] | None:
     if not cve or not external_id:
         return None
     cve = cve.upper()
-    asset = node.get("vulnerableAsset") if isinstance(node.get("vulnerableAsset"), dict) else {}
+    asset = _mapping(node.get("vulnerableAsset"))
     evidence: dict[str, Any] = {"cve_id": cve, "status": "OPEN"}
     assets = [_text(asset.get(k)) for k in _ASSET_KEYS if _text(asset.get(k))]
     if assets:
@@ -116,7 +120,9 @@ def split_findings(nodes: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], l
     return opened, resolved
 
 
-async def read_findings(token: str, *, limit: int = MAX_FINDINGS, client: Any = None) -> tuple[list[dict[str, Any]], str]:
+async def read_findings(
+    token: str, *, limit: int = MAX_FINDINGS, client: Any = None
+) -> tuple[list[dict[str, Any]], str]:
     """The open and resolved findings, paged up to *limit*: ``(nodes, "")`` or ``(read so far, the error)``."""
     from app.integrations.providers.wiz import _VULN_FINDINGS_QUERY
     from app.services.organization_context_wiz import _Graph
@@ -136,9 +142,9 @@ async def read_findings(token: str, *, limit: int = MAX_FINDINGS, client: Any = 
             data, error = await graph.query(_VULN_FINDINGS_QUERY, variables)
             if error:
                 return nodes, error
-            page = data.get("vulnerabilityFindings") if isinstance(data.get("vulnerabilityFindings"), dict) else {}
+            page = _mapping(data.get("vulnerabilityFindings"))
             nodes.extend(n for n in page.get("nodes") or [] if isinstance(n, dict))
-            info = page.get("pageInfo") if isinstance(page.get("pageInfo"), dict) else {}
+            info = _mapping(page.get("pageInfo"))
             after = _text(info.get("endCursor")) or None
             if not info.get("hasNextPage") or not after:
                 break

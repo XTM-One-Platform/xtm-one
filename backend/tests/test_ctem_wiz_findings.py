@@ -83,7 +83,11 @@ def _bearer(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_an_open_finding_is_a_path_1_signal_keyed_like_the_listener() -> None:
     fields = findings.finding_signal(_node())
     assert fields is not None
-    assert (fields["external_id"], fields["ref"], fields["label"]) == ("vf-77", "CVE-2024-3094", "CVE-2024-3094 on prod-api-vm")
+    assert (fields["external_id"], fields["ref"], fields["label"]) == (
+        "vf-77",
+        "CVE-2024-3094",
+        "CVE-2024-3094 on prod-api-vm",
+    )
     evidence = fields["evidence"]
     assert evidence["cve_id"] == "CVE-2024-3094" and evidence["fixed_version"] == "5.6.2"
     assert evidence["package"] == "xz-utils" and evidence["installed_version"] == "5.6.0"
@@ -145,10 +149,17 @@ async def test_record_findings_records_with_the_source_key_and_closes_resolved(m
     monkeypatch.setattr(ctem_scope_gate_store, "evaluate_after_record", _evaluate)
     monkeypatch.setattr(ctem_case_loop, "close_signal_members", _close)
     opened, resolved = findings.split_findings([_node("vf-1"), _node("vf-2", status="RESOLVED")])
-    counts, _pending = await findings.record_findings(None, organization_id=uuid.uuid4(), opened=opened, resolved=resolved)
+    db: Any = None
+    counts, _pending = await findings.record_findings(
+        db, organization_id=uuid.uuid4(), opened=opened, resolved=resolved
+    )
     assert counts == {"recorded": 1, "closed": 1}
     signal = recorded[0]["signal"]
-    assert (signal.trigger_path, signal.source_provider, signal.source_external_id) == ("new_vulnerability", "wiz", "vf-1")
+    assert (signal.trigger_path, signal.source_provider, signal.source_external_id) == (
+        "new_vulnerability",
+        "wiz",
+        "vf-1",
+    )
     assert signal.evidence[ctem_signals.SOURCE_KEY_EVIDENCE] == "wiz:cases_reader"
     assert closed == [("wiz", "vf-2")]
 
