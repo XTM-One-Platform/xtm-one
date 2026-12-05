@@ -2419,9 +2419,6 @@ def register_knowledge(
         marking_ids, marking_names, err = await _resolve_object_marking(object_marking)
         if err:
             return err
-        marking_ids, marking_names, floor_note = await _floor_to_sources(
-            marking_ids, marking_names, [from_id, to_id]
-        )
         _apply_stix_metadata(
             input_data,
             created_by=created_by,
@@ -2431,6 +2428,11 @@ def register_knowledge(
         )
         if refused := await _prepare_create_input(relationship_type, input_data, attributes):
             return refused
+        marking_ids, marking_names, floor_note = await _floor_to_sources(
+            marking_ids, marking_names, [from_id, to_id]
+        )
+        if marking_ids:
+            input_data["objectMarking"] = marking_ids
         async with _client(headers, timeout=30) as client:
             data, err = await _graphql(
                 client,
@@ -2584,9 +2586,6 @@ def register_knowledge(
         marking_ids, marking_names, err = await _resolve_object_marking(object_marking)
         if err:
             return err
-        marking_ids, marking_names, floor_note = await _floor_to_sources(
-            marking_ids, marking_names, list(object_ids or [])
-        )
         _apply_stix_metadata(
             input_data,
             created_by=created_by,
@@ -2596,6 +2595,11 @@ def register_knowledge(
         )
         if refused := await _prepare_create_input("Note", input_data, attributes):
             return refused
+        marking_ids, marking_names, floor_note = await _floor_to_sources(
+            marking_ids, marking_names, list(object_ids or [])
+        )
+        if marking_ids:
+            input_data["objectMarking"] = marking_ids
         async with _client(headers, timeout=30) as client:
             data, err = await _graphql(
                 client,
@@ -3786,9 +3790,6 @@ def register_knowledge(
         marking_ids, marking_names, err = await _resolve_object_marking(object_marking)
         if err:
             return err
-        marking_ids, marking_names, floor_note = await _floor_to_sources(
-            marking_ids, marking_names, list(based_on or [])
-        )
         _apply_stix_metadata(
             input_data,
             created_by=created_by,
@@ -3799,6 +3800,11 @@ def register_knowledge(
         )
         if refused := await _prepare_create_input("Indicator", input_data, attributes):
             return refused
+        marking_ids, marking_names, floor_note = await _floor_to_sources(
+            marking_ids, marking_names, list(based_on or [])
+        )
+        if marking_ids:
+            input_data["objectMarking"] = marking_ids
         async with _client(headers, timeout=30) as client:
             data, err = await _graphql(
                 client,
@@ -4417,9 +4423,6 @@ def register_knowledge(
         marking_ids, marking_names, err = await _resolve_object_marking(object_marking)
         if err:
             return err
-        marking_ids, marking_names, floor_note = await _floor_to_sources(
-            marking_ids, marking_names, list(object_ids or [])
-        )
         _apply_stix_metadata(
             input_data,
             created_by=created_by,
@@ -4429,6 +4432,11 @@ def register_knowledge(
         )
         if refused := await _prepare_create_input(container_type, input_data, attributes):
             return refused
+        marking_ids, marking_names, floor_note = await _floor_to_sources(
+            marking_ids, marking_names, list(object_ids or [])
+        )
+        if marking_ids:
+            input_data["objectMarking"] = marking_ids
         async with _client(headers, timeout=30) as client:
             data, err = await _graphql(
                 client,
@@ -4563,9 +4571,6 @@ def register_knowledge(
         marking_ids, marking_names, err = await _resolve_object_marking(object_marking)
         if err:
             return err
-        marking_ids, marking_names, floor_note = await _floor_to_sources(
-            marking_ids, marking_names, list(source_ids or [])
-        )
         _apply_stix_metadata(
             input_data,
             created_by=created_by,
@@ -4575,6 +4580,11 @@ def register_knowledge(
         )
         if refused := await _prepare_create_input(type, input_data, attributes):
             return refused
+        marking_ids, marking_names, floor_note = await _floor_to_sources(
+            marking_ids, marking_names, list(source_ids or [])
+        )
+        if marking_ids:
+            input_data["objectMarking"] = marking_ids
         async with _client(headers, timeout=30) as client:
             data, err = await _graphql(
                 client,
