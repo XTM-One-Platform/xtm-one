@@ -94,9 +94,12 @@ from .collected_writes import (
 )
 from .draft_scope import not_found_message
 from .markings import (
+    CITING_RELATIONSHIPS,
+    draft_marking_downgrades,
     marking_floor,
     marking_label,
     marking_matches,
+    marking_type,
     resolve_markings,
     stricter_than,
 )
@@ -1029,6 +1032,20 @@ query DraftWorkspaces($first: Int, $filters: FilterGroup, $search: String) {
     }
 }
 """
+
+
+#: Objects and relationships of a draft the marking check reads (#3883).
+_DRAFT_CHECK_LIMIT = 500
+_DRAFT_MARKINGS_QUERY = (
+    "query DraftMarkings($id: String!, $first: Int) {"
+    " draftWorkspaceEntities(draftId: $id, first: $first) { pageInfo { hasNextPage } edges { node {"
+    " id objectMarking { " + _OBJECT_MARKING_FIELDS + " }"
+    " ... on Container { objects(first: 500) { edges { node { ... on BasicObject { id } } } } } } } }"
+    " draftWorkspaceRelationships(draftId: $id, first: $first) { pageInfo { hasNextPage } edges { node {"
+    " id ... on StixCoreRelationship { relationship_type fromId toId objectMarking { "
+    + _OBJECT_MARKING_FIELDS
+    + " } } } } } }"
+)
 
 
 def _draft_status_filter(status: str) -> dict[str, Any]:
@@ -2402,6 +2419,9 @@ def register_knowledge(
         marking_ids, marking_names, err = await _resolve_object_marking(object_marking)
         if err:
             return err
+        marking_ids, marking_names, floor_note = await _floor_to_sources(
+            marking_ids, marking_names, [from_id, to_id]
+        )
         _apply_stix_metadata(
             input_data,
             created_by=created_by,
@@ -2444,6 +2464,7 @@ def register_knowledge(
             f" [{to_obj.get('entity_type', '?')}] {tn}"
             f" (ID: {rel.get('id', 'unknown')})"
             + (f" Markings: {', '.join(marking_names)}." if marking_names else "")
+            + floor_note
         )
 
     # ── 8. Create STIX cyber observable ───────────────────────────────
@@ -2563,6 +2584,9 @@ def register_knowledge(
         marking_ids, marking_names, err = await _resolve_object_marking(object_marking)
         if err:
             return err
+        marking_ids, marking_names, floor_note = await _floor_to_sources(
+            marking_ids, marking_names, list(object_ids or [])
+        )
         _apply_stix_metadata(
             input_data,
             created_by=created_by,
@@ -2584,7 +2608,10 @@ def register_knowledge(
             return err
         note = data.get("noteAdd", {})
         marked = f" Markings: {', '.join(marking_names)}." if marking_names else ""
-        return f"Note created (ID: {note.get('id', 'unknown')}) attached to {len(object_ids)} entity/entities.{marked}"
+        return (
+            f"Note created (ID: {note.get('id', 'unknown')}) attached to {len(object_ids)} entity/entities."
+            f"{marked}{floor_note}"
+        )
 
     # ── 10. Update SDO field(s) ───────────────────────────────────────
 
@@ -3759,6 +3786,9 @@ def register_knowledge(
         marking_ids, marking_names, err = await _resolve_object_marking(object_marking)
         if err:
             return err
+        marking_ids, marking_names, floor_note = await _floor_to_sources(
+            marking_ids, marking_names, list(based_on or [])
+        )
         _apply_stix_metadata(
             input_data,
             created_by=created_by,
@@ -3802,6 +3832,8 @@ def register_knowledge(
             lines.append("  Observables created from pattern: Yes")
         if marking_names:
             lines.append(f"  Markings: {', '.join(marking_names)}")
+        if floor_note:
+            lines.append(f"  {floor_note.strip()}")
         return "\n".join(lines)
 
     # ── 19bis. Write collected indicators server side (#2686) ────────────
@@ -3825,7 +3857,9 @@ def register_knowledge(
             _resolved_markings[str(node["id"]).lower()] = node
         return nodes, None
 
-    async def _object_markings(ids: list[str], known: dict[str, list[dict[str, Any]] | None]) -> None:
+    async def _object_markings(
+        ids: list[str], known: dict[str, list[dict[str, Any]] | None], read_headers: dict[str, str] | None = None
+    ) -> None:
         """Read the markings of each object in *ids* not yet in *known* (None when unreadable) (#3816).
 
         An object is any STIX core object or relationship (an indicator, a
@@ -3843,9 +3877,10 @@ def register_knowledge(
             )
             params = ", ".join(f"$id{n}: String!" for n in range(len(batch)))
             variables = {f"id{n}": value for n, value in enumerate(batch)}
-            async with _client(headers, timeout=30) as client:
+            hdrs = headers if read_headers is None else read_headers
+            async with _client(hdrs, timeout=30) as client:
                 data, err = await _graphql(
-                    client, base_url, headers, f"query ObjectMarkings({params}) {{ {fields} }}", variables
+                    client, base_url, hdrs, f"query ObjectMarkings({params}) {{ {fields} }}", variables
                 )
             for n, ident in enumerate(batch):
                 node = None if err else (data or {}).get(f"m{n}")
@@ -4382,6 +4417,9 @@ def register_knowledge(
         marking_ids, marking_names, err = await _resolve_object_marking(object_marking)
         if err:
             return err
+        marking_ids, marking_names, floor_note = await _floor_to_sources(
+            marking_ids, marking_names, list(object_ids or [])
+        )
         _apply_stix_metadata(
             input_data,
             created_by=created_by,
@@ -4431,6 +4469,8 @@ def register_knowledge(
             lines.append(f"  Initial objects: {len(object_ids)}")
         if marking_names:
             lines.append(f"  Markings: {', '.join(marking_names)}")
+        if floor_note:
+            lines.append(f"  {floor_note.strip()}")
         created = {
             "id": result.get("id"),
             "standard_id": result.get("standard_id"),
@@ -4465,8 +4505,13 @@ def register_knowledge(
         object_label: list[str] | None = None,
         external_references: list[str] | None = None,
         attributes: dict[str, Any] | None = None,
+        source_ids: list[str] | None = None,
     ) -> str:
-        """Create a generic STIX domain object in OpenCTI."""
+        """Create a generic STIX domain object in OpenCTI.
+
+        ``source_ids`` names the objects its text cites: the markings are raised
+        to the strictest of theirs per type, never lowered (#3883).
+        """
         mutation_info = _SDO_MUTATIONS.get(type)
         if not mutation_info:
             supported = ", ".join(sorted(_SDO_MUTATIONS.keys()))
@@ -4518,6 +4563,9 @@ def register_knowledge(
         marking_ids, marking_names, err = await _resolve_object_marking(object_marking)
         if err:
             return err
+        marking_ids, marking_names, floor_note = await _floor_to_sources(
+            marking_ids, marking_names, list(source_ids or [])
+        )
         _apply_stix_metadata(
             input_data,
             created_by=created_by,
@@ -4556,6 +4604,8 @@ def register_knowledge(
             lines.append(f"  Is family: {result['is_family']}")
         if marking_names:
             lines.append(f"  Markings: {', '.join(marking_names)}")
+        if floor_note:
+            lines.append(f"  {floor_note.strip()}")
         return "\n".join(lines)
 
     # ── 21c. Custom-field filter keys for the NLQ filter agent ───────
@@ -4788,6 +4838,37 @@ def register_knowledge(
                 ids.append(str(node.get("id")))
                 names.append(str(node.get("definition") or node.get("id")))
         return ids, names, None
+
+    async def _floor_to_sources(
+        marking_ids: list[str], marking_names: list[str], cited: list[str]
+    ) -> tuple[list[str], list[str], str]:
+        """Raise a create tool's markings to the strictest marking of the objects it cites (#3883).
+
+        Per marking type, a marking of *cited* (the relationship's ends, a note's
+        or container's objects, an indicator's ``based_on``) stricter than the
+        given ones is added, never lowered, as ``create_opencti_indicators_from_collected``
+        does (#3816). Returns the ids and names to write and the receipt text: one
+        ``marking raised to <label> (source <id>)`` per raise and the sources whose
+        markings could not be read.
+        """
+        cited = [str(c).strip() for c in cited if str(c or "").strip()]
+        if not cited:
+            return marking_ids, marking_names, ""
+        known: dict[str, list[dict[str, Any]] | None] = {}
+        await _object_markings(cited, known)
+        current = [_resolved_markings[m.lower()] for m in marking_ids if m.lower() in _resolved_markings]
+        read = {s: known[s] or [] for s in dict.fromkeys(cited) if known.get(s) is not None}
+        ids, names = list(marking_ids), list(marking_names)
+        notes: list[str] = []
+        for node, source in marking_floor(current, read):
+            _resolved_markings[str(node["id"]).lower()] = node
+            if str(node["id"]) not in ids:
+                ids.append(str(node["id"]))
+                names.append(marking_label(node))
+            notes.append(f"marking raised to {marking_label(node)} (source {source})")
+        if unread := [s for s in dict.fromkeys(cited) if known.get(s) is None]:
+            notes.append(f"markings of {len(unread)} source(s) not read: {', '.join(unread[:5])}")
+        return ids, names, (f" Markings check: {'; '.join(notes)}." if notes else "")
 
     async def _prepare_create_input(
         entity_type: str, input_data: dict[str, Any], attributes: Any
@@ -6263,6 +6344,68 @@ def register_knowledge(
 
     executor.register("list_opencti_drafts", list_opencti_drafts)
 
+    async def check_opencti_draft_markings(draft_id: str) -> str:
+        """List every object of a draft marked lower than an object it references (#3883).
+
+        Read-only: the draft's entities (container members) and relationships
+        (their ends; a derived-from, related-to, based-on or indicates source
+        against its target) are read in the draft, then their markings.
+        """
+        did = (draft_id or "").strip()
+        if not did:
+            return "Error: `draft_id` is required."
+        dh = {**headers, _DRAFT_HEADER: did}
+        async with _client(dh, timeout=60) as client:
+            data, err = await _graphql(
+                client, base_url, dh, _DRAFT_MARKINGS_QUERY, {"id": did, "first": _DRAFT_CHECK_LIMIT}
+            )
+        if err:
+            return f"Error: could not read draft `{did}`: {err}"
+        marked: dict[str, list[dict[str, Any]]] = {}
+        references: list[tuple[str, str, str]] = []
+        cut = False
+        for root in ("draftWorkspaceEntities", "draftWorkspaceRelationships"):
+            conn = (data or {}).get(root) or {}
+            cut = cut or bool((conn.get("pageInfo") or {}).get("hasNextPage"))
+            for edge in conn.get("edges") or []:
+                node = (edge or {}).get("node") or {}
+                oid = str(node.get("id") or "")
+                if not oid:
+                    continue
+                marked[oid] = [m for m in node.get("objectMarking") or [] if isinstance(m, dict) and m.get("id")]
+                for member in ((node.get("objects") or {}).get("edges")) or []:
+                    if mid := str(((member or {}).get("node") or {}).get("id") or ""):
+                        references.append((oid, mid, "member"))
+                src, dst = str(node.get("fromId") or ""), str(node.get("toId") or "")
+                for end in (src, dst):
+                    if end:
+                        references.append((oid, end, "end"))
+                if src and dst and node.get("relationship_type") in CITING_RELATIONSHIPS:
+                    references.append((src, dst, str(node["relationship_type"])))
+        if not marked:
+            return f"Draft `{did}` holds no object to check. Markings checked: no downgrade."
+        known: dict[str, list[dict[str, Any]] | None] = dict(marked)
+        await _object_markings([ref for pair in references for ref in pair[:2]], known, dh)
+        unread = sorted({r for pair in references for r in pair[:2] if known.get(r) is None})
+        found = draft_marking_downgrades({k: v for k, v in known.items() if v is not None}, references)
+        lines = [f"Draft `{did}`: {len(marked)} object(s) checked against {len(references)} reference(s)."]
+        if found:
+            lines.append(f"{len(found)} downgrade(s): raise each object with add_opencti_marking, or drop the reference:")
+            for obj, held, ref, node in found:
+                lines.append(
+                    f"- {obj} is marked {marking_label(held) if held else 'with no ' + marking_type(node) + ' marking'}, "
+                    f"lower than {ref} ({marking_label(node)}); raise it to {marking_label(node)} (id {node['id']})"
+                )
+        else:
+            lines.append("Markings checked: no downgrade.")
+        if unread:
+            lines.append(f"Markings of {len(unread)} referenced object(s) not read: {', '.join(unread[:5])}")
+        if cut:
+            lines.append(f"Only the first {_DRAFT_CHECK_LIMIT} entities and relationships were read: not a full check.")
+        return "\n".join(lines)
+
+    executor.register("check_opencti_draft_markings", check_opencti_draft_markings)
+
     async def _read_draft(client: httpx.AsyncClient, did: str) -> tuple[dict | None, str | None]:
         """The draft *did* as ``{id, name, draft_status}``, or an error."""
         data, err = await _graphql(
@@ -6798,6 +6941,26 @@ def register_knowledge(
                     },
                 },
                 "required": [],
+            },
+            source="integration:opencti",
+        ),
+    )
+    _tools.append(
+        ToolDefinition(
+            name="check_opencti_draft_markings",
+            priority=0,
+            description=(
+                "Read-only: list every object of a draft marked lower than an object it "
+                "references (relationship ends, container members, derived-from or related-to "
+                "targets), with the stricter marking to raise it to. Run it before asking anyone "
+                "to validate a draft."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "draft_id": {"type": "string", "description": "Draft id to check."},
+                },
+                "required": ["draft_id"],
             },
             source="integration:opencti",
         ),
@@ -8025,6 +8188,14 @@ def register_knowledge(
                         "type": "array",
                         "items": {"type": "string"},
                         "description": "Infrastructure types (for Infrastructure): botnet, command-and-control, hosting-malware, etc.",
+                    },
+                    "source_ids": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": (
+                            "Ids of the objects the description cites or the entity derives from: "
+                            "its markings are raised to the strictest of theirs, never lowered."
+                        ),
                     },
                     **_STIX_METADATA_PROPS,
                     **_SCHEMA_ATTRIBUTES_PROPS,
