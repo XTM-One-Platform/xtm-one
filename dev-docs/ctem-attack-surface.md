@@ -145,6 +145,21 @@ signal: the pass counts it in `counts.crypto` (`tls_services`,
 `classical_only`, `pqc_hybrid_stated`, `unknown_key_exchange`, `ca_p256`,
 `classical_only_hosts`), the input of the post-quantum readiness work.
 
+Counted per observed endpoint (#3956). Shodan and Censys scan an address and
+port without SNI, so one reading behind a shared ingress is one endpoint
+(`<ip>:<port>`), whatever the number of names the provider lists for the
+address: each posture carries `ip`, `provider` and `sni` (false for both
+providers today), `tls_services` counts the distinct endpoints, and
+`hostname_services` keeps the old per-name figure beside it. `counts.crypto.endpoints`
+lists the first 100 endpoints with their provider, key exchange class and the
+names behind them, so the count reconciles with what the providers returned. A
+default certificate presented without SNI (a subject naming a fake or default
+certificate, or listed names covering none of the hostnames) is never lent to
+those names: its key and chain are dropped, its versions and key exchange kept.
+A crypto change of a shared reading is raised once, on the first name behind
+the endpoint, with `endpoint`, `endpoint_names` and `endpoint_names_total` in
+its evidence; the readiness roll-up counts the endpoint once per group.
+
 ### Post-quantum readiness roll-up (#3939)
 
 From the first crypto reading on, the pass (`services/ctem_pqc_readiness.py`)
