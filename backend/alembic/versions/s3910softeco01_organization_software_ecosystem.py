@@ -24,7 +24,7 @@ records; with split records left it refuses, naming the count, rather than
 merging them.
 
 Revision ID: s3910softeco01
-Revises: ztrajrows0001
+Revises: z3906trplan01
 """
 
 from collections.abc import Sequence
@@ -42,7 +42,7 @@ from app.core.migration_ddl import (
 revision: str = "s3910softeco01"
 # NOT a constant: must always be main's CURRENT head, re-pointed on every rebase
 # (backend/AGENTS.md > "Database migrations (safety)", rule 1).
-down_revision: str | None = "ztrajrows0001"
+down_revision: str | None = "z3906trplan01"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
