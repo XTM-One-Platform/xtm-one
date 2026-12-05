@@ -99,23 +99,31 @@ class _Result:
         return list(self._rows)
 
 
-def _matches(row, stmt) -> bool:
-    from sqlalchemy.sql.elements import BinaryExpression
+def _holds(row, clause) -> bool:
+    """One WHERE criterion on a fake row: eq, is_ None, ge, in_ and OR lists
+    are evaluated (the visibility clause of the supervision grant is one);
+    anything else is not filtered."""
+    from sqlalchemy.sql.elements import BinaryExpression, BooleanClauseList
 
-    for clause in stmt._where_criteria:
-        if not isinstance(clause, BinaryExpression):
-            continue
-        name = clause.left.key
-        right = getattr(clause.right, "value", None)
-        op = clause.operator.__name__
-        value = getattr(row, name)
-        if op == "eq" and value != right:
-            return False
-        if op == "is_" and value is not None:
-            return False
-        if op == "ge" and (value is None or value < right):
-            return False
-    return True
+    if isinstance(clause, BooleanClauseList) and clause.operator.__name__ == "or_":
+        return any(_holds(row, c) for c in clause.clauses)
+    if not isinstance(clause, BinaryExpression):
+        return True
+    name = clause.left.key
+    right = getattr(clause.right, "value", None)
+    op = clause.operator.__name__
+    value = getattr(row, name)
+    if op == "eq" and value != right:
+        return False
+    if op == "is_" and value is not None:
+        return False
+    if op == "ge" and (value is None or value < right):
+        return False
+    return not (op == "in_op" and value not in (right or ()))
+
+
+def _matches(row, stmt) -> bool:
+    return all(_holds(row, clause) for clause in stmt._where_criteria)
 
 
 class _Session:

@@ -143,6 +143,81 @@ def test_platform_health_never_supervises(monkeypatch):
     assert reach == []
 
 
+def test_a_filtered_listing_of_a_run_outside_the_reach_is_refused_not_none(store):  # noqa: F811
+    _member_friction()
+    _, executor = build_friction_tools(str(USER), str(SUPERVISOR))
+    for arguments in ({"undisposed": True}, {"kind": "tool_error"}, {"since_hours": 2}, {"offset": 5}):
+        answer = _call(executor, "list_frictions", run_id=str(MEMBER_RUN), **arguments)
+        assert "not visible to you" in answer, (arguments, answer)
+    empty = _call(executor, "list_frictions", run_id=str(uuid.uuid4()), undisposed=True)
+    assert empty.startswith("No undisposed friction recorded")
+
+
+def test_a_visible_run_with_nothing_undisposed_still_answers_none(store, monkeypatch):  # noqa: F811
+    friction = _member_friction()
+    monkeypatch.setattr(friction_tools, "_orchestrated_members", _members_of({SUPERVISOR: [MEMBER]}))
+    _, executor = build_friction_tools(str(USER), str(SUPERVISOR))
+    _call(
+        executor,
+        "dispose_friction",
+        id=str(friction["id"]),
+        friction_class="platform_acceptable",
+        disposition="accepted",
+    )
+    answer = _call(executor, "list_frictions", run_id=str(MEMBER_RUN), undisposed=True)
+    assert answer.startswith("No undisposed friction recorded"), answer
+
+
+def _members_of(fleets: dict):
+    async def members(own_agent_id: str):
+        return list(fleets.get(uuid.UUID(own_agent_id), []))
+
+    return members
+
+
+def test_a_fleet_orchestrator_lists_and_disposes_of_its_home_members_frictions(store, monkeypatch):  # noqa: F811
+    friction = _member_friction()
+    monkeypatch.setattr(friction_tools, "_orchestrated_members", _members_of({SUPERVISOR: [MEMBER]}))
+    _, executor = build_friction_tools(str(USER), str(SUPERVISOR))
+    listed = _call(executor, "list_frictions", run_id=str(MEMBER_RUN), undisposed=True)
+    assert str(friction["id"]) in listed and "undisposed" in listed
+    done = _call(
+        executor,
+        "dispose_friction",
+        id=str(friction["id"]),
+        friction_class="harness",
+        disposition="shared_state",
+        ref="ctem:loop:harness-gaps",
+    )
+    assert done.startswith("Disposed"), done
+    assert store.rows[0].disposed_at is not None
+
+
+def test_another_fleets_orchestrator_stays_refused(store, monkeypatch):  # noqa: F811
+    friction = _member_friction()
+    other = uuid.uuid4()
+    monkeypatch.setattr(friction_tools, "_orchestrated_members", _members_of({SUPERVISOR: [other]}))
+    _, executor = build_friction_tools(str(USER), str(SUPERVISOR))
+    answer = _call(executor, "list_frictions", run_id=str(MEMBER_RUN), undisposed=True)
+    assert "not visible to you" in answer
+    done = _call(executor, "dispose_friction", id=str(friction["id"]), friction_class="harness", disposition="accepted")
+    assert done.startswith("Error: no friction")
+    assert store.rows[0].disposed_at is None
+
+
+def test_the_fleet_reach_is_the_home_members_of_live_fleets_the_agent_orchestrates():
+    sql = _sql(friction_tools._orchestrated_members_query(SUPERVISOR))
+    assert f"fleets.orchestrator_agent_id = '{SUPERVISOR}'" in sql
+    assert "fleet_members.role = 'member'" in sql
+    assert "fleets.is_archived IS false" in sql
+    assert "fleet_members.agent_id IS NOT NULL" in sql
+
+
+def test_the_fleet_reach_of_no_agent_is_nobody():
+    assert asyncio.run(friction_tools._orchestrated_members("")) == []
+    assert asyncio.run(friction_tools._orchestrated_members("not-an-id")) == []
+
+
 def test_the_allow_list_drops_the_agent_itself_and_bad_ids(monkeypatch):
     import app.services.builtin_tools.traces as traces
 
