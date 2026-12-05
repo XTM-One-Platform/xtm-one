@@ -13,6 +13,8 @@ is monkeypatched, so no network is touched.
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -27,7 +29,9 @@ from app.tools.base import CallableToolExecutor, ToolCall
 
 _TOKEN = "https://api.us1.app.wiz.io||client-id-123||s3cret-value"
 
-_EXPECTED_TOOL_COUNT = 10
+_EXPECTED_TOOL_COUNT = 15
+
+_FIXTURES = json.loads((Path(__file__).parent / "fixtures" / "wiz" / "graphql_s1.json").read_text())
 
 
 class _StubResponse:
@@ -92,6 +96,11 @@ def test_build_tools_returns_expected_tools():
     assert "list_wiz_cloud_accounts" in names
     assert "list_wiz_projects" in names
     assert "list_wiz_security_frameworks" in names
+    assert "list_wiz_configuration_findings" in names
+    assert "list_wiz_secret_findings" in names
+    assert "get_wiz_issue_evidence" in names
+    assert "get_wiz_resource_exposure" in names
+    assert "list_wiz_resource_technologies" in names
     assert all(t.source == "integration:wiz" for t in tools)
     # Reads sort before writes.
     by_name = {t.name: t for t in tools}
@@ -872,6 +881,133 @@ async def test_list_security_frameworks_tolerates_null_categories(monkeypatch):
     content = str(result.content)
     assert "Custom FW" in content
     assert "Categories: 1 (1 controls)" in content
+
+
+# ---------------------------------------------------------------------------
+# Findings beyond issues + graph context (recorded GraphQL fixtures)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_configuration_findings_default_filters_and_format(monkeypatch):
+    executor, recorder = _build(monkeypatch, [_FIXTURES["configuration_findings"]])
+    result = await executor.execute_tool(
+        ToolCall(
+            id="c1",
+            name="list_wiz_configuration_findings",
+            arguments={"severity": "high,critical"},
+        )
+    )
+    filter_by = recorder.calls[0]["json"]["variables"]["filterBy"]
+    assert filter_by == {
+        "severity": ["HIGH", "CRITICAL"],
+        "status": ["OPEN"],
+        "result": ["FAIL"],
+    }
+    assert "configurationFindings" in recorder.calls[0]["json"]["query"]
+    content = str(result.content)
+    assert "S3 bucket allows public read" in content
+    assert "arn:aws:s3:::logs-bucket" in content
+    assert "123456789012" in content
+    assert "Block public access" in content
+    assert "cur-2" in content
+
+
+@pytest.mark.asyncio
+async def test_configuration_findings_rejects_bad_result(monkeypatch):
+    executor, recorder = _build(monkeypatch, [])
+    result = await executor.execute_tool(
+        ToolCall(
+            id="c1",
+            name="list_wiz_configuration_findings",
+            arguments={"result": "MAYBE"},
+        )
+    )
+    assert "result must be one of" in str(result.content)
+    assert recorder.calls == []
+
+
+@pytest.mark.asyncio
+async def test_secret_findings_never_select_the_value(monkeypatch):
+    executor, recorder = _build(monkeypatch, [_FIXTURES["secret_findings"]])
+    result = await executor.execute_tool(ToolCall(id="c1", name="list_wiz_secret_findings", arguments={}))
+    query = recorder.calls[0]["json"]["query"]
+    assert "secretInstances" in query
+    for forbidden in ("value", "snippet", "matchContent"):
+        assert forbidden not in query
+    assert recorder.calls[0]["json"]["variables"]["filterBy"] == {"status": {"equals": ["OPEN"]}}
+    content = str(result.content)
+    assert "AWS access key" in content
+    assert "/home/app/.aws/credentials" in content
+    assert "vm-api-1" in content
+
+
+@pytest.mark.asyncio
+async def test_issue_evidence_follows_the_evidence_query(monkeypatch):
+    executor, recorder = _build(
+        monkeypatch,
+        [_FIXTURES["issue_evidence_ref"], _FIXTURES["issue_evidence"]],
+    )
+    result = await executor.execute_tool(
+        ToolCall(id="c1", name="get_wiz_issue_evidence", arguments={"issue_id": "iss-1"})
+    )
+    assert recorder.calls[0]["json"]["variables"] == {"id": "iss-1"}
+    second = recorder.calls[1]["json"]["variables"]
+    assert second["query"] == _FIXTURES["issue_evidence_ref"]["data"]["issue"]["evidenceQuery"]
+    assert second["projectId"] == "*"
+    content = str(result.content)
+    assert "3 entities" in content
+    assert "CVE-2021-44228" in content
+
+
+@pytest.mark.asyncio
+async def test_issue_evidence_threat_detection_has_no_path(monkeypatch):
+    executor, recorder = _build(monkeypatch, [_FIXTURES["issue_evidence_ref_threat"]])
+    result = await executor.execute_tool(
+        ToolCall(id="c1", name="get_wiz_issue_evidence", arguments={"issue_id": "iss-2"})
+    )
+    assert len(recorder.calls) == 1
+    assert "threat detection" in str(result.content)
+
+
+@pytest.mark.asyncio
+async def test_resource_exposure_lists_paths(monkeypatch):
+    executor, recorder = _build(monkeypatch, [_FIXTURES["resource_exposure"]])
+    result = await executor.execute_tool(
+        ToolCall(
+            id="c1",
+            name="get_wiz_resource_exposure",
+            arguments={"resource_id": "arn:aws:ec2:eu-west-1:123456789012:instance/i-0abc"},
+        )
+    )
+    where = recorder.calls[0]["json"]["variables"]["query"]["where"]
+    assert where == {"providerUniqueId": {"EQUALS": "arn:aws:ec2:eu-west-1:123456789012:instance/i-0abc"}}
+    content = str(result.content)
+    assert "Internet: 1 path(s)" in content
+    assert "Other cloud accounts: 0 path(s)" in content
+    assert "ports 443 from 0.0.0.0/0" in content
+    assert "Internet -> alb-public -> vm-api-1" in content
+
+
+@pytest.mark.asyncio
+async def test_resource_exposure_not_found(monkeypatch):
+    executor, _ = _build(monkeypatch, [_FIXTURES["graph_empty"]])
+    result = await executor.execute_tool(
+        ToolCall(id="c1", name="get_wiz_resource_exposure", arguments={"resource_id": "x"})
+    )
+    assert "Resource not found in Wiz: x" in str(result.content)
+
+
+@pytest.mark.asyncio
+async def test_resource_technologies_with_categories(monkeypatch):
+    executor, _ = _build(monkeypatch, [_FIXTURES["resource_technologies"]])
+    result = await executor.execute_tool(
+        ToolCall(id="c1", name="list_wiz_resource_technologies", arguments={"resource_id": "res"})
+    )
+    content = str(result.content)
+    assert "vm-api-1" in content
+    assert "Ubuntu (id t-1) - Operating System" in content
+    assert "Nginx (id t-2) - Web Server" in content
 
 
 # ---------------------------------------------------------------------------

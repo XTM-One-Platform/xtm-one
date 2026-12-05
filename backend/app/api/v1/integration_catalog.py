@@ -5360,8 +5360,11 @@ PROVIDER_CATALOG = {
             "CVE/severity/exploitability/CISA-KEV filters, search the Wiz "
             "Security Graph for cloud resources by type, cloud platform, and "
             "subscription, list connected cloud accounts, and review projects "
-            "and security/compliance frameworks - plus a one-shot posture "
-            "summary for status reporting"
+            "and security/compliance frameworks, read cloud and Kubernetes "
+            "configuration findings and exposed secret findings (never the "
+            "secret value), the graph evidence of a toxic combination, the "
+            "network exposure paths and the technologies of a resource - plus "
+            "a one-shot posture summary for status reporting"
         ),
         "logo": "/logos/wiz.svg",
         "category": "integration",
@@ -5389,7 +5392,7 @@ PROVIDER_CATALOG = {
             "steps": [
                 "Log in to the Wiz portal as an admin and go to Settings > Access Management > Service Accounts.",
                 "Click 'Add Service Account', give it a descriptive name (e.g. 'XTM One agent'), and select the type 'Custom Integration (GraphQL API)'.",
-                "Grant the API scopes the agent needs: read:issues, read:vulnerabilities, read:resources, read:cloud_accounts, read:projects, read:security_frameworks, and update:issues for issue triage (status updates, resolutions, and notes). Prefer least privilege - read-only scopes still enable every read tool.",
+                "Grant the API scopes the agent needs: read:issues, read:vulnerabilities, read:resources, read:cloud_accounts, read:projects, read:security_frameworks, read:cloud_configuration, read:secret_instances, and update:issues for issue triage (status updates, resolutions, and notes). Prefer least privilege - read-only scopes still enable every read tool.",
                 "Copy the client ID and client secret immediately - the secret is only shown once at creation and cannot be recovered.",
                 "Find your tenant's API endpoint URL in the Wiz portal under Profile > User Settings > API Endpoint URL (format https://api.<region>.app.wiz.io, e.g. https://api.us1.app.wiz.io).",
                 "Enter the API endpoint URL in 'api_endpoint_url' and the client ID in 'client_id', then paste the client secret in the 'API Key' field below (it is stored encrypted and exchanged for short-lived bearer tokens).",
@@ -5415,6 +5418,14 @@ PROVIDER_CATALOG = {
                 {
                     "scope": "read:projects / read:security_frameworks",
                     "description": ("List projects and security/compliance frameworks"),
+                },
+                {
+                    "scope": "read:cloud_configuration",
+                    "description": ("Read cloud and Kubernetes configuration findings"),
+                },
+                {
+                    "scope": "read:secret_instances",
+                    "description": ("Read secret findings (type, path, resource; never the value)"),
                 },
                 {
                     "scope": "update:issues",
