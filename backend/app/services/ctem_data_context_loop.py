@@ -389,6 +389,8 @@ async def confirm(
             now=stamp,
         )
         priced = {"expected_loss": loss, "currency": currency}
+        case.risk_expected_loss = loss
+        case.risk_currency = currency
     return {"status": "confirmed", "scenario_id": scenario, "inputs": inputs, "groups": confirmed, "priced": priced}
 
 

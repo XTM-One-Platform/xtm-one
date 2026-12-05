@@ -40,6 +40,7 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     String,
@@ -170,6 +171,10 @@ class CtemCase(Base):
     trigger_path: Mapped[str] = mapped_column(String(30), nullable=False, default="new_vulnerability")
     #: OpenCRQ risk scenario ids the scope gate found holding the subject.
     risk_scenario_ids: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    #: The expected loss OpenCRQ returned once the owner confirmed the data context (#3879),
+    #: in ``risk_currency``; orders the post-quantum cases. NULL: not priced.
+    risk_expected_loss: Mapped[float | None] = mapped_column(Float, nullable=True)
+    risk_currency: Mapped[str | None] = mapped_column(String(3), nullable=True)
     severity: Mapped[str | None] = mapped_column(String(2), nullable=True)
     sla_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     #: Set once, when the SLA was first found breached (the escalation is raised once).

@@ -1398,6 +1398,9 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
         "sla_due_at": case.sla_due_at.isoformat() if case.sla_due_at else None,
         "sla_breached_at": case.sla_breached_at.isoformat() if case.sla_breached_at else None,
         "risk_scenario_ids": list(case.risk_scenario_ids or []),
+        # The OpenCRQ expected loss of a priced post-quantum case (#3879): orders the list.
+        "risk_expected_loss": case.risk_expected_loss if view.opencrq else None,
+        "risk_currency": case.risk_currency if view.opencrq else None,
         "tickets": list(case.tickets or []),
         "validations": list(case.validations or []),
         "validation_plan": bool(case.validation_plan),
@@ -1905,6 +1908,19 @@ def attack_path_for(case: CtemCase, view: ViewerView) -> dict[str, Any] | None:
 _PRIORITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3}
 
 
+def list_sort_key(row: dict[str, Any]) -> tuple[Any, ...]:
+    """The case list order: priority, then, within a priority, a priced post-quantum case by its
+    OpenCRQ expected loss, highest first (#3879; unpriced cases after), then open issues, then id."""
+    loss = row.get("risk_expected_loss") if row.get("remediation_kind") == "migrate_cryptography" else None
+    return (
+        _PRIORITY_RANK.get(row["priority"], 9),
+        0 if loss is not None else 1,
+        -(loss or 0.0),
+        -row["open_issue_count"],
+        row["id"],
+    )
+
+
 def list_for_viewer(
     cases: list[tuple[CtemCase, list[CtemCaseIssue]]],
     view: ViewerView,
@@ -1952,7 +1968,7 @@ def list_for_viewer(
         rows = [r for r in rows if r["priority"] == priority]
     if signal_type:
         rows = [r for r in rows if matches_signal_types(r, signal_type)]
-    rows.sort(key=lambda r: (_PRIORITY_RANK.get(r["priority"], 9), -r["open_issue_count"], r["id"]))
+    rows.sort(key=list_sort_key)
     start = max(0, offset)
     return rows[start : start + max(1, limit)], counts
 

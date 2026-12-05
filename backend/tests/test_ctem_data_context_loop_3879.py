@@ -58,6 +58,8 @@ def _case(kind: str = "migrate_cryptography", scenarios: list[str] | None = None
         organization_id=uuid.uuid4(),
         remediation_kind=kind,
         risk_scenario_ids=scenarios if scenarios is not None else ["scn-hndl"],
+        risk_expected_loss=None,
+        risk_currency=None,
     )
 
 
@@ -161,6 +163,38 @@ def test_confirm_needs_one_scenario_and_valid_years(monkeypatch):
         loop.validate_confirmation([{"group_id": "g", "sensitivity_lifetime_years": 500}])
     with pytest.raises(rules.CaseRuleError, match="at least one"):
         loop.validate_confirmation([])
+
+
+def test_confirm_stores_the_figure_the_list_orders_by(monkeypatch):
+    async def writer(*_a):
+        return {"latestRun": {"aleMean": 900.0}}, None
+
+    monkeypatch.setattr(loop, "_opencrq_write", writer)
+    case = _case()
+    asyncio.run(loop.confirm(_Db(), case, [{"group_id": "g", "sensitivity_lifetime_years": 5}], user_id="u", actor="u"))
+    assert (case.risk_expected_loss, case.risk_currency) == (900.0, "EUR")
+
+
+def test_post_quantum_cases_are_ordered_by_expected_loss_within_a_priority():
+    from app.services.ctem_cases_view import list_sort_key
+
+    def row(i, loss, kind="migrate_cryptography", priority="high", issues=1):
+        return {
+            "id": i,
+            "priority": priority,
+            "remediation_kind": kind,
+            "risk_expected_loss": loss,
+            "open_issue_count": issues,
+        }
+
+    rows = [
+        row("a", None, issues=9),
+        row("b", 10.0),
+        row("c", 500.0),
+        row("d", 99.0, kind="patch", issues=5),
+        row("e", 1e9, priority="low"),
+    ]
+    assert [r["id"] for r in sorted(rows, key=list_sort_key)] == ["c", "b", "a", "d", "e"]
 
 
 def test_view_serves_the_newest_suggestion_and_confirmation():
