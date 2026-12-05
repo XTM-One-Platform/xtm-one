@@ -2210,10 +2210,12 @@ whatsapp:get_whatsapp_poll_results
 whatsapp:list_whatsapp_conversations
 whatsapp:list_whatsapp_groups
 whatsapp:read_whatsapp_messages
+wiz:get_wiz_automation_rule
 wiz:get_wiz_issue
 wiz:get_wiz_issue_evidence
 wiz:get_wiz_posture_summary
 wiz:get_wiz_resource_exposure
+wiz:list_wiz_automation_rules
 wiz:list_wiz_cloud_accounts
 wiz:list_wiz_configuration_findings
 wiz:list_wiz_issues

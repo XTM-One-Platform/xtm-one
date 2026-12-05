@@ -64,6 +64,7 @@ the connectivity test.
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any
 
@@ -105,7 +106,8 @@ _AUTH_ERROR = (
     "'Custom Integration (GraphQL API)'), and that the service account's API "
     "scopes cover this operation (read:issues, read:vulnerabilities, "
     "read:resources, read:cloud_accounts, read:projects, "
-    "read:security_frameworks, update:issues)."
+    "read:security_frameworks, read:automation_rules, update:issues, "
+    "update:automation_rules)."
 )
 
 _SEVERITIES: frozenset[str] = frozenset(
@@ -389,10 +391,57 @@ query CopilotSecurityFrameworks(
 }
 """
 
+# ``override`` sets a field to the value given, null included: the only way to
+# clear a due date (``patch`` ignores a null).
 _UPDATE_ISSUE_MUTATION = """
-mutation CopilotUpdateIssue($issueId: ID!, $patch: UpdateIssuePatch!) {
-  updateIssue(input: { id: $issueId, patch: $patch }) {
+mutation CopilotUpdateIssue(
+  $issueId: ID!
+  $patch: UpdateIssuePatch
+  $override: UpdateIssuePatch
+) {
+  updateIssue(input: { id: $issueId, patch: $patch, override: $override }) {
     issue { id status dueAt resolutionReason updatedAt }
+  }
+}
+"""
+
+_AUTOMATION_RULES_QUERY = """
+query CopilotAutomationRules($first: Int, $after: String) {
+  automationRules(first: $first, after: $after) {
+    nodes {
+      id
+      name
+      description
+      enabled
+      triggerSource
+      triggerType
+      project { id name }
+    }
+    pageInfo { hasNextPage endCursor }
+  }
+}
+"""
+
+_AUTOMATION_RULE_QUERY = """
+query CopilotAutomationRule($id: ID!) {
+  automationRule(id: $id) {
+    id
+    name
+    description
+    enabled
+    triggerSource
+    triggerType
+    filters
+    createdAt
+    project { id name }
+  }
+}
+"""
+
+_UPDATE_AUTOMATION_RULE_MUTATION = """
+mutation CopilotUpdateAutomationRule($input: UpdateAutomationRuleInput!) {
+  updateAutomationRule(input: $input) {
+    automationRule { id name enabled }
   }
 }
 """
@@ -1169,10 +1218,13 @@ def build_tools(
         due_at: str = "",
         resolution_reason: str = "",
         resolution_note: str = "",
+        clear_due_date: bool = False,
     ) -> str:
         """Update a Wiz Issue's status, due date, or resolution."""
         if not issue_id:
             return "Error: issue_id is required."
+        if clear_due_date and due_at:
+            return "Error: give due_at or clear_due_date, not both."
         patch: dict[str, Any] = {}
         if status:
             new_status = status.upper().replace("-", "_").replace(" ", "_")
@@ -1203,14 +1255,19 @@ def build_tools(
                 patch["resolutionNote"] = resolution_note
         if due_at:
             patch["dueAt"] = due_at
-        if not patch:
+        if not patch and not clear_due_date:
             return (
                 "Error: provide at least one field to update (status, due_at, "
-                "resolution_reason, resolution_note)."
+                "clear_due_date, resolution_reason, resolution_note)."
             )
+        variables: dict[str, Any] = {"issueId": issue_id}
+        if patch:
+            variables["patch"] = patch
+        if clear_due_date:
+            variables["override"] = {"dueAt": None}
         data, err = await _gql(
             _UPDATE_ISSUE_MUTATION,
-            {"issueId": issue_id, "patch": patch},
+            variables,
             f"update issue {issue_id}",
         )
         if err:
@@ -1801,6 +1858,76 @@ def build_tools(
         return "\n".join(lines)
 
     # =====================================================================
+    # 7. AUTOMATION RULES (read, and the enable switch as a write)
+    # =====================================================================
+
+    async def list_wiz_automation_rules(limit: int = 50, after: str = "") -> str:
+        """List the tenant's Automation Rules with their trigger and state."""
+        variables: dict[str, Any] = {"first": _clamp(limit, 50)}
+        if after:
+            variables["after"] = after
+        data, err = await _gql(_AUTOMATION_RULES_QUERY, variables, "list automation rules")
+        if err:
+            return err
+        conn = data.get("automationRules") or {}
+        nodes = conn.get("nodes") or []
+
+        def _fmt(rule: dict[str, Any]) -> str:
+            triggers = ", ".join(str(t) for t in (rule.get("triggerType") or []))
+            project = (rule.get("project") or {}).get("name") or "all projects"
+            state = "enabled" if rule.get("enabled") else "disabled"
+            return (
+                f"  {rule.get('name', 'Unnamed')} (id {rule.get('id', '?')}) [{state}]\n"
+                f"    On {rule.get('triggerSource') or '?'}: {triggers or '?'} | Scope: {project}"
+            )
+
+        out = format_entity_list(nodes, _fmt, noun="automation rule")
+        page = conn.get("pageInfo") or {}
+        if page.get("hasNextPage"):
+            out += format_pagination_hint(page.get("endCursor"), "after")
+        return out
+
+    async def get_wiz_automation_rule(rule_id: str = "") -> str:
+        """Read one Automation Rule with its filters."""
+        if not rule_id:
+            return "Error: rule_id is required."
+        data, err = await _gql(_AUTOMATION_RULE_QUERY, {"id": rule_id}, f"read automation rule {rule_id}")
+        if err:
+            return err
+        rule = data.get("automationRule")
+        if not isinstance(rule, dict) or not rule:
+            return f"Automation rule not found: {rule_id}"
+        filters = rule.get("filters")
+        filters_text = json.dumps(filters, sort_keys=True) if filters not in (None, "") else "none"
+        project = (rule.get("project") or {}).get("name") or "all projects"
+        return "\n".join(
+            [
+                f"Automation rule {rule.get('name', 'Unnamed')} (id {rule.get('id', rule_id)})",
+                f"  State: {'enabled' if rule.get('enabled') else 'disabled'} | Scope: {project}",
+                f"  Trigger: {rule.get('triggerSource') or '?'} on "
+                + (", ".join(str(t) for t in (rule.get("triggerType") or [])) or "?"),
+                f"  Created: {_dt(rule.get('createdAt'))}",
+                f"  Filters: {_trunc(filters_text, 1500)}",
+            ]
+            + ([f"  {_trunc(rule.get('description'), 300)}"] if rule.get("description") else [])
+        )
+
+    async def set_wiz_automation_rule_enabled(rule_id: str = "", enabled: bool | None = None) -> str:
+        """Turn one Automation Rule on or off."""
+        if not rule_id or enabled is None:
+            return "Error: both rule_id and enabled are required."
+        data, err = await _gql(
+            _UPDATE_AUTOMATION_RULE_MUTATION,
+            {"input": {"id": rule_id, "patch": {"enabled": bool(enabled)}}},
+            f"update automation rule {rule_id}",
+        )
+        if err:
+            return err
+        rule = (data.get("updateAutomationRule") or {}).get("automationRule") or {}
+        state = "enabled" if rule.get("enabled", enabled) else "disabled"
+        return f"Automation rule {rule.get('name') or rule_id} (id {rule.get('id', rule_id)}) is now {state}."
+
+    # =====================================================================
     # REGISTER ALL TOOLS
     # =====================================================================
 
@@ -1821,6 +1948,9 @@ def build_tools(
     executor.register("get_wiz_issue_evidence", get_wiz_issue_evidence)
     executor.register("get_wiz_resource_exposure", get_wiz_resource_exposure)
     executor.register("list_wiz_resource_technologies", list_wiz_resource_technologies)
+    executor.register("list_wiz_automation_rules", list_wiz_automation_rules)
+    executor.register("get_wiz_automation_rule", get_wiz_automation_rule)
+    executor.register("set_wiz_automation_rule_enabled", set_wiz_automation_rule_enabled)
 
     return [
         # -- 0. Issues (read) ----------------------------------------------
@@ -1973,6 +2103,10 @@ def build_tools(
                     "resolution_note": {
                         "type": "string",
                         "description": "Free-text note explaining the status change",
+                    },
+                    "clear_due_date": {
+                        "type": "boolean",
+                        "description": "true removes the issue's due date (not with due_at)",
                     },
                 },
                 "required": ["issue_id"],
@@ -2340,5 +2474,48 @@ def build_tools(
             },
             source=_SOURCE,
             priority=0,
+        ),
+        # -- 7. Automation rules ------------------------------------------
+        ToolDefinition(
+            name="list_wiz_automation_rules",
+            description=(
+                "List the Wiz Automation Rules (what each fires on, its project "
+                "scope, enabled or not), e.g. the rule that posts to the XTM One "
+                "webhook."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "limit": {"type": "integer", "description": "Max rules (1-100, default 50)"},
+                    "after": {"type": "string", "description": "Pagination cursor"},
+                },
+            },
+            source=_SOURCE,
+            priority=0,
+        ),
+        ToolDefinition(
+            name="get_wiz_automation_rule",
+            description="Read one Wiz Automation Rule with its trigger, filters and project scope.",
+            input_schema={
+                "type": "object",
+                "properties": {"rule_id": {"type": "string"}},
+                "required": ["rule_id"],
+            },
+            source=_SOURCE,
+            priority=0,
+        ),
+        ToolDefinition(
+            name="set_wiz_automation_rule_enabled",
+            description="Turn a Wiz Automation Rule on or off (needs update:automation_rules).",
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "rule_id": {"type": "string"},
+                    "enabled": {"type": "boolean"},
+                },
+                "required": ["rule_id", "enabled"],
+            },
+            source=_SOURCE,
+            priority=1,
         ),
     ]
