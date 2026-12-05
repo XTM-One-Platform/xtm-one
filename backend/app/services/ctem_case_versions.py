@@ -55,6 +55,8 @@ FIXED_VERSION_SOURCES: tuple[str, ...] = (
 MAX_VERSIONS = 50
 #: The most affected asset rows a case answers; the rest are counted in ``more_assets``.
 MAX_ASSETS = 500
+#: The most software rows the every-asset read of a patch case loads (newest reading per asset and product).
+MAX_INVENTORY_JOIN_ROWS = 20_000
 #: The most asset ids a version row carries; the rest are counted in ``more_asset_ids``.
 MAX_ROW_ASSET_IDS = 20
 UNKNOWN = "unknown"
@@ -1319,44 +1321,159 @@ def exposed_first(answer: dict[str, Any]) -> dict[str, Any]:
     return answer
 
 
+#: How an asset the case's issues do not name joined a patch case: the inventory runs it below the fix.
+JOINED_FROM_INVENTORY = "inventory"
+
+
+def _seen_at(value: Any) -> str | None:
+    if value is None:
+        return None
+    return value.isoformat() if hasattr(value, "isoformat") else str(value)
+
+
+def newest_readings(rows: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """Per asset and product, only the rows of its newest inventory reading (pure, #3885 point 3).
+
+    Two sources may report the same product on one asset at different versions (one synced
+    after an upgrade, one before): the newest ``last_seen`` wins, whichever source it is. A
+    row without a date counts only when no dated row reads that product on that asset.
+    """
+    kept = [dict(r) for r in rows]
+    newest: dict[tuple[str, str, str], str] = {}
+    for row in kept:
+        seen = _seen_at(row.get("last_seen"))
+        key = (str(row.get("asset_id") or row.get("name") or ""), _key(row.get("vendor")), _key(row.get("product")))
+        if seen and seen > newest.get(key, ""):
+            newest[key] = seen
+    out = []
+    for row in kept:
+        key = (str(row.get("asset_id") or row.get("name") or ""), _key(row.get("vendor")), _key(row.get("product")))
+        top = newest.get(key)
+        if top is None or _seen_at(row.get("last_seen")) == top:
+            out.append(row)
+    return out
+
+
+def reading_provenance(rows: Iterable[Mapping[str, Any]]) -> dict[str, Any] | None:
+    """``{sources, synced_at}`` of the newest reading among *rows*, ``None`` when none is dated (pure)."""
+    dated = [(s, r) for r in rows if (s := _seen_at(r.get("last_seen")))]
+    if not dated:
+        return None
+    top = max(s for s, _r in dated)
+    sources = sorted({str(x) for s, r in dated if s == top for x in r.get("sources") or () if x})
+    return {"sources": sources, "synced_at": top}
+
+
 async def _patch_assets(db: AsyncSession, case: Any, answer: dict[str, Any]) -> dict[str, Any]:
     """The affected assets of a patch *case* with the versions of its products each runs (#3885).
 
     Each product is compared with its own fix; an asset running several of them takes the
-    worst status. A patch case whose fix is not known, or an inventory that cannot be read,
-    keeps ``version_source`` ``none``.
+    worst status; per asset and product the newest inventory reading wins (:func:`newest_readings`)
+    and the row names it (``version_reading``: sources and sync date). An inventory asset the
+    issues do not name but that runs a product below its fix joins the case (``joined_from``
+    ``inventory``) instead of staying outside it. A patch case whose fix is not known, or an
+    inventory that cannot be read, keeps ``version_source`` ``none``.
     """
     products = patch_products(case)
     if not products:
         return answer
-    names = [_key(a["name"]) for a in answer["assets"]]
     merged: dict[str, dict[str, Any]] = {}
+    shown: dict[str, str] = {}
     try:
         for product, fixed in products:
             keys = product_keys(product)
             if not keys:
                 continue
             async with db.begin_nested():
-                found = await _read_asset_rows(db, case.organization_id, keys, names, None, getattr(case, "id", None))
-            by_asset = versions_on_assets(found, product_label=product, fixed_version=fixed, platform_neutral=True)
-            for name, seen in by_asset.items():
+                found = await _read_asset_rows(db, case.organization_id, keys, None, None, getattr(case, "id", None))
+            states = await asyncio.to_thread(patch_product_states, product, fixed, found)
+            for name, state in states.items():
+                seen = state["seen"]
+                shown.setdefault(name, state["shown"])
                 entry = merged.setdefault(name, {"asset_id": seen.get("asset_id"), "versions": [], "sources": []})
                 entry["versions"] += [f"{product} {v}" for v in seen.get("versions") or ()]
                 entry["sources"] = sorted({*entry["sources"], *(seen.get("sources") or ())})
+                reading = state["reading"]
+                if reading and (
+                    entry.get("version_reading") is None or reading["synced_at"] > entry["version_reading"]["synced_at"]
+                ):
+                    entry["version_reading"] = reading
                 status = seen.get("status")
                 if status in _RANK and (entry.get("status") is None or _RANK[status] < _RANK[entry["status"]]):
                     entry["status"] = status
     except Exception:  # the inventory never breaks a case read
         logger.info("CTEM patch case asset versions unavailable", exc_info=True)
         return answer
+    return exposed_first(join_patch_assets(answer, merged, shown))
+
+
+def patch_product_states(
+    product: str, fixed: str | None, rows: Iterable[Mapping[str, Any]]
+) -> dict[str, dict[str, Any]]:
+    """Per asset name key, the inventory state of *product* against its *fixed* version (pure, run off the loop).
+
+    Each value holds ``seen`` (the :func:`versions_on_assets` row), ``shown`` (the asset's display
+    name, ``OrganizationAsset.name``) and ``reading`` (:func:`reading_provenance`). The rows are
+    grouped by asset once, so the cost is linear in the rows read.
+    """
+    found = newest_readings(r for r in rows if matches_case(product, r.get("vendor"), r.get("product")))
+    by_asset = versions_on_assets(found, product_label=product, fixed_version=fixed, platform_neutral=True)
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for row in found:
+        grouped.setdefault(_key(row.get("name")), []).append(row)
+    states: dict[str, dict[str, Any]] = {}
+    for name, seen in by_asset.items():
+        group = grouped.get(name, [])
+        states[name] = {
+            "seen": seen,
+            "shown": next((str(r.get("display") or r.get("name") or name) for r in group), name),
+            "reading": reading_provenance(group),
+        }
+    return states
+
+
+def join_patch_assets(
+    answer: dict[str, Any], merged: Mapping[str, Mapping[str, Any]], shown: Mapping[str, str] | None = None
+) -> dict[str, Any]:
+    """*answer* with the inventory state of each asset, and the inventory assets below the fix it lacks (pure).
+
+    *merged* maps an asset name key to its inventory entry (versions, sources, status,
+    ``version_reading``). A named asset takes its entry; an asset the issues do not name joins
+    only when the inventory reads it ``below_fixed`` (``joined_from`` ``inventory``): one already
+    on the fix never was affected and is not counted. When the issues name more assets than
+    :data:`MAX_ASSETS` (``more_assets`` above 0), the rows past the cap are not known here, so no
+    inventory asset joins: it could be one of them and would be counted twice.
+    """
     answer["platform_unverified"] = False
     answer["version_source"] = "inventory"
+    named = set()
     for row in answer["assets"]:
-        held = merged.get(_key(row["name"]))
+        key = _key(row["name"])
+        named.add(key)
+        held = merged.get(key)
         row["in_inventory"] = held is not None
         if held:
             row.update(held)
-    return exposed_first(answer)
+    joined = [
+        {
+            "name": (shown or {}).get(key, key),
+            "issue_count": 0,
+            "open_issue_count": 0,
+            "kev": False,
+            "max_cvss": None,
+            "in_inventory": True,
+            "joined_from": JOINED_FROM_INVENTORY,
+            **entry,
+        }
+        for key, entry in sorted(merged.items())
+        if key not in named and entry.get("status") == "below_fixed" and not int(answer.get("more_assets") or 0)
+    ]
+    room = max(0, MAX_ASSETS - len(answer["assets"]))
+    answer["assets"] = [*answer["assets"], *joined[:room]]
+    answer["asset_count"] = int(answer.get("asset_count") or 0) + len(joined)
+    answer["more_assets"] = max(0, answer["asset_count"] - len(answer["assets"]))
+    answer["joined_count"] = len(joined)
+    return answer
 
 
 def os_case_rows(soft: Any, asset: Any, family: str | None) -> list[ColumnElement[bool]]:
@@ -1517,43 +1634,66 @@ async def _read_asset_rows(
     db: AsyncSession,
     organization_id: uuid.UUID,
     keys: tuple[str, ...],
-    names: list[str],
+    names: list[str] | None,
     family: str | None = None,
     case_id: uuid.UUID | None = None,
 ) -> list[dict[str, Any]]:
-    """The software entries of the case's product on the named assets (one read)."""
+    """The software entries of the case's product on the named assets, every asset when *names* is ``None`` (one read).
+
+    The every-asset read (a patch case, #3895) keeps in SQL only the newest reading per asset and
+    product (a window over ``last_seen_at``; an undated row only when none is dated), so it reads
+    about one row per asset running the product, and at most :data:`MAX_INVENTORY_JOIN_ROWS`.
+    """
     soft, asset = OrganizationAssetSoftware, OrganizationAsset
-    result = await db.execute(
-        select(
-            asset.name_key,
-            asset.id,
-            soft.vendor,
-            soft.product,
-            soft.version,
-            soft.sources,
-            asset.fields["os_family"]["value"].astext,
-        )
-        .join(asset, asset.id == soft.asset_id)
-        .where(
-            soft.organization_id == organization_id,
-            asset.organization_id == organization_id,
-            asset.name_key.in_([n[:300] for n in names]),
-            product_filter(soft.product_key, keys),
-            *os_case_rows(soft, asset, family),
-            *package_case_rows(soft, case_id),
-        )
+    named = [asset.name_key.in_([n[:300] for n in names])] if names is not None else []
+    columns = (
+        asset.name_key.label("name_key"),
+        asset.name.label("display"),
+        asset.id.label("asset_id"),
+        soft.vendor.label("vendor"),
+        soft.product.label("product"),
+        soft.version.label("version"),
+        soft.sources.label("sources"),
+        asset.fields["os_family"]["value"].astext.label("platform"),
+        soft.last_seen_at.label("last_seen"),
     )
+    where = (
+        soft.organization_id == organization_id,
+        asset.organization_id == organization_id,
+        *named,
+        product_filter(soft.product_key, keys),
+        *os_case_rows(soft, asset, family),
+        *package_case_rows(soft, case_id),
+    )
+    if names is not None:
+        query: Select[Any] = select(*columns).join(asset, asset.id == soft.asset_id).where(*where)
+    else:
+        newest = (
+            func.max(soft.last_seen_at)
+            .over(partition_by=(soft.asset_id, func.lower(soft.vendor), func.lower(soft.product)))
+            .label("newest")
+        )
+        ranked = select(*columns, newest).join(asset, asset.id == soft.asset_id).where(*where).subquery()
+        query = (
+            select(*(ranked.c[c.name] for c in columns))
+            .where(or_(ranked.c.newest.is_(None), ranked.c.last_seen == ranked.c.newest))
+            .order_by(ranked.c.asset_id)
+            .limit(MAX_INVENTORY_JOIN_ROWS)
+        )
+    result = await db.execute(query)
     return [
         {
             "name": name,
+            "display": display,
             "asset_id": asset_id,
             "vendor": vendor,
             "product": product,
             "version": version,
             "sources": sources,
             "platform": _platform(platform),
+            "last_seen": last_seen,
         }
-        for name, asset_id, vendor, product, version, sources, platform in result.all()
+        for name, display, asset_id, vendor, product, version, sources, platform, last_seen in result.all()
     ]
 
 
