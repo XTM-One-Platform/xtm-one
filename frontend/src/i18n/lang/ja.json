@@ -4213,6 +4213,7 @@
   "Not set": "未設定",
   "{count, plural, one {# member not set} other {# members not set}}": "{count, plural, other {# 件のメンバーが未設定}}",
   "No integration": "インテグレーションなし",
+  "Pass not set up": "パス未設定",
   "Not set (UTC used for AI context)": "未設定（AIコンテキストにはUTCを使用）",
   "Not storing": "保存しない",
   "Not suitable for chat": "チャットには不向き",
