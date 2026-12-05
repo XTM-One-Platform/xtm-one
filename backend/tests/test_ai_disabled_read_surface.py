@@ -1091,6 +1091,10 @@ _EXEMPT_OWN_DATA_HOUSEKEEPING = {
     # auto-update switch, and asking a runner which trainer it holds. Creating,
     # starting, duplicating a job and installing the trainer stay gated.
     "update_job",
+    # Training planning board (#3906): recording that a completed job was
+    # delivered, with its note. Bookkeeping on a finished job: no model call,
+    # no GPU work, and the plan's other edits ride update_job above.
+    "deliver_job",
     "delete_job",
     "update_trainer_settings",
     "inspect_trainer",

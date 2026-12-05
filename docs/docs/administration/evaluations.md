@@ -386,18 +386,14 @@ Training to Failed stops it, from Review to Delivered delivers it with a note
 (where the adapter is served), and an ended job dragged to Planned runs again.
 By runner, drag a planned job to another runner to train it there.
 
-An agent or a flow can deliver the board for you. The platform raises
+An agent can deliver the board for you. The platform raises
 `training_job.planned`, `training_job.due` (the planned start is reached),
 `training_job.status_changed`, `training_job.scored` and
-`training_job.delivered`; an administrator's assignment or flow subscribed to
-them (scope **Every object**) wakes on each. Agents work the board with the training
+`training_job.delivered`; an administrator's assignment subscribed to them
+(scope **Every object**) wakes on each and works the board with the training
 tools (`get_training_job`, `next_training_job`, `start_training_job`,
-`deliver_training_job`...), and the flow builder has **Plan training job**,
-**Read training job**, **Next training job**, **Training job action**, **Run
-evaluation** and **Compare evaluation runs** nodes. The example flow
-**Example: Training plan delivery (GPU)** starts each job at its planned start,
-starts the next job when a runner is freed, delivers the jobs that reach their
-verdict and hands the others to an agent.
+`deliver_training_job`...): start each job at its planned start, start the
+next job when a runner is freed, deliver the jobs that reach their verdict.
 
 ## Next step
 
