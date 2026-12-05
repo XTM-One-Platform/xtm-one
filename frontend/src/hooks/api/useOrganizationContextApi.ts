@@ -470,7 +470,8 @@ export type ImportSourceKey =
   | "crowdstrike"
   | "servicenow"
   | "github"
-  | "gitlab";
+  | "gitlab"
+  | "wiz";
 
 export interface ImportSourcesResponse {
   sections: {
