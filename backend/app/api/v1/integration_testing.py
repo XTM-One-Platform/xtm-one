@@ -585,6 +585,14 @@ async def test_provider_connectivity(
             f"{base_url}/web/api/v2.1/sites?limit=1",
             {"Authorization": f"ApiToken {token}"},
         )
+    elif provider == "okta":
+        from app.integrations.providers.okta import build_okta_headers, okta_org_url
+
+        org_url = okta_org_url(extra.get("base_url", ""))
+        if not org_url:
+            return {"status": "error", "message": "Missing base_url (the Okta org URL) in extra config"}
+        # The token's own user: proves the org URL and the SSWS token.
+        checks["okta"] = (f"{org_url}/api/v1/users/me", build_okta_headers(token or ""))
     elif provider == "harfanglab":
         base_url = extra.get("base_url", "").strip().rstrip("/")
         if not base_url:

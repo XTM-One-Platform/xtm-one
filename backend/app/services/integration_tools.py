@@ -136,6 +136,7 @@ from app.integrations.providers.netsuite import build_tools as netsuite_tools
 from app.integrations.providers.newsapi import build_tools as newsapi_tools
 from app.integrations.providers.notion import build_tools as notion_tools
 from app.integrations.providers.odoo import build_tools as odoo_tools
+from app.integrations.providers.okta import build_tools as okta_tools
 from app.integrations.providers.onepassword import build_tools as onepassword_tools
 from app.integrations.providers.openaev import build_tools as openaev_tools
 from app.integrations.providers.openai import build_tools as openai_tools
@@ -1074,6 +1075,7 @@ PROVIDER_TOOLS = {
     "proofpoint": proofpoint_tools,
     "servicenow": servicenow_tools,
     "tenable": tenable_tools,
+    "okta": okta_tools,
     "thehive": thehive_tools,
     "threatconnect": threatconnect_tools,
     "cyware": cyware_tools,
@@ -4329,7 +4331,7 @@ async def _resolve_token(
         return f"{base_url}||{token}"
 
     # Metabase / OpenCTI / OpenAEV / n8n / Grafana / YouTrack / Tanium /
-    # SentinelOne / HarfangLab / AttackIQ / LogRhythm / MISP / TheHive /
+    # SentinelOne / Okta / HarfangLab / AttackIQ / LogRhythm / MISP / TheHive /
     # Mattermost: prepend base_url from extra_config (the tools parse
     # ``base_url||token``). These providers
     # REQUIRE a base URL, so a missing one is a real misconfiguration and
@@ -4349,6 +4351,7 @@ async def _resolve_token(
         "youtrack",
         "tanium",
         "sentinelone",
+        "okta",
         "harfanglab",
         "attackiq",
         "logrhythm",

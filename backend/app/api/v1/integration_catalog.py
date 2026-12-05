@@ -9265,6 +9265,46 @@ PROVIDER_CATALOG = {
             ),
         },
     },
+    "okta": {
+        "name": "Okta",
+        "description": "Workforce identity (Okta) - users (profile, status, groups, MFA factors, admin roles), groups and members, applications and their assigned users, admin role holders, the System Log and the threat, risk and suspicious activity events (ThreatInsight, Identity Threat Protection), read only",
+        "logo": "/logos/okta.svg",
+        "category": "integration",
+        "integration_category": "identity_access",
+        "integration_types": ["identity", "iam", "directory"],
+        # Okta's management API takes an API token (Authorization: SSWS <token>); every tool reads.
+        "auth_type": "api_key",
+        "supported_auth_types": ["api_key"],
+        "fields": ["api_key"],
+        "extra_fields": {
+            "base_url": "Okta org URL, e.g. https://yourcompany.okta.com",
+        },
+        "extra_field_required_when": {"base_url": {}},
+        "setup_guide": {
+            "title": "Okta API Token Setup",
+            "url": "https://developer.okta.com/docs/guides/create-an-api-token/",
+            "steps": [
+                "Sign in to the Okta Admin Console as a super administrator.",
+                "Create a dedicated service user (Directory > People) and give it the Read-Only Administrator role (Security > Administrators), so the token can read and never change anything.",
+                "Sign in as that user and go to Security > API > Tokens, then click Create token and name it.",
+                "Copy the token (it is shown once) into the API Key field below.",
+                "Set the Okta org URL (e.g. https://yourcompany.okta.com, without -admin).",
+                "Click Test Connection.",
+            ],
+            "permissions": [
+                {
+                    "scope": "Read-Only Administrator",
+                    "description": "Read users, groups, applications, admin role assignments, MFA factors, the System Log and the ThreatInsight configuration",
+                },
+            ],
+            "notes": (
+                "An Okta API token acts with the permissions of the administrator who created it and "
+                "expires after 30 days without use. Every tool of this integration reads; none changes "
+                "the tenant. The security events read the System Log, so they cover the org's log "
+                "retention (90 days by default)."
+            ),
+        },
+    },
     "harfanglab": {
         "name": "HarfangLab",
         "description": "Endpoint security (EDR) — security events (triage, status), threats (details, notes, status), endpoints (search, isolate/deisolate), telemetry hunting (processes, network, DNS, authentications), IOC management, and investigation jobs",
@@ -10691,6 +10731,8 @@ _URL_DUMMY_PROVIDERS = {
     "crowdstrike_ngsiem",
     # SentinelOne's compound token is base_url||api_token.
     "sentinelone",
+    # Okta's compound token is org_url||api_token.
+    "okta",
     # HarfangLab's compound token is base_url||api_token.
     "harfanglab",
     # AttackIQ's compound token is base_url||api_token.
