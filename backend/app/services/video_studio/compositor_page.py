@@ -464,11 +464,7 @@ const WAKE_MAX_MS = 250;
 // The last PREROLL_S before its scene a take built ahead is held on its first frame, paused, and plays from the
 // boundary (`preroll`; #3507, PLAYER-JITTER on 7d7ea9e0: the takes seeked ahead and played from 0.12 s before their
 // scene cost 228 late frames and 55 jittery boundaries in 24 attempts, the takes held on their first frame 124 and 30).
-// The hold is taken between PREROLL_S and PREROLL_LATE_S before the scene, right after the warm-up (`wake`) and never
-// inside the last half second: seeked 0.3-0.4 s before the boundary, its decode ran while the scene left presented its
-// last frames, which repeated (#3762 PLAYER-JITTER on 35f8d8f3: 303 repeated frames at -0.3..+0.55 s, 24 attempts).
-const PREROLL_S = 1.0;
-const PREROLL_LATE_S = 0.5;
+const PREROLL_S = 0.4;
 // How long a take that left the screen plays on, muted and hidden, before it pauses (`renderFrame`).
 const LEAVE_GRACE_MS = 250;
 // How opaque the scene coming in gets in the preview while the scene left is still painted under it (`applyTransition`).
@@ -476,7 +472,7 @@ const DISSOLVE_MAX = 0.96;
 // How opaque a scene's layer is in the PRESHOW_S before it starts in the preview (`renderFrame`): above zero, so the
 // browser composites it and its prerolling take presents frames, and invisible on the 8-bit frame.
 const PRESHOW_ALPHA = '0.001';
-// How long before its scene a layer is composited at PRESHOW_ALPHA: the last two frames, never the whole pre-roll.
+// How long before its scene a layer is composited at PRESHOW_ALPHA: the last two frames, never the whole PREROLL_S.
 // Composited over the whole 0.4 s, two playing takes on screen cost the scene leaving its frames (#3507,
 // PLAYER-JITTER on 4de24c36: 25.3 repeats per attempt, outgoing at -0.1 s) and the dissolve drew dark at +0.25 s.
 const PRESHOW_S = 0.07;
@@ -863,7 +859,7 @@ function readAhead(source, first) {
   source.holdAt = null;
   source.preroll = (lead) => {
     if (source.active || source.warming || !video.paused || video.seeking || video.readyState < 2) return;
-    if (lead > PREROLL_S || lead <= PREROLL_LATE_S) return;
+    if (lead > PREROLL_S) return;
     const now = performance.now();
     if (now - source.prerollAt < WAKE_EVERY_MS) return;
     source.prerollAt = now;
@@ -2960,7 +2956,7 @@ function prepareAhead(T, active, ahead = AHEAD_S) {
     const waking = S.playing && lead > WAKE_AFTER_S && lead <= WAKE_S;
     for (const source of b.sources) {
       if (waking && source.wake) source.wake();
-      if (S.playing && lead > PREROLL_LATE_S && lead <= PREROLL_S && source.preroll) source.preroll(lead);
+      if (S.playing && lead > 0 && lead <= PREROLL_S && source.preroll) source.preroll(lead);
       if (!source.want) { if (source.prime) source.prime(); continue; }
       if (source.want(loading < LOADING_AT_ONCE)) loading++;
     }
@@ -3041,8 +3037,11 @@ function applyTransition(prev, next, sc, t) {
       // In the preview the scene coming in is not blurred either, for the same reason: its take starts playing at the
       // boundary, and blurred it drew black frames over the opaque scene left (#3507, PLAYER-BLINKS on eb3e05d7: zoom
       // dark at +0.09..+0.17 s, 7 of 9 blinks, the outgoing take already scale-only). A render draws frame images.
+      // In the preview its opacity rises linearly to DISSOLVE_MAX, as the dissolve's: on the eased ramp it stepped from
+      // PRESHOW_ALPHA to about 0.25 the frame its take left `fresh`, a quarter-opaque layer over a take's first frame,
+      // drawn dark (#3762, PLAYER-BLINKS on 35f8d8f3 and a9ec8535: zoom dark at progress 0.045..0.124, 12 of 12 zoom blinks).
       P.transform = `scale(${1 + 0.35 * e})`;
-      N.transform = `scale(${1.18 - 0.18 * e})`; N.opacity = String(out3(p));
+      N.transform = `scale(${1.18 - 0.18 * e})`; N.opacity = String(S.media ? DISSOLVE_MAX * p : out3(p));
       if (!S.media) N.filter = `blur(${(1 - e) * 10}px)`;
       break;
     case 'blur':

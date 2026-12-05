@@ -315,7 +315,9 @@ def test_the_page_s_progress_and_incoming_opacity_are_the_ones_the_fixture_reads
         "const p = tr.duration > 0 ? clamp((t - sc.start) / tr.duration, 0, 1) : 1;",
         "const e = easeOf('move')(p);",
         "N.opacity = String(out3(clamp(p * 2 - 1, 0, 1)));",
-        "N.opacity = String(out3(p));",
+        # A render's zoom is ``out3(p)``; the preview ramps it linearly to DISSOLVE_MAX, never stepping from
+        # PRESHOW_ALPHA to a quarter opacity the frame its take presents (#3762, zoom blinks at progress 0.05..0.12).
+        "N.opacity = String(S.media ? DISSOLVE_MAX * p : out3(p));",
         "N.filter = `blur(${(1 - e) * 14}px)`; N.opacity = String(e);",
         "N.opacity = String(clamp((p - 0.3) / 0.25, 0, 1));",
         "const swap = clamp((p - 0.44) / 0.12, 0, 1);",
