@@ -341,8 +341,15 @@ class MicrosoftTeamsProvider(MicrosoftGraphProvider):
     label = "Microsoft Teams"
     platform = "teams"
     capabilities = ProviderCapabilities(
-        direct=True, group=True, channel=True, push=True, poll=True, reactions=True, threads=True,
-        verified_sender=True, presence=True,
+        direct=True,
+        group=True,
+        channel=True,
+        push=True,
+        poll=True,
+        reactions=True,
+        threads=True,
+        verified_sender=True,
+        presence=True,
     )
     subscription_lifetime_minutes = SUBSCRIPTION_MINUTES
     presence_permission = PRESENCE_PERMISSION

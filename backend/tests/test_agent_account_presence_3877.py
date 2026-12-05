@@ -100,7 +100,11 @@ def test_an_ai_user_shows_its_presence_and_a_delegate_does_not_unless_set():
 
 def test_presence_is_wanted_only_while_enabled_and_inside_the_active_hours():
     now = datetime(2026, 12, 7, 10, 0, tzinfo=UTC)  # a Monday
-    hours = {"timezone": "UTC", "mode": "inside", "windows": [{"days": [1, 2, 3, 4, 5], "start": "09:00", "end": "18:00"}]}
+    hours = {
+        "timezone": "UTC",
+        "mode": "inside",
+        "windows": [{"days": [1, 2, 3, 4, 5], "start": "09:00", "end": "18:00"}],
+    }
     assert presence_wanted(AccountSettings(mode="ai_user", active_hours=hours), now)
     assert not presence_wanted(AccountSettings(mode="ai_user", active_hours=hours), now.replace(hour=20))
     assert not presence_wanted(AccountSettings(mode="ai_user", enabled=False), now)
@@ -145,7 +149,11 @@ async def test_setting_the_presence_opens_a_session_and_prefers_available(monkey
         "expirationDuration": teams.PRESENCE_EXPIRATION,
     }
     assert (m2, url2) == ("POST", f"{GRAPH}/users/{ME}/presence/setUserPreferredPresence")
-    assert body2 == {"availability": "Available", "activity": "Available", "expirationDuration": teams.PRESENCE_EXPIRATION}
+    assert body2 == {
+        "availability": "Available",
+        "activity": "Available",
+        "expirationDuration": teams.PRESENCE_EXPIRATION,
+    }
 
 
 @pytest.mark.asyncio
@@ -242,7 +250,10 @@ async def test_leaving_the_active_hours_clears_the_presence_once(monkeypatch, re
     assert await listening.refresh_presence(ACCOUNT)
     account.active_hours = {"timezone": "UTC", "mode": "inside", "windows": []}
     assert await listening.refresh_presence(ACCOUNT)
-    assert [url.rsplit("/", 1)[-1] for _, url, _, _ in fake.calls[2:]] == ["clearUserPreferredPresence", "clearPresence"]
+    assert [url.rsplit("/", 1)[-1] for _, url, _, _ in fake.calls[2:]] == [
+        "clearUserPreferredPresence",
+        "clearPresence",
+    ]
     assert not await listening.refresh_presence(ACCOUNT)
 
 
@@ -266,7 +277,10 @@ async def test_disabling_the_account_clears_the_presence_it_set(monkeypatch, red
     assert await listening.refresh_presence(ACCOUNT)
     account.enabled = False
     await listening.clear_presence(object(), account)
-    assert [url.rsplit("/", 1)[-1] for _, url, _, _ in fake.calls[2:]] == ["clearUserPreferredPresence", "clearPresence"]
+    assert [url.rsplit("/", 1)[-1] for _, url, _, _ in fake.calls[2:]] == [
+        "clearUserPreferredPresence",
+        "clearPresence",
+    ]
     assert not await state.presence_refresh_due(ACCOUNT, False)
 
 
@@ -297,5 +311,7 @@ def test_the_microsoft_integration_asks_for_presence_without_requiring_it():
     assert "Presence.ReadWrite" in entry["optional_scopes"].split()
     assert any(p["scope"] == "Presence.ReadWrite" for p in entry["setup_guide"]["permissions"])
     # An integration consented before the scope existed is not held in re-authorization.
-    granted = " ".join(s for s in entry["scopes"].split() if s not in {"Presence.ReadWrite", "TeamMember.ReadWrite.All"})
+    granted = " ".join(
+        s for s in entry["scopes"].split() if s not in {"Presence.ReadWrite", "TeamMember.ReadWrite.All"}
+    )
     assert missing_scopes(entry["scopes"], granted, entry["optional_scopes"]) == []
