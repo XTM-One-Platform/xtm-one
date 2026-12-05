@@ -170,7 +170,7 @@ function SuggestionForm({ caseId, suggestion }: { caseId: string; suggestion: Ct
           const horizonBad = parseYears(value.horizon) == null;
           const source = group.lifetime_source ?? "none";
           return (
-            <li key={id} className="flex min-w-0 flex-col gap-3 rounded-md border border-default p-3" data-testid="ctem-case-data-context-group">
+            <li key={id} className="flex min-w-0 flex-col gap-3 rounded-sm border border-elevation-subtle-soft p-3" data-testid="ctem-case-data-context-group">
               <span className="flex min-w-0 flex-wrap items-center gap-2">
                 <TruncatedText text={group.group_name || id} className="font-medium" />
                 {group.classification ? (
