@@ -115,7 +115,7 @@ async def test_an_unreadable_source_is_named(monkeypatch: pytest.MonkeyPatch) ->
     answer = await _tools(monkeypatch, graph)["create_opencti_note"](
         content="c", object_ids=["gone"], object_marking=["TLP:CLEAR"]
     )
-    assert "markings of 1 source(s) not read: gone" in answer
+    assert "markings of 1 source(s) not read: not found: 1 (gone)" in answer
     assert graph.created["noteAdd"]["objectMarking"] == ["m-clear"]
 
 
