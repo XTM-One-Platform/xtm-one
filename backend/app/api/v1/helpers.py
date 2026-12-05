@@ -2330,6 +2330,9 @@ def writable_agent_error(
     an A2A integration IS the opt-in. Callers must pass this only after
     confirming the change is confined to those fields — see
     ``agents._is_integration_binding_change``, which is that confirmation.
+
+    The one other caller is the one-off run of ``run_agent_once`` (#3884): a
+    run changes no field of the agent at all, so gate 1 has nothing to protect.
     """
     from app.core.config import settings
     from app.services.health.read_only import HEALTH_READ_ONLY_REFUSAL, is_health_agent

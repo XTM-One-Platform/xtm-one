@@ -657,6 +657,7 @@ async def _load_writable_agent_for_builder(
     *,
     action: str = "modify",
     assignment_write: bool = False,
+    allow_builtin: bool = False,
 ) -> tuple[Agent | None, str | None]:
     """Load an agent and verify the caller can mutate it.
 
@@ -678,6 +679,11 @@ async def _load_writable_agent_for_builder(
     first and takes the admin bypass only when that misses and
     :func:`agent_tool_admin_bypass` allows it (``AGENT_TOOLS_STRICT_ADMIN_ACCESS``
     off), so the one-time warning names a write that needed it.
+
+    *allow_builtin* is forwarded to :func:`writable_agent_error` (gate 1
+    dropped, gates 2 and 3 and the Platform Health refusal kept). Only a
+    caller that changes no field of the agent passes it: the one-off run of
+    ``run_agent_once`` (#3884).
     """
     from app.api.v1.helpers import get_user_group_ids, user_visible_filter
     from app.models.agent import Agent as _Agent
@@ -712,7 +718,7 @@ async def _load_writable_agent_for_builder(
         # existence of private agents owned by other users.
         return None, f"Agent `{agent_uuid}` not found."
 
-    err = writable_agent_error(agent_row, user, group_ids, action=action)
+    err = writable_agent_error(agent_row, user, group_ids, action=action, allow_builtin=allow_builtin)
     if err is not None:
         return None, err
     if bypassed:
@@ -4296,8 +4302,11 @@ def build_agent_builder_tool(
             if not isinstance(prompt, str) or not prompt.strip():
                 return "prompt is required: what the agent should do in this run."
             async with _builder_session() as _db:
+                # A run changes no field of the agent, so gate 1 (built-ins
+                # read-only) does not apply; a built-in stays administrator-only
+                # through gate 2 (#3884).
                 agent, perm_err = await _load_writable_agent_for_builder(
-                    _db, uid, agent_uuid, action="run"
+                    _db, uid, agent_uuid, action="run", allow_builtin=True
                 )
                 if perm_err is not None or agent is None:
                     return perm_err or f"Agent `{agent_id}` not found or you don't have access."
