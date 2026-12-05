@@ -1508,14 +1508,15 @@ WRITES = {
         "update_opencrq_organization",
         {
             "organization_id": ORGANIZATION, "description": "Retail bank", "legal_entity_name": "",
-            "domain": "", "sector_id": "", "country_id": "", "revenue_band": "", "employee_count": "",
+            "domain": "", "sector_id": "", "country_ids": [], "revenue_band": "", "employee_count": "",
         },
         opencrq_admin,
-        # organizations/organizations-router.ts: OrganizationValuesSchema, each of these is nullable
+        # organizations/organizations-router.ts: OrganizationValuesSchema, each of these is nullable,
+        # and countryIds is the scope's whole set, emptied by an empty list
         "organizations.updateOrganization",
         {
             "id": ORGANIZATION, "description": "Retail bank", "legalEntityName": None, "domain": None,
-            "sectorId": None, "countryId": None, "revenueBand": None, "employeeCount": None,
+            "sectorId": None, "countryIds": [], "revenueBand": None, "employeeCount": None,
         },
         ("Updated organization " + ORGANIZATION,),
     ),
