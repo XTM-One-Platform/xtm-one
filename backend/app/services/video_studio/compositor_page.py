@@ -697,8 +697,13 @@ function nearestPainted(spans, t) {
 }
 
 // A video at the source time `t`: playing at the time map's rate, never pulled in by its speed (#3507: a pulled
-// speed is seen and heard as the film slowing down and speeding up), moved only past a gap of half a second;
-// paused, seeked exactly (the frame drawn waits for the seek of the one it shows).
+// speed is seen and heard as the film slowing down and speeding up), moved once past a gap of CATCH_UP_S, then left
+// to settle for CATCH_UP_EVERY_MS (past half a second it is moved at once); paused, seeked exactly (the frame drawn
+// waits for the seek of the one it shows). #3762 PLAYER-METRICS: with the bed ready, the picture played 0.08 to
+// 0.20 s behind it mid-scene, under the half-second catch-up it had, so the drift held for the whole scene.
+const CATCH_UP_S = 0.08;
+const CATCH_UP_EVERY_MS = 1000;
+const caughtUp = new WeakMap();
 function drive(source, video, t, rate, audible, shown) {
   if (S.playing && rate > 0) {
     const base = rate * S.rate;
@@ -707,7 +712,14 @@ function drive(source, video, t, rate, audible, shown) {
     if (Math.abs(video.playbackRate - r) > 0.01) video.playbackRate = r;
     video.muted = S.muted || !audible;
     video.volume = clamp(source.volume * envelopeAt(source.duck, S.T), 0, 1);
-    if (!video.seeking && Math.abs(gap) > 0.5) video.currentTime = t;
+    if (!video.seeking && Math.abs(gap) > CATCH_UP_S) {
+      const now = performance.now();
+      const last = caughtUp.get(video);
+      if (Math.abs(gap) > 0.5 || last === undefined || now - last >= CATCH_UP_EVERY_MS) {
+        video.currentTime = t;
+        caughtUp.set(video, now);
+      }
+    }
     // The take of a scene starting to play is `fresh` until it presents its first frame from there (`applyTransition`).
     if (video.paused && video === source.video) startFresh(source, video);
     // A browser that refuses sound without a gesture still plays it silent.
