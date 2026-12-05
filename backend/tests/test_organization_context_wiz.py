@@ -102,7 +102,7 @@ def test_vm_maps_to_a_host_with_identity_keys() -> None:
     row = wiz.asset_row(VM)
     entry = AssetEntry.model_validate(row)
     assert (entry.category, entry.subcategory) == ("host", "virtual_machine")
-    assert entry.cloud_resource_id == "wiz:arn:aws:ec2:eu-west-1:123456789012:instance/i-0abc"
+    assert entry.cloud_resource_id == "arn:aws:ec2:eu-west-1:123456789012:instance/i-0abc"
     assert (entry.hostname, entry.fqdn) == ("web-01", "web-01.prod.example.com")
     assert entry.os_family == "Linux"
     assert entry.internet_facing == "yes"
@@ -268,7 +268,7 @@ async def test_read_source_routes_wiz(monkeypatch: pytest.MonkeyPatch) -> None:
 
     result = await imp.read_source(None, user_id=uuid.uuid4(), section="assets", source="wiz", filters={})
     assert result.error is None
-    assert [r.cloud_resource_id for r in result.rows] == ["wiz:arn:aws:ec2:eu-west-1:123456789012:instance/i-0abc"]
+    assert [r.cloud_resource_id for r in result.rows] == ["arn:aws:ec2:eu-west-1:123456789012:instance/i-0abc"]
     assert result.software_rows == 2
 
 

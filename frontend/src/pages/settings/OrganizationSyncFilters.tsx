@@ -77,6 +77,9 @@ const FILTER_HELP = {
   cloud_platform: { helper: "Only resources on these clouds. Empty: every cloud.", info: "The cloud platform Wiz gives the resource, such as AWS, Azure or GCP." },
   subscription: { helper: "Only resources of these cloud accounts, separated by commas. Empty: every account Wiz scans.", info: "The AWS account, Azure subscription or GCP project ID, as Wiz names it." },
   project: { helper: "Only resources of this Wiz project. Empty: every project the service account sees.", info: "The ID of a Wiz project, from its URL in Wiz." },
+  // AWS native resources (#3928).
+  resource_type: { helper: "Only these resource types. Empty: every type listed.", info: "The AWS resources read as assets: EC2 instances, RDS databases, load balancers, Lambda functions, EKS clusters and S3 buckets." },
+  regions: { helper: "Only these regions, separated by commas. Empty: the integration's region.", info: "AWS region codes, such as eu-west-1. S3 buckets are listed once for the whole account." },
 } as const;
 
 /**
@@ -120,6 +123,7 @@ const PICKED: FilterKey[] = [
   "groups",
   "entity_type",
   "cloud_platform",
+  "resource_type",
 ];
 
 /** The OpenCTI filters that need the System taxonomy (OpenCTI-Platform/opencti#19943). */

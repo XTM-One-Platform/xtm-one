@@ -67,4 +67,12 @@ describe("Intune and Defender as import sources (#1251)", () => {
     expect(filterValueLabel(t, "cloud_platform", "AWS")).toBe("AWS");
     expect(filtersSummary(t, "en", { entity_type: ["KUBERNETES_CLUSTER"], cloud_platform: "GCP" })).toBe("Resource type: Kubernetes clusters; Cloud platform: GCP");
   });
+
+  it("names AWS, opens it from the AWS integration and words its resource types (#3928)", () => {
+    expect(IMPORT_SOURCE_NAMES.aws).toBe("AWS");
+    expect(importSourcesOfProvider("aws_security")).toEqual(["aws"]);
+    expect(filterValueLabel(t, "resource_type", "instance")).toBe("EC2 instances");
+    expect(filterValueLabel(t, "resource_type", "bucket")).toBe("S3 buckets");
+    expect(filtersSummary(t, "en", { resource_type: ["function"], regions: "eu-west-1" })).toBe("Resource type: Lambda functions; Regions: eu-west-1");
+  });
 });
