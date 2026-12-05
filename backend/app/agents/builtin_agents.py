@@ -3209,6 +3209,8 @@ _CASE_EVENT_NAMES: tuple[str, ...] = (
     "ctem_case.retest_requested",
     # #1736: the case waits on nobody (no open gate, no armed reminder) past the stall window.
     "ctem_case.stalled",
+    # #3882: a retarget flagged open decisions filed for the old fixed version; the run refiles them.
+    "ctem_case.retargeted",
 )
 
 # ── A person's answer to a waiting gate resumes the case (#1388) ──
@@ -3404,6 +3406,10 @@ def _case_assignment(common: dict[str, Any], *, fleet_key: str, owner_filter: di
             "a gate that runs is written on the case with update_ctem_case gate. "
             "On ctem_case.stalled (the case waits on nobody: no open gate item, no armed reminder): "
             "add a note to that work item, re-read the case and run the loop again from its next step. "
+            "On ctem_case.retargeted (the case moved to to_version; decision_ids were filed for from_version "
+            "and flagged stale), and on any run whose get_ctem_case pending_decisions shows one stale: cancel "
+            "each stale decision with a note naming its replacement and file it again for the case's current "
+            "fixed version with the case's current flaws, never editing its question in place. "
             "Every run ends on exactly one of: a needs_human work item keyed `ctem:` and ending with the "
             "case id, with an ask card addressed to a named person or team and a deadline; an armed "
             "`ctem-loop-reminder:` timer for the case id (arm_timer); or a terminal case state. A next "

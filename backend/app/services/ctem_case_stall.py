@@ -11,7 +11,10 @@ Rules here, no model call, run by the scheduled case sweep
 (``ctem_case_loop.sweep``):
 
 - A case waits on a person when a needs_human work item keyed ``ctem:...``
-  followed by the case id is open (a gate of the case, any prefix).
+  followed by the case id is open (a gate of the case, any prefix). A decision
+  a retarget flagged stale (``stale_target``, #3484) waits on nobody: its answer
+  is never applied (#3496), so a case whose only decisions are stale is raised
+  like any idle case, the backstop of ``ctem_case.retargeted`` (#3882).
 - A case waits on time when a ``ctem-loop-reminder:CASE_ID`` timer (or a
   legacy loop prefix) is armed.
 - An open case that waits on neither, with no case activity for
@@ -84,11 +87,15 @@ def _waits_on_someone(case_id_text: ColumnElement[str]) -> ColumnElement[bool]:
     from app.models.platform_timer import TIMER_ARMED, PlatformTimer
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
     from app.services.ctem_decision_groups import GROUPED_REASON_LEAD
+    from app.services.ctem_decision_retarget import STALE_KEY
 
+    stale = WorkItem.payload[STALE_KEY].as_string()
     gated = exists().where(
         # A decision of its own, or one grouped with others of the same kind (#2451).
         or_(WorkItem.needs_human.is_(True), WorkItem.blocked_reason.like(f"{GROUPED_REASON_LEAD}%")),
         WorkItem.status.not_in(WORK_ITEM_TERMINAL_STATUSES),
+        # A decision flagged stale by a retarget is never applied (#3496): nobody waits on it (#3882).
+        or_(stale.is_(None), stale != "true"),
         WorkItem.correlation_key.like(f"{GATE_KEY_PREFIX}%"),
         WorkItem.correlation_key.like(literal("%", String) + case_id_text),
     )
