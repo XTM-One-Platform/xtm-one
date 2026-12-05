@@ -2585,3 +2585,61 @@ async def test_an_evaluated_turns_spawns_are_counted_under_a_scope_of_its_own():
     assert first[0]["cap_scope"]
     # Another turn, another scope: tasks a turn left running never count against the next.
     assert second[0]["cap_scope"] != first[0]["cap_scope"]
+
+
+async def _evaluated_tool_names(user_id: str, *, ownerless: bool) -> set[str]:
+    """The tools an evaluated turn offers the model, called as the evaluation engine
+    calls it: as ``"anonymous"`` inside the scope of an evaluation with no owning user."""
+    import contextlib
+
+    from app.api.v1 import helpers
+    from app.llm.base import ChatResponse
+
+    offered: set[str] = set()
+
+    async def _loop(**kwargs):
+        offered.update(tool.name for tool in kwargs["tools"] or [])
+        return ChatResponse(content="the answer", model="fake-model", stop_reason="end_turn")
+
+    agent = _loop_agent()
+    agent.builtin_tool_ids = ["inspect_my_traces"]
+    agent.trace_supervision_target_agent_ids = None
+    scope = (
+        helpers.keeping_company_managed_tier(helpers.OWNERLESS_EVALUATION)
+        if ownerless
+        else contextlib.nullcontext()
+    )
+    with (
+        scope,
+        patch("app.services.quota.check_agentic_quota", new=AsyncMock()),
+        patch("app.services.quota.increment_agentic_usage", new=AsyncMock()),
+        patch("app.core.redis.redis_client", new=AsyncMock(return_value=_FakeRedis())),
+        patch(
+            "app.services.langfuse_tracing.trace_llm_call",
+            new=AsyncMock(return_value={"trace": None, "local_spans": []}),
+        ),
+        patch("app.services.langfuse_tracing.end_trace", new=MagicMock()),
+        patch.object(agent_chat_mod, "run_agent_loop", new=_loop),
+    ):
+        await agent_chat_mod.run_agent_chat(
+            db=_EmptyDB(),  # type: ignore[arg-type]
+            user_id=user_id,
+            agent=agent,  # type: ignore[arg-type]
+            history=[],
+            user_message="hello",
+            prebuilt_llm=(SimpleNamespace(provider_name="fake"), "fake-model"),
+            evaluation_mode=True,
+            eval_result_out={},
+        )
+    return offered
+
+
+@pytest.mark.asyncio
+async def test_a_platform_health_evaluation_turn_gets_the_trace_tools_its_agent_carries():
+    """An evaluation with no owning user (Platform Health's) runs its agent as nobody;
+    the trace tools the agent carries are still offered, so a sandbox copy's recorded
+    calls replay as in production. Without that scope a turn with no person gets none."""
+    offered = await _evaluated_tool_names("anonymous", ownerless=True)
+    assert {"inspect_my_traces", "get_trace_payload"} <= offered
+
+    assert not {"inspect_my_traces", "get_trace_payload"} & await _evaluated_tool_names("anonymous", ownerless=False)
