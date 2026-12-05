@@ -72,3 +72,62 @@ def test_an_inventory_asset_below_the_fix_joins_the_case_and_a_fixed_one_does_no
     assert joined["joined_from"] == versions.JOINED_FROM_INVENTORY and joined["status"] == "below_fixed"
     assert (shown["asset_count"], shown["joined_count"], shown["exposed_count"], shown["fixed_count"]) == (2, 1, 1, 1)
     assert shown["version_source"] == "inventory" and shown["assets"][1]["in_inventory"] is True
+
+
+def test_a_joined_asset_shows_its_name_not_its_name_key() -> None:
+    row = {**_row("laptop-2", "150.0", "source-a", 3), "display": "LAPTOP-2"}
+    states = versions.patch_product_states("Google Chrome", "157.0.8103.50", [row])
+    assert states["laptop-2"]["shown"] == "LAPTOP-2"
+    assert states["laptop-2"]["seen"]["status"] == "below_fixed"
+    assert states["laptop-2"]["reading"] == {
+        "sources": ["source-a"],
+        "synced_at": datetime(2026, 12, 3, tzinfo=UTC).isoformat(),
+    }
+
+
+def test_no_inventory_asset_joins_when_issue_assets_pass_the_cap() -> None:
+    answer = {
+        "assets": [{"name": "laptop-1", "issue_count": 1, "open_issue_count": 1, "kev": False, "max_cvss": 8.8}],
+        "asset_count": versions.MAX_ASSETS + 1,
+        "more_assets": versions.MAX_ASSETS,
+    }
+    merged = {
+        "laptop-past-cap": {
+            "asset_id": "a9",
+            "versions": ["Google Chrome 150.0"],
+            "sources": ["s"],
+            "status": "below_fixed",
+        },
+    }
+    joined = versions.join_patch_assets(answer, merged)
+    assert (joined["joined_count"], joined["asset_count"]) == (0, versions.MAX_ASSETS + 1)
+    assert [a["name"] for a in joined["assets"]] == ["laptop-1"]
+
+
+class _Result:
+    def all(self) -> list[Any]:
+        return []
+
+
+class _Db:
+    def __init__(self) -> None:
+        self.statements: list[Any] = []
+
+    async def execute(self, statement: Any) -> _Result:
+        self.statements.append(statement)
+        return _Result()
+
+
+async def test_the_every_asset_read_keeps_the_newest_reading_in_sql_and_is_bounded() -> None:
+    import uuid
+
+    from sqlalchemy.dialects.postgresql.base import PGDialect
+
+    db = _Db()
+    rows = await versions._read_asset_rows(db, uuid.uuid4(), ("chrome",), None)  # type: ignore[arg-type]
+    assert rows == []
+    sql = str(db.statements[0].compile(dialect=PGDialect())).lower()  # type: ignore[no-untyped-call]
+    assert "over (partition by" in sql and "limit" in sql
+    named = _Db()
+    await versions._read_asset_rows(named, uuid.uuid4(), ("chrome",), ["laptop-1"])  # type: ignore[arg-type]
+    assert "over (" not in str(named.statements[0].compile(dialect=PGDialect())).lower()  # type: ignore[no-untyped-call]

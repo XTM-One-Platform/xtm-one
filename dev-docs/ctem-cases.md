@@ -295,7 +295,13 @@ and product the newest inventory reading wins whatever source sent it
 names it in `version_reading` (`sources`, `synced_at`). An inventory asset the
 issues do not name joins the affected assets when it runs a product below its
 fix (`joined_from` `inventory`, counted in `joined_count`); one already on the
-fix was never affected and is not added (`join_patch_assets`).
+fix was never affected and is not added (`join_patch_assets`). The every-asset
+read keeps the newest reading per asset and product in SQL (a window on
+`last_seen_at`) and loads at most `MAX_INVENTORY_JOIN_ROWS` rows; the grouping
+runs off the event loop (`patch_product_states`) and a joined asset shows its
+`OrganizationAsset.name`. No inventory asset joins while the issues name more
+assets than `MAX_ASSETS` (`more_assets` above 0): one past the cap would count
+twice.
 
 - `versions`: one row per version of the case's product (its label, or vendor
   and product), the number of distinct assets running it and its sources, the
