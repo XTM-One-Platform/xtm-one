@@ -344,5 +344,10 @@ def test_the_page_s_progress_and_incoming_opacity_are_the_ones_the_fixture_reads
         "if (holding) N.opacity = PRESHOW_ALPHA;",
         "const HOLDS_FRESH = new Set(['zoom', 'blur']);",
         "const FRESH_MAX_MS = 220;",
+        # A take is warmed up for its scene away from the boundary of the scene on screen (its transition and the
+        # take it left playing out), never skipped: a skipped warm-up left the next take cold (96841231, reverted).
+        "const WAKE_QUIET_S = 0.6;",
+        "const quiet = last < 0 || T - S.scenes[last].start >= WAKE_QUIET_S;",
+        "(quiet || lead <= WAKE_AFTER_S + WAKE_LATE_S)",
     ):
         assert line in script, line

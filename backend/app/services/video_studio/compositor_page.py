@@ -457,6 +457,13 @@ const PRIME_S = 5;
 // which `prime` and `drive` leave as it is.
 const WAKE_S = 1.5;
 const WAKE_AFTER_S = 1.05;
+// A warm-up never starts in the WAKE_QUIET_S after a boundary of the scene on screen, while its transition runs and
+// the take it left plays out its LEAVE_GRACE_MS: on the gate's 1.7 s scenes the next scene's lead entered WAKE_S at
+// +0.2 s, and the stage repeated a frame on both takes at once there (#3762, PLAYER-JITTER repeatAt on 55510fed: 235
+// of 320 repeats at +0.15..+0.32 s, out and in paired). Skipping the warm-up instead left the next take cold (96841231:
+// blinks 4 to 14, reverted). When the window would close first, it starts in its last WAKE_LATE_S whatever.
+const WAKE_QUIET_S = 0.6;
+const WAKE_LATE_S = 0.12;
 // Once per approach of a scene (its window is 0.45 s wide), not once per 10 s: a take serving two scenes close
 // together was never warmed for the second and came in 1.4 s late (#3507, boundary 7 on d4c368a0).
 const WAKE_EVERY_MS = 2000;
@@ -2943,6 +2950,8 @@ function prepareAhead(T, active, ahead = AHEAD_S) {
   const reach = Math.max(ahead, AHEAD_S);
   const last = active.length ? active[active.length - 1] : -1;
   const kept = new Set(active);
+  // Away from the boundary of the scene on screen (`WAKE_QUIET_S`).
+  const quiet = last < 0 || T - S.scenes[last].start >= WAKE_QUIET_S;
   let loading = 0;
   for (let i = last + 1, n = 0; i < S.scenes.length && (n < AHEAD_SCENES || S.scenes[i].start - T <= reach); i++, n++) {
     kept.add(i);
@@ -2953,7 +2962,7 @@ function prepareAhead(T, active, ahead = AHEAD_S) {
       S.built.set(i, b);
     }
     const lead = S.scenes[i].start - T;
-    const waking = S.playing && lead > WAKE_AFTER_S && lead <= WAKE_S;
+    const waking = S.playing && lead > WAKE_AFTER_S && lead <= WAKE_S && (quiet || lead <= WAKE_AFTER_S + WAKE_LATE_S);
     for (const source of b.sources) {
       if (waking && source.wake) source.wake();
       if (S.playing && lead > 0 && lead <= PREROLL_S && source.preroll) source.preroll(lead);
