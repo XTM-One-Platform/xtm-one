@@ -9385,6 +9385,58 @@ PROVIDER_CATALOG = {
             ),
         },
     },
+    "prisma_cloud": {
+        "name": "Prisma Cloud",
+        "description": "Cloud security posture (Prisma Cloud CSPM) - alerts on cloud resources with their policy, resource and history, policies, onboarded cloud accounts, compliance posture per standard, the asset inventory, config RQL search over cloud resources, vulnerabilities by RQL and the proposed remediation commands; writes: dismiss, snooze and reopen alerts, remediate an alert, enable or disable a policy",
+        "logo": "/logos/prisma-cloud.svg",
+        "category": "integration",
+        "integration_category": "exposure_management",
+        # As Wiz (#3925): the cloud security model it mirrors.
+        "integration_types": ["cloud_security", "vulnerability_management"],
+        # Access key ID + secret key exchanged on POST /login for a 10-minute JWT;
+        # the secret key is the stored secret.
+        "auth_type": "api_key",
+        "supported_auth_types": ["api_key"],
+        "fields": ["api_key"],
+        "extra_fields": {
+            "access_key_id": "Prisma Cloud access key ID",
+            "api_url": "API URL of the tenant's stack (e.g. https://api2.eu.prismacloud.io); leave empty for https://api.prismacloud.io",
+        },
+        "setup_guide": {
+            "title": "Prisma Cloud Access Key Setup",
+            "url": "https://pan.dev/prisma-cloud/api/cspm/api-access/",
+            "steps": [
+                "In Prisma Cloud, go to Settings > Access Control > Access Keys and add an access key, ideally for a service account.",
+                "Give its role Account Group Read Only for the reads alone; System Admin or Account Group Admin for the writes it should make (dismiss and reopen alerts, remediation, policy status).",
+                "Copy the access key ID into access_key_id and the secret key (shown once) into the API Key field below.",
+                "Set api_url to the API host of your stack (the console URL app2.eu.prismacloud.io maps to api2.eu.prismacloud.io); leave it empty for app.prismacloud.io.",
+                "Click Test Connection (logs in and lists the cloud accounts).",
+            ],
+            "permissions": [
+                {
+                    "scope": "Account Group Read Only",
+                    "description": "Read alerts, policies, cloud accounts, compliance posture, inventory, config and vulnerability search",
+                },
+                {
+                    "scope": "Dismiss / Snooze / Reopen alerts",
+                    "description": "Dismiss, snooze and reopen alerts",
+                },
+                {
+                    "scope": "Remediate alerts (with the cloud account's remediation permissions)",
+                    "description": "Run the remediation of an alert in the cloud account",
+                },
+                {
+                    "scope": "Policies: update",
+                    "description": "Enable or disable a policy",
+                },
+            ],
+            "notes": (
+                "The write tools change the Prisma Cloud tenant and, for a remediation, the cloud "
+                "resource itself: bind the integration read-only to withhold them. The login JWT lives "
+                "10 minutes and is renewed by the integration."
+            ),
+        },
+    },
     "harfanglab": {
         "name": "HarfangLab",
         "description": "Endpoint security (EDR) — security events (triage, status), threats (details, notes, status), endpoints (search, isolate/deisolate), telemetry hunting (processes, network, DNS, authentications), IOC management, and investigation jobs",
@@ -10912,6 +10964,8 @@ _SHAPED_DUMMIES: dict[str, str] = {
     "kubernetes": "https://dummy.example.com||||__dummy__",
     # Censys' token is organization_id||personal_access_token (the id optional).
     "censys": "00000000-0000-0000-0000-000000000000||__dummy__",
+    # Prisma Cloud's token is api_url||access_key_id||secret_key.
+    "prisma_cloud": "https://dummy.example.com||__dummy__||__dummy__",
 }
 
 # Sentinel needs a 6-part compound token (tenant||client_id||secret||sub||rg||ws)

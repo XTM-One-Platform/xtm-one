@@ -156,6 +156,7 @@ from app.integrations.providers.perk import build_tools as perk_tools
 from app.integrations.providers.picus import build_tools as picus_tools
 from app.integrations.providers.planhat import build_tools as planhat_tools
 from app.integrations.providers.platform_email import build_tools as platform_email_tools
+from app.integrations.providers.prisma_cloud import build_tools as prisma_cloud_tools
 from app.integrations.providers.proofpoint import build_tools as proofpoint_tools
 from app.integrations.providers.purview import build_tools as purview_tools
 from app.integrations.providers.qradar import build_tools as qradar_tools
@@ -1078,6 +1079,7 @@ PROVIDER_TOOLS = {
     "tenable": tenable_tools,
     "okta": okta_tools,
     "snyk": snyk_tools,
+    "prisma_cloud": prisma_cloud_tools,
     "thehive": thehive_tools,
     "threatconnect": threatconnect_tools,
     "cyware": cyware_tools,
@@ -3677,6 +3679,34 @@ async def _resolve_token(
                 integ.name,
             )
         return f"{api_endpoint_url}||{wiz_client_id}||{client_secret}"
+
+    # --- Prisma Cloud (access key exchanged for a login JWT) ---
+    # The provider needs ``api_url||access_key_id||secret_key``: the secret key
+    # lives in api_key_enc, the access key ID and the stack's API URL in
+    # extra_config (an empty URL is https://api.prismacloud.io). The secret is
+    # the FINAL segment, parsed with greedy_last. A partial compound keeps the
+    # tools and surfaces the call-time configuration error (as Wiz).
+    if provider == "prisma_cloud":
+        extra = {}
+        if integ.extra_config_enc:
+            try:
+                extra = await _reveal_extra(integ)
+            except Exception as exc:
+                logger.warning(
+                    "Failed to decrypt extra_config for '%s' (prisma_cloud): %s",
+                    integ.name,
+                    format_exception_message(exc),
+                )
+        secret_key = (await reveal_field(integ, "api_key_enc")) or ""
+        prisma_url = (extra.get("api_url") or "").strip().rstrip("/")
+        access_key_id = (extra.get("access_key_id") or "").strip()
+        if not (access_key_id and secret_key):
+            logger.warning(
+                "Integration '%s' (prisma_cloud) is missing the access key ID or the secret key. "
+                "Set the access key ID in extra config and the secret key in the API Key field.",
+                integ.name,
+            )
+        return f"{prisma_url}||{access_key_id}||{secret_key}"
 
     # --- Databricks (PAT *or* OAuth machine-to-machine on a workspace host) ---
     # The provider needs ``workspace_url||client_id||warehouse_id||secret``. The
