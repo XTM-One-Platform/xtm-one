@@ -378,8 +378,16 @@ async def get_software(
     installations_offset: object = 0,
     installations_limit: object = DEFAULT_PAGE,
 ) -> dict[str, Any] | None:
-    """One software by id or exact name (``vendor product``), with versions, a page of installations and edges."""
-    software_id = await _resolve_software(db, organization_id, software)
+    """One software by id or exact name (``vendor product``), with versions, a page of installations and edges.
+
+    A language package is named ``ecosystem:name`` (``npm:tar``) or by its purl (``pkg:npm/tar``) when its
+    name is shared with another ecosystem (#3910); a bare name that several software carry answers
+    ``ambiguous`` with each ``candidates`` entry (id, name, ecosystem, purl) instead of nothing.
+    """
+    found = await _resolve_software(db, organization_id, software)
+    if isinstance(found, list):
+        return {"ambiguous": True, "software": str(software or "").strip(), "candidates": found}
+    software_id = found
     if software_id is None:
         return None
     return await software_store.get_software(
@@ -391,7 +399,29 @@ async def get_software(
     )
 
 
-async def _resolve_software(db: AsyncSession, organization_id: uuid.UUID, ref: str) -> uuid.UUID | None:
+#: The most candidates an ambiguous software name answers.
+MAX_SOFTWARE_CANDIDATES = 20
+
+
+def _software_ref(text: str) -> tuple[str, str | None]:
+    """``(name, ecosystem)`` of a software reference: ``npm:tar`` and ``pkg:npm/tar@7`` name an ecosystem (#3910)."""
+    from app.services.ctem_product_identity import ECOSYSTEM_TARGETS, purl_fields
+
+    if text.lower().startswith("pkg:"):
+        fields = purl_fields(text)
+        if fields and fields[0] in ECOSYSTEM_TARGETS:
+            return fields[1], fields[0]
+        return text, None
+    head, sep, rest = text.partition(":")
+    if sep and rest.strip() and head.strip().lower() in ECOSYSTEM_TARGETS:
+        return rest.strip(), head.strip().lower()
+    return text, None
+
+
+async def _resolve_software(
+    db: AsyncSession, organization_id: uuid.UUID, ref: str
+) -> uuid.UUID | list[dict[str, Any]] | None:
+    """The software *ref* names: an id, else one software, else the candidates when several match."""
     text = str(ref or "").strip()
     if not text:
         return None
@@ -399,26 +429,29 @@ async def _resolve_software(db: AsyncSession, organization_id: uuid.UUID, ref: s
         return uuid.UUID(text)
     except ValueError:
         pass
+    name, ecosystem = _software_ref(text)
     soft = OrganizationSoftware
-    rows = (
-        await db.execute(
-            select(soft.id)
-            .where(soft.organization_id == organization_id, soft.name_key == _key(text))
-            .order_by(soft.id)
-            .limit(2)
-        )
-    ).all()
-    if len(rows) == 1:
-        return uuid.UUID(str(rows[0][0]))
-    rows = (
-        await db.execute(
-            select(soft.id)
-            .where(soft.organization_id == organization_id, soft.product_key == _key(text))
-            .order_by(soft.id)
-            .limit(2)
-        )
-    ).all()
-    return rows[0][0] if len(rows) == 1 else None
+    scope = [soft.organization_id == organization_id]
+    if ecosystem is not None:
+        scope.append(soft.ecosystem == ecosystem)
+    candidates: list[dict[str, Any]] = []
+    for column in (soft.name_key, soft.product_key):
+        rows = (
+            await db.execute(
+                select(soft.id, soft.name, soft.ecosystem, soft.purl)
+                .where(*scope, column == _key(name))
+                .order_by(soft.ecosystem, soft.id)
+                .limit(MAX_SOFTWARE_CANDIDATES)
+            )
+        ).all()
+        if len(rows) == 1:
+            return uuid.UUID(str(rows[0][0]))
+        if rows and not candidates:
+            candidates = [
+                {"id": str(sid), "name": label, "ecosystem": eco or "", "purl": purl or ""}
+                for sid, label, eco, purl in rows
+            ]
+    return candidates or None
 
 
 def _like_escape(text: str) -> str:

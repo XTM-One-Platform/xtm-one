@@ -679,10 +679,14 @@ async def ensure_built(db: AsyncSession, organization_id: uuid.UUID | None = Non
     once, later calls cost one indexed probe.
     """
     from app.services import organization_asset_records as records
+    from app.services import organization_software_store as software_store
 
     org = await records.ensure_records(db, organization_id)
-    if org is not None and await _unlinked_installation(db, org):
-        # A store built before software was an entity (#1495): one rebuild links it.
+    if org is not None and (
+        await _unlinked_installation(db, org) or await software_store.has_legacy_package_record(db, org)
+    ):
+        # A store built before software was an entity (#1495), or before a language package was
+        # keyed by its ecosystem (#3910): one rebuild links it and splits the mixed records.
         await records.rebuild_from_records(db, org)
     return org
 

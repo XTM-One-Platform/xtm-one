@@ -28,14 +28,14 @@ def test_software_rows_group_versions_under_one_software_with_the_cased_spelling
             {"vendor": "", "product": "zlib", "version": "", "sources": ["sbom"]},
         ]
     )
-    chrome = rows[("google", "chrome")]
+    chrome = rows[("google", "chrome", "")]
     assert (chrome.vendor, chrome.product) == ("Google", "Chrome")
     assert set(chrome.versions) == {"130.0", "131.0"}
     assert chrome.sources == {"intune", "defender"}
     assert chrome.reported_cpes == {"cpe:2.3:a:google:chrome:*:*:*:*:*:*:*:*"}
     assert chrome.versions["131.0"]["cpe"].endswith(":131.0:*:*:*:*:*:*:*")
     assert chrome.last_seen == T2
-    assert set(rows[("", "zlib")].versions) == {"unknown"}
+    assert set(rows[("", "zlib", "")].versions) == {"unknown"}
 
 
 def test_cpe_and_purl_forms() -> None:
@@ -94,10 +94,10 @@ def test_spdx_depends_on_and_its_inverse() -> None:
 def test_dependency_edges_of_one_asset_resolve_labels_to_versions_with_bundling() -> None:
     components = sbom_components(sbom_parser.parse(CYCLONEDX))
     edges = sw.dependency_edges(components)
-    assert (("", "web-app", "2.0"), ("", "openssl", "3.0.15"), "depends_on") in edges
-    assert (("", "web-app", "2.0"), ("", "zlib", "unknown"), "depends_on") in edges
-    assert (("", "openssl", "3.0.15"), ("", "zlib", "unknown"), "depends_on") in edges
-    assert (("", "openssl", "3.0.15"), ("", "web-app", "2.0"), "bundled_in") in edges
+    assert (("", "web-app", "", "2.0"), ("", "openssl", "", "3.0.15"), "depends_on") in edges
+    assert (("", "web-app", "", "2.0"), ("", "zlib", "", "unknown"), "depends_on") in edges
+    assert (("", "openssl", "", "3.0.15"), ("", "zlib", "", "unknown"), "depends_on") in edges
+    assert (("", "openssl", "", "3.0.15"), ("", "web-app", "", "2.0"), "bundled_in") in edges
     assert len(edges) == 4
 
 
@@ -131,7 +131,7 @@ def test_software_types_keep_a_declared_type_over_application_and_drop_unknown_v
             {"vendor": "", "product": "odd", "type": "widget"},
         ]
     )
-    assert types == {("", "zlib"): "library"}
+    assert types == {("", "zlib", ""): "library"}
 
 
 def test_a_label_naming_nothing_on_the_asset_gives_no_edge() -> None:

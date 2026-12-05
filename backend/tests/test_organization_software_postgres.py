@@ -16,6 +16,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 import pytest
+from sqlalchemy import delete as sa_delete
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -193,6 +194,75 @@ async def test_an_sbom_gives_dependency_edges_and_the_assets_of_a_version_throug
     assert direct is not None and direct.total == 1 and direct.items[0]["via"] is None
     assert through is not None and through.total == 3
     assert {i["via"] for i in through.items} == {None, "openssl 3.0.15", "web-app 2.0"}
+
+
+def _repo(external_id: str, *packages: tuple[str, str]) -> dict[str, Any]:
+    return {
+        "name": f"repo-{external_id}",
+        "category": "host",
+        "source": "openaev",
+        "external_id": external_id,
+        "software": [
+            {"vendor": "", "product": name, "version": purl.rsplit("@", 1)[1], "purl": purl} for name, purl in packages
+        ],
+    }
+
+
+async def test_same_name_packages_of_two_ecosystems_are_two_software_with_their_own_counts() -> None:
+    """#3910: npm tar on A and B, cargo tar on C; uuid 1.0.0 on npm (A) and on cargo (C)."""
+    rows = [
+        _repo("a", ("tar", "pkg:npm/tar@7.5.24"), ("uuid", "pkg:npm/uuid@1.0.0")),
+        _repo("b", ("tar", "pkg:npm/tar@7.5.24")),
+        _repo("c", ("tar", "pkg:cargo/tar@0.4.46"), ("uuid", "pkg:cargo/uuid@1.0.0")),
+    ]
+    async with _database() as sessions, sessions() as session:
+        org = await _setup(session, rows)
+        items = {(s["name"], s["ecosystem"]): s for s in (await sw.list_software(session, org)).items}
+        details = {key: await sw.get_software(session, org, uuid.UUID(s["id"])) for key, s in items.items()}
+        unlinked = (
+            await session.execute(
+                select(OrganizationAssetSoftware.id).where(OrganizationAssetSoftware.software_version_id.is_(None))
+            )
+        ).all()
+    assert set(items) == {("tar", "npm"), ("tar", "cargo"), ("uuid", "npm"), ("uuid", "cargo")}
+    assert (items[("tar", "npm")]["asset_count"], items[("tar", "cargo")]["asset_count"]) == (2, 1)
+    assert (items[("tar", "npm")]["purl"], items[("tar", "cargo")]["purl"]) == ("pkg:npm/tar", "pkg:cargo/tar")
+    npm_uuid, cargo_uuid = details[("uuid", "npm")], details[("uuid", "cargo")]
+    assert npm_uuid is not None and cargo_uuid is not None
+    assert [(v["version"], v["purl"], v["ecosystem"], v["asset_count"]) for v in npm_uuid["versions"]] == [
+        ("1.0.0", "pkg:npm/uuid@1.0.0", "npm", 1)
+    ]
+    assert [(v["version"], v["purl"], v["ecosystem"], v["asset_count"]) for v in cargo_uuid["versions"]] == [
+        ("1.0.0", "pkg:cargo/uuid@1.0.0", "cargo", 1)
+    ]
+    assert unlinked == []
+
+
+async def test_a_mixed_record_stored_before_the_ecosystem_key_is_split_with_no_installation_lost() -> None:
+    """#3910: a record of the old key (no ecosystem) keeps its id for its own purl's ecosystem."""
+    rows = [_repo("a", ("tar", "pkg:npm/tar@7.5.24")), _repo("c", ("tar", "pkg:cargo/tar@0.4.46"))]
+    async with _database() as sessions, sessions() as session:
+        org = await _setup(session, rows)
+        npm = (
+            await session.execute(select(OrganizationSoftware).where(OrganizationSoftware.ecosystem == "npm"))
+        ).scalar_one()
+        npm_id = npm.id
+        # The state an older build left: one record, no ecosystem, the cargo record folded into it.
+        await session.execute(sa_delete(OrganizationSoftware).where(OrganizationSoftware.ecosystem == "cargo"))
+        npm.ecosystem = ""
+        await session.commit()
+        assert await sw.has_legacy_package_record(session, org)
+        await store.ensure_built(session, org)
+        await session.commit()
+        after = {(s.ecosystem, s.id) for s in (await session.execute(select(OrganizationSoftware))).scalars()}
+        unlinked = (
+            await session.execute(
+                select(OrganizationAssetSoftware.id).where(OrganizationAssetSoftware.software_version_id.is_(None))
+            )
+        ).all()
+        legacy_left = await sw.has_legacy_package_record(session, org)
+    assert ("npm", npm_id) in after and {e for e, _ in after} == {"npm", "cargo"}
+    assert unlinked == [] and not legacy_left
 
 
 # ── Slice 1b: an administrator's writes ───────────────────────────────────────────
