@@ -75,4 +75,11 @@ describe("Intune and Defender as import sources (#1251)", () => {
     expect(filterValueLabel(t, "resource_type", "bucket")).toBe("S3 buckets");
     expect(filtersSummary(t, "en", { resource_type: ["function"], regions: "eu-west-1" })).toBe("Resource type: Lambda functions; Regions: eu-west-1");
   });
+
+  it("names Azure, opens it from the Azure integration and words its resource types (#3928)", () => {
+    expect(IMPORT_SOURCE_NAMES.azure).toBe("Microsoft Azure");
+    expect(importSourcesOfProvider("azure_cloud")).toEqual(["azure"]);
+    expect(filterValueLabel(t, "azure_type", "aks_cluster")).toBe("AKS clusters");
+    expect(filterValueLabel(t, "azure_type", "function_app")).toBe("Function apps");
+  });
 });

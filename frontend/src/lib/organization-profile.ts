@@ -642,6 +642,7 @@ export const IMPORT_SOURCE_NAMES: Record<string, string> = {
   gitlab: "GitLab",
   wiz: "Wiz",
   aws: "AWS",
+  azure: "Microsoft Azure",
 };
 
 /**
@@ -659,6 +660,7 @@ export const IMPORT_SOURCE_PROVIDER: Record<string, string> = {
   gitlab: "gitlab",
   wiz: "wiz",
   aws: "aws_security",
+  azure: "azure_cloud",
 };
 
 /**
@@ -712,6 +714,7 @@ export const IMPORT_SOURCE_CATEGORY: Record<string, ImportSourceCategory> = {
   gitlab: "code",
   wiz: "cloud",
   aws: "cloud",
+  azure: "cloud",
 };
 
 /** The category of a source, "other" for one that declares none. */
