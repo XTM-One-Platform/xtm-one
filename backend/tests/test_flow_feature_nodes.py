@@ -35,6 +35,7 @@ NEW_KINDS = {
     "action.export_presentation",
     "action.render_video",
     "action.deep_investigation",
+    *flow_catalog.TRAINING_AND_EVALUATION_NODE_KINDS,
 }
 
 
@@ -142,7 +143,12 @@ def test_a_feature_gated_node_follows_its_flag(monkeypatch, enabled):
     monkeypatch.setattr("app.core.feature_flags.is_feature_enabled", lambda _flag: enabled)
     kinds = {nk["kind"] for nk in available_node_kinds()}
     gated = set(flow_catalog.FEATURE_GATED_NODE_KINDS)
-    assert gated == {"action.render_video", "action.deep_investigation"}
+    assert gated == {
+        "action.render_video",
+        "action.deep_investigation",
+        # The Training planning board and the evaluations, behind EVALUATION.
+        *flow_catalog.TRAINING_AND_EVALUATION_NODE_KINDS,
+    }
     assert (gated <= kinds) is enabled
     assert gated.isdisjoint(kinds) is not enabled
 

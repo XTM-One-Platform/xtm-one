@@ -159,7 +159,9 @@ from app.services.builtin_tool_groups import schema_chars
 #: generate_video_clip (#3409: throwaways the sweep deletes, +213, total 498,330 on 2 Dec 2026).
 #: Raised to 501_300 for the four GitHub dataset import tools (#3420: read a repository, preview
 #: and import a sandboxed conversion, admins only, evaluation on, +2,896 over #3409, on 2 Dec 2026).
-TOTAL_SCHEMA_CHARS_CEILING = 501_300
+#: Raised to 504_800 for the nine Training planning board tools (#3906: read and work the board,
+#: admins only, evaluation on, +3,447 after their descriptions were cut, total 504,741 on 5 Dec 2026).
+TOTAL_SCHEMA_CHARS_CEILING = 504_800
 
 #: Ceilings of the groups that carry one of their own (group id -> characters);
 #: generate_presentation, platform and coordination since the chat-reactivity
@@ -183,8 +185,9 @@ GROUP_SCHEMA_CHARS_CEILING: dict[str, int] = {
     # 147,650 with the ctem_read group in the agent builder's group list (#1337: 147,614 on 23 Nov 2026);
     # 147,700 with the ctem_repair group in that list (#1778: 147,663 on 24 Nov 2026);
     # 148,100 with search_config_text, one read for a text across skills and configuration (#1759: about 147,980);
-    # 150,900 with the four GitHub dataset import tools (#3420: +2,896, 150,779 on 2 Dec 2026).
-    "platform": 150_900,
+    # 150,900 with the four GitHub dataset import tools (#3420: +2,896, 150,779 on 2 Dec 2026);
+    # 154,300 with the nine Training planning board tools (#3906: +3,447, 154,226 on 5 Dec 2026).
+    "platform": 154_300,
     # 35,700 with list_programs and get_program_status (#10833: 35,547 on
     # 10 Nov 2026); 36,200 with the verdict release of blocked_on (#11214: 36,186 on
     # 11 Nov 2026); 36,600 with the shared state lifecycle arguments (#11696:

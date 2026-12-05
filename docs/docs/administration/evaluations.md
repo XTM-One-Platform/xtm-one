@@ -425,6 +425,29 @@ What to know before training:
   the model without its tools. Serve the adapter with its base model, with
   tool calling turned on in the server, add the model to an integration, and
   run the evaluation you kept apart with the agent on that model.
+### Plan the trainings on your GPUs
+
+**Training > Planning** shows every training job as a card on a board, by stage
+(Planned, Queued, Training, Scoring, Review, Delivered, Failed or cancelled) or
+by runner. When you create a job, give it a plan: an **objective**, a
+**priority**, a **planned start** (empty: as soon as its runner is free) and
+**Delivered when** (the held-out verdict the job must reach). Each card shows
+the model, the data, the runner and its GPUs, the progress, the verdict and the
+next action, so it says on its own what to do.
+
+Drag a card to act on it: from Planned to Queued starts the job, from Queued or
+Training to Failed stops it, from Review to Delivered delivers it with a note
+(where the adapter is served), and an ended job dragged to Planned runs again.
+By runner, drag a planned job to another runner to train it there.
+
+An agent can deliver the board for you. The platform raises
+`training_job.planned`, `training_job.due` (the planned start is reached),
+`training_job.status_changed`, `training_job.scored` and
+`training_job.delivered`; an administrator's assignment subscribed to them
+(scope **Every object**) wakes on each and works the board with the training
+tools (`get_training_job`, `next_training_job`, `start_training_job`,
+`deliver_training_job`...): start each job at its planned start, start the
+next job when a runner is freed, deliver the jobs that reach their verdict.
 
 ## Next step
 

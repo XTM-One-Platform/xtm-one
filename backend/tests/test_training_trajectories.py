@@ -20,7 +20,6 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
-from fastapi import HTTPException
 
 from app.models.training import TrainingJob
 from app.services import langfuse_tracing as lft
@@ -405,15 +404,18 @@ async def test_a_job_writes_the_stored_run_of_an_entry_that_holds_one(monkeypatc
 
 
 async def test_a_job_of_trajectory_rows_is_not_scored_by_asking_the_bare_model():
-    from app.api.v1.evaluation_training import _ask_held_out_scoring
+    # The one rule the REST routes, the agent tools and the flow nodes share
+    # (services/evaluation/training/jobs.py); the routes answer its refusal 422.
+    from app.api.v1.evaluation_training import _service_error
+    from app.services.evaluation.training import jobs as job_service
 
     entry = _entry("With a run")
     job = _sft_job([entry], {str(entry.id): str(uuid.uuid4())})
-    with pytest.raises(HTTPException) as refused:
-        await _ask_held_out_scoring(None, job, uuid.uuid4())  # type: ignore[arg-type]
-    assert refused.value.status_code == 422 and "without tools" in str(refused.value.detail)
+    with pytest.raises(job_service.TrainingJobInvalidError, match="without tools") as refused:
+        await job_service.set_held_out_scoring(None, job, uuid.uuid4())  # type: ignore[arg-type]
+    assert _service_error(refused.value).status_code == 422
     # Clearing the evaluation stays possible.
-    await _ask_held_out_scoring(None, job, None)  # type: ignore[arg-type]
+    await job_service.set_held_out_scoring(None, job, None)  # type: ignore[arg-type]
     assert job.evaluation_id is None
 
 
