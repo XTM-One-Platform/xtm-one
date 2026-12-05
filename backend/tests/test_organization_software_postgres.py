@@ -380,6 +380,52 @@ async def test_deleting_a_hand_typed_software_removes_its_attachments() -> None:
     assert names == ["Google Chrome"]
 
 
+async def test_hand_typed_packages_of_two_ecosystems_attach_detach_and_delete_apart() -> None:
+    async with _database() as sessions, sessions() as session:
+        org = await _setup(session, [HOST])
+        asset_id = (await session.execute(select(OrganizationAsset.id))).scalars().one()
+        npm = uuid.UUID((await sw.create_software(session, org, vendor="", product="tar", purl="pkg:npm/tar"))["id"])
+        cargo = uuid.UUID(
+            (await sw.create_software(session, org, vendor="", product="tar", purl="pkg:cargo/tar"))["id"]
+        )
+        await sw.attach_software(session, org, npm, asset_id, version="6.2.1")
+        cargo_first = await sw.attach_software(session, org, cargo, asset_id, version="6.2.1")
+        removed = await sw.detach_software(session, org, npm, asset_id)
+        await store.rebuild_from_profile(session, org)
+        await session.commit()
+        npm_after = await sw.get_software(session, org, npm)
+        cargo_after = await sw.get_software(session, org, cargo)
+        gone = await sw.delete_software(session, org, npm)
+        await store.rebuild_from_profile(session, org)
+        await session.commit()
+        cargo_kept = await sw.get_software(session, org, cargo)
+    assert cargo_first["added"] and removed == 1
+    assert npm_after is not None and npm_after["asset_count"] == 0
+    assert cargo_after is not None and cargo_after["asset_count"] == 1
+    assert gone["detached"] == 0
+    assert cargo_kept is not None and cargo_kept["asset_count"] == 1 and cargo_kept["ecosystem"] == "cargo"
+
+
+async def test_a_purl_change_moves_a_hand_typed_software_and_its_attachments_to_the_new_ecosystem() -> None:
+    async with _database() as sessions, sessions() as session:
+        org = await _setup(session, [HOST])
+        asset_id = (await session.execute(select(OrganizationAsset.id))).scalars().one()
+        soft_id = uuid.UUID(
+            (await sw.create_software(session, org, vendor="", product="tar", purl="pkg:npm/tar"))["id"]
+        )
+        other = uuid.UUID((await sw.create_software(session, org, vendor="", product="tar", purl="pkg:pypi/tar"))["id"])
+        await sw.attach_software(session, org, soft_id, asset_id, version="1.0")
+        after, changed = await sw.update_software(session, org, soft_id, {"purl": "pkg:cargo/tar"})
+        with pytest.raises(sw.SoftwareError) as clash:
+            await sw.update_software(session, org, other, {"purl": "pkg:cargo/tar"})
+        await store.rebuild_from_profile(session, org)
+        await session.commit()
+        moved = await sw.get_software(session, org, soft_id)
+    assert after["ecosystem"] == "cargo" and changed["purl"] == ["pkg:npm/tar", "pkg:cargo/tar"]
+    assert clash.value.status == 409
+    assert moved is not None and moved["asset_count"] == 1 and moved["purl"] == "pkg:cargo/tar"
+
+
 async def test_the_csv_export_lists_the_software_and_neutralises_formulas() -> None:
     async with _database() as sessions, sessions() as session:
         org = await _setup(session, [HOST])

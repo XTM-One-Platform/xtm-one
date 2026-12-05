@@ -1209,7 +1209,7 @@ async def update_software(
     if "description" in changes:
         soft.description = _cut(changes["description"], 2000)
     if "purl" in changes:
-        soft.purl = _cut(changes["purl"], 500)
+        await _change_purl(db, organization_id, soft, _cut(changes["purl"], 500))
     if "cpe_override" in changes:
         soft.cpe_override = _check_cpe(str(changes["cpe_override"] or ""))
         if soft.origin == "manual" or soft.cpe_override:
@@ -1221,6 +1221,35 @@ async def update_software(
     after = _software_dict(soft)
     changed = {f: [before[f], after[f]] for f in EDITABLE_FIELDS if before[f] != after[f]}
     return after, changed
+
+
+async def _change_purl(db: AsyncSession, organization_id: uuid.UUID, soft: OrganizationSoftware, purl: str) -> None:
+    """Set a hand-typed software's purl and the ecosystem it names, its hand attachments with it (#3910).
+
+    The ecosystem is part of the software key: it follows the purl, so the next sync keys the
+    attachments onto this record. 409 when another software already holds the new key.
+    """
+    ecosystem = purl_ecosystem(purl)
+    if ecosystem != (soft.ecosystem or ""):
+        taken = (
+            await db.execute(
+                select(OrganizationSoftware.id).where(
+                    OrganizationSoftware.organization_id == organization_id,
+                    OrganizationSoftware.vendor_key == soft.vendor_key,
+                    OrganizationSoftware.product_key == soft.product_key,
+                    OrganizationSoftware.ecosystem == ecosystem,
+                    OrganizationSoftware.id != soft.id,
+                )
+            )
+        ).scalar_one_or_none()
+        if taken is not None:
+            raise SoftwareError("A software with this vendor, product and ecosystem already exists", 409)
+    for doc in await _hand_documents(db, organization_id):
+        components = list(doc.components or [])
+        if any(_is_component_of(c, soft) for c in components):
+            doc.components = [{**c, "purl": purl} if _is_component_of(c, soft) else c for c in components]
+    soft.purl = purl
+    soft.ecosystem = ecosystem
 
 
 async def _hand_documents(db: AsyncSession, organization_id: uuid.UUID) -> list[Any]:
@@ -1242,7 +1271,12 @@ async def _hand_documents(db: AsyncSession, organization_id: uuid.UUID) -> list[
 
 
 def _is_component_of(component: Mapping[str, Any], soft: OrganizationSoftware) -> bool:
-    return _key(component.get("vendor")) == soft.vendor_key and _key(component.get("product")) == soft.product_key
+    """Whether a hand-document component is an attachment of *soft*: vendor, product and ecosystem (#3910)."""
+    return (
+        _key(component.get("vendor")) == soft.vendor_key
+        and _key(component.get("product")) == soft.product_key
+        and purl_ecosystem(component.get("purl")) == (soft.ecosystem or "")
+    )
 
 
 async def delete_software(db: AsyncSession, organization_id: uuid.UUID, software_id: uuid.UUID) -> dict[str, Any]:
