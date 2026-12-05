@@ -66,6 +66,9 @@ REST_VERSION = "2024-10-15"
 _DEFAULT_TIMEOUT = 30
 _MAX_LIMIT = 100
 _MIN_LIMIT = 10
+#: Snyk's REST schema takes ``limit`` from 10 to 100 in steps of 10; any other value is a 400.
+_LIMIT_STEP = 10
+_DEFAULT_LIMIT = 20
 
 ISSUE_TYPES: tuple[str, ...] = ("package_vulnerability", "license", "cloud", "code", "custom", "config", "secrets")
 SEVERITIES: tuple[str, ...] = ("critical", "high", "medium", "low", "info")
@@ -143,12 +146,14 @@ def _dt(value: Any) -> str:
     return str(value or "")[:19].replace("T", " ")
 
 
-def _limit(count: Any, default: int = 25) -> int:
+def _limit(count: Any, default: int = _DEFAULT_LIMIT) -> int:
+    """A REST page size Snyk accepts: clamped to 10..100, rounded down to a multiple of 10."""
     try:
         value = int(count)
     except (TypeError, ValueError):
         value = default
-    return max(_MIN_LIMIT, min(value, _MAX_LIMIT))
+    clamped = max(_MIN_LIMIT, min(value, _MAX_LIMIT))
+    return clamped - clamped % _LIMIT_STEP
 
 
 def _with_cursor(text: str, cursor: str) -> str:
@@ -336,7 +341,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
 
     # ── Reads ─────────────────────────────────────────────────────────────
 
-    async def list_snyk_orgs(name: str = "", count: int = 25, after: str = "") -> str:
+    async def list_snyk_orgs(name: str = "", count: int = _DEFAULT_LIMIT, after: str = "") -> str:
         """The Snyk organizations the token can reach."""
         data, err = await _get(
             f"{rest}/orgs", "list orgs", {"name": name, "limit": _limit(count), "starting_after": after}
@@ -355,7 +360,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         origins: str = "",
         types: str = "",
         target_reference: str = "",
-        count: int = 25,
+        count: int = _DEFAULT_LIMIT,
         after: str = "",
     ) -> str:
         """The projects of a Snyk org with their latest issue counts."""
@@ -414,7 +419,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         status: str = "open",
         ignored: str = "",
         updated_after: str = "",
-        count: int = 25,
+        count: int = _DEFAULT_LIMIT,
         after: str = "",
     ) -> str:
         """The issues of a Snyk org, optionally of one project."""
@@ -811,7 +816,10 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
     for tool_name, fn in tools.items():
         executor.register(tool_name, fn)
 
-    count_prop = {"type": "integer", "description": f"Page size, {_MIN_LIMIT} to {_MAX_LIMIT}."}
+    count_prop = {
+        "type": "integer",
+        "description": f"Page size, {_MIN_LIMIT} to {_MAX_LIMIT} in steps of {_LIMIT_STEP} (default {_DEFAULT_LIMIT}).",
+    }
     after_prop = {"type": "string", "description": "Cursor of the next page, from the previous answer."}
     org = {"org_id": {"type": "string", "description": "Snyk organization id (list_snyk_orgs)."}}
     project = {**org, "project_id": {"type": "string", "description": "Snyk project id (list_snyk_projects)."}}

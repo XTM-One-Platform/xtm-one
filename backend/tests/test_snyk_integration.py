@@ -286,6 +286,21 @@ async def test_list_orgs_pins_the_version_and_retries_reads(monkeypatch):
     assert call["headers"]["Authorization"] == "token snyk-recorded-token"
 
 
+async def test_list_orgs_sends_a_page_size_snyk_accepts_by_default(monkeypatch):
+    router = _Router({("get", "/rest/orgs"): {"data": [ORG_ROW]}})
+    executor = _build(monkeypatch, router)
+    await _run(executor, "list_snyk_orgs")
+    assert router.calls[0]["params"]["limit"] == 20
+
+
+@pytest.mark.parametrize(
+    ("count", "expected"),
+    [(25, 20), (15, 10), (42, 40), (100, 100), (250, 100), (3, 10), ("x", 20), (None, 20)],
+)
+def test_rest_page_size_is_a_multiple_of_ten_within_range(count: object, expected: int) -> None:
+    assert snyk._limit(count) == expected
+
+
 async def test_a_regional_tenant_is_called_on_its_host(monkeypatch):
     router = _Router({("get", "/rest/orgs"): {"data": [ORG_ROW]}})
     executor = _build(monkeypatch, router, token="https://api.eu.snyk.io||tok")
