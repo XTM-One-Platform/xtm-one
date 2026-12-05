@@ -19,7 +19,7 @@ lenses disagree. Before this change none of that had a place to land.
 
 | # | `trigger_path` | Default lens | Listener today |
 |---|---|---|---|
-| 1 | `new_vulnerability` | world | OpenCTI Vulnerability created or updated; OpenCTI `has` relationship to a Vulnerability (lens inside); Defender Vulnerability Management after a Defender asset sync (lens inside, #3927) |
+| 1 | `new_vulnerability` | world | OpenCTI Vulnerability created or updated; OpenCTI `has` relationship to a Vulnerability (lens inside); Defender Vulnerability Management after a Defender asset sync (lens inside, #3927); Tenable vulnerability export, daily scanner sync (lens inside, #3927) |
 | 2 | `relevant_threat` | world | OpenCTI Intrusion Set, Threat Actor, Campaign or Malware created or updated |
 | 3 | `code_flaw` | inside | Aikido `issue.open.created` (and its open-source and SAST variants), `issue.sla.breached` (re-sights the issue's signal), `ci.gate.failed`, `scan.image.finished` with issues; GitHub `dependabot_alert` created, reopened, auto-reopened or reintroduced (#1331) |
 | 4 | `proven_exploitable` | inside | OpenAEV `critical_asset_reached`: a finished simulation's attack path reached a high or very high criticality asset, the simulation as subject (CTEM-13); tool and API |
@@ -208,6 +208,25 @@ closes nothing, and the devices and software still sync. It is the source
 cases reader on inventory software with a measured version), bound once a
 Defender integration is connected; taking it off the path stops the recording.
 Read-only: nothing is written to Defender.
+
+Vulnerability scanners on one shared finding model (#3927, slice 2,
+`ctem_scanner_findings`): each scanner reader answers `ScannerFinding`s per
+scanner asset id (asset name, identity keys: hostname, FQDN, IPs, the asset id;
+MACs; the CVE; the scanner's check id; severity; the installed and fixed
+versions the scanner wrote in its own output, never guessed; first and last
+seen; state). Each open finding is one path 1 signal (`new_vulnerability`, lens
+`inside`, subject the CVE, key `<asset id>:<CVE>:<check id>`) recorded through
+`ctem_code_findings.record_findings`; a finding reported fixed, or no longer
+reported on an asset a complete export listed, closes its members; a failed or
+cut export records and closes nothing. Tenable is the first reader (the
+`/vulns/export` of open, reopened and fixed findings, one finding per CVE of a
+plugin, versions from the plugin output). The `scanner sync` pass of the CTEM
+tick starts each scanner's export once a day, detached from the pass budget,
+with a one-hour backoff after a read that did not complete, on the platform's
+connected integrations; never on copilot. It is the source `tenable:sync` of
+path 1 (kind `sync`, on by default: it mirrors `defender:sync`, a measured
+version on an inventory asset). Read-only: nothing is written to the scanner.
+Qualys and Rapid7 join on the same model.
 
 A repository dependency known vulnerable in OpenCTI (#1331, slice 4,
 `ctem_dependency_matches`): after a GitHub or GitLab sync is saved, each
