@@ -204,6 +204,8 @@ async def visible_case(
         return None
     # The list's asset-count rule on the single read (#1704): list and case read agree.
     version_history.with_asset_count(rendered, events)
+    # Jira ticket links stored on the API gateway are served on the Jira site (#3924).
+    await ticketing.person_ticket_links(db, [rendered])
     return found, rendered
 
 
@@ -333,6 +335,8 @@ async def list_ctem_cases(
     async with view_of.timed("extras"):
         target = await ticketing.ticketing_target(db)
         fresh = await refresh.freshness(vertical)
+        # Jira ticket links stored on the API gateway are served on the Jira site (#3924).
+        await ticketing.person_ticket_links(db, rows)
     body = {
         "vertical": vertical,
         "counts": {s: counts.get(s, 0) for s in CASE_STATES},

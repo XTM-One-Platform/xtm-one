@@ -191,6 +191,10 @@ def build_case_read(*, user_id: str, agent_id: str) -> tuple[ToolDefinition, Any
 
                 # The list's asset-count rule on the single read (#1704): list and case read agree.
                 version_history.with_asset_count(rendered, events)
+                from app.services import ctem_ticketing
+
+                # Jira ticket links stored on the API gateway are served on the Jira site (#3924).
+                await ctem_ticketing.person_ticket_links(db, [rendered])
                 # The detection desk's gaps from the whole history (#2393), as the case tools answer them.
                 rendered["detection_gaps"] = view_of.detection_gaps_of(events)
                 running = await case_versions.for_case(db, case)
