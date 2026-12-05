@@ -66,7 +66,7 @@ async def training_datasets(db: AsyncSession, dataset_ids: Iterable[uuid.UUID]) 
 async def evaluation_training_datasets(db: AsyncSession, evaluation_id: uuid.UUID) -> list[tuple[uuid.UUID, str]]:
     """The datasets for training only that *evaluation_id* links (links made before the rule)."""
     linked = select(EvaluationDataset.dataset_id).where(EvaluationDataset.evaluation_id == evaluation_id)
-    return await training_datasets(db, (await db.execute(linked)).scalars())
+    return await training_datasets(db, (await db.execute(linked)).scalars().all())
 
 
 def refusal(datasets: Iterable[tuple[uuid.UUID, str]]) -> str | None:
