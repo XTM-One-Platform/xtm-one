@@ -376,3 +376,10 @@ card entirely when none is connected.
   execution time).
 - Tool calls bump `call_count` / `last_called_at` on the platform-managed
   integration (visible on the integration detail page).
+- Binding another instance's `/mcp/xtm` as an MCP server: its builder tools carry the
+  platform's own names (`get_agent`, `update_integration`). `CompositeToolExecutor.add_tools`
+  never lets a server tool replace a platform tool of its name, so the agent's own reads stay
+  local. The server tool is offered as `<name>__<server slug>`, with a description that names
+  the server (`shadowed_server_tool_name`, `RenamedToolExecutor` in `app/tools/base.py`).
+  The call reaches the server under its own name, and that instance's gates (administrator,
+  read-only key, write flags) decide it.
