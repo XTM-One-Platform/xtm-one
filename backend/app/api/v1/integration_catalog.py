@@ -7182,7 +7182,7 @@ PROVIDER_CATALOG = {
                 },
                 {
                     "scope": "Machine.ReadWrite.All (WindowsDefenderATP, Application - API Key mode)",
-                    "description": "Download a collected investigation package in app-only mode (Get package SAS URI); grant admin consent after adding it",
+                    "description": "Add or remove device tags (tag_defender_machine), and download a collected investigation package in app-only mode (Get package SAS URI); grant admin consent after adding it",
                 },
                 {
                     "scope": "Machine.RestrictExecution (WindowsDefenderATP)",

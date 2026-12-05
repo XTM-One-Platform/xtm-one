@@ -80,7 +80,8 @@ async def test_record_findings_records_through_the_intake_and_closes_the_gone(mo
     async def _gate(_db, _signal, *, created):
         return ctem_case_loop.PendingEvents()
 
-    async def _stored(_db, _org, _projects):
+    async def _stored(_db: Any, _org: Any, _projects: set[str], provider: str) -> set[str]:
+        assert provider == "gitlab"
         return {"77:9001", "77:42"}
 
     async def _close(_db, **kw):

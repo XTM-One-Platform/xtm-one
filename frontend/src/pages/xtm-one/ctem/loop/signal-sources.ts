@@ -277,7 +277,9 @@ export function sourceIntegrationList(
   if (isWebhookListener(source) && source.integrations) {
     return [...new Set(connectedIntegrations(source).filter((i) => i.used).map((i) => i.name))];
   }
-  const lines = platform.filter((s) => s.provider === source.provider && (source.kind === "cases_reader" || s.kind === source.kind));
+  const lines = platform.filter(
+    (s) => s.provider === source.provider && (source.kind === "cases_reader" || source.kind === "sync" || s.kind === source.kind),
+  );
   const names = lines.map((s) => s.integration_name).filter(Boolean) as string[];
   if (names.length === 0 && source.kind === "listener" && !PROVISIONED_LISTENERS.has(source.provider)) {
     names.push(...integrations.filter((i) => i.provider === source.provider && i.status === "connected").map((i) => i.name));
@@ -555,6 +557,7 @@ export const SOURCE_KIND_LABEL = {
   pir_playbook: "PIR playbook",
   webhook: "Signed webhook",
   cases_reader: "Cases recompute",
+  sync: "Asset sync",
 } as const satisfies Record<CtemSignalPathSource["kind"], string>;
 
 /**
