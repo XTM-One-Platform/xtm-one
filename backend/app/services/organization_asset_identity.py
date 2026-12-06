@@ -491,6 +491,7 @@ BUILTIN_SOURCE_CLASSES: dict[str, str] = {
     #: Asset discovery (#3929): an agentless inventory of the network, ranked as a CMDB.
     "runzero": "cmdb",
     "gcp": "cspm",
+    "tenable": "vm",
 }
 #: Precedence of a field not listed above: a person first, then the suite, then anything.
 FALLBACK_PRECEDENCE: tuple[str, ...] = (HAND_CLASS, "openaev", "opencrq", "opencti", "*")
