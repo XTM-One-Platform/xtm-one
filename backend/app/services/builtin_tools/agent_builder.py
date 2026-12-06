@@ -11730,8 +11730,33 @@ def build_agent_builder_tool(
                 )
                 await _db.rollback()
                 return f"Failed to update MCP server `{server_id}`. Please try again."
+            # A save rediscovers the server's tools (#3946), as the page's
+            # refresh does: a tool the server added is offered on the next turn.
+            discovery = await _rediscover_mcp_server_tools(_db, srv, uid) if getattr(srv, "enabled", False) else ""
             # Never echo credentials — only report which fields changed.
-            return f"MCP server **{srv.name}** updated: {', '.join(updated)}."
+            return f"MCP server **{srv.name}** updated: {', '.join(updated)}.{discovery}"
+
+    async def _rediscover_mcp_server_tools(_db: Any, srv: Any, uid: uuid.UUID) -> str:
+        """Connect to *srv*, persist its tool list, and say how many it serves (#3946)."""
+        from datetime import UTC, datetime
+
+        from app.api.v1.helpers import build_mcp_runtime
+        from app.services.mcp_user_credentials import credential_for_runtime
+        from app.tools.mcp_client import MCPManager
+
+        try:
+            runtime = await build_mcp_runtime(srv, await credential_for_runtime(_db, srv, uid))
+            result = await MCPManager().test_connection(runtime)
+        except Exception:
+            logger.warning("Tool rediscovery failed for MCP server %s", srv.id, exc_info=True)
+            return " Its tools were not rediscovered: the connection failed."
+        tools = result.get("tools") or []
+        if result.get("status") not in ("ok", "auth_required") or not tools:
+            return " Its tools were not rediscovered: the server did not list any."
+        srv.discovered_tools = tools
+        srv.tools_discovered_at = datetime.now(UTC)
+        await _db.commit()
+        return f" Tools rediscovered: {len(tools)}."
 
     async def _delete_mcp_server(server_id: str) -> str:
         from sqlalchemy import select
