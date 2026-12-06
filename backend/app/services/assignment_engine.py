@@ -6408,7 +6408,7 @@ async def execute_assignment_run(
             _run_scope_headers: dict[str, str] = {}
             # A resumed run starts in the write context its lost attempt was in
             # (the OpenCTI draft, #4036), restored before its tools are built.
-            if _run_replay is not None:
+            if _run_replay is not None and _run_replay.run_scope:
                 from app.integrations.base import restore_run_scope
 
                 restore_run_scope(_run_scope_headers, _run_replay.run_scope)
