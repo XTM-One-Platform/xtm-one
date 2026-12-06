@@ -977,6 +977,8 @@ async def _inventory_of(case: Any, rendered: dict[str, Any], events: list[Any]) 
         await case_assets.resolve_named_rows(
             db, getattr(case, "organization_id", None), [*assets, *(affected.get("assets") or [])]
         )
+        # An affected asset the inventory holds opens it, even when it does not run the case's product (#4039).
+        case_assets.mark_inventory_rows(affected.get("assets"))
         crypto = await _crypto_of(db, case, assets, rendered)
         return {
             # The cryptographic components the inventories stored on a post-quantum case's assets (#3976).
