@@ -383,9 +383,31 @@ def _start_cut(piece: Piece, render_id: str, context: Any, scene_id: str) -> Non
     _CUTTING[digest] = asyncio.create_task(_run())
 
 
+async def _preview_in_flight(db: Any, project_id: object, scene_id: str) -> bool:
+    """Whether a preview of *scene_id* is already pending or running for the video, asked from any worker."""
+    from sqlalchemy import select
+
+    from app.models.video_studio import JOB_PENDING, JOB_RUNNING, VideoRender
+
+    found = await db.execute(
+        select(VideoRender.id)
+        .where(
+            VideoRender.project_id == project_id,
+            VideoRender.scene_id == scene_id,
+            VideoRender.status.in_((JOB_PENDING, JOB_RUNNING)),
+        )
+        .limit(1)
+    )
+    return found.first() is not None
+
+
 def _queue_preview(kept_digest: str, project_id: object, user_id: object, scene_id: str) -> None:
     """Queue a draft preview of *scene_id* in the preview lane, in the background, on a session of its own: the piece
-    is cut from it on a later plan. Once per kept-preview digest on this worker."""
+    is cut from it on a later plan. Once per kept-preview digest on this worker.
+
+    Never while a preview of that scene is already in flight (#3507): a start replaces the scene's preview in
+    progress, so every worker queueing its own once cancelled the one before it and the piece stayed ``previewing``
+    for good. The in-flight one is left to finish and the digest is queued again on a later plan."""
     if kept_digest in _QUEUED or kept_digest in _PREVIEWING:
         return
     _QUEUED[kept_digest] = None
@@ -404,6 +426,9 @@ def _queue_preview(kept_digest: str, project_id: object, user_id: object, scene_
                     project = await db.get(VideoProject, project_id)
                     user = await db.get(User, user_id)
                     if project is None or user is None:
+                        return
+                    if await _preview_in_flight(db, project_id, scene_id):
+                        _QUEUED.pop(kept_digest, None)
                         return
                     started = await projects.start_scene_render(db, project, user, scene=scene_id)
                     await db.commit()
