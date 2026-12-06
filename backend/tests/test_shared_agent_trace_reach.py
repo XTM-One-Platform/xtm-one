@@ -6,6 +6,10 @@ carries them, only for someone who may read the agent's chats
 (``traces.may_read_agent_traces``), and a supervision allow-list reads a
 target only for a caller who may read that target's chats. Every caller is a
 non-admin (rule 19).
+
+A turn that acts for no person gets them only as an evaluation with no owning
+user, Platform Health's (``helpers.in_ownerless_evaluation``); a person inside
+such an evaluation is still gated as one.
 """
 
 from __future__ import annotations
@@ -80,6 +84,68 @@ async def test_a_carried_suite_is_wired_for_whoever_may_read_the_agent_s_chats()
 async def test_an_anonymous_caller_gets_no_carried_suite():
     agent = _agent(owner=uuid.uuid4(), carries=["inspect_my_traces"])
     assert await _turn(None, agent, ["inspect_my_traces"]) == set()
+
+
+# ---------------------------------------------------------------------------
+# A turn that acts for no person
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("carried", "wired"),
+    [
+        (["inspect_my_traces"], {"inspect_my_traces"}),
+        (["inspect_my_traces", "inspect_agent_traces"], {"inspect_my_traces", "inspect_agent_traces"}),
+        (["agent_builder"], {"inspect_my_traces", "inspect_agent_traces"}),
+    ],
+)
+async def test_an_ownerless_evaluation_turn_gets_the_suites_its_agent_carries(carried, wired):
+    from app.api.v1 import helpers
+
+    agent = _agent(company_managed=True, carries=carried)
+    with helpers.keeping_company_managed_tier(helpers.OWNERLESS_EVALUATION):
+        assert await _turn(None, agent, carried) == wired
+    assert await _turn(None, agent, carried) == set()
+
+
+async def test_no_other_work_without_a_person_gets_a_carried_suite():
+    from app.api.v1 import helpers
+
+    agent = _agent(company_managed=True, carries=["inspect_my_traces"])
+    with helpers.keeping_company_managed_tier(helpers.MCP_GLOBAL_KEY):
+        assert await _turn(None, agent, ["inspect_my_traces"]) == set()
+
+    @helpers.company_managed_run_scoped
+    async def _company_run():
+        helpers.mark_company_managed_run(
+            SimpleNamespace(is_company_managed=True), SimpleNamespace(user_id=None)
+        )
+        assert helpers.in_company_managed_run()
+        return await _turn(None, agent, ["inspect_my_traces"])
+
+    assert await _company_run() == set()
+
+
+@pytest.mark.parametrize("tier", ["read_only", "config"])
+async def test_a_person_in_an_ownerless_evaluation_is_still_gated(tier):
+    from app.api.v1 import helpers
+
+    grantee = _user()
+    shared = _agent(owner=uuid.uuid4(), carries=["inspect_my_traces"], tier=tier, grantee=grantee)
+    company = _agent(company_managed=True, owner=uuid.uuid4(), carries=["inspect_my_traces"])
+    with helpers.keeping_company_managed_tier(helpers.OWNERLESS_EVALUATION):
+        assert await _turn(grantee, shared, ["inspect_my_traces"]) == set()
+        assert await _turn(_user(), company, ["inspect_my_traces"]) == set()
+
+
+async def test_a_partner_task_inside_an_ownerless_evaluation_gets_none(monkeypatch):
+    import app.a2a.partner_scope as partner_scope
+    from app.api.v1 import helpers
+
+    monkeypatch.setattr(partner_scope, "in_partner_task", lambda: True)
+    agent = _agent(company_managed=True, carries=["inspect_my_traces"])
+    with helpers.keeping_company_managed_tier(helpers.OWNERLESS_EVALUATION):
+        assert await _turn(None, agent, ["inspect_my_traces"]) == set()
 
 
 # ---------------------------------------------------------------------------

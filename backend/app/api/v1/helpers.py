@@ -3850,6 +3850,11 @@ def in_company_managed_run() -> bool:
     return _NO_ACCOUNT_PROVENANCE.get() == COMPANY_MANAGED_RUN
 
 
+def in_ownerless_evaluation() -> bool:
+    """Whether the current work is an evaluation with no owning user, Platform Health's."""
+    return _NO_ACCOUNT_PROVENANCE.get() == OWNERLESS_EVALUATION
+
+
 def caller_visible_filter[T: VisibilityQueryable](
     model_cls: type[T],
     user_id: uuid.UUID | str | None,

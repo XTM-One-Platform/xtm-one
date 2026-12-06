@@ -1415,8 +1415,17 @@ async def _turn_trace_tool_ids(
     a chat session or a flow's tool node adds, and the full surface
     ``agent_builder`` implies. The work of an A2A partner's task gets none,
     whatever identity it runs as (``a2a.partner_scope``).
+
+    A turn that acts for no person reads for nobody: it gets the suites only
+    as work the server established as an evaluation with no owning user
+    (``helpers.in_ownerless_evaluation``), Platform Health's. Its tools act
+    with no account, so a live read is refused and only a sandbox copy's
+    recorded calls answer, under Platform Health's consent rule. Any other turn
+    with no person (a channel sender or a public link without an account, a
+    run with no user) gets none.
     """
     from app.a2a.partner_scope import in_partner_task
+    from app.api.v1.helpers import in_ownerless_evaluation
     from app.services.builtin_tools.traces import TRACE_SUITE_IDS, may_read_agent_traces
 
     if in_partner_task():
@@ -1424,7 +1433,11 @@ async def _turn_trace_tool_ids(
     wired = set(TRACE_SUITE_IDS.intersection(agent_builtin_tool_ids))
     if "agent_builder" in agent_builtin_tool_ids:
         wired |= TRACE_SUITE_IDS
-    if wired and await may_read_agent_traces(db, user_record, agent, user_group_ids):
+    if not wired:
+        return set()
+    if user_record is None:
+        return wired if in_ownerless_evaluation() else set()
+    if await may_read_agent_traces(db, user_record, agent, user_group_ids):
         return wired
     return set()
 
