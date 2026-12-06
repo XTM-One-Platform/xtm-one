@@ -99,6 +99,28 @@ def test_manifests_of_one_target_fold_into_one_asset() -> None:
     assert "project_type:dockerfile" in merged[0]["tags"]
 
 
+@pytest.mark.parametrize("statuses", [("inactive", "active"), ("active", "inactive")])
+def test_an_active_merged_target_never_keeps_the_inactive_tag(statuses: tuple[str, str]) -> None:
+    rows = [
+        snyk.asset_row(_project("p1", "acme/web:package.json", status=statuses[0])),
+        snyk.asset_row(_project("p4", "acme/web:Dockerfile", kind="dockerfile", status=statuses[1])),
+    ]
+    merged = snyk.merge_rows(rows)
+    assert len(merged) == 1
+    assert merged[0]["status"] == "active"
+    assert "inactive" not in merged[0]["tags"]
+
+
+def test_a_target_whose_projects_are_all_inactive_keeps_the_tag() -> None:
+    rows = [
+        snyk.asset_row(_project("p1", "acme/web:package.json", status="inactive")),
+        snyk.asset_row(_project("p4", "acme/web:Dockerfile", kind="dockerfile", status="inactive")),
+    ]
+    merged = snyk.merge_rows(rows)
+    assert merged[0]["status"] == "inactive"
+    assert merged[0]["tags"].count("inactive") == 1
+
+
 def test_sbom_components_become_software_and_code_projects_skip_it() -> None:
     soft = snyk.sbom_software(SBOM)
     assert {(s["product"], s["version"], s["purl"]) for s in soft} == {
