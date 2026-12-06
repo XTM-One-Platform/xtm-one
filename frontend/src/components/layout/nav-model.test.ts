@@ -25,6 +25,7 @@ const FLAGS: NavFlags = {
   deepInvestigation: true,
   health: true,
   videoStudio: true,
+  filigranExperience: true,
   dashboardStudio: true,
   evaluation: true,
   intents: true,
@@ -236,6 +237,25 @@ test("Dashboards is listed, in the nav and the palette, only while the Dashboard
   const routes = (flags: NavFlags) => navDestinations(resolveNav(flags, false)).map((dest) => dest.to);
   assert.ok(routes(FLAGS).includes("/dashboards"));
   assert.ok(!routes({ ...FLAGS, dashboardStudio: false }).includes("/dashboards"));
+});
+
+test("Filigran Experience is an Administration row, listed only while FILIGRAN_EXPERIENCE is on, for administrators only (#3594)", () => {
+  const sidebar = (flags: NavFlags, isAdmin: boolean) =>
+    resolveNav(flags, isAdmin).find((section) => section.id === "admin")?.entries.map((entry) => (entry.kind === "leaf" ? entry.to : entry.id)) ?? [];
+  const palette = (flags: NavFlags, isAdmin: boolean) => navDestinations(resolveNav(flags, isAdmin)).map((dest) => dest.to);
+  const off: NavFlags = { ...FLAGS, filigranExperience: false };
+  // Off: neither in the sidebar nor in the palette.
+  assert.ok(!sidebar(off, true).includes("/filigran-experience"));
+  assert.ok(!palette(off, true).includes("/filigran-experience"));
+  // On: under Administration, next to Audit logs and Settings, and found by the palette.
+  const entries = sidebar(FLAGS, true);
+  assert.ok(entries.includes("/filigran-experience"));
+  assert.ok(entries.indexOf("/filigran-experience") > entries.indexOf("/logs"));
+  assert.ok(palette(FLAGS, true).includes("/filigran-experience"));
+  // Administrators only: neither a member nor a group manager sees it.
+  assert.ok(!sidebar(FLAGS, false).includes("/filigran-experience"));
+  assert.ok(!palette(FLAGS, false).includes("/filigran-experience"));
+  assert.ok(!navDestinations(resolveNav(FLAGS, false, true)).some((dest) => dest.to === "/filigran-experience"));
 });
 
 const OBSERVABILITY = ["/observability", "/observability/outcomes", "/observability/traces", "/observability/sessions"];

@@ -105,6 +105,10 @@ export const KNOWN_FEATURE_FLAGS = [
   "DASHBOARD_STUDIO",
   "DEEP_INVESTIGATION",
   "EVALUATION",
+  // owner: platform-core. Gates the Filigran Experience page under Administration and the
+  // X1 chunks built on it; remove once Filigran Experience is announced
+  // (dev-docs/filigran-experience-feature-flag.md).
+  "FILIGRAN_EXPERIENCE",
   "FLOW_BUILDER",
   "MOBILE_COMPANION",
   "VIDEO_STUDIO",

@@ -171,6 +171,7 @@ const NewGroup = lazyWithRetry(() => import("@/pages/NewGroup"));
 const GroupDetail = lazyWithRetry(() => import("@/pages/GroupDetail"));
 const AdminObjects = lazyWithRetry(() => import("@/pages/AdminObjects"));
 const AuditLogs = lazyWithRetry(() => import("@/pages/AuditLogs"));
+const FiligranExperience = lazyWithRetry(() => import("@/pages/FiligranExperience"));
 const AiAdoption = lazyWithRetry(() => import("@/pages/AiAdoption"));
 const Settings = lazyWithRetry(() => import("@/pages/Settings"));
 const TrackedOrganizationsAiDraftReview = lazyWithRetry(() => import("@/pages/settings/TrackedOrganizationsAiDraftReview"));
@@ -325,7 +326,7 @@ function ChatGate({ children }: { children: React.ReactNode }) {
  * Waits for `/auth/config` before deciding (`isResolved`): the flag reads as
  * off until the config lands, and redirecting on that would bounce every deep
  * link and hard refresh to the dashboard on an instance where it IS on. */
-function FeatureFlagGate({ flag, children }: { flag: FeatureFlag; children: React.ReactNode }) {
+export function FeatureFlagGate({ flag, children }: { flag: FeatureFlag; children: React.ReactNode }) {
   const { enabled, isResolved, isError } = useFeatureFlagResolved(flag);
   /* An unfetchable config is not an answer. Redirecting on it would render a
      real outage as a plausible bounce to the dashboard — indistinguishable, to
@@ -828,6 +829,8 @@ export default function App() {
         <Route path="/observability/sessions" element={<AdminRoute><Page><TraceSessions /></Page></AdminRoute>} />
         <Route path="/observability/traces/:id/:tab?" element={<Page><TraceDetail /></Page>} />
         <Route path="/logs" element={<AdminRoute><Page><AuditLogs /></Page></AdminRoute>} />
+        {/* Administration > Filigran Experience (#3594): an exact path, gone while FILIGRAN_EXPERIENCE is off and in Copilot mode. */}
+        <Route path="/filigran-experience" element={<FeatureFlagGate flag="FILIGRAN_EXPERIENCE"><XtmOneRoute><AdminRoute><Page><FiligranExperience /></Page></AdminRoute></XtmOneRoute></FeatureFlagGate>} />
         <Route path="/profile/agent-accounts/:accountId/:tab?" element={<Page><AgentAccountPage /></Page>} />
         <Route path="/profile/:tab?" element={<Page><Profile /></Page>} />
         <Route path="/desktop" element={<Page><Desktop /></Page>} />
