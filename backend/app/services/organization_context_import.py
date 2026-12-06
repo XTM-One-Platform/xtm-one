@@ -2162,6 +2162,11 @@ async def apply_record_import(db: AsyncSession, plan: ImportPlan, *, actor: str)
             sync_id=plan.sync_id,
         )
         count += synced.added + synced.removed
+    if plan.section == "assets" and count:
+        # #3929: a runZero asset no other source knows is a path 7 drift (runzero:sync, off by default).
+        from app.services import ctem_runzero_unknown_assets
+
+        await ctem_runzero_unknown_assets.evaluate(db, plan.organization_id)
     return count
 
 

@@ -97,6 +97,7 @@ PROVIDER_NAMES: dict[str, str] = {
     "wiz": "Wiz",
     "defender": "Microsoft Defender for Endpoint",
     "tenable": "Tenable",
+    "runzero": "runZero",
     "manual": "Manual",
 }
 
