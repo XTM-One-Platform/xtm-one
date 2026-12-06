@@ -85,6 +85,8 @@ _CLOUDTRAIL_TARGET_PREFIX = "com.amazonaws.cloudtrail.v20131101.CloudTrail_20131
 _EC2_API_VERSION = "2016-11-15"
 _EC2_INSTANCE_ID = re.compile(r"^i-[0-9a-f]{8,17}$")
 _ISOLATION_TAG = "xtm-one:isolated-from-groups"
+_EC2_RESOURCE_ID = re.compile(r"^(i|vol|snap|sg|ami|eni|subnet|vpc)-[0-9a-f]{8,17}$")
+_EBS_VOLUME_ID = re.compile(r"^vol-[0-9a-f]{8,17}$")
 # EC2 accepts only these characters in a security group description, 255 at most.
 _SG_DESCRIPTION_UNSUPPORTED = re.compile(r"[^a-zA-Z0-9 ._\-:/()#,@\[\]+=&;{}!$*]")
 _SG_DESCRIPTION_MAX = 255
@@ -1294,6 +1296,64 @@ def build_tools(
         return f"EC2 instance {iid} released: security groups {', '.join(groups)} restored.{cleanup}"
 
     # ══════════════════════════════════════════════════════════════════════
+    # 5. EC2 RESOURCE ACTIONS (#3928): tags, start / stop, EBS snapshots
+    # ══════════════════════════════════════════════════════════════════════
+
+    async def set_aws_ec2_tags(resource_id: str, tags: str, remove: bool = False) -> str:
+        """Create or overwrite tags on an EC2 resource (key=value pairs), or delete the keys given."""
+        rid = (resource_id or "").strip()
+        if not _EC2_RESOURCE_ID.match(rid):
+            return "Error: resource_id is an EC2 resource id (i-..., vol-..., snap-..., sg-..., ami-..., eni-...)."
+        pairs = [[*kv.split("=", 1), ""][:2] for kv in (tags or "").split(",") if kv.strip()]
+        given = [(k.strip(), v.strip()) for k, v in pairs if k.strip()]
+        if not given:
+            return "Error: no tag given (key=value pairs separated by commas)."
+        if any(k.lower().startswith("aws:") for k, _ in given):
+            return "Error: tags starting with aws: are reserved by AWS."
+        params = {"ResourceId.1": rid}
+        for i, (key, value) in enumerate(given, start=1):
+            params[f"Tag.{i}.Key"] = key
+            if not remove or value:
+                params[f"Tag.{i}.Value"] = value
+        _, err = await _ec2("DeleteTags" if remove else "CreateTags", params)
+        if err:
+            return err
+        keys = ", ".join(k for k, _ in given)
+        return f"Tags {'removed from' if remove else 'set on'} {rid}: {keys}."
+
+    async def _instance_state(action: str, instance_id: str, extra: dict[str, str] | None = None) -> str:
+        iid = (instance_id or "").strip()
+        if not _EC2_INSTANCE_ID.match(iid):
+            return "Error: instance_id is an EC2 instance id, e.g. i-0123456789abcdef0."
+        root, err = await _ec2(action, {"InstanceId.1": iid, **(extra or {})})
+        if err or root is None:
+            return err or f"Error: EC2 {action} returned no answer."
+        state = root.findtext(".//{*}instancesSet/{*}item/{*}currentState/{*}name") or "unknown"
+        return f"EC2 instance {iid}: {action} accepted, state now {state}."
+
+    async def start_aws_ec2_instance(instance_id: str) -> str:
+        """Start a stopped EC2 instance."""
+        return await _instance_state("StartInstances", instance_id)
+
+    async def stop_aws_ec2_instance(instance_id: str, hibernate: bool = False) -> str:
+        """Stop an EC2 instance (its EBS volumes are kept); hibernate when it is enabled for it."""
+        return await _instance_state("StopInstances", instance_id, {"Hibernate": "true"} if hibernate else None)
+
+    async def create_aws_ebs_snapshot(volume_id: str, description: str = "") -> str:
+        """Snapshot an EBS volume (forensics or backup before a change)."""
+        vid = (volume_id or "").strip()
+        if not _EBS_VOLUME_ID.match(vid):
+            return "Error: volume_id is an EBS volume id, e.g. vol-0123456789abcdef0."
+        params = {"VolumeId": vid}
+        if (description or "").strip():
+            params["Description"] = _sg_description(description)
+        root, err = await _ec2("CreateSnapshot", params)
+        if err or root is None:
+            return err or "Error: EC2 CreateSnapshot returned no answer."
+        snapshot = root.findtext("{*}snapshotId") or root.findtext(".//{*}snapshotId") or ""
+        return f"Snapshot {snapshot or '(id not returned)'} of {vid} started; EBS completes it asynchronously."
+
+    # ══════════════════════════════════════════════════════════════════════
     # REGISTER ALL TOOLS
     # ══════════════════════════════════════════════════════════════════════
 
@@ -1317,6 +1377,10 @@ def build_tools(
     executor.register("lookup_cloudtrail_events", lookup_cloudtrail_events)
     executor.register("isolate_aws_ec2_instance", isolate_aws_ec2_instance)
     executor.register("release_aws_ec2_instance_isolation", release_aws_ec2_instance_isolation)
+    executor.register("set_aws_ec2_tags", set_aws_ec2_tags)
+    executor.register("start_aws_ec2_instance", start_aws_ec2_instance)
+    executor.register("stop_aws_ec2_instance", stop_aws_ec2_instance)
+    executor.register("create_aws_ebs_snapshot", create_aws_ebs_snapshot)
 
     src = "integration:aws_security"
     _str = {"type": "string"}
@@ -1745,5 +1809,64 @@ def build_tools(
             source=src,
             priority=3,
             always_ask=True,
+        ),
+        # ── 5. EC2 resource actions ────────────────────────────────────
+        ToolDefinition(
+            name="set_aws_ec2_tags",
+            description="Set tags on an EC2 resource (instance, volume, snapshot, group...), or remove them.",
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "resource_id": {"type": "string", "description": "EC2 resource id (i-..., vol-..., sg-...)"},
+                    "tags": {"type": "string", "description": "key=value pairs, comma separated"},
+                    "remove": {"type": "boolean", "description": "Remove these tags instead"},
+                },
+                "required": ["resource_id", "tags"],
+            },
+            source=src,
+            priority=3,
+            writes=True,
+        ),
+        ToolDefinition(
+            name="start_aws_ec2_instance",
+            description="Start a stopped EC2 instance.",
+            input_schema={
+                "type": "object",
+                "properties": {"instance_id": {"type": "string", "description": "EC2 instance id (i-...)"}},
+                "required": ["instance_id"],
+            },
+            source=src,
+            priority=3,
+            writes=True,
+        ),
+        ToolDefinition(
+            name="stop_aws_ec2_instance",
+            description="Stop an EC2 instance; its EBS volumes are kept.",
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "instance_id": {"type": "string", "description": "EC2 instance id (i-...)"},
+                    "hibernate": {"type": "boolean", "description": "Hibernate (instance must allow it)"},
+                },
+                "required": ["instance_id"],
+            },
+            source=src,
+            priority=3,
+            writes=True,
+        ),
+        ToolDefinition(
+            name="create_aws_ebs_snapshot",
+            description="Snapshot an EBS volume (forensics or backup before a change).",
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "volume_id": {"type": "string", "description": "EBS volume id (vol-...)"},
+                    "description": {"type": "string", "description": "Snapshot description"},
+                },
+                "required": ["volume_id"],
+            },
+            source=src,
+            priority=3,
+            writes=True,
         ),
     ]
