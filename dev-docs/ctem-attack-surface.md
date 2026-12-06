@@ -212,6 +212,20 @@ next pass (the fingerprint carries the P-256 mark, so that pass records it once)
 view, each group's listed endpoint verdicts, the measured verdicts, and the
 state, validation, gate, owner and due history of every covering case).
 
+A deadline at risk raises a decision. The hourly case sweep (`ctem_case_loop.sweep`,
+in a savepoint) calls `ctem_pqc_compliance.sweep_deadline_risks`: for every open
+readiness case that covers a requirement `at_risk` or `overdue`, it writes one
+`deadline_risk` case event (`to_value` `<requirement>:<status>`, the reason in
+plain words: deadline, days left or past, endpoints that still owe it) and
+raises `ctem_case.deadline_at_risk` (payload: the case routing plus
+`requirement`, `requirement_status`, `deadline`). The marker is one per case,
+requirement and status: a replayed sweep raises nothing, a requirement that moves
+from `at_risk` to `overdue` raises it again. The case listeners of both CTEM
+fleets hear it and file one needs_human decision keyed `ctem:remediation:<case id>`
+(accelerate, accept the risk with a review date, defer with a new date), or add
+the requirement to the one already open. A resolved, accepted or demo case, and a
+group with no case yet, raise nothing. No existing case flow changes.
+
 The Governance & Risk page shows the view as the "Post-quantum compliance" card
 (`frontend/src/pages/xtm-one/ctem/PqcComplianceCard.tsx`): one row per
 requirement with its deadline, the days left or past, the status badge, the open

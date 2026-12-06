@@ -3211,6 +3211,8 @@ _CASE_EVENT_NAMES: tuple[str, ...] = (
     "ctem_case.stalled",
     # #3882: a retarget flagged open decisions filed for the old fixed version; the run refiles them.
     "ctem_case.retargeted",
+    # #3975: an open post-quantum readiness case covers a requirement whose deadline is at risk or passed.
+    "ctem_case.deadline_at_risk",
 )
 
 # ── A person's answer to a waiting gate resumes the case (#1388) ──
@@ -3420,6 +3422,12 @@ def _case_assignment(common: dict[str, Any], *, fleet_key: str, owner_filter: di
             "and flagged stale), and on any run whose get_ctem_case pending_decisions shows one stale: cancel "
             "each stale decision with a note naming its replacement and file it again for the case's current "
             "fixed version with the case's current flaws, never editing its question in place. "
+            "On ctem_case.deadline_at_risk (a post-quantum compliance requirement the case covers is at_risk or "
+            "overdue: requirement, requirement_status and deadline in the trigger): add a note to that work item "
+            "and file one needs_human decision keyed `ctem:remediation:` followed by the case id (unless one is "
+            "already open for the case: add the requirement to it in a note) naming the requirement, its deadline "
+            "and the endpoints that still owe it, with the options left (accelerate the migration, accept the "
+            "risk with a review date, defer with a new date), the effect of each and your recommendation. "
             "Every run ends on exactly one of: a needs_human work item keyed `ctem:` and ending with the "
             "case id, with an ask card addressed to a named person or team and a deadline; an armed "
             "`ctem-loop-reminder:` timer for the case id (arm_timer); or a terminal case state. A next "

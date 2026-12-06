@@ -529,6 +529,7 @@ async def test_the_sweep_skips_a_signal_it_cannot_open_and_goes_on(monkeypatch):
         "merged": 0,
         "labelled": 0,
         "evidence_waits": 0,
+        "deadline_risks": 0,
     }
     bad.expired = False
     assert bad.state == "confirmed" and good.state == "case_opened"

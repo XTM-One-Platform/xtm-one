@@ -21,6 +21,12 @@ Status, at ``now``:
 - ``at_risk``: open debt, the deadline within :data:`AT_RISK_DAYS`;
 - ``overdue``: open debt, the deadline passed.
 
+A deadline at risk raises a decision (:func:`sweep_deadline_risks`, run by the case sweep): each
+open readiness case that covers a requirement ``at_risk`` or ``overdue`` gets one ``deadline_risk``
+case event and one ``ctem_case.deadline_at_risk`` platform event per requirement and status, so the
+fleet that owns the case files its decision; a status that moves (``at_risk`` to ``overdue``) raises
+it again, a replayed sweep never does.
+
 Design: ``dev-docs/ctem-attack-surface.md`` (post-quantum compliance).
 """
 
@@ -42,6 +48,14 @@ CA_P256 = "ca_p256"
 READ_CAP = 2000
 #: Statuses, the most urgent first (the order the view sorts by).
 STATUSES: tuple[str, ...] = ("overdue", "at_risk", "migrating", "ready", "no_data")
+#: The statuses that raise a decision on each open case covering the requirement.
+RISK_STATUSES: tuple[str, ...] = ("overdue", "at_risk")
+#: The case event kind written once per (case, requirement, status) at risk.
+DEADLINE_RISK = "deadline_risk"
+#: The platform event the case sweep raises with it (``platform_events.PLATFORM_EVENTS``).
+CASE_DEADLINE_AT_RISK = "ctem_case.deadline_at_risk"
+#: Organizations one sweep reads for deadline risks.
+RISK_ORG_CAP = 200
 
 
 @dataclass(frozen=True)
@@ -440,3 +454,124 @@ async def evidence_export(
 def public(body: Mapping[str, Any]) -> dict[str, Any]:
     """*body* without the internal keys :func:`read` keeps for the export."""
     return {k: v for k, v in body.items() if not k.startswith("_")}
+
+
+# ── a deadline at risk raises a decision ────────────────────────────────────
+
+
+def risk_marker(requirement_key: str, status: str) -> str:
+    """The ``to_value`` of a ``deadline_risk`` case event: one per requirement and status (pure)."""
+    return f"{requirement_key}:{status}"[:300]
+
+
+def risks_of(body: Mapping[str, Any]) -> dict[str, list[dict[str, Any]]]:
+    """Case id to the requirements at risk or overdue its open group owes (pure over :func:`build`)."""
+    out: dict[str, list[dict[str, Any]]] = {}
+    for row in body.get("requirements") or []:
+        if row.get("status") not in RISK_STATUSES:
+            continue
+        for g in row.get("groups") or []:
+            if not g.get("open") or not g.get("case_id"):
+                continue
+            out.setdefault(str(g["case_id"]), []).append(
+                {
+                    "requirement": row["key"],
+                    "requirement_status": row["status"],
+                    "deadline": row["deadline"],
+                    "days_left": row.get("days_left"),
+                    "title": row.get("title"),
+                    "endpoints": g.get("endpoints", 0),
+                }
+            )
+    return out
+
+
+def risk_reason(risk: Mapping[str, Any]) -> str:
+    """The case event reason of one risk, in plain words (pure)."""
+    days = risk.get("days_left")
+    when = f"{-days} days past the deadline" if isinstance(days, int) and days < 0 else f"{days} days to the deadline"
+    return (
+        f"{risk.get('title') or risk['requirement']} ({risk['requirement']}), deadline {risk['deadline']}: "
+        f"{risk['requirement_status']}, {when}, {risk.get('endpoints', 0)} endpoint(s) still owe it"
+    )
+
+
+async def _risk_organizations(db: Any) -> list[uuid.UUID]:
+    from sqlalchemy import select
+
+    from app.models.ctem_signal import CtemSignal
+    from app.services import ctem_signals
+
+    statement = (
+        select(CtemSignal.organization_id)
+        .where(
+            CtemSignal.recorded_by == ctem_signals.SYSTEM_ACTOR,
+            CtemSignal.dedupe_key.like(f"%:{readiness.DETAIL}"),
+            CtemSignal.case_id.is_not(None),
+        )
+        .distinct()
+        .limit(RISK_ORG_CAP)
+    )
+    return [org for org in (await db.execute(statement)).scalars() if org is not None]
+
+
+async def sweep_deadline_risks(db: Any, *, events: Any = None, now: datetime | None = None) -> int:
+    """Raise one decision per open readiness case and requirement at risk or overdue; how many. The caller commits.
+
+    Writes a ``deadline_risk`` case event (``to_value`` :func:`risk_marker`) and queues
+    :data:`CASE_DEADLINE_AT_RISK`, whose id is one per case, requirement and status: the event
+    already written on the case is read first, so a replayed sweep raises nothing. No model call.
+    """
+    from sqlalchemy import select
+
+    from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent
+    from app.services.ctem_case_loop import _event, _event_id, case_data
+
+    now = now or datetime.now(UTC)
+    raised = 0
+    for organization_id in await _risk_organizations(db):
+        risks = risks_of(await read(db, organization_id, recorded_by=None, now=now))
+        ids = [uuid.UUID(cid) for cid in risks]
+        if not ids:
+            continue
+        cases = (
+            (
+                await db.execute(
+                    select(CtemCase).where(
+                        CtemCase.id.in_(ids), CtemCase.state.in_(OPEN_STATES), CtemCase.demo.is_(False)
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if not cases:
+            continue
+        seen = {
+            (str(cid), value)
+            for cid, value in (
+                await db.execute(
+                    select(CtemCaseEvent.case_id, CtemCaseEvent.to_value).where(
+                        CtemCaseEvent.case_id.in_([c.id for c in cases]), CtemCaseEvent.kind == DEADLINE_RISK
+                    )
+                )
+            ).all()
+        }
+        for case in cases:
+            for risk in risks.get(str(case.id), []):
+                marker = risk_marker(risk["requirement"], risk["requirement_status"])
+                if (str(case.id), marker) in seen:
+                    continue
+                seen.add((str(case.id), marker))
+                db.add(_event(case.id, "system", DEADLINE_RISK, now, to_value=marker, reason=risk_reason(risk)))
+                raised += 1
+                if events is not None:
+                    data = case_data(case)
+                    data.update(
+                        requirement=risk["requirement"],
+                        requirement_status=risk["requirement_status"],
+                        deadline=risk["deadline"],
+                    )
+                    events.add(CASE_DEADLINE_AT_RISK, data, _event_id(CASE_DEADLINE_AT_RISK, case, marker))
+                    events.frame(case, DEADLINE_RISK, now)
+    return raised

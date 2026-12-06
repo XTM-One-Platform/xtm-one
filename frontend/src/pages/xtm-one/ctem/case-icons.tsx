@@ -78,6 +78,7 @@ const CASE_EVENT_ICON: Readonly<Record<string, IconName>> = {
   signal: "radar",
   validation: "shield-check",
   sla_breached: "triangle-alert",
+  deadline_risk: "alarm-clock",
   exploitation: "zap",
   attack_path: "route",
   source_event: "custom/openaev",
