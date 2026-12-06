@@ -295,6 +295,13 @@ PATH_SOURCES: dict[str, tuple[Source, ...]] = {
             name="secret",
             default_on=False,
         ),
+        # #3927 slice 3: new after #2436 and mirrors no default-on source: off until an administrator includes it.
+        Source(
+            "entra",
+            "sync",
+            "The Entra ID Protection sync reads a high-risk, compromised or leaked account",
+            default_on=False,
+        ),
     ),
     "third_party_event": (
         Source("opencti", "listener", "A report or incident names one of your tracked organizations"),
