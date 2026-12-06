@@ -148,6 +148,7 @@ from app.api.v1 import (
     reports,
     resource_exposure,
     roi,
+    roles,
     runners,
     scim,
     search,
@@ -4807,6 +4808,7 @@ application.include_router(
 application.include_router(intents.router, prefix="/api/v1", tags=["intents"])
 application.include_router(users.router, prefix="/api/v1/users", tags=["users"])
 application.include_router(groups.router, prefix="/api/v1/groups", tags=["groups"])
+application.include_router(roles.router, prefix="/api/v1/roles", tags=["roles"])
 # SCIM 2.0 provisioning: the identity provider's surface (a SCIM token, nothing
 # else) and the administrator's tokens (api/v1/scim.py, dev-docs/scim.md).
 application.include_router(scim.scim_router, prefix="/api/v1/scim/v2", tags=["scim"])

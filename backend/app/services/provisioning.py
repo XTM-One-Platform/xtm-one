@@ -105,6 +105,15 @@ async def provision_builtin_content(
             if seeded_fleet:
                 logger.info("Provisioned %d Platform Health fleet agent(s)", seeded_fleet)
 
+    # The built-in roles (#4093): Administrator and Default (the platform
+    # default, every capability), every content mode.
+    from app.services.capabilities import seed_builtin_roles
+
+    async with async_session() as db:
+        seeded_roles = await seed_builtin_roles(db)
+        if seeded_roles:
+            logger.info("Provisioned %d built-in role(s)", seeded_roles)
+
     # The CTEM access groups (#2441): "CTEM Viewers" (every account) and an
     # empty "CTEM Operators"; xtm_one and dev only.
     from app.services.ctem_groups import seed_ctem_groups

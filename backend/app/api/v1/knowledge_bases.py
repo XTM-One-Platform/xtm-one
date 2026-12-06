@@ -136,6 +136,7 @@ from app.models.knowledge_base import (
 from app.models.user import User
 from app.services import kb_documents
 from app.services.audit import log_audit
+from app.services.capabilities import require_capability
 from app.services.chunking import chunk_params_problem, normalize_chunk_params
 from app.services.file_storage import file_storage
 from app.services.integration_credentials import canonical_integration_ids
@@ -600,7 +601,10 @@ async def _assert_kb_manageable(
 
 
 @router.post(
-    "", response_model=KnowledgeBaseResponse, status_code=status.HTTP_201_CREATED
+    "",
+    dependencies=[Depends(require_capability("knowledge.create"))],
+    response_model=KnowledgeBaseResponse,
+    status_code=status.HTTP_201_CREATED,
 )
 async def create_knowledge_base(
     body: CreateKnowledgeBaseRequest,
@@ -1319,6 +1323,7 @@ async def export_knowledge_base(
 
 @router.post(
     "/import",
+    dependencies=[Depends(require_capability("knowledge.create"))],
     response_model=KnowledgeBaseResponse,
     status_code=status.HTTP_201_CREATED,
 )

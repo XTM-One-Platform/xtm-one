@@ -17179,6 +17179,9 @@ def build_agent_builder_tool(
     definitions.extend(sync_source_defs)
 
     # A Platform Health run reads the platform here, never changes it (#8255).
+    # Roles (#4093): a creating tool is refused to an acting person without its capability.
+    from app.services.capabilities import guard_tool_capabilities
     from app.services.health.sandbox.guards import guard_agent_builder
 
+    guard_tool_capabilities(executor, user_id)
     return guard_agent_builder(definitions, executor), executor
