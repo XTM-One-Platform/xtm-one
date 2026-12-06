@@ -119,6 +119,17 @@ describe("sourceLabel", () => {
     expect(sourceLabel(tEn, "intune")).toBe("Microsoft Intune");
     expect(sourceLabel(tEn, "defender")).toBe("Microsoft Defender for Endpoint");
   });
+
+  // UX round 1 on #4014, B1: the crypto inventory sources read with their vendor names, never the stored provider key.
+  it("names the crypto inventory sources by their vendor, in every language", () => {
+    for (const t of [tEn, tFr]) {
+      expect(sourceLabel(t, "tenable")).toBe("Tenable");
+      expect(sourceLabel(t, "wiz")).toBe("Wiz");
+      expect(sourceLabel(t, "crowdstrike")).toBe(IMPORT_SOURCE_NAMES.crowdstrike);
+      expect(sourceLabel(t, "cloudflare")).toBe("Cloudflare");
+      expect(sourceLabel(t, "cbom")).toBe("CBOM");
+    }
+  });
 });
 
 describe("isCodeRepository", () => {

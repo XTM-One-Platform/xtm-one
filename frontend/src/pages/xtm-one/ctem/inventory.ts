@@ -5,6 +5,7 @@
  * "Inventory"), so a rename is one line.
  */
 import { ASSET_CRITICALITY_LABELS, taxonomyValueLabel, typeLabel } from "@/lib/asset-taxonomy";
+import { INTEGRATION_PROVIDER_NAMES } from "@/lib/constants";
 import { ENVIRONMENT_LABELS } from "@/lib/organization-import-filters";
 import { IMPORT_SOURCE_NAMES } from "@/lib/organization-profile";
 import { SOURCE_KIND_LABELS } from "@/lib/organization-provenance";
@@ -25,6 +26,7 @@ export function isCodeRepository(asset: { category: string | null; subcategory: 
 /** The names of the sources only the Inventory lists (SBOM and the platforms). @i18n-keys */
 const INVENTORY_SOURCE_LABELS = {
   sbom: "SBOM",
+  cbom: "CBOM",
   opencti: "OpenCTI",
   openaev: "OpenAEV",
   opencrq: "OpenCRQ",
@@ -44,9 +46,18 @@ const SOURCE_LABELS: Record<string, string> = {
 
 /**
  * Product names, never translated: the endpoint sources read through their Microsoft integrations (`intune`,
- * `defender`, #1262) read as the Sources and syncs table names them (review of #1254, P3).
+ * `defender`, #1262) read as the Sources and syncs table names them (review of #1254, P3). The crypto inventory
+ * sources (`tenable`, `wiz`, `crowdstrike`, `cloudflare`, #3976) read with the same shared vendor names (UX round 1 on
+ * #4014, B1).
  */
-const PRODUCT_SOURCE_NAMES: Record<string, string> = { intune: IMPORT_SOURCE_NAMES.intune, defender: IMPORT_SOURCE_NAMES.defender };
+const PRODUCT_SOURCE_NAMES: Record<string, string> = {
+  intune: IMPORT_SOURCE_NAMES.intune,
+  defender: IMPORT_SOURCE_NAMES.defender,
+  tenable: IMPORT_SOURCE_NAMES.tenable,
+  wiz: IMPORT_SOURCE_NAMES.wiz,
+  crowdstrike: IMPORT_SOURCE_NAMES.crowdstrike,
+  cloudflare: INTEGRATION_PROVIDER_NAMES.cloudflare,
+};
 
 /** The prefix of a source an agent wrote (`agent:<name>`), as the backend's AGENT_SOURCE_PREFIX. */
 const AGENT_SOURCE_PREFIX = "agent:";

@@ -57,9 +57,10 @@ export function AssetCryptoSection({ crypto, isLoading }: { crypto: AssetCrypto 
     },
     {
       key: "location",
-      header: "Where",
+      header: "Location",
       cell: (c) => <TruncatedText text={c.location ?? ""} className="max-w-[12rem] font-mono" />,
       csv: (c) => c.location,
+      sortValue: (c) => (c.location ?? "").toLowerCase(),
       hideable: true,
       hideBelow: "4xl",
     },
@@ -78,9 +79,10 @@ export function AssetCryptoSection({ crypto, isLoading }: { crypto: AssetCrypto 
     },
     {
       key: "read_at",
-      header: "Read",
+      header: "Last seen",
       cell: (c) => date(c.read_at),
       csv: (c) => c.read_at,
+      sortValue: (c) => c.read_at ?? "",
       hideable: true,
       hideBelow: "4xl",
     },

@@ -20913,6 +20913,7 @@
   "On the fixed version or later": "On the fixed version or later",
   "Cannot be compared": "Cannot be compared",
   "SBOM": "SBOM",
+  "CBOM": "CBOM",
   "Entered by hand": "Entered by hand",
   "{added} added, {updated} updated, {removed} removed": "{added} added, {updated} updated, {removed} removed",
   "View history": "View history",
