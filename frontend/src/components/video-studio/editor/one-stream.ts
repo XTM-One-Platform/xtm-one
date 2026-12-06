@@ -61,24 +61,35 @@ function streamSupported(): boolean {
  * pieces, or the sound not made yet.
  */
 export function streamReady(preview: Pick<VideoPreview, "picture" | "sound_stream" | "duration"> | null): OneStream | null {
-  const pieces = preview?.picture ?? [];
-  const sound = preview?.sound_stream;
-  if (!preview || pieces.length === 0 || !sound || sound.state !== "ready" || !sound.url) return null;
-  const ordered = [...pieces].sort((a, b) => a.from - b.from);
-  let at = 0;
-  for (const piece of ordered) {
-    if (piece.state !== "ready" || !piece.url || !piece.key) return null;
-    if (Math.abs(piece.from - at) > 0.05) return null;
-    at = piece.to;
-  }
-  if (Math.abs(at - preview.duration) > 0.1) return null;
-  const ready = ordered as (VideoPreviewPicturePiece & { url: string; key: string })[];
+  if (!preview || streamProblem(preview) !== null) return null;
+  const sound = preview.sound_stream as { key: string; url: string };
+  const ready = [...(preview.picture ?? [])].sort((a, b) => a.from - b.from) as (VideoPreviewPicturePiece & { url: string; key: string })[];
   return {
     key: [sound.key, ...ready.map((piece) => piece.key)].join("|"),
     pieces: ready.map((piece) => ({ key: piece.key, url: piece.url, from: piece.from, to: piece.to })),
     sound: { key: sound.key, url: sound.url },
     duration: preview.duration,
   };
+}
+
+/**
+ * Why a plan has no one stream yet, in words a retest reads in the console (null: it has one): the first piece not
+ * made, a gap, the sound not made. The console says it rather than a guess, so a fallback is told from a lost stream.
+ */
+export function streamProblem(preview: Pick<VideoPreview, "picture" | "sound_stream" | "duration"> | null): string | null {
+  if (!preview) return "no plan yet";
+  const pieces = preview.picture ?? [];
+  if (pieces.length === 0) return "the plan has no picture pieces";
+  const sound = preview.sound_stream;
+  if (!sound || sound.state !== "ready" || !sound.url) return `its sound is ${sound ? sound.state : "not planned"}`;
+  let at = 0;
+  for (const piece of [...pieces].sort((a, b) => a.from - b.from)) {
+    if (piece.state !== "ready" || !piece.url || !piece.key) return `the piece of ${piece.scene_id} is ${piece.state}`;
+    if (Math.abs(piece.from - at) > 0.05) return `a gap at ${at.toFixed(3)} s before ${piece.scene_id}`;
+    at = piece.to;
+  }
+  if (Math.abs(at - preview.duration) > 0.1) return `the pieces end at ${at.toFixed(3)} s, the film at ${preview.duration.toFixed(3)} s`;
+  return null;
 }
 
 /** The pieces to fetch next: the one under `t` first, then those that start within `ahead` seconds, in film order. */
@@ -141,7 +152,7 @@ class OneStreamPlayer {
 
   constructor(
     private readonly stream: OneStream,
-    private readonly onLost: (url: string) => void,
+    private readonly onLost: (url: string, why: string) => void,
   ) {
     this.source = new MediaSource();
     this.url = URL.createObjectURL(this.source);
@@ -275,7 +286,7 @@ class OneStreamPlayer {
 
   private lose(error: unknown): void {
     console.warn("The one-stream preview fell back to the compositor:", error);
-    this.onLost(this.url);
+    this.onLost(this.url, error instanceof Error ? error.message : String(error));
   }
 
   close(): void {
@@ -373,9 +384,10 @@ export function useOneStream({
   onEnd: () => void;
   buffered?: Skim;
   onLost?: () => void;
-}): { live: boolean; url: string | null; videos: OneStreamVideo[]; waiting: boolean } {
+}): { live: boolean; url: string | null; videos: OneStreamVideo[]; waiting: boolean; reason: string | null } {
   const supported = useMemo(() => streamSupported(), []);
   const ready = supported ? streamReady(preview) : null;
+  const problem = supported ? streamProblem(preview) : "this browser cannot play the one stream (Media Source Extensions with H.264 and AAC)";
   const key = ready?.key ?? null;
   const streamRef = useRef(ready);
   streamRef.current = ready;
@@ -385,6 +397,8 @@ export function useOneStream({
   const slotsRef = useRef(slots);
   const [retiring, setRetiring] = useState<string | null>(null);
   const [lost, setLost] = useState<string | null>(null);
+  // Why the stream that failed failed, said in the console with the fallback (a media error was silent before, #3507).
+  const [lostWhy, setLostWhy] = useState<string | null>(null);
   const [playable, setPlayable] = useState<ReadonlySet<string>>(new Set());
   const [nodes, setNodes] = useState<Readonly<Record<string, HTMLVideoElement>>>({});
   const [waiting, setWaiting] = useState(false);
@@ -398,8 +412,9 @@ export function useOneStream({
   const liveRef = useRef<string | null>(null);
   liveRef.current = live ? current : null;
 
-  const lose = useCallback((streamKey: string) => {
+  const lose = useCallback((streamKey: string, why = "its player stopped") => {
     setLost(streamKey);
+    setLostWhy(why);
     // A newer stream lost while loading changes nothing on screen: only the stream that plays falls back.
     if (slotsRef.current.pending !== streamKey) lostRef.current?.();
   }, []);
@@ -436,10 +451,23 @@ export function useOneStream({
     const { slots: next, close: closing } = nextStreamSlots(slotsRef.current, wanted, liveRef.current, playing);
     for (const streamKey of closing) close(streamKey);
     if (wanted && stream && !players.current.has(wanted)) {
-      players.current.set(wanted, new OneStreamPlayer(stream, () => lose(wanted)));
+      players.current.set(wanted, new OneStreamPlayer(stream, (_url, why) => lose(wanted, why)));
     }
     apply(next);
   }, [key, lost, playing, close, lose, apply]);
+
+  // A failed stream is tried again at the next Play (#3507 finding b): a loss once kept the film on the compositor
+  // for good, the same plan answering the same key. Only a press of Play retries, never a plan landing mid-play, so a
+  // stream that fails every time costs one fallback per Play, never a loop.
+  const wasPlaying = useRef(playing);
+  useEffect(() => {
+    const pressed = playing && !wasPlaying.current;
+    wasPlaying.current = playing;
+    if (!pressed || !lost || lost !== key || slotsRef.current.pending === lost) return;
+    close(lost);
+    setLost(null);
+    setLostWhy(null);
+  }, [playing, lost, key, close]);
 
   // Every player is closed with the stage (a remount starts from empty slots).
   useEffect(() => {
@@ -594,7 +622,12 @@ export function useOneStream({
         });
         if (!video) return;
         video.oncanplay = () => setPlayable((previous) => (previous.has(streamKey) ? previous : new Set(previous).add(streamKey)));
-        video.onerror = () => lose(streamKey);
+        video.onerror = () => {
+          const error = video.error;
+          const why = `its video element failed${error ? ` (media error ${error.code}${error.message ? `: ${error.message}` : ""})` : ""}`;
+          console.warn("The one-stream preview fell back to the compositor:", why);
+          lose(streamKey, why);
+        };
       };
       attachers.current.set(streamKey, attach);
       return attach;
@@ -613,5 +646,7 @@ export function useOneStream({
     if (streamKey && url) videos.push({ key: streamKey, url, attach: attachFor(streamKey), shown });
   }
 
-  return { live, url: player?.url ?? null, videos, waiting };
+  // Why the compositor plays, in words: the stream failed (and why), or what the plan still lacks.
+  const reason = live ? null : key && lost === key ? `the one stream failed: ${lostWhy ?? "its player stopped"}` : problem;
+  return { live, url: player?.url ?? null, videos, waiting, reason };
 }
