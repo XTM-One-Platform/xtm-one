@@ -22193,6 +22193,7 @@
   "The cases recompute reads a CVE finding on one of your assets": "ケースの再計算が資産の CVE 検出結果を読み取る",
   "The Defender asset sync reads a vulnerability on one of your devices": "Defender の資産同期がデバイスの脆弱性を読み取る",
   "The runZero asset sync finds an asset that no other inventory source knows": "runZero の資産同期が、他のインベントリソースが把握していない資産を検出する",
+  "The Okta risk read finds an identity Okta rates at risk": "Okta のリスク読み取りが、Okta がリスクありと評価した ID を検出する",
   "The Tenable scanner sync reads a vulnerability on one of your scanned assets": "Tenable スキャナーの同期がスキャン済み資産の脆弱性を読み取る",
   "Open the notifier in {platform}": "{platform} で通知先を開く",
   "Open the triggers in {platform}": "{platform} でトリガーを開く",
