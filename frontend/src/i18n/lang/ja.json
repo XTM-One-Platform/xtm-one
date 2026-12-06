@@ -20158,6 +20158,10 @@
   "Escalated: SLA breached": "エスカレーション: SLA 超過",
   "Stalled: waiting on nobody": "停滞: 誰も対応していません",
   "Compliance deadline at risk": "コンプライアンス期限が危険な状態です",
+  "Compliance deadline overdue": "コンプライアンス期限を過ぎています",
+  "{label}: {detail}": "{label}：{detail}",
+  "{requirement}, {facts}": "{requirement}、{facts}",
+  "{deadline}, {count, plural, one {# endpoint} other {# endpoints}}": "{deadline}、{count, plural, other {エンドポイント # 件}}",
   "NIST SP 800-52 Rev. 2: TLS 1.2 minimum": "NIST SP 800-52 Rev. 2：TLS 1.2 以上",
   "Not exposed": "露出なし",
   "Not exposed, not conclusive": "露出なし（判定不能）",
@@ -23395,7 +23399,5 @@
   "Chrome: no ECDSA P-256 certificate authority": "Chrome：ECDSA P-256 認証局を使用しない",
   "NIST IR 8547: quantum-vulnerable algorithms deprecated": "NIST IR 8547：量子脆弱なアルゴリズムの非推奨",
   "CNSA 2.0: quantum-resistant key exchange": "CNSA 2.0：耐量子鍵交換",
-  "NIST IR 8547: quantum-vulnerable algorithms disallowed": "NIST IR 8547：量子脆弱なアルゴリズムの禁止",
-  "{requirement}: {status}, deadline {deadline}": "{requirement}：{status}、期限 {deadline}",
-  "{requirement}: {status}, deadline {deadline}, {count, plural, one {# endpoint still owes it} other {# endpoints still owe it}}": "{requirement}：{status}、期限 {deadline}、{count, plural, other {未対応エンドポイント # 件}}"
+  "NIST IR 8547: quantum-vulnerable algorithms disallowed": "NIST IR 8547：量子脆弱なアルゴリズムの禁止"
 }
