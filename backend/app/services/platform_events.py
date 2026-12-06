@@ -1683,6 +1683,10 @@ async def _deliver(name: str, payload: Mapping[str, Any], sub: Subscription, ass
         )
     if result.status == "dropped" and is_re_raised_event(name) and getattr(result, "reason", None) is None:
         await _record_queue_full(sub.assignment_id)
+        # #4021: its source raises it again within minutes, and the burst is surfaced.
+        from app.services.ctem_case_drop_catch_up import record_drop
+
+        await record_drop(sub.assignment_id, name, payload)
         return f"dropped: {QUEUE_FULL_OUTCOME}"
     return f"{result.status} run {result.run_id}"
 

@@ -616,12 +616,19 @@ async def queue_headroom(db: AsyncSession) -> dict[str, int]:
     return room
 
 
-async def catch_up(*, only: set[str] | None = None, now: datetime | None = None) -> int:
+async def catch_up(
+    *, only: set[str] | None = None, now: datetime | None = None, outcome: dict[str, int] | None = None
+) -> int:
     """Hand every open case its owner never ran to that owner: one ``ctem_case.opened`` each. Never raises.
 
     Runs in its own session after the caller's commit (the enabled
     automation must be visible to the dispatcher). Answers how many were raised.
+    *outcome*, when given, receives ``planned`` (the cases the pass found to ask)
+    and ``left`` (those left to a later pass for their owner's queue headroom,
+    no ask spent): the short catch-up of #4021 re-arms on it.
     """
+    if outcome is not None:
+        outcome.update(planned=0, left=0)
     from app.core.database import async_session
     from app.services import ctem_case_loop as loop
     from app.services.platform_events import publish
@@ -630,6 +637,8 @@ async def catch_up(*, only: set[str] | None = None, now: datetime | None = None)
     try:
         async with async_session() as db:
             planned = await plan_catch_up_asks(db, only=only, now=now)
+            if outcome is not None:
+                outcome["planned"] = len(planned)
             if not planned:
                 return 0
             try:
@@ -644,6 +653,8 @@ async def catch_up(*, only: set[str] | None = None, now: datetime | None = None)
                         continue
                     room[owner] -= 1
                 kept.append((case, owner, attempt))
+            if outcome is not None:
+                outcome["left"] = len(planned) - len(kept)
             if len(kept) < len(planned):
                 logger.info(
                     "CTEM case catch-up: %d case(s) left to the next pass, their owner's queue is near its limit",
