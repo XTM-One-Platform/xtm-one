@@ -284,6 +284,11 @@ export function sourceIntegrationList(
   if (names.length === 0 && source.kind === "listener" && !PROVISIONED_LISTENERS.has(source.provider)) {
     names.push(...integrations.filter((i) => i.provider === source.provider && i.status === "connected").map((i) => i.name));
   }
+  // A sync source (Defender, Tenable) has no platform line: it names the connected integrations the path answer
+  // marks used, never "No integration" beside "On" (UX round 1 on #3974, B2).
+  if (names.length === 0 && source.kind === "sync") {
+    names.push(...connectedIntegrations(source).filter((i) => i.used).map((i) => i.name));
+  }
   return [...new Set(names)];
 }
 
@@ -559,6 +564,26 @@ export const SOURCE_KIND_LABEL = {
   cases_reader: "Cases recompute",
   sync: "Asset sync",
 } as const satisfies Record<CtemSignalPathSource["kind"], string>;
+
+/**
+ * The fixed columns of the path sources table, in px; Source takes the free width. Kind stays narrow so Source keeps
+ * at least 200 px at 1728 (UX round 1 on #3974, B1); a long kind word wraps whole, never mid-word (es "Recálculo de
+ * casos" takes two lines at 128 px, the row stays 40 px; lab retest of #3966, D1; UX round 2 on #3974, A2). Signals
+ * (30 days) holds its longest header with the header letter spacing, the 4 px gap and the 16 px sort mark (fr "Signaux
+ * (30 jours)" 101 + 4 + 16 + 24 px of padding = 145 px; UX round 2 on #3974, B3); the 8 px it took back come from
+ * Integrations, whose first name already truncates with its tooltip.
+ */
+export const SOURCE_SHEET_COLUMN_WIDTH = {
+  kind: 128,
+  integration: 168,
+  run_as: 128,
+  status: 160,
+  count_30d: 152,
+  last_signal_at: 128,
+} as const;
+
+/** The Kind column of the path sources table, in px (see {@link SOURCE_SHEET_COLUMN_WIDTH}). */
+export const SOURCE_KIND_COLUMN_WIDTH = SOURCE_SHEET_COLUMN_WIDTH.kind;
 
 /**
  * The names that tell apart two sources of one provider and kind on one path (#2436, UX round 1 on #2454, B2):

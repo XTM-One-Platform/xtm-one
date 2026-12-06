@@ -262,6 +262,17 @@ async def _refused_signal_replay(_deadline: float) -> None:
     await ctem_signal_refused.replay(key=ctem_signal_refused.MANUAL_KEY)
 
 
+async def _scanner_sync(deadline: float) -> None:
+    """#3927: each vulnerability scanner's daily export, started detached (the export outlives the budget)."""
+    from app.services import ctem_scanner_findings
+
+    if await _paused():
+        return
+    started = await ctem_scanner_findings.scheduled_pass(deadline)
+    if started:
+        logger.info("CTEM scanner sync started: %s", started)
+
+
 #: The passes, in the order the tick ran them before #2774 (#2821: the refused-signal replay first).
 PASSES: tuple[tuple[str, Pass], ...] = (
     ("refused-signal replay", _refused_signal_replay),
@@ -277,6 +288,7 @@ PASSES: tuple[tuple[str, Pass], ...] = (
     ("evidence health", _evidence_health),
     ("inventory evaluation", _inventory_evaluation),
     ("ticketing sync", _ticketing_sync),
+    ("scanner sync", _scanner_sync),
 )
 
 
