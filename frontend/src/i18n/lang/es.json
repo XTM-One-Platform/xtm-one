@@ -23363,6 +23363,8 @@
   "Credentialed scan": "Escaneo autenticado",
   "Network scan only": "Solo escaneo de red",
   "Tenable": "Tenable",
+  "Qualys": "Qualys",
+  "Rapid7 InsightVM": "Rapid7 InsightVM",
   "Only assets seen this way. Empty: every asset the scanner lists.": "Solo los activos vistos de esta forma. Vacío: todos los activos que lista el escáner.",
   "Scanner agent: an agent of the scanner reports the asset. Credentialed scan: a scan logged in to it. Network scan only: found on the network, nothing installed on it.": "Agente del escáner: un agente del escáner informa del activo. Escaneo autenticado: un escaneo con sesión iniciada en él. Solo escaneo de red: encontrado en la red, sin nada instalado.",
   "Off: the software the scanner found on each asset is read.": "Desactivado: se lee el software que el escáner encontró en cada activo.",
@@ -23372,5 +23374,8 @@
   "The operating system, or the system type for a router, switch or firewall": "El sistema operativo, o el tipo de sistema para un router, un switch o un firewall",
   "How the scanner sees the asset (agent, credentialed scan or network scan only), no agent when it has none, and its Tenable tags": "Cómo ve el escáner el activo (agente, escaneo autenticado o solo escaneo de red), sin agente cuando no tiene, y sus etiquetas de Tenable",
   "The EC2 instance ARN or Azure resource ID when Tenable saw the asset in a cloud": "El ARN de la instancia EC2 o el ID de recurso de Azure cuando Tenable vio el activo en una nube",
-  "The installed software CPEs with their versions": "Los CPE del software instalado con sus versiones"
+  "The installed software CPEs with their versions": "Los CPE del software instalado con sus versiones",
+  "How Qualys tracks the host (Cloud Agent, authenticated scan or network scan only), no agent when it has none, and its Qualys tags": "Cómo Qualys sigue el host (Cloud Agent, escaneo autenticado o solo escaneo de red), sin agente cuando no tiene, y sus etiquetas de Qualys",
+  "How InsightVM sees the asset (Insight Agent, scan with working credentials or network scan only), no agent when it has none, and its tags": "Cómo InsightVM ve el activo (Insight Agent, escaneo con credenciales válidas o solo escaneo de red), sin agente cuando no tiene, y sus etiquetas",
+  "The latest activity or vulnerability scan of the asset": "La última actividad o el último escaneo de vulnerabilidades del activo"
 }
