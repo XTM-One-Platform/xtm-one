@@ -2522,6 +2522,7 @@ async def list_organization_import_options(
         "rapid7",
         "kubernetes",
         "entra",
+        "sentinelone",
     ],
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(require_admin),
@@ -2634,6 +2635,7 @@ class OrganizationSyncRequest(BaseModel):
         "rapid7",
         "kubernetes",
         "entra",
+        "sentinelone",
         "",
     ] = ""
     filters: dict[str, Any] = {}
