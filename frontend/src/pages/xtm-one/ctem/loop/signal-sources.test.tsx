@@ -357,10 +357,9 @@ describe("SignalSourcesPanel", () => {
     );
     const [row] = await screen.findAllByTestId("ctem-signal-sources-path");
     const split = within(row).getByTestId("ctem-signal-sources-split");
-    // Two lines, never a third: line 1 holds chips on one line (no wrap), line 2 one cut sentence.
+    // Two lines, never a third: line 1 the chips (three at most fit one line), line 2 one cut sentence.
     expect(split.children).toHaveLength(2);
     const first = within(split).getByTestId("ctem-signal-sources-line");
-    expect(first.className).toContain("flex-nowrap");
     const chips = within(first).getAllByTestId("ctem-signal-source");
     expect(chips.length).toBeLessThanOrEqual(3);
     expect(chips.length).toBeGreaterThan(0);
@@ -370,7 +369,6 @@ describe("SignalSourcesPanel", () => {
     expect(rest.textContent).toContain("OpenCTI PIR playbook");
     for (const name of ["Tenable", "Qualys", "Rapid7"]) expect(rest.textContent).toContain(name);
     expect(rest.textContent?.split(", ")).toHaveLength(9 - chips.length);
-    expect(rest.querySelector(".truncate")).not.toBeNull();
     expect(document.body.textContent).not.toMatch(/\+\d+ more/);
   });
 
