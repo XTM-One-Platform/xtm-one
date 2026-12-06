@@ -36,6 +36,8 @@ from app.integrations.providers.rydoo.webhooks import EVENT_TYPES as RYDOO_EVENT
 from app.integrations.providers.rydoo.webhooks import TRIGGER_EVENTS as RYDOO_TRIGGER_EVENTS
 from app.integrations.providers.spendesk.webhooks import EVENT_TYPES as SPENDESK_EVENT_TYPES
 from app.integrations.providers.spendesk.webhooks import TRIGGER_EVENTS as SPENDESK_TRIGGER_EVENTS
+from app.integrations.providers.workramp.webhooks import EVENT_TYPES as WORKRAMP_EVENT_TYPES
+from app.integrations.providers.workramp.webhooks import TRIGGER_EVENTS as WORKRAMP_TRIGGER_EVENTS
 from app.services.dealhub_events import catalog_events as _dealhub_catalog_events
 from app.services.defender_stream import catalog_events as _defender_catalog_events
 from app.services.drata_webhooks import catalog_events as _drata_catalog_events
@@ -208,6 +210,18 @@ _RYDOO_FILTER_KEYS: dict[str, str] = {
     "userId": "The employee who owns the expense",
     "companyId": "The Rydoo company that sent the event",
 }
+#: The filter keys of every WorkRamp webhook event.
+_WORKRAMP_FILTER_KEYS: dict[str, str] = {
+    "eventType": "The WorkRamp event type (assignmentCompleted.guide, contentCompletion.path...)",
+    "user.email": "The email of the learner the event is about",
+    "user.id": "The id of the learner the event is about",
+}
+#: The one description of every WorkRamp webhook event in the trigger picker.
+_WORKRAMP_EVENT_DESCRIPTION = (
+    "Triggers on this WorkRamp webhook event. Create a webhook subscription in WorkRamp for the webhook URL "
+    "shown below, followed by ?token= and the integration's webhook token. Without it, schedule the "
+    "summarize_workramp_content tool instead."
+)
 #: The label of each Wordsmith event type in the trigger picker.
 _WORDSMITH_EVENT_LABELS: dict[str, str] = {
     "operation.succeeded": "Wordsmith operation succeeded",
@@ -5279,6 +5293,66 @@ PROVIDER_CATALOG = {
                     "description": "The Rydoo public API scope (company-wide: every branch)",
                 },
             ],
+        },
+    },
+    "workramp": {
+        "name": "WorkRamp",
+        "description": (
+            "WorkRamp (Learn:Up by Confirm) learning platform, employee learning and Customer Academies: "
+            "content catalog with folders, created, edited and assigned dates, guides, paths, resources, "
+            "SCORM, challenges, events and libraries (published or not), users and groups, assignments "
+            "and completions per content, per user and per period, certifications, academy trainings, "
+            "enrolments, contacts and registrations, a per-folder content summary; every write asks a "
+            "person, plus webhook triggers"
+        ),
+        "logo": "/logos/workramp.svg",
+        "category": "integration",
+        "integration_category": "business_operations",
+        "integration_types": ["learning_management"],
+        "available_events": [
+            {
+                "event": WORKRAMP_TRIGGER_EVENTS[event],
+                "label": label,
+                "description": _WORKRAMP_EVENT_DESCRIPTION,
+                "mechanism": "webhook",
+                "filter_keys": _WORKRAMP_FILTER_KEYS,
+            }
+            for event, label in WORKRAMP_EVENT_TYPES.items()
+        ],
+        # A bearer API token: the token is the stored secret.
+        "auth_type": "api_key",
+        "supported_auth_types": ["api_key"],
+        "fields": ["api_key"],
+        "extra_fields": {
+            "region": "Region",
+            "academy_id": "Academy ID (optional, for the Customer Academy tools)",
+            "webhook_token": "Webhook token (a long random secret you choose; needed for webhook triggers, see the setup guide)",
+        },
+        "extra_field_options": {
+            "region": [
+                {"value": "us", "label": "US: app.workramp.com"},
+                {"value": "eu", "label": "EU: app.eu.workramp.com"},
+            ],
+        },
+        "setup_guide": {
+            "title": "WorkRamp API token",
+            "url": "https://developers.workramp.com/reference/getting-started",
+            "steps": [
+                "Sign in to the WorkRamp admin console as an admin of the enterprise.",
+                "Generate an API token for the enterprise in the admin console. API access comes with an enterprise account: when the console offers no API token, ask WorkRamp support to provision it.",
+                "Paste the token in the 'API key' field. Pick EU only when the instance runs on app.eu.workramp.com.",
+                "Optional, for the Customer Academy tools: open the academy in the admin console and copy its id from the URL into 'Academy ID'.",
+                "Click 'Test Connection': it reads the users, then the academy's trainings when an academy id is set, and names the part that fails.",
+                "Optional, for webhook triggers: set 'Webhook token' to a long random secret, then create a webhook subscription in WorkRamp for the webhook URL shown below, followed by ?token= and that webhook token. A delivery without the token, or with no token configured, is refused.",
+                "Every write tool (create or update a user, add one to a group, assign or unassign content, invite academy contacts) asks a person on each call; bind read-only to withhold them.",
+            ],
+            "permissions": [
+                {
+                    "scope": "Enterprise API token",
+                    "description": "Every read and write of the enterprise and its Customer Academies",
+                },
+            ],
+            "notes": "WorkRamp allows 3,000 API calls an hour (bursts to 13,000); the client paces under it. The public API does not publish or unpublish content: that stays in the WorkRamp admin console.",
         },
     },
     "spendesk": {
@@ -11203,6 +11277,8 @@ _SHAPED_DUMMIES: dict[str, str] = {
     "airwallex": "production||__dummy__||||__dummy__",
     # Rydoo's token is client_id||client_secret.
     "rydoo": "__dummy__||__dummy__",
+    # WorkRamp's token is base_url||academy_id||api_token.
+    "workramp": "https://app.workramp.com||__dummy__||__dummy__",
     # Spendesk's token is environment||client_id||client_secret.
     "spendesk": "production||__dummy__||__dummy__",
     # Kubernetes' token is base_url||ca_segment||token (no CA: an empty segment).
