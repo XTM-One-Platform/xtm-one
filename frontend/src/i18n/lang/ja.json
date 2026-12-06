@@ -23446,5 +23446,7 @@
   "The user principal name of a user, the display name of a service principal, app registration or group": "ユーザーのユーザー プリンシパル名、サービス プリンシパル、アプリの登録、グループの表示名",
   "Identity: user account, service account, non-human identity (a managed identity or an app registration) or group": "ID: ユーザー アカウント、サービス アカウント、非人間 ID (マネージド ID またはアプリの登録)、グループ",
   "Very high for a tenant administration role such as Global Administrator, high for any other directory role or a role-assignable group": "グローバル管理者などのテナント管理ロールは非常に高、その他のディレクトリ ロールまたはロール割り当て可能なグループは高",
-  "The identity type, the directory roles, the user principal name or app ID, guest, and privileged when a role is held": "ID の種類、ディレクトリ ロール、ユーザー プリンシパル名またはアプリ ID、ゲスト、ロールを持つ場合は特権"
+  "The identity type, the directory roles, the user principal name or app ID, guest, and privileged when a role is held": "ID の種類、ディレクトリ ロール、ユーザー プリンシパル名またはアプリ ID、ゲスト、ロールを持つ場合は特権",
+  "The operating system, the SentinelOne site and group, and inactive when the agent stopped reporting": "オペレーティングシステム、SentinelOne のサイトとグループ、エージェントの報告が止まった場合は非アクティブ",
+  "The installed applications of each agent with their versions": "各エージェントのインストール済みアプリケーションとそのバージョン"
 }
