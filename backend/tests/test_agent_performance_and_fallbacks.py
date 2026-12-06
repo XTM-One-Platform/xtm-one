@@ -681,10 +681,12 @@ async def test_load_memory_context_truncates_combined_oversized_memory(
         ) as mock_heal,
     ):
         mock_load.return_value = {"medium_term": oversized_text, "short_term": []}
+        grantee = uuid.uuid4()
         agent_mem_text, _ = await _load_memory_context(
             db=_FakeDB(),  # type: ignore[arg-type]
             agent=agent,
-            user_id=None,
+            user_id=grantee,
+            lane=str(grantee),
         )
         # Let the fire-and-forget self-heal task run to completion.
         import asyncio as _aio
@@ -696,7 +698,7 @@ async def test_load_memory_context_truncates_combined_oversized_memory(
 
     # The cap breach must schedule the automatic self-heal instead
     # of relying on operators reading worker logs, on the lane the run reads.
-    mock_heal.assert_awaited_once_with(str(agent.id), scope_id=str(agent.user_id))
+    mock_heal.assert_awaited_once_with(str(agent.id), scope_id=str(grantee))
 
     # Strict upper bound: the truncation notice is carved out of the cap,
     # never appended on top of it.

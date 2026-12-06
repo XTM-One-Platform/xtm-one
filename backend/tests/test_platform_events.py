@@ -334,6 +334,9 @@ def deliver_world(monkeypatch):
         async def __aexit__(self, *exc):
             return False
 
+        async def get(self, *_args):
+            return None
+
     state = SimpleNamespace(live=None, duplicate=None, triggered=[])
 
     async def note_live(db, assignment_id, name, payload, *, pending=False):

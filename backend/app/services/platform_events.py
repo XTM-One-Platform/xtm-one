@@ -1646,7 +1646,11 @@ async def _lock_current(
 async def _deliver(name: str, payload: Mapping[str, Any], sub: Subscription, assignment: Any, agent: Any) -> str:
     """Start (or note, or queue) one subscriber; what happened."""
     from app.core.database import async_session
-    from app.services.assignment_engine import duplicate_event_run, trigger_or_queue_assignment
+    from app.services.assignment_engine import (
+        duplicate_event_run,
+        event_private_lane_context,
+        trigger_or_queue_assignment,
+    )
 
     async with async_session() as db:
         # Dedupe first: an event a run already took is never noted or run again.
@@ -1668,6 +1672,8 @@ async def _deliver(name: str, payload: Mapping[str, Any], sub: Subscription, ass
             return "watch already fired or changed"
         assignment, once = current
         context = trigger_context(name, payload, sub.assignment_id, once=once)
+        # An event about a work item private work wrote hands it on.
+        context = {**context, **await event_private_lane_context(db, payload)}
         # A live holder gets a note tagged with the event id, which is that
         # event's consumed mark: the same event is never noted twice.
         live = await _note_live_holder(db, sub.assignment_id, name, payload, pending=True)

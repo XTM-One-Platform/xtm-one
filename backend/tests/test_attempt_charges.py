@@ -1128,6 +1128,11 @@ class _EngineRowSession(_RowSession):
             return _EngineResult(scalar=self._queue.pop(0))
         return _EngineResult(rows=[(uuid.UUID(INTEGRATION_ID), "Filigran Copilot - Prod")])
 
+    async def scalar(self, stmt, *args, **kwargs):
+        # The lending check: none of the agent's integrations is per user.
+        self.statements.append(stmt)
+        return None
+
     async def rollback(self):
         return None
 

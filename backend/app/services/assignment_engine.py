@@ -36,7 +36,7 @@ import random
 import re
 import time
 import uuid as _uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -69,7 +69,7 @@ from app.core.hot_imports import ensure_hot_path_imports
 from app.core.redaction import known_secrets_scoped
 from app.core.security_options import security_option
 from app.core.turn_writer import SUPERSEDED_MESSAGE, TurnSuperseded, ensure_single_writer
-from app.core.utils import format_exception_message, parse_delay
+from app.core.utils import format_exception_message, parse_delay, safe_uuid
 from app.core.worker_shutdown import TurnWoundDown
 from app.integrations.stale_references import (
     StaleIntegrationReferenceError,
@@ -1273,6 +1273,119 @@ def _auth_report_key(assignment_id: str, user_id: object | None = None) -> str:
 
 def _is_per_user_fanout(assignment: Assignment) -> bool:
     return bool(assignment.run_as_all_users and assignment.is_company_managed)
+
+
+#: ``trigger_context`` marker of a run whose agent-memory lane is a person's,
+#: written when ``trigger_assignment`` creates it: the run keeps its person's
+#: lane (``_run_memory_lane``) whatever its owner or settings become, and a
+#: retry, which copies the context, keeps it too. A flow run started from
+#: private work carries it to the assignments and sub-flows it starts.
+PRIVATE_MEMORY_LANE_CONTEXT = "private_memory_lane"
+
+
+def _run_memory_lane(run: AssignmentRun, agent: Agent, assignment: Assignment | None) -> str | None:
+    """The agent-memory lane *run* reads and writes (``assignment_memory_scope``)."""
+    private = (assignment is not None and _is_per_user_fanout(assignment)) or bool(
+        (run.trigger_context or {}).get(PRIVATE_MEMORY_LANE_CONTEXT)
+    )
+    return assignment_memory_scope(run.user_id, agent.user_id, private=private)
+
+
+async def run_memory_lane(
+    db: AsyncSession, run: AssignmentRun, agent: Agent, assignment: Assignment | None
+) -> str | None:
+    """The agent-memory lane *run* reads and writes when it executes: its lane
+    (``_run_memory_lane``), narrowed to the owner's own when the run acts as
+    the owner of an agent that lends less than it binds
+    (``integration_credentials.agent_lends_everything_it_binds``). Judged
+    again at execution, whatever path created the run (a queued delivery, a
+    delayed run whose agent changed since), so it only ever narrows."""
+    lane = _run_memory_lane(run, agent, assignment)
+    if lane is not None or run.user_id is None or str(run.user_id) != str(agent.user_id):
+        return lane
+    from app.services.integration_credentials import agent_lends_everything_it_binds
+
+    return None if await agent_lends_everything_it_binds(db, agent) else str(run.user_id)
+
+
+async def _memory_lane_is_private(db: AsyncSession, run: AssignmentRun) -> bool:
+    """Whether *run* reads and writes a person's agent-memory lane: the lane it
+    was created with, else the one it takes now (``run_memory_lane``)."""
+    if (run.trigger_context or {}).get(PRIVATE_MEMORY_LANE_CONTEXT):
+        return True
+    agent = await db.get(Agent, run.agent_id)
+    if agent is None:
+        return run.user_id is not None
+    assignment = await db.get(Assignment, run.assignment_id) if run.assignment_id else None
+    return await run_memory_lane(db, run, agent, assignment) is not None
+
+
+async def carried_work_is_private(
+    db: AsyncSession,
+    *,
+    run_id: str | _uuid.UUID | None = None,
+    conversation_id: str | _uuid.UUID | None = None,
+    flow_run_id: str | _uuid.UUID | None = None,
+) -> bool:
+    """Whether the work a tool call hands on reads a person's private agent
+    memory: a conversation's always does (a chat reads its user's lane), an
+    assignment run's when that run reads a person's lane, a flow run's when
+    it was started from such work (``PRIVATE_MEMORY_LANE_CONTEXT``). The run
+    it starts then keeps its own person's lane
+    (``trigger_assignment(carries_private_lane=...)``).
+    """
+    if conversation_id:
+        return True
+    rid = safe_uuid(run_id)
+    run = await db.get(AssignmentRun, rid) if rid else None
+    if run is not None and await _memory_lane_is_private(db, run):
+        return True
+    fid = safe_uuid(flow_run_id)
+    if fid is None:
+        return False
+    from app.models.flow_run import FlowRun
+
+    flow_run = await db.get(FlowRun, fid)
+    return flow_run is not None and bool((flow_run.trigger_context or {}).get(PRIVATE_MEMORY_LANE_CONTEXT))
+
+
+async def work_item_carries_private_work(db: AsyncSession, work_item_id: str | _uuid.UUID | None) -> bool:
+    """Whether a work item carries private work: the platform marked it when
+    private work filed or updated it (``carries_private_work``, which outlives
+    its origin run), or the run, conversation or flow run its creating tool
+    ran in reads a person's agent memory (an item filed before the mark). A
+    run or flow run the item starts then keeps a person's lane."""
+    from app.models.work_item import WorkItem
+
+    wid = safe_uuid(work_item_id)
+    item = await db.get(WorkItem, wid) if wid else None
+    if item is None:
+        return False
+    if getattr(item, "carries_private_work", False):
+        return True
+    return await carried_work_is_private(
+        db, run_id=item.origin_run_id, conversation_id=item.conversation_id, flow_run_id=item.origin_flow_run_id
+    )
+
+
+async def event_private_lane_context(db: AsyncSession, payload: Mapping[str, Any]) -> dict[str, bool]:
+    """The mark a platform event's run or flow run takes when the event is
+    about a work item private work wrote (``work_item_carries_private_work``):
+    its ``work_item_id``, or any of its ``work_item_ids``."""
+    ids = [payload.get("work_item_id"), *(payload.get("work_item_ids") or [])]
+    for item_id in ids:
+        if item_id and await work_item_carries_private_work(db, item_id):
+            return {PRIVATE_MEMORY_LANE_CONTEXT: True}
+    return {}
+
+
+async def inherited_private_lane_context(db: AsyncSession, parent_run_id: str | _uuid.UUID | None) -> dict[str, bool]:
+    """The mark a run *parent_run_id* hands work to takes: set when that run's
+    work is private (``carried_work_is_private``), so the child's own tools
+    find it in turn."""
+    if not parent_run_id:
+        return {}
+    return {PRIVATE_MEMORY_LANE_CONTEXT: True} if await carried_work_is_private(db, run_id=parent_run_id) else {}
 
 
 async def _record_assignment_auth_failure(assignment_id: str) -> int:
@@ -6101,11 +6214,15 @@ async def execute_assignment_run(
                 )
 
             # ── Memory (load enabled tiers + user memory before building prompt) ──
+            # The run's lane, taken once: the write below keeps it, and may
+            # only narrow it, never widen it to the agent-level lane.
+            _run_lane = await run_memory_lane(db, run, agent, assignment)
             agent_memory_text, user_memory_text = await _load_memory_context(
                 db,
                 agent,
                 run.user_id,
                 query=rendered_prompt,
+                lane=_run_lane,
             )
 
             # ── Knowledge base access (read + write, refined from agent config) ──
@@ -7318,7 +7435,7 @@ async def execute_assignment_run(
 
                 if effective_user_id:
                     fb_defs, fb_exec = build_flow_builder_tool(
-                        db, str(effective_user_id)
+                        db, str(effective_user_id), run_id=str(run.id)
                     )
                     composite.add_tools(fb_defs, fb_exec)
 
@@ -9803,6 +9920,11 @@ async def execute_assignment_run(
             # to load memory BEFORE this run's summary was persisted.
             _mem_task: asyncio.Task | None = None
             if loop_result.content:
+                # The lane the run read, narrowed again if the agent lends
+                # less now; a person's lane is never widened.
+                _persist_lane = (
+                    _run_lane if _run_lane is not None else await run_memory_lane(db, run, agent, assignment)
+                )
                 # Detach memory writes so the assignment can be marked
                 # completed and the user notified without waiting on
                 # two serial Redis round-trips. The consolidate_* coros
@@ -9816,7 +9938,7 @@ async def execute_assignment_run(
                     _agent_medium: bool = agent.memory_medium_term_enabled,
                     _agent_company: bool = agent.is_company_managed,
                     _user_id: str | None = str(run.user_id) if run.user_id else None,
-                    _agent_scope: str | None = assignment_memory_scope(run.user_id, agent.user_id),
+                    _agent_scope: str | None = _persist_lane,
                     _user_enabled: bool = agent.memory_user_enabled,
                     _summary: str = loop_result.content,
                     _assignment_name: str = assignment.name,
@@ -9828,7 +9950,8 @@ async def execute_assignment_run(
                     # not ``_user_id``: no run_as is carried from this run.
                     # The chained run must be one its identity may read, which
                     # ``trigger_assignment(continues_run=...)`` enforces.
-                    if _agent_short:
+                    # A run acting as no one writes no agent memory.
+                    if _agent_short and _user_id:
                         try:
                             await store_assignment_agent_memory(
                                 agent_id=_agent_id,
@@ -10847,6 +10970,7 @@ async def trigger_assignment(
     continues_run: AssignmentRun | None = None,
     owed_conversation_id: _uuid.UUID | None = None,
     max_active_runs: int = 1,
+    carries_private_lane: bool = False,
 ) -> str | None:
     """Trigger an assignment execution, handling delays if configured.
 
@@ -10869,6 +10993,13 @@ async def trigger_assignment(
     ``ContinuedRunNotOpenableError`` (403) is raised, before anything is
     written, when the user it would run as cannot open that run
     (:func:`~app.api.v1.helpers.can_open_continued_run`).
+
+    ``carries_private_lane`` says the work this run carries reads a person's
+    private agent memory (``carried_work_is_private``: a run or a
+    conversation that delegates or triggers it, a flow run started from one).
+    Like a ``continues_run`` kept in a person's lane, it keeps the new run in
+    its own person's lane. Whether the run's lane is a person's is written on
+    it when it is created (``PRIVATE_MEMORY_LANE_CONTEXT``).
 
     ``extra_delay_seconds`` is an additional caller-supplied offset added to
     the run's ``run_at`` on top of the assignment's configured delay — used by
@@ -11116,6 +11247,34 @@ async def trigger_assignment(
                 fallback=False,
                 ceiling=run_visible_to_all,
             )
+        # Nor does its memory reach more people: carrying the work of a run
+        # or a conversation that reads a person's lane, it keeps its own
+        # person's lane, never the agent-level one. The lane it takes is
+        # written on it now, never rewritten while it runs.
+        carries_private_lane = carries_private_lane or (
+            continues_run is not None and await _memory_lane_is_private(db, continues_run)
+        )
+        from app.services.integration_credentials import agent_lends_everything_it_binds
+
+        identity = _execution_identity(assignment, triggered_by_user_id, agent)
+        if (
+            not carries_private_lane
+            and identity is not None
+            and str(identity) == str(agent.user_id)
+            and not await agent_lends_everything_it_binds(db, agent)
+        ):
+            # The owner's run reads what the agent's users cannot reach (a
+            # withheld or per-user integration): it keeps the owner's lane.
+            carries_private_lane = True
+        if (
+            assignment_memory_scope(
+                identity,
+                agent.user_id,
+                private=carries_private_lane or _is_per_user_fanout(assignment),
+            )
+            is not None
+        ):
+            trigger_context = {**(trigger_context or {}), PRIVATE_MEMORY_LANE_CONTEXT: True}
         run = AssignmentRun(
             assignment_id=assignment.id,
             agent_id=assignment.agent_id,

@@ -1177,7 +1177,7 @@ async def _owner_inbox(db, item: WorkItem):
 async def _dispatch(item_id: uuid.UUID, done: CiCompleted, now: datetime) -> str:
     """Hand the item to its owner's inbox now; what happened, for the note."""
     from app.core.database import async_session
-    from app.services.assignment_engine import has_active_run, trigger_assignment
+    from app.services.assignment_engine import has_active_run, trigger_assignment, work_item_carries_private_work
     from app.services.shared_state_pull_requests import live_pull_request_lease
     from app.services.work_item import (
         bounded_trigger_item,
@@ -1287,6 +1287,8 @@ async def _dispatch(item_id: uuid.UUID, done: CiCompleted, now: datetime) -> str
                     },
                 },
                 skip_if_active=True,
+                # An item filed from private work hands it on.
+                carries_private_lane=await work_item_carries_private_work(db, item_id),
             )
     except Exception as exc:
         await release_work_item_claim(work_item_id=str(item_id), user_id=user_id, writer=writer)

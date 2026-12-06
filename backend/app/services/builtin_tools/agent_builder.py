@@ -2803,8 +2803,14 @@ def build_agent_builder_tool(
     *,
     conversation_id: str | None = None,
     run_id: str | None = None,
+    flow_run_id: str | None = None,
 ) -> tuple[list[ToolDefinition], CallableToolExecutor]:
     """Build the agent-builder tools.
+
+    *conversation_id*, *run_id* and *flow_run_id* are where the tools are
+    called from: an assignment ``trigger_assignment`` starts from private
+    work keeps a person's agent-memory lane
+    (``assignment_engine.carried_work_is_private``).
 
     Provides a set of tools that allow an LLM to programmatically create agents
     and assignments within the platform.  This is a meta-tool:
@@ -4249,6 +4255,17 @@ def build_agent_builder_tool(
 
     # ── run_agent_once ────────────────────────────────────────────────
 
+    async def _carries_private_lane() -> bool:
+        """Whether the work these tools are called from reads a person's
+        private agent memory (``assignment_engine.carried_work_is_private``)."""
+        from app.core.database import async_session as _builder_session
+        from app.services.assignment_engine import carried_work_is_private
+
+        async with _builder_session() as _db:
+            return await carried_work_is_private(
+                _db, run_id=run_id, conversation_id=conversation_id, flow_run_id=flow_run_id
+            )
+
     async def _run_agent_once(
         agent_id: str = "",
         prompt: str = "",
@@ -4349,6 +4366,8 @@ def build_agent_builder_tool(
                     extra_metadata=extra_metadata,
                     own_run_trigger=RUN_ONCE_TRIGGER_TYPE,
                     parent_run_id=str(caller_run) if (caller_run := safe_uuid(run_id)) else None,
+                    # The caller's private work (its chat, run or flow run) is handed on.
+                    carries_private_lane=await _carries_private_lane(),
                     **({"file_context": task_files} if task_files is not None else {}),
                 )
             except Exception as exc:
@@ -8879,11 +8898,17 @@ def build_agent_builder_tool(
 
             try:
                 from app.services.assignment_engine import (
+                    carried_work_is_private,
+                )
+                from app.services.assignment_engine import (
                     trigger_assignment as _do_trigger,
                 )
 
                 run_scope = manual_trigger_run_scope(assignment, agent, uid)
-                run_id = await _do_trigger(
+                carries_private_lane = await carried_work_is_private(
+                    _db, run_id=run_id, conversation_id=conversation_id, flow_run_id=flow_run_id
+                )
+                new_run_id = await _do_trigger(
                     assignment=assignment,
                     agent=agent,
                     payload=trigger_payload,
@@ -8897,8 +8922,10 @@ def build_agent_builder_tool(
                     active_run_user_id=run_scope,
                     # Told here how the run ended.
                     owed_conversation_id=owed_conversation_id,
+                    # The run or conversation calling this hands its work on.
+                    carries_private_lane=carries_private_lane,
                 )
-                if run_id is None:
+                if new_run_id is None:
                     refusal = await active_run_refusal(
                         _db, assignment.id, run_scope
                     ) or manual_trigger_skipped(run_scope)
@@ -8910,7 +8937,7 @@ def build_agent_builder_tool(
                 )
                 return (
                     f"Assignment **{assignment.name}** triggered successfully!\n"
-                    f"  • Run ID: `{run_id}`\n"
+                    f"  • Run ID: `{new_run_id}`\n"
                     f"  • Agent: {agent.name}{told}"
                 )
             except AssignmentOwnerDeactivatedError:

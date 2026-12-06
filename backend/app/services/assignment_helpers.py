@@ -847,18 +847,28 @@ def _build_elements_context(element_bindings: dict) -> dict[str, str]:
 
 
 def assignment_memory_scope(
-    run_user_id: uuid.UUID | str | None, agent_owner_id: uuid.UUID | str | None
+    person: uuid.UUID | str | None,
+    agent_owner_id: uuid.UUID | str | None,
+    *,
+    private: bool = False,
 ) -> str | None:
-    """The agent-memory lane an assignment run reads and writes: its acting user's.
+    """The agent-memory lane an assignment run reads and writes.
 
-    The acting user is the run's identity (``run.user_id``), else the agent's
-    owner. A run never writes the agent-level lane: what it consolidates
-    reaches the durable pool every user's chat with the agent reads, and its
-    summary can hold what the acting user's own integrations and knowledge
-    bases returned. ``None`` when the run has no user at all: no lane.
+    *person* is who the run acts as (``run.user_id``). A run acting as anyone
+    other than the agent's owner (a grantee's trigger or flow, a schedule of
+    their assignment, a run-as user) uses that person's lane, the one their
+    chat with the agent reads. The owner's runs use the agent-level lane
+    (``None``), whose consolidation persists in the pool every user's chat
+    with the agent reads. A *private* run (a per-user fan-out run, a run
+    continuing a run whose lane was a person's) keeps its person's lane, the
+    owner's included. A run acting as no one reads the agent-level lane and
+    writes no agent memory.
     """
-    acting = run_user_id or agent_owner_id
-    return str(acting) if acting else None
+    if person is None:
+        return None
+    if private or str(person) != str(agent_owner_id):
+        return str(person)
+    return None
 
 
 async def store_assignment_agent_memory(
@@ -877,10 +887,8 @@ async def store_assignment_agent_memory(
 
     When the lane reaches its consolidation threshold and *consolidate* is
     set, the consolidation runs detached, held in *background_tasks*, and
-    persists in the same user scope. A run with no lane stores nothing.
+    persists in the lane's scope (the agent-level pool for ``None``).
     """
-    if scope_id is None:
-        return
     from app.services.agent_memory import (
         CONSOLIDATION_THRESHOLD,
         consolidate_memory,
@@ -914,11 +922,17 @@ async def _load_memory_context(
     agent: Agent,
     user_id: uuid.UUID | None,
     query: str | None = None,
+    *,
+    lane: str | None,
 ) -> tuple[str, str]:
     """Load agent and user memory context for the assignment prompt.
 
-    The agent's Redis tiers are read from the run's lane
-    (``assignment_memory_scope``), never the agent-level one.
+    The agent's Redis tiers are read from *lane*, the run's lane
+    (``assignment_memory_scope``; ``None`` is the agent-level one), and the
+    persistent entries are those that lane may read: a person's lane reads
+    that person's entries and the agent-level pool, the agent-level lane the
+    pool alone. *user_id*'s user memory is read on a person's lane only. A
+    run that writes the pool never copies anyone's private memory into it.
     Runs independent memory loads concurrently where possible.
     When *query* is provided (the rendered assignment prompt), persistent
     facts are selected by semantic relevance to it instead of pure recency.
@@ -930,14 +944,11 @@ async def _load_memory_context(
     async def _load_agent_mem() -> str:
         if not (agent.memory_short_term_enabled or agent.memory_medium_term_enabled):
             return ""
-        scope_id = assignment_memory_scope(user_id, agent.user_id)
-        if scope_id is None:
-            return ""
         try:
             from app.services.agent_memory import format_memory_for_prompt, load_memory
 
             return format_memory_for_prompt(
-                await load_memory(str(agent.id), scope_id=scope_id), agent_label=agent.name
+                await load_memory(str(agent.id), scope_id=lane), agent_label=agent.name
             )
         except Exception as e:
             logger.warning(
@@ -962,7 +973,7 @@ async def _load_memory_context(
             return await load_persistent_entries(
                 db,
                 agent_id=str(agent.id),
-                user_id=str(user_id) if user_id else None,
+                user_id=lane,
                 query=query,
                 _provider_model=_pm,
                 # Engine setup is read-only at this point (run status was
@@ -971,15 +982,15 @@ async def _load_memory_context(
             )
         except Exception as e:
             logger.warning(
-                "Failed to load persistent memory (agent=%s, user=%s): %s",
+                "Failed to load persistent memory (agent=%s, lane=%s): %s",
                 agent.id,
-                user_id,
+                lane,
                 format_exception_message(e),
             )
             return []
 
     async def _load_user_mem() -> str:
-        if not user_id or not agent.memory_user_enabled:
+        if not user_id or lane is None or not agent.memory_user_enabled:
             return ""
         try:
             from app.services.user_memory import (
@@ -1033,7 +1044,7 @@ async def _load_memory_context(
         # manually from a log line no user ever sees.  Throttled per agent and lane
         # inside auto_heal_agent_memory, so this is a cheap no-op on
         # subsequent runs within the throttle window.
-        _schedule_memory_self_heal(agent, assignment_memory_scope(user_id, agent.user_id))
+        _schedule_memory_self_heal(agent, lane)
         logger.warning(
             "Agent '%s' combined memory context (%d chars) exceeds cap "
             "(%d chars) for assignment run — truncating for this run and "

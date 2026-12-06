@@ -149,7 +149,7 @@ async def _load(redis_block: str, entries: list[AgentMemoryEntry]):
         ),
         patch("app.services.persistent_memory.auto_heal_agent_memory", new=heal),
     ):
-        text, _ = await _load_memory_context(db=object(), agent=_agent(), user_id=None)  # type: ignore[arg-type]
+        text, _ = await _load_memory_context(db=object(), agent=_agent(), user_id=None, lane=None)  # type: ignore[arg-type]
     return text, heal
 
 

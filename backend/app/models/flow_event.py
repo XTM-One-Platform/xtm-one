@@ -163,6 +163,14 @@ class FlowEvent(Base):
     # EVENT_CHAIN_MAX_DEPTH when starting listener runs.
     chain_depth: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
+    # Set by the platform when the emission comes from work that reads a
+    # person's private agent memory (a flow run in a person's lane, a memory
+    # entry of a person's lane; ``flow_events.emit_flow_event``): the listener
+    # runs it starts and the waiters it resumes then keep a person's lane.
+    carries_private_work: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True
     )

@@ -278,6 +278,15 @@ class WorkItem(Base):
     origin_flow_run_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), nullable=True
     )
+    # Set by the platform when the item is filed or updated from work that
+    # reads a person's private agent memory (a conversation, or a run or flow
+    # run in a person's lane; ``assignment_engine.carried_work_is_private``),
+    # never cleared and never written by an agent: the inbox run, CI
+    # re-trigger and flow run it starts keep a person's lane
+    # (``work_item_carries_private_work``), even once its origin run is purged.
+    carries_private_work: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
     # Why a scheduled item is ``blocked`` (``missed``, ``permission``, ...),
     # what the views read to show "missed" rather than a bare "blocked".
     outcome_code: Mapped[str | None] = mapped_column(String(40), nullable=True)

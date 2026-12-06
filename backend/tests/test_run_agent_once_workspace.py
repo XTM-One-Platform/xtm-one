@@ -49,6 +49,8 @@ def _own_db(added: list) -> MagicMock:
     db.commit = AsyncMock()
     db.refresh = AsyncMock()
     db.execute = AsyncMock(return_value=SimpleNamespace(scalar_one_or_none=lambda: None))
+    # No parent run row: the task carries no private work on from it.
+    db.get = AsyncMock(return_value=None)
     return db
 
 

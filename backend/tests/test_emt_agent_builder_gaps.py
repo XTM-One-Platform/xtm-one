@@ -590,9 +590,12 @@ def _run_once(monkeypatch, statuses: list[str]):
         status = statuses.pop(0)
         return {"status": status, "result": "Here is your brief.", "error": None}
 
+    async def _no_row(_model, _id):
+        return None
+
     @asynccontextmanager
     async def _session():
-        yield SimpleNamespace()
+        yield SimpleNamespace(get=_no_row)
 
     monkeypatch.setattr(builtin_tools_module, "_load_writable_agent_for_builder", _writable)
     monkeypatch.setattr("app.core.database.async_session", _session)
@@ -621,6 +624,8 @@ async def test_run_agent_once_answers_without_an_assignment(monkeypatch):
             # A run of its own, hence a sandbox workspace (#12028).
             "own_run_trigger": "run_once",
             "parent_run_id": None,
+            # Called from no run, conversation or flow run: no private work.
+            "carries_private_lane": False,
         }
     ]
 
@@ -660,9 +665,12 @@ async def test_run_agent_once_from_a_run_makes_the_run_its_parent(monkeypatch):
     async def _result(_db, _task_id, _user):
         return {"status": "completed", "result": "ok", "error": None}
 
+    async def _no_row(_model, _id):
+        return None
+
     @asynccontextmanager
     async def _session():
-        yield SimpleNamespace()
+        yield SimpleNamespace(get=_no_row)
 
     monkeypatch.setattr(builtin_tools_module, "_load_writable_agent_for_builder", _writable)
     monkeypatch.setattr("app.core.database.async_session", _session)
@@ -1020,9 +1028,12 @@ async def test_search_knowledge_takes_a_knowledge_base_filter(monkeypatch):
             KB_OTHER: "Sales playbook",
         }
 
+    async def _no_row(_model, _id):
+        return None
+
     @asynccontextmanager
     async def _session():
-        yield SimpleNamespace()
+        yield SimpleNamespace(get=_no_row)
 
     monkeypatch.setattr(vector, "make_search_knowledge_fn", _factory)
     monkeypatch.setattr(builtin_tools_module, "load_kb_names", _names)

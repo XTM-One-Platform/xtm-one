@@ -212,6 +212,8 @@ async def test_a_note_goes_through_the_service_with_the_flows_writer(monkeypatch
     assert kwargs["note"] == "half done"
     assert kwargs["user_id"] == str(walker.user.id)
     assert kwargs["writer"] == flow_writer(is_company_managed=False, flow_id=walker.run.flow_id)
+    # Its origin is this flow run: one started from private work marks the item.
+    assert kwargs["origin"].flow_run_id == walker.run.id
 
 
 @pytest.mark.asyncio
@@ -230,12 +232,14 @@ async def test_an_ending_status_completes_the_item(monkeypatch, operation, statu
     for name, spy in spies.items():
         monkeypatch.setattr(f"app.services.work_item.{name}", spy)
 
-    result = await _walker()._exec_update_work_item(
+    walker = _walker()
+    result = await walker._exec_update_work_item(
         {"work_item_id": str(uuid.uuid4()), "operation": operation, "status": status, "text": "shipped"}
     )
 
     assert result.error is None
     assert len(spies[service].calls) == 1
+    assert spies[service].calls[0][1]["origin"].flow_run_id == walker.run.id
     other = "update_work_item" if service == "complete_work_item" else "complete_work_item"
     assert spies[other].calls == []
     assert spies[service].calls[0][1]["status"] == expected_status
