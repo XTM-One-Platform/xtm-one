@@ -2838,10 +2838,17 @@ function outputTime(source, now) {
   const sc = source.scene, video = source.video;
   if (!sc || !Number.isFinite(sc.start) || !Number.isFinite(sc.end)) return null;
   const x = clamp(now - sc.start, 0, Math.max(sc.end - sc.start, 0));
+  // A looping end plays its last second again and again: its video's time maps back to no output time.
+  const ext = sc.extend;
+  if (ext && ext.mode === 'loop' && x >= ext.from - ext.fade) return null;
   const rate = mapRate(sc.time_map, x);
   if (!(rate > 0)) return null;
   return sc.start + x + (video.currentTime - mapTime(sc.time_map, x)) / rate;
 }
+
+// How far the picture's clock may read from the frame drawn last (output seconds): `drive` moves a video past half a
+// second, so a reading past it is a video on its way to its time, never the time the screen shows.
+const CLOCK_SLACK_S = 0.5;
 
 // Whether a video holds its seconds `from` to `to` (a few hundredths of slack): buffered, or able to play through.
 function buffers(video, from, to) {
@@ -3276,6 +3283,10 @@ window.__xtm = {
   },
   // The preview's master clock, playing: the output time the picture on screen shows, read off the video of the
   // newest scene on screen that plays one (it is what the eye follows); null where none plays (a card, a still).
+  // A reading further than CLOCK_SLACK_S from the frame drawn last is no clock: that video is not at its scene's
+  // time (a seek not applied yet, a looping end gone back to its loop's start), and `drive` sends it there. Read as
+  // the clock, it moved the playhead back by the scene's trim and the preview played the same stretch again and
+  // again (#3507: 1:14.1 back to 0:50.4, three times, on a film whose two scenes are cut from one take).
   clock() {
     if (!S.media || !S.playing) return null;
     for (const i of [...(S.active || [])].reverse()) {
@@ -3284,7 +3295,7 @@ window.__xtm = {
         const video = source.video;
         if (!source.scene || !source.active || source.covers.length || video.paused || video.seeking || video.readyState < 2) continue;
         const t = outputTime(source, S.T);
-        if (Number.isFinite(t)) return t;
+        if (Number.isFinite(t) && Math.abs(t - S.T) <= CLOCK_SLACK_S) return t;
       }
     }
     return null;
