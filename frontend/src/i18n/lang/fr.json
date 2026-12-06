@@ -22208,6 +22208,7 @@
   "The CrowdStrike Spotlight sync reads a vulnerability on one of your devices": "La synchronisation CrowdStrike Spotlight lit une vulnérabilité sur l’un de vos appareils",
   "The SentinelOne sync reads an application vulnerability on one of your devices": "La synchronisation SentinelOne lit une vulnérabilité applicative sur l’un de vos appareils",
   "The Entra ID Protection sync reads a high-risk, compromised or leaked account": "La synchronisation d’Entra ID Protection lit un compte à risque élevé, compromis ou divulgué",
+  "The SecurityScorecard sync reads a poor or sharply dropping rating of a tracked organization": "La synchronisation de SecurityScorecard lit une note faible ou en forte baisse d’une organisation suivie",
   "The Cloudflare crypto sync reads the TLS settings and certificates of your zones": "La synchronisation cryptographique Cloudflare lit les paramètres TLS et les certificats de vos zones",
   "Open the notifier in {platform}": "Ouvrir le notificateur dans {platform}",
   "Open the triggers in {platform}": "Ouvrir les déclencheurs dans {platform}",
