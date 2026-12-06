@@ -1963,12 +1963,7 @@ async def get_canonical_asset(
     db: AsyncSession = Depends(get_db),
     _user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
-    """One canonical asset: each field with the source that set it and every source's value, its records, its software.
-
-    ``crypto`` (#3976 slice 5): the cryptographic components the discovery sources stored on it
-    (Tenable, Wiz, CrowdStrike, Cloudflare, CBOM), matched on its name and its records' host keys.
-    """
-    from app.services.ctem_crypto_store import components_for_asset
+    """One canonical asset: each field with the source that set it and every source's value, its records, its software."""
     from app.services.organization_asset_store import get_asset
 
     org = await _built_store(db)
@@ -1977,9 +1972,8 @@ async def get_canonical_asset(
         if org is not None
         else None
     )
-    if found is None or org is None:
+    if found is None:
         raise HTTPException(status_code=404, detail="Asset not found")
-    found["crypto"] = await components_for_asset(db, org, found.get("name"), found.get("records") or [])
     return found
 
 
@@ -2434,6 +2428,7 @@ class ImportRequest(BaseModel):
         "qualys",
         "rapid7",
         "kubernetes",
+        "entra",
     ]
     filters: dict[str, Any] = {}
     #: The asset type of the batch, for a source without a type taxonomy (OpenCTI Systems).
@@ -2519,6 +2514,7 @@ async def list_organization_import_options(
         "qualys",
         "rapid7",
         "kubernetes",
+        "entra",
     ],
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(require_admin),
@@ -2630,6 +2626,7 @@ class OrganizationSyncRequest(BaseModel):
         "qualys",
         "rapid7",
         "kubernetes",
+        "entra",
         "",
     ] = ""
     filters: dict[str, Any] = {}
