@@ -24,6 +24,7 @@ import {
   sourceStateIcon,
   SOURCE_KIND_COLUMN_WIDTH,
   SOURCE_KIND_LABEL,
+  SOURCE_SHEET_COLUMN_WIDTH,
   SOURCE_STATE_LEGEND,
   type SourceState,
 } from "./signal-sources";
@@ -433,15 +434,46 @@ describe("SignalSourcesPanel", () => {
   });
 });
 
-describe("the Kind column width (lab retest of #3966, D1)", () => {
+describe("the Kind column width (lab retest of #3966, D1; UX round 1 on #3974, B1)", () => {
   it("holds the longest kind word of every locale on one line, so no row grows past 40 px", () => {
-    // 7.5 px a Latin glyph and 14 px a CJK glyph at the 14 px body size, plus the 24 px of the cell padding.
-    const glyphs = (text: string) => [...text].reduce((sum, ch) => sum + (/[\u3000-\u9fff\uff00-\uffef]/.test(ch) ? 14 : 7.5), 0);
+    // The table's 12 px body size (IBM Plex Sans, measured in the lab: "Recálculo de casos" 104 px): 5.75 px a Latin
+    // glyph, 12 px a CJK glyph, plus the 24 px of the cell padding.
+    const glyphs = (text: string) => [...text].reduce((sum, ch) => sum + (/[\u3000-\u9fff\uff00-\uffef]/.test(ch) ? 12 : 5.75), 0);
     const catalogs: Record<string, Record<string, string>> = { fr, es, ja };
     for (const english of Object.values(SOURCE_KIND_LABEL)) {
       const words = [english, ...Object.values(catalogs).map((c) => c[english] ?? english)];
       for (const word of words) expect(glyphs(word) + 24, word).toBeLessThanOrEqual(SOURCE_KIND_COLUMN_WIDTH);
     }
+  });
+
+  it("leaves Source at least 200 px at 1728 and 170 px at 1080 with Kind shown", () => {
+    // The sheet is min(1080 px, 80vw) wide; its table is 35 px narrower (measured in the lab: 1045 px at 1728) and the
+    // 104 px row actions column is taken first. At 1080 the Integrations and Last signal columns step aside
+    // (hideBelow 4xl), Run as too (6xl).
+    const actions = 104;
+    const source = (sheet: number, keys: (keyof typeof SOURCE_SHEET_COLUMN_WIDTH)[]) =>
+      sheet - 35 - actions - keys.reduce((sum, k) => sum + SOURCE_SHEET_COLUMN_WIDTH[k], 0);
+    expect(source(1080, ["kind", "integration", "status", "count_30d", "last_signal_at"])).toBeGreaterThanOrEqual(200);
+    expect(source(Math.round(1080 * 0.8), ["kind", "status", "count_30d"])).toBeGreaterThanOrEqual(170);
+  });
+});
+
+describe("a sync source's integrations (UX round 1 on #3974, B2)", () => {
+  it("names the connected integrations the path answer marks used, never No integration beside On", () => {
+    const tenable = {
+      provider: "tenable",
+      kind: "sync" as const,
+      integrations: [
+        { id: "t1", name: "Lab sample corporate tenable", status: "connected", webhook_secret_set: false, last_delivery_at: null, used: true },
+        { id: "t2", name: "Unused tenable", status: "connected", webhook_secret_set: false, last_delivery_at: null, used: false },
+        { id: "t3", name: "Broken tenable", status: "error", webhook_secret_set: false, last_delivery_at: null, used: true },
+      ],
+    };
+    expect(sourceIntegrationList(tenable, [])).toEqual(["Lab sample corporate tenable"]);
+    // A platform line, when one exists, still wins.
+    expect(sourceIntegrationList(tenable, [{ provider: "tenable", kind: "sync", integration_name: "Platform tenable" }])).toEqual([
+      "Platform tenable",
+    ]);
   });
 });
 

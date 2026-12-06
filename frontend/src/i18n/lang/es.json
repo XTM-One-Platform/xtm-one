@@ -23315,5 +23315,5 @@
   "The service, region, account and the resource's AWS tags": "El servicio, la región, la cuenta y las etiquetas de AWS del recurso",
   "The resource ARN, the key Wiz gives the same resource": "El ARN del recurso, la clave que Wiz da al mismo recurso",
   "The RDS engine with its version, the Lambda runtime": "El motor RDS con su versión, el runtime de Lambda",
-  "Asset sync": "Sincronización de activos"
+  "Asset sync": "Sincro. de activos"
 }

@@ -284,6 +284,11 @@ export function sourceIntegrationList(
   if (names.length === 0 && source.kind === "listener" && !PROVISIONED_LISTENERS.has(source.provider)) {
     names.push(...integrations.filter((i) => i.provider === source.provider && i.status === "connected").map((i) => i.name));
   }
+  // A sync source (Defender, Tenable) has no platform line: it names the connected integrations the path answer
+  // marks used, never "No integration" beside "On" (UX round 1 on #3974, B2).
+  if (names.length === 0 && source.kind === "sync") {
+    names.push(...connectedIntegrations(source).filter((i) => i.used).map((i) => i.name));
+  }
   return [...new Set(names)];
 }
 
@@ -561,10 +566,22 @@ export const SOURCE_KIND_LABEL = {
 } as const satisfies Record<CtemSignalPathSource["kind"], string>;
 
 /**
- * The Kind column of the path sources table, in px: the longest kind word on one line in en, fr, es and ja
- * ("Synchronisation des actifs"), so no row grows past 40 px and no word breaks mid-word (lab retest of #3966, D1).
+ * The fixed columns of the path sources table, in px; Source takes the free width. Kind holds the longest kind word
+ * of en, fr, es and ja on one line ("Recálculo de casos", 104 px at the 12 px body size, plus 24 px of padding), so no
+ * row grows past 40 px and no word breaks mid-word (lab retest of #3966, D1), and stays narrow so Source keeps at least
+ * 200 px at 1728 (UX round 1 on #3974, B1). Signals (30 days) holds its longest header and sort mark (fr, 99 + 20 px).
  */
-export const SOURCE_KIND_COLUMN_WIDTH = 224;
+export const SOURCE_SHEET_COLUMN_WIDTH = {
+  kind: 128,
+  integration: 176,
+  run_as: 128,
+  status: 160,
+  count_30d: 144,
+  last_signal_at: 128,
+} as const;
+
+/** The Kind column of the path sources table, in px (see {@link SOURCE_SHEET_COLUMN_WIDTH}). */
+export const SOURCE_KIND_COLUMN_WIDTH = SOURCE_SHEET_COLUMN_WIDTH.kind;
 
 /**
  * The names that tell apart two sources of one provider and kind on one path (#2436, UX round 1 on #2454, B2):
