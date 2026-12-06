@@ -69,6 +69,8 @@ _TIMEOUT = 60
 _RATE_PER_SECOND = 3.0
 _BURST = 10.0
 _MAX_CONCURRENCY = 5
+# The token endpoint answers these when it refuses the client ID or secret.
+_CREDENTIAL_REFUSAL_STATUSES = frozenset({400, 401, 403})
 #: A list read stops after this many pages and says so (50 to 200 rows each).
 MAX_PAGES = 100
 
@@ -365,14 +367,21 @@ class LearnWorldsClient:
                 payload = resp.json()
             except ValueError:
                 payload = None
-        if err or resp is None:
-            detail = envelope_error(payload) if payload is not None else None
-            reason = f": {detail}" if detail else ""
-            status = f"HTTP {resp.status_code}" if resp is not None else "no answer"
+        if resp is None:
+            # No HTTP answer at all: nothing refused the credential, the host is the suspect.
             return "", (
-                f"Error: {PROVIDER} refused the client ID or client secret ({status}{reason}). "
-                "Check them in Settings > Developers > API of the school."
+                f"Error: {PROVIDER} did not answer on {self.creds.school_url}: "
+                "check the school URL and that the school is reachable."
             )
+        if err:
+            if resp.status_code in _CREDENTIAL_REFUSAL_STATUSES:
+                detail = envelope_error(payload) if payload is not None else None
+                reason = f": {detail}" if detail else ""
+                return "", (
+                    f"Error: {PROVIDER} refused the client ID or client secret (HTTP {resp.status_code}{reason}). "
+                    "Check them in Settings > Developers > API of the school."
+                )
+            return "", err
         refused = envelope_error(payload)
         token_data = payload.get("tokenData") if isinstance(payload, dict) else None
         token = token_data.get("access_token") if isinstance(token_data, dict) else None

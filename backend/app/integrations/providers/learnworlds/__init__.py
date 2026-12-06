@@ -65,7 +65,8 @@ async def validate_connection(token: str) -> tuple[bool, str]:
             return False, f"No LearnWorlds API at {creds.school_url}: check the school URL. ({message})"
         if is_forbidden(message):
             return False, f"{message} The school's plan may not include API access (Learning Center or above)."
-        if "client_id" in message or "client ID" in message:
+        # A raw API answer naming client_id gets the hint; the mint refusal already names it.
+        if "client_id" in message and "client ID" not in message:
             return False, f"{message} Check the client ID."
         return False, message
     meta = data.get("meta") if isinstance(data, dict) else None

@@ -318,6 +318,41 @@ async def test_validate_names_a_plan_without_api(lw_api):
     assert not ok and "plan" in message
 
 
+def _token_endpoint(monkeypatch, handler):
+    transport = httpx.MockTransport(handler)
+
+    def _http(*args, **kwargs):
+        kwargs.pop("transport", None)
+        kwargs.pop("mounts", None)
+        return httpx.AsyncClient(*args, transport=transport, **kwargs)
+
+    monkeypatch.setattr(_client, "egress_client", _http)
+    monkeypatch.setattr(_client, "guarded_client_options", lambda **_: {})
+    monkeypatch.setattr(_client, "get_cached_app_token", lambda key: None)
+
+
+async def test_validate_names_the_school_url_when_nothing_answers(monkeypatch):
+    def _down(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("unreachable", request=request)
+
+    _token_endpoint(monkeypatch, _down)
+    ok, message = await learnworlds.validate_connection(TOKEN)
+    assert not ok
+    assert "did not answer on" in message and "school URL" in message
+    assert "refused" not in message and "client ID" not in message
+
+
+async def test_validate_names_the_credential_once_on_a_refusal(monkeypatch):
+    def _refuse(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(401, json={"errors": [{"message": "Invalid client"}], "success": False})
+
+    _token_endpoint(monkeypatch, _refuse)
+    ok, message = await learnworlds.validate_connection(TOKEN)
+    assert not ok
+    assert "refused the client ID or client secret (HTTP 401" in message
+    assert message.count("client ID") == 1 and "csecret" not in message
+
+
 def test_catalog_entry_and_dispatcher():
     entry = PROVIDER_CATALOG["learnworlds"]
     assert entry["logo"] == "/logos/learnworlds.svg"
