@@ -263,14 +263,20 @@ async def _refused_signal_replay(_deadline: float) -> None:
 
 
 async def _scanner_sync(deadline: float) -> None:
-    """#3927: each vulnerability scanner's daily export, started detached (the export outlives the budget)."""
-    from app.services import ctem_scanner_findings
+    """#3927: each vulnerability scanner's daily export, started detached (the export outlives the budget).
+
+    #3976: the daily cryptographic inventory reads of Wiz and CrowdStrike start on the same tick.
+    """
+    from app.services import ctem_crypto_sync, ctem_scanner_findings
 
     if await _paused():
         return
     started = await ctem_scanner_findings.scheduled_pass(deadline)
     if started:
         logger.info("CTEM scanner sync started: %s", started)
+    crypto = await ctem_crypto_sync.scheduled_pass(deadline)
+    if crypto:
+        logger.info("CTEM crypto sync started: %s", crypto)
 
 
 #: The passes, in the order the tick ran them before #2774 (#2821: the refused-signal replay first).

@@ -245,8 +245,17 @@ host stays out, an unreadable store leaves the TLS reading alone.
 
 **Readers**: the daily Tenable scanner sync (`ctem_scanner_findings`) stores
 the components of the same export's certificate, TLS and SSH plugin outputs
-(`tenable_crypto`, open rows only) after its findings are recorded. The Wiz,
-CrowdStrike and Cloudflare readers land in the next slice of #3976.
+(`tenable_crypto`, open rows only) after its findings are recorded. Wiz and
+CrowdStrike are read by their own daily pass (`services/ctem_crypto_sync.py`,
+started on the scanner sync tick, a Redis slot per provider and an hour of
+backoff after a read that did not complete): Wiz with a `graphSearch` on
+`CERTIFICATE` and `ENCRYPTION_KEY` across every project, CrowdStrike with the
+Falcon Exposure Management external assets (`/fem/queries/external-assets/v1`
+then `/fem/entities/external-assets/v1`). Every connected integration of the
+provider not taken off `<provider>:sync` is read with its owner's token, and
+the components are stored once per pass (complete only when every integration
+was read; nothing stored when none was). The Cloudflare reader lands with the
+Cloudflare provider in the closing slice of #3976.
 
 ## 2quater. Read completeness and the pass summary (#1498)
 
