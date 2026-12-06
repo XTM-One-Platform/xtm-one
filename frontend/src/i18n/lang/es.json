@@ -23446,5 +23446,7 @@
   "The user principal name of a user, the display name of a service principal, app registration or group": "El nombre principal de un usuario, el nombre para mostrar de una entidad de servicio, un registro de aplicación o un grupo",
   "Identity: user account, service account, non-human identity (a managed identity or an app registration) or group": "Identidad: cuenta de usuario, cuenta de servicio, identidad no humana (una identidad administrada o un registro de aplicación) o grupo",
   "Very high for a tenant administration role such as Global Administrator, high for any other directory role or a role-assignable group": "Muy alta para un rol de administración del inquilino como Administrador global, alta para cualquier otro rol de directorio o un grupo asignable a roles",
-  "The identity type, the directory roles, the user principal name or app ID, guest, and privileged when a role is held": "El tipo de identidad, los roles de directorio, el nombre principal de usuario o el ID de aplicación, invitado, y privilegiado cuando tiene un rol"
+  "The identity type, the directory roles, the user principal name or app ID, guest, and privileged when a role is held": "El tipo de identidad, los roles de directorio, el nombre principal de usuario o el ID de aplicación, invitado, y privilegiado cuando tiene un rol",
+  "The operating system, the SentinelOne site and group, and inactive when the agent stopped reporting": "El sistema operativo, el sitio y el grupo de SentinelOne, e inactivo cuando el agente dejó de informar",
+  "The installed applications of each agent with their versions": "Las aplicaciones instaladas de cada agente con sus versiones"
 }
