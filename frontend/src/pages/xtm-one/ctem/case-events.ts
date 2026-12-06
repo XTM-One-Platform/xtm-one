@@ -26,6 +26,8 @@ export const CASE_EVENT_LABEL: Readonly<Record<string, string>> = {
   sla_breached: "Escalated: SLA breached",
   // The case sweep found the case waiting on nobody: no gate, no reminder, no activity (#1736).
   stalled: "Stalled: waiting on nobody",
+  // A post-quantum compliance deadline the case covers is at risk or passed (#3975).
+  deadline_risk: "Compliance deadline at risk",
   // How the CVE would be exploited, read from OpenCRQ by triage (CTEM-24-UI, #936).
   exploitation: "Recorded how it would be exploited",
   // The attack-path reach of the affected asset, read from OpenCRQ by triage (CTEM-23-UI, #1289).

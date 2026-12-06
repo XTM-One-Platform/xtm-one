@@ -63,6 +63,8 @@ CASE_SLA_BREACHED = "ctem_case.sla_breached"
 CASE_STALLED = "ctem_case.stalled"
 #: A retarget flagged open decisions filed for the old fixed version (#3882): the case's run refiles them.
 CASE_RETARGETED = "ctem_case.retargeted"
+#: An open post-quantum readiness case covers a requirement whose deadline is at risk or passed (#3975).
+CASE_DEADLINE_AT_RISK = "ctem_case.deadline_at_risk"
 CASE_EVENTS: tuple[str, ...] = (
     CASE_OPENED,
     CASE_REOPENED,
@@ -70,6 +72,7 @@ CASE_EVENTS: tuple[str, ...] = (
     CASE_SLA_BREACHED,
     CASE_STALLED,
     CASE_RETARGETED,
+    CASE_DEADLINE_AT_RISK,
 )
 
 #: SLA per severity when the decision record carries none (dev-docs/ctem-scope-gate.md section 4).
@@ -2601,6 +2604,7 @@ async def sweep(
         "merged": 0,
         "labelled": 0,
         "evidence_waits": 0,
+        "deadline_risks": 0,
     }
     # #2558: every writer that takes several key locks (this sweep, a drain pass, a recompute) holds the
     # vertical's writer lock first, so their key locks never cross; a listener takes one key lock only.
@@ -2660,7 +2664,30 @@ async def sweep(
     from app.services.ctem_case_stall import sweep_stalled
 
     counts["stalled"] = await sweep_stalled(db, events=events, now=now, actor=rules.SYSTEM_ACTOR)
+    # #3975: an open post-quantum readiness case covering a requirement at risk or overdue raises a decision.
+    counts["deadline_risks"] = await _sweep_deadline_risks(db, events=events, now=now)
     return counts
+
+
+async def _sweep_deadline_risks(db: AsyncSession, *, events: PendingEvents | None, now: datetime) -> int:
+    """The post-quantum deadline pass (#3975) in a savepoint: a failure is logged, the rest of the sweep stands."""
+    from app.services import ctem_pqc_compliance as compliance
+
+    pending = PendingEvents() if events is not None else None
+    try:
+        if _is_postgres(db):
+            async with db.begin_nested():
+                raised = await compliance.sweep_deadline_risks(db, events=pending, now=now)
+        else:
+            raised = await compliance.sweep_deadline_risks(db, events=pending, now=now)
+    except Exception:
+        logger.exception("CTEM sweep: the post-quantum deadline pass failed, it runs again at the next tick")
+        return 0
+    if events is not None and pending is not None:
+        events.items.extend(pending.items)
+        events.frames.extend(pending.frames)
+        events.verticals.update(pending.verticals)
+    return raised
 
 
 #: Most open upgrade cases one sweep labels from their signals (#3485).

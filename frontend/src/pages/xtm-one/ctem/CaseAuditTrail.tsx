@@ -13,7 +13,7 @@
  */
 import { useMemo, useState, type ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
-import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
+import { DataTable, rowLinesOf, type DataTableColumn } from "@/components/ui/data-table";
 import { SegmentedFilter } from "@/components/ui/segmented-filter";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { useFormatter } from "@/i18n";
@@ -58,6 +58,12 @@ interface CaseAuditTrailProps {
   /** The text the CSV and the search read for an event's action (plain words). */
   actionText: (row: AuditRow) => string;
   /**
+   * An action the table draws on two lines (a primary line and one secondary line), each cut
+   * with its tooltip; null for a one-line action (UX round 5 on #3981, B2: a compliance deadline
+   * risk keeps its deadline and endpoints visible without hovering).
+   */
+  actionLines?: (row: AuditRow) => [string, string] | null;
+  /**
    * An event's from -> to in words (the labels its action uses, the owner by name, the due
    * date as a date; an ISO date for the CSV), null when it changed nothing it can say.
    */
@@ -80,6 +86,7 @@ export function CaseAuditTrail({
   renderRun,
   actorName,
   actionText,
+  actionLines,
   changeText,
   personName,
   gates,
@@ -167,15 +174,26 @@ export function CaseAuditTrail({
     {
       key: "action",
       header: "Action",
-      // One line, cut with the shared tooltip, its kind's icon before it; the row opens the
+      // One line, cut with the shared tooltip, its kind's icon before it (two lines for an
+      // action that gives `actionLines`, the table then at its two-line height); the row opens the
       // event dialog with everything else (#1679). 16 rem below 6xl so the table fits at
       // 1080, 32 rem above (UX round 2 on #1520, B3).
-      cell: (r) => (
-        <span className="flex max-w-[16rem] items-center gap-1.5 @6xl:max-w-[32rem]">
-          <CaseIcon name={rowIcon(r)} className="text-default-secondary" />
-          <TruncatedText text={actionText(r)} />
-        </span>
-      ),
+      cell: (r) => {
+        const lines = actionLines?.(r) ?? null;
+        return (
+          <span className="flex max-w-[16rem] items-center gap-1.5 @6xl:max-w-[32rem]">
+            <CaseIcon name={rowIcon(r)} className="text-default-secondary" />
+            {lines ? (
+              <span className="flex min-w-0 flex-col" data-testid="ctem-audit-action-lines">
+                <TruncatedText text={lines[0]} />
+                <TruncatedText text={lines[1]} className="content-compact text-default-secondary" />
+              </span>
+            ) : (
+              <TruncatedText text={actionText(r)} />
+            )}
+          </span>
+        );
+      },
       csv: (r) => actionText(r),
     },
     {
@@ -261,6 +279,7 @@ export function CaseAuditTrail({
           rows={shown}
           columns={columns}
           rowKey={(r) => r.key}
+          rowLines={rowLinesOf(shown, (r) => Boolean(actionLines?.(r)))}
           defaultSort={{ key: "at", direction: "desc" }}
           defaultPageSize={25}
           searchFields={(r) => [actorName(r), actionText(r), r.kind === "event" ? r.event.reason : null]}
@@ -280,7 +299,6 @@ export function CaseAuditTrail({
           emptyLabel={t_i18n("Nothing happened on this case yet")}
           emptyContent={emptyBlock}
           rowTestId="ctem-audit-row"
-          rowLines={1}
           onRowClick={setOpened}
         />
       ) : (
@@ -320,14 +338,18 @@ export function CaseAuditTrail({
                   // line opens the event dialog, where the note body, the gate story and the
                   // decision record live.
                   <ol className="relative mt-2 before:absolute before:bottom-4 before:left-4 before:top-4 before:w-px before:bg-[var(--border-elevation-subtle)]">
-                    {group.rows.map((row) => (
+                    {group.rows.map((row) => {
+                      // Two lines for an action that gives `actionLines`, as in the table (UX round 5
+                      // on #3981, B2): the deadline and its endpoints stay visible at 1080.
+                      const lines = actionLines?.(row) ?? null;
+                      return (
                       <li key={row.key} data-testid={row.kind === "run" ? "ctem-case-run" : "ctem-audit-event"}>
                         <button
                           type="button"
                           onClick={() => setOpened(row)}
                           aria-haspopup="dialog"
                           aria-label={t_i18n("Open the details of {action}", { action: actionText(row) })}
-                          className="relative grid h-10 w-full grid-cols-[2rem_minmax(0,1fr)_auto] items-center gap-x-3 rounded-sm text-left content-base transition-colors hover:bg-elevation-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                          className={`relative grid ${lines ? "h-14" : "h-10"} w-full grid-cols-[2rem_minmax(0,1fr)_auto] items-center gap-x-3 rounded-sm text-left content-base transition-colors hover:bg-elevation-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus`}
                           data-testid="ctem-audit-timeline-entry"
                         >
                           <span className="z-[1] flex h-8 w-8 items-center justify-center rounded-full border border-elevation-subtle layer-1 bg-elevation-default">
@@ -335,7 +357,14 @@ export function CaseAuditTrail({
                           </span>
                           <span className="flex min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap">
                             {actorCell(row, true)}
-                            <TruncatedText text={actionText(row)} className="text-default-secondary" />
+                            {lines ? (
+                              <span className="flex min-w-0 flex-col" data-testid="ctem-audit-timeline-action-lines">
+                                <TruncatedText text={lines[0]} className="text-default-secondary" />
+                                <TruncatedText text={lines[1]} className="content-compact text-default-secondary" />
+                              </span>
+                            ) : (
+                              <TruncatedText text={actionText(row)} className="text-default-secondary" />
+                            )}
                           </span>
                           <span className="flex shrink-0 items-center gap-2 whitespace-nowrap">
                             {autonomyBadge(row)}
@@ -343,7 +372,8 @@ export function CaseAuditTrail({
                           </span>
                         </button>
                       </li>
-                    ))}
+                      );
+                    })}
                   </ol>
                 )}
               </section>

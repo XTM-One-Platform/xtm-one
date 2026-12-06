@@ -10,6 +10,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import { api, notFoundIsOrdinary } from "@/lib/api";
 import { REFETCH_INTERVAL_SLOW, type CtemStageKey } from "@/lib/constants";
 import { isNetworkError, retryQuery } from "@/lib/query-outage-policy";
+import { saveBlobAs } from "@/lib/utils";
 
 /**
  * The statuses of a case in lifecycle order (backend models/ctem_case.CASE_STATES, #1503): the
@@ -978,6 +979,70 @@ export function useCtemLoopMeasures() {
     retry: ctemCasesRetry,
     refetchInterval: (query) => ctemCasesPollInterval(query.state.status, query.state.error),
     throwOnError: false,
+  });
+}
+
+/** The status of one post-quantum requirement (#3975), the most urgent first. */
+export type PqcComplianceStatus = "overdue" | "at_risk" | "migrating" | "ready" | "no_data";
+
+/** A readiness group counted against a requirement. */
+interface PqcComplianceGroup {
+  group: string;
+  endpoints: number;
+  case_id: string | null;
+  case_state: string | null;
+  open: boolean;
+}
+
+/** One dated requirement of the post-quantum compliance view (`GET /ctem-cases/pqc-compliance`). */
+export interface PqcComplianceRequirement {
+  key: string;
+  authority: string;
+  title: string;
+  deadline: string;
+  covers: string[];
+  reference: string;
+  milestone?: { date: string; label: string };
+  status: PqcComplianceStatus;
+  days_left: number;
+  open_endpoints: number;
+  accepted_endpoints: number;
+  cleared_endpoints: number;
+  groups: PqcComplianceGroup[];
+  case_ids: string[];
+  /** A group's evidence predates the count this requirement reads: read again on its next change. */
+  partial: boolean;
+}
+
+export interface PqcCompliance {
+  as_of: string;
+  at_risk_days: number;
+  requirements: PqcComplianceRequirement[];
+  counts: Record<PqcComplianceStatus, number>;
+  groups: { total: number; open: number; endpoints: number; unknown: number };
+  measured: Record<string, number>;
+}
+
+/** The post-quantum compliance view (#3975): each requirement, its deadline and its status. */
+export function useCtemPqcCompliance() {
+  return useQuery<PqcCompliance>({
+    queryKey: ["ctem-cases", "pqc-compliance"],
+    queryFn: () => api.get("/ctem-cases/pqc-compliance"),
+    retry: ctemCasesRetry,
+    refetchInterval: (query) => ctemCasesPollInterval(query.state.status, query.state.error),
+    throwOnError: false,
+  });
+}
+
+/** The audit export of the post-quantum compliance view (#3975), saved as a JSON file. */
+export function useExportPqcComplianceEvidence() {
+  return useMutation<{ filename: string }, Error, void>({
+    mutationFn: async () => {
+      const { blob, filename } = await api.download("/ctem-cases/pqc-compliance/evidence");
+      const resolved = filename ?? "pqc-compliance-evidence.json";
+      saveBlobAs(blob, resolved);
+      return { filename: resolved };
+    },
   });
 }
 
