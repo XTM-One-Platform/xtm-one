@@ -7,7 +7,7 @@
  * component when an SBOM gave it), the open cases on it and the primary assets it supports. Administrators import an
  * SBOM (CycloneDX or SPDX JSON) and keep two of its records apart (split, audited).
  */
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { Icon } from "@filigran/design-system";
 import { Button } from "@/components/ui/button";
@@ -53,12 +53,20 @@ export default function CtemAssetDetail() {
   const { isAdmin } = useAuth();
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  // Page and page size both reach the API: a size picked in the table is the request's limit.
-  const [softwarePage, setSoftwarePage] = useState({ index: 0, size: SOFTWARE_PAGE_SIZE });
+  // Page, page size and search all reach the API (#4040): a size picked in the table is the request's limit, and the
+  // table's search box narrows the software on the server (a new search opens at page 0, the table resets it).
+  const [softwarePage, setSoftwarePage] = useState({ index: 0, size: SOFTWARE_PAGE_SIZE, search: "" });
   const { data, isLoading, isError, refetch } = useCanonicalAsset(id, {
     offset: softwarePage.index * softwarePage.size,
     limit: softwarePage.size,
+    q: softwarePage.search,
   });
+  // Every software row before the search, read while nothing narrows: the total chip then reads "n of N".
+  const [softwareAll, setSoftwareAll] = useState<number | undefined>(undefined);
+  const unfilteredTotal = softwarePage.search.trim() ? undefined : data?.software?.total;
+  useEffect(() => {
+    if (unfilteredTotal !== undefined) setSoftwareAll(unfilteredTotal);
+  }, [unfilteredTotal]);
   const cases = useCtemCasesForAsset(data?.name);
   const { data: context } = useOrganizationContext();
   const importSbom = useImportAssetSbom(id);
@@ -240,7 +248,9 @@ export default function CtemAssetDetail() {
 
   const records = data?.records ?? [];
   const software = data?.software;
-  const softwareEmpty = !isLoading && (software?.total ?? 0) === 0;
+  // Empty means nothing is known; a search that matches nothing draws the table's own no-match state instead.
+  const softwareSearching = softwarePage.search.trim() !== "";
+  const softwareEmpty = !isLoading && !softwareSearching && (software?.total ?? 0) === 0;
   const sbomButton = isAdmin && (
     <>
       <input
@@ -376,7 +386,7 @@ export default function CtemAssetDetail() {
       <AssetSection
         id="asset-software"
         title={isRepository ? t_i18n("Dependencies") : t_i18n("Software")}
-        count={software?.total}
+        count={softwareSearching ? softwareAll : software?.total}
         actions={sbomButton}
         empty={softwareEmpty}
         emptyLabel={isRepository ? t_i18n("No dependency known in this repository yet.") : t_i18n("No software known on this asset yet.")}
@@ -388,9 +398,11 @@ export default function CtemAssetDetail() {
           // Each row opens its software's page (#1495 slice 2); a row no rebuild has linked yet opens nothing.
           rowHref={(s) => (s.software_id ? softwarePath(s.software_id) : undefined)}
           server={{ total: software?.total ?? 0 }}
-          onStateChange={(state) => setSoftwarePage({ index: state.page, size: state.pageSize })}
+          onStateChange={(state) => setSoftwarePage({ index: state.page, size: state.pageSize, search: state.search })}
+          totalAll={softwareSearching ? softwareAll : undefined}
+          noResultsLabel={isRepository ? t_i18n("No dependency matches the search.") : t_i18n("No software matches the search.")}
           defaultPageSize={SOFTWARE_PAGE_SIZE}
-          noFilters="One asset's software, paged on the server."
+          noFilters="One asset's software, paged and searched on the server."
           exportName="ctem-asset-software"
           isLoading={isLoading && !data}
           onRetry={() => void refetch()}
