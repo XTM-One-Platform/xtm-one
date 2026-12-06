@@ -68,6 +68,8 @@ class Endpoint:
     kex_class: str
     issues: tuple[str, ...]
     measured: bool = False
+    #: An ECDSA P-256 authority in the presented chain (#3975: the Chrome trust requirement counts it apart).
+    ca_p256: bool = False
 
     @property
     def key(self) -> str:
@@ -77,6 +79,8 @@ class Endpoint:
         out: dict[str, Any] = {"endpoint": self.key, "kex_class": self.kex_class, "issues": list(self.issues)}
         if self.measured:
             out["measured"] = True
+        if self.ca_p256:
+            out["ca_p256"] = True
         return out
 
 
@@ -161,7 +165,8 @@ class ReadinessGroup:
         The vulnerable components join the digest only when there are some, so a group with no
         inventory keeps the fingerprint it had before #3976.
         """
-        text = "|".join(sorted(f"{e.key}={','.join(e.issues)}" for e in self.debt))
+        # #3975: a P-256 authority is marked, so a group recorded before its count was kept records it once.
+        text = "|".join(sorted(f"{e.key}={','.join(e.issues)}{'+ca' if e.ca_p256 else ''}" for e in self.debt))
         vulnerable = self.vulnerable_components
         if vulnerable:
             text += "#" + "|".join(sorted(f"{c.asset_ref}={c.key}" for c in vulnerable))
@@ -219,6 +224,7 @@ class ReadinessGroup:
             "classical_kex": sum(1 for e in debt if CLASSICAL_KEX in e.issues),
             "legacy_tls": sum(1 for e in debt if LEGACY_TLS in e.issues),
             "cert_debt": sum(1 for e in debt if CERT_DEBT in e.issues),
+            "ca_p256": sum(1 for e in debt if e.ca_p256),
             "unknown": [
                 {"endpoint": e.key, "reason": "the source did not state the key exchange"} for e in unknowns[:cap]
             ],
@@ -281,7 +287,11 @@ def rollup(
             kex = measured.get(key)
             issues = issues_of(posture, kex)
             entry = out.setdefault(group, ReadinessGroup(group))
-            entry.endpoints.append(Endpoint(host, port, kex or posture.kex_class, issues, measured=kex is not None))
+            entry.endpoints.append(
+                Endpoint(
+                    host, port, kex or posture.kex_class, issues, measured=kex is not None, ca_p256=posture.ca_p256
+                )
+            )
     for host in sorted(components or {}):
         items = inventory.unique((components or {})[host])
         if items:
