@@ -20351,6 +20351,7 @@
   "Global account closed": "グローバル口座が閉鎖",
   "Finance & Treasury": "財務と資金管理",
   "Expense Management": "経費管理",
+  "Learning Management": "学習管理",
   "Quoting (CPQ)": "見積管理 (CPQ)",
   "Triggers on this Airwallex webhook event. Add a webhook for it in Airwallex > Settings > Developer > Webhooks, pointing to the webhook URL shown below.": "この Airwallex Webhook イベントで起動します。Airwallex > Settings > Developer > Webhooks で、下に表示される Webhook URL を指す Webhook を追加してください。",
   "What you can change on this built-in agent": "この組み込みエージェントで変更できる項目",
