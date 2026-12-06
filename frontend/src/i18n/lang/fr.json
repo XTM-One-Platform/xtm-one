@@ -21205,6 +21205,7 @@
   "The two records are kept apart": "Les deux enregistrements sont gardés séparés",
   "The records were not split": "Les enregistrements n'ont pas été séparés",
   "No open case on this asset.": "Aucun cas ouvert sur cet actif.",
+  "Cryptography": "Cryptographie",
   "Primary assets it supports": "Actifs primaires qu'il soutient",
   "No primary asset names this asset.": "Aucun actif primaire ne cite cet actif.",
   "SBOM file": "Fichier SBOM",
@@ -23412,5 +23413,14 @@
   "Chrome: no ECDSA P-256 certificate authority": "Chrome : aucune autorité de certification ECDSA P-256",
   "NIST IR 8547: quantum-vulnerable algorithms deprecated": "NIST IR 8547 : algorithmes vulnérables au quantique dépréciés",
   "CNSA 2.0: quantum-resistant key exchange": "CNSA 2.0 : échange de clés résistant au quantique",
-  "NIST IR 8547: quantum-vulnerable algorithms disallowed": "NIST IR 8547 : algorithmes vulnérables au quantique interdits"
+  "NIST IR 8547: quantum-vulnerable algorithms disallowed": "NIST IR 8547 : algorithmes vulnérables au quantique interdits",
+  "No cryptographic component known on this asset yet.": "Aucun composant cryptographique connu sur cet actif pour l'instant.",
+  "Quantum-vulnerable": "Vulnérable au quantique",
+  "Quantum-safe": "Résistant au quantique",
+  "Algorithm": "Algorithme",
+  "Certificate": "Certificat",
+  "Protocol": "Protocole",
+  "Component": "Composant",
+  "Quantum": "Quantique",
+  "{count, plural, one {# component a quantum computer would break} other {# components a quantum computer would break}}": "{count, plural, one {# composant qu'un ordinateur quantique casserait} other {# composants qu'un ordinateur quantique casserait}}"
 }
