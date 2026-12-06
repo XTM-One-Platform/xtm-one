@@ -177,10 +177,12 @@ PATH_SOURCES: dict[str, tuple[Source, ...]] = {
         # software) with the version Defender measured, and records only after a Defender asset sync.
         Source("defender", "sync", "The Defender asset sync reads a vulnerability on one of your devices"),
         # #3925: Wiz sources are new after #2436 and mirror no default-on source: off until switched on.
+        # One source for both sides of the findings (UX round 1 on #3969, B1, B2): the Automation Rule
+        # delivery and the 6-hourly read of ``ctem_wiz_findings`` record the same signal, one switch.
         Source(
             "wiz",
             "listener",
-            "A Wiz automation rule reports a vulnerability finding on a cloud workload",
+            "A Wiz automation rule reports, or a read every 6 hours finds, a vulnerability finding on a cloud workload",
             name="vulnerability",
             default_on=False,
         ),
