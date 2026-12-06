@@ -23468,7 +23468,7 @@
   "The installed applications of each agent with their versions": "各エージェントのインストール済みアプリケーションとそのバージョン",
   "Software added to {name}": "{name} にソフトウェアを追加しました",
   "{name} already has this software at this version": "{name} にはこのバージョンのソフトウェアがすでにあります",
-  "Software entered by hand stays on this asset across syncs, until you remove it.": "手動で入力したソフトウェアは、削除するまで同期後もこの資産に残ります。",
+  "Software entered by hand stays on this asset across syncs, until you remove it.": "手動で入力したソフトウェアは、外すまで同期後もこの資産に残ります。",
   "A software entered by hand, or a new one.": "手動で入力したソフトウェア、または新しいソフトウェア。",
   "A software a source reports comes with that source and cannot be added by hand. Type a new one to add it here.": "ソースが報告するソフトウェアはそのソースに属し、手動では追加できません。ここに追加するには新しいソフトウェアを入力してください。",
   "New software": "新しいソフトウェア",
@@ -23485,6 +23485,8 @@
   "Pick a software, or type a new one.": "ソフトウェアを選択するか、新しく入力してください。",
   "Software removed from this asset": "この資産からソフトウェアを削除しました",
   "The software was not removed": "ソフトウェアは削除されませんでした",
-  "Remove {name} from this asset?": "この資産から {name} を削除しますか？",
+  "Remove {name} from this asset?": "この資産から {name} を外しますか？",
+  "Remove from this asset": "外す",
+  "Remove {name} from this asset": "{name} をこの資産から外す",
   "The software entered by hand at this version leaves this asset. The software itself stays in the inventory.": "このバージョンで手動入力したソフトウェアがこの資産から外れます。ソフトウェア自体はインベントリに残ります。"
 }
