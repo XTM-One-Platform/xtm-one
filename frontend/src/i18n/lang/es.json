@@ -21139,7 +21139,6 @@
   "Affected assets": "Activos afectados",
   "Version source: none yet": "Origen de la versión: ninguno por ahora",
   "Not in the inventory": "No está en el inventario",
-  "Product not seen on this asset": "Producto no visto en este activo",
   "Running version": "Versión en uso",
   "Search asset": "Buscar activo",
   "Show fixed assets": "Mostrar activos corregidos",
@@ -21208,6 +21207,9 @@
   "The records were not split": "Los registros no se separaron",
   "No open case on this asset.": "Ningún caso abierto en este activo.",
   "Cryptography": "Criptografía",
+  "No cryptographic component on these assets.": "Ningún componente criptográfico en estos activos.",
+  "No component on these assets is known to be quantum-vulnerable.": "No se conoce ningún componente de estos activos vulnerable a la computación cuántica.",
+  "Cryptographic components": "Componentes criptográficos",
   "Primary assets it supports": "Activos primarios que soporta",
   "No primary asset names this asset.": "Ningún activo primario nombra este activo.",
   "SBOM file": "Archivo SBOM",
@@ -22213,6 +22215,7 @@
   "The CrowdStrike Spotlight sync reads a vulnerability on one of your devices": "La sincronización de CrowdStrike Spotlight lee una vulnerabilidad en uno de sus dispositivos",
   "The SentinelOne sync reads an application vulnerability on one of your devices": "La sincronización de SentinelOne lee una vulnerabilidad de aplicación en uno de sus dispositivos",
   "The Entra ID Protection sync reads a high-risk, compromised or leaked account": "La sincronización de Entra ID Protection lee una cuenta de alto riesgo, comprometida o filtrada",
+  "The SecurityScorecard sync reads a poor or sharply dropping rating of a tracked organization": "La sincronización de SecurityScorecard lee una calificación baja o en fuerte descenso de una organización seguida",
   "The Cloudflare crypto sync reads the TLS settings and certificates of your zones": "La sincronización criptográfica de Cloudflare lee la configuración TLS y los certificados de sus zonas",
   "Open the notifier in {platform}": "Abrir el notificador en {platform}",
   "Open the triggers in {platform}": "Abrir los disparadores en {platform}",
@@ -23460,5 +23463,7 @@
   "Protocol": "Protocolo",
   "Component": "Componente",
   "Quantum": "Cuántica",
-  "{count, plural, one {# component a quantum computer would break} other {# components a quantum computer would break}}": "{count, plural, one {# componente que un ordenador cuántico rompería} other {# componentes que un ordenador cuántico rompería}}"
+  "{count, plural, one {# component a quantum computer would break} other {# components a quantum computer would break}}": "{count, plural, one {# componente que un ordenador cuántico rompería} other {# componentes que un ordenador cuántico rompería}}",
+  "The operating system, the SentinelOne site and group, and inactive when the agent stopped reporting": "El sistema operativo, el sitio y el grupo de SentinelOne, e inactivo cuando el agente dejó de informar",
+  "The installed applications of each agent with their versions": "Las aplicaciones instaladas de cada agente con sus versiones"
 }
