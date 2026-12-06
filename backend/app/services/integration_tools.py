@@ -120,6 +120,7 @@ from app.integrations.providers.intune import build_tools as intune_tools
 from app.integrations.providers.jira import build_tools as jira_tools
 from app.integrations.providers.kubernetes import build_tools as kubernetes_tools
 from app.integrations.providers.kubernetes import encode_ca_segment as kubernetes_ca_segment
+from app.integrations.providers.learnworlds import build_tools as learnworlds_tools
 from app.integrations.providers.letsignit import build_tools as letsignit_tools
 from app.integrations.providers.linkedin import build_tools as linkedin_tools
 from app.integrations.providers.lmstudio import (
@@ -1082,6 +1083,7 @@ PROVIDER_TOOLS = {
     "rydoo": rydoo_tools,
     "workramp": workramp_tools,
     "spendesk": spendesk_tools,
+    "learnworlds": learnworlds_tools,
     "sublime": sublime_tools,
     "proofpoint": proofpoint_tools,
     "servicenow": servicenow_tools,
@@ -3250,6 +3252,28 @@ async def _resolve_token(
                 )
         spendesk_secret = (await reveal_field(integ, "api_key_enc")) or ""
         return spendesk_token_from_config(spendesk_secret, spendesk_extra)
+
+    # --- LearnWorlds (school host, Lw-Client, client credentials or access token) ---
+    # The client secret (or access token) is the API key column; the school
+    # URL, the client id and the credential type live in extra_config. The
+    # provider gets ``school_url||client_id||credential_type||secret``.
+    if provider == "learnworlds":
+        from app.integrations.providers.learnworlds import (
+            token_from_config as learnworlds_token_from_config,
+        )
+
+        learnworlds_extra = {}
+        if integ.extra_config_enc:
+            try:
+                learnworlds_extra = await _reveal_extra(integ)
+            except Exception as exc:
+                logger.warning(
+                    "Failed to decrypt extra_config for '%s' (learnworlds): %s",
+                    integ.name,
+                    format_exception_message(exc),
+                )
+        learnworlds_secret = (await reveal_field(integ, "api_key_enc")) or ""
+        return learnworlds_token_from_config(learnworlds_secret, learnworlds_extra)
 
     # --- CrowdSec (two independent x-api-key credentials) ---
     # The CTI API (cti.api.crowdsec.net) and the Service API

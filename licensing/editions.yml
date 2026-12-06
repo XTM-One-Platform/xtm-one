@@ -737,6 +737,7 @@ ce:
   - backend/app/integrations/providers/aikido  # a connector
   - backend/app/integrations/providers/airwallex  # a connector
   - backend/app/integrations/providers/spendesk  # a connector
+  - backend/app/integrations/providers/learnworlds  # a connector
   - backend/app/integrations/providers/ashby  # a connector
   - backend/app/integrations/providers/quotapath  # a connector
   - backend/app/integrations/providers/crowdsec  # a connector

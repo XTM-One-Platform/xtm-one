@@ -4175,6 +4175,32 @@ async def _test_integration(
             ok, message = False, f"{integration.name} connection failed"
         return {"status": "ok" if ok else "error", "message": message}
 
+    # LearnWorlds signs in on the school's own host (client credentials or an
+    # access token): the secret is in api_key_enc, the school URL, client id
+    # and credential type in extra_config. Validate by counting the courses.
+    if integration.provider == "learnworlds":
+        from app.integrations.providers.learnworlds import (
+            token_from_config as learnworlds_token_from_config,
+        )
+        from app.integrations.providers.learnworlds import (
+            validate_connection as learnworlds_validate,
+        )
+
+        learnworlds_extra: dict[str, object] = {}
+        if integration.extra_config_enc:
+            with suppress(Exception):
+                decrypted = decrypt_json(integration.extra_config_enc)
+                learnworlds_extra = decrypted if isinstance(decrypted, dict) else {}
+        learnworlds_secret = (await reveal_field(integration, "api_key_enc")) or ""
+        try:
+            ok, message = await learnworlds_validate(
+                learnworlds_token_from_config(learnworlds_secret, learnworlds_extra)
+            )
+        except Exception:
+            logger.debug("LearnWorlds connectivity check failed", exc_info=True)
+            ok, message = False, f"{integration.name} connection failed"
+        return {"status": "ok" if ok else "error", "message": message}
+
     # OVHcloud signs each request (application key mode) or mints an OAuth2
     # bearer (service account mode): the secret is in api_key_enc, the rest of
     # the credential in extra_config. Validate with the provider's own read of
