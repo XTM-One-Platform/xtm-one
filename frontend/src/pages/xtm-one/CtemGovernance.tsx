@@ -32,6 +32,7 @@ import { safeExternalUrl } from "@/lib/utils";
 import type { CtemVertical } from "@/types";
 import { CasesInPhaseCard } from "./ctem/CasesInPhaseCard";
 import { CtemPageHeader } from "./ctem/CtemPageHeader";
+import { PqcComplianceCard } from "./ctem/PqcComplianceCard";
 import { HeroCard, HiddenChartValues, NotConfiguredFrame, useRovingMarks } from "./ctem/stage-heroes";
 import { formatTrendDay, historyWindow } from "./ctem/trend-window";
 import {
@@ -443,6 +444,9 @@ export default function CtemGovernance() {
 
       {/* The decisions waiting and the risks accepted on cases (#1621): one full-width row. */}
       <CasesInPhaseCard stage="governance" backTo="/ctem/governance" />
+
+      {/* Post-quantum compliance (#3975): each dated requirement, its status and the evidence export. */}
+      <PqcComplianceCard />
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <HeroCard title={t_i18n("Accepted risks")} testId="ctem-governance-risks">

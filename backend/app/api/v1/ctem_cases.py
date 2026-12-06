@@ -844,6 +844,50 @@ async def put_ctem_case_opening(
     return {**current, "changed": changed, "draining": draining}
 
 
+@router.get("/pqc-compliance")
+async def ctem_pqc_compliance(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Post-quantum compliance (#3975): each dated requirement (CNSA 2.0, NIST IR 8547, NIST SP
+    800-52, Chrome's P-256 authorities) with its status, the open endpoints it covers and the
+    readiness groups and cases behind them, read from the readiness signals and the measured
+    ``tls-pqc`` verdicts. A read: no model call, no write.
+    """
+    _require_xtm_one()
+    from app.services import ctem_pqc_compliance as compliance
+
+    organization_id = await _organization_id(db)
+    reader = await ctem_access.signal_reader(db, user)
+    return compliance.public(await compliance.read(db, organization_id, recorded_by=reader))
+
+
+@router.get("/pqc-compliance/evidence")
+async def ctem_pqc_compliance_evidence(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> Response:
+    """The audit export of the post-quantum compliance view (#3975), as a JSON download: the view,
+    the listed endpoint verdicts of every readiness group, the measured ``tls-pqc`` verdicts and
+    the history of every covering case.
+    """
+    _require_xtm_one()
+    import json
+
+    from app.core.utils import build_content_disposition
+    from app.services import ctem_pqc_compliance as compliance
+
+    organization_id = await _organization_id(db)
+    reader = await ctem_access.signal_reader(db, user)
+    body = await compliance.evidence_export(db, organization_id, recorded_by=reader)
+    stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M")
+    return Response(
+        content=json.dumps(body, indent=2, default=str),
+        media_type="application/json",
+        headers={"Content-Disposition": build_content_disposition(f"pqc-compliance-evidence-{stamp}.json")},
+    )
+
+
 @router.get("/{case_id}")
 async def get_ctem_case(
     case_id: uuid.UUID,
