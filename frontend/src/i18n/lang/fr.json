@@ -21205,6 +21205,7 @@
   "The two records are kept apart": "Les deux enregistrements sont gardés séparés",
   "The records were not split": "Les enregistrements n'ont pas été séparés",
   "No open case on this asset.": "Aucun cas ouvert sur cet actif.",
+  "Cryptography": "Cryptographie",
   "Primary assets it supports": "Actifs primaires qu'il soutient",
   "No primary asset names this asset.": "Aucun actif primaire ne cite cet actif.",
   "SBOM file": "Fichier SBOM",
@@ -23428,5 +23429,14 @@
   "Internet-facing when a LoadBalancer or NodePort service, or one with external IPs, selects the workload's pods, or the node has an external IP": "Exposé sur Internet quand un service LoadBalancer ou NodePort, ou un service avec des IP externes, sélectionne les pods de la charge de travail, ou quand le nœud a une IP externe",
   "The resource kind, the namespace, the cluster and the workload's labels": "Le type de ressource, l’espace de noms, le cluster et les labels de la charge de travail",
   "The node's Azure or Google Cloud instance, from its provider ID, the key the cloud source gives the same machine. An AWS node keeps its EC2 instance ID as a tag": "L’instance Azure ou Google Cloud du nœud, tirée de son provider ID, la clé que la source cloud donne à la même machine. Un nœud AWS garde l’ID de son instance EC2 en tag",
-  "The images each workload runs with their tags, the kubelet and container runtime of each node": "Les images de chaque charge de travail avec leurs tags, le kubelet et le runtime de conteneur de chaque nœud"
+  "The images each workload runs with their tags, the kubelet and container runtime of each node": "Les images de chaque charge de travail avec leurs tags, le kubelet et le runtime de conteneur de chaque nœud",
+  "No cryptographic component known on this asset yet.": "Aucun composant cryptographique connu sur cet actif pour l'instant.",
+  "Quantum-vulnerable": "Vulnérable au quantique",
+  "Quantum-safe": "Résistant au quantique",
+  "Algorithm": "Algorithme",
+  "Certificate": "Certificat",
+  "Protocol": "Protocole",
+  "Component": "Composant",
+  "Quantum": "Quantique",
+  "{count, plural, one {# component a quantum computer would break} other {# components a quantum computer would break}}": "{count, plural, one {# composant qu'un ordinateur quantique casserait} other {# composants qu'un ordinateur quantique casserait}}"
 }
