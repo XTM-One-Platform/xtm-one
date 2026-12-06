@@ -28,7 +28,7 @@ NEW_SOURCES = {
     ("code_flaw", "wiz", "configuration"),
 }
 #: Default-off sources that are not listener deliveries, so they have no listener row (#3929: runZero sync).
-NEW_NON_LISTENER_SOURCES = {("surface_drift", "runzero", "sync")}
+NEW_NON_LISTENER_SOURCES = {("surface_drift", "runzero", "sync"), ("credential_leak", "okta", "sync")}
 
 
 def _match(provider: str, event_key: str, payload: Mapping[str, Any]) -> tuple[listeners.Listener, dict[str, Any]]:

@@ -63,6 +63,7 @@ def test_every_pass_of_the_former_segment_is_listed_in_order() -> None:
         "inventory evaluation",
         "ticketing sync",
         "scanner sync",
+        "okta risk events",
     ]
 
 

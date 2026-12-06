@@ -247,6 +247,22 @@ gap, logged). It is the source `runzero:sync` of path 7, off by default
 (#2436: new, it mirrors no default-on source); never on copilot. Read-only:
 nothing is written to runZero.
 
+An Okta identity at risk (#3929, `ctem_okta_risk_events`): an hourly
+detached read (background pass `okta risk events`) of each connected Okta
+integration's System Log over the last 24 hours, narrowed to
+`user.risk.detect`, `user.risk.change`,
+`user.account.report_suspicious_activity_by_enduser` and
+`security.session.detect_client_roaming`. The newest event per Okta user is
+a path 10 signal (`credential_leak`, lens `world`, subject `identity`: the
+user's login, key `<okta user id>:risk`) through the shared sync recorder,
+with the user id, risk level, detection names and client context in the
+evidence (no credential value: an Okta event carries none). A newest event
+that lowers the risk to `LOW` or `NONE` closes the identity's case members;
+a read that fails or passes 20 pages records and closes nothing. It is the
+source `okta:sync` of path 10, off by default (#2436: new, it mirrors no
+default-on source), one integration taken off it per #2736; never on
+copilot. Read-only: nothing is written to Okta.
+
 A repository dependency known vulnerable in OpenCTI (#1331, slice 4,
 `ctem_dependency_matches`): after a GitHub or GitLab sync is saved, each
 repository's components that carry a PURL and a known version are looked up in

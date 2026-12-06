@@ -22193,6 +22193,7 @@
   "The cases recompute reads a CVE finding on one of your assets": "The cases recompute reads a CVE finding on one of your assets",
   "The Defender asset sync reads a vulnerability on one of your devices": "The Defender asset sync reads a vulnerability on one of your devices",
   "The runZero asset sync finds an asset that no other inventory source knows": "The runZero asset sync finds an asset that no other inventory source knows",
+  "The Okta risk read finds an identity Okta rates at risk": "The Okta risk read finds an identity Okta rates at risk",
   "The Tenable scanner sync reads a vulnerability on one of your scanned assets": "The Tenable scanner sync reads a vulnerability on one of your scanned assets",
   "Open the notifier in {platform}": "Open the notifier in {platform}",
   "Open the triggers in {platform}": "Open the triggers in {platform}",
