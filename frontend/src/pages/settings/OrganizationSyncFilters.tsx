@@ -89,6 +89,9 @@ const FILTER_HELP = {
   asset_query: { helper: "A Cloud Asset Inventory query, for example labels.env:prod. Empty: every resource of the integration's scope.", info: "The query syntax of Cloud Asset Inventory search, applied on top of the resource types." },
   // Vulnerability scanner asset lists (#3928).
   scan_coverage: { helper: "Only assets seen this way. Empty: every asset the scanner lists.", info: "Scanner agent: an agent of the scanner reports the asset. Credentialed scan: a scan logged in to it. Network scan only: found on the network, nothing installed on it." },
+  // Kubernetes (#3928 S3).
+  k8s_type: { helper: "Only these resources. Empty: the cluster, its nodes, workloads and images.", info: "Workloads are the deployments, stateful sets and daemon sets of the cluster. Container images are listed once each, with the namespaces that run them." },
+  namespaces: { helper: "Only these namespaces. Press Enter after each one. Empty: every namespace but kube-system, kube-public and kube-node-lease.", info: "Kubernetes namespace names, as kubectl get namespaces lists them." },
 } as const;
 
 /**
@@ -131,12 +134,24 @@ const SCANNER_FILTER_HELP = {
   last_seen_days: { helper: "Only assets assessed in this window. Empty: any time.", info: "The last time the scanner assessed the asset, by an agent report or a scan." },
 } as const;
 
+/**
+ * The Kubernetes words of a shared filter (#3928 S3): the images a workload runs are its software.
+ * @i18n-keys
+ */
+const KUBERNETES_FILTER_HELP = {
+  skip_software: {
+    helper: "Off: the images each workload runs and each node's kubelet and runtime are read.",
+    info: "The container images with their tags, so a workload links to its image SBOM, and the Kubernetes and container runtime versions of the nodes. On: resources only, faster.",
+  },
+} as const;
+
 /** Source -> the filters it words in its own way; any other filter keeps the shared help. */
 const SOURCE_FILTER_HELP: Partial<Record<ImportSourceKey, Partial<Record<FilterKey, { helper: string; info: string }>>>> = {
   wiz: WIZ_FILTER_HELP,
   tenable: SCANNER_FILTER_HELP,
   qualys: SCANNER_FILTER_HELP,
   rapid7: SCANNER_FILTER_HELP,
+  kubernetes: KUBERNETES_FILTER_HELP,
 };
 
 /** The filters read from the source as a list of values (a picker, never free text). */
@@ -169,13 +184,14 @@ const PICKED: FilterKey[] = [
   "azure_type",
   "gcp_type",
   "scan_coverage",
+  "k8s_type",
 ];
 
 /**
  * The filters whose values the source does not list: typed one by one as chips of a tag input (#3992, form standard: a
  * list is never one text box). Saved as a list; a sync saved before as one text with commas reads back as its chips.
  */
-const TYPED_LIST: FilterKey[] = ["subscription", "regions", "subscriptions"];
+const TYPED_LIST: FilterKey[] = ["subscription", "regions", "subscriptions", "namespaces"];
 
 /** The OpenCTI filters that need the System taxonomy (OpenCTI-Platform/opencti#19943). */
 const TAXONOMY_FILTERS: FilterKey[] = ["category", "subcategory", "criticality", "internet_facing", "environment", "platform"];

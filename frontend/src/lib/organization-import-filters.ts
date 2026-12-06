@@ -65,6 +65,9 @@ export const FILTER_LABELS = {
   asset_query: "Cloud Asset query",
   // Vulnerability scanner asset lists (#3928).
   scan_coverage: "Seen by",
+  // Kubernetes (#3928 S3).
+  k8s_type: "Resource type",
+  namespaces: "Namespaces",
 } as const;
 export type FilterKey = keyof typeof FILTER_LABELS;
 
@@ -177,6 +180,14 @@ const SCAN_COVERAGE_LABELS = {
   unauthenticated: "Network scan only",
 } as const;
 
+/** The Kubernetes resources a sync may read (#3928 S3). @i18n-keys */
+const K8S_TYPE_LABELS = {
+  cluster: "The cluster",
+  node: "Nodes",
+  workload: "Workloads",
+  image: "Container images",
+} as const;
+
 /** The filters whose values are ids of the source (labels, markings, authors, groups, tags, PIRs, tenant): counted, never printed. */
 const ID_FILTERS: ReadonlySet<string> = new Set(["labels", "markings", "created_by", "creator", "asset_groups", "tags", "pir_ids", "tenant_id"]);
 
@@ -213,6 +224,7 @@ export function filterValueLabel(t: Translate, key: string, value: string): stri
   if (key === "resource_type" && value in RESOURCE_TYPE_LABELS) return t(RESOURCE_TYPE_LABELS[value as keyof typeof RESOURCE_TYPE_LABELS]);
   if (key === "azure_type" && value in AZURE_TYPE_LABELS) return t(AZURE_TYPE_LABELS[value as keyof typeof AZURE_TYPE_LABELS]);
   if (key === "gcp_type" && value in GCP_TYPE_LABELS) return t(GCP_TYPE_LABELS[value as keyof typeof GCP_TYPE_LABELS]);
+  if (key === "k8s_type" && value in K8S_TYPE_LABELS) return t(K8S_TYPE_LABELS[value as keyof typeof K8S_TYPE_LABELS]);
   if (key === "scan_coverage" && value in SCAN_COVERAGE_LABELS) return t(SCAN_COVERAGE_LABELS[value as keyof typeof SCAN_COVERAGE_LABELS]);
   if (key === "last_seen_days" && /^\d+$/.test(value)) return t("{count, plural, one {Within # day} other {Within # days}}", { count: Number(value) });
   if (key in SWITCH_VALUE_LABELS) return t(SWITCH_VALUE_LABELS[key as keyof typeof SWITCH_VALUE_LABELS]);
