@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { VideoPreviewPicturePiece, VideoPreviewSoundtrack } from "@/types";
 
-import { evictionCut, nextStreamSlots, piecesAhead, promoteStream, rangesHold, soundRestart, streamProblem, streamReady } from "./one-stream";
+import { evictionCut, nextStreamSlots, pieceShift, piecesAhead, promoteStream, rangesHold, soundRestart, streamProblem, streamReady } from "./one-stream";
 
 const piece = (scene: string, from: number, to: number, over: Partial<VideoPreviewPicturePiece> = {}): VideoPreviewPicturePiece => ({
   scene_id: scene,
@@ -156,5 +156,25 @@ describe("soundRestart", () => {
     expect(soundRestart(ranges([]), 0, 0, false)).toBe(false);
     // The first chunk is still being parsed: nothing buffered yet, the track not all read.
     expect(soundRestart(ranges([]), 0, 262_144, false)).toBe(false);
+    // The track's first sample a few hundredths in (the encoder's priming) is not an eviction.
+    expect(soundRestart(ranges([[0.07, 20]]), 0, 262_144, false)).toBe(false);
+  });
+});
+
+describe("pieceShift", () => {
+  it("measures how late a piece landed (#3507: a hole at every scene join)", () => {
+    // The replay of 6 Dec 2026: the first piece at 0.07, the second at 8.47 for a join at 8.4.
+    expect(pieceShift(ranges([[0.07, 8.37]]), 0, 8.4)).toBeCloseTo(0.07);
+    expect(pieceShift(ranges([[0.07, 8.37], [8.47, 21.87]]), 8.4, 21.89)).toBeCloseTo(0.07);
+  });
+
+  it("says 0 once the piece starts where it plays, or joins the piece before", () => {
+    expect(pieceShift(ranges([[0, 8.4]]), 0, 8.4)).toBe(0);
+    expect(pieceShift(ranges([[0, 21.89]]), 8.4, 21.89)).toBe(0);
+  });
+
+  it("ignores a range that is not this piece's late start", () => {
+    expect(pieceShift(ranges([[3, 8.4]]), 0, 8.4)).toBe(0);
+    expect(pieceShift(ranges([]), 0, 8.4)).toBe(0);
   });
 });
