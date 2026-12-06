@@ -23515,5 +23515,12 @@
   "The software entered by hand at this version leaves this asset. The software itself stays in the inventory.": "Le logiciel saisi à la main dans cette version quitte cet actif. Le logiciel lui-même reste dans l’inventaire.",
   "The software runZero fingerprinted on each asset, with its version and CPE": "Les logiciels que runZero a identifiés sur chaque actif, avec leur version et leur CPE",
   "Off: the software runZero fingerprinted on each asset is read.": "Désactivé : les logiciels que runZero a identifiés sur chaque actif sont lus.",
-  "The software runZero identified on each asset from its scans, with its version and CPE when it gives one. On: assets only, faster.": "Les logiciels que runZero a identifiés sur chaque actif lors de ses scans, avec leur version et leur CPE quand il les donne. Activé : actifs seulement, plus rapide."
+  "The software runZero identified on each asset from its scans, with its version and CPE when it gives one. On: assets only, faster.": "Les logiciels que runZero a identifiés sur chaque actif lors de ses scans, avec leur version et leur CPE quand il les donne. Activé : actifs seulement, plus rapide.",
+  "Code repository for a project imported from a code host, Container image for a registry or container scan": "Dépôt de code pour un projet importé d’un hébergeur de code, Image de conteneur pour un registre ou un scan de conteneur",
+  "The Snyk org, the project origin and type, the default branch, and inactive when every project is deactivated": "L’org Snyk, l’origine et le type du projet, la branche par défaut, et inactive quand tous les projets sont désactivés",
+  "The Snyk target: the manifests of one repository or image fold into one asset": "La cible Snyk : les manifestes d’un même dépôt ou d’une même image forment un seul actif",
+  "The repository on GitHub, GitLab or Bitbucket, so it merges with the code host's row": "Le dépôt sur GitHub, GitLab ou Bitbucket, pour qu’il fusionne avec la ligne de l’hébergeur de code",
+  "The project SBOM (CycloneDX) of each manifest: name, version, PURL": "Le SBOM du projet (CycloneDX) de chaque manifeste : nom, version, PURL",
+  "Off: the SBOM of each monitored project is read.": "Désactivé : le SBOM de chaque projet surveillé est lu.",
+  "The packages Snyk found in each manifest or image, with their versions and PURLs. On: repositories and images only, faster.": "Les paquets que Snyk a trouvés dans chaque manifeste ou image, avec leurs versions et PURL. Activé : dépôts et images seulement, plus rapide."
 }
