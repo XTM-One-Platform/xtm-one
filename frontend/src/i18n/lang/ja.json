@@ -20913,6 +20913,7 @@
   "On the fixed version or later": "修正バージョン以降",
   "Cannot be compared": "比較不可",
   "SBOM": "SBOM",
+  "CBOM": "CBOM",
   "Entered by hand": "手入力",
   "{added} added, {updated} updated, {removed} removed": "追加 {added}、更新 {updated}、削除 {removed}",
   "View history": "履歴を表示",
@@ -21119,6 +21120,7 @@
   "The two records are kept apart": "2つのレコードは分けたままになります",
   "The records were not split": "レコードは分割されませんでした",
   "No open case on this asset.": "この資産に未解決のケースはありません。",
+  "Cryptography": "暗号",
   "Primary assets it supports": "支えている主要資産",
   "No primary asset names this asset.": "この資産を指定している主要資産はありません。",
   "SBOM file": "SBOMファイル",
@@ -23446,5 +23448,14 @@
   "The user principal name of a user, the display name of a service principal, app registration or group": "ユーザーのユーザー プリンシパル名、サービス プリンシパル、アプリの登録、グループの表示名",
   "Identity: user account, service account, non-human identity (a managed identity or an app registration) or group": "ID: ユーザー アカウント、サービス アカウント、非人間 ID (マネージド ID またはアプリの登録)、グループ",
   "Very high for a tenant administration role such as Global Administrator, high for any other directory role or a role-assignable group": "グローバル管理者などのテナント管理ロールは非常に高、その他のディレクトリ ロールまたはロール割り当て可能なグループは高",
-  "The identity type, the directory roles, the user principal name or app ID, guest, and privileged when a role is held": "ID の種類、ディレクトリ ロール、ユーザー プリンシパル名またはアプリ ID、ゲスト、ロールを持つ場合は特権"
+  "The identity type, the directory roles, the user principal name or app ID, guest, and privileged when a role is held": "ID の種類、ディレクトリ ロール、ユーザー プリンシパル名またはアプリ ID、ゲスト、ロールを持つ場合は特権",
+  "No cryptographic component known on this asset yet.": "この資産で把握されている暗号コンポーネントはまだありません。",
+  "Quantum-vulnerable": "量子脆弱",
+  "Quantum-safe": "量子耐性",
+  "Algorithm": "アルゴリズム",
+  "Certificate": "証明書",
+  "Protocol": "プロトコル",
+  "Component": "コンポーネント",
+  "Quantum": "量子",
+  "{count, plural, one {# component a quantum computer would break} other {# components a quantum computer would break}}": "{count, plural, other {量子コンピューターが破る可能性のあるコンポーネント：#}}"
 }
