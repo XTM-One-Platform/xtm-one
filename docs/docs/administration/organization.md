@@ -203,8 +203,9 @@ The draft is a proposal, never a save. In **Settings > Organization**, open **Dr
 |---|---|---|
 | Assets | OpenCTI | labels, markings, author, creator, category, subcategory, criticality, exposure, environment, platform, created on or after |
 | Assets | OpenAEV | asset groups, tags, category, subcategory, criticality, platform |
+| Assets | Wiz (virtual machines, containers, container images, Kubernetes clusters, serverless functions, buckets and databases, with the technologies Wiz detected on each as software) | resource type, cloud platform, cloud accounts, Wiz project, skip software |
 | Asset groups | OpenAEV | tags, name contains |
-| Asset groups | Microsoft Intune (Entra device groups), Tanium (computer groups), CrowdStrike Falcon (host groups), ServiceNow (business services) | name contains |
+| Asset groups | Microsoft Intune (Entra device groups), Tanium (computer groups), CrowdStrike Falcon (host groups), ServiceNow (business services), Wiz (projects, with their resources as members) | name contains |
 | Software | OpenAEV | security platform type |
 | Primary assets | OpenCRQ | lowest criticality, tenant |
 | PIRs | OpenCTI | the PIRs to import |

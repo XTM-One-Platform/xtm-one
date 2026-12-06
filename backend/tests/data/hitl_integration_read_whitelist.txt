@@ -682,6 +682,9 @@ fortisiem:list_fortisiem_devices
 fortisiem:list_fortisiem_incidents
 fortisiem:list_fortisiem_lookup_tables
 fortisiem:list_fortisiem_watchlists
+gcp_cloud:list_gcp_projects
+gcp_cloud:search_gcp_iam_policies
+gcp_cloud:search_gcp_resources
 gemini:list_gemini_models
 gemini:query_gemini
 gemini:query_gemini_grounded

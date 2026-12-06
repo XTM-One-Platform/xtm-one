@@ -83,6 +83,9 @@ const FILTER_HELP = {
   // Azure native resources (#3928).
   azure_type: { helper: "Only these resource types. Empty: every type listed.", info: "The Azure resources read as assets: virtual machines, databases, load balancers, App Service and Function apps, AKS clusters and storage accounts." },
   subscriptions: { helper: "Only these subscription IDs, separated by commas. Empty: every subscription the app registration reads.", info: "The Azure subscription IDs, from the Subscriptions page of the Azure portal." },
+  // Google Cloud native resources (#3928).
+  gcp_type: { helper: "Only these resource types. Empty: every type listed.", info: "The Google Cloud resources read as assets: Compute Engine instances, Cloud SQL instances, GKE clusters, Cloud Run services, Cloud Functions, load balancer forwarding rules and Cloud Storage buckets." },
+  asset_query: { helper: "A Cloud Asset Inventory query, for example labels.env:prod. Empty: every resource of the integration's scope.", info: "The query syntax of Cloud Asset Inventory search, applied on top of the resource types." },
 } as const;
 
 /**
@@ -99,6 +102,21 @@ const OUTBOUND_FILTER_HELP = {
 } as const;
 
 const OUTBOUND_HELP_BY_KEY: Partial<Record<FilterKey, { helper: string; info: string }>> = OUTBOUND_FILTER_HELP;
+
+/**
+ * The Wiz words of a shared filter (#3925, UX advisory A1 on #3938): Wiz reads the technologies detected on cloud
+ * workloads, not the applications installed on endpoints.
+ * @i18n-keys
+ */
+const WIZ_FILTER_HELP = {
+  skip_software: {
+    helper: "Off: the technologies Wiz detected on each workload are read.",
+    info: "The technologies Wiz detected on each cloud workload, with their versions when Wiz gives one. On: workloads only, faster.",
+  },
+} as const;
+
+/** Source -> the filters it words in its own way; any other filter keeps the shared help. */
+const SOURCE_FILTER_HELP: Partial<Record<ImportSourceKey, Partial<Record<FilterKey, { helper: string; info: string }>>>> = { wiz: WIZ_FILTER_HELP };
 
 /** The filters read from the source as a list of values (a picker, never free text). */
 const PICKED: FilterKey[] = [
@@ -128,6 +146,7 @@ const PICKED: FilterKey[] = [
   "cloud_platform",
   "resource_type",
   "azure_type",
+  "gcp_type",
 ];
 
 /** The OpenCTI filters that need the System taxonomy (OpenCTI-Platform/opencti#19943). */
@@ -201,7 +220,8 @@ export function SyncFilterFields({ section, source, direction, filters, onChange
     return t_i18n("{platform} did not list these values. Try again in a moment.", { platform });
   };
 
-  const help = (key: FilterKey) => (outbound ? (OUTBOUND_HELP_BY_KEY[key] ?? FILTER_HELP[key]) : FILTER_HELP[key]);
+  const help = (key: FilterKey) =>
+    outbound ? (OUTBOUND_HELP_BY_KEY[key] ?? FILTER_HELP[key]) : ((source ? SOURCE_FILTER_HELP[source]?.[key] : undefined) ?? FILTER_HELP[key]);
 
   const filterControl = (key: FilterKey) => {
     const id = `org-import-filter-${key}`;
@@ -213,8 +233,8 @@ export function SyncFilterFields({ section, source, direction, filters, onChange
           key={key}
           id={id}
           label={t_i18n(FILTER_LABELS[key])}
-          helper={t_i18n(FILTER_HELP[key].helper)}
-          info={t_i18n(FILTER_HELP[key].info)}
+          helper={t_i18n(help(key).helper)}
+          info={t_i18n(help(key).info)}
           checked={filters[key] === "true"}
           onCheckedChange={(checked) => setFilter(key, checked ? "true" : "")}
         />

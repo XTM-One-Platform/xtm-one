@@ -493,7 +493,9 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
     "platform.release.deployed": {
         "description": (
             "A new build of the platform was first seen serving (once per build, whatever the number of "
-            "pods): wait for a deployment on it instead of polling the release history. Platform-wide: "
+            "pods): wait for a deployment on it instead of polling the release history. Payload adds "
+            "covered_builds (builds first seen since the previous release and never released) and "
+            "still_seen_builds (older builds still answering at the release). Platform-wide: "
             "heard by every subscriber whatever its scope."
         ),
         "filter_keys": _RELEASE_KEYS,

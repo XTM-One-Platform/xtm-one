@@ -276,10 +276,16 @@ def component(
     certificate: str = "",
     location: str = "",
     quantum_vulnerable: str | None = None,
+    keep_case: bool = False,
 ) -> CryptoComponent | None:
-    """A component with its quantum vulnerability read from its name, ``None`` without a name or asset."""
+    """A component with its quantum vulnerability read from its name, ``None`` without a name or asset.
+
+    The asset ref is a host name, lower-cased with no trailing dot, unless *keep_case*: a cloud
+    resource id (an ARN, an Azure or GCP resource id) is case-sensitive and kept as written.
+    """
     label = _text(name)
-    ref = _text(asset_ref, 300).lower().rstrip(".")
+    raw_ref = _text(asset_ref, 300)
+    ref = raw_ref if keep_case else raw_ref.lower().rstrip(".")
     if not label or not ref:
         return None
     if quantum_vulnerable is None:
@@ -531,6 +537,145 @@ def from_cloudflare(zone: Any, settings: Any, certificate_packs: Any = None) -> 
                     signature,
                     certificate=", ".join(hosts)[:300] or name,
                     location="edge",
+                )
+            )
+    return unique(out)
+
+
+# ── Wiz certificates and keys ───────────────────────────────────────────────
+
+#: Wiz graph entity types that state cryptography: certificates (TLS, ACM, Key Vault) and managed keys (KMS).
+WIZ_CERTIFICATE_TYPES = frozenset({"CERTIFICATE"})
+WIZ_KEY_TYPES = frozenset({"ENCRYPTION_KEY"})
+WIZ_CRYPTO_TYPES: tuple[str, ...] = (*sorted(WIZ_CERTIFICATE_TYPES), *sorted(WIZ_KEY_TYPES))
+
+
+def _first(props: Mapping[str, Any], *keys: str) -> str:
+    for key in keys:
+        value = props.get(key)
+        value = value[0] if isinstance(value, list) and value else value
+        if _text(value):
+            return _text(value, 300)
+    return ""
+
+
+def _key_spec_size(spec: str) -> int:
+    """``2048`` for ``RSA_2048``, ``256`` for ``ECC_NIST_P256`` (0 when the spec states none)."""
+    found = re.search(r"(\d{3,5})\s*$", spec)
+    return int(found.group(1)) if found else 0
+
+
+def from_wiz(entity: Any) -> list[CryptoComponent]:
+    """The component one Wiz graph entity of a crypto type states (pure).
+
+    ``CERTIFICATE`` and ``ENCRYPTION_KEY`` are not inventory rows (they are outside
+    ``organization_context_wiz.ENTITY_TAXONOMY``, so no row carries their ``cloud_resource_id``). The
+    asset ref is the entity's own key, as ``organization_context_wiz.resource_key`` writes it: the
+    cloud's id (``providerUniqueId`` or ``externalId``, case kept) else ``wiz:<graph id>``, never its
+    name. The join to an inventory asset is made when the components are stored: the resource the
+    entity is attached to when Wiz states one, else, for a certificate, its domain names
+    (``certificate``) matched against the asset names. An entity with neither an id nor a graph id
+    gives nothing. A certificate reads its key and signature algorithms; a managed key reads its key
+    spec (``RSA_2048``, ``ECC_NIST_P256``, ``SYMMETRIC_DEFAULT``), a symmetric spec being ``no``.
+    """
+    from app.services.organization_context_wiz import resource_key
+
+    entity = obj(entity)
+    entity_type = str(entity.get("type") or "").upper()
+    props = obj(entity.get("properties"))
+    name = _text(entity.get("name"), 300) or _first(props, "name")
+    if entity_type not in WIZ_CRYPTO_TYPES:
+        return []
+    if not (_first(props, "providerUniqueId", "externalId") or _text(entity.get("id"))):
+        return []
+    ref = resource_key(entity)
+    region = _first(props, "region")
+    if entity_type in WIZ_CERTIFICATE_TYPES:
+        key_algorithm = _first(props, "keyAlgorithm", "publicKeyAlgorithm", "keyType")
+        signature = _first(props, "signatureAlgorithm")
+        label = key_algorithm or signature
+        if not label:
+            return []
+        subject = _first(props, "subject", "commonName", "domainName", "subjectAlternativeNames") or name
+        return unique(
+            [
+                component(
+                    "wiz",
+                    ref,
+                    CERTIFICATE,
+                    label,
+                    key_size=_int(_first(props, "keySize", "keyLength")),
+                    certificate=subject,
+                    location=region,
+                    quantum_vulnerable=quantum_vulnerability(f"{key_algorithm} {signature}"),
+                    keep_case=True,
+                )
+            ]
+        )
+    if entity_type in WIZ_KEY_TYPES:
+        spec = _first(props, "keySpec", "keyType", "algorithm", "customerMasterKeySpec")
+        if not spec:
+            return []
+        verdict = QV_NO if spec.upper().startswith(("SYMMETRIC", "HMAC", "AES")) else quantum_vulnerability(spec)
+        size = _int(_first(props, "keySize")) or _key_spec_size(spec)
+        return unique(
+            [
+                component(
+                    "wiz", ref, KEY, spec, key_size=size, location=region, quantum_vulnerable=verdict, keep_case=True
+                )
+            ]
+        )
+    return []
+
+
+# ── CrowdStrike Falcon external assets ──────────────────────────────────────
+
+
+def crowdstrike_asset_ref(asset: Mapping[str, Any]) -> str:
+    """The name of a Falcon external asset: its FQDN, else its address, else its id."""
+    dns = obj(asset.get("dns_domain"))
+    for value in (dns.get("fqdn"), asset.get("fqdn"), asset.get("ip"), asset.get("ip_address"), asset.get("id")):
+        if _text(value):
+            return _text(value, 300)
+    return ""
+
+
+def from_crowdstrike(asset: Any) -> list[CryptoComponent]:
+    """The TLS cryptography one Falcon external asset states on its services (pure).
+
+    Per service (``services`` list): the TLS version and the negotiated cipher, and the certificate
+    (``certificate`` / ``tls_certificate``: subject, public key algorithm and size, signature).
+    """
+    asset = obj(asset)
+    ref = crowdstrike_asset_ref(asset)
+    if not ref:
+        return []
+    out: list[CryptoComponent | None] = []
+    for service in _list(asset.get("services")):
+        service = obj(service)
+        port = service.get("port")
+        location = f"{port}/{str(service.get('transport') or 'tcp').lower()}" if port else ""
+        tls = obj(service.get("tls"))
+        label = protocol_label(tls.get("version") or service.get("tls_version"))
+        if label:
+            out.append(component("crowdstrike", ref, PROTOCOL, label, protocol=label, location=location))
+        cipher = _text(tls.get("cipher") or tls.get("cipher_suite"))
+        if cipher:
+            out.append(component("crowdstrike", ref, ALGORITHM, cipher, protocol=label, location=location))
+        cert = obj(service.get("certificate") or service.get("tls_certificate") or tls.get("certificate"))
+        key_algorithm = _first(cert, "public_key_algorithm", "key_algorithm")
+        signature = _first(cert, "signature_algorithm")
+        if key_algorithm or signature:
+            out.append(
+                component(
+                    "crowdstrike",
+                    ref,
+                    CERTIFICATE,
+                    key_algorithm or signature,
+                    key_size=_int(_first(cert, "public_key_size", "key_size")),
+                    certificate=_first(cert, "subject", "subject_cn", "common_name"),
+                    location=location,
+                    quantum_vulnerable=quantum_vulnerability(f"{key_algorithm} {signature}"),
                 )
             )
     return unique(out)
