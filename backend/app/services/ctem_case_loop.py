@@ -2499,7 +2499,12 @@ async def close_first_measured(
 
 
 async def merge_first_measurement_cases(
-    db: AsyncSession, *, vertical: str, events: PendingEvents | None, now: datetime | None = None
+    db: AsyncSession,
+    *,
+    vertical: str,
+    events: PendingEvents | None,
+    now: datetime | None = None,
+    deadline: float | None = None,
 ) -> int:
     """Fold every open per-asset first-measurement case into its group's roll-up case (#3202); how many folded.
 
@@ -2571,6 +2576,9 @@ async def merge_first_measurement_cases(
         by_group.setdefault((case.organization_id, group_of[case.id]), []).append(case)
     merged = 0
     for (organization_id, group), cases in by_group.items():
+        if _past_deadline(deadline):
+            # #4094: the groups left wait for the next sweep.
+            break
         key = first_measurement_key(group)
         cases.sort(key=lambda c: (rules.as_utc(c.created_at) or datetime.max.replace(tzinfo=UTC), str(c.id)))
         survivor = roll_ups.get((organization_id, key))
@@ -2704,7 +2712,8 @@ async def sweep(
     async def _retired() -> None:
         # ctem-autoresolve-archived-asset: a case on an asset the inventory archived or removed closes, its
         # decisions cancelled, before the SLA pass escalates it.
-        counts["retired"] = await close_retired_asset_cases(db, events=events, now=now)
+        # #4094: bounded by the step's deadline, like the declared step.
+        counts["retired"] = await close_retired_asset_cases(db, events=events, now=now, deadline=step_deadline[0])
 
     async def _declared() -> None:
         # #4026: a drift case on a host the inventory declares since closes (or proposes its close to its gate).
@@ -2742,9 +2751,14 @@ async def sweep(
 
     async def _merge() -> None:
         if await _writer():
-            counts["merged"] = await merge_open_duplicates(db, vertical=vertical, events=events, now=now)
+            # #4094: both merges stop before the next group past the step's deadline.
+            counts["merged"] = await merge_open_duplicates(
+                db, vertical=vertical, events=events, now=now, deadline=step_deadline[0]
+            )
             # #3202: the per-asset first-measurement cases opened before the roll-up join their group's case.
-            counts["merged"] += await merge_first_measurement_cases(db, vertical=vertical, events=events, now=now)
+            counts["merged"] += await merge_first_measurement_cases(
+                db, vertical=vertical, events=events, now=now, deadline=step_deadline[0]
+            )
 
     async def _labels() -> None:
         counts["labelled"] = await backfill_product_labels(db)
@@ -2784,7 +2798,9 @@ async def sweep(
         for step in steps.values():
             await step()
         return counts
-    order = await _sweep_order(vertical)
+    order, stale, skipped = await _sweep_order(vertical)
+    if skipped is not None:
+        counts["skipped_step"] = skipped
     for position, index in enumerate(order):
         at = time.monotonic()
         # #4084: a step forced past the deadline (min_steps) gets a short floor of its own, so a step that
@@ -2802,7 +2818,8 @@ async def sweep(
                 len(order),
             )
             return counts
-        await _write_sweep_step(index, "running", vertical)
+        # #4094: the stale step run again is marked so, so a second cancellation inside it skips it next time.
+        await _write_sweep_step(index, STEP_RUNNING_AGAIN if index == stale else "running", vertical)
         await steps[SWEEP_STEPS[index]]()
         await db.commit()
         await publish_pending(events)
@@ -2829,20 +2846,27 @@ SWEEP_STEPS = (
 #: #4084: the time a step forced past the sweep's deadline (``min_steps``) may still spend, for the steps
 #: that read a deadline; well under the pass grace (ctem_background_passes.PASS_GRACE_SECONDS).
 FORCED_STEP_SECONDS = 5.0
-#: #4063: the cursor of a sweep stopped at its deadline (``<vertical>`` field: ``<index>:next`` or ``<index>:running``).
+#: #4094: the cursor state of a stale step run again: cancelled inside it once more, it is skipped next time.
+STEP_RUNNING_AGAIN = "running-again"
+#: #4063: the cursor of a sweep stopped at its deadline (``<vertical>`` field: ``<index>:next``, ``<index>:running``
+#: or ``<index>:running-again``).
 SWEEP_STEP_KEY = "ctem:cases:sweep-step:{vertical}"
 #: How long a cursor is kept: past it the next sweep starts from the first step.
 SWEEP_STEP_SECONDS = 6 * 3600
 
 
-async def _sweep_order(vertical: str) -> list[int]:
+async def _sweep_order(vertical: str) -> tuple[list[int], int | None, int | None]:
     """#4063: the step indexes the sweep runs, from the cursor's step round to the one before it.
 
     A step left ``running`` (its sweep was cancelled inside it) is moved to the end, so the other
-    steps run first. Without Redis or a cursor: every step from the first.
+    steps run first. A step left ``running-again`` (#4094: cancelled inside it on two sweeps in a
+    row) is skipped this time, so the other steps complete and the cursor clears; the next sweep
+    runs it again from the start. Without Redis or a cursor: every step from the first.
+
+    Answers the order, the stale step run again last (``None`` when none) and the skipped step.
     """
     count = len(SWEEP_STEPS)
-    start, stale = 0, None
+    start, stale, skipped = 0, None, None
     try:
         from app.core.redis import redis_client
 
@@ -2856,6 +2880,8 @@ async def _sweep_order(vertical: str) -> list[int]:
                 start = index
                 if state == "running":
                     stale = index
+                elif state == STEP_RUNNING_AGAIN:
+                    skipped = index
     except Exception:
         logger.debug("CTEM sweep cursor unreadable; the sweep starts from its first step", exc_info=True)
     order = [(start + offset) % count for offset in range(count)]
@@ -2866,7 +2892,20 @@ async def _sweep_order(vertical: str) -> list[int]:
             SWEEP_STEPS[stale],
         )
         order = [*order[1:], stale]
-    return order
+    if skipped is not None:
+        logger.warning(
+            "CTEM sweep of %s: step '%s' was cancelled inside it on two sweeps in a row; it is skipped this time "
+            "and the next sweep runs it again",
+            vertical,
+            SWEEP_STEPS[skipped],
+        )
+        order = [i for i in order if i != skipped]
+    return order, stale, skipped
+
+
+def _past_deadline(deadline: float | None) -> bool:
+    """#4094: whether a step's ``time.monotonic()`` deadline has passed (``None``: never)."""
+    return deadline is not None and time.monotonic() >= deadline
 
 
 async def _write_sweep_step(index: int, state: str, vertical: str = "cyber") -> None:
@@ -3070,7 +3109,12 @@ def duplicate_groups(cases: list[Any]) -> list[list[Any]]:
 
 
 async def merge_open_duplicates(
-    db: AsyncSession, *, vertical: str, events: PendingEvents | None, now: datetime | None = None
+    db: AsyncSession,
+    *,
+    vertical: str,
+    events: PendingEvents | None,
+    now: datetime | None = None,
+    deadline: float | None = None,
 ) -> int:
     """Fold every open case of a fix another open case already holds into the oldest one; how many folded (#2558).
 
@@ -3099,6 +3143,9 @@ async def merge_open_duplicates(
     merged = 0
     for organization_id, cases in by_org.items():
         for group in duplicate_groups(cases):
+            if _past_deadline(deadline):
+                # #4094: the groups left wait for the next sweep.
+                return merged
             survivor, others = group[0], group[1:]
             try:
                 async with db.begin_nested():
