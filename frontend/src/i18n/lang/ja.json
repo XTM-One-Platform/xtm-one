@@ -23334,5 +23334,21 @@
   "Internet-facing when the load balancer has a public front end or the app answers publicly; no when public network access is disabled": "ロードバランサーにパブリック フロントエンドがあるか、アプリが公開で応答する場合はインターネット公開。パブリック ネットワーク アクセスが無効な場合は非公開",
   "The resource type, region, subscription, resource group and the resource's Azure tags": "リソースの種類、リージョン、サブスクリプション、リソース グループ、リソースの Azure タグ",
   "The Azure resource ID, the key Wiz gives the same resource": "Azure リソース ID (Wiz が同じリソースに付けるキー)",
-  "The database engine with its version": "データベース エンジンとそのバージョン"
+  "The database engine with its version": "データベース エンジンとそのバージョン",
+  "Post-quantum compliance": "耐量子コンプライアンス",
+  "Each dated requirement against the TLS endpoints the readiness pass read: a requirement is at risk when open debt remains within a year of its deadline": "準備状況パスが読み取った TLS エンドポイントに対する各期限付き要件: 期限まで 1 年以内に未解決の負債が残る要件はリスクありとなります",
+  "Export evidence": "証跡をエクスポート",
+  "Evidence exported": "証跡をエクスポートしました",
+  "The post-quantum compliance could not be read": "耐量子コンプライアンスを読み取れませんでした",
+  "No TLS endpoint read yet: the requirements are judged after the first post-quantum readiness pass": "TLS エンドポイントはまだ読み取られていません: 要件は最初の耐量子準備状況パスの後に判定されます",
+  "Requirement": "要件",
+  "Open endpoints": "未対応エンドポイント",
+  "Migrating": "移行中",
+  "Partial: read again on the next pass": "一部のみ: 次のパスで再読み取り",
+  "None open": "未解決なし",
+  "{count, plural, one {# accepted} other {# accepted}}": "{count, plural, other {# 件受容}}",
+  "{count, plural, one {# day past the deadline} other {# days past the deadline}}": "{count, plural, other {期限から # 日経過}}",
+  "{count, plural, =0 {Due today} one {# day left} other {# days left}}": "{count, plural, =0 {本日期限} other {残り # 日}}",
+  "No requirement": "要件なし",
+  "Search requirement": "要件を検索"
 }
