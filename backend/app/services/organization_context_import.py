@@ -72,6 +72,9 @@ Source = Literal[
     "wiz",
     "aws",
     "azure",
+    "runzero",
+    "gcp",
+    "tenable",
 ]
 
 #: section -> the platforms that can feed it, in the order the dialog lists them.
@@ -89,10 +92,25 @@ SECTION_SOURCES: dict[str, tuple[str, ...]] = {
         "wiz",
         "aws",
         "azure",
+        # #3929: runZero asset discovery (unmanaged hosts, network gear, OT).
+        "runzero",
+        "gcp",
+        "tenable",
     ),
     # #1556: Intune (Entra device groups), Tanium computer groups, Falcon host groups, ServiceNow services;
-    # #3925: Wiz projects; #3928: the AWS account, the Azure subscriptions.
-    "asset_groups": ("openaev", "intune", "tanium", "crowdstrike", "servicenow", "wiz", "aws", "azure"),
+    # #3925: Wiz projects; #3928: the AWS account, the Azure subscriptions, the Google Cloud projects, Tenable tags.
+    "asset_groups": (
+        "openaev",
+        "intune",
+        "tanium",
+        "crowdstrike",
+        "servicenow",
+        "wiz",
+        "aws",
+        "azure",
+        "gcp",
+        "tenable",
+    ),
     "software": ("openaev",),
     "primary_assets": ("opencrq",),
     "pirs": ("opencti",),
@@ -138,6 +156,12 @@ SOURCE_FILTERS: dict[tuple[str, str], tuple[str, ...]] = {
     ("assets", "aws"): ("resource_type", "regions"),
     # Azure native resources (#3928): Resource Graph over the reachable subscriptions.
     ("assets", "azure"): ("azure_type", "subscriptions"),
+    # runZero discovered assets (#3929): the console's search syntax and a last-seen window.
+    ("assets", "runzero"): ("search", "last_seen_days"),
+    # Google Cloud native resources (#3928): Cloud Asset Inventory under the integration's scope.
+    ("assets", "gcp"): ("gcp_type", "asset_query"),
+    # Vulnerability scanner asset lists (#3928 S2): what the scanner sees, with or without its agent.
+    ("assets", "tenable"): ("scan_coverage", "last_seen_days", "skip_software"),
     ("asset_groups", "openaev"): ("tags", "search"),
     ("asset_groups", "intune"): ("search",),
     ("asset_groups", "tanium"): ("search",),
@@ -146,6 +170,8 @@ SOURCE_FILTERS: dict[tuple[str, str], tuple[str, ...]] = {
     ("asset_groups", "wiz"): ("search",),
     ("asset_groups", "aws"): ("search",),
     ("asset_groups", "azure"): ("search",),
+    ("asset_groups", "gcp"): ("search",),
+    ("asset_groups", "tenable"): ("search",),
     ("software", "openaev"): ("type",),
     # link_supporting_assets (#1591, on unless "false") is read by the link import, not by the preview;
     # listed so the add and edit dialogs of the Inventory source show its switch (#1754).
@@ -1106,6 +1132,33 @@ async def source_statuses(db: AsyncSession, *, user_id: uuid.UUID) -> dict[str, 
         logger.warning("Organization import: azure status unreadable: %s", format_exception_message(exc))
         available, reason, code = False, "unreadable", ""
     statuses[azure.AZURE] = SourceStatus(source=azure.AZURE, available=available, reason=reason, reason_code=code)
+    from app.services import organization_context_runzero as runzero
+
+    try:
+        available, reason, code = await runzero.connection_status(db, str(user_id))
+    except Exception as exc:
+        logger.warning("Organization import: runzero status unreadable: %s", format_exception_message(exc))
+        available, reason, code = False, "unreadable", ""
+    statuses[runzero.RUNZERO] = SourceStatus(
+        source=runzero.RUNZERO, available=available, reason=reason, reason_code=code
+    )
+    from app.services import organization_context_gcp as gcp
+
+    try:
+        available, reason, code = await gcp.connection_status(db, str(user_id))
+    except Exception as exc:
+        logger.warning("Organization import: gcp status unreadable: %s", format_exception_message(exc))
+        available, reason, code = False, "unreadable", ""
+    statuses[gcp.GCP] = SourceStatus(source=gcp.GCP, available=available, reason=reason, reason_code=code)
+    from app.services import organization_context_scanners as scanners
+
+    for source in scanners.SOURCES:
+        try:
+            available, reason, code = await scanners.connection_status(db, str(user_id), source)
+        except Exception as exc:
+            logger.warning("Organization import: %s status unreadable: %s", source, format_exception_message(exc))
+            available, reason, code = False, "unreadable", ""
+        statuses[source] = SourceStatus(source=source, available=available, reason=reason, reason_code=code)
     return statuses
 
 
@@ -1478,6 +1531,25 @@ async def _read_endpoint(db: AsyncSession, user_id: str, source: str, filters: d
     return result
 
 
+async def _read_runzero(db: AsyncSession, user_id: str, filters: dict[str, Any]) -> ReadResult:
+    """Discovered assets from runZero (#3929), read-only with the administrator's integration."""
+    from app.services import organization_context_runzero as runzero
+
+    token, reason = await runzero.credential(db, user_id)
+    if not token:
+        return ReadResult(error=f"{runzero.RUNZERO}: {reason}")
+    read = await runzero.read_assets(token, filters, limit=READ_ALL)
+    result = ReadResult(total=read.total, truncated=read.truncated, error=read.error)
+    if read.error:
+        return result
+    for row in read.rows:
+        try:
+            result.rows.append(AssetEntry.model_validate(row))
+        except ValueError as exc:  # one bad asset never stops the others
+            logger.info("Organization import: runzero asset %s refused: %s", row.get("external_id"), exc)
+    return result
+
+
 async def _read_wiz(db: AsyncSession, user_id: str, filters: dict[str, Any]) -> ReadResult:
     """Cloud workloads and their technologies from the Wiz Security Graph (#3925), read-only."""
     from app.services import organization_context_wiz as wiz
@@ -1538,6 +1610,50 @@ async def _read_azure(db: AsyncSession, user_id: str, filters: dict[str, Any]) -
             result.rows.append(AssetEntry.model_validate(row))
         except ValueError as exc:  # one bad resource never stops the others
             logger.info("Organization import: azure resource %s refused: %s", row.get("external_id"), exc)
+    kept = {r.external_id for r in result.rows}
+    result.software = {k: v for k, v in read.software.items() if k in kept}
+    result.software_rows = sum(len(v) for v in result.software.values())
+    return result
+
+
+async def _read_gcp(db: AsyncSession, user_id: str, filters: dict[str, Any]) -> ReadResult:
+    """Google Cloud native resources through Cloud Asset Inventory and their software (#3928), read-only."""
+    from app.services import organization_context_gcp as gcp
+
+    token, reason = await gcp.credential(db, user_id)
+    if not token:
+        return ReadResult(error=f"{gcp.GCP}: {reason}")
+    read = await gcp.read_assets(token, filters, limit=READ_ALL)
+    result = ReadResult(total=read.total, truncated=read.truncated, error=read.error)
+    if read.error:
+        return result
+    for row in read.rows:
+        try:
+            result.rows.append(AssetEntry.model_validate(row))
+        except ValueError as exc:  # one bad resource never stops the others
+            logger.info("Organization import: gcp resource %s refused: %s", row.get("external_id"), exc)
+    kept = {r.external_id for r in result.rows}
+    result.software = {k: v for k, v in read.software.items() if k in kept}
+    result.software_rows = sum(len(v) for v in result.software.values())
+    return result
+
+
+async def _read_scanner(db: AsyncSession, user_id: str, source: str, filters: dict[str, Any]) -> ReadResult:
+    """The assets a vulnerability scanner sees and their installed software (#3928 S2), read-only."""
+    from app.services import organization_context_scanners as scanners
+
+    token, reason = await scanners.credential(db, user_id, source)
+    if not token:
+        return ReadResult(error=f"{source}: {reason}")
+    read = await scanners.read_assets(token, filters, limit=READ_ALL)
+    result = ReadResult(total=read.total, truncated=read.truncated, error=read.error)
+    if read.error:
+        return result
+    for row in read.rows:
+        try:
+            result.rows.append(AssetEntry.model_validate(row))
+        except ValueError as exc:  # one bad asset never stops the others
+            logger.info("Organization import: %s asset %s refused: %s", source, row.get("external_id"), exc)
     kept = {r.external_id for r in result.rows}
     result.software = {k: v for k, v in read.software.items() if k in kept}
     result.software_rows = sum(len(v) for v in result.software.values())
@@ -1658,6 +1774,12 @@ async def read_source(
             return await _read_aws(db, str(user_id), filters)
         if source == "azure":
             return await _read_azure(db, str(user_id), filters)
+        if source == "runzero":
+            return await _read_runzero(db, str(user_id), filters)
+        if source == "gcp":
+            return await _read_gcp(db, str(user_id), filters)
+        if source == "tenable":
+            return await _read_scanner(db, str(user_id), source, filters)
         return await _read_opencrq(db, str(user_id), filters)
     except Exception as exc:  # a platform that fails is reported, never guessed
         logger.warning("Organization import: %s unreadable: %s", source, format_exception_message(exc))
@@ -1904,6 +2026,24 @@ def _azure_options() -> FilterOptions:
     return FilterOptions(options={key: [_option(v) for v in values] for key, values in FILTER_VALUES.items()})
 
 
+def _runzero_options() -> FilterOptions:
+    from app.services.organization_context_runzero import FILTER_VALUES
+
+    return FilterOptions(options={key: [_option(v) for v in values] for key, values in FILTER_VALUES.items()})
+
+
+def _gcp_options() -> FilterOptions:
+    from app.services.organization_context_gcp import FILTER_VALUES
+
+    return FilterOptions(options={key: [_option(v) for v in values] for key, values in FILTER_VALUES.items()})
+
+
+def _scanner_options(source: str) -> FilterOptions:
+    from app.services.organization_context_scanners import FILTER_VALUES
+
+    return FilterOptions(options={key: [_option(v) for v in values] for key, values in FILTER_VALUES[source].items()})
+
+
 def _microsoft_options(source: str) -> FilterOptions:
     return FilterOptions(
         options={key: [_option(v) for v in values] for key, values in MICROSOFT_FILTER_VALUES[source].items()}
@@ -1933,6 +2073,12 @@ async def filter_options(db: AsyncSession, *, user_id: uuid.UUID, section: str, 
             return _aws_options()
         if source == "azure":
             return _azure_options()
+        if source == "runzero":
+            return _runzero_options()
+        if source == "gcp":
+            return _gcp_options()
+        if source == "tenable":
+            return _scanner_options(source)
         return await _opencrq_options(db, str(user_id))
     except Exception as exc:  # the dialog still opens: the filters say why they are empty
         logger.warning("Organization import: %s options unreadable: %s", source, format_exception_message(exc))
@@ -2073,6 +2219,11 @@ async def apply_record_import(db: AsyncSession, plan: ImportPlan, *, actor: str)
             sync_id=plan.sync_id,
         )
         count += synced.added + synced.removed
+    if plan.section == "assets" and count:
+        # #3929: a runZero asset no other source knows is a path 7 drift (runzero:sync, off by default).
+        from app.services import ctem_runzero_unknown_assets
+
+        await ctem_runzero_unknown_assets.evaluate(db, plan.organization_id)
     return count
 
 

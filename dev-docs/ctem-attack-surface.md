@@ -210,7 +210,7 @@ Parsers, each tested on a document shaped like the source's output:
 | CycloneDX 1.6 CBOM | `cryptographic-asset` components | algorithms, keys, certificates (key and signature by `bom-ref`), TLS protocols and their cipher suites |
 | Tenable | export findings of plugins 10863, 56984, 21643, 70657 | certificate key and signature, TLS versions, cipher suites per version, SSH key exchange and host key algorithms |
 | Cloudflare | zone settings and certificate packs | minimum TLS version, TLS 1.3 at the edge (hybrid key exchange), edge certificate signature |
-| Wiz | graph entities `CERTIFICATE` and `ENCRYPTION_KEY` (asset: `providerUniqueId`, the inventory row's `cloud_resource_id`) | certificate key and signature algorithms, managed key spec (a symmetric spec is `no`) |
+| Wiz | graph entities `CERTIFICATE` and `ENCRYPTION_KEY`, which are not inventory rows (asset ref: the entity's own key as `organization_context_wiz.resource_key` writes it, the cloud id with its case kept, else `wiz:<graph id>`; joined to an inventory asset at storage by the attached resource, else the certificate's domain names) | certificate key and signature algorithms, managed key spec (a symmetric spec is `no`) |
 | CrowdStrike | Falcon external assets, per service | TLS version, negotiated cipher, certificate key and signature |
 
 The roll-up (`rollup(..., components=)`) joins each host's components to its
@@ -222,9 +222,40 @@ exchange or a protocol is `classical_kex`, `high`; anything else is
 fingerprint byte for byte. The ranking of the cases is unchanged. A new
 vulnerable component on a business-critical asset (criticality `high` or
 `very_high`, or supporting a primary asset) is a drift (`new_vulnerable`,
-`drift_evidence`, detail `cbom_drift`). The readers of Tenable, Wiz,
-CrowdStrike and Cloudflare, the storage on the asset and the drift signal land
-in the next slices of #3976.
+`drift_evidence`, detail `cbom_drift`).
+
+**Storage and drift signal** (`services/ctem_crypto_store.py`, table
+`ctem_crypto_inventories`, `models/ctem_crypto_inventory.py`): one row per
+organization, source and asset ref holds the components of that source's last
+complete read, replaced whole by the next one (`store_inventory`). The sync
+stores once per pass, every integration of the source together: when every
+integration was read (`complete`), the source's stored refs the pass no longer
+reports are deleted (a decommissioned host, an output no longer emitted, an
+integration taken off the source), so a gone component never stays in the
+readiness roll-up. A failed or cut read never reaches the store: a pass with
+one integration unread only replaces the refs it read and keeps the rest, so it
+never erases an inventory. An asset ref
+read for the first time is a baseline. On a ref read before, a new
+quantum-vulnerable component on a business-critical declared asset records one
+`new_exposure` signal (dedupe `new_exposure:<source>:<asset>:cbom_drift`,
+evidence `cbom_drift` plus `quantum_vulnerable: true`, at most 20 components).
+The readiness roll-up of every pass reads the stored components back by host
+key (`load_components`) and joins them to the asset's group; an out-of-scope
+host stays out, an unreadable store leaves the TLS reading alone.
+
+**Readers**: the daily Tenable scanner sync (`ctem_scanner_findings`) stores
+the components of the same export's certificate, TLS and SSH plugin outputs
+(`tenable_crypto`, open rows only) after its findings are recorded. Wiz and
+CrowdStrike are read by their own daily pass (`services/ctem_crypto_sync.py`,
+started on the scanner sync tick, a Redis slot per provider and an hour of
+backoff after a read that did not complete): Wiz with a `graphSearch` on
+`CERTIFICATE` and `ENCRYPTION_KEY` across every project, CrowdStrike with the
+Falcon Exposure Management external assets (`/fem/queries/external-assets/v1`
+then `/fem/entities/external-assets/v1`). Every connected integration of the
+provider not taken off `<provider>:sync` is read with its owner's token, and
+the components are stored once per pass (complete only when every integration
+was read; nothing stored when none was). The Cloudflare reader lands with the
+Cloudflare provider in the closing slice of #3976.
 
 ## 2quater. Read completeness and the pass summary (#1498)
 

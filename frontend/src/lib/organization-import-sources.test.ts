@@ -2,8 +2,9 @@
 
 import { describe, expect, it } from "vitest";
 
+import { INTEGRATION_PROVIDER_NAMES, PROVIDER_LOGOS } from "@/lib/constants";
 import { filterValueLabel, filtersSummary, keepsSourceOrder } from "@/lib/organization-import-filters";
-import { IMPORT_SOURCE_NAMES, IMPORT_SOURCE_PROVIDER, PLATFORM_NAMES, importSourcesOfProvider } from "@/lib/organization-profile";
+import { IMPORT_SOURCE_CATEGORY, IMPORT_SOURCE_NAMES, IMPORT_SOURCE_PROVIDER, PLATFORM_NAMES, importSourcesOfProvider } from "@/lib/organization-profile";
 
 const t = (text: string, values?: Record<string, string | number>) =>
   text.includes("plural") ? `within ${values?.count} days` : Object.entries(values ?? {}).reduce((out, [k, v]) => out.replace(`{${k}}`, String(v)), text);
@@ -81,5 +82,28 @@ describe("Intune and Defender as import sources (#1251)", () => {
     expect(importSourcesOfProvider("azure_cloud")).toEqual(["azure"]);
     expect(filterValueLabel(t, "azure_type", "aks_cluster")).toBe("AKS clusters");
     expect(filterValueLabel(t, "azure_type", "function_app")).toBe("Function apps");
+  });
+
+  it("names Google Cloud, opens it from the Google Cloud integration and words its resource types (#3928)", () => {
+    expect(IMPORT_SOURCE_NAMES.gcp).toBe("Google Cloud");
+    expect(importSourcesOfProvider("gcp_cloud")).toEqual(["gcp"]);
+    expect(filterValueLabel(t, "gcp_type", "gke_cluster")).toBe("GKE clusters");
+    expect(filterValueLabel(t, "gcp_type", "cloud_run")).toBe("Cloud Run services");
+  });
+
+  it("names Tenable as a vulnerability scanner source and words how it sees an asset (#3928)", () => {
+    expect(IMPORT_SOURCE_NAMES.tenable).toBe("Tenable");
+    expect(importSourcesOfProvider("tenable")).toEqual(["tenable"]);
+    expect(IMPORT_SOURCE_CATEGORY.tenable).toBe("vulnerability");
+    expect(filterValueLabel(t, "scan_coverage", "unauthenticated")).toBe("Network scan only");
+    expect(filterValueLabel(t, "scan_coverage", "agent")).toBe("Scanner agent");
+  });
+
+  it("gives every import source provider a vendor name and a logo, so no tile falls back to the plug icon or the raw slug (#3928)", () => {
+    for (const provider of Object.values(IMPORT_SOURCE_PROVIDER)) {
+      expect(INTEGRATION_PROVIDER_NAMES[provider], provider).toBeTruthy();
+      expect(PROVIDER_LOGOS[provider], provider).toBeTruthy();
+    }
+    expect(INTEGRATION_PROVIDER_NAMES.gcp_cloud).toBe("Google Cloud");
   });
 });
