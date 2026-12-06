@@ -245,7 +245,7 @@ def validate_entry(raw: Any, catalog: dict[str, dict[str, Any]]) -> DeclaredEntr
     )
 
 
-def _stored(ciphertext: str | None) -> str | None:
+def _declared_plaintext(ciphertext: str | None) -> str | None:
     from app.core.security import decrypt_stored_value
 
     if not ciphertext:
@@ -264,11 +264,11 @@ def _write(integration: Any, entry: DeclaredEntry) -> bool:
     for key in _CREDENTIAL_KEYS:
         column = f"{key}_enc"
         wanted = entry.credentials.get(key)
-        if _stored(getattr(integration, column)) != wanted:
+        if _declared_plaintext(getattr(integration, column)) != wanted:
             setattr(integration, column, encrypt_value(wanted) if wanted else None)
             changed = True
     wanted_extra = json.dumps(entry.extra, sort_keys=True) if entry.extra else None
-    stored_extra = _stored(integration.extra_config_enc)
+    stored_extra = _declared_plaintext(integration.extra_config_enc)
     if stored_extra is not None:
         with contextlib.suppress(TypeError, ValueError):
             stored_extra = json.dumps(json.loads(stored_extra), sort_keys=True)
