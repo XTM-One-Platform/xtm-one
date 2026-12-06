@@ -23354,5 +23354,21 @@
   "The Cloud SQL engine with its version": "El motor de Cloud SQL con su versión",
   "The Google Cloud resources read as assets: Compute Engine instances, Cloud SQL instances, GKE clusters, Cloud Run services, Cloud Functions, load balancer forwarding rules and Cloud Storage buckets.": "Los recursos de Google Cloud leídos como activos: instancias de Compute Engine, instancias de Cloud SQL, clústeres de GKE, servicios de Cloud Run, Cloud Functions, reglas de reenvío de balanceadores de carga y buckets de Cloud Storage.",
   "A Cloud Asset Inventory query, for example labels.env:prod. Empty: every resource of the integration's scope.": "Una consulta de Cloud Asset Inventory, por ejemplo labels.env:prod. Vacío: todos los recursos del ámbito de la integración.",
-  "The query syntax of Cloud Asset Inventory search, applied on top of the resource types.": "La sintaxis de búsqueda de Cloud Asset Inventory, aplicada además de los tipos de recurso."
+  "The query syntax of Cloud Asset Inventory search, applied on top of the resource types.": "La sintaxis de búsqueda de Cloud Asset Inventory, aplicada además de los tipos de recurso.",
+  "Post-quantum compliance": "Cumplimiento poscuántico",
+  "Each dated requirement against the TLS endpoints the readiness pass read: a requirement is at risk when open debt remains within a year of its deadline": "Cada requisito con fecha frente a los endpoints TLS leídos por la pasada de preparación: un requisito está en riesgo cuando queda deuda abierta a menos de un año de su fecha límite",
+  "Export evidence": "Exportar evidencias",
+  "Evidence exported": "Evidencias exportadas",
+  "The post-quantum compliance could not be read": "No se pudo leer el cumplimiento poscuántico",
+  "No TLS endpoint read yet: the requirements are judged after the first post-quantum readiness pass": "Aún no se ha leído ningún endpoint TLS: los requisitos se evalúan tras la primera pasada de preparación poscuántica",
+  "Requirement": "Requisito",
+  "Open endpoints": "Endpoints abiertos",
+  "Migrating": "En migración",
+  "Partial: read again on the next pass": "Parcial: se vuelve a leer en la próxima pasada",
+  "None open": "Ninguno abierto",
+  "{count, plural, one {# accepted} other {# accepted}}": "{count, plural, one {# aceptado} other {# aceptados}}",
+  "{count, plural, one {# day past the deadline} other {# days past the deadline}}": "{count, plural, one {# día después de la fecha límite} other {# días después de la fecha límite}}",
+  "{count, plural, =0 {Due today} one {# day left} other {# days left}}": "{count, plural, =0 {Vence hoy} one {Queda # día} other {Quedan # días}}",
+  "No requirement": "Ningún requisito",
+  "Search requirement": "Buscar requisito"
 }
