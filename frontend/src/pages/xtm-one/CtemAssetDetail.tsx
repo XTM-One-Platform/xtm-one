@@ -258,7 +258,8 @@ export default function CtemAssetDetail() {
   const software = data?.software;
   const softwareEmpty = !isLoading && (software?.total ?? 0) === 0;
   const sbomButton = isAdmin && (
-    <>
+    // One group at the right end of the section header (UX round 1 B1, #4050): a fragment would make each button a flex child of the justify-between row.
+    <div className="flex items-center gap-2">
       <input
         ref={fileInput}
         type="file"
@@ -280,7 +281,7 @@ export default function CtemAssetDetail() {
           {t_i18n("Add software")}
         </Button>
       )}
-    </>
+    </div>
   );
 
   return (
@@ -425,8 +426,8 @@ export default function CtemAssetDetail() {
                   s.software_id && s.sources.includes("manual") ? (
                     <InventoryDeleteAction
                       name={[s.vendor, s.product].filter(Boolean).join(" ")}
-                      label={t_i18n("Remove")}
-                      ariaLabel={t_i18n("Remove {name}", { name: [s.vendor, s.product].filter(Boolean).join(" ") })}
+                      label={t_i18n("Remove from this asset")}
+                      ariaLabel={t_i18n("Remove {name} from this asset", { name: [s.vendor, s.product].filter(Boolean).join(" ") })}
                       title={t_i18n("Remove {name} from this asset?", { name: [s.vendor, s.product].filter(Boolean).join(" ") })}
                       description={t_i18n("The software entered by hand at this version leaves this asset. The software itself stays in the inventory.")}
                       pending={detachSoftware.isPending}

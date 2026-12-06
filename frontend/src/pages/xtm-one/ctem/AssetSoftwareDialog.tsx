@@ -31,6 +31,8 @@ export function AssetSoftwareDialog({ assetId, assetName, onClose }: { assetId: 
   const [version, setVersion] = useState("");
   const [error, setError] = useState("");
   const [productMissing, setProductMissing] = useState(false);
+  // The missing pick is a field error of the picker (UX round 1 B3, #4050); `error` stays for the server's answer.
+  const [pickMissing, setPickMissing] = useState(false);
   const list = useSoftwareList({ q: query, offset: 0, limit: PICK_LIMIT, filters: { origin: ["manual"] } });
   const attach = useAttachAssetSoftware(assetId);
   const typing = picked === NEW_SOFTWARE;
@@ -39,7 +41,7 @@ export function AssetSoftwareDialog({ assetId, assetName, onClose }: { assetId: 
   const onSubmit = () => {
     setError("");
     if (!picked) {
-      setError(t_i18n("Pick a software, or type a new one."));
+      setPickMissing(true);
       return;
     }
     if (typing && !product.trim()) {
@@ -71,17 +73,20 @@ export function AssetSoftwareDialog({ assetId, assetName, onClose }: { assetId: 
           label={t_i18n("Software")}
           required
           helper={t_i18n("A software entered by hand, or a new one.")}
+          error={pickMissing ? t_i18n("Pick a software, or type a new one.") : undefined}
           info={t_i18n("A software a source reports comes with that source and cannot be added by hand. Type a new one to add it here.")}
         >
           <SearchableSelect
             id="asset-software-pick"
             aria-labelledby={settingsFieldLabelId("asset-software-pick")}
+            aria-invalid={pickMissing}
             options={options}
             pinned={[{ value: NEW_SOFTWARE, label: t_i18n("New software") }]}
             onSearchChange={setQuery}
             value={picked}
             onValueChange={(value) => {
               setPicked(value);
+              setPickMissing(false);
               setError("");
             }}
             placeholder={t_i18n("Search a software")}

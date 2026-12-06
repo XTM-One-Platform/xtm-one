@@ -23486,5 +23486,7 @@
   "Software removed from this asset": "Software removed from this asset",
   "The software was not removed": "The software was not removed",
   "Remove {name} from this asset?": "Remove {name} from this asset?",
+  "Remove from this asset": "Remove from this asset",
+  "Remove {name} from this asset": "Remove {name} from this asset",
   "The software entered by hand at this version leaves this asset. The software itself stays in the inventory.": "The software entered by hand at this version leaves this asset. The software itself stays in the inventory."
 }

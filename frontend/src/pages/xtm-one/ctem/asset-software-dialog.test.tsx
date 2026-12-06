@@ -78,6 +78,15 @@ describe("AssetSoftwareDialog", () => {
     expect(post).not.toHaveBeenCalled();
   });
 
+  it("marks the picker invalid inline and writes nothing when no software is picked (UX round 1 B3, #4050)", async () => {
+    renderDialog();
+    await waitFor(() => expect(get).toHaveBeenCalled());
+    fireEvent.click(screen.getByTestId("ctem-asset-software-save"));
+    expect(screen.getByRole("combobox", { name: /^Software/ }).getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByText("Pick a software, or type a new one.")).toBeInTheDocument();
+    expect(post).not.toHaveBeenCalled();
+  });
+
   it("keeps the dialog open with the server's refusal", async () => {
     post.mockRejectedValue(new Error("A synced software is attached by its sources"));
     const onClose = renderDialog();
