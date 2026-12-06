@@ -175,6 +175,12 @@ def validate_entry(raw: Any, catalog: dict[str, dict[str, Any]]) -> DeclaredEntr
         raise DeclaredIntegrationError(f"{provider}: not a provider of the catalog")
     if is_registration_only_provider(provider):
         raise DeclaredIntegrationError(f"{provider}: created by platform registration only")
+    from app.a2a.providers import ALL_A2A_PROVIDERS
+
+    # An A2A partner's direction and federation pins are trust decisions the
+    # create form validates in front of an operator (tests/test_a2a_settings_guard.py).
+    if provider in ALL_A2A_PROVIDERS:
+        raise DeclaredIntegrationError(f"{provider}: an A2A partner is created in Settings > Integrations only")
     unknown = sorted(set(raw) - _ENTRY_KEYS)
     if unknown:
         raise DeclaredIntegrationError(f"{provider}: unknown key(s) {', '.join(unknown)}")
