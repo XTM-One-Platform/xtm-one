@@ -120,6 +120,8 @@ _SYMMETRIC_PREFIXES: tuple[str, ...] = (
     "blake",
     "umac",
 )
+#: Bulk ciphers that, with a hash, make an OpenSSL suite name (``AES128-GCM-SHA256``).
+_BULK_PREFIXES: tuple[str, ...] = ("aes", "chacha20", "camellia", "aria")
 #: Protocol versions that cannot carry a hybrid key exchange (every hybrid group needs TLS 1.3).
 _CLASSICAL_ONLY_PROTOCOLS = ("SSL 2.0", "SSL 3.0", "TLS 1.0", "TLS 1.1", "TLS 1.2")
 
@@ -170,6 +172,14 @@ def quantum_vulnerability(name: object) -> str:
         ):
             return QV_YES
     if tokens and all(t.startswith(_SYMMETRIC_PREFIXES) or t.isdigit() or t in ("with", "tls", "cbc") for t in tokens):
+        if (
+            tokens[0] != "tls"
+            and any(t.startswith(_BULK_PREFIXES) for t in tokens)
+            and any(t.startswith("sha") for t in tokens)
+        ):
+            # An OpenSSL suite name without a key exchange (``AES256-SHA``) is plain RSA key transport;
+            # only a TLS 1.3 name (``TLS_AES_*``) genuinely carries no key exchange.
+            return QV_YES
         return QV_NO
     return QV_UNKNOWN
 
@@ -179,6 +189,9 @@ def protocol_label(value: object) -> str:
     from app.services.ctem_surface_crypto import tls_version
 
     text = str(value or "").strip()
+    undotted = re.fullmatch(r"(?i)tlsv?1([0-3])", text)
+    if undotted:
+        text = f"TLS 1.{undotted.group(1)}"
     if re.fullmatch(r"1(\.\d)?", text):
         text = f"TLS {text if '.' in text else text + '.0'}"
     return tls_version(text)
@@ -448,13 +461,13 @@ def from_tenable(finding: Any) -> list[CryptoComponent]:
                 )
             )
     elif plugin == TENABLE_TLS_VERSIONS:
-        for raw in re.findall(r"(?:SSLv\d|TLSv1(?:\.\d)?)", output):
+        for raw in re.findall(r"(?:SSLv\d|TLSv1(?:\.?[0-3])?)", output):
             label = protocol_label(raw)
             out.append(component("tenable", ref, PROTOCOL, label, protocol=label, location=location))
     elif plugin == TENABLE_CIPHER_SUITES:
         protocol = ""
         for line in output.splitlines():
-            heading = re.search(r"(SSLv\d|TLSv1(?:\.\d)?)", line)
+            heading = re.search(r"(SSLv\d|TLSv1(?:\.?[0-3])?)", line)
             if heading and ":" in line:
                 protocol = protocol_label(heading.group(1))
                 continue

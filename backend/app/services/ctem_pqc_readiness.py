@@ -291,7 +291,7 @@ def rollup(
 
 
 #: Name tokens of a key exchange (as opposed to a signature or certificate key).
-_KEX_TOKENS = ("ecdh", "ecdhe", "dh", "dhe", "x25519", "x448", "kex", "diffiehellman", "curve25519")
+_KEX_TOKENS = ("ecdh", "ecdhe", "dh", "dhe", "x25519", "x448", "kex", "diffie", "diffiehellman", "curve25519")
 
 
 def _is_key_exchange(name: str) -> bool:

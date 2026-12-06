@@ -27,6 +27,8 @@ CLASSICAL_GROUP, HYBRID_GROUP = GROUPS
         ("ECDSA-P256", inv.QV_YES),
         ("TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256", inv.QV_YES),
         ("ECDHE-RSA-AES256-GCM-SHA384", inv.QV_YES),
+        ("AES128-GCM-SHA256", inv.QV_YES),
+        ("AES256-SHA", inv.QV_YES),
         ("curve25519-sha256", inv.QV_YES),
         ("diffie-hellman-group14-sha256", inv.QV_YES),
         ("ssh-ed25519", inv.QV_YES),
@@ -50,6 +52,9 @@ def test_protocols_below_tls_13_are_classical_only() -> None:
     assert inv.protocol_vulnerability("TLS 1.3") == inv.QV_UNKNOWN
     assert inv.protocol_label("TLSv1.1") == "TLS 1.1"
     assert inv.protocol_label("1.2") == "TLS 1.2"
+    assert inv.protocol_label("TLSv12") == "TLS 1.2"
+    assert inv.protocol_label("TLSv13") == "TLS 1.3"
+    assert inv.protocol_label("TLSv1") == "TLS 1.0"
     assert inv.protocol_label("nonsense") == ""
 
 
@@ -155,15 +160,24 @@ def test_tenable_tls_versions_and_ciphers() -> None:
     assert [(c.name, c.quantum_vulnerable) for c in versions] == [("TLS 1.2", inv.QV_YES), ("TLS 1.3", inv.QV_UNKNOWN)]
     output = (
         "Here is the list of SSL / TLS ciphers supported by the remote server :\n\n"
+        "SSL Version : TLSv12\n"
         "  High Strength Ciphers (>= 112-bit key)\n\n"
         "    Name                          Code             KEX           Auth     Encryption             MAC\n"
         "    ----------------------        ----------       ---           ----     ---------------------  ---\n"
         "    ECDHE-RSA-AES128-SHA256       0xC0, 0x2F       ECDH          RSA      AES-GCM(128)           SHA256\n"
-        "    TLS_AES_256_GCM_SHA384        0x13, 0x02       -             -        AES-GCM(256)           AEAD\n"
+        "    AES128-GCM-SHA256             0x00, 0x9C       RSA           RSA      AES-GCM(128)           SHA256\n"
         "\nSSL Version : TLSv13\n"
+        "  High Strength Ciphers (>= 112-bit key)\n\n"
+        "    TLS_AES_256_GCM_SHA384        0x13, 0x02       -             -        AES-GCM(256)           AEAD\n"
     )
-    ciphers = {c.name: c.quantum_vulnerable for c in inv.from_tenable(_tenable(inv.TENABLE_CIPHER_SUITES, output))}
-    assert ciphers == {"ECDHE-RSA-AES128-SHA256": inv.QV_YES, "TLS_AES_256_GCM_SHA384": inv.QV_NO}
+    found = inv.from_tenable(_tenable(inv.TENABLE_CIPHER_SUITES, output))
+    assert {c.name: (c.quantum_vulnerable, c.protocol) for c in found} == {
+        "ECDHE-RSA-AES128-SHA256": (inv.QV_YES, "TLS 1.2"),
+        "AES128-GCM-SHA256": (inv.QV_YES, "TLS 1.2"),
+        "TLS_AES_256_GCM_SHA384": (inv.QV_NO, "TLS 1.3"),
+    }
+    undotted = inv.from_tenable(_tenable(inv.TENABLE_TLS_VERSIONS, "This port supports TLSv12 and TLSv13."))
+    assert [c.name for c in undotted] == ["TLS 1.2", "TLS 1.3"]
 
 
 def test_tenable_ssh_algorithms() -> None:
@@ -277,4 +291,9 @@ def test_a_vulnerable_key_exchange_component_is_high() -> None:
     assert kex is not None
     group = readiness.rollup({}, {}, components={"vpn.corp.example": [kex]})[readiness.UNGROUPED]
     assert group.severity == readiness.HIGH
+    dh = inv.component("tenable", "ssh.corp.example", inv.ALGORITHM, "diffie-hellman-group14-sha256", protocol="SSH")
+    assert dh is not None
+    assert (
+        readiness.rollup({}, {}, components={"ssh.corp.example": [dh]})[readiness.UNGROUPED].severity == readiness.HIGH
+    )
     assert group.evidence()["case_fix"]["kind"] == "migrate_cryptography"
