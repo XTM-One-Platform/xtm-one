@@ -914,6 +914,23 @@ async def _previous_pass(db: AsyncSession, organization_id: uuid.UUID) -> Previo
     return PreviousPass(at=at, statuses={str(k): str(v) for k, v in (row.statuses or {}).items()})
 
 
+def signal_source(saw: Iterable[str], provider: str) -> tuple[str, dict[str, Any]]:
+    """The source of a pass signal and its source-key evidence (#4016). Pure.
+
+    The signal names the providers that saw its host, never the pass's joined key: ``censys`` when
+    only Censys's read saw it, ``shodan+censys`` only when both did (read as a list, #4013). The
+    signal sources view counts it under each provider's own ``<provider>:pass`` key (#2436, #2543)."""
+    from app.services import ctem_signals
+
+    named = list(dict.fromkeys(p for p in saw if p)) or pass_providers(provider)
+    if not named:
+        return provider, {ctem_signals.SOURCE_KEY_EVIDENCE: f"{provider}:pass"}
+    keys: dict[str, Any] = {ctem_signals.SOURCE_KEY_EVIDENCE: f"{named[0]}:pass"}
+    if len(named) > 1:
+        keys[ctem_signals.SOURCES_EVIDENCE] = [f"{p}:pass" for p in named]
+    return "+".join(named)[:40], keys
+
+
 def _kept_for_path(excluded: dict[str, set[tuple[str, ...]]], path: str, providers: Iterable[str]) -> bool:
     """Whether a finding seen by *providers* is recorded on *path*: at least one of them is not excluded
     from it (#1445). A host no provider of the pass is named for keeps the old behaviour."""
@@ -1136,15 +1153,17 @@ async def _record_findings(
     counts.setdefault("recorded", 0)
     for finding in findings:
         # The providers an administrator took off a path (#1445): a finding only they saw records nothing there.
-        if not _kept_for_path(excluded, finding.trigger_path, seen_by.get(finding.host) or provider.split("+")):
+        saw = seen_by.get(finding.host) or pass_providers(provider)
+        if not _kept_for_path(excluded, finding.trigger_path, saw):
             counts["excluded"] = counts.get("excluded", 0) + 1
             continue
+        source, source_keys = signal_source(saw, provider)
         signal, created = await ctem_signals.record_signal(
             db,
             organization_id=organization_id,
             signal=ctem_signals.SignalInput(
                 trigger_path=finding.trigger_path,
-                source_provider=provider,
+                source_provider=source,
                 subject_kind="asset",
                 subject_ref=finding.host,
                 lens="outside",
@@ -1154,7 +1173,7 @@ async def _record_findings(
                 evidence={
                     **finding.evidence,
                     "reason": finding.reason,
-                    ctem_signals.SOURCE_KEY_EVIDENCE: f"{provider}:pass",
+                    **source_keys,
                 },
                 dedupe_key=finding.dedupe_key,
             ),
