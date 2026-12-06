@@ -23,7 +23,7 @@ attendees) under an ``academy_id``.
 Not in the public API, so not offered: publishing or unpublishing content,
 editing content, analytics dashboards. The content catalog is WorkRamp's own
 report of every item (folder, type, created, last edited, last assigned,
-assignment count), which ``summarize_workramp_content`` rolls up per folder;
+assignment count), which ``get_workramp_content_summary`` rolls up per folder;
 ``get_workramp_content_progress`` rolls one item's assignments up into
 completions.
 """
@@ -1054,11 +1054,11 @@ def _derived_tools(client: WorkRampClient, executor: CallableToolExecutor) -> li
             result["stopped"] = err
         return render(f"{PROVIDER}: progress of the {kind}", result)
 
-    executor.register("summarize_workramp_content", summarize)
+    executor.register("get_workramp_content_summary", summarize)
     executor.register("get_workramp_content_progress", progress)
     return [
         ToolDefinition(
-            name="summarize_workramp_content",
+            name="get_workramp_content_summary",
             description=(
                 "WorkRamp: what is built, edited, assigned and live, per folder or per item, from the content "
                 "catalog: item counts by type, created, last edited and last assigned dates (ISO 8601 UTC), "
@@ -1067,12 +1067,28 @@ def _derived_tools(client: WorkRampClient, executor: CallableToolExecutor) -> li
             input_schema={
                 "type": "object",
                 "properties": {
-                    "group_by": {"type": "string", "enum": ["folder", "item"], "description": "Roll up per folder or list items."},
+                    "group_by": {
+                        "type": "string",
+                        "enum": ["folder", "item"],
+                        "description": "Roll up per folder or list items.",
+                    },
                     "folder": {**_STR, "description": "Only folders whose path contains this text."},
-                    "item_type": {**_STR, "description": "Only this type (guide, path, resource, challenge, scorm...)."},
-                    "since": {**_STR, "description": "Items last edited (else created) on or after this ISO 8601 date."},
-                    "until": {**_STR, "description": "Items last edited (else created) on or before this ISO 8601 date."},
-                    "academy_id": {**_STR, "description": "Academy to check what is live in; default: the integration's."},
+                    "item_type": {
+                        **_STR,
+                        "description": "Only this type (guide, path, resource, challenge, scorm...).",
+                    },
+                    "since": {
+                        **_STR,
+                        "description": "Items last edited (else created) on or after this ISO 8601 date.",
+                    },
+                    "until": {
+                        **_STR,
+                        "description": "Items last edited (else created) on or before this ISO 8601 date.",
+                    },
+                    "academy_id": {
+                        **_STR,
+                        "description": "Academy to check what is live in; default: the integration's.",
+                    },
                 },
                 "additionalProperties": False,
             },
@@ -1090,10 +1106,20 @@ def _derived_tools(client: WorkRampClient, executor: CallableToolExecutor) -> li
             input_schema={
                 "type": "object",
                 "properties": {
-                    "content_type": {"type": "string", "enum": list(_PROGRESS_PATHS), "description": "The type of content."},
+                    "content_type": {
+                        "type": "string",
+                        "enum": list(_PROGRESS_PATHS),
+                        "description": "The type of content.",
+                    },
                     "content_id": {**_STR, "description": "Its id (from the lists or the content catalog link)."},
-                    "since": {**_STR, "description": "Assignments updated (else created) on or after this ISO 8601 date."},
-                    "until": {**_STR, "description": "Assignments updated (else created) on or before this ISO 8601 date."},
+                    "since": {
+                        **_STR,
+                        "description": "Assignments updated (else created) on or after this ISO 8601 date.",
+                    },
+                    "until": {
+                        **_STR,
+                        "description": "Assignments updated (else created) on or before this ISO 8601 date.",
+                    },
                 },
                 "required": ["content_type", "content_id"],
                 "additionalProperties": False,

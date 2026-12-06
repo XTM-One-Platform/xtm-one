@@ -220,7 +220,7 @@ _WORKRAMP_FILTER_KEYS: dict[str, str] = {
 _WORKRAMP_EVENT_DESCRIPTION = (
     "Triggers on this WorkRamp webhook event. Create a webhook subscription in WorkRamp for the webhook URL "
     "shown below, followed by ?token= and the integration's webhook token. Without it, schedule the "
-    "summarize_workramp_content tool instead."
+    "get_workramp_content_summary tool instead."
 )
 #: The label of each Wordsmith event type in the trigger picker.
 _WORDSMITH_EVENT_LABELS: dict[str, str] = {
@@ -5340,7 +5340,7 @@ PROVIDER_CATALOG = {
             "steps": [
                 "Sign in to the WorkRamp admin console as an admin of the enterprise.",
                 "Generate an API token for the enterprise in the admin console. API access comes with an enterprise account: when the console offers no API token, ask WorkRamp support to provision it.",
-                "Paste the token in the 'API key' field. Pick EU only when the instance runs on app.eu.workramp.com.",
+                "Paste the token in the 'API key' field. Set 'Region' to the host the admin console runs on (EU for app.eu.workramp.com): a token is refused on the other region's host.",
                 "Optional, for the Customer Academy tools: open the academy in the admin console and copy its id from the URL into 'Academy ID'.",
                 "Click 'Test Connection': it reads the users, then the academy's trainings when an academy id is set, and names the part that fails.",
                 "Optional, for webhook triggers: set 'Webhook token' to a long random secret, then create a webhook subscription in WorkRamp for the webhook URL shown below, followed by ?token= and that webhook token. A delivery without the token, or with no token configured, is refused.",

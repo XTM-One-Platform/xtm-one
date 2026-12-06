@@ -12,7 +12,7 @@ and no custom header, so that URL carries the integration's
 ``webhook_token`` (a secret the admin chooses) as ``?token=``; a delivery
 without it, or on an integration with no token configured, is refused
 (``api/v1/webhooks.py``). Without webhooks, a schedule on
-``summarize_workramp_content`` or the assignment lists is the polling
+``get_workramp_content_summary`` or the assignment lists is the polling
 fallback.
 """
 

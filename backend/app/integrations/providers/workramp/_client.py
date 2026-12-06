@@ -249,7 +249,7 @@ class WorkRampClient:
                 first = resp.data
             batch, has_more = rows_of(resp.data)
             if batch is None:
-                return (None if not rows else rows), False, None, first
+                return (rows if rows else None), False, None, first
             rows.extend(batch)
             if len(rows) >= max_rows:
                 return rows[:max_rows], len(rows) > max_rows or has_more, None, first

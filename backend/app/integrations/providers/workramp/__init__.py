@@ -11,7 +11,7 @@ events, libraries, users, groups, assignments per content, per user and per
 date range, certifications and awards, and the academy trainings, paths and
 enrolments, contacts, registrations, certifications and events. Two derived
 reads answer "what is built, what is live, what is used":
-``summarize_workramp_content`` (per folder or per item) and
+``get_workramp_content_summary`` (per folder or per item) and
 ``get_workramp_content_progress`` (one item's completions).
 
 Writes (create or update a user, add one to a group, assign or unassign a
@@ -72,7 +72,11 @@ async def validate_connection(token: str) -> tuple[bool, str]:
     resp, err = await client.request("GET", "/api/v1/users", "read the users", params={"limit": 1, "page": 1})
     if err or resp is None:
         reason = (err or "No answer").removeprefix("Error: ")
-        return False, f"{PROVIDER} refused the API token on {creds.base_url}: {reason}"
+        other = next(host for host in REGION_HOSTS.values() if host != creds.base_url)
+        return False, (
+            f"{PROVIDER} refused the API token on {creds.base_url}: {reason}. A token is valid on its "
+            f"own region's host only: if the instance runs on {other}, pick that region."
+        )
     message = f"{PROVIDER} is connected on {creds.base_url}"
     if not creds.academy_id:
         return True, message + " (no academy id set: the academy tools take one per call)"
