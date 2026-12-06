@@ -415,6 +415,13 @@ def test_require_ai_enabled_asks_only_the_ai_question():
 # would make the mode unexitable.
 _EXEMPT_PLATFORM_ADMINISTRATION = {
     "update_platform_settings_endpoint",
+    # Roles and capabilities (users-and-groups.md): who may create what; access control,
+    # reaching no model, and an administrator must be able to change it with AI off.
+    "create_role",
+    "update_role",
+    "delete_role",
+    "set_role_groups",
+    "set_default_role",
     # Settings > Agents and automations > Platform Health (#8254): enable, scope and budget caps; stored
     # configuration reaching no model, and switching it off must stay possible.
     "put_health_settings",

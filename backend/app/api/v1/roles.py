@@ -153,6 +153,7 @@ async def create_role(
         details={"capabilities": role.capabilities},
         request=request,
     )
+    await db.commit()
     after_commit.add(caps.invalidate_cache_after_commit)
     return _response(role, [])
 
@@ -184,6 +185,7 @@ async def set_default_role(
         details={"previous": [str(p.id) for p in previous if p.id != role.id]},
         request=request,
     )
+    await db.commit()
     after_commit.add(caps.invalidate_cache_after_commit)
     return _response(role, (await _groups_by_role(db)).get(role.id, []))
 
@@ -219,6 +221,7 @@ async def update_role(
         details={"before": before, "after": wanted},
         request=request,
     )
+    await db.commit()
     after_commit.add(caps.invalidate_cache_after_commit)
     return _response(role, (await _groups_by_role(db)).get(role.id, []))
 
@@ -251,6 +254,7 @@ async def delete_role(
         summary=f"Deleted role {name}",
         request=request,
     )
+    await db.commit()
     after_commit.add(caps.invalidate_cache_after_commit)
 
 
@@ -297,5 +301,6 @@ async def set_role_groups(
             details={"added": [str(g) for g in added], "removed": [str(g) for g in removed]},
             request=request,
         )
+    await db.commit()
     after_commit.add(caps.invalidate_cache_after_commit)
     return _response(role, [str(g) for g in wanted])
