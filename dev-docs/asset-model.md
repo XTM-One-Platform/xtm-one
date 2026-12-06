@@ -589,6 +589,11 @@ Writes (administrators, audited `entity_type organization_context`, `entity_name
   version again changes nothing. A synced software is attached by its sources only (422).
 - `DELETE /api/v1/organization-context/software/{id}/installations/{asset_id}?version=`: remove the hand
   attachment (every version when `version` is empty); 404 when the asset holds none.
+- Agents: `upsert_organization_rows` section `software` with rows carrying `asset_id` (and `vendor`, `product`,
+  `version`, or `detach: true`) attach or detach the software by hand on that asset, typing it by hand when
+  no software has that vendor and product (`attach_software_by_name`); preview with `apply` false, one audit
+  entry and one rebuild per call, the same 422 for a synced software. Rows with and without `asset_id` go in
+  separate calls.
 
 UI (slice 2): CTEM > Inventory has a Software tab (`/ctem/inventory/software`, the old `tech-stack` tab redirects
 there) listing every software with its type, asset and version counts, CPE or its state, and sources, filtered on

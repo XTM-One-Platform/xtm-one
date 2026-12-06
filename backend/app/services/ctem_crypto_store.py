@@ -262,11 +262,44 @@ async def components_for_asset(
     db: AsyncSession, organization_id: uuid.UUID, name: object, records: Iterable[Any]
 ) -> dict[str, Any]:
     """The stored crypto components of one inventory asset, matched on its host keys (#3976 slice 5)."""
+    return await _view_for_refs(db, organization_id, asset_refs(name, records))
+
+
+#: Host keys a case read matches at most (its assets and the hosts its evidence named).
+CASE_REF_CAP = 500
+
+
+def case_refs(names: Iterable[object]) -> list[str]:
+    """The host keys of a case's asset names, each once, cut at :data:`CASE_REF_CAP` (pure)."""
+    from app.services.ctem_attack_surface import host_key
+
+    return sorted({key for key in (host_key(n) for n in names if n) if key})[:CASE_REF_CAP]
+
+
+async def components_for_case(
+    db: AsyncSession, organization_id: uuid.UUID | None, names: Iterable[object]
+) -> dict[str, Any] | None:
+    """The stored crypto components of a post-quantum case's assets (#3976 slice 5b).
+
+    *names*: the case's asset names and the hosts its evidence named. The components are
+    matched on their host keys, every source merged, the quantum-vulnerable first, as the
+    asset page lists them; each component names its asset. An unreadable store answers
+    ``None``, so the case still reads.
+    """
+    if organization_id is None:
+        return asset_view([])
+    try:
+        return await _view_for_refs(db, organization_id, case_refs(names))
+    except Exception:
+        logger.info("CTEM crypto: case components unreadable", exc_info=True)
+        return None
+
+
+async def _view_for_refs(db: AsyncSession, organization_id: uuid.UUID, refs: list[str]) -> dict[str, Any]:
     from sqlalchemy import func
 
     from app.models.ctem_crypto_inventory import CtemCryptoInventory
 
-    refs = asset_refs(name, records)
     if not refs:
         return asset_view([])
     rows = (

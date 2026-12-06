@@ -4270,6 +4270,14 @@ async def _execute_sub_agent_task(
             if scope_headers_json:
                 with contextlib.suppress(_json.JSONDecodeError, TypeError):
                     _scope_headers = _json.loads(scope_headers_json)
+            # The payload's scope was serialized at enqueue: a resumed attempt
+            # starts in the write context its lost attempt was in (the OpenCTI
+            # draft it selected since, #4036), restored before the tools are built.
+            if _task_replay is not None and _task_replay.run_scope:
+                from app.integrations.base import restore_run_scope
+
+                _scope_headers = dict(_scope_headers) if isinstance(_scope_headers, dict) else {}
+                restore_run_scope(_scope_headers, _task_replay.run_scope)
 
             # Rebuild the parent's trace context (only when the payload
             # carries a usable serialized form) so the sub-agent's trace
@@ -4461,6 +4469,8 @@ async def _execute_sub_agent_task(
                             wall_clock_deadline=loop_deadline,
                             session_workspace_id=task_workspace_id,
                             on_checkpoint=_task_checkpoint.offer,
+                            # Every snapshot keeps the turn's write contexts (#4036).
+                            on_scope=lambda scope: setattr(_task_checkpoint, "run_scope", scope),
                             steering_queue=_held_item_steering,
                             # The spawning run's per-user picks: this task acts
                             # as the same accounts when it may (#1792).

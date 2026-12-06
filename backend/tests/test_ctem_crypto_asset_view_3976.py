@@ -81,5 +81,29 @@ def test_the_view_is_cut_at_its_cap_and_the_total_says_so() -> None:
     assert view["total"] == store.ASSET_CAP + 5
 
 
+def test_the_case_refs_are_its_asset_host_keys_each_once() -> None:
+    refs = store.case_refs(["Shop.Example.com.", "https://shop.example.com/login", "", None, "10.0.0.5"])
+    assert refs == ["10.0.0.5", "shop.example.com"]
+
+
+def test_the_case_refs_are_capped() -> None:
+    refs = store.case_refs(f"h{i}.example.com" for i in range(store.CASE_REF_CAP + 10))
+    assert len(refs) == store.CASE_REF_CAP
+
+
+async def test_a_case_without_an_organization_reads_an_empty_view() -> None:
+    assert await store.components_for_case(None, None, ["shop.example.com"]) == store.asset_view([])  # type: ignore[arg-type]
+
+
+async def test_an_unreadable_store_answers_none_so_the_case_still_reads() -> None:
+    import uuid
+
+    class Broken:
+        async def execute(self, *_: object) -> None:
+            raise RuntimeError("down")
+
+    assert await store.components_for_case(Broken(), uuid.uuid4(), ["shop.example.com"]) is None  # type: ignore[arg-type]
+
+
 def test_an_empty_view() -> None:
     assert store.asset_view([]) == {"items": [], "total": 0, "counts": store.inventory.counts([])}

@@ -78,6 +78,7 @@ import { GATE_LABEL, GATE_OUTCOME_LABEL, GATE_REASON_LABEL, gateReason, isGateOu
 import { CaseRemediationDecision } from "./ctem/CaseRemediationDecision";
 import { CaseAnalystReview } from "./ctem/CaseAnalystReview";
 import { CaseValidation } from "./ctem/CaseValidation";
+import { CaseCryptoComponents } from "./ctem/CaseCryptoComponents";
 import { CaseDataContext } from "./ctem/CaseDataContext";
 import { CaseRisk } from "./ctem/CaseRisk";
 import { CaseTreatmentPlan } from "./ctem/CaseTreatmentPlan";
@@ -1001,6 +1002,9 @@ export default function CtemCaseDetail() {
         <CaseTreatmentPlan plan={kase.treatment_plan} />
 
         <CaseRisk risk={kase.risk} />
+
+        {/* The crypto components the inventories stored on the case's assets (#3976): post-quantum cases only. */}
+        <CaseCryptoComponents crypto={kase.crypto} />
 
         {/* The data behind the case's asset groups, confirmed before OpenCRQ prices it (#3879): post-quantum cases only. */}
         <CaseDataContext caseId={kase.id} remediationKind={kase.remediation_kind} dataContext={kase.data_context} />

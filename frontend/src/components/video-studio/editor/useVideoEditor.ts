@@ -229,10 +229,16 @@ export function useVideoEditor(project: VideoProject | undefined, { preview: pre
     if (scenes.some((s) => s.preview_state?.drawing || s.preview_building)) return PENDING_MEDIA_POLL_MS;
     // A shot generated again plays its previous take meanwhile: watched until its new take lands.
     if ((preview?.regenerating ?? []).length) return PENDING_MEDIA_POLL_MS;
+    // The one-stream player's picture pieces and sound are made in the background after a plan (#3507): planned
+    // again until they are, so a film whose pieces land switches to the one stream, not 10 minutes later. A piece
+    // waiting for its scene preview is queued for a manager's draft only: a reader is not polled for it.
+    const pieces = preview?.picture ?? [];
+    if (pieces.some((p) => p.state === "cutting" || (canEdit && p.state === "previewing"))) return PENDING_MEDIA_POLL_MS;
+    if (preview?.sound_stream?.state === "making" || preview?.soundtrack?.state === "making") return PENDING_MEDIA_POLL_MS;
     if (states.some((s) => s === "recording" || s === "clip" || s === "music" || s === "speaking")) return PENDING_MEDIA_POLL_MS;
     if (states.includes("failed")) return FAILED_MEDIA_POLL_MS;
     return preview ? TOKEN_REFRESH_MS : null;
-  }, [preview]);
+  }, [canEdit, preview]);
   useEffect(() => {
     if (!mediaPoll) return;
     let missed = false;

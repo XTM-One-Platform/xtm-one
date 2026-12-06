@@ -122,6 +122,11 @@ def build_tools(
     )
     if draft_id:
         headers[DRAFT_HEADER] = draft_id
+    # A draft restored by a resume (#4036) is the run's own choice, not one a user
+    # is viewing in the UI: the build keeps use_opencti_draft and the run's own
+    # recovery messages, and a rejected restored draft is refused, never replaced.
+    if headers.restored_draft:
+        draft_id = ""
 
     # Autonomous = server-side run with no interactive user (e.g. an assignment).
     # The knowledge draft gate uses this to auto-provision a draft on the first

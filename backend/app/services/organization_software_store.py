@@ -1381,6 +1381,58 @@ async def attach_software(
     return {"software_id": str(soft.id), "asset_id": str(asset_id), "version": version, "added": added}
 
 
+async def software_by_name(
+    db: AsyncSession, organization_id: uuid.UUID, vendor: str, product: str
+) -> OrganizationSoftware | None:
+    """The software keyed *vendor* *product*, a hand-typed one first when several ecosystems share the key."""
+    vendor_key, product_key = _key(_cut(vendor, 200))[:200], _key(_cut(product, 200))[:200]
+    if not product_key:
+        raise SoftwareError("product is required")
+    found = list(
+        (
+            await db.execute(
+                select(OrganizationSoftware).where(
+                    OrganizationSoftware.organization_id == organization_id,
+                    OrganizationSoftware.vendor_key == vendor_key,
+                    OrganizationSoftware.product_key == product_key,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    found.sort(key=lambda s: (s.origin != "manual", s.ecosystem or ""))
+    return found[0] if found else None
+
+
+async def attach_software_by_name(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    asset_id: uuid.UUID,
+    *,
+    vendor: str,
+    product: str,
+    version: str = "",
+    author_user_id: uuid.UUID | None = None,
+) -> dict[str, Any]:
+    """Attach *vendor* *product* to an asset at *version*, typing the software by hand when absent (#4025).
+
+    The agent's path to what the asset page does: a synced software of the
+    same key is refused as :func:`attach_software` refuses it. The caller rebuilds.
+    """
+    soft = await software_by_name(db, organization_id, vendor, product)
+    created = soft is None
+    if soft is None:
+        made = await create_software(db, organization_id, vendor=vendor, product=product)
+        software_id = uuid.UUID(made["id"])
+    else:
+        software_id = soft.id
+    result = await attach_software(
+        db, organization_id, software_id, asset_id, version=version, author_user_id=author_user_id
+    )
+    return {**result, "created": created}
+
+
 async def detach_software(
     db: AsyncSession, organization_id: uuid.UUID, software_id: uuid.UUID, asset_id: uuid.UUID, *, version: str = ""
 ) -> int:

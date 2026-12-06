@@ -296,6 +296,16 @@ asset page (`AssetCryptoSection`) lists them with their verdict in words
 (Quantum-vulnerable, Quantum-safe, Not known), the key size beside the name and
 the source. Read only; nothing is recomputed in the page.
 
+**On a post-quantum case** (slice 5b): `GET /ctem/cases/{id}` answers `crypto`
+on a `migrate_cryptography` case (`_crypto_of`, `components_for_case`): the
+stored components whose asset ref is a host key (`case_refs`, at most 500,
+`CASE_REF_CAP`) of the assets the viewer's visible issues name or the hosts
+their evidence named, never a restricted row's; the same view as the asset page,
+each component naming its asset. `null` on any other case or when the store is
+unreadable (the case still reads). The "Cryptographic components" card of the
+case page (`CaseCryptoComponents`) lists them with their asset, verdict, kind
+and source, and renders nothing when there is none.
+
 **Readers**: the daily Tenable scanner sync (`ctem_scanner_findings`) stores
 the components of the same export's certificate, TLS and SSH plugin outputs
 (`tenable_crypto`, open rows only) after its findings are recorded. Wiz and
