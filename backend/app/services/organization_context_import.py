@@ -79,6 +79,7 @@ Source = Literal[
     "rapid7",
     "kubernetes",
     "entra",
+    "okta",
 ]
 
 #: section -> the platforms that can feed it, in the order the dialog lists them.
@@ -106,6 +107,8 @@ SECTION_SOURCES: dict[str, tuple[str, ...]] = {
         "kubernetes",
         # #3928 S4: the privileged users, service principals, app registrations and groups of the tenant.
         "entra",
+        # #3929: the admin role holders, users, groups and applications of the Okta org.
+        "okta",
         # #3928 S5: SentinelOne agents and their installed applications.
         "sentinelone",
     ),
@@ -186,6 +189,8 @@ SOURCE_FILTERS: dict[tuple[str, str], tuple[str, ...]] = {
     ("assets", "kubernetes"): ("k8s_type", "namespaces", "skip_software"),
     # Entra ID identities (#3928 S4): the kinds, every user (not only the privileged ones), disabled accounts.
     ("assets", "entra"): ("entra_type", "include_all_users", "include_disabled"),
+    # Okta identities (#3929): the kinds, every user (not only the admins), suspended accounts.
+    ("assets", "okta"): ("okta_type", "include_all_users", "include_disabled"),
     # SentinelOne (#3928 S5): agents by platform and last activity, their applications as software.
     ("assets", "sentinelone"): ("platform", "last_seen_days", "skip_software"),
     ("asset_groups", "openaev"): ("tags", "search"),
@@ -1205,6 +1210,14 @@ async def source_statuses(db: AsyncSession, *, user_id: uuid.UUID) -> dict[str, 
         logger.warning("Organization import: entra status unreadable: %s", format_exception_message(exc))
         available, reason, code = False, "unreadable", ""
     statuses[entra.ENTRA] = SourceStatus(source=entra.ENTRA, available=available, reason=reason, reason_code=code)
+    from app.services import organization_context_okta as okta
+
+    try:
+        available, reason, code = await okta.connection_status(db, str(user_id))
+    except Exception as exc:
+        logger.warning("Organization import: okta status unreadable: %s", format_exception_message(exc))
+        available, reason, code = False, "unreadable", ""
+    statuses[okta.OKTA] = SourceStatus(source=okta.OKTA, available=available, reason=reason, reason_code=code)
     from app.services import organization_context_sentinelone as s1
 
     try:
@@ -1782,6 +1795,25 @@ async def _read_entra(db: AsyncSession, user_id: str, filters: dict[str, Any]) -
     return result
 
 
+async def _read_okta(db: AsyncSession, user_id: str, filters: dict[str, Any]) -> ReadResult:
+    """The identities of an Okta org: admin role holders, users, groups, applications (#3929), read-only."""
+    from app.services import organization_context_okta as okta
+
+    token, reason = await okta.credential(db, user_id)
+    if not token:
+        return ReadResult(error=f"{okta.OKTA}: {reason}")
+    read = await okta.read_assets(token, filters, limit=READ_ALL)
+    result = ReadResult(total=read.total, truncated=read.truncated, error=read.error)
+    if read.error:
+        return result
+    for row in read.rows:
+        try:
+            result.rows.append(AssetEntry.model_validate(row))
+        except ValueError as exc:  # one bad object never stops the others
+            logger.info("Organization import: okta object %s refused: %s", row.get("external_id"), exc)
+    return result
+
+
 async def _read_sentinelone(db: AsyncSession, user_id: str, filters: dict[str, Any]) -> ReadResult:
     """SentinelOne agents as devices and their installed applications as software (#3928 S5), read-only."""
     from app.services import organization_context_sentinelone as s1
@@ -1928,6 +1960,8 @@ async def read_source(
             return await _read_kubernetes(db, str(user_id), filters)
         if source == "entra":
             return await _read_entra(db, str(user_id), filters)
+        if source == "okta":
+            return await _read_okta(db, str(user_id), filters)
         if source == "sentinelone":
             return await _read_sentinelone(db, str(user_id), filters)
         return await _read_opencrq(db, str(user_id), filters)
@@ -2206,6 +2240,12 @@ def _entra_options() -> FilterOptions:
     return FilterOptions(options={key: [_option(v) for v in values] for key, values in FILTER_VALUES.items()})
 
 
+def _okta_options() -> FilterOptions:
+    from app.services.organization_context_okta import FILTER_VALUES
+
+    return FilterOptions(options={key: [_option(v) for v in values] for key, values in FILTER_VALUES.items()})
+
+
 def _sentinelone_options() -> FilterOptions:
     from app.services.organization_context_sentinelone import FILTER_VALUES
 
@@ -2251,6 +2291,8 @@ async def filter_options(db: AsyncSession, *, user_id: uuid.UUID, section: str, 
             return _kubernetes_options()
         if source == "entra":
             return _entra_options()
+        if source == "okta":
+            return _okta_options()
         if source == "sentinelone":
             return _sentinelone_options()
         return await _opencrq_options(db, str(user_id))

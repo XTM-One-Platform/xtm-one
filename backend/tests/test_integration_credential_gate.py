@@ -336,6 +336,10 @@ PRIVATE_RESOLVERS: dict[str, set[str]] = {
         # administrator who runs the sync (organization_context_microsoft._integration), a token minted
         # for that administrator; it only lists users, service principals, apps, groups and roles (read_directory).
         "services/organization_context_entra.py",
+        # The Okta inventory source (#3929): the Okta integration visible to the administrator who runs
+        # the sync (organization_context_microsoft._integration), a token minted for that administrator;
+        # it only lists admin role holders, users, groups and applications (read_directory).
+        "services/organization_context_okta.py",
         # The SentinelOne inventory source (#3928 S5): the SentinelOne integration visible to the
         # administrator who runs the sync (organization_context_microsoft._integration), a token minted
         # for that administrator; it only lists agents, installed applications, sites and groups.
