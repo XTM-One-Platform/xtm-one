@@ -197,9 +197,6 @@ const MAPPING_NOTES = {
   runzeroName: "The first name runZero found, else the first IP address",
   runzeroTaxonomy: "The runZero asset type: server, desktop, laptop, virtual machine, network device, printer, camera or OT device",
   runzeroTags: "The runZero type, the site and the asset's runZero tags",
-  prismaTaxonomy: "The Prisma Cloud asset type: virtual machine, Kubernetes cluster, serverless function, load balancer, bucket, database, registry, IAM principal, key or network resource",
-  prismaTags: "The asset type, cloud, region and cloud account, and a failed policy when the resource fails one",
-  prismaKey: "The AWS ARN or Azure resource ID, the key Wiz and the cloud sources give the same resource",
   gcpTaxonomy: "The Google Cloud asset type: Compute Engine instance, Cloud SQL instance, GKE cluster, Cloud Run service, Cloud Function, forwarding rule or bucket",
   gcpExposure: "Internet-facing when the instance has an external IP or the forwarding rule is external; unknown for the other resources",
   gcpTags: "The asset type, location, project and the resource's Google Cloud labels",
@@ -222,6 +219,8 @@ const MAPPING_NOTES = {
   entraTaxonomy: "Identity: user account, service account, non-human identity (a managed identity or an app registration) or group",
   entraCriticality: "Very high for a tenant administration role such as Global Administrator, high for any other directory role or a role-assignable group",
   entraTags: "The identity type, the directory roles, the user principal name or app ID, guest, and privileged when a role is held",
+  sentineloneTags: "The operating system, the SentinelOne site and group, and inactive when the agent stopped reporting",
+  sentineloneSoftware: "The installed applications of each agent with their versions",
 } as const;
 
 /** One profile field: the source attribute(s) it reads, and the fallback when the source gives none. */
@@ -327,6 +326,23 @@ const MAPPINGS: Record<string, { fields: ProfileField[]; rows: MappingRow[] }> =
       { to: "os_version", from: ["os_version"] },
       { to: "os_build", from: ["os_build"] },
       { to: "last_seen", from: ["last_seen"] },
+    ],
+  },
+  // #3928 S5: the third EDR with Defender and CrowdStrike, its applications as software.
+  "assets:sentinelone": {
+    fields: [...DEVICE_FIELDS, "software"],
+    rows: [
+      { to: "name", from: ["computerName"] },
+      { to: "type", from: ["osName", "machineType"], note: "osTaxonomy" },
+      { to: "tags", from: ["osType", "siteName", "groupName", "isActive"], note: "sentineloneTags" },
+      { to: "external_id", from: ["id"] },
+      { to: "hostname", from: ["computerName"] },
+      { to: "fqdn", from: ["computerName", "domain"], note: "hostDomain" },
+      { to: "serial", from: ["serialNumber"] },
+      { to: "os_family", from: ["osType"] },
+      { to: "os_version", from: ["osRevision"] },
+      { to: "last_seen", from: ["lastActiveDate"] },
+      { to: "software", from: ["installed-applications"], note: "sentineloneSoftware" },
     ],
   },
   "assets:servicenow": {
@@ -547,17 +563,6 @@ const MAPPINGS: Record<string, { fields: ProfileField[]; rows: MappingRow[] }> =
       { to: "external_id", from: ["id"] },
     ],
   },
-  // #3929: the cloud resources Prisma Cloud's CSPM scans (Asset Explorer).
-  "assets:prisma_cloud": {
-    fields: [...ASSET_FIELDS, "resource_id"],
-    rows: [
-      { to: "name", from: ["name", "id"] },
-      { to: "type", from: ["assetType"], note: "prismaTaxonomy" },
-      { to: "tags", from: ["assetType", "cloudType", "regionName", "accountName", "overallPassed"], note: "prismaTags" },
-      { to: "external_id", from: ["rrn"] },
-      { to: "resource_id", from: ["id"], note: "prismaKey" },
-    ],
-  },
   "asset_groups:kubernetes": {
     fields: ["name", "external_id"],
     rows: [
@@ -586,6 +591,13 @@ const MAPPINGS: Record<string, { fields: ProfileField[]; rows: MappingRow[] }> =
     rows: [
       { to: "name", from: ["name"] },
       { to: "external_id", from: ["id"] },
+    ],
+  },
+  "asset_groups:sentinelone": {
+    fields: ["name", "external_id"],
+    rows: [
+      { to: "name", from: ["site.name", "group.name"] },
+      { to: "external_id", from: ["site.id", "group.id"] },
     ],
   },
   "asset_groups:servicenow": {

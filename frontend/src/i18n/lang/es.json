@@ -23461,11 +23461,6 @@
   "Component": "Componente",
   "Quantum": "Cuántica",
   "{count, plural, one {# component a quantum computer would break} other {# components a quantum computer would break}}": "{count, plural, one {# componente que un ordenador cuántico rompería} other {# componentes que un ordenador cuántico rompería}}",
-  "The Prisma Cloud asset type: virtual machine, Kubernetes cluster, serverless function, load balancer, bucket, database, registry, IAM principal, key or network resource": "El tipo de activo de Prisma Cloud: máquina virtual, clúster de Kubernetes, función serverless, balanceador de carga, bucket, base de datos, registro, principal de IAM, clave o recurso de red",
-  "The asset type, cloud, region and cloud account, and a failed policy when the resource fails one": "El tipo de activo, la nube, la región y la cuenta de nube, y una política fallida cuando el recurso no cumple alguna",
-  "The AWS ARN or Azure resource ID, the key Wiz and the cloud sources give the same resource": "El ARN de AWS o el ID de recurso de Azure, la clave que Wiz y las fuentes de nube dan al mismo recurso",
-  "Only resources on these clouds. Empty: every cloud Prisma Cloud scans.": "Solo los recursos de estas nubes. Vacío: todas las nubes que analiza Prisma Cloud.",
-  "The cloud Prisma Cloud gives the resource: AWS, Azure, GCP, Alibaba Cloud or OCI.": "La nube que Prisma Cloud asigna al recurso: AWS, Azure, GCP, Alibaba Cloud u OCI.",
-  "Only resources of these cloud accounts. Press Enter after each one. Empty: every account the access key reaches.": "Solo los recursos de estas cuentas de nube. Pulse Intro después de cada una. Vacío: todas las cuentas a las que llega la clave de acceso.",
-  "The cloud account ID or name, as the Prisma Cloud console lists its cloud providers.": "El ID o el nombre de la cuenta de nube, tal como la consola de Prisma Cloud lista sus proveedores de nube."
+  "The operating system, the SentinelOne site and group, and inactive when the agent stopped reporting": "El sistema operativo, el sitio y el grupo de SentinelOne, e inactivo cuando el agente dejó de informar",
+  "The installed applications of each agent with their versions": "Las aplicaciones instaladas de cada agente con sus versiones"
 }

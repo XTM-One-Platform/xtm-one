@@ -650,7 +650,7 @@ export const IMPORT_SOURCE_NAMES: Record<string, string> = {
   rapid7: "Rapid7 InsightVM",
   kubernetes: "Kubernetes",
   entra: "Microsoft Entra ID",
-  prisma_cloud: "Prisma Cloud",
+  sentinelone: "SentinelOne",
 };
 
 /**
@@ -676,7 +676,7 @@ export const IMPORT_SOURCE_PROVIDER: Record<string, string> = {
   rapid7: "rapid7",
   kubernetes: "kubernetes",
   entra: "entra",
-  prisma_cloud: "prisma_cloud",
+  sentinelone: "sentinelone",
 };
 
 /**
@@ -738,7 +738,7 @@ export const IMPORT_SOURCE_CATEGORY: Record<string, ImportSourceCategory> = {
   rapid7: "vulnerability",
   kubernetes: "cloud",
   entra: "identity",
-  prisma_cloud: "cloud",
+  sentinelone: "endpoint",
 };
 
 /** The category of a source, "other" for one that declares none. */
