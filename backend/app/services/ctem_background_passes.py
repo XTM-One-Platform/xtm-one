@@ -164,8 +164,23 @@ async def _drop_catch_up(_deadline: float) -> None:
     await ctem_case_drop_catch_up.run_due()
 
 
+#: #4084: the share of the time left after the catch-up the parked-signal recheck may spend; the rest is the sweep's.
+RECHECK_BUDGET_SHARE = 0.5
+
+
+def recheck_deadline(deadline: float, *, now: float | None = None) -> float:
+    """#4084: the parked-signal recheck's own deadline, a share of the time left before *deadline*."""
+    at = time.monotonic() if now is None else now
+    return min(deadline, at + max(0.0, deadline - at) * RECHECK_BUDGET_SHARE)
+
+
 async def _case_sweep(deadline: float) -> None:
-    """#857: open the waiting cases, escalate SLA breaches; #1505 profile recheck first; #1390, #2451 after."""
+    """#857: open the waiting cases, escalate SLA breaches; #1505 profile recheck first; #1390, #2451 after.
+
+    #4084: the recheck spends at most :data:`RECHECK_BUDGET_SHARE` of the time left, the catch-up stops at
+    the deadline, and the sweep always runs at least one step (``min_steps=1``), so its cursor moves on
+    every call however large the parked backlog is.
+    """
     from app.core.database import async_session
     from app.services import ctem_case_loop, ctem_cases_store, ctem_decision_groups, ctem_scope_gate_store
     from app.services.coordination_retention import effective_coordination_retention
@@ -177,13 +192,14 @@ async def _case_sweep(deadline: float) -> None:
     try:
         # #4049: the catch-up first, in its own session: a recheck and sweep that spend the budget
         # on a large backlog never leave the cases the queue room left behind unasked for a cadence.
-        caught_up = await catch_up()
+        caught_up = await catch_up(deadline=deadline)
         async with async_session() as db:
             if time.monotonic() < deadline:
                 # #2726: only the unmatched signals seen within their retention window.
                 unmatched_days = (await effective_coordination_retention()).get("ctem_signal_unmatched_days", 0)
+                # #4084: the recheck has its share of the budget only, never the sweep's.
                 rechecked = await ctem_scope_gate_store.recheck_parked(
-                    db, seen_within_days=unmatched_days, deadline=deadline
+                    db, seen_within_days=unmatched_days, deadline=recheck_deadline(deadline)
                 )
                 await db.commit()
                 if rechecked:
@@ -191,7 +207,8 @@ async def _case_sweep(deadline: float) -> None:
             pending = ctem_case_loop.PendingEvents()
             # #4063: each step of the sweep commits as it ends and the sweep stops at the deadline,
             # its next step kept in a cursor the next sweep resumes from.
-            counts = await ctem_case_loop.sweep(db, events=pending, deadline=deadline)
+            # #4084: at least one step per call, whatever the steps before it spent.
+            counts = await ctem_case_loop.sweep(db, events=pending, deadline=deadline, min_steps=1)
             await db.commit()
             await ctem_case_loop.publish_pending(pending)
             counts["caught_up"] = caught_up
@@ -209,7 +226,8 @@ async def _case_sweep(deadline: float) -> None:
                 # #2816: group cards left with deleted cases by an earlier delete heal here.
                 counts["groups_pruned"] = await ctem_decision_groups.prune_open_groups(db)
                 await db.commit()
-            if any(counts.values()):
+            # #4084: a stopped sweep is logged too (its ``stopped_at_step`` may be 0, falsy).
+            if stopped or any(counts.values()):
                 logger.info("CTEM case sweep: %s", counts)
         if stopped:
             # #4063: a sweep stopped at its deadline kept what it did; the next cycle resumes it

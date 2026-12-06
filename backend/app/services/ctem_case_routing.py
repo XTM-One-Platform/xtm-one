@@ -617,7 +617,11 @@ async def queue_headroom(db: AsyncSession) -> dict[str, int]:
 
 
 async def catch_up(
-    *, only: set[str] | None = None, now: datetime | None = None, outcome: dict[str, int] | None = None
+    *,
+    only: set[str] | None = None,
+    now: datetime | None = None,
+    outcome: dict[str, int] | None = None,
+    deadline: float | None = None,
 ) -> int:
     """Hand every open case its owner never ran to that owner: one ``ctem_case.opened`` each. Never raises.
 
@@ -626,9 +630,14 @@ async def catch_up(
     *outcome*, when given, receives ``planned`` (the cases the pass found to ask)
     and ``left`` (those left to a later pass for their owner's queue headroom,
     no ask spent): the short catch-up of #4021 re-arms on it.
+
+    *deadline* (a ``time.monotonic()`` value, #4084): already past, nothing is read or asked; past it
+    after the plan's reads, nothing is asked: the next pass plans again.
     """
     if outcome is not None:
         outcome.update(planned=0, left=0)
+    if deadline is not None and time.monotonic() >= deadline:
+        return 0
     from app.core.database import async_session
     from app.services import ctem_case_loop as loop
     from app.services.platform_events import publish
@@ -639,7 +648,7 @@ async def catch_up(
             planned = await plan_catch_up_asks(db, only=only, now=now)
             if outcome is not None:
                 outcome["planned"] = len(planned)
-            if not planned:
+            if not planned or (deadline is not None and time.monotonic() >= deadline):
                 return 0
             try:
                 room = await queue_headroom(db)
