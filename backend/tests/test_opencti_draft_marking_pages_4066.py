@@ -79,6 +79,8 @@ class _PagedDraft:
             return {"draftWorkspaceRelationships": _connection(self.relationships, after, first)}, None
         if "DraftMarkingsMembers" in query:
             self.calls.append(("members", after))
+            if ("members", str(after)) in self.failing_pages:
+                return {}, "Timeout on page"
             ids = [{"id": m} for m in self.members[variables["id"]]]
             return {"container": {"objects": _connection(ids, after, first)}}, None
         if "ObjectMarkings" in query:
@@ -147,6 +149,22 @@ async def test_a_container_of_1200_members_has_every_member_checked(monkeypatch:
     assert "against 1200 reference(s)" in answer
     assert "grouping-1 is marked TLP:CLEAR, lower than m-1150 (TLP:RED)" in answer
     assert "Partial check" not in answer
+
+
+@pytest.mark.asyncio
+async def test_a_failing_member_page_names_the_members_already_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    # #4069: the first 500 members came with the entity; the label counts them.
+    graph = _PagedDraft(
+        [{"id": "grouping-1", "objectMarking": [CLEAR]}],
+        [],
+        members={"grouping-1": [f"m-{n}" for n in range(1200)]},
+        failing_pages={("members", "500")},
+    )
+    answer = await _tools(monkeypatch, graph)["check_opencti_draft_markings"](draft_id="d-1")
+    assert graph.calls.count(("members", "500")) == 2
+    assert "members of grouping-1 after object 500, 700 object(s) left (cursor 500)" in answer
+    assert "after object 0" not in answer
+    assert "Partial check: 1 part(s) of the draft not read; not a pass." in answer
 
 
 @pytest.mark.asyncio

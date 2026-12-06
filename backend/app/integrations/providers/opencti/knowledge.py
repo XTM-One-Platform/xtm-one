@@ -1086,7 +1086,7 @@ _DRAFT_MARKINGS_ENTITIES_QUERY = (
     "query DraftMarkingsEntities($id: String!, $first: Int, $after: ID) {"
     " draftWorkspaceEntities(draftId: $id, first: $first, after: $after) { " + _DRAFT_PAGE_INFO + " edges { node {"
     " id objectMarking { " + _OBJECT_MARKING_FIELDS + " }"
-    " ... on Container { objects(first: $first) { pageInfo { hasNextPage endCursor }"
+    " ... on Container { objects(first: $first) { " + _DRAFT_PAGE_INFO + ""
     " edges { node { ... on BasicObject { id } } } } } } } } }"
 )
 _DRAFT_MARKINGS_RELATIONSHIPS_QUERY = (
@@ -6529,13 +6529,25 @@ def register_knowledge(
             return oid, members
 
         async def _pages(
-            client: Any, query: str, root: str, part: str, variables: dict[str, Any], after: str | None
+            client: Any,
+            query: str,
+            root: str,
+            part: str,
+            variables: dict[str, Any],
+            after: str | None,
+            read_start: int = 0,
+            total_start: int | None = None,
         ) -> list[dict[str, Any]]:
-            """Every node of one connection from *after*, page by page; a cut is recorded."""
+            """Every node of one connection from *after*, page by page; a cut is recorded.
+
+            *read_start* is the number of nodes of the connection already read
+            before *after*, *total_start* its count when known (#4069): a cut label
+            names the real offset and count left.
+            """
             nonlocal first_error, read_any
             nodes: list[dict[str, Any]] = []
-            read = 0
-            total: int | None = None
+            read = read_start
+            total: int | None = total_start
             while True:
                 if read >= _DRAFT_CHECK_MAX_OBJECTS:
                     reason = f"bound of {_DRAFT_CHECK_MAX_OBJECTS} reached"
@@ -6599,6 +6611,8 @@ def register_knowledge(
                         f"members of {oid}",
                         {"id": oid},
                         info.get("endCursor"),
+                        len(members.get("edges") or []),
+                        info["globalCount"] if isinstance(info.get("globalCount"), int) else None,
                     )
                     for member in rest:
                         if mid := str(member.get("id") or ""):
