@@ -183,6 +183,17 @@ const RUNZERO_FILTER_HELP = {
   },
 } as const;
 
+/**
+ * The Snyk words of a shared filter (#3929): the SBOM Snyk builds for each monitored project.
+ * @i18n-keys
+ */
+const SNYK_FILTER_HELP = {
+  skip_software: {
+    helper: "Off: the SBOM of each monitored project is read.",
+    info: "The packages Snyk found in each manifest or image, with their versions and PURLs. On: repositories and images only, faster.",
+  },
+} as const;
+
 /** Source -> the filters it words in its own way; any other filter keeps the shared help. */
 const SOURCE_FILTER_HELP: Partial<Record<ImportSourceKey, Partial<Record<FilterKey, { helper: string; info: string }>>>> = {
   wiz: WIZ_FILTER_HELP,
@@ -193,6 +204,7 @@ const SOURCE_FILTER_HELP: Partial<Record<ImportSourceKey, Partial<Record<FilterK
   okta: OKTA_FILTER_HELP,
   prisma_cloud: PRISMA_FILTER_HELP,
   runzero: RUNZERO_FILTER_HELP,
+  snyk: SNYK_FILTER_HELP,
 };
 
 /** The filters read from the source as a list of values (a picker, never free text). */

@@ -81,6 +81,7 @@ Source = Literal[
     "entra",
     "okta",
     "prisma_cloud",
+    "snyk",
 ]
 
 #: section -> the platforms that can feed it, in the order the dialog lists them.
@@ -114,6 +115,8 @@ SECTION_SOURCES: dict[str, tuple[str, ...]] = {
         "prisma_cloud",
         # #3928 S5: SentinelOne agents and their installed applications.
         "sentinelone",
+        # #3929: the repositories and container images Snyk monitors, their SBOM as software.
+        "snyk",
     ),
     # #1556: Intune (Entra device groups), Tanium computer groups, Falcon host groups, ServiceNow services;
     # #3925: Wiz projects; #3928: the AWS account, the Azure subscriptions, the Google Cloud projects, Tenable, Qualys and
@@ -217,6 +220,8 @@ SOURCE_FILTERS: dict[tuple[str, str], tuple[str, ...]] = {
     ("asset_groups", "sentinelone"): ("search",),
     ("asset_groups", "prisma_cloud"): ("search",),
     ("asset_groups", "runzero"): ("search",),
+    # Snyk targets (#3929): repositories and images by name, their project SBOMs as software.
+    ("assets", "snyk"): ("search", "skip_software"),
     ("software", "openaev"): ("type",),
     # link_supporting_assets (#1591, on unless "false") is read by the link import, not by the preview;
     # listed so the add and edit dialogs of the Inventory source show its switch (#1754).
@@ -1238,6 +1243,14 @@ async def source_statuses(db: AsyncSession, *, user_id: uuid.UUID) -> dict[str, 
         logger.warning("Organization import: prisma cloud status unreadable: %s", format_exception_message(exc))
         available, reason, code = False, "unreadable", ""
     statuses[prisma.PRISMA] = SourceStatus(source=prisma.PRISMA, available=available, reason=reason, reason_code=code)
+    from app.services import organization_context_snyk as snyk
+
+    try:
+        available, reason, code = await snyk.connection_status(db, str(user_id))
+    except Exception as exc:
+        logger.warning("Organization import: snyk status unreadable: %s", format_exception_message(exc))
+        available, reason, code = False, "unreadable", ""
+    statuses[snyk.SNYK] = SourceStatus(source=snyk.SNYK, available=available, reason=reason, reason_code=code)
     from app.services import organization_context_sentinelone as s1
 
     try:
@@ -1858,6 +1871,30 @@ async def _read_prisma(db: AsyncSession, user_id: str, filters: dict[str, Any]) 
     return result
 
 
+async def _read_snyk(db: AsyncSession, user_id: str, filters: dict[str, Any]) -> ReadResult:
+    """The repositories and images Snyk monitors, their SBOM as software (#3929), read-only."""
+    from app.services import organization_context_snyk as snyk
+
+    token, reason = await snyk.credential(db, user_id)
+    if not token:
+        return ReadResult(error=f"{snyk.SNYK}: {reason}")
+    read = await snyk.read_assets(token, filters, limit=READ_ALL)
+    result = ReadResult(total=read.total, truncated=read.truncated, error=read.error)
+    if read.error:
+        return result
+    for row in read.rows:
+        try:
+            result.rows.append(AssetEntry.model_validate(row))
+        except ValueError as exc:  # one bad target never stops the others
+            logger.info("Organization import: snyk target %s refused: %s", row.get("external_id"), exc)
+    kept = {r.external_id for r in result.rows}
+    result.software = {k: v for k, v in read.software.items() if k in kept}
+    result.software_rows = sum(len(v) for v in result.software.values())
+    result.software_unread = {k for k in read.software_unread if k in kept}
+    result.software_error = read.software_error if result.software_unread else ""
+    return result
+
+
 async def _read_sentinelone(db: AsyncSession, user_id: str, filters: dict[str, Any]) -> ReadResult:
     """SentinelOne agents as devices and their installed applications as software (#3928 S5), read-only."""
     from app.services import organization_context_sentinelone as s1
@@ -2008,6 +2045,8 @@ async def read_source(
             return await _read_okta(db, str(user_id), filters)
         if source == "prisma_cloud":
             return await _read_prisma(db, str(user_id), filters)
+        if source == "snyk":
+            return await _read_snyk(db, str(user_id), filters)
         if source == "sentinelone":
             return await _read_sentinelone(db, str(user_id), filters)
         return await _read_opencrq(db, str(user_id), filters)
@@ -2298,6 +2337,12 @@ def _prisma_options() -> FilterOptions:
     return FilterOptions(options={key: [_option(v) for v in values] for key, values in FILTER_VALUES.items()})
 
 
+def _snyk_options() -> FilterOptions:
+    from app.services.organization_context_snyk import FILTER_VALUES
+
+    return FilterOptions(options={key: [_option(v) for v in values] for key, values in FILTER_VALUES.items()})
+
+
 def _sentinelone_options() -> FilterOptions:
     from app.services.organization_context_sentinelone import FILTER_VALUES
 
@@ -2347,6 +2392,8 @@ async def filter_options(db: AsyncSession, *, user_id: uuid.UUID, section: str, 
             return _okta_options()
         if source == "prisma_cloud":
             return _prisma_options()
+        if source == "snyk":
+            return _snyk_options()
         if source == "sentinelone":
             return _sentinelone_options()
         return await _opencrq_options(db, str(user_id))

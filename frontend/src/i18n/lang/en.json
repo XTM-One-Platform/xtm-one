@@ -23515,5 +23515,12 @@
   "The software entered by hand at this version leaves this asset. The software itself stays in the inventory.": "The software entered by hand at this version leaves this asset. The software itself stays in the inventory.",
   "The software runZero fingerprinted on each asset, with its version and CPE": "The software runZero fingerprinted on each asset, with its version and CPE",
   "Off: the software runZero fingerprinted on each asset is read.": "Off: the software runZero fingerprinted on each asset is read.",
-  "The software runZero identified on each asset from its scans, with its version and CPE when it gives one. On: assets only, faster.": "The software runZero identified on each asset from its scans, with its version and CPE when it gives one. On: assets only, faster."
+  "The software runZero identified on each asset from its scans, with its version and CPE when it gives one. On: assets only, faster.": "The software runZero identified on each asset from its scans, with its version and CPE when it gives one. On: assets only, faster.",
+  "Code repository for a project imported from a code host, Container image for a registry or container scan": "Code repository for a project imported from a code host, Container image for a registry or container scan",
+  "The Snyk org, the project origin and type, the default branch, and inactive when every project is deactivated": "The Snyk org, the project origin and type, the default branch, and inactive when every project is deactivated",
+  "The Snyk target: the manifests of one repository or image fold into one asset": "The Snyk target: the manifests of one repository or image fold into one asset",
+  "The repository on GitHub, GitLab or Bitbucket, so it merges with the code host's row": "The repository on GitHub, GitLab or Bitbucket, so it merges with the code host's row",
+  "The project SBOM (CycloneDX) of each manifest: name, version, PURL": "The project SBOM (CycloneDX) of each manifest: name, version, PURL",
+  "Off: the SBOM of each monitored project is read.": "Off: the SBOM of each monitored project is read.",
+  "The packages Snyk found in each manifest or image, with their versions and PURLs. On: repositories and images only, faster.": "The packages Snyk found in each manifest or image, with their versions and PURLs. On: repositories and images only, faster."
 }

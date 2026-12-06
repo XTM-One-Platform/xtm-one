@@ -653,6 +653,7 @@ export const IMPORT_SOURCE_NAMES: Record<string, string> = {
   okta: "Okta",
   prisma_cloud: "Prisma Cloud",
   sentinelone: "SentinelOne",
+  snyk: "Snyk",
 };
 
 /**
@@ -681,6 +682,7 @@ export const IMPORT_SOURCE_PROVIDER: Record<string, string> = {
   okta: "okta",
   prisma_cloud: "prisma_cloud",
   sentinelone: "sentinelone",
+  snyk: "snyk",
 };
 
 /**
@@ -745,6 +747,7 @@ export const IMPORT_SOURCE_CATEGORY: Record<string, ImportSourceCategory> = {
   okta: "identity",
   prisma_cloud: "cloud",
   sentinelone: "endpoint",
+  snyk: "code",
 };
 
 /** The category of a source, "other" for one that declares none. */

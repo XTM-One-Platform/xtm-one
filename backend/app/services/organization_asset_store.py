@@ -483,6 +483,7 @@ ENDPOINT_SOFTWARE_FORMATS: frozenset[str] = frozenset(
         "kubernetes",
         "sentinelone",
         "runzero",
+        "snyk",
     }
 )
 

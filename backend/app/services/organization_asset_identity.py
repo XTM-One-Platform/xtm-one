@@ -504,6 +504,8 @@ BUILTIN_SOURCE_CLASSES: dict[str, str] = {
     "prisma_cloud": "cspm",
     #: The third EDR of the trio with Defender and CrowdStrike (#3928 S5).
     "sentinelone": "edr",
+    #: The repositories and images Snyk monitors (#3929), ranked with the code hosts.
+    "snyk": "scm",
 }
 #: Precedence of a field not listed above: a person first, then the suite, then anything.
 FALLBACK_PRECEDENCE: tuple[str, ...] = (HAND_CLASS, "openaev", "opencrq", "opencti", "*")
