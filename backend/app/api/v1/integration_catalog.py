@@ -10037,6 +10037,34 @@ PROVIDER_CATALOG = {
             "notes": "Uses the Censys Platform API v3, not the legacy Search API v2. Read only: nothing is written on Censys.",
         },
     },
+    "cloudflare": {
+        "name": "Cloudflare",
+        "description": "The zones of a Cloudflare account - read each zone's edge TLS settings and certificate packs, and feed the CTEM cryptographic inventory (minimum TLS version, TLS 1.3 hybrid key exchange, certificate signatures)",
+        "logo": "/logos/cloudflare.svg",
+        "category": "integration",
+        "integration_category": "exposure_management",
+        "integration_types": ["cloud_security", "asm"],
+        # Cloudflare API v4: an API token as a bearer (the global API key is not supported).
+        "auth_type": "api_key",
+        "supported_auth_types": ["api_key"],
+        "fields": ["api_key"],
+        "setup_guide": {
+            "title": "Cloudflare Setup",
+            "url": "https://dash.cloudflare.com/profile/api-tokens",
+            "steps": [
+                "Sign in to the Cloudflare dashboard with an account that can read the zones to inventory.",
+                "Open My Profile > API Tokens, choose Create Token, then Create Custom Token.",
+                "Grant the read permissions Zone: Read, Zone Settings: Read and SSL and Certificates: Read, on all zones or the zones to inventory.",
+                "Create the token, copy it (shown once) and paste it as the API key.",
+            ],
+            "permissions": [
+                {"scope": "Zone: Read", "description": "List the zones"},
+                {"scope": "Zone Settings: Read", "description": "Read each zone's TLS settings"},
+                {"scope": "SSL and Certificates: Read", "description": "Read each zone's certificate packs"},
+            ],
+            "notes": "Read only: nothing is written on Cloudflare. The CTEM cryptographic inventory reads every zone once a day.",
+        },
+    },
     "nova": {
         "name": "Nova Prompt Safety",
         "description": (

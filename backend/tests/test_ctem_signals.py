@@ -1038,6 +1038,7 @@ async def test_the_paths_name_their_sources_status_and_30_day_activity(client: A
         ("github", "listener", False),
         ("defender", "sync", False),
         ("tenable", "sync", False),
+        ("cloudflare", "sync", False),
         ("qualys", "sync", False),
         ("rapid7", "sync", False),
         ("wiz", "listener", False),

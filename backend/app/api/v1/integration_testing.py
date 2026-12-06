@@ -1679,6 +1679,21 @@ async def test_provider_connectivity(
             f"{CENSYS_API}/v3/accounts/users/credits",
             build_censys_headers(censys_secret),
         )
+    elif provider == "cloudflare":
+        from app.integrations.providers.cloudflare import (
+            CLOUDFLARE_API,
+            build_cloudflare_headers,
+        )
+
+        # Cloudflare API v4: the API token as a bearer; /user/tokens/verify is the
+        # documented check of a token, whatever its permissions.
+        cloudflare_token = (token or "").strip()
+        if not cloudflare_token:
+            return {"status": "error", "message": "Missing API key"}
+        checks["cloudflare"] = (
+            f"{CLOUDFLARE_API}/user/tokens/verify",
+            build_cloudflare_headers(cloudflare_token),
+        )
     elif provider == "urlscan":
         from app.integrations.providers.urlscan import (
             URLSCAN_BASE,
