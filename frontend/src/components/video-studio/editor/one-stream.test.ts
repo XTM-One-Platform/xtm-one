@@ -39,8 +39,14 @@ describe("nextStreamSlots", () => {
     expect(nextStreamSlots({ current: "a", pending: "b" }, "a", "a")).toEqual({ slots: { current: "a", pending: null }, close: ["b"] });
   });
 
-  it("closes every stream when a piece is being made again (the compositor plays the new plan)", () => {
+  it("closes every stream when a piece is being made again while paused (the compositor shows the new plan)", () => {
     expect(nextStreamSlots({ current: "a", pending: "b" }, null, "a")).toEqual({ slots: { current: null, pending: null }, close: ["a", "b"] });
+    expect(nextStreamSlots({ current: "a", pending: null }, null, null, true)).toEqual({ slots: { current: null, pending: null }, close: ["a"] });
+  });
+
+  it("keeps the stream that plays the film when a plan has no stream for a moment (#3507: no repeat, no mid-scene stall)", () => {
+    expect(nextStreamSlots({ current: "a", pending: "b" }, null, "a", true)).toEqual({ slots: { current: "a", pending: null }, close: ["b"] });
+    expect(nextStreamSlots({ current: "a", pending: null }, null, "a", true)).toEqual({ slots: { current: "a", pending: null }, close: [] });
   });
 });
 

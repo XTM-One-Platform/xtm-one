@@ -306,17 +306,23 @@ export interface StreamSlots {
 }
 
 /**
- * The slots once the plan's stream is `key` (null: a piece or the sound is being made again, so the compositor plays
- * the new plan), with the streams to close. A new stream while the current one plays the film loads as `pending`:
- * the current one stays on screen until the new one holds the playhead ({@link promoteStream}), so a plan whose
- * pieces were cut again never hands the picture back to the compositor for the time the new stream takes to load.
+ * The slots once the plan's stream is `key` (null: a piece or the sound is being made again; the compositor plays the
+ * new plan unless a stream already plays the film, which keeps it), with the streams to close. A new stream while
+ * the current one plays the film loads as `pending`: the current one stays on screen until the new one holds the
+ * playhead ({@link promoteStream}), so a plan whose pieces were cut again never hands the picture back to the
+ * compositor for the time the new stream takes to load.
  */
 export function nextStreamSlots(
   slots: StreamSlots,
   key: string | null,
   liveKey: string | null,
+  playing = false,
 ): { slots: StreamSlots; close: string[] } {
   const drop = (...keys: (string | null)[]) => keys.filter((each): each is string => !!each && each !== key);
+  // A plan that has no stream for a moment (a mix not on the worker that answered, a piece cut again) never takes the
+  // film from a stream that plays it: the compositor taking over mid-play replayed and stalled the scene (#3507).
+  // Paused, the new plan is shown at once (an edit is seen as it is).
+  if (!key && playing && slots.current && liveKey === slots.current) return { slots: { current: slots.current, pending: null }, close: drop(slots.pending) };
   if (!key) return { slots: { current: null, pending: null }, close: drop(slots.current, slots.pending) };
   if (key === slots.current) return { slots: { current: key, pending: null }, close: drop(slots.pending) };
   if (key === slots.pending) return { slots, close: [] };
@@ -427,13 +433,13 @@ export function useOneStream({
       return;
     }
     const wanted = key && stream && lost !== key ? key : null;
-    const { slots: next, close: closing } = nextStreamSlots(slotsRef.current, wanted, liveRef.current);
+    const { slots: next, close: closing } = nextStreamSlots(slotsRef.current, wanted, liveRef.current, playing);
     for (const streamKey of closing) close(streamKey);
     if (wanted && stream && !players.current.has(wanted)) {
       players.current.set(wanted, new OneStreamPlayer(stream, () => lose(wanted)));
     }
     apply(next);
-  }, [key, lost, close, lose, apply]);
+  }, [key, lost, playing, close, lose, apply]);
 
   // Every player is closed with the stage (a remount starts from empty slots).
   useEffect(() => {
