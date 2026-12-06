@@ -243,7 +243,6 @@ from `/vm/v4/integration/vulnerabilities`; versions come from the finding's
 proof; the check id is `vuln-<id>`. Both are cut past 200 pages (records and
 closes nothing) and are the sources `qualys:sync` and `rapid7:sync`, on by
 default for the same reason as `tenable:sync`.
-Qualys and Rapid7 join on the same model.
 
 A runZero asset no other inventory source knows (#3929,
 `ctem_runzero_unknown_assets`): after every asset write of the records
