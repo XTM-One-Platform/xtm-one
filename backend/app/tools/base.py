@@ -2291,10 +2291,20 @@ class FileContext:
         ROI record (#10544, S2c), for a generated PDF or Word document only,
         never failing the call. A caller that reads the bytes for itself (an
         image inlined into a rendered document) passes ``outbound=False``.
+
+        A full id the context does not hold is still resolved for the person
+        the work is done for (``provider_access.acting_user_id``): a stored file
+        they own in another conversation or run, or a Video Studio render's
+        MP4, captions or poster of a video they can open
+        (``work_item_files.load_readable_file_ref``). It joins the context as a
+        file fetched to read. Never another user's file.
         """
         ref = self.get(file_id)
         if ref is None:
+            ref = await self._load_readable(file_id)
+        if ref is None:
             return None
+        file_id = str(ref.file_id)
         data = await self.read_bytes(file_id)
         if data is None:
             return None
@@ -2303,6 +2313,20 @@ class FileContext:
 
             await record_attached([(ref.file_id, ref.content_type)])
         return data, ref.filename, ref.content_type
+
+    async def _load_readable(self, file_id: str) -> FileRef | None:
+        """A stored file the acting user may forward by *file_id*, added to the context; ``None`` otherwise."""
+        from app.llm.provider_access import acting_user_id
+
+        user_id = acting_user_id()
+        if not user_id or not isinstance(file_id, str) or not file_id.strip():
+            return None
+        from app.services.work_item_files import load_readable_file_ref
+
+        ref = await load_readable_file_ref(file_id, user_id)
+        if ref is not None:
+            self.add_fetched(ref)
+        return ref
 
     async def read_text(self, file_id: str) -> str | None:
         """Extract text content from a file (PDF, DOCX, XLSX, plain text, etc.).
