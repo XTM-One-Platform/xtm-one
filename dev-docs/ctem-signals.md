@@ -363,14 +363,22 @@ integration: the cloud accounts the key reaches (`GET /cloud/name`), then the
 open alerts of every age (`POST /v2/alert`, time range `to_now` / `EPOCH`) of
 the policy type each included source reads, mirroring the Wiz model of #3925:
 a `network` policy alert is a path 5 signal (`new_exposure`, lens `outside`),
-a `config` policy alert a path 3 signal (`code_flaw`, lens `inside`), both on
-subject `asset` (the resource name; key `<path>|<cloud account id>:<alert id>`)
+a `config` policy alert a path 3 signal (`code_flaw`, lens `inside`), a
+`workload_vulnerability` policy alert a path 1 signal (`new_vulnerability`, lens
+`inside`), all on subject `asset` (the resource name; key `<path>|<cloud account id>:<alert id>`)
 through the shared sync recorder, with the policy, severity, resource type,
 cloud, account and region in the evidence, and the resource id, RRN and name in
 `evidence.assets`. An alert a cloud account read whole no longer lists
 (resolved, dismissed or snoozed) closes its case members, a clean account
-included; a read that fails or passes 20 pages records and closes nothing. They
-are the sources `prisma_cloud:sync` of paths 5 and 3, off by default (#2436:
+included; a read that fails or passes 20 pages records and closes nothing. The
+same read asks the Code Security periodic scan for its open secrets
+(`POST /code/api/v2/code-issues/branch_scan`, category `Secrets`, status
+`Error`, paged by offset while `hasNext`): each one is a path 10 signal
+(`credential_leak`, lens `world`, subject `code`) on its repository (key
+`credential_leak|code:<violation>|<repository>|<file>`, the file path in the
+evidence, the secret never read), one group read whole so a clean scan closes
+what it opened. They are the sources `prisma_cloud:sync` of paths 1, 3, 5 and
+10, off by default (#2436:
 new, they mirror no default-on source), one integration taken off them per
 #2736; never on copilot. Read-only: nothing is written to Prisma Cloud.
 

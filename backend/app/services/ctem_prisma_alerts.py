@@ -13,7 +13,17 @@ policy types each source reads, mirroring the Wiz model of #3925:
   exposed port, a permissive security group) is a path 5 signal
   (``new_exposure``, lens ``outside``, subject ``asset``);
 - a ``config`` policy alert (a misconfigured resource) is a path 3 signal
-  (``code_flaw``, lens ``inside``, subject ``asset``).
+  (``code_flaw``, lens ``inside``, subject ``asset``);
+- a ``workload_vulnerability`` policy alert (a vulnerable package on a host,
+  image or function Prisma Cloud scans) is a path 1 signal
+  (``new_vulnerability``, lens ``inside``, subject ``asset``).
+
+The same read asks the Code Security periodic scan for its open secrets
+(``POST /code/api/v2/code-issues/branch_scan``, category ``Secrets``, status
+``Error``): each one is a path 10 signal (``credential_leak``, lens ``world``,
+subject ``code``) on its repository, keyed on the violation and the file; the
+secret itself is never read (the scan answers the policy, the file and the
+repository only) and the intake masks the evidence of a leak anyway.
 
 Each alert is keyed ``<path>|<cloud account id>:<alert id>`` and recorded
 through :func:`ctem_code_findings.record_findings`; the evidence names the
@@ -23,8 +33,8 @@ resolves it against the Prisma Cloud inventory. An alert a cloud account read
 whole no longer lists (resolved, dismissed or snoozed in Prisma Cloud) closes
 its case members; a read that fails or is cut records and closes nothing.
 
-The sources are ``prisma_cloud:sync`` on paths 5 and 3 of the signal sources
-dialog, both off by default (#2436: new sources that mirror no default-on one);
+The sources are ``prisma_cloud:sync`` on paths 1, 3, 5 and 10 of the signal
+sources dialog, all off by default (#2436: new sources that mirror no default-on one);
 an administrator includes them, or takes one integration off them, there. Never
 on copilot. Read-only: nothing is written to Prisma Cloud.
 """
@@ -52,7 +62,39 @@ SUBJECT_KIND = "asset"
 PATH_POLICY_TYPES: dict[str, tuple[str, str]] = {
     "new_exposure": ("network", "outside"),
     "code_flaw": ("config", "inside"),
+    "new_vulnerability": ("workload_vulnerability", "inside"),
 }
+#: The path the Code Security open secrets are recorded on (lens ``world``, subject ``code``).
+SECRETS_PATH = "credential_leak"
+#: Every path the read serves, in the order it reads them.
+PATHS: tuple[str, ...] = (*PATH_POLICY_TYPES, SECRETS_PATH)
+#: The group the open secrets are read whole in: a clean scan closes every secret it opened.
+#: :func:`sync` scopes it to the integration that read it (:func:`scope_secrets`).
+SECRETS_GROUP = f"{SECRETS_PATH}|code"
+
+
+def secrets_group(integration_id: str) -> str:
+    """The secrets group of one integration: two tenants never close each other's secrets."""
+    return f"{SECRETS_GROUP}-{integration_id.replace(':', '_')}"
+
+
+def scope_secrets(groups: Mapping[str, list[dict[str, Any]]], integration_id: str) -> dict[str, list[dict[str, Any]]]:
+    """The secrets of a read re-keyed on *integration_id*, group and external ids alike (pure)."""
+    scoped = secrets_group(integration_id)
+    out: dict[str, list[dict[str, Any]]] = {}
+    for group, items in groups.items():
+        if group != SECRETS_GROUP:
+            out[group] = list(items)
+            continue
+        out[scoped] = [
+            {**item, "external_id": scoped + _text(item.get("external_id"))[len(SECRETS_GROUP) :]}
+            if _text(item.get("external_id")).startswith(f"{SECRETS_GROUP}:")
+            else dict(item)
+            for item in items
+        ]
+    return out
+
+
 PAGE_SIZE = 1000
 #: Pages read at most per policy type: past it the read is cut and records and closes nothing.
 MAX_PAGES = 20
@@ -140,10 +182,57 @@ def alert_signal_fields(finding: Mapping[str, Any]) -> dict[str, Any] | None:
     return {"external_id": external_id, "ref": ref[:_SUMMARY_CAP], "label": label[:_SUMMARY_CAP], "evidence": evidence}
 
 
-#: Per path, the spec its findings are recorded with: provider ``prisma_cloud``, subject ``asset``, source ``sync``.
+def secret_finding(issue: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The finding of one open Code Security secret (pure), ``None`` without its violation or not open."""
+    violation = _text(issue.get("violationId") or issue.get("policy"))
+    status = _text(issue.get("status") or issue.get("checkStatus")).lower()
+    if not violation or status not in ("", "error", "open"):
+        return None
+    resource = _text(issue.get("resourceUuid") or issue.get("resourceName"))
+    repository = _text(issue.get("repository"))
+    key = "|".join(p.replace(":", "_") for p in (violation, repository, resource) if p)
+    return {
+        "external_id": f"{SECRETS_GROUP}:{key}",
+        "violation_id": violation,
+        "policy": _text(issue.get("policy")),
+        "severity": _text(issue.get("severity")).lower(),
+        "repository": repository,
+        "file": _text(issue.get("resourceName")),
+        "first_detected": _text(issue.get("firstDetected")),
+    }
+
+
+def secret_signal_fields(finding: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The path 10 signal of one Code Security secret (pure): its repository is the asset, never the secret."""
+    external_id = _text(finding.get("external_id"))
+    if not external_id:
+        return None
+    repository = _text(finding.get("repository"))
+    policy = _text(finding.get("policy")) or _text(finding.get("violation_id"))
+    evidence: dict[str, Any] = {"event": "prisma_cloud_secret"}
+    facts = {
+        "violation_id": _text(finding.get("violation_id")),
+        "summary": policy[:_SUMMARY_CAP],
+        "severity": _text(finding.get("severity")),
+        "repository": repository,
+        "file_path": _text(finding.get("file")),
+        "first_seen": _text(finding.get("first_detected")),
+    }
+    evidence.update({k: v for k, v in facts.items() if v})
+    evidence["assets"] = [repository] if repository else []
+    ref = repository or policy or f"prisma cloud secret {external_id}"
+    label = f"{policy} in {repository}" if policy and repository else ref
+    return {"external_id": external_id, "ref": ref[:_SUMMARY_CAP], "label": label[:_SUMMARY_CAP], "evidence": evidence}
+
+
+#: Per path, the spec its findings are recorded with: provider ``prisma_cloud``, source ``sync``; an alert
+#: is on the cloud resource (subject ``asset``), a secret on its repository (subject ``code``, lens ``world``).
 SPECS: dict[str, FindingSpec] = {
-    path: FindingSpec(PROVIDER, path, lens, SUBJECT_KIND, alert_signal_fields, source_kind=SOURCE_KIND)
-    for path, (_type, lens) in PATH_POLICY_TYPES.items()
+    **{
+        path: FindingSpec(PROVIDER, path, lens, SUBJECT_KIND, alert_signal_fields, source_kind=SOURCE_KIND)
+        for path, (_type, lens) in PATH_POLICY_TYPES.items()
+    },
+    SECRETS_PATH: FindingSpec(PROVIDER, SECRETS_PATH, "world", "code", secret_signal_fields, source_kind=SOURCE_KIND),
 }
 
 
@@ -161,6 +250,11 @@ def alert_query(policy_type: str, page_token: str = "") -> dict[str, Any]:
     if page_token:
         body["pageToken"] = page_token
     return body
+
+
+def secrets_query(offset: int = 0) -> dict[str, Any]:
+    """The ``POST /code/api/v2/code-issues/branch_scan`` body of the open secrets, one page (pure)."""
+    return {"filters": {"codeCategories": ["Secrets"], "checkStatus": "Error"}, "limit": PAGE_SIZE, "offset": offset}
 
 
 async def read_alerts(token: str, paths: tuple[str, ...], *, client: Any = None) -> PrismaRead:
@@ -201,6 +295,13 @@ async def read_alerts(token: str, paths: tuple[str, ...], *, client: Any = None)
                 return result
             accounts = account_ids(resp.json())
             for path in paths:
+                if path == SECRETS_PATH:
+                    secrets, secrets_error = await _read_secrets(http, api, headers)
+                    if secrets_error:
+                        result.errors.append(secrets_error)
+                    else:
+                        result.findings[path] = {SECRETS_GROUP: secrets}
+                    continue
                 policy_type = PATH_POLICY_TYPES[path][0]
                 groups: dict[str, list[dict[str, Any]]] = {group_key(path, a): [] for a in accounts}
                 page_token, whole = "", False
@@ -243,6 +344,31 @@ async def read_alerts(token: str, paths: tuple[str, ...], *, client: Any = None)
         return result
 
 
+async def _read_secrets(http: Any, api: str, headers: dict[str, str]) -> tuple[list[dict[str, Any]], str]:
+    """The open Code Security secrets, read whole, or the error that cut the read (nothing is kept then)."""
+    from app.integrations.http import TRANSIENT_RETRY_STATUSES, safe_request
+
+    found: list[dict[str, Any]] = []
+    for page in range(MAX_PAGES):
+        resp, err = await safe_request(
+            http,
+            "post",
+            f"{api}/code/api/v2/code-issues/branch_scan",
+            "Prisma Cloud",
+            "list open secrets",
+            headers=headers,
+            json=secrets_query(page * PAGE_SIZE),
+            retry_statuses=TRANSIENT_RETRY_STATUSES,
+        )
+        if err or resp is None:
+            return [], err or "Prisma Cloud: secrets unread"
+        body = _mapping(resp.json())
+        found.extend(f for issue in body.get("data") or [] if (f := secret_finding(_mapping(issue))) is not None)
+        if not body.get("hasNext"):
+            return found, ""
+    return [], f"Prisma Cloud: secrets cut at {MAX_PAGES} pages"
+
+
 Reader = Callable[[str, tuple[str, ...]], Awaitable[PrismaRead]]
 
 
@@ -279,6 +405,8 @@ async def sync(
         for path, groups in read.findings.items():
             if not groups:
                 continue
+            if path == SECRETS_PATH:
+                groups = scope_secrets(groups, integration_id)
             done = await ctem_code_findings.record_findings(
                 db, groups, organization_id=organization_id, spec=SPECS[path]
             )
@@ -307,7 +435,7 @@ async def _take_slot(seconds: int) -> bool:
 
 
 async def paths_on() -> tuple[str, ...]:
-    """The paths whose ``prisma_cloud:sync`` source is included (both off by default)."""
+    """The paths whose ``prisma_cloud:sync`` source is included (all off by default)."""
     from app.core.database import async_session
     from app.services.ctem_signal_sources import cached_exclusions, excluded_sources, is_excluded, remember_exclusions
     from app.services.organizations import get_primary
@@ -322,7 +450,7 @@ async def paths_on() -> tuple[str, ...]:
         remember_exclusions(primary.id, excluded)
     else:
         excluded = cached[1]
-    return tuple(p for p in PATH_POLICY_TYPES if not is_excluded(excluded, p, PROVIDER, SOURCE_KIND))
+    return tuple(p for p in PATHS if not is_excluded(excluded, p, PROVIDER, SOURCE_KIND))
 
 
 async def _run(paths: tuple[str, ...]) -> None:

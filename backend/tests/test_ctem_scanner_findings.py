@@ -107,7 +107,8 @@ def test_the_tenable_sync_source_is_on_path_1_on_by_default_and_bound_when_conne
     assert ctem_signals.provider_name("tenable") == "Tenable"
     assert set(ctem_scanner_findings.READERS) == {
         s.provider for s in sources.PATH_SOURCES["new_vulnerability"] if s.kind == "sync"
-    } - {"defender", "cloudflare"}  # Defender: the asset sync; Cloudflare: the crypto read (#3976)
+    } - {"defender", "cloudflare", "prisma_cloud"}  # Defender: the asset sync; Cloudflare: the crypto read
+    # (#3976); Prisma Cloud: the workload vulnerability alerts of ctem_prisma_alerts (#3929)
 
 
 @pytest.mark.parametrize(("provider", "name"), [("qualys", "Qualys"), ("rapid7", "Rapid7 InsightVM")])
