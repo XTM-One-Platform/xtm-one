@@ -100,6 +100,16 @@ export function rangesHold(buffered: TimeRanges, from: number, to: number): bool
 }
 
 /**
+ * Whether the sound must be read again from its first byte: some of it was read, and the eviction removed what lay
+ * under the playhead (a seek back, a replay, a loop to the start): the buffer starts past `t`, or it is empty though
+ * the whole track was read (`soundDone`). An empty buffer mid-read is a first chunk still being parsed, never a restart.
+ */
+export function soundRestart(buffered: TimeRanges, t: number, soundAt: number, soundDone: boolean): boolean {
+  if (soundAt === 0) return false;
+  return buffered.length === 0 ? soundDone : buffered.start(0) > t + 0.05;
+}
+
+/**
  * Plays a {@link OneStream} in one `<video>`: one MediaSource, the picture pieces appended at their place in the film,
  * the sound appended in byte ranges from its start. `pump(t)` is called with the playhead a few times a second; it
  * fetches what the next {@link STREAM_AHEAD_S} seconds need and removes what lies far behind.
@@ -142,7 +152,8 @@ class OneStreamPlayer {
 
   /** Fetches and appends the next thing the playhead at `t` needs; one at a time, never in parallel. */
   pump(t: number): void {
-    if (this.closed || this.busy || !this.video || !this.audio || this.source.readyState !== "open") return;
+    // An ended source still takes appends (the browser reopens it): a seek back after the end refetches what it needs.
+    if (this.closed || this.busy || !this.video || !this.audio || this.source.readyState === "closed") return;
     this.busy = true;
     void this.step(t)
       .catch((error: unknown) => {
@@ -159,6 +170,13 @@ class OneStreamPlayer {
     if (!video || !audio) return;
     // The sound first while it lags the picture: it is small, and a film with no sound under the playhead stalls.
     const soundAhead = !rangesHold(audio.buffered, t, Math.min(t + STREAM_AHEAD_S, this.stream.duration));
+    const soundDone = this.soundSize !== null && this.soundAt >= this.soundSize;
+    if (soundAhead && soundRestart(audio.buffered, t, this.soundAt, soundDone)) {
+      // The sound under the playhead was evicted: read the track again from its start (its init segment first). A read
+      // stopped mid-box leaves the parser waiting for the rest; abort() resets it (only an open source allows it).
+      if (this.source.readyState === "open" && !soundDone) audio.abort();
+      this.soundAt = 0;
+    }
     if (soundAhead && (this.soundSize === null || this.soundAt < this.soundSize)) {
       await this.appendSound(audio);
       return;
@@ -169,7 +187,8 @@ class OneStreamPlayer {
       return;
     }
     await this.evict(video, audio, t);
-    if (this.appended.size === this.stream.pieces.length && this.soundSize !== null && this.soundAt >= this.soundSize) {
+    // The stream ends once its last piece and the whole sound are in; pieces evicted behind the playhead do not count.
+    if (this.appended.has(this.stream.pieces.length - 1) && this.soundSize !== null && this.soundAt >= this.soundSize) {
       if (this.source.readyState === "open" && !video.updating && !audio.updating) this.source.endOfStream();
     }
   }

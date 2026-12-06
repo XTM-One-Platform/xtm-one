@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { VideoPreviewPicturePiece, VideoPreviewSoundtrack } from "@/types";
 
-import { piecesAhead, rangesHold, streamReady } from "./one-stream";
+import { piecesAhead, rangesHold, soundRestart, streamReady } from "./one-stream";
 
 const piece = (scene: string, from: number, to: number, over: Partial<VideoPreviewPicturePiece> = {}): VideoPreviewPicturePiece => ({
   scene_id: scene,
@@ -63,5 +63,22 @@ describe("rangesHold", () => {
     expect(rangesHold(ranges([[0, 12]]), 2, 10)).toBe(true);
     expect(rangesHold(ranges([[0, 5], [6, 12]]), 2, 10)).toBe(false);
     expect(rangesHold(ranges([]), 0, 1)).toBe(false);
+  });
+});
+
+describe("soundRestart", () => {
+  it("reads the sound again from its start once the eviction removed it under the playhead", () => {
+    // Seek back or replay: the buffer starts 30 s behind the old playhead, past the new one.
+    expect(soundRestart(ranges([[70, 120]]), 0, 2_000_000, true)).toBe(true);
+    expect(soundRestart(ranges([[70, 120]]), 40, 1_500_000, false)).toBe(true);
+    expect(soundRestart(ranges([]), 10, 2_000_000, true)).toBe(true);
+  });
+
+  it("keeps reading forward while the buffered sound covers the playhead or nothing was read yet", () => {
+    expect(soundRestart(ranges([[0, 20]]), 5, 300_000, false)).toBe(false);
+    expect(soundRestart(ranges([[70, 120]]), 80, 2_000_000, true)).toBe(false);
+    expect(soundRestart(ranges([]), 0, 0, false)).toBe(false);
+    // The first chunk is still being parsed: nothing buffered yet, the track not all read.
+    expect(soundRestart(ranges([]), 0, 262_144, false)).toBe(false);
   });
 });
