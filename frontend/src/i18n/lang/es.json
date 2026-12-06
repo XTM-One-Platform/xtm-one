@@ -23354,5 +23354,20 @@
   "The Cloud SQL engine with its version": "El motor de Cloud SQL con su versión",
   "The Google Cloud resources read as assets: Compute Engine instances, Cloud SQL instances, GKE clusters, Cloud Run services, Cloud Functions, load balancer forwarding rules and Cloud Storage buckets.": "Los recursos de Google Cloud leídos como activos: instancias de Compute Engine, instancias de Cloud SQL, clústeres de GKE, servicios de Cloud Run, Cloud Functions, reglas de reenvío de balanceadores de carga y buckets de Cloud Storage.",
   "A Cloud Asset Inventory query, for example labels.env:prod. Empty: every resource of the integration's scope.": "Una consulta de Cloud Asset Inventory, por ejemplo labels.env:prod. Vacío: todos los recursos del ámbito de la integración.",
-  "The query syntax of Cloud Asset Inventory search, applied on top of the resource types.": "La sintaxis de búsqueda de Cloud Asset Inventory, aplicada además de los tipos de recurso."
+  "The query syntax of Cloud Asset Inventory search, applied on top of the resource types.": "La sintaxis de búsqueda de Cloud Asset Inventory, aplicada además de los tipos de recurso.",
+  "Seen by": "Visto por",
+  "Scanner agent": "Agente del escáner",
+  "Credentialed scan": "Escaneo autenticado",
+  "Network scan only": "Solo escaneo de red",
+  "Tenable": "Tenable",
+  "Only assets seen this way. Empty: every asset the scanner lists.": "Solo los activos vistos de esta forma. Vacío: todos los activos que lista el escáner.",
+  "Scanner agent: an agent of the scanner reports the asset. Credentialed scan: a scan logged in to it. Network scan only: found on the network, nothing installed on it.": "Agente del escáner: un agente del escáner informa del activo. Escaneo autenticado: un escaneo con sesión iniciada en él. Solo escaneo de red: encontrado en la red, sin nada instalado.",
+  "Off: the software the scanner found on each asset is read.": "Desactivado: se lee el software que el escáner encontró en cada activo.",
+  "The installed software the scanner reports on each asset, with its version. On: assets only, faster.": "El software instalado que el escáner informa en cada activo, con su versión. Activado: solo activos, más rápido.",
+  "Only assets assessed in this window. Empty: any time.": "Solo los activos evaluados en este periodo. Vacío: cualquier momento.",
+  "The last time the scanner assessed the asset, by an agent report or a scan.": "La última vez que el escáner evaluó el activo, por un informe del agente o un escaneo.",
+  "The operating system, or the system type for a router, switch or firewall": "El sistema operativo, o el tipo de sistema para un router, un switch o un firewall",
+  "How the scanner sees the asset (agent, credentialed scan or network scan only), no agent when it has none, and its Tenable tags": "Cómo ve el escáner el activo (agente, escaneo autenticado o solo escaneo de red), sin agente cuando no tiene, y sus etiquetas de Tenable",
+  "The EC2 instance ARN or Azure resource ID when Tenable saw the asset in a cloud": "El ARN de la instancia EC2 o el ID de recurso de Azure cuando Tenable vio el activo en una nube",
+  "The installed software CPEs with their versions": "Los CPE del software instalado con sus versiones"
 }
