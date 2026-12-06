@@ -190,6 +190,15 @@ class _Db:
     async def begin_nested(self) -> AsyncIterator[None]:
         yield
 
+    async def execute(self, _stmt: Any) -> Any:  # the crypto inventory clear of a complete pass (#3976)
+        return None
+
+    async def commit(self) -> None:
+        return None
+
+    async def rollback(self) -> None:
+        return None
+
 
 def _db() -> AsyncSession:
     return cast(AsyncSession, _Db())

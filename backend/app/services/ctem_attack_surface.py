@@ -1220,6 +1220,17 @@ async def _measured_verdicts(db: AsyncSession, organization_id: uuid.UUID) -> di
     return out
 
 
+async def _stored_components(db: AsyncSession, organization_id: uuid.UUID) -> dict[str, list[Any]]:
+    """The stored cryptographic inventories by host key (#3976); none when they cannot be read."""
+    from app.services import ctem_crypto_store
+
+    try:
+        return await ctem_crypto_store.load_components(db, organization_id)
+    except Exception:  # an unreadable inventory leaves the readiness as the TLS reading states it
+        logger.warning("CTEM crypto inventories unread", exc_info=True)
+        return {}
+
+
 async def _readiness_findings(
     db: AsyncSession,
     organization_id: uuid.UUID,
@@ -1256,7 +1267,16 @@ async def _readiness_findings(
             continue
         postures[host] = kept
         groups[host] = group
-    rolled = readiness.rollup(postures, groups, await _measured_verdicts(db, organization_id) if postures else {})
+    # #3976: the cryptographic components the inventories stored join their asset's group.
+    components = await _stored_components(db, organization_id)
+    for host in components:
+        if host in out_of_scope:
+            continue
+        groups.setdefault(host, readiness.group_of(host, declared_match(declared, host)[0], domains))
+    components = {h: c for h, c in components.items() if h not in out_of_scope}
+    rolled = readiness.rollup(
+        postures, groups, await _measured_verdicts(db, organization_id) if postures else {}, components
+    )
     candidates: list[Finding] = []
     ready: list[str] = []
     for name, group in sorted(rolled.items()):
