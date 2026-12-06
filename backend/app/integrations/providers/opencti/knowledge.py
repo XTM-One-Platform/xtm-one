@@ -6877,9 +6877,10 @@ def register_knowledge(
             ) -> str:
                 # No draft active yet for this turn.
                 if not headers.get("opencti-draft-id"):
-                    lost = getattr(headers, "inherited_lost_draft", None)
+                    lost = getattr(headers, "lost_draft", None)
                     if autonomous and lost:
-                        # An earlier step of this run lost its draft: another
+                        # An earlier step of this run lost its draft, or the
+                        # draft a resume restored was rejected (#4036): another
                         # one is never opened in its place without being asked.
                         return (
                             f"Error: not sent - the OpenCTI draft {lost} this run was "
