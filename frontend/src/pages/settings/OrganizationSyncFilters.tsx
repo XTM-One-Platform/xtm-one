@@ -13,7 +13,6 @@ import { Input } from "@/components/ui/input";
 import { MultiSelect } from "@/components/ui/multi-select";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { SettingsField, SettingsSwitchField, settingsFieldHintId, settingsFieldLabelId } from "@/components/ui/settings-form";
-import { TagInput } from "@/components/ui/tag-input";
 import {
   useOrganizationImportOptions,
   useOrganizationImportSources,
@@ -76,14 +75,17 @@ const FILTER_HELP = {
   // Wiz cloud workloads (#3925).
   entity_type: { helper: "Only these resource types. Empty: every type listed.", info: "The Wiz resource types read as assets: virtual machines, containers, container images, Kubernetes clusters, serverless functions, buckets and databases." },
   cloud_platform: { helper: "Only resources on these clouds. Empty: every cloud.", info: "The cloud platform Wiz gives the resource, such as AWS, Azure or GCP." },
-  subscription: { helper: "Only resources of these cloud accounts. Press Enter after each one. Empty: every account Wiz scans.", info: "The AWS account, Azure subscription or GCP project ID, as Wiz names it." },
+  subscription: { helper: "Only resources of these cloud accounts, separated by commas. Empty: every account Wiz scans.", info: "The AWS account, Azure subscription or GCP project ID, as Wiz names it." },
   project: { helper: "Only resources of this Wiz project. Empty: every project the service account sees.", info: "The ID of a Wiz project, from its URL in Wiz." },
   // AWS native resources (#3928).
   resource_type: { helper: "Only these resource types. Empty: every type listed.", info: "The AWS resources read as assets: EC2 instances, RDS databases, load balancers, Lambda functions, EKS clusters and S3 buckets." },
-  regions: { helper: "Only these regions. Press Enter after each one. Empty: the integration's region.", info: "AWS region codes, such as eu-west-1. S3 buckets are listed once for the whole account." },
+  regions: { helper: "Only these regions, separated by commas. Empty: the integration's region.", info: "AWS region codes, such as eu-west-1. S3 buckets are listed once for the whole account." },
   // Azure native resources (#3928).
   azure_type: { helper: "Only these resource types. Empty: every type listed.", info: "The Azure resources read as assets: virtual machines, databases, load balancers, App Service and Function apps, AKS clusters and storage accounts." },
-  subscriptions: { helper: "Only these subscription IDs. Press Enter after each one. Empty: every subscription the app registration reads.", info: "The Azure subscription IDs, from the Subscriptions page of the Azure portal." },
+  subscriptions: { helper: "Only these subscription IDs, separated by commas. Empty: every subscription the app registration reads.", info: "The Azure subscription IDs, from the Subscriptions page of the Azure portal." },
+  // Google Cloud native resources (#3928).
+  gcp_type: { helper: "Only these resource types. Empty: every type listed.", info: "The Google Cloud resources read as assets: Compute Engine instances, Cloud SQL instances, GKE clusters, Cloud Run services, Cloud Functions, load balancer forwarding rules and Cloud Storage buckets." },
+  asset_query: { helper: "A Cloud Asset Inventory query, for example labels.env:prod. Empty: every resource of the integration's scope.", info: "The query syntax of Cloud Asset Inventory search, applied on top of the resource types." },
 } as const;
 
 /**
@@ -100,6 +102,21 @@ const OUTBOUND_FILTER_HELP = {
 } as const;
 
 const OUTBOUND_HELP_BY_KEY: Partial<Record<FilterKey, { helper: string; info: string }>> = OUTBOUND_FILTER_HELP;
+
+/**
+ * The Wiz words of a shared filter (#3925, UX advisory A1 on #3938): Wiz reads the technologies detected on cloud
+ * workloads, not the applications installed on endpoints.
+ * @i18n-keys
+ */
+const WIZ_FILTER_HELP = {
+  skip_software: {
+    helper: "Off: the technologies Wiz detected on each workload are read.",
+    info: "The technologies Wiz detected on each cloud workload, with their versions when Wiz gives one. On: workloads only, faster.",
+  },
+} as const;
+
+/** Source -> the filters it words in its own way; any other filter keeps the shared help. */
+const SOURCE_FILTER_HELP: Partial<Record<ImportSourceKey, Partial<Record<FilterKey, { helper: string; info: string }>>>> = { wiz: WIZ_FILTER_HELP };
 
 /** The filters read from the source as a list of values (a picker, never free text). */
 const PICKED: FilterKey[] = [
@@ -129,13 +146,8 @@ const PICKED: FilterKey[] = [
   "cloud_platform",
   "resource_type",
   "azure_type",
+  "gcp_type",
 ];
-
-/**
- * The filters whose values the source does not list: typed one by one as chips of a tag input (#3992, form standard: a
- * list is never one text box). Saved as a list; a sync saved before as one text with commas reads back as its chips.
- */
-const TYPED_LIST: FilterKey[] = ["subscription", "regions", "subscriptions"];
 
 /** The OpenCTI filters that need the System taxonomy (OpenCTI-Platform/opencti#19943). */
 const TAXONOMY_FILTERS: FilterKey[] = ["category", "subcategory", "criticality", "internet_facing", "environment", "platform"];
@@ -175,9 +187,6 @@ export function SyncFilterFields({ section, source, direction, filters, onChange
     const value = filters[key];
     return Array.isArray(value) ? value : value ? [value] : [];
   };
-  /** A typed list: the stored list, or a text saved with commas split into its values. */
-  const typedValues = (key: string) => listValue(key).flatMap((value) => value.split(",")).map((value) => value.trim()).filter(Boolean);
-
   const toggle = (key: string, value: string) => {
     const current = listValue(key);
     const nextValues = current.includes(value) ? current.filter((v) => v !== value) : [...current, value];
@@ -211,7 +220,8 @@ export function SyncFilterFields({ section, source, direction, filters, onChange
     return t_i18n("{platform} did not list these values. Try again in a moment.", { platform });
   };
 
-  const help = (key: FilterKey) => (outbound ? (OUTBOUND_HELP_BY_KEY[key] ?? FILTER_HELP[key]) : FILTER_HELP[key]);
+  const help = (key: FilterKey) =>
+    outbound ? (OUTBOUND_HELP_BY_KEY[key] ?? FILTER_HELP[key]) : ((source ? SOURCE_FILTER_HELP[source]?.[key] : undefined) ?? FILTER_HELP[key]);
 
   const filterControl = (key: FilterKey) => {
     const id = `org-import-filter-${key}`;
@@ -223,8 +233,8 @@ export function SyncFilterFields({ section, source, direction, filters, onChange
           key={key}
           id={id}
           label={t_i18n(FILTER_LABELS[key])}
-          helper={t_i18n(FILTER_HELP[key].helper)}
-          info={t_i18n(FILTER_HELP[key].info)}
+          helper={t_i18n(help(key).helper)}
+          info={t_i18n(help(key).info)}
           checked={filters[key] === "true"}
           onCheckedChange={(checked) => setFilter(key, checked ? "true" : "")}
         />
@@ -258,19 +268,6 @@ export function SyncFilterFields({ section, source, direction, filters, onChange
             searchPlaceholder={t_i18n("Search a value")}
             emptyOptionsLabel={t_i18n("No value in {platform}", { platform })}
             noMatchLabel={t_i18n("No matching value")}
-          />
-        );
-      if ((TYPED_LIST as string[]).includes(key))
-        return (
-          <TagInput
-            id={id}
-            aria-labelledby={settingsFieldLabelId(id)}
-            aria-describedby={settingsFieldHintId(id)}
-            value={typedValues(key)}
-            onChange={(values) => setFilter(key, values)}
-            preserveCase
-            suggestFromPlatformTags={false}
-            placeholder={t_i18n("Add a value")}
           />
         );
       if (key === "min_criticality" || key === "tenant_id" || key === "last_seen_days" || key === "ci_class") {
