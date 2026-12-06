@@ -69,6 +69,13 @@ def test_every_rule_maps_to_the_taxonomy() -> None:
     assert prisma.asset_taxonomy("AWS RDS Instance") == ("cloud_resource", "database")
 
 
+def test_a_secret_is_key_management_not_a_registry() -> None:
+    # ``ecr`` is a substring of ``secret``: the key-management rule must win.
+    assert prisma.asset_taxonomy("AWS Secrets Manager Secret") == ("cloud_resource", "secrets_key_mgmt")
+    assert prisma.asset_taxonomy("Azure Key Vault Secret") == ("cloud_resource", "secrets_key_mgmt")
+    assert prisma.asset_taxonomy("AWS ECR Repository") == ("cloud_resource", "container_registry")
+
+
 def test_an_aws_instance_keeps_its_arn_as_the_cloud_key() -> None:
     row = AssetEntry.model_validate(prisma.asset_row(RESOURCES[0]))
     assert (row.category, row.subcategory) == ("host", "virtual_machine")

@@ -38,6 +38,7 @@ PAGE_SIZE = 10000
 MAX_PAGES = 20
 
 #: Words of Prisma Cloud's asset type (lower-cased, matched in order) -> (category, subcategory).
+#: Key management comes before the registry rule: ``ecr`` is a substring of ``secret``.
 TYPE_RULES: tuple[tuple[tuple[str, ...], tuple[str, str]], ...] = (
     (("eks", "aks", "gke", "kubernetes"), ("container_workload", "kubernetes_cluster")),
     (("lambda", "function", "cloud run"), ("container_workload", "serverless_function")),
@@ -48,9 +49,9 @@ TYPE_RULES: tuple[tuple[tuple[str, ...], tuple[str, str]], ...] = (
     (("load balancer", "elb"), ("network_device", "load_balancer")),
     (("bucket", "s3", "storage account", "blob", "oss"), ("cloud_resource", "storage")),
     (("rds", "sql", "database", "dynamodb", "cosmos", "redshift", "bigquery"), ("cloud_resource", "database")),
+    (("kms", "key vault", "secret"), ("cloud_resource", "secrets_key_mgmt")),
     (("ecr", "container registry", "artifact registry"), ("cloud_resource", "container_registry")),
     (("iam", "role", "user", "service account", "service principal"), ("cloud_resource", "iam_principal")),
-    (("kms", "key vault", "secret"), ("cloud_resource", "secrets_key_mgmt")),
     (("sqs", "sns", "pub/sub", "service bus", "event hub"), ("cloud_resource", "messaging_queue")),
     (("vpc", "vnet", "subnet", "security group", "network", "route", "gateway"), ("cloud_resource", "networking")),
 )
