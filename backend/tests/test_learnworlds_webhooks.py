@@ -256,3 +256,54 @@ async def test_the_per_assignment_url_refuses_and_counts_an_unsigned_delivery(
     assert refused.value.status_code == 401
     assert _refusals(reason) == before + 1
     assert trigger.await_count == 0
+
+
+# --- the assignment page ----------------------------------------------------------------------
+
+
+def test_an_integration_event_assignment_answers_its_own_webhook_url() -> None:
+    """The Trigger card shows the per-assignment URL only when the API answers it."""
+    from datetime import UTC, datetime
+
+    from app.api.v1 import assignments as assignments_api
+    from app.models.assignment import Assignment
+    from app.models.user import User
+
+    integration_id = str(uuid.uuid4())
+    now = datetime.now(UTC)
+    user = User(id=uuid.uuid4(), email="lw@test.local", full_name="LW", hashed_password="x")
+    assignment = Assignment(
+        id=uuid.uuid4(),
+        agent_id=uuid.uuid4(),
+        user_id=user.id,
+        name="Course completed",
+        trigger_type="integration_event",
+        trigger_config={
+            "provider": "learnworlds",
+            "event": lw.TRIGGER_EVENTS["courseCompleted"],
+            "integration_id": integration_id,
+        },
+        prompt="Go.",
+        is_company_managed=False,
+        run_as_all_users=False,
+        hide_runs=False,
+        use_knowledge_bases=False,
+        write_knowledge_base_enabled=False,
+        ai_label=True,
+        notify_on_complete=False,
+        show_in_digest=False,
+        timeout_seconds=300,
+        ignore_self_triggered_events=False,
+        retry_on_failure=False,
+        max_retries=3,
+        dry_run=False,
+        enabled=True,
+        execution_count=0,
+        created_at=now,
+        updated_at=now,
+    )
+    response = assignments_api._to_response(assignment, user=user)
+    assert response.webhook_url == (
+        f"{settings.base_url}/api/hooks/integrations/{integration_id}/assignments/{assignment.id}"
+    )
+    assert "learnworlds" in assignments_api._PROVIDERS_WITH_ASSIGNMENT_WEBHOOKS

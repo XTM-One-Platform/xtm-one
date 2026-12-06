@@ -5449,7 +5449,7 @@ PROVIDER_CATALOG = {
             "LearnWorlds online school (LMS): courses with their sections, bundles, subscription plans, users "
             "and tags, enrolments per user and per course, progress and completion, certificates, payments and "
             "course analytics, plus a per-course summary (status, dates, enrolments, completions, sales); user, "
-            "tag and enrolment writes are gated like every integration write, plus webhook triggers"
+            "tag and enrolment writes are gated like every integration write, and webhook triggers"
         ),
         "logo": "/logos/learnworlds.svg",
         "category": "integration",
