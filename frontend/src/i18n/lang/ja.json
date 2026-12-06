@@ -23375,7 +23375,7 @@
   "How the scanner sees the asset (agent, credentialed scan or network scan only), no agent when it has none, and its Tenable tags": "スキャナーによる資産の検出方法（エージェント、認証スキャン、ネットワークスキャンのみ）、エージェントがない場合はエージェントなし、およびその Tenable タグ",
   "The EC2 instance ARN or Azure resource ID when Tenable saw the asset in a cloud": "Tenable がクラウドで資産を検出した場合の EC2 インスタンス ARN または Azure リソース ID",
   "The installed software CPEs with their versions": "インストール済みソフトウェアの CPE とそのバージョン",
-  "How Qualys tracks the host (Cloud Agent, authenticated scan or network scan only), no agent when it has none, and its Qualys tags": "Qualys がホストを追跡する方法 (Cloud Agent、認証スキャン、またはネットワークスキャンのみ)、エージェントがない場合はエージェントなし、および Qualys タグ",
-  "How InsightVM sees the asset (Insight Agent, scan with working credentials or network scan only), no agent when it has none, and its tags": "InsightVM が資産を認識する方法 (Insight Agent、有効な認証情報によるスキャン、またはネットワークスキャンのみ)、エージェントがない場合はエージェントなし、およびそのタグ",
+  "How Qualys tracks the host (Cloud Agent, authenticated scan or network scan only), no agent when it has none, and its Qualys tags": "Qualys がホストを追跡する方法（Cloud Agent、認証スキャン、またはネットワークスキャンのみ）、エージェントがない場合はエージェントなし、および Qualys タグ",
+  "How InsightVM sees the asset (Insight Agent, scan with working credentials or network scan only), no agent when it has none, and its tags": "InsightVM が資産を認識する方法（Insight Agent、有効な認証情報によるスキャン、またはネットワークスキャンのみ）、エージェントがない場合はエージェントなし、およびそのタグ",
   "The latest activity or vulnerability scan of the asset": "資産の最新のアクティビティまたは脆弱性スキャン"
 }
