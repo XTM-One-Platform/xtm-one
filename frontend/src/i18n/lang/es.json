@@ -2052,6 +2052,7 @@
   "CTEM case waiting on nobody": "Caso CTEM sin nadie a cargo",
   "CTEM case moved to a new fixed version": "Caso CTEM movido a una nueva versión corregida",
   "CTEM case compliance deadline at risk": "Plazo de cumplimiento de un caso CTEM en riesgo",
+  "CTEM case changed owner": "Cambio de propietario de un caso CTEM",
   "CTEM case validation started": "Validación del caso CTEM iniciada",
   "CTEM case validation finished": "Validación del caso CTEM terminada",
   "CTEM case re-test requested": "Nueva prueba del caso CTEM solicitada",
