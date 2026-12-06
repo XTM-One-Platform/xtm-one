@@ -22193,6 +22193,8 @@
   "The cases recompute reads a CVE finding on one of your assets": "The cases recompute reads a CVE finding on one of your assets",
   "The Defender asset sync reads a vulnerability on one of your devices": "The Defender asset sync reads a vulnerability on one of your devices",
   "The Tenable scanner sync reads a vulnerability on one of your scanned assets": "The Tenable scanner sync reads a vulnerability on one of your scanned assets",
+  "The Qualys scanner sync reads a vulnerability on one of your scanned hosts": "The Qualys scanner sync reads a vulnerability on one of your scanned hosts",
+  "The Rapid7 InsightVM sync reads a vulnerability on one of your scanned assets": "The Rapid7 InsightVM sync reads a vulnerability on one of your scanned assets",
   "Open the notifier in {platform}": "Open the notifier in {platform}",
   "Open the triggers in {platform}": "Open the triggers in {platform}",
   "Open the playbook in {platform}": "Open the playbook in {platform}",

@@ -2,7 +2,7 @@
 
 """Vulnerability scanners as path 1 CTEM signals: one shared finding model (#3927, slice 2).
 
-A scanner (Tenable first; Qualys and Rapid7 on the same model) reports, per
+A scanner (Tenable, Qualys, Rapid7 InsightVM) reports, per
 asset it scanned, the vulnerabilities it found. Each one is normalised to one
 :class:`ScannerFinding`: the scanner's asset id, the asset's identity keys
 (hostname, FQDN, IPs, MACs), the CVE, the scanner's check id (plugin, QID,
@@ -30,7 +30,7 @@ import asyncio
 import logging
 import re
 import uuid
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
@@ -45,8 +45,8 @@ LENS = "inside"
 SUBJECT_KIND = "vulnerability"
 #: The kind of the scanner sources on the drawer: ``<provider>:sync``.
 SOURCE_KIND = "sync"
-#: The finding states a scanner reports open; any other state (fixed) closes.
-OPEN_STATES = frozenset({"open", "reopened", "active", "new"})
+#: The finding states a scanner reports open; any other state (fixed) closes. Qualys writes ``Re-Opened``.
+OPEN_STATES = frozenset({"open", "reopened", "re-opened", "active", "new"})
 
 _CVE = re.compile(r"^CVE-\d{4}-\d{4,}$")
 _INSTALLED = re.compile(r"(?im)^\s*installed\s+version\s*:\s*(\S[^\r\n]*)$")
@@ -306,10 +306,378 @@ async def read_tenable(
             await http.__aexit__(None, None, None)
 
 
+#: Pages read at most per sync for the paged scanners (Qualys, Rapid7): past it the read is cut.
+MAX_PAGES = 200
+#: Vulnerability definitions asked per knowledge-base read (the CVEs of a check).
+KB_BATCH = 200
+
+#: A check's CVEs and title, by the scanner's check id (QID, vulnerability id).
+CheckIndex = dict[str, tuple[list[str], str]]
+
+
+def _finding(
+    provider: str,
+    asset_id: str,
+    cve: str,
+    check_id: str,
+    *,
+    name: str,
+    keys: list[str],
+    macs: list[str],
+    title: str,
+    severity: str,
+    output: str,
+    first_seen: str,
+    last_seen: str,
+    state: str,
+) -> ScannerFinding:
+    installed, fixed = versions_from_output(output)
+    return ScannerFinding(
+        provider=provider,
+        asset_id=asset_id,
+        cve=cve,
+        check_id=check_id,
+        asset_name=name,
+        identity_keys=tuple(dict.fromkeys(k for k in keys if k)),
+        macs=tuple(macs),
+        check_name=title[:200],
+        severity=severity,
+        installed_version=installed,
+        fixed_version=fixed,
+        first_seen=first_seen,
+        last_seen=last_seen,
+        state=state,
+    )
+
+
+# ── Qualys reader ───────────────────────────────────────────────────────
+
+_QUALYS_DETECTION = "/api/2.0/fo/asset/host/vm/detection/"
+_QUALYS_KB = "/api/2.0/fo/knowledge_base/vuln/"
+#: Hosts asked per detection page (Qualys ``truncation_limit``).
+QUALYS_PAGE = 1000
+_ID_MIN = re.compile(r"[?&]id_min=(\d+)")
+_DETECTION_TAGS = ("QID", "TYPE", "STATUS", "SEVERITY", "RESULTS", "FIRST_FOUND_DATETIME", "LAST_FOUND_DATETIME")
+
+
+def _xml(content: str) -> Any | None:
+    import defusedxml.ElementTree as DefusedET  # type: ignore[import-untyped]
+
+    try:
+        return DefusedET.fromstring(content)
+    except Exception:  # unparseable or refused (entities): no page
+        return None
+
+
+def _text(elem: Any, path: str) -> str:
+    child = elem.find(path) if elem is not None else None
+    return str(child.text or "").strip() if child is not None else ""
+
+
+def qualys_page(content: str) -> tuple[list[dict[str, Any]], str, str]:
+    """One host detection page (pure): the hosts, the ``id_min`` of the next page (``""`` on the last), an error."""
+    root = _xml(content)
+    if root is None:
+        return [], "", "Qualys: detection page unreadable"
+    code = _text(root.find("RESPONSE"), "CODE")
+    if code:
+        return [], "", f"Qualys: API error {code}"
+    hosts = []
+    for host in root.findall(".//HOST_LIST/HOST"):
+        hosts.append(
+            {
+                "id": _text(host, "ID"),
+                "ip": _text(host, "IP"),
+                "ipv6": _text(host, "IPV6"),
+                "dns": _text(host, "DNS"),
+                "fqdn": _text(host, "DNS_DATA/FQDN"),
+                "netbios": _text(host, "NETBIOS"),
+                "detections": [
+                    {tag.lower(): _text(det, tag) for tag in _DETECTION_TAGS}
+                    for det in host.findall("DETECTION_LIST/DETECTION")
+                ],
+            }
+        )
+    url = _text(root.find(".//WARNING"), "URL")
+    match = _ID_MIN.search(url)
+    if url and not match:
+        return [], "", "Qualys: next detection page unreadable"
+    return hosts, match.group(1) if match else "", ""
+
+
+def qualys_checks(content: str) -> CheckIndex:
+    """The CVEs and title of each QID of one KnowledgeBase answer (pure); empty when unreadable."""
+    root = _xml(content)
+    out: CheckIndex = {}
+    for vuln in root.findall(".//VULN_LIST/VULN") if root is not None else []:
+        qid = _text(vuln, "QID")
+        if qid:
+            out[qid] = (_cves([_text(c, "ID") for c in vuln.findall("CVE_LIST/CVE")]), _text(vuln, "TITLE"))
+    return out
+
+
+def qualys_findings(hosts: Sequence[Mapping[str, Any]], checks: CheckIndex) -> dict[str, list[ScannerFinding]]:
+    """The Qualys host detections as findings per host id (pure).
+
+    One finding per CVE of a confirmed detection (a potential detection is no measurement); every host the
+    read names is listed, one with only fixed detections too, so its gone CVEs close.
+    """
+    out: dict[str, list[ScannerFinding]] = {}
+    for host in hosts:
+        asset_id = str(host.get("id") or "").strip()
+        if not asset_id:
+            continue
+        found = out.setdefault(asset_id, [])
+        seen = {f.external_id for f in found}
+        dns, fqdn, netbios, ip = (str(host.get(k) or "") for k in ("dns", "fqdn", "netbios", "ip"))
+        name = dns or fqdn or netbios or ip
+        keys = [dns, fqdn, netbios, ip, str(host.get("ipv6") or ""), asset_id]
+        for det in host.get("detections") or []:
+            state = str(det.get("status") or "").strip().lower()
+            if state not in OPEN_STATES or str(det.get("type") or "").strip().lower() != "confirmed":
+                continue
+            qid = str(det.get("qid") or "").strip()
+            cves, title = checks.get(qid, ([], ""))
+            for cve in cves:
+                finding = _finding(
+                    "qualys",
+                    asset_id,
+                    cve,
+                    f"qid-{qid}",
+                    name=name,
+                    keys=keys,
+                    macs=[],
+                    title=title,
+                    severity=str(det.get("severity") or ""),
+                    output=str(det.get("results") or ""),
+                    first_seen=str(det.get("first_found_datetime") or ""),
+                    last_seen=str(det.get("last_found_datetime") or ""),
+                    state=state,
+                )
+                if finding.external_id not in seen:
+                    seen.add(finding.external_id)
+                    found.append(finding)
+    return out
+
+
+async def read_qualys(token: str, *, client: Any = None) -> ScannerRead:
+    """The open findings of every Qualys host detection page (``base_url||username||password``); never raises."""
+    from app.core.egress import egress_client
+    from app.integrations.http import parse_compound_token, safe_request
+    from app.integrations.providers.qualys import build_qualys_headers, qualys_api_base
+    from app.services.branding import get_cached_branding
+
+    result = ScannerRead()
+    base_url, username, password = (p.strip() for p in parse_compound_token(token, 3, greedy_last=True))
+    if not username or not password:
+        result.error = "Qualys: no credentials"
+        return result
+    api = qualys_api_base(base_url)
+    headers = build_qualys_headers(username, password, get_cached_branding().name)
+    own = client is None
+    http = client or egress_client(timeout=120)
+    try:
+        if own:
+            http = await http.__aenter__()
+        hosts: list[dict[str, Any]] = []
+        id_min = ""
+        for page in range(MAX_PAGES + 1):
+            if page == MAX_PAGES:
+                result.error = f"Qualys: detections cut at {MAX_PAGES} pages"
+                return result
+            params: dict[str, Any] = {
+                "action": "list",
+                "show_results": "1",
+                "status": "New,Active,Re-Opened,Fixed",
+                "truncation_limit": QUALYS_PAGE,
+            }
+            if id_min:
+                params["id_min"] = id_min
+            resp, err = await safe_request(
+                http,
+                "get",
+                f"{api}{_QUALYS_DETECTION}",
+                "Qualys",
+                "read host detections",
+                headers=headers,
+                params=params,
+            )
+            if err or resp is None:
+                result.error = err or "Qualys: detection page unread"
+                return result
+            found, id_min, error = qualys_page(resp.text)
+            if error:
+                result.error = error
+                return result
+            hosts.extend(found)
+            if not id_min:
+                break
+        qids = sorted({str(d.get("qid") or "") for h in hosts for d in h["detections"]} - {""})
+        checks: CheckIndex = {}
+        for start in range(0, len(qids), KB_BATCH):
+            resp, err = await safe_request(
+                http,
+                "get",
+                f"{api}{_QUALYS_KB}",
+                "Qualys",
+                "read vulnerability definitions",
+                headers=headers,
+                params={"action": "list", "ids": ",".join(qids[start : start + KB_BATCH]), "details": "Basic"},
+            )
+            if err or resp is None:
+                result.error = err or "Qualys: KnowledgeBase unread"
+                return result
+            checks.update(qualys_checks(resp.text))
+        result.findings = qualys_findings(hosts, checks)
+        return result
+    except Exception as exc:  # reported, never guessed
+        logger.warning("Qualys host detection read failed: %s", type(exc).__name__)
+        result.error = f"Qualys: {type(exc).__name__}"
+        return result
+    finally:
+        if own:
+            await http.__aexit__(None, None, None)
+
+
+# ── Rapid7 InsightVM reader ─────────────────────────────────────────────
+
+_RAPID7_ASSETS = "/vm/v4/integration/assets"
+_RAPID7_VULNS = "/vm/v4/integration/vulnerabilities"
+#: Assets (or vulnerability definitions) asked per InsightVM page.
+RAPID7_PAGE = 500
+
+
+def _cursor(body: Mapping[str, Any]) -> str:
+    raw = body.get("metadata")
+    metadata: Mapping[str, Any] = raw if isinstance(raw, Mapping) else {}
+    return str(metadata.get("cursor") or "").strip()
+
+
+def rapid7_findings(assets: Sequence[Mapping[str, Any]], checks: CheckIndex) -> dict[str, list[ScannerFinding]]:
+    """The InsightVM assets (``new``, ``same`` and ``remediated`` findings) as findings per asset id (pure).
+
+    One finding per CVE of a new or same finding; every asset the read names is listed, one with only
+    remediated findings too, so its gone CVEs close.
+    """
+    out: dict[str, list[ScannerFinding]] = {}
+    for asset in assets:
+        asset_id = str(asset.get("id") or "").strip()
+        if not asset_id:
+            continue
+        found = out.setdefault(asset_id, [])
+        seen = {f.external_id for f in found}
+        host, ip = str(asset.get("host_name") or "").strip(), str(asset.get("ip") or "").strip()
+        keys = [host, ip, str(asset.get("ipv6") or "").strip(), asset_id]
+        open_items = [v for k in ("new", "same") for v in (asset.get(k) or []) if isinstance(v, Mapping)]
+        for vuln in open_items:
+            vid = str(vuln.get("vulnerability_id") or "").strip()
+            cves, title = checks.get(vid, ([], ""))
+            for cve in cves:
+                finding = _finding(
+                    "rapid7",
+                    asset_id,
+                    cve,
+                    f"vuln-{vid}",
+                    name=host or ip,
+                    keys=keys,
+                    macs=_strings(asset.get("mac")),
+                    title=title,
+                    severity=str(vuln.get("severity") or ""),
+                    output=str(vuln.get("proof") or ""),
+                    first_seen=str(vuln.get("first_found") or ""),
+                    last_seen=str(vuln.get("last_found") or ""),
+                    state="open",
+                )
+                if finding.external_id not in seen:
+                    seen.add(finding.external_id)
+                    found.append(finding)
+    return out
+
+
+async def read_rapid7(token: str, *, client: Any = None) -> ScannerRead:
+    """The open findings of every InsightVM asset page (``base_url||api_key``); never raises."""
+    from app.core.egress import egress_client
+    from app.integrations.http import parse_compound_token, safe_request
+    from app.integrations.providers.rapid7 import build_rapid7_headers, rapid7_api_base
+
+    result = ScannerRead()
+    base_url, api_key = (p.strip() for p in parse_compound_token(token, 2))
+    if not api_key:
+        result.error = "Rapid7: no API key"
+        return result
+    api = rapid7_api_base(base_url)
+    headers = build_rapid7_headers(api_key)
+    own = client is None
+    http = client or egress_client(timeout=120)
+
+    async def _pages(path: str, what: str, body: dict[str, Any], extra: dict[str, Any]) -> list[Mapping[str, Any]]:
+        items: list[Mapping[str, Any]] = []
+        cursor = ""
+        for page in range(MAX_PAGES + 1):
+            if page == MAX_PAGES:
+                raise _CutReadError(f"Rapid7: {what} cut at {MAX_PAGES} pages")
+            params = {"size": RAPID7_PAGE, **extra, **({"cursor": cursor} if cursor else {})}
+            resp, err = await safe_request(
+                http, "post", f"{api}{path}", "Rapid7", what, headers=headers, params=params, json=body
+            )
+            if err or resp is None:
+                raise _CutReadError(err or f"Rapid7: {what} unread")
+            answer = resp.json() or {}
+            data = answer.get("data") if isinstance(answer, Mapping) else None
+            rows = [r for r in (data if isinstance(data, list) else []) if isinstance(r, Mapping)]
+            items.extend(rows)
+            cursor = _cursor(answer) if isinstance(answer, Mapping) else ""
+            if not cursor or not rows:
+                return items
+        return items
+
+    try:
+        if own:
+            http = await http.__aenter__()
+        assets = await _pages(_RAPID7_ASSETS, "read assets", {}, {"includeSame": "true"})
+        vids = sorted(
+            {
+                str(v.get("vulnerability_id") or "").strip()
+                for a in assets
+                for k in ("new", "same")
+                for v in (a.get(k) or [])
+                if isinstance(v, Mapping)
+            }
+            - {""}
+        )
+        safe = [v for v in vids if "'" not in v]
+        checks: CheckIndex = {}
+        for start in range(0, len(safe), KB_BATCH):
+            batch = ", ".join(f"'{v}'" for v in safe[start : start + KB_BATCH])
+            rows = await _pages(
+                _RAPID7_VULNS, "read vulnerability definitions", {"vulnerability": f"vulnerability.id IN [{batch}]"}, {}
+            )
+            for row in rows:
+                vid = str(row.get("id") or "").strip()
+                if vid:
+                    checks[vid] = (_cves(row.get("cves")), str(row.get("title") or ""))
+        result.findings = rapid7_findings(assets, checks)
+        return result
+    except _CutReadError as cut:
+        result.error = str(cut)
+        return result
+    except Exception as exc:  # reported, never guessed
+        logger.warning("Rapid7 InsightVM read failed: %s", type(exc).__name__)
+        result.error = f"Rapid7: {type(exc).__name__}"
+        return result
+    finally:
+        if own:
+            await http.__aexit__(None, None, None)
+
+
+class _CutReadError(Exception):
+    """A paged read that failed or was cut: it records and closes nothing."""
+
+
 Reader = Callable[[str], Awaitable[ScannerRead]]
 
-#: The scanner readers by provider key; Qualys and Rapid7 join on the same model.
-READERS: dict[str, Reader] = {"tenable": read_tenable}
+#: The scanner readers by provider key, every one on the same finding model.
+READERS: dict[str, Reader] = {"tenable": read_tenable, "qualys": read_qualys, "rapid7": read_rapid7}
 
 
 # ── the schedule ────────────────────────────────────────────────────────

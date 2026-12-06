@@ -19,7 +19,7 @@ lenses disagree. Before this change none of that had a place to land.
 
 | # | `trigger_path` | Default lens | Listener today |
 |---|---|---|---|
-| 1 | `new_vulnerability` | world | OpenCTI Vulnerability created or updated; OpenCTI `has` relationship to a Vulnerability (lens inside); Defender Vulnerability Management after a Defender asset sync (lens inside, #3927); Tenable vulnerability export, daily scanner sync (lens inside, #3927) |
+| 1 | `new_vulnerability` | world | OpenCTI Vulnerability created or updated; OpenCTI `has` relationship to a Vulnerability (lens inside); Defender Vulnerability Management after a Defender asset sync (lens inside, #3927); Tenable vulnerability export, Qualys host detections, Rapid7 InsightVM assets: daily scanner sync (lens inside, #3927) |
 | 2 | `relevant_threat` | world | OpenCTI Intrusion Set, Threat Actor, Campaign or Malware created or updated |
 | 3 | `code_flaw` | inside | Aikido `issue.open.created` (and its open-source and SAST variants), `issue.sla.breached` (re-sights the issue's signal), `ci.gate.failed`, `scan.image.finished` with issues; GitHub `dependabot_alert` created, reopened, auto-reopened or reintroduced (#1331) |
 | 4 | `proven_exploitable` | inside | OpenAEV `critical_asset_reached`: a finished simulation's attack path reached a high or very high criticality asset, the simulation as subject (CTEM-13); tool and API |
@@ -232,7 +232,17 @@ with a one-hour backoff after a read that did not complete, on the platform's
 connected integrations; never on copilot. It is the source `tenable:sync` of
 path 1 (kind `sync`, on by default: it mirrors `defender:sync`, a measured
 version on an inventory asset). Read-only: nothing is written to the scanner.
-Qualys and Rapid7 join on the same model.
+Qualys (slice 2b) reads every page of `/api/2.0/fo/asset/host/vm/detection/`
+(New, Active, Re-Opened and Fixed, results shown, `id_min` followed from the
+truncation warning, XML parsed with defusedxml), then the KnowledgeBase CVEs of
+each QID in batches of 200; a potential detection is no measurement and records
+nothing; the check id is `qid-<QID>`. Rapid7 InsightVM (slice 2b) reads every
+cursor page of `POST /vm/v4/integration/assets?includeSame=true` (new and same
+findings open, remediated ones close), then the CVEs of each vulnerability id
+from `/vm/v4/integration/vulnerabilities`; versions come from the finding's
+proof; the check id is `vuln-<id>`. Both are cut past 200 pages (records and
+closes nothing) and are the sources `qualys:sync` and `rapid7:sync`, on by
+default for the same reason as `tenable:sync`.
 
 A repository dependency known vulnerable in OpenCTI (#1331, slice 4,
 `ctem_dependency_matches`): after a GitHub or GitLab sync is saved, each
