@@ -22371,6 +22371,7 @@
   "A security advisory is published on one of your repositories": "Se publica un aviso de seguridad en uno de sus repositorios",
   "An OpenAEV scan finds a new asset": "Un escaneo de OpenAEV encuentra un activo nuevo",
   "An indicator is sighted in your data": "Se avista un indicador en sus datos",
+  "The inventory evaluation finds a device that no EDR sensor reports": "La evaluación del inventario encuentra un dispositivo que ningún sensor EDR reporta",
   "The inventory evaluation finds an asset unseen past the threshold or no longer synced": "La evaluación del inventario encuentra un activo no visto más allá del umbral o que ya no se sincroniza",
   "Threat relevance minimum": "Relevancia mínima de una amenaza",
   "0 to 100. Below it, a threat case closes at scoping as not relevant. Default: 50.": "De 0 a 100. Por debajo, un caso de amenaza se cierra en el alcance como no relevante. Valor predeterminado: 50.",
