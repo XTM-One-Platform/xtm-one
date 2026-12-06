@@ -23354,5 +23354,8 @@
   "The Cloud SQL engine with its version": "Cloud SQL のエンジンとそのバージョン",
   "The Google Cloud resources read as assets: Compute Engine instances, Cloud SQL instances, GKE clusters, Cloud Run services, Cloud Functions, load balancer forwarding rules and Cloud Storage buckets.": "アセットとして読み取る Google Cloud リソース: Compute Engine インスタンス、Cloud SQL インスタンス、GKE クラスター、Cloud Run サービス、Cloud Functions、ロードバランサーの転送ルール、Cloud Storage バケット。",
   "A Cloud Asset Inventory query, for example labels.env:prod. Empty: every resource of the integration's scope.": "Cloud Asset Inventory のクエリ (例: labels.env:prod)。空の場合: インテグレーションのスコープ内のすべてのリソース。",
-  "The query syntax of Cloud Asset Inventory search, applied on top of the resource types.": "Cloud Asset Inventory 検索のクエリ構文。リソースタイプに加えて適用されます。"
+  "The query syntax of Cloud Asset Inventory search, applied on top of the resource types.": "Cloud Asset Inventory 検索のクエリ構文。リソースタイプに加えて適用されます。",
+  "The first name runZero found, else the first IP address": "runZero が見つけた最初の名前、なければ最初の IP アドレス",
+  "The runZero asset type: server, desktop, laptop, virtual machine, network device, printer, camera or OT device": "runZero の資産タイプ: サーバー、デスクトップ、ノート PC、仮想マシン、ネットワーク機器、プリンター、カメラ、OT 機器",
+  "The runZero type, the site and the asset's runZero tags": "runZero のタイプ、サイト、資産の runZero タグ"
 }
