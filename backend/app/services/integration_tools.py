@@ -59,6 +59,7 @@ from app.integrations.providers.anyrun import build_tools as anyrun_tools
 from app.integrations.providers.ashby import build_tools as ashby_tools
 from app.integrations.providers.attackiq import build_tools as attackiq_tools
 from app.integrations.providers.aws_security import build_tools as aws_security_tools
+from app.integrations.providers.azure_cloud import build_tools as azure_tools
 from app.integrations.providers.bluesky import build_tools as bluesky_tools
 from app.integrations.providers.brave_search import build_tools as brave_search_tools
 from app.integrations.providers.censys import build_tools as censys_tools
@@ -215,6 +216,7 @@ from app.integrations.providers.xsoar import build_tools as xsoar_tools
 from app.integrations.providers.xtm_hub import build_tools as xtm_hub_tools
 from app.integrations.providers.youtrack import build_tools as youtrack_tools
 from app.integrations.providers.zendesk import build_tools as zendesk_tools
+from app.integrations.providers.zscaler import build_tools as zscaler_tools
 from app.integrations.service_token_exchange import (
     oauth_exchange_spec,
     read_service_token_answer,
@@ -1044,6 +1046,7 @@ PROVIDER_TOOLS = {
     "intune": intune_tools,
     "defender": defender_tools,
     "entra": entra_tools,
+    "azure_cloud": azure_tools,
     "purview": purview_tools,
     "tanium": tanium_tools,
     "xsoar": xsoar_tools,
@@ -1080,6 +1083,7 @@ PROVIDER_TOOLS = {
     "okta": okta_tools,
     "snyk": snyk_tools,
     "prisma_cloud": prisma_cloud_tools,
+    "zscaler": zscaler_tools,
     "thehive": thehive_tools,
     "threatconnect": threatconnect_tools,
     "cyware": cyware_tools,
@@ -2700,6 +2704,33 @@ async def _resolve_token(
         )
         return None
 
+    # --- Microsoft Azure (Resource Manager, app-only client credentials) ---
+    # Same compound as Entra's app-only mode: tenant_id (extra config) and the
+    # client id and secret columns; the provider mints its own ARM token.
+    if provider == "azure_cloud":
+        extra = {}
+        if integ.extra_config_enc:
+            try:
+                extra = await _reveal_extra(integ)
+            except Exception as exc:
+                logger.warning(
+                    "Failed to decrypt extra_config for '%s' (azure_cloud): %s",
+                    integ.name,
+                    format_exception_message(exc),
+                )
+        tenant_id = str(extra.get("tenant_id") or "").strip()
+        client_id = (
+            decrypt_value(integ.client_id_enc) if integ.client_id_enc else str(extra.get("client_id") or "")
+        ).strip()
+        client_secret = ((await reveal_field(integ, "client_secret_enc")) or "").strip()
+        if not (tenant_id and client_id and client_secret):
+            logger.warning(
+                "Integration '%s' (azure_cloud) is missing the tenant ID, client ID or client secret.",
+                integ.name,
+            )
+        # Partial compound (not None): the provider names what to fix at call time.
+        return f"{tenant_id}||{client_id}||{client_secret}"
+
     # --- Microsoft Entra ID (Azure AD identity & access management) ---
     # Entra uses a single Microsoft Graph audience, so the OAuth (delegated)
     # mode falls through to the generic OAuth token-decryption path below — the
@@ -3707,6 +3738,33 @@ async def _resolve_token(
                 integ.name,
             )
         return f"{prisma_url}||{access_key_id}||{secret_key}"
+
+    # --- Zscaler (ZIdentity client credentials, ZIA and ZPA through OneAPI) ---
+    # The provider needs ``vanity_domain||cloud||customer_id||client_id||client_secret``:
+    # the client secret lives in api_key_enc, the rest in extra_config (an empty
+    # cloud is production, an empty customer ID withholds nothing but makes the
+    # ZPA tools answer a configuration error). The secret is the FINAL segment,
+    # parsed with greedy_last. A partial compound keeps the tools (as Wiz).
+    if provider == "zscaler":
+        extra = {}
+        if integ.extra_config_enc:
+            try:
+                extra = await _reveal_extra(integ)
+            except Exception as exc:
+                logger.warning(
+                    "Failed to decrypt extra_config for '%s' (zscaler): %s",
+                    integ.name,
+                    format_exception_message(exc),
+                )
+        client_secret = (await reveal_field(integ, "api_key_enc")) or ""
+        parts = [(extra.get(key) or "").strip() for key in ("vanity_domain", "cloud", "customer_id", "client_id")]
+        if not (parts[0] and parts[3] and client_secret):
+            logger.warning(
+                "Integration '%s' (zscaler) is missing the vanity domain, the client ID or the client secret. "
+                "Set them in extra config and the client secret in the API Key field.",
+                integ.name,
+            )
+        return "||".join([*parts, client_secret])
 
     # --- Databricks (PAT *or* OAuth machine-to-machine on a workspace host) ---
     # The provider needs ``workspace_url||client_id||warehouse_id||secret``. The

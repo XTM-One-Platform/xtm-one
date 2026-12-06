@@ -131,3 +131,16 @@ def test_the_inventory_is_owned_endpoints_and_opencti_is_context() -> None:
     assert "1. **Inventory (OpenAEV and the outside lens)" in text
     assert "Inventory (OpenCTI)" not in text
     assert "context, not the inventory" in text
+
+
+def test_the_intelligence_requirement_keeps_own_exposure_first_and_reads_pirs_from_opencti() -> None:
+    text = (_SKILL_DIR / "post-quantum-readiness.md").read_text(encoding="utf-8")
+    section = text.split("## Intelligence requirement: quantum-vulnerable certificates", 1)[1].split("\n## ", 1)[0]
+    assert "not a PIR of its own" in section
+    assert section.index("own exposure (the inventory)") < section.index(
+        "hunting and third parties (context from OpenCTI)"
+    )
+    assert "`quantum-vulnerable`" in section
+    assert "x509-quantum-readiness" in section
+    assert "ecdsa-p256-ca" not in text
+    assert "blind spot" in section

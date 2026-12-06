@@ -9341,6 +9341,57 @@ PROVIDER_CATALOG = {
             ),
         },
     },
+    "azure_cloud": {
+        "name": "Microsoft Azure",
+        "description": "Microsoft Azure cloud resources (Azure Resource Manager) - subscriptions, resource groups, Azure Resource Graph queries, resources by type and one resource with its properties; writes: tags, start, stop and deallocate a virtual machine, managed disk snapshots, network security group isolation rules. Also the source of Azure native resources in the organization inventory",
+        "logo": "/logos/azure.svg",
+        "category": "integration",
+        "integration_category": "exposure_management",
+        "integration_types": ["cloud", "asset_management"],
+        # An app registration's client credentials (app-only): the tenant id in
+        # extra config, the client id and secret in their columns.
+        "auth_type": "api_key",
+        "supported_auth_types": ["api_key"],
+        "fields": ["client_id", "client_secret"],
+        "extra_fields": {
+            "tenant_id": "Directory (tenant) ID of the app registration",
+        },
+        "setup_guide": {
+            "title": "Microsoft Azure App Registration Setup",
+            "url": "https://learn.microsoft.com/en-us/azure/governance/resource-graph/overview",
+            "steps": [
+                "In the Microsoft Entra admin center, open App registrations and create a registration (no redirect URI needed).",
+                "Copy the Application (client) ID and the Directory (tenant) ID from its Overview page.",
+                "Under Certificates & secrets, create a client secret and copy its value.",
+                "In the Azure portal, open each subscription (or a management group) > Access control (IAM) > Add role assignment, and give the app the Reader role.",
+                "For the write tools, add a role that allows them on the scope concerned (Tag Contributor, Virtual Machine Contributor, Disk Snapshot Contributor, Network Contributor).",
+                "Paste the tenant ID, client ID and client secret below and click Test Connection.",
+            ],
+            "permissions": [
+                {
+                    "scope": "Reader",
+                    "description": "List subscriptions, resource groups and resources, query Azure Resource Graph, read the inventory",
+                },
+                {
+                    "scope": "Tag Contributor",
+                    "description": "Set and remove resource tags",
+                },
+                {
+                    "scope": "Virtual Machine Contributor, Disk Snapshot Contributor",
+                    "description": "Start, stop and deallocate virtual machines; snapshot managed disks",
+                },
+                {
+                    "scope": "Network Contributor",
+                    "description": "Add and remove network security group isolation rules",
+                },
+            ],
+            "notes": (
+                "Reader alone is enough for the reads and the inventory source. The write tools change "
+                "Azure resources: bind the integration read-only to withhold them. Isolation always asks "
+                "for confirmation."
+            ),
+        },
+    },
     "snyk": {
         "name": "Snyk",
         "description": "Application security (Snyk) - organizations, projects and their issue counts, issues across open source, code, container, IaC, license and secrets, the fix information of a project's issues (nearest fixed version), project SBOMs, ignores and import jobs; writes: ignore and unignore issues, activate and deactivate projects, tags and attributes, automatic fix pull requests and pull request tests, import (re-test) a repository, delete a project",
@@ -9442,6 +9493,64 @@ PROVIDER_CATALOG = {
                 "The write tools change the Prisma Cloud tenant and, for a remediation, the cloud "
                 "resource itself: bind the integration read-only to withhold them. The login JWT lives "
                 "10 minutes and is renewed by the integration."
+            ),
+        },
+    },
+    "zscaler": {
+        "name": "Zscaler",
+        "description": "Zero trust network security (Zscaler Internet Access and Private Access) - ZIA URL categories and the category lookup of URLs, URL filtering and cloud firewall rules, the blocklist and allowlist, locations and the activation status; ZPA application segments, segment groups, access policy rules and app connectors; writes: add or remove URLs of a URL category and of the blocklist, enable or disable a URL filtering rule or an application segment, activate the ZIA changes",
+        "logo": "/logos/zscaler.svg",
+        "category": "integration",
+        "integration_category": "detection_response",
+        # The edge control a validation or a CTEM case reads to say a destination
+        # is blocked before it is reached (#3929).
+        "integration_types": ["network_security"],
+        # A ZIdentity API client (OAuth2 client credentials, audience
+        # https://api.zscaler.com); the client secret is the stored secret.
+        "auth_type": "api_key",
+        "supported_auth_types": ["api_key"],
+        "fields": ["api_key"],
+        "extra_fields": {
+            "vanity_domain": "Vanity domain (the name before .zslogin.net)",
+            "client_id": "Client ID (ZIdentity API client)",
+            "customer_id": "ZPA customer ID (optional - for the Private Access tools)",
+            "cloud": "Zscaler cloud (optional - leave empty for production)",
+        },
+        "extra_field_required_when": {"vanity_domain": {}, "client_id": {}},
+        "setup_guide": {
+            "title": "Zscaler OneAPI client setup",
+            "url": "https://help.zscaler.com/oneapi/understanding-oneapi",
+            "steps": [
+                "In the ZIdentity Admin Portal, go to Integration > API Clients and add an API client with a client secret.",
+                "Give it the API resources the agents need: ZIA and ZPA, with a read-only role for the reads alone or a full role for the writes it should make.",
+                "Copy the client ID and the client secret (shown once): the client ID into the client ID field, the secret into the API Key field below.",
+                "Enter the vanity domain: acme for https://acme.zslogin.net.",
+                "For the Private Access tools, enter the ZPA customer ID (ZPA Admin Portal > Configuration & Control > Public API > API Keys).",
+                "Leave the cloud empty unless Zscaler gave the tenant another one (e.g. beta).",
+                "Click Test Connection (gets a token, reads the ZIA status and, with a customer ID, ZPA).",
+            ],
+            "permissions": [
+                {
+                    "scope": "ZIA read-only role",
+                    "description": "Read URL categories, URL lookup, URL filtering and firewall rules, blocklist and allowlist, locations, activation status",
+                },
+                {
+                    "scope": "ZIA policy and activation",
+                    "description": "Edit URL categories, the blocklist and URL filtering rules, then activate the changes",
+                },
+                {
+                    "scope": "ZPA read-only role",
+                    "description": "Read application segments, segment groups, access policy rules and app connectors",
+                },
+                {
+                    "scope": "ZPA application segments: update",
+                    "description": "Enable or disable an application segment",
+                },
+            ],
+            "notes": (
+                "ZIA changes are saved pending and apply to every user only once activated "
+                "(activate_zscaler_changes, which always asks). Disabling a ZPA application segment "
+                "cuts access at once. Bind the integration read-only to withhold every write."
             ),
         },
     },
@@ -10888,6 +10997,8 @@ _URL_DUMMY_PROVIDERS = {
     "ses",
     # AWS Security's compound token is region||access_key_id||secret.
     "aws_security",
+    # Azure's compound token is tenant_id||client_id||client_secret.
+    "azure_cloud",
     # ThreatConnect's compound token is base_url||access_id||secret_key.
     "threatconnect",
     # Cyware's compound token is base_url||access_id||secret_key.
@@ -10974,6 +11085,8 @@ _SHAPED_DUMMIES: dict[str, str] = {
     "censys": "00000000-0000-0000-0000-000000000000||__dummy__",
     # Prisma Cloud's token is api_url||access_key_id||secret_key.
     "prisma_cloud": "https://dummy.example.com||__dummy__||__dummy__",
+    # Zscaler's token is vanity_domain||cloud||customer_id||client_id||client_secret.
+    "zscaler": "dummy||||__dummy__||__dummy__||__dummy__",
 }
 
 # Sentinel needs a 6-part compound token (tenant||client_id||secret||sub||rg||ws)

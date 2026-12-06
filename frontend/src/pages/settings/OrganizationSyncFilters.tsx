@@ -80,6 +80,9 @@ const FILTER_HELP = {
   // AWS native resources (#3928).
   resource_type: { helper: "Only these resource types. Empty: every type listed.", info: "The AWS resources read as assets: EC2 instances, RDS databases, load balancers, Lambda functions, EKS clusters and S3 buckets." },
   regions: { helper: "Only these regions, separated by commas. Empty: the integration's region.", info: "AWS region codes, such as eu-west-1. S3 buckets are listed once for the whole account." },
+  // Azure native resources (#3928).
+  azure_type: { helper: "Only these resource types. Empty: every type listed.", info: "The Azure resources read as assets: virtual machines, databases, load balancers, App Service and Function apps, AKS clusters and storage accounts." },
+  subscriptions: { helper: "Only these subscription IDs, separated by commas. Empty: every subscription the app registration reads.", info: "The Azure subscription IDs, from the Subscriptions page of the Azure portal." },
 } as const;
 
 /**
@@ -124,6 +127,7 @@ const PICKED: FilterKey[] = [
   "entity_type",
   "cloud_platform",
   "resource_type",
+  "azure_type",
 ];
 
 /** The OpenCTI filters that need the System taxonomy (OpenCTI-Platform/opencti#19943). */
