@@ -66,6 +66,21 @@ describe("EvaluationOwnershipActions", () => {
     expect(body).not.toHaveProperty("name");
   });
 
+  it("says lists, not access, in a module every administrator opens", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<EvaluationOwnershipActions kind="dataset" entity={entity()} />);
+    await user.click(screen.getByTestId("dataset.share.open"));
+    expect(await screen.findByText("In every administrator's lists.")).toBeTruthy();
+    expect(screen.getByText("Every administrator, and no one else. Sharing only decides whose lists show it.")).toBeTruthy();
+    expect(screen.queryByText("Visible to everyone in the company. Only admins can edit.")).toBeNull();
+    await user.keyboard("{Escape}");
+
+    await user.click(screen.getByTestId("dataset.transfer.open"));
+    expect(await screen.findByText("Search by name or email, two letters at least. Only an administrator can own it.")).toBeTruthy();
+    expect(screen.getByText("It stays in your lists after the transfer.")).toBeTruthy();
+    expect(screen.queryByText("You can still edit it after the transfer, without its chats.")).toBeNull();
+  });
+
   it("shares a training job through its PATCH", async () => {
     const user = userEvent.setup();
     renderWithProviders(<EvaluationOwnershipActions kind="training_job" entity={entity({ id: "job-1" })} />);

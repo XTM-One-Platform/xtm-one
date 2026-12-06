@@ -43,17 +43,28 @@ const NOT_TRANSFERRED = {
   training_job: "The training job was not transferred.",
 } as const;
 
+/** A refused transfer, as the dialog's `RefusalAlert` shows it. */
+export interface TransferRefusal {
+  message: string;
+  detail: string | null;
+  /** The detail is the reason itself: shown unfolded. */
+  detailOpen?: boolean;
+}
+
 /** One sentence per refusal status, the server's words kept as the detail. */
 export function describeTransferRefusal(
   error: unknown,
   entity: TransferEntity,
   t: Translate,
-): { message: string; detail: string | null } {
+): TransferRefusal {
   const raw = error instanceof Error ? error.message : "";
   const status = (error as { status?: number } | null)?.status;
   if (status === 403) return { message: t(REFUSED[entity]), detail: raw || null };
   if (status === 404) return { message: t("That person was not found."), detail: raw || null };
   if (status === 400) return { message: t("That person's account is deactivated."), detail: raw || null };
+  // A validation refusal: the server says why that person cannot take it over
+  // (not an administrator, or blind to what it uses), so the reason shows unfolded.
+  if (status === 422) return { message: t("That person cannot own it."), detail: raw || null, detailOpen: !!raw };
   return { message: t(NOT_TRANSFERRED[entity]), detail: raw || null };
 }
 

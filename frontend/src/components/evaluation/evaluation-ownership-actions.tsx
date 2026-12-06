@@ -37,7 +37,7 @@ import { EntityShareDialog, type ShareableEntity } from "@/components/ui/entity-
 import { Tip } from "@/components/ui/tooltip";
 import { useToast } from "@/components/ui/toast";
 import { TransferOwnershipDialog, type TransferOwnershipChoice } from "@/components/ui/transfer-ownership-dialog";
-import { describeTransferRefusal, ownerTransferSummary } from "@/components/ui/transfer-ownership-form";
+import { describeTransferRefusal, ownerTransferSummary, type TransferRefusal } from "@/components/ui/transfer-ownership-form";
 import {
   useShareEvaluationModuleEntity,
   useTransferEvaluationModuleEntity,
@@ -153,7 +153,7 @@ export function EvaluationOwnershipActions({ kind, entity }: { kind: EvaluationM
   const transfer = useTransferEvaluationModuleEntity(kind, entity.id);
   const [shareOpen, setShareOpen] = useState(false);
   const [transferOpen, setTransferOpen] = useState(false);
-  const [error, setError] = useState<{ message: string; detail: string | null } | null>(null);
+  const [error, setError] = useState<TransferRefusal | null>(null);
 
   const submitTransfer = async ({ userId, keepAccess }: TransferOwnershipChoice) => {
     if (aiOff) return;
@@ -215,6 +215,7 @@ export function EvaluationOwnershipActions({ kind, entity }: { kind: EvaluationM
         save={(payload) => share.mutateAsync(payload)}
         saving={share.isPending}
         testId={`${kind}.share.dialog`}
+        adminOnly
       />
 
       {transferOpen && (
@@ -223,6 +224,7 @@ export function EvaluationOwnershipActions({ kind, entity }: { kind: EvaluationM
           onOpenChange={setTransferOpen}
           idPrefix={kind}
           aiUnavailable={aiOff}
+          adminOnly
           title={t_i18n(words.transfer)}
           description={t_i18n(words.transferDescription, { name: entity.name })}
           pending={transfer.isPending}

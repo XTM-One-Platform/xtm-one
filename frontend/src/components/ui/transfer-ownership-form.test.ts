@@ -64,10 +64,13 @@ test("the fleet toast counts the agents that moved and names those that stayed a
 
 test("an evaluation module transfer says who owns it and that it leaves the former owner's lists", () => {
   const refused = Object.assign(new Error("The new owner must be an active administrator."), { status: 422 });
+  // A 422 says why that person cannot take it over: the reason shows unfolded.
   assert.deepEqual(describeTransferRefusal(refused, "evaluation", plain), {
-    message: "The evaluation was not transferred.",
+    message: "That person cannot own it.",
     detail: "The new owner must be an active administrator.",
+    detailOpen: true,
   });
+  assert.equal(describeTransferRefusal(Object.assign(new Error("x"), { status: 500 }), "evaluation", plain).message, "The evaluation was not transferred.");
   assert.equal(describeTransferRefusal(Object.assign(new Error("x"), { status: 403 }), "dataset", plain).message, "You are not allowed to transfer this dataset.");
   const gone = ownerTransferSummary({ transferred: true, owner_name: "Bob", keep_access: false }, "Triage", t);
   assert.equal(gone.title, "Ownership transferred");

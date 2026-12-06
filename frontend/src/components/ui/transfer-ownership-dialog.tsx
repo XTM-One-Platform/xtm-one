@@ -34,6 +34,7 @@ import { userSelectOption } from "@/components/ui/entity-select-options";
 import { RefusalAlert } from "@/components/ui/refusal-alert";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { SettingsField, SettingsSwitchField, settingsFieldHintId } from "@/components/ui/settings-form";
+import type { TransferRefusal } from "@/components/ui/transfer-ownership-form";
 import { useUserDirectory } from "@/hooks/api/useAuthApi";
 import { useFormatter } from "@/i18n";
 import type { UserDirectoryItem } from "@/types";
@@ -42,6 +43,19 @@ export interface TransferOwnershipChoice {
   userId: string;
   keepAccess: boolean;
 }
+
+/**
+ * The words of a work that opens for administrators only (the Evaluation
+ * module): only an administrator may own it, and the former owner, an
+ * administrator, keeps opening it whatever the switch; the switch decides
+ * whether it stays in their lists. @i18n-keys
+ */
+const ADMIN_ONLY_COPY = {
+  personHelper: "Search by name or email, two letters at least. Only an administrator can own it.",
+  keepHelper: "It stays in your lists after the transfer.",
+  keepInfo:
+    "On: you are added to its sharing with the Can edit level, so it stays in your lists. Off: it leaves your lists unless it is shared with you another way. As an administrator, you can still open it.",
+} as const;
 
 export function TransferOwnershipDialog({
   open,
@@ -54,6 +68,7 @@ export function TransferOwnershipDialog({
   onReset,
   idPrefix,
   aiUnavailable = false,
+  adminOnly = false,
   children,
 }: {
   open: boolean;
@@ -62,7 +77,7 @@ export function TransferOwnershipDialog({
   description: string;
   pending: boolean;
   /** The refusal of the last attempt, shown above the buttons. */
-  error: { message: string; detail: string | null } | null;
+  error: TransferRefusal | null;
   onSubmit: (choice: TransferOwnershipChoice) => void;
   /** Called when the person changes a field or closes the dialog: clear the refusal. */
   onReset: () => void;
@@ -73,6 +88,8 @@ export function TransferOwnershipDialog({
    * visibly unavailable, with the reason on hover (`useAiActionDisabled`).
    */
   aiUnavailable?: boolean;
+  /** The work opens for administrators only: the new owner must be one, and the former owner keeps opening it. */
+  adminOnly?: boolean;
   /** Fields of the entity's own, under the person and above "Keep edit access". */
   children?: ReactNode;
 }) {
@@ -120,7 +137,7 @@ export function TransferOwnershipDialog({
           <SettingsField
             id={personId}
             label={t_i18n("New owner")}
-            helper={t_i18n("Search by name or email, two letters at least.")}
+            helper={adminOnly ? t_i18n(ADMIN_ONLY_COPY.personHelper) : t_i18n("Search by name or email, two letters at least.")}
             info={t_i18n("The person who will own it. Example: a colleague who takes over this work. They can edit, share and delete it from now on. Only active accounts are listed.")}
             error={isError ? t_i18n("The search failed. Try again.") : undefined}
           >
@@ -146,8 +163,16 @@ export function TransferOwnershipDialog({
           <SettingsSwitchField
             id={keepId}
             label={t_i18n("Keep edit access")}
-            helper={t_i18n("You can still edit it after the transfer, without its chats.")}
-            info={t_i18n("On: you are added to its sharing with the Can edit level. Off: you lose access unless it is shared with you another way, such as through a group.")}
+            helper={
+              adminOnly
+                ? t_i18n(ADMIN_ONLY_COPY.keepHelper)
+                : t_i18n("You can still edit it after the transfer, without its chats.")
+            }
+            info={
+              adminOnly
+                ? t_i18n(ADMIN_ONLY_COPY.keepInfo)
+                : t_i18n("On: you are added to its sharing with the Can edit level. Off: you lose access unless it is shared with you another way, such as through a group.")
+            }
             checked={keepAccess}
             onCheckedChange={(checked) => {
               onReset();
@@ -155,7 +180,7 @@ export function TransferOwnershipDialog({
             }}
           />
 
-          {error && <RefusalAlert message={error.message} detail={error.detail} />}
+          {error && <RefusalAlert message={error.message} detail={error.detail} detailOpen={error.detailOpen} />}
 
           <div className="sticky -bottom-6 -mb-6 flex justify-end gap-2 bg-elevation-default pb-6 pt-2">
             <Button type="button" variant="secondary" onClick={() => close(false)}>

@@ -23582,5 +23582,16 @@
   "The dataset was not transferred.": "El dataset no se transfirió.",
   "The training job was not transferred.": "El trabajo de entrenamiento no se transfirió.",
   "Ownership transferred": "Propiedad transferida",
-  "It leaves your lists unless it is shared with you.": "Sale de tus listas, salvo que se comparta contigo."
+  "It leaves your lists unless it is shared with you.": "Sale de tus listas, salvo que se comparta contigo.",
+  "That person cannot own it.": "Esa persona no puede ser su propietaria.",
+  "Search by name or email, two letters at least. Only an administrator can own it.": "Busque por nombre o correo, dos letras como mínimo. Solo un administrador puede ser su propietario.",
+  "It stays in your lists after the transfer.": "Sigue en sus listas después de la transferencia.",
+  "On: you are added to its sharing with the Can edit level, so it stays in your lists. Off: it leaves your lists unless it is shared with you another way. As an administrator, you can still open it.": "Activado: se le añade a su uso compartido con el nivel Puede editar, así que sigue en sus listas. Desactivado: sale de sus listas salvo que se comparta con usted de otro modo. Como administrador, puede seguir abriéndolo.",
+  "In every administrator's lists.": "En las listas de todos los administradores.",
+  "Every administrator, and no one else. Sharing only decides whose lists show it.": "Cualquier administrador, y nadie más. El uso compartido solo decide en qué listas aparece.",
+  "Only in the lists of its owner and of the people and groups below. Any administrator can still open it.": "Solo en las listas de su propietario y de las personas y grupos de abajo. Cualquier administrador puede seguir abriéndolo.",
+  "In every administrator's lists. Turn on to keep it in the lists of the people and groups below only.": "En las listas de todos los administradores. Actívelo para dejarlo solo en las listas de las personas y grupos de abajo.",
+  "No one is listed yet, so it shows in its owner's lists only.": "Aún no hay nadie en la lista, así que solo aparece en las listas de su propietario.",
+  "In the lists of the people and groups below.": "En las listas de las personas y grupos de abajo.",
+  "In your lists only. Turn on to add it to the lists of specific people or groups.": "Solo en sus listas. Actívelo para añadirlo a las listas de personas o grupos concretos."
 }

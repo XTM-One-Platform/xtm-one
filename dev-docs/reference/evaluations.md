@@ -242,12 +242,12 @@ A placebo comparison's run is refused by `trigger-from-runs`, `replay`, `resume-
 
 Evaluations, datasets and training jobs (§15) carry the visibility column set; the module stays administrators only, so sharing decides which administrators' lists show a row (the list routes read the three tiers, `scope=all` every row) and records the tier asked; every administrator manages every row (`can_manage`).
 
-- Sharing and company-managed travel through the entity's own update route alone (`PUT /evaluations/{id}`, `PUT /datasets/{id}`, `PATCH /evaluation-training/jobs/{id}`): the detail pages' **Share** dialog (`components/evaluation/evaluation-ownership-actions.tsx`, on `EntityShareDialog`) sends only those fields. The toggle sweeps no reference (`agent_field=None`). A built-in dataset is made company-managed again by the startup seed (§1).
+- Sharing and company-managed travel through the entity's own update route alone (`PUT /evaluations/{id}`, `PUT /datasets/{id}`, `PATCH /evaluation-training/jobs/{id}`): the detail pages' **Share** dialog (`components/evaluation/evaluation-ownership-actions.tsx`, on `EntityShareDialog`) sends only those fields, with `adminOnly`: the switches and the link speak of whose lists show it, never of who may open it (every administrator does). The toggle sweeps no reference (`agent_field=None`). A built-in dataset is made company-managed again by the startup seed (§1).
 - `POST /{id}/transfer` (`OwnerTransferRequest` `{user_id, keep_access}`, strict; `services/evaluation/ownership.py`, on `helpers.apply_owner_transfer` and `keep_former_owner_access`): the new owner must be an active administrator (422, `NEW_OWNER_NOT_ADMIN`; 404 unknown, 400 deactivated, 422 malformed); `keep_access` leaves the former owner a `config` grant and a grant naming the new owner is dropped; audited `transfer_ownership`; answers `OwnerTransferResponse` (`transferred` false when they already owned it).
 - An evaluation: its runs act as its owner (§8 launch refusals), so the new owner must see every agent and flow it links (422, `hidden_subjects`, nothing kept); models their providers do not serve come back in `unavailable_model_ids`. A built-in one changes hands, the seed then leaves it alone.
 - A dataset: refused (403) for a built-in (`slug`, the seed sets its owner at every startup) and one Platform Health built (`concierge_built`, owned by no one); served as `can_transfer` false (`datasets.dataset_transfer_refusal`). `is_read_only` does not lock it.
 - A training job: transferred at any status; its runner, plan and split stay.
-- Served `can_transfer` on the evaluation and dataset responses and on a training job.
+- Served `can_transfer` on the evaluation and dataset responses and on a training job. The **Transfer** dialog (`TransferOwnershipDialog` with `adminOnly`) says only an administrator can own it; a 422 shows the server's reason unfolded (`describeTransferRefusal`).
 
 ### Request bodies
 
