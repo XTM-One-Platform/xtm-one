@@ -69,7 +69,7 @@ export function PqcComplianceCard() {
       sortValue: (r) => r.deadline,
       csv: (r) => r.deadline,
       hideable: true,
-      width: 136,
+      width: 168,
     },
     {
       key: "status",
@@ -86,7 +86,7 @@ export function PqcComplianceCard() {
       ),
       sortValue: (r) => PQC_STATUS_ORDER.indexOf(r.status),
       csv: (r) => t_i18n(PQC_STATUS_LABELS[r.status]),
-      width: 136,
+      width: 176,
     },
     {
       key: "open_endpoints",
@@ -106,7 +106,8 @@ export function PqcComplianceCard() {
       csv: (r) => r.open_endpoints,
       firstSort: "desc",
       hideable: true,
-      width: 168,
+      // Wide enough for the longest header (fr "Points de terminaison ouverts").
+      width: 216,
       // A narrow card keeps Requirement and Cases readable: the count steps aside, still
       // sorted and exported.
       hideBelow: "4xl",
