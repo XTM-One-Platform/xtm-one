@@ -23467,5 +23467,5 @@
   "Only resources on these clouds. Empty: every cloud Prisma Cloud scans.": "これらのクラウドのリソースのみ。空欄：Prisma Cloud がスキャンするすべてのクラウド。",
   "The cloud Prisma Cloud gives the resource: AWS, Azure, GCP, Alibaba Cloud or OCI.": "Prisma Cloud がリソースに付与するクラウド：AWS、Azure、GCP、Alibaba Cloud または OCI。",
   "Only resources of these cloud accounts. Press Enter after each one. Empty: every account the access key reaches.": "これらのクラウドアカウントのリソースのみ。1 件ごとに Enter キーを押してください。空欄：アクセスキーが到達するすべてのアカウント。",
-  "The cloud account ID or name, as Prisma Cloud lists it under Settings > Providers.": "Prisma Cloud の Settings > Providers に表示されるクラウドアカウント ID または名前。"
+  "The cloud account ID or name, as the Prisma Cloud console lists its cloud providers.": "Prisma Cloud コンソールのクラウドプロバイダー一覧に表示されるクラウドアカウント ID または名前。"
 }
