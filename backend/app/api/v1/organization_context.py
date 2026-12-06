@@ -1906,6 +1906,8 @@ class AssetSbomImportResponse(BaseModel):
     #: What the document describes; importing the same document again replaces it.
     document: str
     components: int
+    #: The CycloneDX ``cryptographic-asset`` components stored in the asset's crypto inventory (#4073).
+    crypto_components: int = 0
     unknown_versions: int
     bundled: int
     #: True: the same document was imported before on this asset and is replaced.
@@ -1921,6 +1923,8 @@ async def import_asset_sbom(
 ) -> AssetSbomImportResponse:
     """Import a CycloneDX or SPDX JSON SBOM on an asset: its components join the asset's software (source ``sbom``).
 
+    A CycloneDX 1.6 CBOM's ``cryptographic-asset`` components (algorithms, keys, certificates,
+    protocols) join the asset's crypto inventory instead (source ``cbom``, #4073), on its host key.
     Administrators, audited. The same document again replaces its components;
     another document adds to them. 404: unknown asset; 422: a file refused
     (not JSON, not CycloneDX or SPDX, over 10,000 components or 20 MB).
@@ -1948,8 +1952,11 @@ async def import_asset_sbom(
         entity_type="organization_context",
         entity_id=asset_id,
         entity_name="asset_sbom",
-        summary=f"SBOM {result['document']} imported on an asset: {result['components']} component(s)",
-        details={k: result[k] for k in ("format", "document", "components", "replaced")},
+        summary=(
+            f"SBOM {result['document']} imported on an asset: {result['components']} component(s), "
+            f"{result['crypto_components']} cryptographic component(s)"
+        ),
+        details={k: result[k] for k in ("format", "document", "components", "crypto_components", "replaced")},
     )
     await db.commit()
     return AssetSbomImportResponse(**result)
