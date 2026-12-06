@@ -23337,5 +23337,22 @@
   "Internet-facing when the load balancer has a public front end or the app answers publicly; no when public network access is disabled": "Exposé à Internet quand l'équilibreur de charge a un frontal public ou que l'application répond publiquement ; non quand l'accès réseau public est désactivé",
   "The resource type, region, subscription, resource group and the resource's Azure tags": "Le type de ressource, la région, l'abonnement, le groupe de ressources et les tags Azure de la ressource",
   "The Azure resource ID, the key Wiz gives the same resource": "L'ID de ressource Azure, la clé que Wiz donne à la même ressource",
-  "The database engine with its version": "Le moteur de base de données avec sa version"
+  "The database engine with its version": "Le moteur de base de données avec sa version",
+  "Google Cloud": "Google Cloud",
+  "Cloud Asset query": "Requête Cloud Asset",
+  "Compute Engine instances": "Instances Compute Engine",
+  "Cloud SQL instances": "Instances Cloud SQL",
+  "GKE clusters": "Clusters GKE",
+  "Cloud Run services": "Services Cloud Run",
+  "Cloud Functions": "Cloud Functions",
+  "Load balancer forwarding rules": "Règles de transfert des équilibreurs de charge",
+  "Cloud Storage buckets": "Buckets Cloud Storage",
+  "The Google Cloud asset type: Compute Engine instance, Cloud SQL instance, GKE cluster, Cloud Run service, Cloud Function, forwarding rule or bucket": "Le type de ressource Google Cloud : instance Compute Engine, instance Cloud SQL, cluster GKE, service Cloud Run, Cloud Function, règle de transfert ou bucket",
+  "Internet-facing when the instance has an external IP or the forwarding rule is external; unknown for the other resources": "Exposé sur Internet quand l’instance a une IP externe ou que la règle de transfert est externe ; inconnu pour les autres ressources",
+  "The asset type, location, project and the resource's Google Cloud labels": "Le type de ressource, l’emplacement, le projet et les libellés Google Cloud de la ressource",
+  "The Cloud Asset full resource name, the key Wiz gives the same resource": "Le nom complet Cloud Asset de la ressource, la clé que Wiz donne à la même ressource",
+  "The Cloud SQL engine with its version": "Le moteur Cloud SQL avec sa version",
+  "The Google Cloud resources read as assets: Compute Engine instances, Cloud SQL instances, GKE clusters, Cloud Run services, Cloud Functions, load balancer forwarding rules and Cloud Storage buckets.": "Les ressources Google Cloud lues comme actifs : instances Compute Engine, instances Cloud SQL, clusters GKE, services Cloud Run, Cloud Functions, règles de transfert des équilibreurs de charge et buckets Cloud Storage.",
+  "A Cloud Asset Inventory query, for example labels.env:prod. Empty: every resource of the integration's scope.": "Une requête Cloud Asset Inventory, par exemple labels.env:prod. Vide : toutes les ressources du périmètre de l’intégration.",
+  "The query syntax of Cloud Asset Inventory search, applied on top of the resource types.": "La syntaxe de recherche de Cloud Asset Inventory, appliquée en plus des types de ressource."
 }

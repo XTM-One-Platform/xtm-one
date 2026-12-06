@@ -4002,6 +4002,22 @@ async def _test_integration(
         )
         return {"status": "ok" if ok else "error", "message": message}
 
+    # Google Cloud mints an access token from the service account JSON key
+    # (api_key_enc) and lists the projects of the scope (extra_config).
+    if integration.provider == "gcp_cloud":
+        from app.integrations.providers.gcp_cloud import (
+            validate_connection as gcp_validate,
+        )
+
+        gcp_extra: dict[str, Any] = {}
+        if integration.extra_config_enc:
+            with suppress(Exception):
+                decoded = decrypt_json(integration.extra_config_enc)
+                gcp_extra = decoded if isinstance(decoded, dict) else {}
+        gcp_key = ((await reveal_field(integration, "api_key_enc")) or "").strip()
+        ok, message = await gcp_validate(str(gcp_extra.get("scope") or "").strip(), gcp_key)
+        return {"status": "ok" if ok else "error", "message": message}
+
     # Aikido Security mints a bearer from an API client (client credentials)
     # on the workspace's regional host: the secret is in api_key_enc, the
     # region and client id in extra_config. Validate by reading the workspace.
