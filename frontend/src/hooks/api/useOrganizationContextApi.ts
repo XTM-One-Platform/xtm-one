@@ -481,7 +481,7 @@ export type ImportSourceKey =
   | "rapid7"
   | "kubernetes"
   | "entra"
-  | "prisma_cloud";
+  | "sentinelone";
 
 export interface ImportSourcesResponse {
   sections: {

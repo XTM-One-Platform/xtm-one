@@ -336,10 +336,10 @@ PRIVATE_RESOLVERS: dict[str, set[str]] = {
         # administrator who runs the sync (organization_context_microsoft._integration), a token minted
         # for that administrator; it only lists users, service principals, apps, groups and roles (read_directory).
         "services/organization_context_entra.py",
-        # The Prisma Cloud inventory source (#3929): the Prisma Cloud integration visible to the
+        # The SentinelOne inventory source (#3928 S5): the SentinelOne integration visible to the
         # administrator who runs the sync (organization_context_microsoft._integration), a token minted
-        # for that administrator; it only logs in and reads the Asset Explorer (read_assets).
-        "services/organization_context_prisma.py",
+        # for that administrator; it only lists agents, installed applications, sites and groups.
+        "services/organization_context_sentinelone.py",
         # The data context of a post-quantum case (#3879): the Purview integrations visible
         # to the caller (integration_visible_filter), a token minted for that caller, read only.
         "services/ctem_data_context_loop.py",
