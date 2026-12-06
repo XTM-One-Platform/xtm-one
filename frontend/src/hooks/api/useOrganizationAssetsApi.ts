@@ -321,6 +321,8 @@ export function useAttachAssetSoftware(assetId: string | undefined) {
           : (await api.post<{ id: string }>("/organization-context/software", { vendor: input.vendor, product: input.product })).id;
       return api.post(`/organization-context/software/${softwareId}/installations`, { asset_id: assetId, version: input.version });
     },
+    // The Add dialog shows the server reason inline: no second, global toast.
+    meta: { suppressGlobalErrorToast: true },
     onSettled: () => invalidateAssets(qc),
   });
 }
@@ -331,6 +333,8 @@ export function useDetachAssetSoftware(assetId: string | undefined) {
   return useMutation<void, Error, { softwareId: string; version: string }>({
     mutationFn: ({ softwareId, version }) =>
       api.delete(`/organization-context/software/${softwareId}/installations/${assetId}?${new URLSearchParams({ version })}`),
+    // The asset page toasts the failure itself: no second, global toast.
+    meta: { suppressGlobalErrorToast: true },
     onSettled: () => invalidateAssets(qc),
   });
 }
