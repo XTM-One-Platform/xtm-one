@@ -23422,6 +23422,6 @@
   "Kubernetes cluster, node, container (a deployment, stateful set or daemon set) or container image": "Kubernetes クラスター、ノード、コンテナー（Deployment、StatefulSet、DaemonSet）、またはコンテナーイメージ",
   "Internet-facing when a LoadBalancer or NodePort service, or one with external IPs, selects the workload's pods, or the node has an external IP": "LoadBalancer または NodePort のサービス、あるいは外部 IP を持つサービスがワークロードの Pod を選択する場合、またはノードに外部 IP がある場合はインターネット公開",
   "The resource kind, the namespace, the cluster and the workload's labels": "リソースの種類、名前空間、クラスター、ワークロードのラベル",
-  "The node's cloud instance (AWS, Azure or Google Cloud provider ID), the key the cloud source gives the same machine": "ノードのクラウドインスタンス（AWS、Azure、Google Cloud のプロバイダー ID）。クラウドのソースが同じマシンに付けるキー",
+  "The node's Azure or Google Cloud instance, from its provider ID, the key the cloud source gives the same machine. An AWS node keeps its EC2 instance ID as a tag": "ノードの Azure または Google Cloud のインスタンス（プロバイダー ID から取得）。クラウドのソースが同じマシンに付けるキー。AWS のノードは EC2 インスタンス ID をタグとして保持",
   "The images each workload runs with their tags, the kubelet and container runtime of each node": "各ワークロードが実行するイメージとそのタグ、各ノードの kubelet とコンテナーランタイム"
 }
