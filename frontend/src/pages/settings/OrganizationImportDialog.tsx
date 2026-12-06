@@ -229,6 +229,11 @@ const MAPPING_NOTES = {
   oktaTags: "The identity type, the admin roles, the user status, the group type or sign-on mode, and privileged when a role is held",
   sentineloneTags: "The operating system, the SentinelOne site and group, and inactive when the agent stopped reporting",
   sentineloneSoftware: "The installed applications of each agent with their versions",
+  snykTaxonomy: "Code repository for a project imported from a code host, Container image for a registry or container scan",
+  snykTags: "The Snyk org, the project origin and type, the default branch, and inactive when every project is deactivated",
+  snykKey: "The Snyk target: the manifests of one repository or image fold into one asset",
+  snykUrl: "The repository on GitHub, GitLab or Bitbucket, so it merges with the code host's row",
+  snykSbom: "The project SBOM (CycloneDX) of each manifest: name, version, PURL",
 } as const;
 
 /** One profile field: the source attribute(s) it reads, and the fallback when the source gives none. */
@@ -592,6 +597,19 @@ const MAPPINGS: Record<string, { fields: ProfileField[]; rows: MappingRow[] }> =
       { to: "tags", from: ["assetType", "cloudType", "regionName", "accountName", "overallPassed"], note: "prismaTags" },
       { to: "external_id", from: ["rrn"] },
       { to: "resource_id", from: ["id"], note: "prismaKey" },
+    ],
+  },
+  // #3929: the repositories and container images Snyk monitors, their project SBOMs as software.
+  "assets:snyk": {
+    fields: [...ASSET_FIELDS, "resource_id", "url", "software"],
+    rows: [
+      { to: "name", from: ["attributes.name"] },
+      { to: "type", from: ["attributes.origin", "attributes.type"], note: "snykTaxonomy" },
+      { to: "tags", from: ["org.slug", "attributes.origin", "attributes.type", "attributes.target_reference", "attributes.status"], note: "snykTags" },
+      { to: "external_id", from: ["relationships.target.data.id"], note: "snykKey" },
+      { to: "resource_id", from: ["relationships.target.data.id"], note: "snykKey" },
+      { to: "url", from: ["attributes.origin", "attributes.name"], note: "snykUrl" },
+      { to: "software", from: ["projects/{id}/sbom"], note: "snykSbom" },
     ],
   },
   "asset_groups:kubernetes": {

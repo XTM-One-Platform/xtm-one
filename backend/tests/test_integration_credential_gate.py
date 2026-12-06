@@ -344,6 +344,10 @@ PRIVATE_RESOLVERS: dict[str, set[str]] = {
         # administrator who runs the sync (organization_context_microsoft._integration), a token minted
         # for that administrator; it only logs in and reads the Asset Explorer (read_assets).
         "services/organization_context_prisma.py",
+        # The Snyk inventory source (#3929): the Snyk integration visible to the administrator who
+        # runs the sync (organization_context_microsoft._integration), a token minted for that
+        # administrator; it only lists orgs and projects and reads project SBOMs (read_assets).
+        "services/organization_context_snyk.py",
         # The SentinelOne inventory source (#3928 S5): the SentinelOne integration visible to the
         # administrator who runs the sync (organization_context_microsoft._integration), a token minted
         # for that administrator; it only lists agents, installed applications, sites and groups.

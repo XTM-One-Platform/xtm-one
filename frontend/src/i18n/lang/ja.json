@@ -23515,5 +23515,12 @@
   "The software entered by hand at this version leaves this asset. The software itself stays in the inventory.": "このバージョンで手動入力したソフトウェアがこの資産から外れます。ソフトウェア自体はインベントリに残ります。",
   "The software runZero fingerprinted on each asset, with its version and CPE": "runZero が各資産で識別したソフトウェア（バージョンと CPE 付き）",
   "Off: the software runZero fingerprinted on each asset is read.": "オフ：runZero が各資産で識別したソフトウェアを読み取ります。",
-  "The software runZero identified on each asset from its scans, with its version and CPE when it gives one. On: assets only, faster.": "runZero がスキャンで各資産から識別したソフトウェア（バージョンと CPE がある場合はそれも含む）。オン：資産のみ、より高速。"
+  "The software runZero identified on each asset from its scans, with its version and CPE when it gives one. On: assets only, faster.": "runZero がスキャンで各資産から識別したソフトウェア（バージョンと CPE がある場合はそれも含む）。オン：資産のみ、より高速。",
+  "Code repository for a project imported from a code host, Container image for a registry or container scan": "コードホストからインポートしたプロジェクトはコードリポジトリ、レジストリまたはコンテナスキャンはコンテナイメージ",
+  "The Snyk org, the project origin and type, the default branch, and inactive when every project is deactivated": "Snyk の組織、プロジェクトのオリジンと種類、デフォルトブランチ、すべてのプロジェクトが無効化されている場合は inactive",
+  "The Snyk target: the manifests of one repository or image fold into one asset": "Snyk のターゲット：同じリポジトリまたはイメージのマニフェストは 1 つの資産にまとめられます",
+  "The repository on GitHub, GitLab or Bitbucket, so it merges with the code host's row": "GitHub、GitLab または Bitbucket 上のリポジトリ。コードホストの行と統合されます",
+  "The project SBOM (CycloneDX) of each manifest: name, version, PURL": "各マニフェストのプロジェクト SBOM（CycloneDX）：名前、バージョン、PURL",
+  "Off: the SBOM of each monitored project is read.": "オフ：監視対象の各プロジェクトの SBOM を読み取ります。",
+  "The packages Snyk found in each manifest or image, with their versions and PURLs. On: repositories and images only, faster.": "Snyk が各マニフェストまたはイメージで検出したパッケージとそのバージョンおよび PURL。オン：リポジトリとイメージのみで高速です。"
 }

@@ -483,7 +483,8 @@ export type ImportSourceKey =
   | "entra"
   | "okta"
   | "sentinelone"
-  | "prisma_cloud";
+  | "prisma_cloud"
+  | "snyk";
 
 export interface ImportSourcesResponse {
   sections: {
