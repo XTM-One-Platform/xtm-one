@@ -23457,5 +23457,7 @@
   "Protocol": "Protocolo",
   "Component": "Componente",
   "Quantum": "Cuántica",
-  "{count, plural, one {# component a quantum computer would break} other {# components a quantum computer would break}}": "{count, plural, one {# componente que un ordenador cuántico rompería} other {# componentes que un ordenador cuántico rompería}}"
+  "{count, plural, one {# component a quantum computer would break} other {# components a quantum computer would break}}": "{count, plural, one {# componente que un ordenador cuántico rompería} other {# componentes que un ordenador cuántico rompería}}",
+  "The operating system, the SentinelOne site and group, and inactive when the agent stopped reporting": "El sistema operativo, el sitio y el grupo de SentinelOne, e inactivo cuando el agente dejó de informar",
+  "The installed applications of each agent with their versions": "Las aplicaciones instaladas de cada agente con sus versiones"
 }

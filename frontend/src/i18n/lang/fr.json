@@ -23457,5 +23457,7 @@
   "Protocol": "Protocole",
   "Component": "Composant",
   "Quantum": "Quantique",
-  "{count, plural, one {# component a quantum computer would break} other {# components a quantum computer would break}}": "{count, plural, one {# composant qu’un ordinateur quantique casserait} other {# composants qu’un ordinateur quantique casserait}}"
+  "{count, plural, one {# component a quantum computer would break} other {# components a quantum computer would break}}": "{count, plural, one {# composant qu’un ordinateur quantique casserait} other {# composants qu’un ordinateur quantique casserait}}",
+  "The operating system, the SentinelOne site and group, and inactive when the agent stopped reporting": "Le système d’exploitation, le site et le groupe SentinelOne, et inactif quand l’agent ne remonte plus",
+  "The installed applications of each agent with their versions": "Les applications installées de chaque agent avec leurs versions"
 }
