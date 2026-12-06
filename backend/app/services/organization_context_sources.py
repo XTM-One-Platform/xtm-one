@@ -69,6 +69,7 @@ DISPLAY_NAMES: dict[str, str] = {
     "tenable": "Tenable",
     "qualys": "Qualys",
     "rapid7": "Rapid7 InsightVM",
+    "kubernetes": "Kubernetes",
 }
 #: The kinds of source, in the order the table lists them.
 KINDS: tuple[str, ...] = ("platform", "agent", "csv", "api", "manual")

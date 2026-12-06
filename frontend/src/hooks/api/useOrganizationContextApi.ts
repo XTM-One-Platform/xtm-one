@@ -478,7 +478,8 @@ export type ImportSourceKey =
   | "runzero"
   | "tenable"
   | "qualys"
-  | "rapid7";
+  | "rapid7"
+  | "kubernetes";
 
 export interface ImportSourcesResponse {
   sections: {

@@ -62,6 +62,7 @@ def test_the_gap_analyst_keeps_a_null_rate_through_coercion() -> None:
         "simulation": "Weekly APT29 (sim-1)",
         "gaps": [],
         "not_executed": [],
+        "execution_failures": [],
         "coverage": {"prevention": "75", "detection": 50, "logging": None, "measured": {"logging": 0}},
         "missing_context": [],
     }

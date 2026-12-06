@@ -111,6 +111,12 @@ CONFIGURATION_PREFIX = "openaev:detection-desk:gap:no-platform-"
 #: The agent statuses of a pair whose payload never ran on the asset (#2380): such a pair
 #: was not tested, so it is never a gap; it goes to ``not_executed`` and out of the coverage.
 NOT_EXECUTED_STATUSES: tuple[str, ...] = ("AGENT_INACTIVE", "TIMEOUT", "ERROR", "ASSET_AGENTLESS", "OTHER")
+#: The inject statuses of an execution that failed (#3987): out of the coverage like every
+#: not executed pair, and also a fault someone must fix, so each one reaches an owner.
+EXECUTION_FAILURE_STATUSES: tuple[str, ...] = ("ERROR", "TIMEOUT")
+#: Work-item key prefix of the one execution-failure item per injector (#3987), followed by the
+#: injector id: a failure that recurs in a later simulation adds to the same item.
+EXECUTION_FAILURE_PREFIX = "openaev:detection-desk:execution-failure:"
 
 _TARGETS = ["xtm_one", "dev"]
 
@@ -175,6 +181,26 @@ _GAP_SCHEMA: dict[str, Any] = {
                 "required": ["technique", "asset", "status", "evidence"],
             },
         },
+        "execution_failures": {
+            "type": "array",
+            "description": (
+                "One entry per inject whose execution ended in ERROR or TIMEOUT, with or without "
+                "expectations: a fault to fix, never a gap and never in the coverage."
+            ),
+            "items": {
+                "type": "object",
+                "properties": {
+                    "inject": {"type": "string", "description": "The inject name and id."},
+                    "injector": {
+                        "type": "string",
+                        "description": "The injector id, else the inject contract id: the key of its item.",
+                    },
+                    "status": {"type": "string", "enum": list(EXECUTION_FAILURE_STATUSES)},
+                    "trace": {"type": "string", "description": "The execution trace message OpenAEV recorded."},
+                },
+                "required": ["inject", "injector", "status", "trace"],
+            },
+        },
         "coverage": {
             "type": "object",
             "description": (
@@ -204,7 +230,7 @@ _GAP_SCHEMA: dict[str, Any] = {
         },
         "missing_context": {"type": "array", "items": {"type": "string"}},
     },
-    "required": ["simulation", "gaps", "not_executed", "missing_context"],
+    "required": ["simulation", "gaps", "not_executed", "execution_failures", "missing_context"],
 }
 
 _REPORT_SCHEMA: dict[str, Any] = {
@@ -269,6 +295,11 @@ _RUN_SCHEMA: dict[str, Any] = {
         "gaps_open": {"type": "array", "items": {"type": "string"}},
         "rules_drafted": {"type": "array", "items": {"type": "string"}},
         "remediation_items": {"type": "array", "items": {"type": "string"}},
+        "execution_failure_items": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "The execution-failure items filed or noted for injects in ERROR or TIMEOUT.",
+        },
         "retests": {"type": "array", "items": {"type": "string"}},
         "approval_items": {"type": "array", "items": {"type": "string"}},
         "missing_context": {"type": "array", "items": {"type": "string"}},
@@ -415,7 +446,16 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "simulation adds to it), owned by you, needs_human with an ask card (register a security "
             "platform of that type, or accept that the control is not measured). When the "
             f"simulation is itself a re-test (a {RETEST_PREFIX} item names it), close each gap it "
-            f"proves closed. {CASE_LINK_RULE} Answer with the run JSON."
+            f"proves closed. An inject whose execution failed is a fault to fix, never a gap and never a "
+            "coverage figure: for the injects the analyst lists in execution_failures (status ERROR or "
+            "TIMEOUT), even when the simulation measured no expectation, raise at most one work item per "
+            f"injector, keyed {EXECUTION_FAILURE_PREFIX} followed by the injector id (create_work_item "
+            "dedupe true, dedupe_by key), owned by you, needs_human with an ask card (fix the injector, or "
+            "accept the failure), carrying each inject name, its status and the execution trace message. "
+            "A failure already filed (the answer says deduplicated) gets a note naming this simulation, "
+            "the inject, its status and its trace, never a second item. When the simulation validates a "
+            "CTEM case, the item's payload also names it as case_id, so its card opens the case. No "
+            f"inject failed: no execution-failure item. {CASE_LINK_RULE} Answer with the run JSON."
         ),
     },
     {
@@ -466,11 +506,11 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
     },
     gate_answered_assignment(
         _COMMON,
-        prefixes=(LAUNCH_PREFIX, REMEDIATION_PREFIX),
+        prefixes=(LAUNCH_PREFIX, REMEDIATION_PREFIX, EXECUTION_FAILURE_PREFIX),
         inherit_switch_from="Simulation finished",
         description=(
-            "A person answered a launch approval or a remediation: launch the simulation or schedule "
-            "the re-test, or record the refusal."
+            "A person answered a launch approval, a remediation or an execution failure: launch the "
+            "simulation or schedule the re-test, or record the decision."
         ),
         apply=(
             f"A launch ({LAUNCH_PREFIX}) approved: launch exactly the simulation the approval named, and "
@@ -482,6 +522,8 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "with the payload links of the remediation item. "
             f"A configuration item ({CONFIGURATION_PREFIX}) answered: record the decision in {STATE_KEY}; "
             "it files no re-test, the next simulation measures the control once the platform is registered. "
+            f"An execution failure ({EXECUTION_FAILURE_PREFIX}) answered: record the decision in {STATE_KEY}; "
+            "it files no re-test, the next simulation shows whether the inject runs. "
             f"Rejected, declined or deferred: record the decision and the reason in {STATE_KEY}. "
             "Answer with the run JSON."
         ),

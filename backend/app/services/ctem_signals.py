@@ -104,6 +104,7 @@ PROVIDER_NAMES: dict[str, str] = {
     "sentinelone": "SentinelOne",
     "runzero": "runZero",
     "okta": "Okta",
+    "snyk": "Snyk",
     "entra": "Microsoft Entra ID",
     "manual": "Manual",
 }
