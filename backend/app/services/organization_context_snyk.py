@@ -169,9 +169,12 @@ def merge_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         kept["tags"] = list(dict.fromkeys([*kept["tags"], *row["tags"]]))[:50]
         if row["status"] == "active":
             kept["status"] = "active"
-            kept["tags"] = [t for t in kept["tags"] if t != "inactive"]
         if not kept.get("url") and row.get("url"):
             kept["url"] = row["url"]
+    # Snyk lists projects in no fixed order: the tag says every project is deactivated, so it goes on any active target.
+    for kept in out.values():
+        if kept["status"] == "active":
+            kept["tags"] = [t for t in kept["tags"] if t != "inactive"]
     return list(out.values())
 
 
