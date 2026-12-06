@@ -23461,11 +23461,6 @@
   "Component": "コンポーネント",
   "Quantum": "量子",
   "{count, plural, one {# component a quantum computer would break} other {# components a quantum computer would break}}": "{count, plural, other {量子コンピューターが破る可能性のあるコンポーネント：#}}",
-  "The Prisma Cloud asset type: virtual machine, Kubernetes cluster, serverless function, load balancer, bucket, database, registry, IAM principal, key or network resource": "Prisma Cloud のアセットタイプ：仮想マシン、Kubernetes クラスター、サーバーレス関数、ロードバランサー、バケット、データベース、レジストリ、IAM プリンシパル、キーまたはネットワークリソース",
-  "The asset type, cloud, region and cloud account, and a failed policy when the resource fails one": "アセットタイプ、クラウド、リージョン、クラウドアカウント、およびリソースが違反したポリシー",
-  "The AWS ARN or Azure resource ID, the key Wiz and the cloud sources give the same resource": "AWS ARN または Azure リソース ID。Wiz とクラウドソースが同じリソースに付与するキー",
-  "Only resources on these clouds. Empty: every cloud Prisma Cloud scans.": "これらのクラウドのリソースのみ。空欄：Prisma Cloud がスキャンするすべてのクラウド。",
-  "The cloud Prisma Cloud gives the resource: AWS, Azure, GCP, Alibaba Cloud or OCI.": "Prisma Cloud がリソースに付与するクラウド：AWS、Azure、GCP、Alibaba Cloud または OCI。",
-  "Only resources of these cloud accounts. Press Enter after each one. Empty: every account the access key reaches.": "これらのクラウドアカウントのリソースのみ。1 件ごとに Enter キーを押してください。空欄：アクセスキーが到達するすべてのアカウント。",
-  "The cloud account ID or name, as the Prisma Cloud console lists its cloud providers.": "Prisma Cloud コンソールのクラウドプロバイダー一覧に表示されるクラウドアカウント ID または名前。"
+  "The operating system, the SentinelOne site and group, and inactive when the agent stopped reporting": "オペレーティングシステム、SentinelOne のサイトとグループ、エージェントの報告が止まった場合は非アクティブ",
+  "The installed applications of each agent with their versions": "各エージェントのインストール済みアプリケーションとそのバージョン"
 }

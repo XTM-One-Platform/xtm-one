@@ -79,7 +79,6 @@ Source = Literal[
     "rapid7",
     "kubernetes",
     "entra",
-    "prisma_cloud",
 ]
 
 #: section -> the platforms that can feed it, in the order the dialog lists them.
@@ -107,12 +106,12 @@ SECTION_SOURCES: dict[str, tuple[str, ...]] = {
         "kubernetes",
         # #3928 S4: the privileged users, service principals, app registrations and groups of the tenant.
         "entra",
-        # #3929: the cloud resources Prisma Cloud's CSPM scans (Asset Explorer).
-        "prisma_cloud",
+        # #3928 S5: SentinelOne agents and their installed applications.
+        "sentinelone",
     ),
     # #1556: Intune (Entra device groups), Tanium computer groups, Falcon host groups, ServiceNow services;
     # #3925: Wiz projects; #3928: the AWS account, the Azure subscriptions, the Google Cloud projects, Tenable, Qualys and
-    # InsightVM tags, the Kubernetes namespaces.
+    # InsightVM tags, the Kubernetes namespaces, the SentinelOne sites and groups.
     "asset_groups": (
         "openaev",
         "intune",
@@ -127,6 +126,7 @@ SECTION_SOURCES: dict[str, tuple[str, ...]] = {
         "qualys",
         "rapid7",
         "kubernetes",
+        "sentinelone",
     ),
     "software": ("openaev",),
     "primary_assets": ("opencrq",),
@@ -186,8 +186,8 @@ SOURCE_FILTERS: dict[tuple[str, str], tuple[str, ...]] = {
     ("assets", "kubernetes"): ("k8s_type", "namespaces", "skip_software"),
     # Entra ID identities (#3928 S4): the kinds, every user (not only the privileged ones), disabled accounts.
     ("assets", "entra"): ("entra_type", "include_all_users", "include_disabled"),
-    # Prisma Cloud resources (#3929): the clouds and the cloud accounts.
-    ("assets", "prisma_cloud"): ("cloud_platform", "subscription"),
+    # SentinelOne (#3928 S5): agents by platform and last activity, their applications as software.
+    ("assets", "sentinelone"): ("platform", "last_seen_days", "skip_software"),
     ("asset_groups", "openaev"): ("tags", "search"),
     ("asset_groups", "intune"): ("search",),
     ("asset_groups", "tanium"): ("search",),
@@ -201,6 +201,7 @@ SOURCE_FILTERS: dict[tuple[str, str], tuple[str, ...]] = {
     ("asset_groups", "qualys"): ("search",),
     ("asset_groups", "rapid7"): ("search",),
     ("asset_groups", "kubernetes"): ("search",),
+    ("asset_groups", "sentinelone"): ("search",),
     ("software", "openaev"): ("type",),
     # link_supporting_assets (#1591, on unless "false") is read by the link import, not by the preview;
     # listed so the add and edit dialogs of the Inventory source show its switch (#1754).
@@ -1204,14 +1205,14 @@ async def source_statuses(db: AsyncSession, *, user_id: uuid.UUID) -> dict[str, 
         logger.warning("Organization import: entra status unreadable: %s", format_exception_message(exc))
         available, reason, code = False, "unreadable", ""
     statuses[entra.ENTRA] = SourceStatus(source=entra.ENTRA, available=available, reason=reason, reason_code=code)
-    from app.services import organization_context_prisma as prisma
+    from app.services import organization_context_sentinelone as s1
 
     try:
-        available, reason, code = await prisma.connection_status(db, str(user_id))
+        available, reason, code = await s1.connection_status(db, str(user_id))
     except Exception as exc:
-        logger.warning("Organization import: prisma cloud status unreadable: %s", format_exception_message(exc))
+        logger.warning("Organization import: sentinelone status unreadable: %s", format_exception_message(exc))
         available, reason, code = False, "unreadable", ""
-    statuses[prisma.PRISMA] = SourceStatus(source=prisma.PRISMA, available=available, reason=reason, reason_code=code)
+    statuses[s1.SENTINELONE] = SourceStatus(source=s1.SENTINELONE, available=available, reason=reason, reason_code=code)
     return statuses
 
 
@@ -1781,22 +1782,25 @@ async def _read_entra(db: AsyncSession, user_id: str, filters: dict[str, Any]) -
     return result
 
 
-async def _read_prisma(db: AsyncSession, user_id: str, filters: dict[str, Any]) -> ReadResult:
-    """The cloud resources Prisma Cloud scans (#3929), read-only with the administrator's integration."""
-    from app.services import organization_context_prisma as prisma
+async def _read_sentinelone(db: AsyncSession, user_id: str, filters: dict[str, Any]) -> ReadResult:
+    """SentinelOne agents as devices and their installed applications as software (#3928 S5), read-only."""
+    from app.services import organization_context_sentinelone as s1
 
-    token, reason = await prisma.credential(db, user_id)
+    token, reason = await s1.credential(db, user_id)
     if not token:
-        return ReadResult(error=f"{prisma.PRISMA}: {reason}")
-    read = await prisma.read_assets(token, filters, limit=READ_ALL)
+        return ReadResult(error=f"{s1.SENTINELONE}: {reason}")
+    read = await s1.read_assets(token, filters, limit=READ_ALL)
     result = ReadResult(total=read.total, truncated=read.truncated, error=read.error)
     if read.error:
         return result
     for row in read.rows:
         try:
             result.rows.append(AssetEntry.model_validate(row))
-        except ValueError as exc:  # one bad resource never stops the others
-            logger.info("Organization import: prisma cloud resource %s refused: %s", row.get("external_id"), exc)
+        except ValueError as exc:  # one bad agent never stops the others
+            logger.info("Organization import: sentinelone agent %s refused: %s", row.get("external_id"), exc)
+    kept = {r.external_id for r in result.rows}
+    result.software = {k: v for k, v in read.software.items() if k in kept}
+    result.software_rows = sum(len(v) for v in result.software.values())
     return result
 
 
@@ -1924,8 +1928,8 @@ async def read_source(
             return await _read_kubernetes(db, str(user_id), filters)
         if source == "entra":
             return await _read_entra(db, str(user_id), filters)
-        if source == "prisma_cloud":
-            return await _read_prisma(db, str(user_id), filters)
+        if source == "sentinelone":
+            return await _read_sentinelone(db, str(user_id), filters)
         return await _read_opencrq(db, str(user_id), filters)
     except Exception as exc:  # a platform that fails is reported, never guessed
         logger.warning("Organization import: %s unreadable: %s", source, format_exception_message(exc))
@@ -2202,8 +2206,8 @@ def _entra_options() -> FilterOptions:
     return FilterOptions(options={key: [_option(v) for v in values] for key, values in FILTER_VALUES.items()})
 
 
-def _prisma_options() -> FilterOptions:
-    from app.services.organization_context_prisma import FILTER_VALUES
+def _sentinelone_options() -> FilterOptions:
+    from app.services.organization_context_sentinelone import FILTER_VALUES
 
     return FilterOptions(options={key: [_option(v) for v in values] for key, values in FILTER_VALUES.items()})
 
@@ -2247,8 +2251,8 @@ async def filter_options(db: AsyncSession, *, user_id: uuid.UUID, section: str, 
             return _kubernetes_options()
         if source == "entra":
             return _entra_options()
-        if source == "prisma_cloud":
-            return _prisma_options()
+        if source == "sentinelone":
+            return _sentinelone_options()
         return await _opencrq_options(db, str(user_id))
     except Exception as exc:  # the dialog still opens: the filters say why they are empty
         logger.warning("Organization import: %s options unreadable: %s", source, format_exception_message(exc))
