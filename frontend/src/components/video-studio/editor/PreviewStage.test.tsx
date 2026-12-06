@@ -492,12 +492,23 @@ describe("PreviewStage across the editor's plans", () => {
       for (let i = 0; i < PICTURE_HOLD_MAX_MS / 250; i++) step(250);
       expect(compositor.setPlaying).toHaveBeenCalledWith(false);
       expect(warn).toHaveBeenCalledWith(expect.stringContaining("rebuffering"));
+      // The stage says it buffers, and keeps saying it on every gate tick while the picture still cannot show its
+      // frame: its range is loaded, so the gate alone would clear the chip and blink it (UX round 1, B1).
+      for (let i = 0; i < 4; i++) {
+        step(250);
+        await settle();
+        expect(screen.getByTestId("video.editor.mediaLoading").textContent).toContain("Buffering");
+      }
+      expect(playhead.get()).toBe(at);
       // The page drove it again: the picture shows its frame, and playback goes on from where it stood.
       waits = false;
       step(250);
       step(250);
+      await settle();
       expect(compositor.setPlaying).toHaveBeenLastCalledWith(true);
       expect(playhead.get()).toBeGreaterThan(at);
+      // Once the playhead moves again, the chip goes away.
+      expect(screen.queryByTestId("video.editor.mediaLoading")).toBeNull();
     } finally {
       warn.mockRestore();
       vi.useRealTimers();

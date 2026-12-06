@@ -518,6 +518,9 @@ export function PreviewStage({
     let measuredAt = -Infinity;
     let waiting: "music" | "media" | null = null;
     let heldSince: number | null = null;
+    // A picture rebuffer is open: "Buffering" stays on the stage until the picture shows its frame and the playhead
+    // moves again, whatever the gate reads in between (its range is loaded, so the gate alone would clear it).
+    let rebuffering = false;
     let repaintedAt = -Infinity;
     const voices = voiceRefs.current;
     // The bed is the render's (its length, its fades): only its ducking is applied here, from the same envelope.
@@ -637,6 +640,7 @@ export function PreviewStage({
       if (Math.abs(playhead.get() - expected) > 0.05) {
         // A seek: the gate reads the new place at once, and a bed that failed is tried again at once.
         retryBedRef.current();
+        rebuffering = false;
         from = playhead.get();
         startedAt = now;
         expected = from;
@@ -671,7 +675,13 @@ export function PreviewStage({
           cue(incoming, here);
           if (mediaHolds(incoming, here, here + START_AHEAD_S * Math.max(1, rate))) promote();
         }
-        const next = running ? (musicLate(t, STARVED_AHEAD_S) ? "music" : null) : (lack ?? (musicLate(t, START_AHEAD_S) ? "music" : null));
+        const next = rebuffering
+          ? "media"
+          : running
+            ? musicLate(t, STARVED_AHEAD_S)
+              ? "music"
+              : null
+            : (lack ?? (musicLate(t, START_AHEAD_S) ? "music" : null));
         // A late bed is sent where the playhead is while the picture plays on, so the range it joins at is asked for.
         if (running && next === "music") {
           const audio = currentBed();
@@ -710,6 +720,7 @@ export function PreviewStage({
           // Held too long: a rebuffer, as a stop and a new Play would do, said on the stage.
           console.warn(`The preview picture waited ${Math.round(now - heldSince)} ms at ${from.toFixed(2)} s: rebuffering.`);
           heldSince = null;
+          rebuffering = true;
           running = false;
           gatedAt = -Infinity;
           hush();
@@ -726,6 +737,8 @@ export function PreviewStage({
         return;
       }
       heldSince = null;
+      // The picture shows its frame and the playhead moves again: the rebuffer is over, the next gate tick clears it.
+      rebuffering = false;
       // While a video plays, the picture is the clock: the playhead reads its time, so a picture that loads or
       // decodes slower than the wall clock takes the sound and the subtitles with it. A card or a still reads
       // no time: the wall clock carries on from where the picture was.

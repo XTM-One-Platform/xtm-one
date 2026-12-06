@@ -9878,7 +9878,10 @@ time. So, in preview mode:
   held the clock for good until Play was pressed again. A hold past
   `PICTURE_HOLD_MAX_MS` (3 s) becomes a rebuffer (Buffering, then the start
   buffer), and the console says it, as it says which path plays (the one
-  stream or the compositor, and why).
+  stream or the compositor, and why). Buffering stays on the stage from the
+  rebuffer until the picture shows its frame and the playhead moves again:
+  the range is loaded, so the gate alone would clear the chip on its next
+  tick and blink it.
 - Only an edit shows "Updating the preview" (`useVideoEditor` compares the
   draft it last planned), and only once its plan lasts (`animate-appear-late`); a quiet preview is planned again every 10 min so
   its tokens (45 min) never run out on the stage, and a hidden page skips its
