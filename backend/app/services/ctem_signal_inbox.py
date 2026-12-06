@@ -15,6 +15,7 @@ deletes each once recorded. A row whose recording raises is kept and retried up 
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Mapping
 from typing import Any
@@ -34,6 +35,9 @@ MAX_ATTEMPTS = 5
 #: recorded 10,000 catch-up updates in about 50 minutes in the lab; about 1,100 rows fit in 20 s
 #: there, a third of the tick's window, so the scheduler's other steps keep theirs.
 DRAIN_BUDGET_SECONDS = 20.0
+#: #4063: how long one delivery may take to record before it is given back as a retry: under the
+#: grace of the background passes, so one slow recorder never runs the pass into its cancellation.
+RECORD_TIMEOUT_SECONDS = 5.0
 
 
 async def accept(
@@ -211,8 +215,19 @@ async def drain(limit: int = DRAIN_BATCH, *, deadline: float | None = None) -> d
             await _give_back(left)
             break
         try:
-            await record(provider, integration_id, event_key, payload or {}, verified=verified)
+            await asyncio.wait_for(
+                record(provider, integration_id, event_key, payload or {}, verified=verified),
+                timeout=RECORD_TIMEOUT_SECONDS,
+            )
         except Exception as exc:
+            if isinstance(exc, TimeoutError):
+                logger.warning(
+                    "CTEM signal inbox: delivery %s (%s %s) took over %.0fs to record; left for a retry",
+                    row_id,
+                    provider,
+                    event_key,
+                    RECORD_TIMEOUT_SECONDS,
+                )
             if attempts + 1 >= MAX_ATTEMPTS:
                 logger.error(
                     "CTEM signal inbox: delivery %s (%s %s) dropped after %d attempts: %s",
