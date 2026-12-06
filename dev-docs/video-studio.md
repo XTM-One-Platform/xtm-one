@@ -9871,6 +9871,14 @@ time. So, in preview mode:
   (`__xtm.onSourceLost`); the editor plans again at once (`refreshPreview`).
   The music and the narrations keep the URL they play the same way, by their
   `key`, until it stops answering.
+- While a video on screen cannot show its frame (`__xtm.pictureWaits`), the
+  host holds its clock and draws the frame under the playhead again every
+  gate tick, so the page drives that video again (its `play()`, its seek): a
+  stand draws nothing by itself, and a take left paused at a scene boundary
+  held the clock for good until Play was pressed again. A hold past
+  `PICTURE_HOLD_MAX_MS` (3 s) becomes a rebuffer (Buffering, then the start
+  buffer), and the console says it, as it says which path plays (the one
+  stream or the compositor, and why).
 - Only an edit shows "Updating the preview" (`useVideoEditor` compares the
   draft it last planned), and only once its plan lasts (`animate-appear-late`); a quiet preview is planned again every 10 min so
   its tokens (45 min) never run out on the stage, and a hidden page skips its

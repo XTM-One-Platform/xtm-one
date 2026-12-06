@@ -113,6 +113,12 @@ const GATE_EVERY_MS = 250;
 const CUE_GAP_S = 0.5;
 /** How long a sound sent to a target whose range is still missing waits before the gate sends it there again. */
 const CUE_RETRY_MS = 2000;
+/**
+ * How long the picture may hold the clock (a video on screen that cannot show its frame yet) before the hold becomes a
+ * rebuffer: the clock stops, the stage says Buffering, and playback goes on once every source holds START_AHEAD_S
+ * again (#3507: a take that never got its data held the clock at a scene boundary until Play was pressed again).
+ */
+export const PICTURE_HOLD_MAX_MS = 3000;
 
 /** What the compositor page installs (`compositor_page.PAGE_JS`). */
 interface Compositor {
@@ -418,6 +424,9 @@ export function PreviewStage({
   );
   const playingRef = useRef(transport.playing);
   playingRef.current = transport.playing;
+  // The frame under the playhead drawn again with no move of it: the playing loop asks it while the clock stands, so
+  // the page drives a video that waits there again (its play, its seek) instead of leaving it as it was.
+  const repaintRef = useRef<(() => void) | null>(null);
   useEffect(() => {
     if (!loaded) return;
     const paint = () => {
@@ -425,9 +434,11 @@ export function PreviewStage({
       draw(Math.max(0, Math.min(loaded.frames - 1, Math.round((skimmed ?? playhead.get()) * loaded.fps))));
     };
     paint();
+    repaintRef.current = paint;
     const stop = playhead.subscribe(paint);
     const stopSkim = skim?.subscribe(paint);
     return () => {
+      repaintRef.current = null;
       stop();
       stopSkim?.();
     };
@@ -472,6 +483,16 @@ export function PreviewStage({
     onLost: onSourceLost,
   });
   const streamLive = oneStream.live;
+  // Which path plays, said once per change in the console, so a retest can tell (the one-stream element's `data-live`
+  // says it on the page too).
+  useEffect(() => {
+    if (!playing) return;
+    console.warn(
+      streamLive
+        ? "The preview plays from the one stream."
+        : `The preview plays from the compositor: ${oneStream.url ? "the one stream is still loading" : "its picture pieces or its sound are not all made yet"}.`,
+    );
+  }, [playing, streamLive, oneStream.url]);
   const bufferedRef = useRef(buffered);
   bufferedRef.current = buffered;
   // Where the read-ahead starts, in AHEAD_STEP_S steps: the narrations of the next READ_AHEAD_S load, the others
@@ -496,6 +517,8 @@ export function PreviewStage({
     let gatedAt = -Infinity;
     let measuredAt = -Infinity;
     let waiting: "music" | "media" | null = null;
+    let heldSince: number | null = null;
+    let repaintedAt = -Infinity;
     const voices = voiceRefs.current;
     // The bed is the render's (its length, its fades): only its ducking is applied here, from the same envelope.
     const level = (t: number) => {
@@ -636,7 +659,11 @@ export function PreviewStage({
           compositor.setPlaying(true);
           syncSounds(from);
         }
-        if (!running && lack) cueSounds(from);
+        if (!running && lack) {
+          cueSounds(from);
+          // The picture's video is sent to the playhead again too: a stand with nothing asked would never end.
+          repaintRef.current?.();
+        }
         // A new bed loaded beside the one playing is sent where the playhead is, and takes over once it holds there.
         const incoming = pendingBed();
         if (incoming) {
@@ -678,9 +705,27 @@ export function PreviewStage({
         played?.pause();
         bed?.pause();
         for (const voice of voices.values()) voice.pause();
+        heldSince ??= now;
+        if (now - heldSince >= PICTURE_HOLD_MAX_MS) {
+          // Held too long: a rebuffer, as a stop and a new Play would do, said on the stage.
+          console.warn(`The preview picture waited ${Math.round(now - heldSince)} ms at ${from.toFixed(2)} s: rebuffering.`);
+          heldSince = null;
+          running = false;
+          gatedAt = -Infinity;
+          hush();
+          if (waiting !== "media") {
+            waiting = "media";
+            setWaitingFor("media");
+          }
+        } else if (now - repaintedAt >= GATE_EVERY_MS) {
+          // The clock stands, so nothing draws: the frame is drawn again, and the page drives the video waiting there.
+          repaintedAt = now;
+          repaintRef.current?.();
+        }
         frame = requestAnimationFrame(tick);
         return;
       }
+      heldSince = null;
       // While a video plays, the picture is the clock: the playhead reads its time, so a picture that loads or
       // decodes slower than the wall clock takes the sound and the subtitles with it. A card or a still reads
       // no time: the wall clock carries on from where the picture was.
