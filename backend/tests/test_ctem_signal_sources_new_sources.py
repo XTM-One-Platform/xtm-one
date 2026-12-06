@@ -36,6 +36,8 @@ NEW_NON_LISTENER_SOURCES = {
     ("code_flaw", "snyk", "sync"),
     ("code_flaw", "prisma_cloud", "sync"),
     ("new_exposure", "prisma_cloud", "sync"),
+    ("new_vulnerability", "prisma_cloud", "sync"),
+    ("credential_leak", "prisma_cloud", "sync"),
     ("credential_leak", "entra", "sync"),
     ("blind_spot", "xtm_one", "pass"),
     ("third_party_event", "securityscorecard", "sync"),

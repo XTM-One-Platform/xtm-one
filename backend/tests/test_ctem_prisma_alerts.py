@@ -75,7 +75,7 @@ def test_an_alert_not_open_is_not_recorded(status: str) -> None:
 
 def test_an_alert_without_its_id_or_on_an_unknown_path_is_not_recorded() -> None:
     assert prisma.alert_finding("new_exposure", {**_alert(), "id": ""}) is None
-    assert prisma.alert_finding("new_vulnerability", _alert()) is None
+    assert prisma.alert_finding("credential_leak", _alert()) is None
     assert prisma.alert_signal_fields({"external_id": ""}) is None
 
 
@@ -93,9 +93,63 @@ def test_the_specs_record_exposure_outside_and_configuration_inside_on_the_asset
         assert ctem_signals.PATH_CATALOG[spec.trigger_path][1] == spec.lens
 
 
+def test_a_workload_vulnerability_alert_is_a_path_1_signal_inside_on_the_resource() -> None:
+    finding = prisma.alert_finding("new_vulnerability", _alert("P-7", policy_type="workload_vulnerability"))
+    assert finding is not None
+    fields = prisma.alert_signal_fields(finding)
+    assert fields is not None and fields["external_id"] == f"new_vulnerability|{ACCOUNT}:P-7"
+    spec = prisma.SPECS["new_vulnerability"]
+    assert (spec.lens, spec.subject_kind, spec.source_kind) == ("inside", "asset", "sync")
+    assert prisma.alert_query("workload_vulnerability")["filters"][1]["value"] == "workload_vulnerability"
+
+
+def _secret(violation: str = "BC_GIT_2", *, repository: str = "acme/payments") -> dict[str, Any]:
+    """A secret in the shape the Code Security periodic scan answers it (recorded fixture, values made up)."""
+    return {
+        "policy": "AWS Access Keys",
+        "severity": "HIGH",
+        "firstDetected": "2026-12-01T10:00:00Z",
+        "labels": ["Valid"],
+        "repository": repository,
+        "resourceName": "config/settings.py",
+        "resourceScanType": "Buildtime",
+        "resourceUuid": "7f3c2a10-0000-4000-8000-000000000001",
+        "violationId": violation,
+    }
+
+
+def test_an_open_secret_is_a_path_10_signal_on_its_repository_without_the_secret() -> None:
+    finding = prisma.secret_finding(_secret())
+    assert finding is not None
+    fields = prisma.secret_signal_fields(finding)
+    assert fields is not None
+    assert fields["external_id"].startswith(f"{prisma.SECRETS_GROUP}:BC_GIT_2|acme/payments|")
+    assert fields["ref"] == "acme/payments"
+    assert fields["label"] == "AWS Access Keys in acme/payments"
+    evidence = fields["evidence"]
+    assert evidence["event"] == "prisma_cloud_secret" and evidence["assets"] == ["acme/payments"]
+    assert evidence["file_path"] == "config/settings.py" and evidence["severity"] == "high"
+    spec = prisma.SPECS["credential_leak"]
+    assert (spec.lens, spec.subject_kind, spec.source_kind) == ("world", "code", "sync")
+    assert ctem_signals.PATH_CATALOG[spec.trigger_path][1] == spec.lens
+
+
+def test_a_secret_without_its_violation_or_not_in_error_is_not_recorded() -> None:
+    assert prisma.secret_finding({**_secret(), "violationId": "", "policy": ""}) is None
+    assert prisma.secret_finding({**_secret(), "checkStatus": "Suppressed"}) is None
+    assert prisma.secret_signal_fields({"external_id": ""}) is None
+
+
+def test_the_secrets_query_asks_the_open_secrets_of_the_periodic_scan() -> None:
+    body = prisma.secrets_query(1000)
+    assert body["filters"] == {"codeCategories": ["Secrets"], "checkStatus": "Error"}
+    assert body["offset"] == 1000 and body["limit"] == prisma.PAGE_SIZE
+
+
 def test_the_prisma_sources_are_off_by_default_and_bound_when_connected() -> None:
     excluded = sources.parse_excluded(None)
-    for path in ("new_exposure", "code_flaw"):
+    assert prisma.PATHS == ("new_exposure", "code_flaw", "new_vulnerability", "credential_leak")
+    for path in prisma.PATHS:
         (source,) = [s for s in sources.PATH_SOURCES[path] if s.provider == "prisma_cloud"]
         assert source.kind == "sync" and source.default_on is False
         assert sources.is_excluded(excluded, path, "prisma_cloud", "sync")
@@ -163,6 +217,38 @@ async def test_the_read_pages_the_open_alerts_and_keeps_a_clean_account_to_close
     assert groups["new_exposure|999"] == []
     bodies = [body for url, body in client.calls if url.endswith("/v2/alert")]
     assert bodies[0]["filters"][1]["value"] == "network" and bodies[1]["pageToken"] == "p2"
+
+
+@pytest.mark.usefixtures("_login")
+async def test_the_read_pages_the_open_secrets_into_one_group_read_whole() -> None:
+    client = _Client(
+        {
+            f"{API}/cloud/name": [_response([{"id": ACCOUNT}])],
+            f"{API}/code/api/v2/code-issues/branch_scan": [
+                _response({"data": [_secret()], "hasNext": True}),
+                _response({"data": [_secret("BC_GIT_6", repository="acme/web")], "hasNext": False}),
+            ],
+        }
+    )
+    read = await prisma.read_alerts(TOKEN, ("credential_leak",), client=client)
+    assert read.errors == []
+    group = read.findings["credential_leak"][prisma.SECRETS_GROUP]
+    assert [f["violation_id"] for f in group] == ["BC_GIT_2", "BC_GIT_6"]
+    offsets = [body["offset"] for url, body in client.calls if url.endswith("/branch_scan")]
+    assert offsets == [0, prisma.PAGE_SIZE]
+
+
+@pytest.mark.usefixtures("_login")
+async def test_a_failed_secrets_read_keeps_nothing_for_the_path() -> None:
+    failed = httpx.Response(403, json={}, request=httpx.Request("POST", API))
+    client = _Client(
+        {
+            f"{API}/cloud/name": [_response([{"id": ACCOUNT}])],
+            f"{API}/code/api/v2/code-issues/branch_scan": [failed],
+        }
+    )
+    read = await prisma.read_alerts(TOKEN, ("credential_leak",), client=client)
+    assert read.errors and "credential_leak" not in read.findings
 
 
 @pytest.mark.usefixtures("_login")
