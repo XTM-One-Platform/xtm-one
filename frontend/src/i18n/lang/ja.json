@@ -23334,5 +23334,22 @@
   "Internet-facing when the load balancer has a public front end or the app answers publicly; no when public network access is disabled": "ロードバランサーにパブリック フロントエンドがあるか、アプリが公開で応答する場合はインターネット公開。パブリック ネットワーク アクセスが無効な場合は非公開",
   "The resource type, region, subscription, resource group and the resource's Azure tags": "リソースの種類、リージョン、サブスクリプション、リソース グループ、リソースの Azure タグ",
   "The Azure resource ID, the key Wiz gives the same resource": "Azure リソース ID (Wiz が同じリソースに付けるキー)",
-  "The database engine with its version": "データベース エンジンとそのバージョン"
+  "The database engine with its version": "データベース エンジンとそのバージョン",
+  "Google Cloud": "Google Cloud",
+  "Cloud Asset query": "Cloud Asset クエリ",
+  "Compute Engine instances": "Compute Engine インスタンス",
+  "Cloud SQL instances": "Cloud SQL インスタンス",
+  "GKE clusters": "GKE クラスター",
+  "Cloud Run services": "Cloud Run サービス",
+  "Cloud Functions": "Cloud Functions",
+  "Load balancer forwarding rules": "ロードバランサーの転送ルール",
+  "Cloud Storage buckets": "Cloud Storage バケット",
+  "The Google Cloud asset type: Compute Engine instance, Cloud SQL instance, GKE cluster, Cloud Run service, Cloud Function, forwarding rule or bucket": "Google Cloud のアセットタイプ: Compute Engine インスタンス、Cloud SQL インスタンス、GKE クラスター、Cloud Run サービス、Cloud Function、転送ルール、バケット",
+  "Internet-facing when the instance has an external IP or the forwarding rule is external; unknown for the other resources": "インスタンスに外部 IP がある場合、または転送ルールが外部の場合はインターネット公開。その他のリソースは不明",
+  "The asset type, location, project and the resource's Google Cloud labels": "アセットタイプ、ロケーション、プロジェクト、リソースの Google Cloud ラベル",
+  "The Cloud Asset full resource name, the key Wiz gives the same resource": "Cloud Asset の完全なリソース名。Wiz が同じリソースに付けるキー",
+  "The Cloud SQL engine with its version": "Cloud SQL のエンジンとそのバージョン",
+  "The Google Cloud resources read as assets: Compute Engine instances, Cloud SQL instances, GKE clusters, Cloud Run services, Cloud Functions, load balancer forwarding rules and Cloud Storage buckets.": "アセットとして読み取る Google Cloud リソース: Compute Engine インスタンス、Cloud SQL インスタンス、GKE クラスター、Cloud Run サービス、Cloud Functions、ロードバランサーの転送ルール、Cloud Storage バケット。",
+  "A Cloud Asset Inventory query, for example labels.env:prod. Empty: every resource of the integration's scope.": "Cloud Asset Inventory のクエリ (例: labels.env:prod)。空の場合: インテグレーションのスコープ内のすべてのリソース。",
+  "The query syntax of Cloud Asset Inventory search, applied on top of the resource types.": "Cloud Asset Inventory 検索のクエリ構文。リソースタイプに加えて適用されます。"
 }
