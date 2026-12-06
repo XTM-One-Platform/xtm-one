@@ -251,12 +251,16 @@ def _list(value: Any) -> list[Any]:
 
 def _category_line(cat: dict[str, Any]) -> str:
     name = cat.get("configuredName") or cat.get("id") or "?"
-    urls = _list(cat.get("urls"))
     kind = "custom" if cat.get("customCategory") else "predefined"
-    return (
-        f"- {cat.get('id', '?')}: {name} ({kind}, super category {cat.get('superCategory') or '?'}, "
-        f"{len(urls)} custom URL(s))"
-    )
+    # The lite listing (urlCategories/lite) may carry a count and no URL list: a count is
+    # read when given, and a category with neither never claims zero URLs.
+    if isinstance(cat.get("urls"), list):
+        count: str = f"{len(cat['urls'])} custom URL(s)"
+    elif isinstance(cat.get("customUrlsCount"), int):
+        count = f"{cat['customUrlsCount']} custom URL(s)"
+    else:
+        count = "custom URLs: get_zscaler_url_category"
+    return f"- {cat.get('id', '?')}: {name} ({kind}, super category {cat.get('superCategory') or '?'}, {count})"
 
 
 def _rule_line(rule: dict[str, Any]) -> str:
