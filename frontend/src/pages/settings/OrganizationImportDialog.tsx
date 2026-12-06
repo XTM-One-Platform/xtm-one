@@ -197,6 +197,7 @@ const MAPPING_NOTES = {
   runzeroName: "The first name runZero found, else the first IP address",
   runzeroTaxonomy: "The runZero asset type: server, desktop, laptop, virtual machine, network device, printer, camera or OT device",
   runzeroTags: "The runZero type, the site and the asset's runZero tags",
+  runzeroSoftware: "The software runZero fingerprinted on each asset, with its version and CPE",
   prismaTaxonomy: "The Prisma Cloud asset type: virtual machine, Kubernetes cluster, serverless function, load balancer, bucket, database, registry, IAM principal, key or network resource",
   prismaTags: "The asset type, cloud, region and cloud account, and a failed policy when the resource fails one",
   prismaKey: "The AWS ARN or Azure resource ID, the key Wiz and the cloud sources give the same resource",
@@ -430,7 +431,7 @@ const MAPPINGS: Record<string, { fields: ProfileField[]; rows: MappingRow[] }> =
     ],
   },
   "assets:runzero": {
-    fields: DEVICE_FIELDS,
+    fields: [...DEVICE_FIELDS, "software"],
     rows: [
       { to: "name", from: ["names", "addresses"], note: "runzeroName" },
       { to: "type", from: ["type"], note: "runzeroTaxonomy" },
@@ -441,6 +442,7 @@ const MAPPINGS: Record<string, { fields: ProfileField[]; rows: MappingRow[] }> =
       { to: "os_family", from: ["os"] },
       { to: "os_version", from: ["os_version"] },
       { to: "last_seen", from: ["last_seen"] },
+      { to: "software", from: ["software_vendor", "software_product", "software_version"], note: "runzeroSoftware" },
     ],
   },
   "assets:gcp": {
@@ -663,6 +665,14 @@ const MAPPINGS: Record<string, { fields: ProfileField[]; rows: MappingRow[] }> =
     rows: [
       { to: "name", from: ["accountName", "cloudType"] },
       { to: "external_id", from: ["accountId"] },
+    ],
+  },
+  // #3929: each runZero site as a group, the assets the export places in it as members.
+  "asset_groups:runzero": {
+    fields: ["name", "external_id"],
+    rows: [
+      { to: "name", from: ["site_name"] },
+      { to: "external_id", from: ["site_id"] },
     ],
   },
   "asset_groups:wiz": {

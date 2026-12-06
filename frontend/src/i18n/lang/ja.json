@@ -23512,5 +23512,8 @@
   "Remove {name} from this asset?": "この資産から {name} を外しますか？",
   "Remove from this asset": "外す",
   "Remove {name} from this asset": "{name} をこの資産から外す",
-  "The software entered by hand at this version leaves this asset. The software itself stays in the inventory.": "このバージョンで手動入力したソフトウェアがこの資産から外れます。ソフトウェア自体はインベントリに残ります。"
+  "The software entered by hand at this version leaves this asset. The software itself stays in the inventory.": "このバージョンで手動入力したソフトウェアがこの資産から外れます。ソフトウェア自体はインベントリに残ります。",
+  "The software runZero fingerprinted on each asset, with its version and CPE": "runZero が各資産で識別したソフトウェア（バージョンと CPE 付き）",
+  "Off: the software runZero fingerprinted on each asset is read.": "オフ：runZero が各資産で識別したソフトウェアを読み取ります。",
+  "The software runZero identified on each asset from its scans, with its version and CPE when it gives one. On: assets only, faster.": "runZero がスキャンで各資産から識別したソフトウェア（バージョンと CPE がある場合はそれも含む）。オン：資産のみ、より高速。"
 }

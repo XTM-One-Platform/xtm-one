@@ -117,7 +117,8 @@ SECTION_SOURCES: dict[str, tuple[str, ...]] = {
     ),
     # #1556: Intune (Entra device groups), Tanium computer groups, Falcon host groups, ServiceNow services;
     # #3925: Wiz projects; #3928: the AWS account, the Azure subscriptions, the Google Cloud projects, Tenable, Qualys and
-    # InsightVM tags, the Kubernetes namespaces, the SentinelOne sites and groups; #3929: the Prisma Cloud accounts.
+    # InsightVM tags, the Kubernetes namespaces, the SentinelOne sites and groups; #3929: the Prisma Cloud accounts
+    # and the runZero sites.
     "asset_groups": (
         "openaev",
         "intune",
@@ -134,6 +135,7 @@ SECTION_SOURCES: dict[str, tuple[str, ...]] = {
         "kubernetes",
         "sentinelone",
         "prisma_cloud",
+        "runzero",
     ),
     "software": ("openaev",),
     "primary_assets": ("opencrq",),
@@ -181,7 +183,7 @@ SOURCE_FILTERS: dict[tuple[str, str], tuple[str, ...]] = {
     # Azure native resources (#3928): Resource Graph over the reachable subscriptions.
     ("assets", "azure"): ("azure_type", "subscriptions"),
     # runZero discovered assets (#3929): the console's search syntax and a last-seen window.
-    ("assets", "runzero"): ("search", "last_seen_days"),
+    ("assets", "runzero"): ("search", "last_seen_days", "skip_software"),
     # Google Cloud native resources (#3928): Cloud Asset Inventory under the integration's scope.
     ("assets", "gcp"): ("gcp_type", "asset_query"),
     # Vulnerability scanner asset lists (#3928 S2): what the scanner sees, with or without its agent.
@@ -214,6 +216,7 @@ SOURCE_FILTERS: dict[tuple[str, str], tuple[str, ...]] = {
     ("asset_groups", "kubernetes"): ("search",),
     ("asset_groups", "sentinelone"): ("search",),
     ("asset_groups", "prisma_cloud"): ("search",),
+    ("asset_groups", "runzero"): ("search",),
     ("software", "openaev"): ("type",),
     # link_supporting_assets (#1591, on unless "false") is read by the link import, not by the preview;
     # listed so the add and edit dialogs of the Inventory source show its switch (#1754).
@@ -1658,6 +1661,11 @@ async def _read_runzero(db: AsyncSession, user_id: str, filters: dict[str, Any])
             result.rows.append(AssetEntry.model_validate(row))
         except ValueError as exc:  # one bad asset never stops the others
             logger.info("Organization import: runzero asset %s refused: %s", row.get("external_id"), exc)
+    kept = {r.external_id for r in result.rows}
+    result.software = {k: v for k, v in read.software.items() if k in kept}
+    result.software_rows = sum(len(v) for v in result.software.values())
+    result.software_unread = {k for k in read.software_unread if k in kept}
+    result.software_error = read.software_error if result.software_unread else ""
     return result
 
 

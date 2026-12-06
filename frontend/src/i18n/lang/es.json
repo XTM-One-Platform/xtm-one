@@ -23512,5 +23512,8 @@
   "Remove {name} from this asset?": "¿Quitar {name} de este activo?",
   "Remove from this asset": "Quitar",
   "Remove {name} from this asset": "Quitar {name} de este activo",
-  "The software entered by hand at this version leaves this asset. The software itself stays in the inventory.": "El software introducido a mano en esta versión deja este activo. El software en sí permanece en el inventario."
+  "The software entered by hand at this version leaves this asset. The software itself stays in the inventory.": "El software introducido a mano en esta versión deja este activo. El software en sí permanece en el inventario.",
+  "The software runZero fingerprinted on each asset, with its version and CPE": "El software que runZero identificó en cada activo, con su versión y su CPE",
+  "Off: the software runZero fingerprinted on each asset is read.": "Desactivado: se lee el software que runZero identificó en cada activo.",
+  "The software runZero identified on each asset from its scans, with its version and CPE when it gives one. On: assets only, faster.": "El software que runZero identificó en cada activo a partir de sus escaneos, con su versión y su CPE cuando los da. Activado: solo activos, más rápido."
 }
