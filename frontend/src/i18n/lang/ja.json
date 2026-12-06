@@ -23475,5 +23475,16 @@
   "Only resources on these clouds. Empty: every cloud Prisma Cloud scans.": "これらのクラウドのリソースのみ。空欄：Prisma Cloud がスキャンするすべてのクラウド。",
   "The cloud Prisma Cloud gives the resource: AWS, Azure, GCP, Alibaba Cloud or OCI.": "Prisma Cloud がリソースに付与するクラウド：AWS、Azure、GCP、Alibaba Cloud または OCI。",
   "Only resources of these cloud accounts. Press Enter after each one. Empty: every account the access key reaches.": "これらのクラウドアカウントのリソースのみ。1 件ごとに Enter キーを押してください。空欄：アクセスキーが到達するすべてのアカウント。",
-  "The cloud account ID or name, as the Prisma Cloud console lists its cloud providers.": "Prisma Cloud コンソールのクラウドプロバイダー一覧に表示されるクラウドアカウント ID または名前。"
+  "The cloud account ID or name, as the Prisma Cloud console lists its cloud providers.": "Prisma Cloud コンソールのクラウドプロバイダー一覧に表示されるクラウドアカウント ID または名前。",
+  "Applications": "アプリケーション",
+  "The login of a user, the name of a group or the label of an application": "ユーザーのログイン、グループの名前、またはアプリケーションのラベル",
+  "Identity: user account, group, or non-human identity for an application": "ID：ユーザーアカウント、グループ、またはアプリケーションの非人間 ID",
+  "Very high for a super, org, user or API access administrator role, high for any other admin role": "スーパー、組織、ユーザー、API アクセスの管理者ロールは非常に高、その他の管理者ロールは高",
+  "The identity type, the admin roles, the user status, the group type or sign-on mode, and privileged when a role is held": "ID の種類、管理者ロール、ユーザーのステータス、グループの種類またはサインオンモード、ロール保持時は特権",
+  "Only these identities. Empty: users, groups and applications.": "これらの ID のみ。空欄：ユーザー、グループ、アプリケーション。",
+  "Users are read when they hold an admin role, unless Users without a role is on.": "ユーザーは管理者ロールを持つ場合に読み取られます（ロールのないユーザーがオンの場合を除く）。",
+  "Off: only users who hold an admin role are read.": "オフ：管理者ロールを持つユーザーのみ読み取ります。",
+  "On: every user of the Okta org is read. Personal data: keep it off unless your policy allows it.": "オン：Okta 組織のすべてのユーザーを読み取ります。個人データ：ポリシーで許可されない限りオフのままにしてください。",
+  "Off: suspended and deprovisioned users and inactive applications are left out.": "オフ：一時停止またはプロビジョニング解除されたユーザーと非アクティブなアプリケーションは除外されます。",
+  "On: they are read too, marked inactive.": "オン：それらも読み取り、非アクティブとしてマークします。"
 }

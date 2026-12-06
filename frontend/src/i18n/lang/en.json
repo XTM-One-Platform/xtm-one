@@ -23475,5 +23475,16 @@
   "Only resources on these clouds. Empty: every cloud Prisma Cloud scans.": "Only resources on these clouds. Empty: every cloud Prisma Cloud scans.",
   "The cloud Prisma Cloud gives the resource: AWS, Azure, GCP, Alibaba Cloud or OCI.": "The cloud Prisma Cloud gives the resource: AWS, Azure, GCP, Alibaba Cloud or OCI.",
   "Only resources of these cloud accounts. Press Enter after each one. Empty: every account the access key reaches.": "Only resources of these cloud accounts. Press Enter after each one. Empty: every account the access key reaches.",
-  "The cloud account ID or name, as the Prisma Cloud console lists its cloud providers.": "The cloud account ID or name, as the Prisma Cloud console lists its cloud providers."
+  "The cloud account ID or name, as the Prisma Cloud console lists its cloud providers.": "The cloud account ID or name, as the Prisma Cloud console lists its cloud providers.",
+  "Applications": "Applications",
+  "The login of a user, the name of a group or the label of an application": "The login of a user, the name of a group or the label of an application",
+  "Identity: user account, group, or non-human identity for an application": "Identity: user account, group, or non-human identity for an application",
+  "Very high for a super, org, user or API access administrator role, high for any other admin role": "Very high for a super, org, user or API access administrator role, high for any other admin role",
+  "The identity type, the admin roles, the user status, the group type or sign-on mode, and privileged when a role is held": "The identity type, the admin roles, the user status, the group type or sign-on mode, and privileged when a role is held",
+  "Only these identities. Empty: users, groups and applications.": "Only these identities. Empty: users, groups and applications.",
+  "Users are read when they hold an admin role, unless Users without a role is on.": "Users are read when they hold an admin role, unless Users without a role is on.",
+  "Off: only users who hold an admin role are read.": "Off: only users who hold an admin role are read.",
+  "On: every user of the Okta org is read. Personal data: keep it off unless your policy allows it.": "On: every user of the Okta org is read. Personal data: keep it off unless your policy allows it.",
+  "Off: suspended and deprovisioned users and inactive applications are left out.": "Off: suspended and deprovisioned users and inactive applications are left out.",
+  "On: they are read too, marked inactive.": "On: they are read too, marked inactive."
 }
