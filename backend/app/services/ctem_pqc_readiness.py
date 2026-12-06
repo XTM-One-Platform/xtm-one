@@ -29,7 +29,9 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.services import ctem_crypto_inventory as inventory
 from app.services import ctem_surface_crypto as crypto
+from app.services.ctem_crypto_inventory import CryptoComponent
 from app.services.ctem_surface_crypto import TlsPosture
 
 #: The detail prefix of a readiness finding (``<path>:attack_surface:<group>:pqc_readiness``).
@@ -93,9 +95,18 @@ def issues_of(posture: TlsPosture, kex_class: str | None = None) -> tuple[str, .
     return tuple(out)
 
 
-def severity(endpoints: Iterable[Endpoint]) -> str | None:
-    """``high`` on a classical-only key exchange or TLS below 1.2, ``medium`` on certificate debt only, else None."""
+def severity(endpoints: Iterable[Endpoint], components: Iterable[CryptoComponent] = ()) -> str | None:
+    """``high`` on a classical-only key exchange or TLS below 1.2, ``medium`` on certificate debt only, else None.
+
+    A quantum-vulnerable component an inventory states (#3976) counts as certificate debt on its own
+    (``medium``), and as a classical key exchange (``high``) when it is a key exchange algorithm or a
+    protocol that cannot negotiate a hybrid one.
+    """
     found = {i for e in endpoints for i in e.issues}
+    for item in components:
+        if item.quantum_vulnerable != inventory.QV_YES:
+            continue
+        found.add(CLASSICAL_KEX if item.kind == inventory.PROTOCOL or _is_key_exchange(item.name) else CERT_DEBT)
     if found & {CLASSICAL_KEX, LEGACY_TLS}:
         return HIGH
     if CERT_DEBT in found:
@@ -122,6 +133,8 @@ def case_key(group: str) -> str:
 class ReadinessGroup:
     group: str
     endpoints: list[Endpoint] = field(default_factory=list)
+    #: The cryptographic components the inventories state on the group's assets (#3976).
+    components: list[CryptoComponent] = field(default_factory=list)
 
     @property
     def debt(self) -> list[Endpoint]:
@@ -129,22 +142,41 @@ class ReadinessGroup:
         return [e for e in self.endpoints if set(e.issues) - {UNKNOWN}]
 
     @property
+    def vulnerable_components(self) -> list[CryptoComponent]:
+        """The components a quantum computer breaks (#3976)."""
+        return [c for c in self.components if c.quantum_vulnerable == inventory.QV_YES]
+
+    @property
     def unknowns(self) -> list[Endpoint]:
         return [e for e in self.endpoints if e.issues == (UNKNOWN,)]
 
     @property
     def severity(self) -> str | None:
-        return severity(self.debt)
+        return severity(self.debt, self.vulnerable_components)
 
     @property
     def fingerprint(self) -> str:
-        """A digest of the debt set: an unchanged set records nothing on the next pass."""
+        """A digest of the debt set: an unchanged set records nothing on the next pass.
+
+        The vulnerable components join the digest only when there are some, so a group with no
+        inventory keeps the fingerprint it had before #3976.
+        """
         text = "|".join(sorted(f"{e.key}={','.join(e.issues)}" for e in self.debt))
+        vulnerable = self.vulnerable_components
+        if vulnerable:
+            text += "#" + "|".join(sorted(f"{c.asset_ref}={c.key}" for c in vulnerable))
         return hashlib.sha256(text.encode()).hexdigest()[:16]
 
     def title(self) -> str:
         count = len(self.debt)
         noun = "endpoint" if count == 1 else "endpoints"
+        components = len(self.vulnerable_components)
+        if components and not count:
+            noun = "component" if components == 1 else "components"
+            return f"Post-quantum readiness of {self.group}: migrate {components} {noun}"[:255]
+        if components:
+            extra = "component" if components == 1 else "components"
+            return f"Post-quantum readiness of {self.group}: migrate {count} {noun} and {components} {extra}"[:255]
         return f"Post-quantum readiness of {self.group}: migrate {count} {noun}"[:255]
 
     def evidence(self) -> dict[str, Any]:
@@ -163,24 +195,35 @@ class ReadinessGroup:
     def _evidence(self, cap: int) -> dict[str, Any]:
         debt = self.debt
         unknowns = self.unknowns
+        data = self._readiness(debt, unknowns, cap)
+        vulnerable = self.vulnerable_components
+        if self.components:
+            data["components"] = [c.as_dict() for c in vulnerable[:cap]]
+            data["components_total"] = len(self.components)
+            data["components_vulnerable"] = len(vulnerable)
+            data["component_sources"] = sorted({c.source for c in self.components})
+        hosts = {e.host for e in debt} | {c.asset_ref for c in vulnerable}
         return {
-            "pqc_readiness": {
-                "group": self.group,
-                "severity": self.severity,
-                "endpoints": [e.as_dict() for e in debt[:cap]],
-                "endpoints_total": len(debt),
-                "classical_kex": sum(1 for e in debt if CLASSICAL_KEX in e.issues),
-                "legacy_tls": sum(1 for e in debt if LEGACY_TLS in e.issues),
-                "cert_debt": sum(1 for e in debt if CERT_DEBT in e.issues),
-                "unknown": [
-                    {"endpoint": e.key, "reason": "the source did not state the key exchange"} for e in unknowns[:cap]
-                ],
-                "unknown_total": len(unknowns),
-                "fingerprint": self.fingerprint,
-            },
-            "hostnames": sorted({e.host for e in debt})[:cap],
+            "pqc_readiness": data,
+            "hostnames": sorted(hosts)[:cap],
             "quantum_vulnerable": True,
             "case_fix": {"key": case_key(self.group), "kind": "migrate_cryptography", "title": self.title()},
+        }
+
+    def _readiness(self, debt: list[Endpoint], unknowns: list[Endpoint], cap: int) -> dict[str, Any]:
+        return {
+            "group": self.group,
+            "severity": self.severity,
+            "endpoints": [e.as_dict() for e in debt[:cap]],
+            "endpoints_total": len(debt),
+            "classical_kex": sum(1 for e in debt if CLASSICAL_KEX in e.issues),
+            "legacy_tls": sum(1 for e in debt if LEGACY_TLS in e.issues),
+            "cert_debt": sum(1 for e in debt if CERT_DEBT in e.issues),
+            "unknown": [
+                {"endpoint": e.key, "reason": "the source did not state the key exchange"} for e in unknowns[:cap]
+            ],
+            "unknown_total": len(unknowns),
+            "fingerprint": self.fingerprint,
         }
 
 
@@ -220,11 +263,14 @@ def rollup(
     postures: Mapping[str, Mapping[str, TlsPosture]],
     groups: Mapping[str, str],
     measured: Mapping[str, str] | None = None,
+    components: Mapping[str, Iterable[CryptoComponent]] | None = None,
 ) -> dict[str, ReadinessGroup]:
     """One :class:`ReadinessGroup` per group of the reading (pure).
 
     *postures*: host to ``{port key: posture}``; *groups*: host to its group; *measured*:
-    endpoint key (``host:port``) to the measured key exchange class, which wins.
+    endpoint key (``host:port``) to the measured key exchange class, which wins; *components*:
+    host to the cryptographic components an inventory states on it (#3976), joined to the host's
+    group (a host with components and no TLS reading is grouped the same way).
     """
     measured = measured or {}
     out: dict[str, ReadinessGroup] = {}
@@ -236,4 +282,18 @@ def rollup(
             issues = issues_of(posture, kex)
             entry = out.setdefault(group, ReadinessGroup(group))
             entry.endpoints.append(Endpoint(host, port, kex or posture.kex_class, issues, measured=kex is not None))
+    for host in sorted(components or {}):
+        items = inventory.unique((components or {})[host])
+        if items:
+            group = groups.get(host) or UNGROUPED
+            out.setdefault(group, ReadinessGroup(group)).components.extend(items)
     return out
+
+
+#: Name tokens of a key exchange (as opposed to a signature or certificate key).
+_KEX_TOKENS = ("ecdh", "ecdhe", "dh", "dhe", "x25519", "x448", "kex", "diffie", "diffiehellman", "curve25519")
+
+
+def _is_key_exchange(name: str) -> bool:
+    tokens = [t for t in "".join(c if c.isalnum() else " " for c in name.lower()).split() if t]
+    return any(t in _KEX_TOKENS or t.startswith(("ecdh", "diffiehellman", "curve25519")) for t in tokens)
