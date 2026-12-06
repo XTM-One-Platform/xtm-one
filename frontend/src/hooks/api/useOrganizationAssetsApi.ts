@@ -232,9 +232,12 @@ export function useAssetFacets(query: { q?: string; filters?: Partial<Record<Ass
   });
 }
 
-/** One canonical asset with its field origins, its records and a page of its software. */
-export function useCanonicalAsset(id: string | undefined, software: { offset: number; limit: number }) {
-  const qs = pageQuery({ software_offset: software.offset, software_limit: software.limit });
+/**
+ * One canonical asset with its field origins, its records and a page of its software; `q` (#4040) narrows the
+ * software to the rows whose vendor, product, version or purl holds it, and the total counts the matches.
+ */
+export function useCanonicalAsset(id: string | undefined, software: { offset: number; limit: number; q?: string }) {
+  const qs = pageQuery({ software_offset: software.offset, software_limit: software.limit, software_q: software.q?.trim() });
   return useQuery<CanonicalAssetDetail>({
     queryKey: [...KEY, "detail", id, qs],
     queryFn: () => api.get(`/organization-context/assets/${id}?${qs}`),
@@ -298,37 +301,6 @@ export function useImportAssetSbom(assetId: string | undefined) {
       return api.postForm(`/organization-context/assets/${assetId}/sbom`, form);
     },
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: KEY }),
-  });
-}
-
-/** What the asset page's Add software writes (#4025): a hand-typed software picked by id, or a new one typed by vendor and product. */
-export type SoftwareAttachInput = { version: string } & ({ softwareId: string } | { vendor: string; product: string });
-
-/**
- * Attach a hand-typed software to an asset at a version (`POST /software/{id}/installations`, administrators);
- * a new software is typed first (`POST /software`). Empty version is `unknown`. The asset's software reads again.
- */
-export function useAttachAssetSoftware(assetId: string | undefined) {
-  const qc = useQueryClient();
-  return useMutation<{ software_id: string; version: string; added: boolean }, Error, SoftwareAttachInput>({
-    mutationFn: async (input) => {
-      const softwareId =
-        "softwareId" in input
-          ? input.softwareId
-          : (await api.post<{ id: string }>("/organization-context/software", { vendor: input.vendor, product: input.product })).id;
-      return api.post(`/organization-context/software/${softwareId}/installations`, { asset_id: assetId, version: input.version });
-    },
-    onSettled: () => invalidateAssets(qc),
-  });
-}
-
-/** Remove a hand attachment of a software from an asset, at one version (`DELETE /software/{id}/installations/{asset_id}`). */
-export function useDetachAssetSoftware(assetId: string | undefined) {
-  const qc = useQueryClient();
-  return useMutation<void, Error, { softwareId: string; version: string }>({
-    mutationFn: ({ softwareId, version }) =>
-      api.delete(`/organization-context/software/${softwareId}/installations/${assetId}?${new URLSearchParams({ version })}`),
-    onSettled: () => invalidateAssets(qc),
   });
 }
 
