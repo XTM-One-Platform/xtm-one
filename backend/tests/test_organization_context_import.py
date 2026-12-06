@@ -43,6 +43,7 @@ def test_every_section_has_a_field_sources_and_filters():
         "gitlab",
         "wiz",
         "aws",
+        "azure",
     )
 
 

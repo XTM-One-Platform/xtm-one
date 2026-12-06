@@ -57,6 +57,9 @@ export const FILTER_LABELS = {
   // AWS native resources (#3928).
   resource_type: "Resource type",
   regions: "Regions",
+  // Azure native resources (#3928).
+  azure_type: "Resource type",
+  subscriptions: "Subscriptions",
 } as const;
 export type FilterKey = keyof typeof FILTER_LABELS;
 
@@ -136,6 +139,21 @@ const RESOURCE_TYPE_LABELS = {
   bucket: "S3 buckets",
 } as const;
 
+/** The Azure resource types a sync may read (#3928). @i18n-keys */
+const AZURE_TYPE_LABELS = {
+  virtual_machine: "Virtual machines",
+  sql_server: "Azure SQL servers",
+  postgresql: "PostgreSQL servers",
+  mysql: "MySQL servers",
+  cosmos_db: "Cosmos DB accounts",
+  load_balancer: "Load balancers",
+  application_gateway: "Application gateways",
+  app_service: "App Service apps",
+  function_app: "Function apps",
+  aks_cluster: "AKS clusters",
+  storage_account: "Storage accounts",
+} as const;
+
 /** The filters whose values are ids of the source (labels, markings, authors, groups, tags, PIRs, tenant): counted, never printed. */
 const ID_FILTERS: ReadonlySet<string> = new Set(["labels", "markings", "created_by", "creator", "asset_groups", "tags", "pir_ids", "tenant_id"]);
 
@@ -170,6 +188,7 @@ export function filterValueLabel(t: Translate, key: string, value: string): stri
   if (key === "ci_class" && value in CI_CLASS_LABELS) return t(CI_CLASS_LABELS[value as keyof typeof CI_CLASS_LABELS]);
   if (key === "entity_type" && value in ENTITY_TYPE_LABELS) return t(ENTITY_TYPE_LABELS[value as keyof typeof ENTITY_TYPE_LABELS]);
   if (key === "resource_type" && value in RESOURCE_TYPE_LABELS) return t(RESOURCE_TYPE_LABELS[value as keyof typeof RESOURCE_TYPE_LABELS]);
+  if (key === "azure_type" && value in AZURE_TYPE_LABELS) return t(AZURE_TYPE_LABELS[value as keyof typeof AZURE_TYPE_LABELS]);
   if (key === "last_seen_days" && /^\d+$/.test(value)) return t("{count, plural, one {Within # day} other {Within # days}}", { count: Number(value) });
   if (key in SWITCH_VALUE_LABELS) return t(SWITCH_VALUE_LABELS[key as keyof typeof SWITCH_VALUE_LABELS]);
   if (key === "link_supporting_assets") return linkOptionOn({ link_supporting_assets: value }) ? t("On") : t("Off");
