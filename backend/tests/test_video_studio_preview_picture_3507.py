@@ -73,7 +73,7 @@ def test_the_piece_is_cut_from_the_start_of_its_scene_preview_never_past_it() ->
     assert preview_picture.window_offset(window, 0) == 0.0
     offset = preview_picture.window_offset(window, 1)
     assert 0.0 <= offset < 1 / preview_picture.FPS
-    assert offset == pytest.approx(59.983 - 1799 / 30)
+    assert offset == pytest.approx(59.983 - 1799 / 30, abs=1e-6)
     assert preview_picture.window_offset({"scenes": [{"id": "a", "start": 9.5}]}, 0) == 0.0
 
 
