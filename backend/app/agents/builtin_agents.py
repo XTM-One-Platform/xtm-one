@@ -3262,16 +3262,22 @@ CTEM_CONTROL_MEASUREMENT_RULE = (
     "this order: (1) a permanent "
     "control an integration already offers for this kind of asset (a repository with Aikido connected: "
     "enable Aikido scanning on it; an IP or host with a vulnerability scanner such as Tenable, Qualys, "
-    "Rapid7 or Wiz: permanent scanning of the asset in it; a cloud workload with Wiz connected: the "
-    "Wiz scan of its cloud account, whose findings carry the CVE and the installed version; an "
-    "endpoint with an EDR: the policy or "
-    "coverage that measures the control); (2) a recurring OpenAEV scenario at a period below "
+    "Rapid7 or Wiz: permanent scanning of the asset in it; an endpoint with an EDR: the policy or "
+    "coverage that measures the control; a network or web control with a secure web gateway or firewall "
+    "such as Zscaler connected: the gateway policy that blocks the threat's domains, URLs or ports, "
+    "measured by a recurring OpenAEV scenario whose injects reach them through the gateway with "
+    "PREVENTION expectations); (2) a recurring OpenAEV scenario at a period below "
     "evidence_health.max_age_days, on the recurring scenario or asset group already targeting the asset "
     "when one exists: injects with DETECTION or PREVENTION expectations on a technique the control "
     "covers (read from OpenCRQ), or OpenAEV generic vulnerability scanning (CVE output, which OpenCRQ "
     "books); (3) a one-off test only when (1) and (2) are impossible, the decision saying why no "
     "permanent control fits. A port-only scan with no expectation and no CVE output is exposure, never "
-    "the measurement, and never counted as reusable evidence. Several options may be offered, the "
+    "the measurement, and never counted as reusable evidence. A compensating control at the edge (the "
+    "gateway classifies the threat's URLs as a threat, a URL filtering or firewall rule or the blocklist "
+    "blocks them, read with the gateway's tools at decision time) is cited in the decision as 'blocked at "
+    "the edge' with the rule or category that blocks; it lowers the urgency and can be the recommended "
+    "interim remediation, but it is never the measurement OpenCRQ books and never closes the case on its "
+    "own: only an OpenAEV PREVENTION result through the gateway does. Several options may be offered, the "
     "recommended one first; each says whether it is permanent or one-off, what it measures, and what "
     "OpenCRQ will update (the technique test result, or CVE findings) and will not (other controls; "
     "nothing from a port-only scan). Before you recommend, compare what a pass of each option proves "
@@ -3612,7 +3618,8 @@ CTEM_RELEVANCE_WEIGHTS: dict[str, int] = {
     "pir": 15,
     "activity": 10,
 }
-#: The one relevance rule of the threat response seed (#1678): the analyst persona, the
+#: The one relevance rule of the threat response seed (#1678), with its exploitation floor (#3948,
+#: enforced by ``ctem_relevance_score``): the analyst persona, the
 #: orchestrator persona and the prompts below read it word for word. Its PIR half is the floor of
 #: the threat signal run (event field pir_floor_met, services/ctem_trigger_rules.pir_floor_met).
 CTEM_RELEVANCE_RULE = (
@@ -3620,7 +3627,9 @@ CTEM_RELEVANCE_RULE = (
     "relevance_min_score_threat (read live in the organization context, never a remembered value), or when an "
     "organization PIR flags it with a PIR score at or above the prioritization policy's "
     "pir_min_score_threat; a PIR flag below that threshold is one factor of the score, never "
-    "relevance by itself."
+    "relevance by itself. A vulnerability known to be exploited (in CISA KEV or reported exploited in "
+    "the wild) with a confirmed exposure (a running version proven vulnerable) is relevant whatever its "
+    "score: a sector or region with nothing to match never sends it under the bar."
 )
 _LISTEN_ONLY_PROMPT = (
     "This assignment only listens: its filter drops every OpenCTI delivery, the platform records "
