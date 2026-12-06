@@ -20913,6 +20913,7 @@
   "On the fixed version or later": "修正バージョン以降",
   "Cannot be compared": "比較不可",
   "SBOM": "SBOM",
+  "CBOM": "CBOM",
   "Entered by hand": "手入力",
   "{added} added, {updated} updated, {removed} removed": "追加 {added}、更新 {updated}、削除 {removed}",
   "View history": "履歴を表示",
@@ -23438,5 +23439,5 @@
   "Protocol": "プロトコル",
   "Component": "コンポーネント",
   "Quantum": "量子",
-  "{count, plural, one {# component a quantum computer would break} other {# components a quantum computer would break}}": "{count, plural, other {量子コンピューターが破る可能性のあるコンポーネント: #}}"
+  "{count, plural, one {# component a quantum computer would break} other {# components a quantum computer would break}}": "{count, plural, other {量子コンピューターが破る可能性のあるコンポーネント：#}}"
 }
