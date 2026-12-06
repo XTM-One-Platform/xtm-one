@@ -450,6 +450,9 @@ sets the memberships that source owns to that answer at every import or sync run
 the member source with that id, so it lands on the merged asset whatever source created it; one no record holds
 is counted on the group (`unresolved_members`, "not in the inventory"), never dropped silently.
 `members_synced_at` is the last whole read. A group absent from the answer keeps its memberships.
+An OpenAEV `assets` import or sync reads the same memberships and writes them after its own records, so a
+record it creates joins the groups already in the inventory in the same run, whatever the order of the two
+syncs; a failed member read there keeps the stored memberships and never fails the assets run.
 
 The other group sources (`organization_context_groups`, #1556) answer members in their own asset ids, so
 they bind to the asset records the same source wrote: Microsoft Intune (Entra security groups holding Intune

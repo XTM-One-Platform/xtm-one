@@ -1314,6 +1314,30 @@ async def _openaev_group_members(
     return list(dict.fromkeys(m for ids in by_group.values() for m in ids)), None
 
 
+async def _openaev_group_memberships(base_url: str, headers: dict[str, Any], read: ReadResult) -> None:
+    """Carry every OpenAEV group's members on an assets read, so the records it creates join their groups (#4028).
+
+    The ``asset_groups`` sync binds a member to the OpenAEV record holding its id; a record the
+    ``assets`` sync creates after it (a later run, a host OpenAEV re-created) stayed out of its
+    groups until the next groups run. The assets read answers the members too, and
+    :func:`apply_record_import` writes them once its records exist, whatever the order of the two
+    syncs. Only the groups already in the inventory are touched (:func:`sync_group_members` keys on
+    them). A failed member read keeps the stored memberships and never fails the assets sync.
+    """
+    groups = await _openaev_search(base_url, headers, "/api/asset_groups/search", None)
+    ids = [str(g.get("asset_group_id") or "") for g in groups.rows if isinstance(g, dict)]
+    ids = [i for i in ids if i]
+    if groups.error or groups.truncated or not ids:
+        if groups.error:
+            logger.warning("OpenAEV assets import: group memberships not read: %s", groups.error)
+        return
+    members, err = await _openaev_members_by_group(base_url, headers, ids)
+    if err:
+        logger.warning("OpenAEV assets import: group memberships not read: %s", err)
+        return
+    read.members, read.members_source = members, "openaev"
+
+
 async def _read_openaev(
     db: AsyncSession, user_id: str, section: str, filters: dict[str, Any], batch_type: str
 ) -> ReadResult:
@@ -1340,7 +1364,10 @@ async def _read_openaev(
             endpoints_only=bool(_values(filters, "platform")),
         )
         read.rows = [r for r in (openaev_asset(a, batch_type) for a in read.rows) if r]
-        if read.error or not _reads_ai_targets(filters, batch_type):
+        if read.error:
+            return read
+        await _openaev_group_memberships(base_url, headers, read)
+        if not _reads_ai_targets(filters, batch_type):
             return read
         # #1501: OpenAEV's AI targets are assets too; an assets sync keeps them (and never drops them as gone).
         targets = await _openaev_search(
@@ -2309,8 +2336,11 @@ async def apply_record_import(db: AsyncSession, plan: ImportPlan, *, actor: str)
                 db, plan.organization_id, plan.section, plan.remove_refs, origin=origin, actor=actor
             )
         )
-    if plan.section == "asset_groups" and plan.members and plan.members_source:
+    rows_changed = count
+    if plan.section in RECORD_SECTIONS and plan.members and plan.members_source:
         # #1556: the source's memberships, after its group rows exist; a hand membership is never touched.
+        # #4028: an assets import carries them too, written after its records exist, so a record the
+        # assets sync creates joins its groups in the same run whatever the order of the two syncs.
         synced = await records.sync_group_members(
             db,
             plan.organization_id,
@@ -2320,7 +2350,7 @@ async def apply_record_import(db: AsyncSession, plan: ImportPlan, *, actor: str)
             sync_id=plan.sync_id,
         )
         count += synced.added + synced.removed
-    if plan.section == "assets" and count:
+    if plan.section == "assets" and rows_changed:
         # #3929: a runZero asset no other source knows is a path 7 drift (runzero:sync, off by default).
         from app.services import ctem_runzero_unknown_assets
 
