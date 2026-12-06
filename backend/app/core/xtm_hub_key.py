@@ -14,6 +14,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import re
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -36,16 +37,35 @@ PLATFORM_IDENTIFIER = "xtmone"
 
 #: The HTTP header an assertion travels in.
 ASSERTION_HEADER = "XTM-Hub-Platform-Assertion"
+#: The ``typ`` of every assertion's header: it names what the JWT is for, so a
+#: JWT made for another use is never taken for an assertion.
+ASSERTION_TYPE = "xtm-hub-platform+jwt"
 #: The ``aud`` of every assertion: a constant, not a URL, because the URL a
 #: platform reaches the Hub on differs between deployments.
 ASSERTION_AUDIENCE = "xtm-hub"
-#: How long an assertion lives; the Hub refuses one signed for longer.
-ASSERTION_TTL = timedelta(minutes=5)
+#: How long an assertion lives: one call, its ``jti`` single-use on the Hub.
+ASSERTION_TTL = timedelta(seconds=60)
 
 #: The key version an instance starts at (``PlatformSettings.xtm_hub_key_version``).
 DEFAULT_KEY_VERSION = XTM_HUB_DEFAULT_KEY_VERSION
 
 _LABEL = "xtmone:xtm-hub:platform-assertion"
+
+#: The characters of a request path (RFC 3986 ``path-abempty``); no ``?``, ``#`` or ``\``.
+_REQUEST_PATH_RE = re.compile(r"/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*")
+#: Percent-encodings the Hub could read as another path than the one signed: ``/``, ``\`` and ``.``.
+_AMBIGUOUS_ESCAPE_RE = re.compile(r"%(?:2f|5c|2e)", re.IGNORECASE)
+
+
+def _is_request_path(htu: str) -> bool:
+    r"""Whether *htu* is a plain request path: the exact string the Hub compares, with nothing to normalise.
+
+    A leading ``//`` names a host, and a ``.`` or ``..`` segment or an
+    encoded ``/``, ``\`` or ``.`` is a path two readers can resolve differently.
+    """
+    if not _REQUEST_PATH_RE.fullmatch(htu) or htu.startswith("//") or _AMBIGUOUS_ESCAPE_RE.search(htu):
+        return False
+    return not any(segment in (".", "..") for segment in htu.split("/"))
 
 
 class XtmHubKeyUnavailableError(RuntimeError):
@@ -76,13 +96,20 @@ class XtmHubKey:
             "use": "sig",
         }
 
-    def sign_assertion(self, platform_id: uuid.UUID | str) -> str:
+    def sign_assertion(self, platform_id: uuid.UUID | str, *, htu: str | None = None) -> str:
         """A fresh assertion for one Hub call, as *platform_id*.
 
-        Header ``{alg: EdDSA, kid, typ: JWT}``; claims ``iss`` (the platform
-        id), ``aud`` (``xtm-hub``), ``iat``, ``exp`` (``iat`` + 5 minutes), a
-        unique ``jti`` the Hub refuses to see twice, and ``identifier``.
+        Header ``{alg: EdDSA, kid, typ: xtm-hub-platform+jwt}``; claims ``iss``
+        (the platform id), ``aud`` (``xtm-hub``), ``iat``, ``exp`` (``iat`` +
+        60 seconds), a unique ``jti`` the Hub refuses to see twice, and
+        ``identifier``. *htu*, for a download only, is the request path the
+        assertion is good for: a path, never a host or a query string.
         """
+        if htu is not None and not _is_request_path(htu):
+            raise ValueError(
+                "An assertion's htu is a request path: /..., without a host, a query, a fragment, "
+                "a backslash, a dot segment or an encoded slash"
+            )
         now = datetime.now(UTC).replace(microsecond=0)
         payload: dict[str, Any] = {
             "iss": str(platform_id),
@@ -92,11 +119,13 @@ class XtmHubKey:
             "jti": str(uuid.uuid4()),
             "identifier": PLATFORM_IDENTIFIER,
         }
+        if htu is not None:
+            payload["htu"] = htu
         return jwt.encode(
             payload,
             self._private_key,
             algorithm="EdDSA",
-            headers={"kid": self.kid, "typ": "JWT"},
+            headers={"kid": self.kid, "typ": ASSERTION_TYPE},
         )
 
 
