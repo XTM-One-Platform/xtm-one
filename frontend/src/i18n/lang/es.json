@@ -21475,6 +21475,8 @@
   "Network gear": "Equipos de red",
   "Off: each endpoint's installed applications are read.": "Desactivado: se leen las aplicaciones instaladas de cada equipo.",
   "Tanium's installed applications with their versions. On: endpoints only, faster.": "Las aplicaciones instaladas según Tanium, con sus versiones. Activado: solo los equipos, más rápido.",
+  "Off: the technologies Wiz detected on each workload are read.": "Desactivado: se leen las tecnologías que Wiz detectó en cada carga de trabajo.",
+  "The technologies Wiz detected on each cloud workload, with their versions when Wiz gives one. On: workloads only, faster.": "Las tecnologías que Wiz detectó en cada carga de trabajo en la nube, con su versión cuando Wiz la indica. Activado: solo las cargas de trabajo, más rápido.",
   "Only hosts this FQL expression matches. Empty: every host.": "Solo los hosts que coinciden con esta expresión FQL. Vacío: todos los hosts.",
   "A Falcon Query Language filter on the host fields, such as tags:'SensorGroupingTags/Finance'.": "Un filtro Falcon Query Language sobre los campos del host, como tags:'SensorGroupingTags/Finance'.",
   "The CMDB class to read. Default: Computers.": "La clase de la CMDB que se lee. Por defecto: Equipos.",
