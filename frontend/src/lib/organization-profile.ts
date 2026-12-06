@@ -643,6 +643,7 @@ export const IMPORT_SOURCE_NAMES: Record<string, string> = {
   wiz: "Wiz",
   aws: "AWS",
   azure: "Microsoft Azure",
+  runzero: "runZero",
 };
 
 /**
@@ -661,6 +662,7 @@ export const IMPORT_SOURCE_PROVIDER: Record<string, string> = {
   wiz: "wiz",
   aws: "aws_security",
   azure: "azure_cloud",
+  runzero: "runzero",
 };
 
 /**
@@ -715,6 +717,7 @@ export const IMPORT_SOURCE_CATEGORY: Record<string, ImportSourceCategory> = {
   wiz: "cloud",
   aws: "cloud",
   azure: "cloud",
+  runzero: "cmdb",
 };
 
 /** The category of a source, "other" for one that declares none. */

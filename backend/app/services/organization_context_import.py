@@ -72,6 +72,7 @@ Source = Literal[
     "wiz",
     "aws",
     "azure",
+    "runzero",
 ]
 
 #: section -> the platforms that can feed it, in the order the dialog lists them.
@@ -89,6 +90,8 @@ SECTION_SOURCES: dict[str, tuple[str, ...]] = {
         "wiz",
         "aws",
         "azure",
+        # #3929: runZero asset discovery (unmanaged hosts, network gear, OT).
+        "runzero",
     ),
     # #1556: Intune (Entra device groups), Tanium computer groups, Falcon host groups, ServiceNow services;
     # #3925: Wiz projects; #3928: the AWS account, the Azure subscriptions.
@@ -138,6 +141,8 @@ SOURCE_FILTERS: dict[tuple[str, str], tuple[str, ...]] = {
     ("assets", "aws"): ("resource_type", "regions"),
     # Azure native resources (#3928): Resource Graph over the reachable subscriptions.
     ("assets", "azure"): ("azure_type", "subscriptions"),
+    # runZero discovered assets (#3929): the console's search syntax and a last-seen window.
+    ("assets", "runzero"): ("search", "last_seen_days"),
     ("asset_groups", "openaev"): ("tags", "search"),
     ("asset_groups", "intune"): ("search",),
     ("asset_groups", "tanium"): ("search",),
@@ -1106,6 +1111,16 @@ async def source_statuses(db: AsyncSession, *, user_id: uuid.UUID) -> dict[str, 
         logger.warning("Organization import: azure status unreadable: %s", format_exception_message(exc))
         available, reason, code = False, "unreadable", ""
     statuses[azure.AZURE] = SourceStatus(source=azure.AZURE, available=available, reason=reason, reason_code=code)
+    from app.services import organization_context_runzero as runzero
+
+    try:
+        available, reason, code = await runzero.connection_status(db, str(user_id))
+    except Exception as exc:
+        logger.warning("Organization import: runzero status unreadable: %s", format_exception_message(exc))
+        available, reason, code = False, "unreadable", ""
+    statuses[runzero.RUNZERO] = SourceStatus(
+        source=runzero.RUNZERO, available=available, reason=reason, reason_code=code
+    )
     return statuses
 
 
@@ -1478,6 +1493,25 @@ async def _read_endpoint(db: AsyncSession, user_id: str, source: str, filters: d
     return result
 
 
+async def _read_runzero(db: AsyncSession, user_id: str, filters: dict[str, Any]) -> ReadResult:
+    """Discovered assets from runZero (#3929), read-only with the administrator's integration."""
+    from app.services import organization_context_runzero as runzero
+
+    token, reason = await runzero.credential(db, user_id)
+    if not token:
+        return ReadResult(error=f"{runzero.RUNZERO}: {reason}")
+    read = await runzero.read_assets(token, filters, limit=READ_ALL)
+    result = ReadResult(total=read.total, truncated=read.truncated, error=read.error)
+    if read.error:
+        return result
+    for row in read.rows:
+        try:
+            result.rows.append(AssetEntry.model_validate(row))
+        except ValueError as exc:  # one bad asset never stops the others
+            logger.info("Organization import: runzero asset %s refused: %s", row.get("external_id"), exc)
+    return result
+
+
 async def _read_wiz(db: AsyncSession, user_id: str, filters: dict[str, Any]) -> ReadResult:
     """Cloud workloads and their technologies from the Wiz Security Graph (#3925), read-only."""
     from app.services import organization_context_wiz as wiz
@@ -1658,6 +1692,8 @@ async def read_source(
             return await _read_aws(db, str(user_id), filters)
         if source == "azure":
             return await _read_azure(db, str(user_id), filters)
+        if source == "runzero":
+            return await _read_runzero(db, str(user_id), filters)
         return await _read_opencrq(db, str(user_id), filters)
     except Exception as exc:  # a platform that fails is reported, never guessed
         logger.warning("Organization import: %s unreadable: %s", source, format_exception_message(exc))
@@ -1904,6 +1940,12 @@ def _azure_options() -> FilterOptions:
     return FilterOptions(options={key: [_option(v) for v in values] for key, values in FILTER_VALUES.items()})
 
 
+def _runzero_options() -> FilterOptions:
+    from app.services.organization_context_runzero import FILTER_VALUES
+
+    return FilterOptions(options={key: [_option(v) for v in values] for key, values in FILTER_VALUES.items()})
+
+
 def _microsoft_options(source: str) -> FilterOptions:
     return FilterOptions(
         options={key: [_option(v) for v in values] for key, values in MICROSOFT_FILTER_VALUES[source].items()}
@@ -1933,6 +1975,8 @@ async def filter_options(db: AsyncSession, *, user_id: uuid.UUID, section: str, 
             return _aws_options()
         if source == "azure":
             return _azure_options()
+        if source == "runzero":
+            return _runzero_options()
         return await _opencrq_options(db, str(user_id))
     except Exception as exc:  # the dialog still opens: the filters say why they are empty
         logger.warning("Organization import: %s options unreadable: %s", source, format_exception_message(exc))

@@ -194,6 +194,9 @@ const MAPPING_NOTES = {
   azureTags: "The resource type, region, subscription, resource group and the resource's Azure tags",
   azureKey: "The Azure resource ID, the key Wiz gives the same resource",
   azureSoftware: "The database engine with its version",
+  runzeroName: "The first name runZero found, else the first IP address",
+  runzeroTaxonomy: "The runZero asset type: server, desktop, laptop, virtual machine, network device, printer, camera or OT device",
+  runzeroTags: "The runZero type, the site and the asset's runZero tags",
 } as const;
 
 /** One profile field: the source attribute(s) it reads, and the fallback when the source gives none. */
@@ -376,6 +379,20 @@ const MAPPINGS: Record<string, { fields: ProfileField[]; rows: MappingRow[] }> =
       { to: "fqdn", from: ["fullyQualifiedDomainName", "defaultHostName", "fqdn"] },
       { to: "os_family", from: ["osDisk.osType"] },
       { to: "software", from: ["version"], note: "azureSoftware" },
+    ],
+  },
+  "assets:runzero": {
+    fields: DEVICE_FIELDS,
+    rows: [
+      { to: "name", from: ["names", "addresses"], note: "runzeroName" },
+      { to: "type", from: ["type"], note: "runzeroTaxonomy" },
+      { to: "tags", from: ["type", "site_name", "tags"], note: "runzeroTags" },
+      { to: "external_id", from: ["id"] },
+      { to: "hostname", from: ["names"] },
+      { to: "fqdn", from: ["names"] },
+      { to: "os_family", from: ["os"] },
+      { to: "os_version", from: ["os_version"] },
+      { to: "last_seen", from: ["last_seen"] },
     ],
   },
   "assets:aws": {
