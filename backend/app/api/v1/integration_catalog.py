@@ -32,6 +32,8 @@ from app.integrations.providers.aikido.webhooks import EVENT_TYPES as AIKIDO_EVE
 from app.integrations.providers.aikido.webhooks import TRIGGER_EVENTS as AIKIDO_TRIGGER_EVENTS
 from app.integrations.providers.airwallex.webhooks import EVENT_TYPES as AIRWALLEX_EVENT_TYPES
 from app.integrations.providers.airwallex.webhooks import TRIGGER_EVENTS as AIRWALLEX_TRIGGER_EVENTS
+from app.integrations.providers.learnworlds.webhooks import EVENT_TYPES as LEARNWORLDS_EVENT_TYPES
+from app.integrations.providers.learnworlds.webhooks import TRIGGER_EVENTS as LEARNWORLDS_TRIGGER_EVENTS
 from app.integrations.providers.rydoo.webhooks import EVENT_TYPES as RYDOO_EVENT_TYPES
 from app.integrations.providers.rydoo.webhooks import TRIGGER_EVENTS as RYDOO_TRIGGER_EVENTS
 from app.integrations.providers.spendesk.webhooks import EVENT_TYPES as SPENDESK_EVENT_TYPES
@@ -221,6 +223,19 @@ _WORKRAMP_EVENT_DESCRIPTION = (
     "Triggers on this WorkRamp webhook event. Create a webhook subscription in WorkRamp for the webhook URL "
     "shown below, followed by ?token= and the integration's webhook token. Without it, schedule the "
     "get_workramp_content_summary tool instead."
+)
+#: The filter keys of every LearnWorlds webhook event.
+_LEARNWORLDS_FILTER_KEYS: dict[str, str] = {
+    "type": "The LearnWorlds event type (enrolledFreeCourse, courseCompleted, awardedCertificate...)",
+    "school_id": "The LearnWorlds school that sent the event",
+    "data.user.email": "The email of the user the event is about",
+    "data.course.id": "The course the event is about (enrolment, completion, certificate)",
+}
+#: The one description of every LearnWorlds webhook event in the trigger picker.
+_LEARNWORLDS_EVENT_DESCRIPTION = (
+    "Triggers on this LearnWorlds webhook event. In the school's settings, open Developers > Webhooks, add the "
+    "webhook URL shown below for the event, and paste the school's webhook signature in the integration's "
+    "'Webhook signature' field: a delivery without it is refused."
 )
 #: The label of each Wordsmith event type in the trigger picker.
 _WORDSMITH_EVENT_LABELS: dict[str, str] = {
@@ -5434,13 +5449,26 @@ PROVIDER_CATALOG = {
             "LearnWorlds online school (LMS): courses with their sections, bundles, subscription plans, users "
             "and tags, enrolments per user and per course, progress and completion, certificates, payments and "
             "course analytics, plus a per-course summary (status, dates, enrolments, completions, sales); user, "
-            "tag and enrolment writes are gated like every integration write"
+            "tag and enrolment writes are gated like every integration write, and webhook triggers"
         ),
         "logo": "/logos/learnworlds.svg",
         "category": "integration",
         "integration_category": "business_operations",
         # Training and people development: the HR & People type (no LMS type yet).
         "integration_types": ["hr"],
+        # Each assignment gets its own URL; the receiver checks the school's
+        # signature header on it as on the integration URL.
+        "supports_assignment_webhooks": True,
+        "available_events": [
+            {
+                "event": LEARNWORLDS_TRIGGER_EVENTS[event],
+                "label": label,
+                "description": _LEARNWORLDS_EVENT_DESCRIPTION,
+                "mechanism": "webhook",
+                "filter_keys": _LEARNWORLDS_FILTER_KEYS,
+            }
+            for event, label in LEARNWORLDS_EVENT_TYPES.items()
+        ],
         # OAuth2 client credentials (or an access token): the secret is the stored secret.
         "auth_type": "api_key",
         "supported_auth_types": ["api_key"],
@@ -5449,6 +5477,7 @@ PROVIDER_CATALOG = {
             "school_url": "School URL (https://your-school.learnworlds.com or the school's own domain)",
             "client_id": "API client ID (Lw-Client)",
             "credential_type": "Secret type",
+            "webhook_signature_secret": "Webhook signature (Settings > Developers > Webhooks; needed for webhook triggers)",
         },
         "extra_field_options": {
             "credential_type": [
@@ -5464,6 +5493,7 @@ PROVIDER_CATALOG = {
                 "Copy the school's API URL host into 'School URL', the client ID into 'API client ID (Lw-Client)'.",
                 "Paste the client secret in the 'API key' field and keep the secret type 'Client secret', or generate an access token there, paste it in 'API key' and pick 'Access token generated in the school'.",
                 "Click 'Test Connection': it signs in and counts the school's courses, and names the failing part (school URL, client ID, secret or plan).",
+                "Optional, for webhook triggers: in the school, open Settings > Developers > Webhooks, copy the webhook signature into 'Webhook signature', then add a webhook for each event with the webhook URL shown below. A delivery without that signature, or with no signature configured, is refused.",
             ],
             "permissions": [
                 {

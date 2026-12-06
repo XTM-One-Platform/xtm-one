@@ -356,6 +356,11 @@ async def test_validate_names_the_credential_once_on_a_refusal(monkeypatch):
 def test_catalog_entry_and_dispatcher():
     entry = PROVIDER_CATALOG["learnworlds"]
     assert entry["logo"] == "/logos/learnworlds.svg"
-    assert set(entry["extra_fields"]) == {"school_url", "client_id", "credential_type"}
+    assert set(entry["extra_fields"]) == {  # type: ignore[index]
+        "school_url",
+        "client_id",
+        "credential_type",
+        "webhook_signature_secret",
+    }
     assert PROVIDER_TOOLS["learnworlds"] is learnworlds.build_tools
     assert parse_learnworlds_token(build_dummy_token("learnworlds")).missing() == []
