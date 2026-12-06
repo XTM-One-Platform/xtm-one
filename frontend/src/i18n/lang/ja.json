@@ -21119,6 +21119,7 @@
   "The two records are kept apart": "2つのレコードは分けたままになります",
   "The records were not split": "レコードは分割されませんでした",
   "No open case on this asset.": "この資産に未解決のケースはありません。",
+  "Cryptography": "暗号",
   "Primary assets it supports": "支えている主要資産",
   "No primary asset names this asset.": "この資産を指定している主要資産はありません。",
   "SBOM file": "SBOMファイル",
@@ -23412,5 +23413,14 @@
   "Chrome: no ECDSA P-256 certificate authority": "Chrome：ECDSA P-256 認証局を使用しない",
   "NIST IR 8547: quantum-vulnerable algorithms deprecated": "NIST IR 8547：量子脆弱なアルゴリズムの非推奨",
   "CNSA 2.0: quantum-resistant key exchange": "CNSA 2.0：耐量子鍵交換",
-  "NIST IR 8547: quantum-vulnerable algorithms disallowed": "NIST IR 8547：量子脆弱なアルゴリズムの禁止"
+  "NIST IR 8547: quantum-vulnerable algorithms disallowed": "NIST IR 8547：量子脆弱なアルゴリズムの禁止",
+  "No cryptographic component known on this asset yet.": "この資産で把握されている暗号コンポーネントはまだありません。",
+  "Quantum-vulnerable": "量子脆弱",
+  "Quantum-safe": "量子耐性",
+  "Algorithm": "アルゴリズム",
+  "Certificate": "証明書",
+  "Protocol": "プロトコル",
+  "Component": "コンポーネント",
+  "Quantum": "量子",
+  "{count, plural, one {# component a quantum computer would break} other {# components a quantum computer would break}}": "{count, plural, other {量子コンピューターが破る可能性のあるコンポーネント: #}}"
 }
