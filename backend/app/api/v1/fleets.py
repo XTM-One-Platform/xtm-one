@@ -174,6 +174,7 @@ from app.models.general_assistant_config import clamp_max_iterations
 from app.models.user import User
 from app.models.workspace import Workspace
 from app.services.audit import log_audit
+from app.services.capabilities import require_capability
 from app.services.delegation import list_delegations
 from app.services.fleet_autonomy import (
     effective_level,
@@ -482,7 +483,12 @@ async def list_fleets(
     return await _respond(db, user, fleets, user_group_ids)
 
 
-@router.post("", response_model=FleetResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    dependencies=[Depends(require_capability("fleets.create"))],
+    response_model=FleetResponse,
+    status_code=status.HTTP_201_CREATED,
+)
 async def create_fleet_endpoint(
     body: FleetCreate,
     request: Request,
@@ -799,7 +805,12 @@ async def list_fleet_members(
     return await _member_responses(db, user, fleet, await fleet_members(db, fleet.id), user_group_ids)
 
 
-@router.post("/{fleet_id}/members", response_model=FleetMemberResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/{fleet_id}/members",
+    dependencies=[Depends(require_capability("fleets.create"))],
+    response_model=FleetMemberResponse,
+    status_code=status.HTTP_201_CREATED,
+)
 async def add_fleet_member(
     fleet_id: str,
     body: FleetMemberCreate,
@@ -1406,7 +1417,11 @@ async def draft_member_instruction_endpoint(
     return FleetMemberInstructionDraftResponse(text=draft.text, truncated=draft.truncated)
 
 
-@router.post("/{fleet_id}/members/bulk", response_model=list[FleetMemberResponse])
+@router.post(
+    "/{fleet_id}/members/bulk",
+    dependencies=[Depends(require_capability("fleets.create"))],
+    response_model=list[FleetMemberResponse],
+)
 async def bulk_update_fleet_members(
     fleet_id: str,
     body: FleetMembersBulkUpdate,
@@ -1636,7 +1651,12 @@ async def transfer_fleet_endpoint(
     )
 
 
-@router.post("/{fleet_id}/fork", response_model=FleetForkResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/{fleet_id}/fork",
+    dependencies=[Depends(require_capability("fleets.create"))],
+    response_model=FleetForkResponse,
+    status_code=status.HTTP_201_CREATED,
+)
 async def fork_fleet_endpoint(
     fleet_id: str,
     body: FleetFork,
@@ -2618,7 +2638,9 @@ async def restore_fleet_documentation_version_endpoint(
     return await _documentation_response(db, user, fleet)
 
 
-@router.post("/apply", response_model=FleetSpecPlanResponse)
+@router.post(
+    "/apply", dependencies=[Depends(require_capability("fleets.create"))], response_model=FleetSpecPlanResponse
+)
 async def apply_fleet_spec_endpoint(
     body: FleetSpecApply,
     request: Request,

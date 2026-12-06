@@ -1038,4 +1038,8 @@ def build_flow_builder_tool(
         ),
     ]
     guard_flow_builder(db, executor)
+    # Roles (#4093): a creating tool is refused to an acting person without its capability.
+    from app.services.capabilities import guard_tool_capabilities
+
+    guard_tool_capabilities(executor, user_id)
     return definitions, executor

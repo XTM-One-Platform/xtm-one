@@ -158,6 +158,7 @@ from app.models.integration import Integration
 from app.models.oauth_default import OAuthDefault
 from app.models.user import User
 from app.services.audit import log_audit
+from app.services.capabilities import require_capability
 from app.services.declared_integrations import declared_refusal
 from app.services.email import is_email_configured
 from app.services.hitl_whitelist import platform_approval_by_provider
@@ -1310,6 +1311,7 @@ async def validate_integration_bundle(
 
 @router.post(
     "/admin/import",
+    dependencies=[Depends(require_capability("integrations.create"))],
     response_model=IntegrationBundleImportResponse,
 )
 async def import_integration_bundle(
@@ -1989,7 +1991,10 @@ def _validate_a2a_federation_config(
 
 
 @router.post(
-    "", response_model=IntegrationResponse, status_code=status.HTTP_201_CREATED
+    "",
+    dependencies=[Depends(require_capability("integrations.create"))],
+    response_model=IntegrationResponse,
+    status_code=status.HTTP_201_CREATED,
 )
 async def create_integration(
     body: CreateIntegrationRequest,

@@ -1393,6 +1393,12 @@ async def add_catalog_item_to_account(
     from app.core.utils import fit_copy_name, text_column_error
 
     uid = _catalog_entity_uuid(entity_type, entity_id, _ADD_NOT_FOUND)
+    # Roles (#4093): a catalog copy is a creation like any other.
+    from app.services.capabilities import ensure_capability
+
+    needed = {"agents": "agents.create", "mcp-servers": "integrations.create", "custom-tools": "integrations.create"}
+    if entity_type in needed:
+        await ensure_capability(db, user, needed[entity_type], path=f"catalog add {entity_type}")
     config = body or AgentSetupConfig()
     # The installer's own name for the copy is kept as typed, so one its column
     # cannot hold is refused rather than shortened.

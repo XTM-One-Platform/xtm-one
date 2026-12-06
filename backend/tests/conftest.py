@@ -569,6 +569,23 @@ def _no_group_disables_ai():
 
 
 @pytest.fixture(autouse=True)
+def _no_role_narrows_capabilities():
+    """Answer "no role narrows anything" for every test, without a read (#4093).
+
+    ``services/capabilities`` caches whether any role is narrower than every
+    capability, and every creation route and builder tool asks it, so a test
+    whose session is a stand-in would otherwise meet an unexpected ``execute``
+    (the same reason as ``_no_group_disables_ai``). The tests OF the feature
+    drop the cache themselves.
+    """
+    from app.services import capabilities
+
+    capabilities._cache = (False, capabilities.ALL_CAPABILITIES, float("inf"))
+    yield
+    capabilities.invalidate_cache()
+
+
+@pytest.fixture(autouse=True)
 def _reset_preview_lane_read():
     """Drop the preview lane's workers read and the figure fits around every test: kept process-wide, a
     test that patches what they read would otherwise see the last one's."""

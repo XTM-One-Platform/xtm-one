@@ -76,6 +76,7 @@ from app.models.custom_tool import CustomTool
 from app.models.custom_tool_source import CustomToolSource
 from app.models.user import User
 from app.services.audit import log_audit
+from app.services.capabilities import require_capability
 from app.services.custom_tool_code_generation import (
     CodeGenerationError,
     ToolParameter,
@@ -212,7 +213,12 @@ async def list_custom_tools(
     ]
 
 
-@router.post("", response_model=CustomToolResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    dependencies=[Depends(require_capability("integrations.create"))],
+    response_model=CustomToolResponse,
+    status_code=status.HTTP_201_CREATED,
+)
 async def create_custom_tool(
     body: CustomToolCreate,
     request: Request,
@@ -947,7 +953,10 @@ async def export_custom_tool(
 
 
 @router.post(
-    "/import", response_model=CustomToolResponse, status_code=status.HTTP_201_CREATED
+    "/import",
+    dependencies=[Depends(require_capability("integrations.create"))],
+    response_model=CustomToolResponse,
+    status_code=status.HTTP_201_CREATED,
 )
 async def import_custom_tool(
     body: ImportCustomToolRequest,
