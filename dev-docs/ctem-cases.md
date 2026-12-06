@@ -446,7 +446,9 @@ failed case read. Versions compare with `ctem_fixed_version.compare_versions`.
 
 ### 4.2quater Affected assets on the case read
 
-The case read also carries `affected_assets` (`ctem_case_versions.assets_for_case`):
+The case read also carries `affected_assets` (`ctem_case_versions.assets_for_case`; #4039: each row's
+`in_inventory` says the inventory holds an asset of that name, resolved by name to exactly one asset with its
+`asset_id`, whatever it runs, and `product_read` says the inventory reads the case's product on it):
 one row per asset the caller's visible issues name (restricted rows and signal
 rows add none), names folded on case and spaces, with `issue_count`,
 `open_issue_count`, `kev` and `max_cvss`, the most exposed first, at most 500
@@ -1564,10 +1566,11 @@ An open evidence request (`update_ctem_case evidence_request`, the fact scoping 
 
 The scheduled CTEM passes never run on the assignment scheduler's tick: a signal backlog there held every schedule and made `*/15` fires miss their slots. `services/ctem_background_passes.py` runs them in their own background task, started by `main.py`:
 
-- **Passes, in order.** Case expiry, the recheck of signals left `new` with the failed software reads, the signal inbox, the paced opening, the case sweep (profile recheck, sweep, catch-up, decision groups), the dropped case catch-up (#4021), the cases recompute, attack surface, evidence health, inventory evaluation, ticketing sync. Each keeps its own cadence slot (`recheck_new_due`, `paced_pass_due`, `sweep_due`, `sync_due`, the profile cadences) and its intake-paused rule (#2528).
+- **Passes, in order.** Case expiry, the recheck of signals left `new` with the failed software reads, the signal inbox, the paced opening, the case sweep (catch-up first since #4049, then profile recheck, sweep, decision groups), the dropped case catch-up (#4021), the cases recompute, attack surface, evidence health, inventory evaluation, ticketing sync. Each keeps its own cadence slot (`recheck_new_due`, `paced_pass_due`, `sweep_due`, `sync_due`, the profile cadences) and its intake-paused rule (#2528).
 - **One replica at a time.** A cycle runs every `LOOP_SECONDS` (60 s) under the Redis lock `ctem:background-passes:lock`; a process that does not take it skips the cycle. Without Redis the cycle runs (every pass is idempotent).
 - **A deadline per pass.** Each pass gets `PASS_BUDGET_SECONDS` (20 s) as a `time.monotonic()` deadline. The batch loops read it before every row (`ctem_scope_gate_store._decide_again`, `ctem_signal_inbox.drain`, `ctem_case_loop.open_waiting`): past it they stop, commit what was done and leave the rest (the inbox gives the attempt of an unreached row back and counts it `deferred`). A pass still running past the deadline and `PASS_GRACE_SECONDS` is cancelled, its open transaction rolled back, and the next pass runs.
-- **Visibility.** A cycle longer than `CYCLE_WARNING_SECONDS` logs one warning naming its slowest pass; the scheduler tick marks each of its remaining steps (`3a-quater ...`), so its overrun warning names the step that ran long.
+- **A cancelled case sweep keeps no slot (#4049).** The case sweep takes its cadence slot `ctem:cases:sweep` (`SET NX EX sweep_seconds()`, hourly) before any work; it runs `catch_up()` first, in its own session, so a recheck and sweep that spend the budget on a large backlog never starve it. A sweep cancelled past its budget or failing gives the slot back (`ctem_case_loop.release_sweep_slot`, a `DEL`), so the next cycle (60 s later) runs it again; only a completed sweep holds the slot for the cadence (`SLOT_RELEASING_PASSES`). Every other pass keeps its slot on a cancellation and resumes at its next due run.
+- **Visibility.** A cancelled pass logs one warning naming the pass and what the cancellation left (`cancel_note`: the slot given back, or the rest waiting for its next due run), and is counted per pass for an hour in Redis (`ctem:pass-cancelled:<pass>`, `cancelled_passes`): `get_fleet_health` answers it as the `ctem_pass_cancelled` finding for a fleet with a case automation (#4049). A cycle longer than `CYCLE_WARNING_SECONDS` logs one warning naming its slowest pass; the scheduler tick marks each of its remaining steps (`3a-quater ...`), so its overrun warning names the step that ran long.
 
 ### Demo cases (#3475)
 

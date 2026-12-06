@@ -37,7 +37,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import String, cast, func, or_, select
+from sqlalchemy import String, and_, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.organization_asset import (
@@ -1087,8 +1087,13 @@ async def get_asset(
     *,
     software_offset: int = 0,
     software_limit: int = 100,
+    software_q: str = "",
 ) -> dict[str, Any] | None:
-    """One asset with its fields and their origins, its source records and a page of its software."""
+    """One asset with its fields and their origins, its source records and a page of its software.
+
+    ``software_q`` (#4040): a case-insensitive substring on vendor, product, version or purl narrows the
+    software page, and ``software.total`` counts the matches.
+    """
     asset = (
         await db.execute(
             select(OrganizationAsset).where(
@@ -1111,6 +1116,22 @@ async def get_asset(
     )
     limit, offset = _limit(software_limit), max(0, int(software_offset or 0))
     soft_where = OrganizationAssetSoftware.asset_id == asset.id
+    needle = (software_q or "").strip().lower()
+    if needle:
+        soft_where = and_(
+            soft_where,
+            or_(
+                *(
+                    func.lower(func.coalesce(column, "")).contains(needle, autoescape=True)
+                    for column in (
+                        OrganizationAssetSoftware.vendor,
+                        OrganizationAssetSoftware.product,
+                        OrganizationAssetSoftware.version,
+                        OrganizationAssetSoftware.purl,
+                    )
+                )
+            ),
+        )
     soft_total = (
         await db.execute(select(func.count()).select_from(OrganizationAssetSoftware).where(soft_where))
     ).scalar() or 0

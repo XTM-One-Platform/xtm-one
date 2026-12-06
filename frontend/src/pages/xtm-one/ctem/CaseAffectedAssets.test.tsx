@@ -66,6 +66,29 @@ describe("CaseAffectedAssets (#1176 slice 3b)", () => {
     expect(within(db).queryByRole("link")).toBeNull();
   });
 
+  it("opens an inventory asset that does not run the case's product and says the product is not seen there (#4039)", () => {
+    draw({
+      version_source: "inventory",
+      asset_count: 3,
+      more_assets: 0,
+      assets: [
+        { name: "laptop-01", issue_count: 1, open_issue_count: 1, kev: false, max_cvss: null, in_inventory: true, product_read: true, asset_id: "a1", versions: ["26.10.0"], status: "below_fixed" },
+        { name: "OpenCTI-Platform/opencti", issue_count: 1, open_issue_count: 1, kev: false, max_cvss: null, in_inventory: true, product_read: false, asset_id: "a2" },
+        { name: "ghost-01", issue_count: 1, open_issue_count: 1, kev: false, max_cvss: null, in_inventory: false, product_read: false },
+      ],
+    });
+    const rows = screen.getAllByTestId("ctem-case-affected-asset-row");
+    const row = (name: string) => rows.find((r) => within(r).queryByText(name))!;
+    expect(within(row("laptop-01")).getByText("26.10.0")).toBeInTheDocument();
+    const repo = row("OpenCTI-Platform/opencti");
+    expect(within(repo).getByRole("link").getAttribute("href")).toBe("/ctem/inventory/assets/a2");
+    expect(within(repo).getByText("Product not seen on this asset")).toBeInTheDocument();
+    expect(within(repo).queryByText("Not in the inventory")).toBeNull();
+    const ghost = row("ghost-01");
+    expect(within(ghost).getByText("Not in the inventory")).toBeInTheDocument();
+    expect(within(ghost).queryByRole("link")).toBeNull();
+  });
+
   it("keeps the routed inventory row to one tab stop, the source marks included (UX r1 B1 on #1361)", () => {
     draw(FROM_INVENTORY);
     const rows = screen.getAllByTestId("ctem-case-affected-asset-row");

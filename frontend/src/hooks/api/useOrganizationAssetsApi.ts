@@ -232,9 +232,12 @@ export function useAssetFacets(query: { q?: string; filters?: Partial<Record<Ass
   });
 }
 
-/** One canonical asset with its field origins, its records and a page of its software. */
-export function useCanonicalAsset(id: string | undefined, software: { offset: number; limit: number }) {
-  const qs = pageQuery({ software_offset: software.offset, software_limit: software.limit });
+/**
+ * One canonical asset with its field origins, its records and a page of its software; `q` (#4040) narrows the
+ * software to the rows whose vendor, product, version or purl holds it, and the total counts the matches.
+ */
+export function useCanonicalAsset(id: string | undefined, software: { offset: number; limit: number; q?: string }) {
+  const qs = pageQuery({ software_offset: software.offset, software_limit: software.limit, software_q: software.q?.trim() });
   return useQuery<CanonicalAssetDetail>({
     queryKey: [...KEY, "detail", id, qs],
     queryFn: () => api.get(`/organization-context/assets/${id}?${qs}`),
