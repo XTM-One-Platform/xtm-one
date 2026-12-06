@@ -15,7 +15,7 @@ pure (no I/O) and tested on recorded answers.
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from app.core.utils import format_exception_message
 from app.services.organization_context_microsoft import (
@@ -25,6 +25,9 @@ from app.services.organization_context_microsoft import (
     _text,
     has_credential,
 )
+
+if TYPE_CHECKING:
+    from app.services.organization_context_groups import GroupRead
 
 logger = logging.getLogger(__name__)
 
@@ -204,7 +207,7 @@ async def connection_status(db: Any, user_id: str) -> tuple[bool, str, str]:
 # ── Reading (I/O) ─────────────────────────────────────────────────────
 
 
-async def read_groups(token: str, filters: dict[str, Any], *, limit: int, client: Any = None) -> Any:
+async def read_groups(token: str, filters: dict[str, Any], *, limit: int, client: Any = None) -> GroupRead:
     """The cloud accounts the key reaches as asset groups, their resources as members (#3929)."""
     from app.services.organization_context_groups import MAX_MEMBERS_PER_GROUP, GroupRead, matches_search
 
