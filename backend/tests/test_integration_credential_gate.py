@@ -276,8 +276,12 @@ PRIVATE_RESOLVERS: dict[str, set[str]] = {
         # CTEM scanner sync (#3927 S2): each connected integration of a vulnerability
         # scanner provider that the signal sources drawer keeps on (<provider>:sync),
         # for its owner (integration.user_id); the token only reads the scanner's
-        # vulnerability export (read_tenable).
+        # vulnerability findings (read_tenable, read_qualys, read_rapid7).
         "services/ctem_scanner_findings.py",
+        # CTEM crypto inventory sync (#3976 S4a): each connected Wiz or CrowdStrike integration
+        # the signal sources drawer keeps on (<provider>:sync), for its owner (integration.user_id);
+        # the token only reads certificates, keys and external assets (read_wiz, read_crowdstrike).
+        "services/ctem_crypto_sync.py",
         # CTEM Wiz findings pass (#3925 S3b): the first connected Wiz integration not
         # taken off the source, for its owner (integration.user_id); the token only
         # reads the open and resolved vulnerability findings (read-only GraphQL).

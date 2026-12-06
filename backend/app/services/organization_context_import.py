@@ -75,6 +75,8 @@ Source = Literal[
     "runzero",
     "gcp",
     "tenable",
+    "qualys",
+    "rapid7",
 ]
 
 #: section -> the platforms that can feed it, in the order the dialog lists them.
@@ -96,9 +98,12 @@ SECTION_SOURCES: dict[str, tuple[str, ...]] = {
         "runzero",
         "gcp",
         "tenable",
+        "qualys",
+        "rapid7",
     ),
     # #1556: Intune (Entra device groups), Tanium computer groups, Falcon host groups, ServiceNow services;
-    # #3925: Wiz projects; #3928: the AWS account, the Azure subscriptions, the Google Cloud projects, Tenable tags.
+    # #3925: Wiz projects; #3928: the AWS account, the Azure subscriptions, the Google Cloud projects, Tenable, Qualys and
+    # InsightVM tags.
     "asset_groups": (
         "openaev",
         "intune",
@@ -110,6 +115,8 @@ SECTION_SOURCES: dict[str, tuple[str, ...]] = {
         "azure",
         "gcp",
         "tenable",
+        "qualys",
+        "rapid7",
     ),
     "software": ("openaev",),
     "primary_assets": ("opencrq",),
@@ -162,6 +169,9 @@ SOURCE_FILTERS: dict[tuple[str, str], tuple[str, ...]] = {
     ("assets", "gcp"): ("gcp_type", "asset_query"),
     # Vulnerability scanner asset lists (#3928 S2): what the scanner sees, with or without its agent.
     ("assets", "tenable"): ("scan_coverage", "last_seen_days", "skip_software"),
+    # Qualys host list and InsightVM assets (#3928 S2b): no installed software in either list.
+    ("assets", "qualys"): ("scan_coverage", "last_seen_days"),
+    ("assets", "rapid7"): ("scan_coverage", "last_seen_days"),
     ("asset_groups", "openaev"): ("tags", "search"),
     ("asset_groups", "intune"): ("search",),
     ("asset_groups", "tanium"): ("search",),
@@ -172,6 +182,8 @@ SOURCE_FILTERS: dict[tuple[str, str], tuple[str, ...]] = {
     ("asset_groups", "azure"): ("search",),
     ("asset_groups", "gcp"): ("search",),
     ("asset_groups", "tenable"): ("search",),
+    ("asset_groups", "qualys"): ("search",),
+    ("asset_groups", "rapid7"): ("search",),
     ("software", "openaev"): ("type",),
     # link_supporting_assets (#1591, on unless "false") is read by the link import, not by the preview;
     # listed so the add and edit dialogs of the Inventory source show its switch (#1754).
@@ -1645,7 +1657,7 @@ async def _read_scanner(db: AsyncSession, user_id: str, source: str, filters: di
     token, reason = await scanners.credential(db, user_id, source)
     if not token:
         return ReadResult(error=f"{source}: {reason}")
-    read = await scanners.read_assets(token, filters, limit=READ_ALL)
+    read = await scanners.read_assets(token, filters, limit=READ_ALL, source=source)
     result = ReadResult(total=read.total, truncated=read.truncated, error=read.error)
     if read.error:
         return result
@@ -1778,7 +1790,7 @@ async def read_source(
             return await _read_runzero(db, str(user_id), filters)
         if source == "gcp":
             return await _read_gcp(db, str(user_id), filters)
-        if source == "tenable":
+        if source in ("tenable", "qualys", "rapid7"):
             return await _read_scanner(db, str(user_id), source, filters)
         return await _read_opencrq(db, str(user_id), filters)
     except Exception as exc:  # a platform that fails is reported, never guessed
@@ -2077,7 +2089,7 @@ async def filter_options(db: AsyncSession, *, user_id: uuid.UUID, section: str, 
             return _runzero_options()
         if source == "gcp":
             return _gcp_options()
-        if source == "tenable":
+        if source in ("tenable", "qualys", "rapid7"):
             return _scanner_options(source)
         return await _opencrq_options(db, str(user_id))
     except Exception as exc:  # the dialog still opens: the filters say why they are empty
@@ -2219,6 +2231,11 @@ async def apply_record_import(db: AsyncSession, plan: ImportPlan, *, actor: str)
             sync_id=plan.sync_id,
         )
         count += synced.added + synced.removed
+    if plan.section == "assets" and count:
+        # #3929: a runZero asset no other source knows is a path 7 drift (runzero:sync, off by default).
+        from app.services import ctem_runzero_unknown_assets
+
+        await ctem_runzero_unknown_assets.evaluate(db, plan.organization_id)
     return count
 
 
