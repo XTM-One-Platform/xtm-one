@@ -170,6 +170,20 @@ async def test_tool_guard_refuses_and_lets_through(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_tool_refusal_opens_no_session_while_no_role_narrows(monkeypatch):
+    """Steady state: a builder tool call costs no session (the builder tools refuse
+    bad arguments before opening one, and that contract holds with the guard)."""
+    from app.core import database
+
+    def _factory():
+        raise AssertionError("the guard opened a database session")
+
+    monkeypatch.setattr(database, "async_session", _factory)
+    caps._cache = (False, caps.ALL_CAPABILITIES, float("inf"))
+    assert await caps.tool_refusal(str(uuid.uuid4()), "agents.create", "create_agent") is None
+
+
+@pytest.mark.asyncio
 async def test_share_refusal_without_a_bound_person():
     from app.llm import provider_access
 

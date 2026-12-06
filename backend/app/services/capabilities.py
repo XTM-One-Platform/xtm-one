@@ -93,6 +93,12 @@ def unknown_capabilities(values: Iterable[object] | None) -> list[str]:
     return sorted({str(v) for v in values or ()} - ALL_CAPABILITIES)
 
 
+def _cached_unrestricted() -> bool:
+    """Whether the cached state already says no role narrows anything (no read, no session)."""
+    cached = _cache
+    return cached is not None and cached[2] > time.monotonic() and not cached[0]
+
+
 async def _platform_state(db: AsyncSession) -> tuple[bool, frozenset[str]]:
     """(whether any role is narrower than every capability, the default role's capabilities)."""
     global _cache
@@ -225,6 +231,9 @@ def require_capability(capability: str) -> Callable[..., Awaitable[None]]:
 
 async def tool_refusal(user_id: object, capability: str, tool_name: str) -> str | None:
     """Why the tool *tool_name* is refused to *user_id* (``None`` when allowed). Own session."""
+    if _cached_unrestricted():
+        # Steady state: no role is narrowed, so no session is opened per tool call.
+        return None
     from app.core.database import async_session
 
     async with async_session() as db:
