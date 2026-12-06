@@ -177,6 +177,10 @@ class PreviousPass:
 #: deleted: the next pass that sees the host raises it again once, without the provider-date
 #: check (the provider saw it before the previous pass by definition), then drops the mark.
 REARM_NEW_HOST = "rearm:new_host"
+#: The reason of a new-host drift a baseline row raises again (#4026): the host WAS seen by an earlier
+#: pass (it is in the baseline), so the wording of a pass's own new host ("nor seen by an earlier pass")
+#: would be false; it says only what holds, and names no purge or re-raise (#2815).
+REARM_NEW_HOST_REASON = "a host on the attack surface the inventory does not declare"
 
 
 @dataclass(frozen=True)
@@ -1401,7 +1405,7 @@ def held_findings(row: Baseline, declared: dict[str, Any]) -> list[Finding]:
                     Finding(
                         "surface_drift",
                         row.host,
-                        "a host neither declared nor seen by an earlier pass",
+                        REARM_NEW_HOST_REASON,
                         "new_host",
                         {**base, "baseline": "absent"},
                     )
@@ -1516,9 +1520,7 @@ def baseline_drift(row: Baseline, declared: dict[str, Any], domains: list[str], 
         evidence["ips"] = [row.ip]
     if row.dns_target:
         evidence["dns_target"] = row.dns_target
-    return Finding(
-        "surface_drift", row.host, "a host neither declared nor seen by an earlier pass", "new_host", evidence
-    )
+    return Finding("surface_drift", row.host, REARM_NEW_HOST_REASON, "new_host", evidence)
 
 
 #: Hosts a pass record names per list (#3079): the counts stay whole, the names are capped.
