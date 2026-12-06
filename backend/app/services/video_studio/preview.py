@@ -594,6 +594,12 @@ async def _soundtrack(
     stream = dataclasses.replace(
         inputs, stream=True, clips=_clip_lines(plan), voice_windows=tuple(plan.voice_windows())
     )
+    # A mix made on another worker is ready here too: it is fetched from the store before the plan answers, so a plan
+    # served by another pod never says `making` for a mix that exists (the one-stream player dropped the film to the
+    # compositor mid-play on such an answer, then took it back: the preview repeated and stalled, #3507).
+    for each in (inputs, stream):
+        if not each.empty:
+            await _fetch_made(each.digest())
     try:
         answer = None if inputs.empty else _soundtrack_answer(inputs, user)
         # The stream is mixed only once the soundtrack the player plays today is ready: both mixes at once on one
@@ -603,6 +609,16 @@ async def _soundtrack(
     except RuntimeError:  # no running loop: a synchronous caller plans without the soundtrack
         return None, None
     return answer, streamed
+
+
+async def _fetch_made(digest: str) -> None:
+    """Bring the mix kept under *digest* to this worker's disk when another worker made it; nothing when it is here,
+    being made here, known to fail, or not made anywhere yet."""
+    from app.services.video_studio import preview_soundtrack
+
+    if preview_soundtrack.state(digest) != preview_soundtrack.MAKING or preview_soundtrack.making(digest):
+        return
+    await preview_soundtrack.served(digest)
 
 
 def _soundtrack_answer(inputs: Any, user: User, *, start: bool = True) -> dict[str, Any]:

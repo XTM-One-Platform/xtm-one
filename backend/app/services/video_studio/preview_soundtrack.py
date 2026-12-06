@@ -185,6 +185,11 @@ def failure(digest: str) -> str | None:
     return _FAILED.get(digest)
 
 
+def making(digest: str) -> bool:
+    """Whether this worker is making the soundtrack under *digest* now."""
+    return digest in _MAKING
+
+
 def warm(inputs: Inputs) -> str:
     """Start making the soundtrack of *inputs* now, in the background: its digest. Nothing starts when it is on this
     worker's disk, being made or known to fail."""
