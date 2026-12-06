@@ -38,8 +38,28 @@ const STREAM_AUDIO_TYPE = 'audio/mp4; codecs="mp4a.40.2"';
 const STREAM_AHEAD_S = 30;
 /** Output seconds kept behind the playhead; older media is removed from the buffers. */
 const STREAM_BEHIND_S = 30;
-/** Bytes of the sound fetched per request (byte ranges), so the first second plays without the whole track. */
+/**
+ * Bytes of the sound appended at a time, all read from ONE request: the first second plays without the whole track,
+ * and the bytes never come from two answers. With one byte-range request per chunk the live player failed its append
+ * (`CHUNK_DEMUXER_ERROR_APPEND_FAILED`, #3507 replay of 6 Dec 2026) while the same chunks appended in order did not:
+ * one read in order leaves no splice between answers, restarts or aborts to get wrong.
+ */
 const SOUND_CHUNK_BYTES = 256 * 1024;
+/**
+ * Seconds a piece's own first frame may sit past the time it plays at: the encoder's first timestamp and its
+ * composition offset put it about two frames late, which left a hole at every scene join (#3507). A larger shift is
+ * not a late frame but another piece's range, and is left as it is.
+ */
+const PIECE_SHIFT_MAX_S = 0.5;
+/** A shift under this is a piece that starts where it plays. */
+const PIECE_SHIFT_MIN_S = 0.005;
+/**
+ * Seconds the append window reaches past a piece's ends: float rounding never drops its first frame (a keyframe: the
+ * whole first second would go with it) nor its last one. Less than half a frame, so no frame of a neighbour fits.
+ */
+const PIECE_EDGE_S = 0.01;
+/** Seconds of the sound's start that still count as under the playhead (the encoder's priming). */
+const SOUND_START_SLACK_S = 0.25;
 
 /** The one stream the plan answers, once every piece of its picture and its sound are made. */
 export interface OneStream {
@@ -130,7 +150,25 @@ export function rangesHold(buffered: TimeRanges, from: number, to: number): bool
  */
 export function soundRestart(buffered: TimeRanges, t: number, soundAt: number, soundDone: boolean): boolean {
   if (soundAt === 0) return false;
-  return buffered.length === 0 ? soundDone : buffered.start(0) > t + 0.05;
+  // A track whose first sample sits a few hundredths in (the encoder's priming) is not evicted: restarting on it read
+  // the first chunk again and again and never reached the picture.
+  return buffered.length === 0 ? soundDone : buffered.start(0) > t + SOUND_START_SLACK_S;
+}
+
+/**
+ * How late the piece appended at `from` (to `to`) landed: the start of the buffered range that holds its middle,
+ * minus `from` (0 when it starts where it plays, or when that range began before it: it joined the piece before).
+ * The player re-appends a late piece earlier by that much, so the joins have no hole (#3507).
+ */
+export function pieceShift(buffered: TimeRanges, from: number, to: number): number {
+  const probe = from + Math.min(0.25, (to - from) / 2);
+  for (let i = 0; i < buffered.length; i += 1) {
+    if (buffered.start(i) <= probe && buffered.end(i) >= probe) {
+      const shift = buffered.start(i) - from;
+      return shift > PIECE_SHIFT_MIN_S && shift < PIECE_SHIFT_MAX_S ? shift : 0;
+    }
+  }
+  return 0;
 }
 
 /**
@@ -146,6 +184,10 @@ class OneStreamPlayer {
   private appended = new Set<number>();
   private soundAt = 0;
   private soundSize: number | null = null;
+  /** The one read of the sound in progress (null: none; the next append starts one at its first byte). */
+  private soundReader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+  /** How late the pieces land, learnt on the first one appended: every piece is cut the same way. */
+  private shift = 0;
   private busy = false;
   private closed = false;
   private aborter = new AbortController();
@@ -199,6 +241,7 @@ class OneStreamPlayer {
       // The sound under the playhead was evicted: read the track again from its start (its init segment first). A read
       // stopped mid-box leaves the parser waiting for the rest; abort() resets it (only an open source allows it).
       if (this.source.readyState === "open" && !soundDone) audio.abort();
+      this.stopSoundRead();
       this.soundAt = 0;
     }
     if (soundAhead && (this.soundSize === null || this.soundAt < this.soundSize)) {
@@ -223,25 +266,60 @@ class OneStreamPlayer {
     if (!response.ok) throw new Error(`piece ${index}: ${response.status}`);
     const bytes = await response.arrayBuffer();
     if (this.closed) return;
-    buffer.timestampOffset = piece.from;
-    // The piece ends where the next one starts: a frame past it never covers the next piece's first.
-    buffer.appendWindowStart = 0;
-    buffer.appendWindowEnd = piece.to;
-    buffer.appendWindowStart = piece.from;
-    await this.append(buffer, bytes);
+    await this.placePiece(buffer, piece, bytes, this.shift);
+    // A piece that landed late is put back where it plays: its first frame at `from`, so no hole before it.
+    const late = pieceShift(buffer.buffered, piece.from, piece.to);
+    if (late > 0 && !this.closed) {
+      this.shift += late;
+      // Its frames all start before `to`; the next piece's first frame (a keyframe) starts at `to` and stays.
+      await this.remove(buffer, Math.max(0, piece.from - PIECE_EDGE_S), piece.to - PIECE_EDGE_S);
+      if (this.closed) return;
+      await this.placePiece(buffer, piece, bytes, this.shift);
+    }
     this.appended.add(index);
   }
 
-  private async appendSound(buffer: SourceBuffer): Promise<void> {
-    const end = this.soundAt + SOUND_CHUNK_BYTES - 1;
-    const response = await fetch(this.stream.sound.url, { headers: { Range: `bytes=${this.soundAt}-${end}` }, signal: this.aborter.signal });
-    if (!response.ok) throw new Error(`sound: ${response.status}`);
-    const total = response.headers.get("Content-Range")?.split("/")[1];
-    const bytes = await response.arrayBuffer();
-    if (this.closed) return;
-    this.soundSize = total && total !== "*" ? Number(total) : response.status === 200 ? bytes.byteLength : this.soundSize;
+  private async placePiece(buffer: SourceBuffer, piece: OneStream["pieces"][number], bytes: ArrayBuffer, shift: number): Promise<void> {
+    buffer.timestampOffset = piece.from - shift;
+    // The piece ends where the next one starts: a frame past it never covers the next piece's first.
+    buffer.appendWindowStart = 0;
+    buffer.appendWindowEnd = piece.to + PIECE_EDGE_S;
+    buffer.appendWindowStart = Math.max(0, piece.from - PIECE_EDGE_S);
     await this.append(buffer, bytes);
-    this.soundAt += bytes.byteLength;
+  }
+
+  private async appendSound(buffer: SourceBuffer): Promise<void> {
+    if (!this.soundReader) {
+      const response = await fetch(this.stream.sound.url, { signal: this.aborter.signal });
+      if (!response.ok || !response.body) throw new Error(`sound: ${response.status}`);
+      if (this.closed) return;
+      this.soundReader = response.body.getReader();
+    }
+    const reader = this.soundReader;
+    const parts: Uint8Array[] = [];
+    let size = 0;
+    let done = false;
+    while (size < SOUND_CHUNK_BYTES) {
+      const read = await reader.read();
+      if (read.done) {
+        done = true;
+        break;
+      }
+      parts.push(read.value);
+      size += read.value.byteLength;
+    }
+    if (this.closed || this.soundReader !== reader) return;
+    if (size > 0) await this.append(buffer, joinBytes(parts, size));
+    this.soundAt += size;
+    if (done) {
+      this.soundReader = null;
+      this.soundSize = this.soundAt;
+    }
+  }
+
+  private stopSoundRead(): void {
+    void this.soundReader?.cancel().catch(() => undefined);
+    this.soundReader = null;
   }
 
   private async evict(video: SourceBuffer, audio: SourceBuffer, t: number): Promise<void> {
@@ -276,7 +354,9 @@ class OneStreamPlayer {
       const failed = () => {
         buffer.removeEventListener("updateend", done);
         buffer.removeEventListener("error", failed);
-        reject(new Error("source buffer error"));
+        // Which buffer and where: a retest tells the sound from the picture, and the bytes read so far (#3507).
+        const which = buffer === this.audio ? `the sound at byte ${this.soundAt}` : `the picture (${this.appended.size} pieces in)`;
+        reject(new Error(`source buffer error on ${which}`));
       };
       buffer.addEventListener("updateend", done);
       buffer.addEventListener("error", failed);
@@ -291,9 +371,21 @@ class OneStreamPlayer {
 
   close(): void {
     this.closed = true;
+    this.stopSoundRead();
     this.aborter.abort();
     URL.revokeObjectURL(this.url);
   }
+}
+
+/** The bytes of `parts` in one buffer, `size` bytes long. */
+function joinBytes(parts: Uint8Array[], size: number): ArrayBuffer {
+  const out = new Uint8Array(size);
+  let at = 0;
+  for (const part of parts) {
+    out.set(part, at);
+    at += part.byteLength;
+  }
+  return out.buffer;
 }
 
 /** How often the one stream's read-ahead and buffered range are read, playing or paused. */
