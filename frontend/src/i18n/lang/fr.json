@@ -23422,6 +23422,6 @@
   "Kubernetes cluster, node, container (a deployment, stateful set or daemon set) or container image": "Cluster Kubernetes, nœud, conteneur (un deployment, un stateful set ou un daemon set) ou image de conteneur",
   "Internet-facing when a LoadBalancer or NodePort service, or one with external IPs, selects the workload's pods, or the node has an external IP": "Exposé sur Internet quand un service LoadBalancer ou NodePort, ou un service avec des IP externes, sélectionne les pods de la charge de travail, ou quand le nœud a une IP externe",
   "The resource kind, the namespace, the cluster and the workload's labels": "Le type de ressource, l’espace de noms, le cluster et les labels de la charge de travail",
-  "The node's cloud instance (AWS, Azure or Google Cloud provider ID), the key the cloud source gives the same machine": "L’instance cloud du nœud (provider ID AWS, Azure ou Google Cloud), la clé que la source cloud donne à la même machine",
+  "The node's Azure or Google Cloud instance, from its provider ID, the key the cloud source gives the same machine. An AWS node keeps its EC2 instance ID as a tag": "L’instance Azure ou Google Cloud du nœud, tirée de son provider ID, la clé que la source cloud donne à la même machine. Un nœud AWS garde l’ID de son instance EC2 en tag",
   "The images each workload runs with their tags, the kubelet and container runtime of each node": "Les images de chaque charge de travail avec leurs tags, le kubelet et le runtime de conteneur de chaque nœud"
 }
