@@ -16653,6 +16653,20 @@ export interface VideoPreviewSoundtrack {
   error: string | null;
 }
 
+/** One piece of the preview's one picture stream (`preview_picture.Range`): a scene's span of the film. */
+export interface VideoPreviewPicturePiece {
+  scene_id: string;
+  /** Output seconds where the piece plays in the film. */
+  from: number;
+  to: number;
+  state: "ready" | "cutting" | "previewing" | "failed";
+  /** What the piece is cut from: the player keeps it while it is the same. */
+  key: string | null;
+  /** Set once the piece is cut; answers byte ranges. */
+  url: string | null;
+  error: string | null;
+}
+
 /** One thing the audience would see go wrong: text covering text, past the frame, shrunk, read too fast. */
 export interface VideoQualityFinding {
   /** The scene's index in the spec as written; null for a scene the template adds. */
@@ -16837,6 +16851,10 @@ export interface VideoPreview {
   music: VideoPreviewMusic | null;
   /** The narrations and the bed mixed as one track (#3507): the editor plays it alone once `ready`. */
   soundtrack?: VideoPreviewSoundtrack | null;
+  /** The same mix with every clip's own sound in it, fragmented (#3507): the one-stream player's sound. */
+  sound_stream?: VideoPreviewSoundtrack | null;
+  /** The film's picture, one silent fragmented MP4 piece per scene (#3507): the one-stream player's picture. */
+  picture?: VideoPreviewPicturePiece[];
   /** Ids of the scenes the template adds (its intro / outro). */
   template_scenes: string[];
   notes: string[];
