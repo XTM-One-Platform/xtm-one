@@ -955,7 +955,7 @@ def build_organization_context_write_tools(
                 "properties": {
                     "organization": {
                         "type": "string",
-                        "description": "The tracked organization whose profile changes (name or id); omit for your own.",
+                        "description": "The tracked organization (name or id); omit for your own.",
                     },
                     "changes": {
                         "type": "array",

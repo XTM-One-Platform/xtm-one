@@ -23430,5 +23430,21 @@
   "Internet-facing when a LoadBalancer or NodePort service, or one with external IPs, selects the workload's pods, or the node has an external IP": "LoadBalancer または NodePort のサービス、あるいは外部 IP を持つサービスがワークロードの Pod を選択する場合、またはノードに外部 IP がある場合はインターネット公開",
   "The resource kind, the namespace, the cluster and the workload's labels": "リソースの種類、名前空間、クラスター、ワークロードのラベル",
   "The node's Azure or Google Cloud instance, from its provider ID, the key the cloud source gives the same machine. An AWS node keeps its EC2 instance ID as a tag": "ノードの Azure または Google Cloud のインスタンス（プロバイダー ID から取得）。クラウドのソースが同じマシンに付けるキー。AWS のノードは EC2 インスタンス ID をタグとして保持",
-  "The images each workload runs with their tags, the kubelet and container runtime of each node": "各ワークロードが実行するイメージとそのタグ、各ノードの kubelet とコンテナーランタイム"
+  "The images each workload runs with their tags, the kubelet and container runtime of each node": "各ワークロードが実行するイメージとそのタグ、各ノードの kubelet とコンテナーランタイム",
+  "Microsoft Entra ID": "Microsoft Entra ID",
+  "Identity type": "ID の種類",
+  "Users without a role": "ロールのないユーザー",
+  "Disabled accounts": "無効なアカウント",
+  "Service principals": "サービス プリンシパル",
+  "App registrations": "アプリの登録",
+  "Only these identities. Empty: users, service principals, app registrations and groups.": "これらの ID のみ。空の場合: ユーザー、サービス プリンシパル、アプリの登録、グループ。",
+  "Users are read when they hold a directory role, unless Users without a role is on. Managed identities are service principals.": "ユーザーはディレクトリ ロールを持つ場合に読み取られます (ロールのないユーザーがオンの場合を除く)。マネージド ID はサービス プリンシパルです。",
+  "Off: only users who hold a directory role are read.": "オフ: ディレクトリ ロールを持つユーザーのみ読み取ります。",
+  "On: every user of the tenant is read, guests included. Personal data: keep it off unless your policy allows it.": "オン: ゲストを含むテナントの全ユーザーを読み取ります。個人データ: ポリシーで許可されない限りオフのままにしてください。",
+  "Off: disabled accounts are left out.": "オフ: 無効なアカウントは除外されます。",
+  "On: disabled users and service principals are read too, marked inactive.": "オン: 無効なユーザーとサービス プリンシパルも読み取り、非アクティブとしてマークします。",
+  "The user principal name of a user, the display name of a service principal, app registration or group": "ユーザーのユーザー プリンシパル名、サービス プリンシパル、アプリの登録、グループの表示名",
+  "Identity: user account, service account, non-human identity (a managed identity or an app registration) or group": "ID: ユーザー アカウント、サービス アカウント、非人間 ID (マネージド ID またはアプリの登録)、グループ",
+  "Very high for a tenant administration role such as Global Administrator, high for any other directory role or a role-assignable group": "グローバル管理者などのテナント管理ロールは非常に高、その他のディレクトリ ロールまたはロール割り当て可能なグループは高",
+  "The identity type, the directory roles, the user principal name or app ID, guest, and privileged when a role is held": "ID の種類、ディレクトリ ロール、ユーザー プリンシパル名またはアプリ ID、ゲスト、ロールを持つ場合は特権"
 }

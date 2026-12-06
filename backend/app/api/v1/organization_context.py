@@ -2428,6 +2428,7 @@ class ImportRequest(BaseModel):
         "qualys",
         "rapid7",
         "kubernetes",
+        "entra",
     ]
     filters: dict[str, Any] = {}
     #: The asset type of the batch, for a source without a type taxonomy (OpenCTI Systems).
@@ -2513,6 +2514,7 @@ async def list_organization_import_options(
         "qualys",
         "rapid7",
         "kubernetes",
+        "entra",
     ],
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(require_admin),
@@ -2624,6 +2626,7 @@ class OrganizationSyncRequest(BaseModel):
         "qualys",
         "rapid7",
         "kubernetes",
+        "entra",
         "",
     ] = ""
     filters: dict[str, Any] = {}
