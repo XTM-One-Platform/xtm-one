@@ -22204,6 +22204,7 @@
   "The Qualys scanner sync reads a vulnerability on one of your scanned hosts": "The Qualys scanner sync reads a vulnerability on one of your scanned hosts",
   "The Rapid7 InsightVM sync reads a vulnerability on one of your scanned assets": "The Rapid7 InsightVM sync reads a vulnerability on one of your scanned assets",
   "The Entra ID Protection sync reads a high-risk, compromised or leaked account": "The Entra ID Protection sync reads a high-risk, compromised or leaked account",
+  "The Cloudflare crypto sync reads the TLS settings and certificates of your zones": "The Cloudflare crypto sync reads the TLS settings and certificates of your zones",
   "Open the notifier in {platform}": "Open the notifier in {platform}",
   "Open the triggers in {platform}": "Open the triggers in {platform}",
   "Open the playbook in {platform}": "Open the playbook in {platform}",
