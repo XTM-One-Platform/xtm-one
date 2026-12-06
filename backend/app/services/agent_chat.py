@@ -1904,6 +1904,9 @@ async def run_agent_chat(
     # Forwarded verbatim to ``run_agent_loop``: only the web chat
     # turns pass one, so their tool work survives a process that dies.
     on_checkpoint: Callable[[list[ChatMessage]], None] | None = None,
+    # Handed the turn's own scope dict once it is made: a caller that
+    # checkpoints the turn keeps its write contexts with each snapshot (#4036).
+    on_scope: Callable[[dict[str, str]], None] | None = None,
     on_iteration_activity: OnIterationActivityCallback | None = None,
     transfer_chain: list[str] | None = None,
     # Tool calls a human just approved. Exempted from the gate by id so
@@ -2178,6 +2181,8 @@ async def run_agent_chat(
     # the context the runs this turn delegates to inherit (the OpenCTI draft the
     # turn works in, #2688), and every delegation path forwards this dict.
     scope_headers = dict(scope_headers) if scope_headers else {}
+    if on_scope is not None:
+        on_scope(scope_headers)
     # The run's ledger (``run_ledger``): an early exit, before any model
     # call, reports this empty one; the turn's ``finally`` replaces it with the
     # calls its trace recorded, on every exit including a raise.

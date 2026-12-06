@@ -6406,6 +6406,12 @@ async def execute_assignment_run(
             # this one delegates to inherit (the OpenCTI draft the run works in,
             # #2688); its consults, transfers and background tasks forward it.
             _run_scope_headers: dict[str, str] = {}
+            # A resumed run starts in the write context its lost attempt was in
+            # (the OpenCTI draft, #4036), restored before its tools are built.
+            if _run_replay is not None and _run_replay.run_scope:
+                from app.integrations.base import restore_run_scope
+
+                restore_run_scope(_run_scope_headers, _run_replay.run_scope)
             if effective_bindings:
                 try:
                     from app.services.assignment_helpers import resolve_hitl
@@ -8939,6 +8945,8 @@ async def execute_assignment_run(
                     user_id=effective_user_id,
                 )
                 loop_kwargs["on_checkpoint"] = _run_checkpoint.offer
+                # Every snapshot keeps the run's write contexts, for its resume (#4036).
+                _run_checkpoint.run_scope = _run_scope_headers
                 # The run's own build and narrowing, replayed by the loop when a
                 # tool of the run changes an integration it is bound to (#1874).
                 if loop_kwargs["executor"] is not None and _rebuild_integration_tools is not None:
