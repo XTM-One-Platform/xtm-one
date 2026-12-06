@@ -228,6 +228,13 @@ async def read_groups(db: Any, user_id: str, source: str, filters: dict[str, Any
             if not token:
                 return GroupRead(error=f"{source}: {reason}")
             return await prisma.read_groups(token, filters, limit=limit)
+        if source == "runzero":
+            from app.services import organization_context_runzero as runzero
+
+            token, reason = await runzero.credential(db, user_id)
+            if not token:
+                return GroupRead(error=f"{source}: {reason}")
+            return await runzero.read_groups(token, filters, limit=limit)
         if source == "sentinelone":
             from app.services import organization_context_sentinelone as s1
 

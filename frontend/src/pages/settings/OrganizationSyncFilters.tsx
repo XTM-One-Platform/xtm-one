@@ -172,6 +172,17 @@ const PRISMA_FILTER_HELP = {
   },
 } as const;
 
+/**
+ * The runZero words of a shared filter (#3929): runZero fingerprints software from its scans, no agent installed.
+ * @i18n-keys
+ */
+const RUNZERO_FILTER_HELP = {
+  skip_software: {
+    helper: "Off: the software runZero fingerprinted on each asset is read.",
+    info: "The software runZero identified on each asset from its scans, with its version and CPE when it gives one. On: assets only, faster.",
+  },
+} as const;
+
 /** Source -> the filters it words in its own way; any other filter keeps the shared help. */
 const SOURCE_FILTER_HELP: Partial<Record<ImportSourceKey, Partial<Record<FilterKey, { helper: string; info: string }>>>> = {
   wiz: WIZ_FILTER_HELP,
@@ -181,6 +192,7 @@ const SOURCE_FILTER_HELP: Partial<Record<ImportSourceKey, Partial<Record<FilterK
   kubernetes: KUBERNETES_FILTER_HELP,
   okta: OKTA_FILTER_HELP,
   prisma_cloud: PRISMA_FILTER_HELP,
+  runzero: RUNZERO_FILTER_HELP,
 };
 
 /** The filters read from the source as a list of values (a picker, never free text). */

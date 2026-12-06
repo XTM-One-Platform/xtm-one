@@ -23512,5 +23512,8 @@
   "Remove {name} from this asset?": "Remove {name} from this asset?",
   "Remove from this asset": "Remove from this asset",
   "Remove {name} from this asset": "Remove {name} from this asset",
-  "The software entered by hand at this version leaves this asset. The software itself stays in the inventory.": "The software entered by hand at this version leaves this asset. The software itself stays in the inventory."
+  "The software entered by hand at this version leaves this asset. The software itself stays in the inventory.": "The software entered by hand at this version leaves this asset. The software itself stays in the inventory.",
+  "The software runZero fingerprinted on each asset, with its version and CPE": "The software runZero fingerprinted on each asset, with its version and CPE",
+  "Off: the software runZero fingerprinted on each asset is read.": "Off: the software runZero fingerprinted on each asset is read.",
+  "The software runZero identified on each asset from its scans, with its version and CPE when it gives one. On: assets only, faster.": "The software runZero identified on each asset from its scans, with its version and CPE when it gives one. On: assets only, faster."
 }

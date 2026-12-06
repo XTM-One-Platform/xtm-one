@@ -482,6 +482,7 @@ ENDPOINT_SOFTWARE_FORMATS: frozenset[str] = frozenset(
         "tenable",
         "kubernetes",
         "sentinelone",
+        "runzero",
     }
 )
 
