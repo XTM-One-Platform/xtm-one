@@ -23467,5 +23467,5 @@
   "Only resources on these clouds. Empty: every cloud Prisma Cloud scans.": "Only resources on these clouds. Empty: every cloud Prisma Cloud scans.",
   "The cloud Prisma Cloud gives the resource: AWS, Azure, GCP, Alibaba Cloud or OCI.": "The cloud Prisma Cloud gives the resource: AWS, Azure, GCP, Alibaba Cloud or OCI.",
   "Only resources of these cloud accounts. Press Enter after each one. Empty: every account the access key reaches.": "Only resources of these cloud accounts. Press Enter after each one. Empty: every account the access key reaches.",
-  "The cloud account ID or name, as Prisma Cloud lists it under Settings > Providers.": "The cloud account ID or name, as Prisma Cloud lists it under Settings > Providers."
+  "The cloud account ID or name, as the Prisma Cloud console lists its cloud providers.": "The cloud account ID or name, as the Prisma Cloud console lists its cloud providers."
 }

@@ -41,7 +41,10 @@ MAX_PAGES = 20
 TYPE_RULES: tuple[tuple[tuple[str, ...], tuple[str, str]], ...] = (
     (("eks", "aks", "gke", "kubernetes"), ("container_workload", "kubernetes_cluster")),
     (("lambda", "function", "cloud run"), ("container_workload", "serverless_function")),
-    (("ec2 instance", "virtual machine", "compute engine instance", "vm instance", "ecs instance"), ("host", "virtual_machine")),
+    (
+        ("ec2 instance", "virtual machine", "compute engine instance", "vm instance", "ecs instance"),
+        ("host", "virtual_machine"),
+    ),
     (("load balancer", "elb"), ("network_device", "load_balancer")),
     (("bucket", "s3", "storage account", "blob", "oss"), ("cloud_resource", "storage")),
     (("rds", "sql", "database", "dynamodb", "cosmos", "redshift", "bigquery"), ("cloud_resource", "database")),

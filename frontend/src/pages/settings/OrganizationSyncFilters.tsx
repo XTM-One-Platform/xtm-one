@@ -157,7 +157,7 @@ const PRISMA_FILTER_HELP = {
   cloud_platform: { helper: "Only resources on these clouds. Empty: every cloud Prisma Cloud scans.", info: "The cloud Prisma Cloud gives the resource: AWS, Azure, GCP, Alibaba Cloud or OCI." },
   subscription: {
     helper: "Only resources of these cloud accounts. Press Enter after each one. Empty: every account the access key reaches.",
-    info: "The cloud account ID or name, as Prisma Cloud lists it under Settings > Providers.",
+    info: "The cloud account ID or name, as the Prisma Cloud console lists its cloud providers.",
   },
 } as const;
 
