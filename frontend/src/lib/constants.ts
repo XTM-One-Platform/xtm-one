@@ -620,6 +620,7 @@ const INTEGRATION_TYPE_LABEL_KEYS = {
   erp: "ERP",
   finance: "Finance & Treasury",
   expense_management: "Expense Management",
+  learning_management: "Learning Management",
   cpq: "Quoting (CPQ)",
 } as const;
 

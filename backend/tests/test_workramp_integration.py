@@ -190,6 +190,14 @@ async def test_validate_connection_names_a_refused_token(workramp_api: Any) -> N
     ok, message = await workramp.validate_connection(TOKEN)
     assert not ok and "wr-secret-token" not in message
     assert "https://app.eu.workramp.com" in message
+    assert "refused the API token" in message and "region" in message
+
+
+async def test_validate_connection_does_not_call_a_non_auth_failure_a_refusal(workramp_api: Any) -> None:
+    workramp_api({"/api/v1/users": httpx.Response(404, json={"message": "no route"})})
+    ok, message = await workramp.validate_connection(TOKEN)
+    assert not ok and message.startswith("WorkRamp did not answer on ")
+    assert "refused" not in message and "region" not in message and ".." not in message
 
 
 async def test_the_eu_region_calls_the_eu_host(workramp_api: Any) -> None:

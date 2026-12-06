@@ -20351,6 +20351,7 @@
   "Global account closed": "Global account closed",
   "Finance & Treasury": "Finance & Treasury",
   "Expense Management": "Expense Management",
+  "Learning Management": "Learning Management",
   "Quoting (CPQ)": "Quoting (CPQ)",
   "Triggers on this Airwallex webhook event. Add a webhook for it in Airwallex > Settings > Developer > Webhooks, pointing to the webhook URL shown below.": "Triggers on this Airwallex webhook event. Add a webhook for it in Airwallex > Settings > Developer > Webhooks, pointing to the webhook URL shown below.",
   "What you can change on this built-in agent": "What you can change on this built-in agent",

@@ -60,6 +60,13 @@ __all__ = [
 ]
 
 
+def _is_token_refusal(err: str | None) -> bool:
+    """True for the shared 401 / 403 wording of ``safe_request``, never for a timeout or a 5xx."""
+    if not err:
+        return False
+    return f"{PROVIDER} authentication failed" in err or f"{PROVIDER} access denied" in err
+
+
 async def validate_connection(token: str) -> tuple[bool, str]:
     """Test Connection: read one page of users, then the academy when one is set.
 
@@ -71,7 +78,9 @@ async def validate_connection(token: str) -> tuple[bool, str]:
     client = WorkRampClient(creds)
     resp, err = await client.request("GET", "/api/v1/users", "read the users", params={"limit": 1, "page": 1})
     if err or resp is None:
-        reason = (err or "No answer").removeprefix("Error: ")
+        reason = (err or "No answer").removeprefix("Error: ").strip().rstrip(".")
+        if not _is_token_refusal(err):
+            return False, f"{PROVIDER} did not answer on {creds.base_url}: {reason}."
         other = next(host for host in REGION_HOSTS.values() if host != creds.base_url)
         return False, (
             f"{PROVIDER} refused the API token on {creds.base_url}: {reason}. A token is valid on its "
