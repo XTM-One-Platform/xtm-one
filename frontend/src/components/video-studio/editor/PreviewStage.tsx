@@ -84,6 +84,7 @@ import {
   type BedSlot,
 } from "./video-editor-model";
 import { createSkim, usePlayheadTime, useSkimTime, type Playhead, type Skim } from "./playhead";
+import { useOneStream } from "./one-stream";
 import { Chip, Icon, Spinner } from "@filigran/design-system";
 
 /** No buffered range: a store that never holds a time. */
@@ -454,6 +455,23 @@ export function PreviewStage({
   // A new plan landing meanwhile (a poll, a save) changes no clock: the loop reads the sources as they are now.
   const { playing, rate, loop } = transport;
   const ready = !!loaded;
+  // The one stream (#3507 slice 3d-1): once its picture pieces and its sound are made and its video can play, ONE
+  // `<video>` plays the film on the browser's own buffering and the compositor's loop and sounds stand down. While a
+  // piece or the sound is being made, and after a failure, the compositor plays it as before.
+  const stopPlaying = useCallback(() => onTransport({ playing: false }), [onTransport]);
+  const oneStream = useOneStream({
+    preview: preview ?? null,
+    playhead,
+    skim,
+    playing,
+    rate,
+    loop,
+    muted: transport.muted,
+    onEnd: stopPlaying,
+    buffered,
+    onLost: onSourceLost,
+  });
+  const streamLive = oneStream.live;
   const bufferedRef = useRef(buffered);
   bufferedRef.current = buffered;
   // Where the read-ahead starts, in AHEAD_STEP_S steps: the narrations of the next READ_AHEAD_S load, the others
@@ -466,7 +484,7 @@ export function PreviewStage({
   }, [playhead]);
   const [waitingFor, setWaitingFor] = useState<"music" | "media" | null>(null);
   useEffect(() => {
-    if (!compositor || !ready || !playing) return;
+    if (!compositor || !ready || !playing || streamLive) return;
     // Play tries a bed that failed again at once.
     retryBedRef.current();
     const total = () => loadedRef.current?.duration ?? 0;
@@ -695,7 +713,7 @@ export function PreviewStage({
       setWaitingFor(null);
       bufferedRef.current?.set(null);
     };
-  }, [compositor, ready, loop, onTransport, playhead, playing, rate, currentBed, pendingBed, promote]);
+  }, [compositor, ready, loop, onTransport, playhead, playing, rate, currentBed, pendingBed, promote, streamLive]);
 
   return (
     <div
@@ -722,6 +740,18 @@ export function PreviewStage({
           className="pointer-events-none origin-top-left border-0 bg-scrim"
           style={{ width, height, transform: `scale(${scale})` }}
         />
+        {oneStream.url && (
+          // The one stream: shown over the compositor once it plays the film, kept loading under it until then.
+          <video
+            ref={oneStream.attach}
+            src={oneStream.url}
+            playsInline
+            preload="auto"
+            className={cn("pointer-events-none absolute inset-0 h-full w-full bg-scrim object-contain", !streamLive && "invisible")}
+            data-testid="video.editor.oneStream"
+            data-live={streamLive ? "true" : "false"}
+          />
+        )}
         {!loaded && (
           <div className="absolute inset-0 flex items-center justify-center bg-elevation-default">
             <Spinner size="lg" tone="inherit" className="text-accent" label={t_i18n("Loading the preview")} />
@@ -762,7 +792,15 @@ export function PreviewStage({
               </Button>
             </span>
           )}
-          {waitingFor && playing && (
+          {streamLive && oneStream.waiting && playing && (
+            <span
+              className="inline-flex items-center gap-1.5 rounded-sm bg-elevation-default px-2 py-1 content-caption text-default-secondary backdrop-blur"
+              data-testid="video.editor.mediaLoading"
+            >
+              <Spinner size="sm" tone="inherit" /> {t_i18n("Buffering")}
+            </span>
+          )}
+          {!streamLive && waitingFor && playing && (
             <span
               className="inline-flex items-center gap-1.5 rounded-sm bg-elevation-default px-2 py-1 content-caption text-default-secondary backdrop-blur"
               data-testid={waitingFor === "music" ? "video.editor.musicLoading" : "video.editor.mediaLoading"}
@@ -779,7 +817,7 @@ export function PreviewStage({
       )}
       {/* The bed playing and the one a save brought, loading beside it: keyed by URL and try, so the next keeps its
           element (and what it loaded) when it takes over at the playhead. */}
-      {trackUrl && (
+      {trackUrl && !streamLive && (
         <audio
           key={trackUrl}
           ref={(node) => {
@@ -798,7 +836,7 @@ export function PreviewStage({
         />
       )}
       {/* The separate sounds, while the soundtrack is not playing. */}
-      {!trackLive && [bed, nextBed].map((slot) =>
+      {!trackLive && !streamLive && [bed, nextBed].map((slot) =>
         slot ? (
           <BedAudio
             key={`${slot.url}#${slot.tries}`}
@@ -811,7 +849,7 @@ export function PreviewStage({
           />
         ) : null,
       )}
-      {(trackLive ? [] : spoken).map((line) => {
+      {(trackLive || streamLive ? [] : spoken).map((line) => {
         const url = hold(line.key, line.audio_url);
         const near = line.start + line.seconds >= aheadFrom - 1 && line.start <= aheadFrom + AHEAD_STEP_S + READ_AHEAD_S;
         return (
