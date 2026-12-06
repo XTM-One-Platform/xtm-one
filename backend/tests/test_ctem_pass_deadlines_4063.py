@@ -169,7 +169,7 @@ async def test_a_sweep_stopped_at_its_deadline_gives_its_slot_back(monkeypatch: 
     async def release() -> None:
         released.append(True)
 
-    async def no_catch_up() -> int:
+    async def no_catch_up(**_kw: Any) -> int:
         return 0
 
     async def not_paused() -> bool:

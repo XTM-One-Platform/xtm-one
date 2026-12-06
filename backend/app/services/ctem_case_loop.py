@@ -2624,6 +2624,7 @@ async def sweep(
     events: PendingEvents | None = None,
     now: datetime | None = None,
     deadline: float | None = None,
+    min_steps: int = 0,
 ) -> dict[str, int]:
     """The scheduled pass: open the cases of waiting confirmed signals, close the cases of retired assets,
     escalate SLA breaches.
@@ -2638,6 +2639,9 @@ async def sweep(
     the steps before it. A step still marked running at the next sweep (cancelled past the grace) is
     run last, after the others, so one slow step never starves the rest. The opening step also reads
     the deadline before every waiting signal.
+
+    *min_steps* (#4084): the first *min_steps* steps run even past the deadline, so a caller whose
+    earlier work spent the budget still moves the cursor on every call and every step runs in turn.
 
     While an administrator paused case opening (#1951, services/ctem_case_opening.py) the
     waiting signals stay confirmed with no case; the SLA, announce and stall passes still run.
@@ -2778,7 +2782,7 @@ async def sweep(
         return counts
     order = await _sweep_order(vertical)
     for position, index in enumerate(order):
-        if time.monotonic() >= deadline:
+        if position >= min_steps and time.monotonic() >= deadline:
             await _write_sweep_step(index, "next", vertical)
             counts["stopped_at_step"] = index
             counts["steps_done"] = position
