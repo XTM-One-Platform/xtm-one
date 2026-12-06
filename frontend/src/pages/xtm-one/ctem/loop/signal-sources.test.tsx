@@ -331,6 +331,77 @@ describe("SignalSourcesPanel", () => {
     expect(dependabot.getAttribute("aria-label")).toBe("GitHub Dependabot: On");
   });
 
+  it("keeps a path with nine sources on two lines: the sources that are on as chips, every other one named on line 2 (UX round 1 on #3996, B1)", async () => {
+    const vuln = path({
+      id: "new_vulnerability",
+      label: "New vulnerability on a running version",
+      default_lens: "world",
+      status: "enabled",
+      sources: [
+        { provider: "opencti", kind: "listener", event: "A new vulnerability", bound: true },
+        { provider: "opencti", kind: "pir_playbook", event: "A PIR match", bound: false },
+        { provider: "defender", kind: "sync", event: "A device vulnerability", bound: true },
+        { provider: "tenable", kind: "sync", event: "A scanner finding", bound: false },
+        { provider: "qualys", kind: "sync", event: "A scanner finding", bound: false },
+        { provider: "rapid7", kind: "sync", event: "A scanner finding", bound: false },
+        { provider: "crowdstrike", kind: "sync", event: "A device vulnerability", bound: false },
+        { provider: "sentinelone", kind: "sync", event: "A device vulnerability", bound: false },
+        { provider: "wiz", kind: "sync", event: "A cloud vulnerability", bound: false },
+      ],
+    });
+    get.mockResolvedValue({ paths: [vuln] });
+    renderWithProviders(
+      <MemoryRouter>
+        <SignalSourcesPanel />
+      </MemoryRouter>,
+    );
+    const [row] = await screen.findAllByTestId("ctem-signal-sources-path");
+    const split = within(row).getByTestId("ctem-signal-sources-split");
+    // Two lines, never a third: line 1 the chips (three at most fit one line), line 2 one cut sentence.
+    expect(split.children).toHaveLength(2);
+    const first = within(split).getByTestId("ctem-signal-sources-line");
+    const chips = within(first).getAllByTestId("ctem-signal-source");
+    expect(chips.length).toBeLessThanOrEqual(3);
+    expect(chips.length).toBeGreaterThan(0);
+    for (const c of chips) expect(["bound", "error", "waiting"]).toContain(c.getAttribute("data-state"));
+    // Every other source is named on line 2, the whole list in its tooltip trigger, never "+N more".
+    const rest = within(split).getByTestId("ctem-signal-sources-rest");
+    expect(rest.textContent).toContain("OpenCTI PIR playbook");
+    for (const name of ["Tenable", "Qualys", "Rapid7"]) expect(rest.textContent).toContain(name);
+    expect(rest.textContent?.split(", ")).toHaveLength(9 - chips.length);
+    expect(document.body.textContent).not.toMatch(/\+\d+ more/);
+    // Line 1 may cut a chip's name with an ellipsis (UX round 2 on #3996, B1): the line 2 tooltip names all nine
+    // sources with their state, so a name cut on line 1 is still read whole.
+    const tip = rest.getAttribute("data-tip") ?? "";
+    expect(tip.split(", ")).toHaveLength(9);
+    for (const name of ["OpenCTI", "OpenCTI PIR playbook", "Microsoft Defender", "Tenable", "Qualys", "Rapid7", "CrowdStrike", "SentinelOne", "Wiz"]) {
+      expect(tip).toContain(name);
+    }
+  });
+
+  it("draws four sources or fewer as wrapping chips, with no split row", async () => {
+    const leak = path({
+      id: "credential_leak",
+      label: "Credential or secret leak",
+      status: "enabled",
+      sources: [
+        { provider: "aikido", kind: "listener", event: "A leaked secret issue", bound: false },
+        { provider: "opencti", kind: "listener", event: "A leak", bound: true },
+        { provider: "github", kind: "listener", name: "secret_scanning", event: "A secret scanning alert", bound: true },
+        { provider: "opencti", kind: "pir_playbook", event: "A PIR match", bound: false },
+      ],
+    });
+    get.mockResolvedValue({ paths: [leak] });
+    renderWithProviders(
+      <MemoryRouter>
+        <SignalSourcesPanel />
+      </MemoryRouter>,
+    );
+    const [row] = await screen.findAllByTestId("ctem-signal-sources-path");
+    expect(within(row).queryByTestId("ctem-signal-sources-split")).toBeNull();
+    expect(within(within(row).getByTestId("ctem-signal-sources-line")).getAllByTestId("ctem-signal-source")).toHaveLength(4);
+  });
+
   it("opens the path's sources on a click anywhere on the row, the Sources and count cells included (#2736)", async () => {
     const leak = path({
       id: "credential_leak",

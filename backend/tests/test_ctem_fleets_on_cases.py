@@ -46,6 +46,7 @@ def test_the_case_assignment_is_a_valid_platform_event_trigger() -> None:
             "ctem_case.retest_requested",
             "ctem_case.stalled",
             "ctem_case.retargeted",
+            "ctem_case.deadline_at_risk",
         }
         # Seeded switched off, left to an administrator, like every fleet automation.
         assert assignment["enabled"] is False and assignment["admin_opt_in"] is True

@@ -27,6 +27,8 @@ NEW_SOURCES = {
     ("new_exposure", "wiz", "exposure"),
     ("code_flaw", "wiz", "configuration"),
 }
+#: Default-off sources that are not listener deliveries, so they have no listener row (#3929: runZero sync).
+NEW_NON_LISTENER_SOURCES = {("surface_drift", "runzero", "sync")}
 
 
 def _match(provider: str, event_key: str, payload: Mapping[str, Any]) -> tuple[listeners.Listener, dict[str, Any]]:
@@ -45,9 +47,19 @@ def _profile(
 
 def test_every_new_source_is_named_off_by_default_and_has_its_listener_row() -> None:
     declared = {
-        (path, s.provider, s.name) for path, row in sources.PATH_SOURCES.items() for s in row if not s.default_on
+        (path, s.provider, s.name)
+        for path, row in sources.PATH_SOURCES.items()
+        for s in row
+        if not s.default_on and s.kind == "listener"
     }
     assert declared == NEW_SOURCES
+    others = {
+        (path, s.provider, s.kind)
+        for path, row in sources.PATH_SOURCES.items()
+        for s in row
+        if not s.default_on and s.kind != "listener"
+    }
+    assert others == NEW_NON_LISTENER_SOURCES
     rows = {(r.trigger_path, r.provider, r.source) for r in listeners.LISTENERS if r.source}
     assert rows == NEW_SOURCES
 

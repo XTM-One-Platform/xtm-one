@@ -206,6 +206,9 @@ const MAPPING_NOTES = {
   tenableTags: "How the scanner sees the asset (agent, credentialed scan or network scan only), no agent when it has none, and its Tenable tags",
   tenableKey: "The EC2 instance ARN or Azure resource ID when Tenable saw the asset in a cloud",
   tenableSoftware: "The installed software CPEs with their versions",
+  qualysTags: "How Qualys tracks the host (Cloud Agent, authenticated scan or network scan only), no agent when it has none, and its Qualys tags",
+  rapid7Tags: "How InsightVM sees the asset (Insight Agent, scan with working credentials or network scan only), no agent when it has none, and its tags",
+  scannerLastSeen: "The latest activity or vulnerability scan of the asset",
 } as const;
 
 /** One profile field: the source attribute(s) it reads, and the fallback when the source gives none. */
@@ -455,6 +458,51 @@ const MAPPINGS: Record<string, { fields: ProfileField[]; rows: MappingRow[] }> =
     rows: [
       { to: "name", from: ["tags.key", "tags.value"] },
       { to: "external_id", from: ["tags.uuid"] },
+    ],
+  },
+  // #3928 S2b: the Qualys host list and the InsightVM assets; neither lists installed software.
+  "assets:qualys": {
+    fields: [...ASSET_FIELDS, "resource_id", "hostname", "fqdn", "os_family", "os_version", "last_seen"],
+    rows: [
+      { to: "name", from: ["DNS_DATA.FQDN", "DNS", "NETBIOS", "IP"] },
+      { to: "type", from: ["OS"], note: "tenableTaxonomy" },
+      { to: "tags", from: ["TRACKING_METHOD", "LAST_VM_AUTH_SCANNED_DATE", "TAGS"], note: "qualysTags" },
+      { to: "external_id", from: ["ID"] },
+      { to: "resource_id", from: ["CLOUD_RESOURCE_ID"] },
+      { to: "hostname", from: ["DNS", "NETBIOS"] },
+      { to: "fqdn", from: ["DNS_DATA.FQDN"] },
+      { to: "os_family", from: ["OS"] },
+      { to: "os_version", from: ["OS"] },
+      { to: "last_seen", from: ["LAST_ACTIVITY", "LAST_VULN_SCAN_DATETIME"], note: "scannerLastSeen" },
+    ],
+  },
+  "asset_groups:qualys": {
+    fields: ["name", "external_id"],
+    rows: [
+      { to: "name", from: ["TAGS.TAG.NAME"] },
+      { to: "external_id", from: ["TAGS.TAG.TAG_ID"] },
+    ],
+  },
+  "assets:rapid7": {
+    fields: [...ASSET_FIELDS, "resource_id", "hostname", "fqdn", "os_family", "os_version", "last_seen"],
+    rows: [
+      { to: "name", from: ["host_name", "ip"] },
+      { to: "type", from: ["os_description"], note: "tenableTaxonomy" },
+      { to: "tags", from: ["agent_id", "credential_assessments", "tags"], note: "rapid7Tags" },
+      { to: "external_id", from: ["id"] },
+      { to: "resource_id", from: ["azure_resource_id"] },
+      { to: "hostname", from: ["host_name"] },
+      { to: "fqdn", from: ["host_name"], note: "hostDomain" },
+      { to: "os_family", from: ["os_description", "os_name"] },
+      { to: "os_version", from: ["os_description", "os_version"] },
+      { to: "last_seen", from: ["last_assessed_for_vulnerabilities", "last_scan_end"], note: "scannerLastSeen" },
+    ],
+  },
+  "asset_groups:rapid7": {
+    fields: ["name", "external_id"],
+    rows: [
+      { to: "name", from: ["tags.name"] },
+      { to: "external_id", from: ["tags.type", "tags.name"] },
     ],
   },
   "asset_groups:openaev": { fields: ["name", "external_id"], rows: [{ to: "name", from: ["asset_group_name"] }, { to: "external_id", from: ["asset_group_id"] }] },
