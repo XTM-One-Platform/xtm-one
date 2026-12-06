@@ -67,7 +67,13 @@ import { keyVersion } from "./ctem/case-version";
 import { CaseAttackPath } from "./ctem/CaseAttackPath";
 import { CaseExploitation } from "./ctem/CaseExploitation";
 import { CASE_EVENT_LABEL } from "./ctem/case-events";
-import { pqcDeadlineRiskOf, pqcDeadlineRiskText } from "./ctem/pqc-compliance";
+import {
+  PQC_DEADLINE_RISK_LABELS,
+  PQC_REQUIREMENT_LABELS,
+  pqcDeadlineRiskFacts,
+  pqcDeadlineRiskOf,
+  pqcDeadlineRiskText,
+} from "./ctem/pqc-compliance";
 import { GATE_LABEL, GATE_OUTCOME_LABEL, GATE_REASON_LABEL, gateReason, isGateOutcome, isUserId } from "./ctem/case-gates";
 import { CaseRemediationDecision } from "./ctem/CaseRemediationDecision";
 import { CaseAnalystReview } from "./ctem/CaseAnalystReview";
@@ -364,8 +370,13 @@ export default function CtemCaseDetail() {
     if (row.actorType === "system") return t_i18n("System");
     return personName(e.actor) ?? e.actor_name ?? t_i18n(row.actorType === "person" ? "A person" : "Agent");
   };
-  const eventLabel = (e: CtemCaseEvent) =>
-    e.kind === "ticket" && !e.from ? t_i18n("Ticket created") : t_i18n(CASE_EVENT_LABEL[e.kind] ?? "Changed the case");
+  const eventLabel = (e: CtemCaseEvent) => {
+    if (e.kind === "ticket" && !e.from) return t_i18n("Ticket created");
+    // A past compliance deadline is overdue, never "at risk" (UX round 5 on #3981, B1).
+    const risk = pqcDeadlineRiskOf(e);
+    if (risk) return t_i18n(PQC_DEADLINE_RISK_LABELS[risk.status]);
+    return t_i18n(CASE_EVENT_LABEL[e.kind] ?? "Changed the case");
+  };
   // The from -> to in words (UX round 2 on #1520, B1): the owner by name, the due date in
   // the user's locale on screen and as an ISO date in the CSV, a state by its label.
   const changeTextOf = (e: CtemCaseEvent, forCsv = false) =>
@@ -377,9 +388,21 @@ export default function CtemCaseDetail() {
       person: (personId) => personName(personId) ?? t_i18n("a person"),
       date: (iso) => (forCsv ? iso.slice(0, 10) : intl.formatDate(iso, { dateStyle: "medium" })),
     });
+  const riskDay = (iso: string) => intl.formatDate(iso, { dateStyle: "medium", timeZone: "UTC" });
   const deadlineRiskTextOf = (e: CtemCaseEvent): string | null => {
     const risk = pqcDeadlineRiskOf(e);
-    return risk ? pqcDeadlineRiskText(risk, t_i18n, (iso) => intl.formatDate(iso, { dateStyle: "medium", timeZone: "UTC" })) : null;
+    return risk ? pqcDeadlineRiskText(risk, t_i18n, riskDay) : null;
+  };
+  // A deadline risk row of the History table reads on two lines (UX round 5 on #3981, B2): the
+  // status label and the requirement, then the deadline and the endpoints, each cut on its own.
+  const actionLinesOf = (row: AuditRow): [string, string] | null => {
+    if (row.kind !== "event") return null;
+    const risk = pqcDeadlineRiskOf(row.event);
+    if (!risk) return null;
+    return [
+      t_i18n("{label}: {detail}", { label: eventLabel(row.event), detail: t_i18n(PQC_REQUIREMENT_LABELS[risk.requirement]) }),
+      pqcDeadlineRiskFacts(risk, t_i18n, riskDay),
+    ];
   };
   const actionTextOf = (row: AuditRow): string => {
     if (row.kind === "run") return t_i18n(CASE_RUN_LINE[caseRunLine(timelineOutcome(row.run.outcome, row.run.status))]);
@@ -397,7 +420,7 @@ export default function CtemCaseDetail() {
     if (changeKind) return `${eventLabel(e)}: ${t_i18n(changeKind)}`;
     // A compliance deadline at risk names its requirement, status, deadline and endpoints (UX round 4 on #3981, B1).
     const risk = deadlineRiskTextOf(e);
-    if (risk) return `${eventLabel(e)}: ${risk}`;
+    if (risk) return t_i18n("{label}: {detail}", { label: eventLabel(e), detail: risk });
     const said = reasonLabel(e);
     const detail =
       e.kind === "gate" ? (e.from ? t_i18n(GATE_LABEL[e.from] ?? e.from) : "") : said ? t_i18n(said) : e.kind === "note" ? (e.headline ?? "") : "";
@@ -1056,6 +1079,7 @@ export default function CtemCaseDetail() {
             personName={personName}
             actorName={actorNameOf}
             actionText={actionTextOf}
+            actionLines={actionLinesOf}
             changeText={changeTextOf}
             renderRun={renderRun}
             renderEvent={renderEvent}

@@ -20158,6 +20158,10 @@
   "Escalated: SLA breached": "Escalated: SLA breached",
   "Stalled: waiting on nobody": "Stalled: waiting on nobody",
   "Compliance deadline at risk": "Compliance deadline at risk",
+  "Compliance deadline overdue": "Compliance deadline overdue",
+  "{label}: {detail}": "{label}: {detail}",
+  "{requirement}, {facts}": "{requirement}, {facts}",
+  "{deadline}, {count, plural, one {# endpoint} other {# endpoints}}": "{deadline}, {count, plural, one {# endpoint} other {# endpoints}}",
   "NIST SP 800-52 Rev. 2: TLS 1.2 minimum": "NIST SP 800-52 Rev. 2: TLS 1.2 minimum",
   "Not exposed": "Not exposed",
   "Not exposed, not conclusive": "Not exposed, not conclusive",
@@ -23395,7 +23399,5 @@
   "Chrome: no ECDSA P-256 certificate authority": "Chrome: no ECDSA P-256 certificate authority",
   "NIST IR 8547: quantum-vulnerable algorithms deprecated": "NIST IR 8547: quantum-vulnerable algorithms deprecated",
   "CNSA 2.0: quantum-resistant key exchange": "CNSA 2.0: quantum-resistant key exchange",
-  "NIST IR 8547: quantum-vulnerable algorithms disallowed": "NIST IR 8547: quantum-vulnerable algorithms disallowed",
-  "{requirement}: {status}, deadline {deadline}": "{requirement}: {status}, deadline {deadline}",
-  "{requirement}: {status}, deadline {deadline}, {count, plural, one {# endpoint still owes it} other {# endpoints still owe it}}": "{requirement}: {status}, deadline {deadline}, {count, plural, one {# endpoint still owes it} other {# endpoints still owe it}}"
+  "NIST IR 8547: quantum-vulnerable algorithms disallowed": "NIST IR 8547: quantum-vulnerable algorithms disallowed"
 }

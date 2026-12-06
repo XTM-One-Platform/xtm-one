@@ -90,18 +90,33 @@ export function pqcDeadlineRiskOf(event: { kind: string | null; to?: string | nu
   return { requirement, status, deadline, endpoints: count ? Number(count[1]) : null };
 }
 
-/** A deadline risk in words: the requirement, at risk or overdue, the deadline in the user's locale, the endpoints that owe it. */
+/**
+ * The event label of a deadline risk, by its status (UX round 5 on #3981, B1): a past deadline
+ * is overdue, never "at risk". The History action, the event dialog and a gate's Next step lead
+ * with it. @i18n-keys
+ */
+export const PQC_DEADLINE_RISK_LABELS = {
+  at_risk: "Compliance deadline at risk",
+  overdue: "Compliance deadline overdue",
+} as const satisfies Record<PqcDeadlineRisk["status"], string>;
+
+/** The deadline and the endpoints that owe it, in the user's locale: the second line of a History row (UX round 5 on #3981, B2). */
+export function pqcDeadlineRiskFacts(risk: PqcDeadlineRisk, t_i18n: Translate, formatDay: (iso: string) => string): string {
+  const deadline = formatDay(risk.deadline);
+  if (risk.endpoints === null) return deadline;
+  return t_i18n("{deadline}, {count, plural, one {# endpoint} other {# endpoints}}", { deadline, count: risk.endpoints });
+}
+
+/**
+ * A deadline risk in words after its status label: the requirement, the deadline in the user's
+ * locale, the endpoints that owe it (UX round 5 on #3981, B2: no repeated status, short enough
+ * to read). The status is the label's (PQC_DEADLINE_RISK_LABELS).
+ */
 export function pqcDeadlineRiskText(risk: PqcDeadlineRisk, t_i18n: Translate, formatDay: (iso: string) => string): string {
-  const values = {
+  return t_i18n("{requirement}, {facts}", {
     requirement: t_i18n(PQC_REQUIREMENT_LABELS[risk.requirement]),
-    status: t_i18n(PQC_STATUS_LABELS[risk.status]),
-    deadline: formatDay(risk.deadline),
-  };
-  if (risk.endpoints === null) return t_i18n("{requirement}: {status}, deadline {deadline}", values);
-  return t_i18n(
-    "{requirement}: {status}, deadline {deadline}, {count, plural, one {# endpoint still owes it} other {# endpoints still owe it}}",
-    { ...values, count: risk.endpoints },
-  );
+    facts: pqcDeadlineRiskFacts(risk, t_i18n, formatDay),
+  });
 }
 
 /** The line under a deadline: the days left, due today, or the days past it. */

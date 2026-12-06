@@ -4,7 +4,14 @@
 
 import { describe, expect, it } from "vitest";
 
-import { PQC_REQUIREMENT_DEADLINES, PQC_REQUIREMENT_LABELS, pqcDeadlineRiskOf, pqcDeadlineRiskText } from "./pqc-compliance";
+import {
+  PQC_DEADLINE_RISK_LABELS,
+  PQC_REQUIREMENT_DEADLINES,
+  PQC_REQUIREMENT_LABELS,
+  pqcDeadlineRiskFacts,
+  pqcDeadlineRiskOf,
+  pqcDeadlineRiskText,
+} from "./pqc-compliance";
 
 const say = (id: string, values?: Record<string, string | number>) =>
   Object.entries(values ?? {}).reduce(
@@ -48,14 +55,21 @@ describe("pqcDeadlineRiskOf", () => {
   });
 });
 
+describe("PQC_DEADLINE_RISK_LABELS", () => {
+  it("labels an overdue deadline as overdue, never at risk (UX round 5 on #3981, B1)", () => {
+    expect(PQC_DEADLINE_RISK_LABELS.overdue).toBe("Compliance deadline overdue");
+    expect(PQC_DEADLINE_RISK_LABELS.at_risk).toBe("Compliance deadline at risk");
+  });
+});
+
 describe("pqcDeadlineRiskText", () => {
-  it("says the requirement, status, deadline in the given format and the endpoints", () => {
+  it("says the requirement, the deadline in the given format and the endpoints, without the status", () => {
     const text = pqcDeadlineRiskText(
       { requirement: "chrome-ecdsa-p256-ca", status: "overdue", deadline: "2027-03-15", endpoints: 1 },
       say,
       (iso) => `day ${iso}`,
     );
-    expect(text).toBe("Chrome: no ECDSA P-256 certificate authority: Overdue, deadline day 2027-03-15, 1 endpoint still owes it");
+    expect(text).toBe("Chrome: no ECDSA P-256 certificate authority, day 2027-03-15, 1 endpoint");
   });
 
   it("leaves the endpoints out when the event does not carry them", () => {
@@ -64,6 +78,13 @@ describe("pqcDeadlineRiskText", () => {
       say,
       (iso) => iso,
     );
-    expect(text).toBe("CNSA 2.0: quantum-resistant key exchange: At risk, deadline 2033-12-31");
+    expect(text).toBe("CNSA 2.0: quantum-resistant key exchange, 2033-12-31");
+  });
+});
+
+describe("pqcDeadlineRiskFacts", () => {
+  it("is the second line of a History row: the deadline and the endpoint count", () => {
+    const risk = { requirement: "nist-sp-800-52r2-tls", status: "overdue", deadline: "2024-01-01", endpoints: 3 } as const;
+    expect(pqcDeadlineRiskFacts(risk, say, (iso) => iso)).toBe("2024-01-01, 3 endpoints");
   });
 });
