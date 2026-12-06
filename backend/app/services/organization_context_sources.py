@@ -71,6 +71,7 @@ DISPLAY_NAMES: dict[str, str] = {
     "rapid7": "Rapid7 InsightVM",
     "kubernetes": "Kubernetes",
     "entra": "Microsoft Entra ID",
+    "prisma_cloud": "Prisma Cloud",
 }
 #: The kinds of source, in the order the table lists them.
 KINDS: tuple[str, ...] = ("platform", "agent", "csv", "api", "manual")

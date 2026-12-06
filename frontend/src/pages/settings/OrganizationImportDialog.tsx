@@ -197,6 +197,9 @@ const MAPPING_NOTES = {
   runzeroName: "The first name runZero found, else the first IP address",
   runzeroTaxonomy: "The runZero asset type: server, desktop, laptop, virtual machine, network device, printer, camera or OT device",
   runzeroTags: "The runZero type, the site and the asset's runZero tags",
+  prismaTaxonomy: "The Prisma Cloud asset type: virtual machine, Kubernetes cluster, serverless function, load balancer, bucket, database, registry, IAM principal, key or network resource",
+  prismaTags: "The asset type, cloud, region and cloud account, and a failed policy when the resource fails one",
+  prismaKey: "The AWS ARN or Azure resource ID, the key Wiz and the cloud sources give the same resource",
   gcpTaxonomy: "The Google Cloud asset type: Compute Engine instance, Cloud SQL instance, GKE cluster, Cloud Run service, Cloud Function, forwarding rule or bucket",
   gcpExposure: "Internet-facing when the instance has an external IP or the forwarding rule is external; unknown for the other resources",
   gcpTags: "The asset type, location, project and the resource's Google Cloud labels",
@@ -561,6 +564,17 @@ const MAPPINGS: Record<string, { fields: ProfileField[]; rows: MappingRow[] }> =
       { to: "criticality", from: ["directoryRoles.displayName", "isAssignableToRole"], note: "entraCriticality" },
       { to: "tags", from: ["directoryRoles", "userType", "appId"], note: "entraTags" },
       { to: "external_id", from: ["id"] },
+    ],
+  },
+  // #3929: the cloud resources Prisma Cloud's CSPM scans (Asset Explorer).
+  "assets:prisma_cloud": {
+    fields: [...ASSET_FIELDS, "resource_id"],
+    rows: [
+      { to: "name", from: ["name", "id"] },
+      { to: "type", from: ["assetType"], note: "prismaTaxonomy" },
+      { to: "tags", from: ["assetType", "cloudType", "regionName", "accountName", "overallPassed"], note: "prismaTags" },
+      { to: "external_id", from: ["rrn"] },
+      { to: "resource_id", from: ["id"], note: "prismaKey" },
     ],
   },
   "asset_groups:kubernetes": {
