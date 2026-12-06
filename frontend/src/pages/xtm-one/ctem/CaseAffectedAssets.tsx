@@ -32,9 +32,14 @@ import { cn } from "@/lib/utils";
 import { SourceMark, versionSourceName } from "./CaseRunningVersions";
 import { INVENTORY_PATH } from "./inventory";
 
-/** The asset overview of a row, only when the inventory holds the asset (CTEM-20-UI). */
+/** The asset overview of a row, only when the inventory holds the asset (CTEM-20-UI), whether or not it runs the product (#4039). */
 function affectedAssetHref(asset: CtemCaseAffectedAsset): string | undefined {
   return asset.in_inventory && asset.asset_id ? `${INVENTORY_PATH}/assets/${encodeURIComponent(asset.asset_id)}` : undefined;
+}
+
+/** Whether the inventory reads the case's product on the asset; an older API without `product_read` meant it by `in_inventory`. */
+function productRead(asset: CtemCaseAffectedAsset): boolean {
+  return asset.product_read ?? Boolean(asset.in_inventory);
 }
 
 const STATUS_LABEL: Record<NonNullable<CtemCaseAffectedAsset["status"]>, string> = {
@@ -72,9 +77,14 @@ export function affectedAssetCaps(paired: boolean): { asset: string; version: st
 
 const STATUS_RANK: Record<NonNullable<CtemCaseAffectedAsset["status"]>, number> = { below_fixed: 0, not_comparable: 1, fixed: 2 };
 
-/** The version cell of an asset: its versions, "Unknown" for an unknown one, "Not in the inventory" when no inventory asset runs the product. */
+/**
+ * The version cell of an asset: its versions, "Unknown" for an unknown one, "Product not seen on this asset" when the
+ * inventory holds the asset but reads no version of the case's product on it, and "Not in the inventory" only when no
+ * inventory asset has that name (#4039).
+ */
 function assetVersionText(asset: CtemCaseAffectedAsset, t: (s: string) => string): string {
   if (!asset.in_inventory) return t("Not in the inventory");
+  if (!productRead(asset)) return t("Product not seen on this asset");
   return (asset.versions ?? []).map((v) => (v === "unknown" ? t("Unknown") : v)).join(", ");
 }
 
@@ -182,11 +192,11 @@ export function CaseAffectedAssets({ data, paired = false }: { data: CtemCaseAff
             cell: (a: CtemCaseAffectedAsset) => (
               <TruncatedText
                 text={assetVersionText(a, t_i18n)}
-                className={cn(versionCap, !a.in_inventory && "text-default-secondary")}
+                className={cn(versionCap, !(a.in_inventory && productRead(a)) && "text-default-secondary")}
               />
             ),
-            sortValue: (a: CtemCaseAffectedAsset) => (a.in_inventory ? (a.versions ?? []).join(",") : "~"),
-            csv: (a: CtemCaseAffectedAsset) => (a.in_inventory ? (a.versions ?? []).join("; ") : ""),
+            sortValue: (a: CtemCaseAffectedAsset) => (a.in_inventory && productRead(a) ? (a.versions ?? []).join(",") : "~"),
+            csv: (a: CtemCaseAffectedAsset) => (a.in_inventory && productRead(a) ? (a.versions ?? []).join("; ") : ""),
           } satisfies DataTableColumn<CtemCaseAffectedAsset>,
           ...(withStatus
             ? [

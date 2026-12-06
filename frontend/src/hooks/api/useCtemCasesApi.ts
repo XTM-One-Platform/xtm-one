@@ -563,8 +563,10 @@ export interface CtemCaseAffectedAsset {
   open_issue_count: number;
   kev: boolean;
   max_cvss: number | null;
-  /** Upgrade cases read from the inventory: whether an inventory asset of that name runs the product. */
+  /** Whether the inventory holds an asset of that name (#4039: resolved by name, exactly one match, whatever it runs). */
   in_inventory?: boolean;
+  /** Upgrade and patch cases: whether the inventory reads the case's product on the asset (#4039). Absent on an older API. */
+  product_read?: boolean;
   asset_id?: string;
   versions?: string[];
   sources?: string[];
