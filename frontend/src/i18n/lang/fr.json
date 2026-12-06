@@ -23380,5 +23380,21 @@
   "The installed software CPEs with their versions": "Les CPE des logiciels installés avec leur version",
   "How Qualys tracks the host (Cloud Agent, authenticated scan or network scan only), no agent when it has none, and its Qualys tags": "Comment Qualys suit l'hôte (Cloud Agent, scan authentifié ou scan réseau seul), sans agent quand il n'en a pas, et ses tags Qualys",
   "How InsightVM sees the asset (Insight Agent, scan with working credentials or network scan only), no agent when it has none, and its tags": "Comment InsightVM voit l'actif (Insight Agent, scan avec identifiants valides ou scan réseau seul), sans agent quand il n'en a pas, et ses tags",
-  "The latest activity or vulnerability scan of the asset": "La dernière activité ou le dernier scan de vulnérabilités de l'actif"
+  "The latest activity or vulnerability scan of the asset": "La dernière activité ou le dernier scan de vulnérabilités de l'actif",
+  "The cluster": "Le cluster",
+  "Nodes": "Nœuds",
+  "Workloads": "Charges de travail",
+  "Namespaces": "Espaces de noms",
+  "Only these resources. Empty: the cluster, its nodes, workloads and images.": "Uniquement ces ressources. Vide : le cluster, ses nœuds, charges de travail et images.",
+  "Workloads are the deployments, stateful sets and daemon sets of the cluster. Container images are listed once each, with the namespaces that run them.": "Les charges de travail sont les deployments, stateful sets et daemon sets du cluster. Chaque image de conteneur est listée une fois, avec les espaces de noms qui l’exécutent.",
+  "Only these namespaces. Press Enter after each one. Empty: every namespace but kube-system, kube-public and kube-node-lease.": "Uniquement ces espaces de noms. Appuyez sur Entrée après chacun. Vide : tous les espaces de noms sauf kube-system, kube-public et kube-node-lease.",
+  "Kubernetes namespace names, as kubectl get namespaces lists them.": "Les noms des espaces de noms Kubernetes, tels que kubectl get namespaces les liste.",
+  "Off: the images each workload runs and each node's kubelet and runtime are read.": "Désactivé : les images de chaque charge de travail, ainsi que le kubelet et le runtime de chaque nœud, sont lus.",
+  "The container images with their tags, so a workload links to its image SBOM, and the Kubernetes and container runtime versions of the nodes. On: resources only, faster.": "Les images de conteneur avec leurs tags, pour relier une charge de travail au SBOM de son image, et les versions de Kubernetes et du runtime de conteneur des nœuds. Activé : ressources seules, plus rapide.",
+  "The namespace and name of a workload, the node name, the image reference, or the API server host for the cluster": "L’espace de noms et le nom d’une charge de travail, le nom du nœud, la référence de l’image, ou l’hôte du serveur d’API pour le cluster",
+  "Kubernetes cluster, node, container (a deployment, stateful set or daemon set) or container image": "Cluster Kubernetes, nœud, conteneur (un deployment, un stateful set ou un daemon set) ou image de conteneur",
+  "Internet-facing when a LoadBalancer or NodePort service, or one with external IPs, selects the workload's pods, or the node has an external IP": "Exposé sur Internet quand un service LoadBalancer ou NodePort, ou un service avec des IP externes, sélectionne les pods de la charge de travail, ou quand le nœud a une IP externe",
+  "The resource kind, the namespace, the cluster and the workload's labels": "Le type de ressource, l’espace de noms, le cluster et les labels de la charge de travail",
+  "The node's cloud instance (AWS, Azure or Google Cloud provider ID), the key the cloud source gives the same machine": "L’instance cloud du nœud (provider ID AWS, Azure ou Google Cloud), la clé que la source cloud donne à la même machine",
+  "The images each workload runs with their tags, the kubelet and container runtime of each node": "Les images de chaque charge de travail avec leurs tags, le kubelet et le runtime de conteneur de chaque nœud"
 }
