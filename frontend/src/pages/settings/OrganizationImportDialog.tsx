@@ -194,9 +194,11 @@ const MAPPING_NOTES = {
   azureTags: "The resource type, region, subscription, resource group and the resource's Azure tags",
   azureKey: "The Azure resource ID, the key Wiz gives the same resource",
   azureSoftware: "The database engine with its version",
-  runzeroName: "The first name runZero found, else the first IP address",
-  runzeroTaxonomy: "The runZero asset type: server, desktop, laptop, virtual machine, network device, printer, camera or OT device",
-  runzeroTags: "The runZero type, the site and the asset's runZero tags",
+  gcpTaxonomy: "The Google Cloud asset type: Compute Engine instance, Cloud SQL instance, GKE cluster, Cloud Run service, Cloud Function, forwarding rule or bucket",
+  gcpExposure: "Internet-facing when the instance has an external IP or the forwarding rule is external; unknown for the other resources",
+  gcpTags: "The asset type, location, project and the resource's Google Cloud labels",
+  gcpKey: "The Cloud Asset full resource name, the key Wiz gives the same resource",
+  gcpSoftware: "The Cloud SQL engine with its version",
 } as const;
 
 /** One profile field: the source attribute(s) it reads, and the fallback when the source gives none. */
@@ -381,18 +383,18 @@ const MAPPINGS: Record<string, { fields: ProfileField[]; rows: MappingRow[] }> =
       { to: "software", from: ["version"], note: "azureSoftware" },
     ],
   },
-  "assets:runzero": {
-    fields: DEVICE_FIELDS,
+  "assets:gcp": {
+    fields: [...ASSET_FIELDS, "resource_id", "os_family", "software"],
     rows: [
-      { to: "name", from: ["names", "addresses"], note: "runzeroName" },
-      { to: "type", from: ["type"], note: "runzeroTaxonomy" },
-      { to: "tags", from: ["type", "site_name", "tags"], note: "runzeroTags" },
-      { to: "external_id", from: ["id"] },
-      { to: "hostname", from: ["names"] },
-      { to: "fqdn", from: ["names"] },
-      { to: "os_family", from: ["os"] },
-      { to: "os_version", from: ["os_version"] },
-      { to: "last_seen", from: ["last_seen"] },
+      { to: "name", from: ["displayName"] },
+      { to: "type", from: ["assetType"], note: "gcpTaxonomy" },
+      { to: "exposure", from: ["externalIPs", "loadBalancingScheme"], note: "gcpExposure" },
+      { to: "environment", from: ["env label"] },
+      { to: "tags", from: ["assetType", "location", "project", "labels"], note: "gcpTags" },
+      { to: "external_id", from: ["name"] },
+      { to: "resource_id", from: ["name"], note: "gcpKey" },
+      { to: "os_family", from: ["osName"] },
+      { to: "software", from: ["databaseVersion"], note: "gcpSoftware" },
     ],
   },
   "assets:aws": {
@@ -445,6 +447,13 @@ const MAPPINGS: Record<string, { fields: ProfileField[]; rows: MappingRow[] }> =
     rows: [
       { to: "name", from: ["subscription name"] },
       { to: "external_id", from: ["subscriptionId"] },
+    ],
+  },
+  "asset_groups:gcp": {
+    fields: ["name", "external_id"],
+    rows: [
+      { to: "name", from: ["project displayName"] },
+      { to: "external_id", from: ["project number"] },
     ],
   },
   "asset_groups:aws": {
