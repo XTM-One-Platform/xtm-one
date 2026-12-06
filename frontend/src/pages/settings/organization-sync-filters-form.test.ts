@@ -12,8 +12,8 @@ import { describe, expect, it } from "vitest";
 const SOURCE = readFileSync(resolve(__dirname, "OrganizationSyncFilters.tsx"), "utf8");
 
 describe("OrganizationSyncFilters form standard", () => {
-  it("types the Wiz cloud accounts, the AWS regions and the Azure subscriptions as tags", () => {
-    expect(SOURCE).toMatch(/const TYPED_LIST: FilterKey\[\] = \["subscription", "regions", "subscriptions"\];/);
+  it("types the Wiz cloud accounts, the AWS regions, the Azure subscriptions and the Kubernetes namespaces as tags", () => {
+    expect(SOURCE).toMatch(/const TYPED_LIST: FilterKey\[\] = \["subscription", "regions", "subscriptions", "namespaces"\];/);
     expect(SOURCE).toMatch(/<TagInput[\s\S]*?value=\{typedValues\(key\)\}[\s\S]*?preserveCase[\s\S]*?suggestFromPlatformTags=\{false\}/);
   });
 
