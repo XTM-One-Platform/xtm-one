@@ -558,6 +558,8 @@ class EvaluationResponse(BaseModel):
     is_company_managed: bool = False
     # helpers.can_manage() for the caller: the UI's edit gate.
     can_manage: bool = False
+    # Whether ``POST /{id}/transfer`` accepts the caller.
+    can_transfer: bool = False
     shared_group_ids: list[str] | None = None
     shared_group_permissions: dict[str, str] | None = None
     shared_user_ids: list[str] | None = None

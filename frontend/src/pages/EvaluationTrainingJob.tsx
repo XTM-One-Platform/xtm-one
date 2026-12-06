@@ -30,6 +30,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { EmptyState } from "@/components/ui/empty-state";
 import { EntityPageHeader } from "@/components/ui/entity-page-header";
+import { EvaluationOwnershipActions, EvaluationOwnershipBadges } from "@/components/evaluation/evaluation-ownership-actions";
 import { SearchableSelect, type SelectOption } from "@/components/ui/searchable-select";
 import { StatCard } from "@/components/ui/stat-card";
 import { useToast } from "@/components/ui/toast";
@@ -285,6 +286,7 @@ export default function EvaluationTrainingJob() {
             <Badge variant="outline">{job.method.toUpperCase()}</Badge>
             <Badge variant="outline">{job.adapter === "qlora" ? "QLoRA" : "LoRA"}</Badge>
             <Badge variant="outline">{t_i18n(trainingRowsKindLabel(job.rows_kind))}</Badge>
+            <EvaluationOwnershipBadges entity={job} />
           </>
         }
         meta={
@@ -300,6 +302,7 @@ export default function EvaluationTrainingJob() {
         }
         actions={
           <>
+            <EvaluationOwnershipActions kind="training_job" entity={job} />
             {live && (
               <Button size="sm" variant="outline" className="gap-1.5" onClick={onCancel} disabled={cancel.isPending || !!job.cancel_requested_at}>
                 <Icon name="circle-stop" size={16} aria-hidden /> {job.cancel_requested_at ? t_i18n("Stopping") : t_i18n("Stop")}

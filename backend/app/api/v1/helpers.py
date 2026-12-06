@@ -59,6 +59,7 @@ from app.models.prompt import Prompt
 from app.models.relay import RelayGroup
 from app.models.runner import Runner
 from app.models.template_container import TemplateContainer
+from app.models.training import TrainingJob
 from app.models.user import User
 from app.models.variable import Variable
 from app.models.video_studio import VideoProject
@@ -96,6 +97,7 @@ type CompanyManagedEntity = (
     | BrowserProfile
     | CustomDashboard
     | DashboardWidgetPack
+    | TrainingJob
 )
 type VisibilityQueryable = CompanyManagedEntity | _EvaluationModel
 

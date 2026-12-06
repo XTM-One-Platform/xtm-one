@@ -28,7 +28,7 @@ from types import SimpleNamespace
 from typing import Any, NamedTuple, cast
 
 import httpx
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ValidationError
 from sqlalchemy import ColumnElement, func, or_, select
@@ -97,6 +97,12 @@ from app.services.evaluation.metric_package.families import (
 from app.services.evaluation.metric_package.quality_adapter import (
     normalize_label,
     stix_reference_error,
+)
+from app.services.evaluation.ownership import (
+    OwnerTransferRequest,
+    OwnerTransferResponse,
+    transfer_evaluation_module_entity,
+    transfer_response,
 )
 from app.services.evaluation.scorers.classification_vocabulary import (
     validate_reference_labels,
@@ -402,6 +408,7 @@ async def _build_dataset_response(
         "shared_user_ids": dataset.shared_user_ids,
         "shared_user_permissions": dataset.shared_user_permissions,
         "access_restricted": dataset.access_restricted,
+        "can_transfer": dataset_transfer_refusal(dataset) is None,
         "evaluation_count": evaluation_count,
         "entry_count": entry_count,
         # Built from agent runs: for training only, never in an evaluation.
@@ -977,6 +984,51 @@ async def update_dataset(
     if family_conflicts:
         resp["family_conflicts"] = family_conflicts
     return resp
+
+
+def dataset_transfer_refusal(dataset: Dataset) -> str | None:
+    """Why *dataset* cannot be given to anyone, ``None`` when it can.
+
+    A built-in is the seed's: every startup sets its owner again. One Platform
+    Health built is owned by no one (``concierge_built``)."""
+    if dataset.slug is not None:
+        return "A built-in dataset cannot be transferred: the startup seed sets its owner."
+    if dataset.concierge_built:
+        return "A dataset Platform Health built belongs to no one and cannot be transferred."
+    return None
+
+
+@router.post("/{dataset_id}/transfer", response_model=OwnerTransferResponse)
+async def transfer_dataset(
+    dataset_id: str,
+    body: OwnerTransferRequest,
+    request: Request,
+    user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    _ai_gate: None = Depends(require_ai_enabled),
+):
+    """Give a dataset to another active administrator (``services/evaluation/ownership.py``).
+
+    Not locked by ``is_read_only``, as its sharing: a read-only dataset changes
+    hands with its entries untouched. 403 for a built-in or a Platform Health one.
+    """
+    user_group_ids = await get_user_group_ids(db, user.id)
+    dataset = await _get_user_dataset(db, user.id, dataset_id, user_group_ids, is_admin=user.is_admin)
+    await db.refresh(dataset, with_for_update=True)
+    refusal = dataset_transfer_refusal(dataset)
+    if refusal is not None:
+        raise HTTPException(status_code=403, detail=refusal)
+    transferred = await transfer_evaluation_module_entity(
+        db,
+        actor=user,
+        entity=dataset,
+        entity_type="dataset",
+        new_owner_id=body.user_id,
+        keep_access=body.keep_access,
+        request=request,
+    )
+    await db.commit()
+    return await transfer_response(db, dataset, transferred=transferred, keep_access=body.keep_access)
 
 
 @router.delete("/{dataset_id}", status_code=status.HTTP_204_NO_CONTENT)

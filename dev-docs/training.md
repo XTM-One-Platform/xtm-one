@@ -30,7 +30,17 @@ XTM One (jobs, split, metrics, UI) ──command──▶ runner (training capab
 | Pages | `frontend/src/pages/EvaluationTraining*.tsx`, `components/evaluation/training/` | EE |
 
 Admins only, like the rest of Evaluations (`EVALUATION` flag, `AdminRoute`).
-Jobs are not shareable: no visibility columns. Creating, starting, duplicating
+Jobs carry the visibility column set (migration `t4090trvis01`; the jobs that
+existed then were made company-managed, so no administrator lost one): `GET
+/jobs` lists the caller's own jobs, those shared with them and the
+company-managed ones, `scope=all` every job; the planning board, its agent
+tools and the detail routes still read every job. `PATCH /jobs/{id}` takes the
+sharing fields (`is_company_managed`, `shared_group_ids` /
+`shared_group_permissions`, `shared_user_ids` / `shared_user_permissions`,
+`access_restricted`), at any status; a duplicate starts private. `POST
+/jobs/{id}/transfer` gives a job to another active administrator, whatever
+its status (`dev-docs/reference/evaluations.md` §3, Sharing and ownership).
+Creating, starting, duplicating
 a job, building a dataset from traces and installing the trainer need the
 agentic licence (`require_agentic_ai`); reading, previewing, stopping,
 deleting, inspecting and rolling back do not.
@@ -596,7 +606,8 @@ Trajectories:
 | Method | Path | |
 |---|---|---|
 | GET / POST | `/jobs` | list, create (validates method, adapter, model id, hyper-parameters; freezes the split) |
-| GET / PATCH / DELETE | `/jobs/{id}` | read (reconciles), edit (name and description always, training settings and runner while a draft, the plan until delivered), delete an inactive job |
+| GET / PATCH / DELETE | `/jobs/{id}` | read (reconciles), edit (name, description and sharing always, training settings and runner while a draft, the plan until delivered), delete an inactive job |
+| POST | `/jobs/{id}/transfer` | `{user_id, keep_access}`: another active administrator owns it (AI gate) |
 | POST | `/jobs/{id}/start`, `/cancel`, `/duplicate` | |
 | GET | `/plan?stage=&runner_id=` | the planning board: every job as a plan item, with the stages, priorities and acceptance verdicts |
 | GET | `/jobs/{id}/plan` | one plan item |

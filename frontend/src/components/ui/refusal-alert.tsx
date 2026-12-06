@@ -13,11 +13,14 @@ import { cn } from "@/lib/utils";
 export function RefusalAlert({
   message,
   detail,
+  detailOpen = false,
   className,
 }: {
   message: string;
   /** The server's wording, shown when it differs from `message`. */
   detail?: string | null;
+  /** The detail is the reason itself (a validation refusal): shown unfolded. */
+  detailOpen?: boolean;
   className?: string;
 }) {
   const { t_i18n } = useFormatter();
@@ -31,7 +34,7 @@ export function RefusalAlert({
     >
       <p>{message}</p>
       {detail && detail !== message && (
-        <details className="mt-1 text-default-secondary">
+        <details className="mt-1 text-default-secondary" open={detailOpen}>
           <DisclosureSummary>{t_i18n("Details")}</DisclosureSummary>
           <p className="mt-1 break-words">{detail}</p>
         </details>
