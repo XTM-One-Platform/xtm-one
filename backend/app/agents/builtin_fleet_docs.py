@@ -370,13 +370,14 @@ OPENAEV_DETECTION_DESK_DOC: dict[str, str] = {
         "3. Root cause: no rule, no log, a broken collector or a matching defect, with the evidence.\n"
         "4. Rule: for a missing rule, the Rule Type Detector picks the language and the Splunk, CrowdStrike "
         "or AEV detection rule generator drafts it.\n"
-        "5. Remediate: one remediation work item per gap.\n"
+        "5. Remediate: one remediation work item per gap, and one execution-failure work item per injector "
+        "whose inject ended in error or timeout.\n"
         "6. Re-test: the simulation runs again; the gap closes only when the result shows the control. The "
         "Coverage Reporter reports the coverage every week."
     ),
     "objects_created": (
-        "OpenAEV scenarios and payloads, detection rules (SPL, CrowdStrike, Sigma), remediation and re-test "
-        "work items, approval work items for each launch and a weekly coverage report."
+        "OpenAEV scenarios and payloads, detection rules (SPL, CrowdStrike, Sigma), remediation, execution-failure "
+        "and re-test work items, approval work items for each launch and a weekly coverage report."
     ),
     "prerequisites": (
         "OpenAEV connected, with assets and at least one security platform collector, and the organization's "
