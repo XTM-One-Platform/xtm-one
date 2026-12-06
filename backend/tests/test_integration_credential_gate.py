@@ -273,6 +273,10 @@ PRIVATE_RESOLVERS: dict[str, set[str]] = {
         # (integration.user_id); the token only reads the outside view of the owned
         # domains and address ranges (reader_for).
         "services/ctem_attack_surface.py",
+        # CTEM Wiz findings pass (#3925 S3b): the first connected Wiz integration not
+        # taken off the source, for its owner (integration.user_id); the token only
+        # reads the open and resolved vulnerability findings (read-only GraphQL).
+        "services/ctem_wiz_findings.py",
         # CTEM-26 reachability assertions (#1164): the OpenAEV integration a verified
         # delivery came through, for its owner (integration.user_id); the token only
         # reads the delivered scenario's assertion flag (stamp_reachability_assertion).
