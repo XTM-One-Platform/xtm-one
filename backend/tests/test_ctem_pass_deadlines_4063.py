@@ -281,13 +281,24 @@ async def test_the_cases_recompute_pass_starts_the_recompute_detached_once(monke
         await task
 
 
-async def test_a_slow_recorder_is_given_back_as_a_retry_within_its_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("attempts", [0, 4])
+async def test_a_slow_recorder_is_given_back_as_a_retry_within_its_timeout(
+    monkeypatch: pytest.MonkeyPatch, attempts: int
+) -> None:
+    """A timeout gives the claimed attempt back: even on the last attempt the delivery is kept, never dropped."""
     from app.core import database
     from app.services import ctem_signal_inbox as inbox
 
+    assert attempts + 1 >= inbox.MAX_ATTEMPTS or attempts == 0
     rows = [
         SimpleNamespace(
-            id=i, provider="opencti", integration_id="i", event_key="update", payload={}, verified=True, attempts=0
+            id=i,
+            provider="opencti",
+            integration_id="i",
+            event_key="update",
+            payload={},
+            verified=True,
+            attempts=attempts,
         )
         for i in range(2)
     ]
@@ -314,11 +325,19 @@ async def test_a_slow_recorder_is_given_back_as_a_retry_within_its_timeout(monke
     async def delete(row_id: int) -> None:
         deleted.append(row_id)
 
+    given_back: list[int] = []
+
+    async def give_back(row_ids: list[int]) -> None:
+        given_back.extend(row_ids)
+
     monkeypatch.setattr(database, "async_session", lambda: _Session())
     monkeypatch.setattr(inbox, "record", record)
     monkeypatch.setattr(inbox, "_delete", delete)
+    monkeypatch.setattr(inbox, "_give_back", give_back)
     monkeypatch.setattr(inbox, "RECORD_TIMEOUT_SECONDS", 0.05)
     started = time.monotonic()
     counts = await inbox.drain(2)
     assert time.monotonic() - started < 1.0
-    assert counts["retried"] == 2 and counts["recorded"] == 0 and deleted == []
+    assert counts["retried"] == 2 and counts["recorded"] == 0 and counts["dropped"] == 0
+    assert deleted == []
+    assert given_back == [0, 1]

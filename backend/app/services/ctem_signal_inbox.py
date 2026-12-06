@@ -37,6 +37,7 @@ MAX_ATTEMPTS = 5
 DRAIN_BUDGET_SECONDS = 20.0
 #: #4063: how long one delivery may take to record before it is given back as a retry: under the
 #: grace of the background passes, so one slow recorder never runs the pass into its cancellation.
+#: A timeout gives the claimed attempt back: it never counts toward :data:`MAX_ATTEMPTS`.
 RECORD_TIMEOUT_SECONDS = 5.0
 
 
@@ -219,15 +220,20 @@ async def drain(limit: int = DRAIN_BATCH, *, deadline: float | None = None) -> d
                 record(provider, integration_id, event_key, payload or {}, verified=verified),
                 timeout=RECORD_TIMEOUT_SECONDS,
             )
+        except TimeoutError:
+            # A slow recording is not a failed one: its attempt is given back, so a delivery that
+            # only took long is retried by the next pass and never dropped after MAX_ATTEMPTS.
+            logger.warning(
+                "CTEM signal inbox: delivery %s (%s %s) took over %.0fs to record; left for a retry",
+                row_id,
+                provider,
+                event_key,
+                RECORD_TIMEOUT_SECONDS,
+            )
+            await _give_back([row_id])
+            counts["retried"] += 1
+            continue
         except Exception as exc:
-            if isinstance(exc, TimeoutError):
-                logger.warning(
-                    "CTEM signal inbox: delivery %s (%s %s) took over %.0fs to record; left for a retry",
-                    row_id,
-                    provider,
-                    event_key,
-                    RECORD_TIMEOUT_SECONDS,
-                )
             if attempts + 1 >= MAX_ATTEMPTS:
                 logger.error(
                     "CTEM signal inbox: delivery %s (%s %s) dropped after %d attempts: %s",
