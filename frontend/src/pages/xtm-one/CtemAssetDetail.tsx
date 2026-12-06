@@ -11,6 +11,7 @@ import { useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { Icon } from "@filigran/design-system";
 import { Button } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/dialog";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
 import { NotFoundState } from "@/components/ui/not-found-state";
@@ -21,6 +22,7 @@ import { useOrganizationContext } from "@/hooks/api/useOrganizationContextApi";
 import {
   useCanonicalAsset,
   useDeleteAssetRecords,
+  useDetachAssetSoftware,
   useImportAssetSbom,
   useRecordAssetDecision,
   type AssetSoftware,
@@ -32,6 +34,7 @@ import { CasePriorityChip, CaseStateChip } from "./ctem/cases-shared";
 import { EntityPageHeader } from "@/components/ui/entity-page-header";
 import { AssetOverviewCard, AssetSection } from "./ctem/AssetOverview";
 import { AssetCryptoSection } from "./ctem/AssetCryptoSection";
+import { AssetSoftwareDialog } from "./ctem/AssetSoftwareDialog";
 import { deletableRows, recordRefs } from "./ctem/inventory-entries";
 import { InventoryDeleteAction } from "./ctem/InventoryDeleteAction";
 import { InventoryEntryDialog, type EntryDialogMode } from "./ctem/InventoryEntryDialog";
@@ -64,6 +67,19 @@ export default function CtemAssetDetail() {
   const importSbom = useImportAssetSbom(id);
   const decide = useRecordAssetDecision();
   const fileInput = useRef<HTMLInputElement>(null);
+  // Software by hand (#4025): an administrator attaches a hand-typed software at a version, and removes it.
+  const [addingSoftware, setAddingSoftware] = useState(false);
+  const detachSoftware = useDetachAssetSoftware(id);
+  const onDetach = (s: AssetSoftware) => {
+    if (!s.software_id) return;
+    detachSoftware.mutate(
+      { softwareId: s.software_id, version: s.version },
+      {
+        onSuccess: () => toast({ title: t_i18n("Software removed from this asset"), variant: "success" }),
+        onError: (error) => toast({ title: t_i18n("The software was not removed"), description: error.message, variant: "error" }),
+      },
+    );
+  };
   const [splitPicked, setSplitPicked] = useState<string[]>([]);
   const [confirmSplit, setConfirmSplit] = useState(false);
   // Update from the asset page (#1367, point 2; row APIs since #1543): the asset records behind it, synced fields locked.
@@ -258,6 +274,12 @@ export default function CtemAssetDetail() {
         <Icon name="upload" size={16} aria-hidden />
         {importSbom.isPending ? t_i18n("Importing...") : t_i18n("Import SBOM")}
       </Button>
+      {!isRepository && (
+        <Button size="sm" variant="secondary" className="gap-1.5" disabled={!data} onClick={() => setAddingSoftware(true)} data-testid="ctem-asset-software-add">
+          <Icon name="plus" size={16} aria-hidden />
+          {t_i18n("Add software")}
+        </Button>
+      )}
     </>
   );
 
@@ -396,8 +418,30 @@ export default function CtemAssetDetail() {
           onRetry={() => void refetch()}
           emptyLabel={isRepository ? t_i18n("No dependency known in this repository yet.") : t_i18n("No software known on this asset yet.")}
           rowTestId="ctem-asset-software-row"
+          // Remove (#4025): only a software entered by hand on this asset; a synced one leaves with its source.
+          rowActions={
+            isAdmin && !isRepository
+              ? (s) =>
+                  s.software_id && s.sources.includes("manual") ? (
+                    <InventoryDeleteAction
+                      name={[s.vendor, s.product].filter(Boolean).join(" ")}
+                      label={t_i18n("Remove")}
+                      ariaLabel={t_i18n("Remove {name}", { name: [s.vendor, s.product].filter(Boolean).join(" ") })}
+                      title={t_i18n("Remove {name} from this asset?", { name: [s.vendor, s.product].filter(Boolean).join(" ") })}
+                      description={t_i18n("The software entered by hand at this version leaves this asset. The software itself stays in the inventory.")}
+                      pending={detachSoftware.isPending}
+                      onConfirm={() => onDetach(s)}
+                      testId="ctem-asset-software-remove"
+                    />
+                  ) : null
+              : undefined
+          }
+          rowActionsWidth={48}
         />
       </AssetSection>
+      <Dialog open={addingSoftware} onOpenChange={setAddingSoftware}>
+        {addingSoftware && data && <AssetSoftwareDialog assetId={data.id} assetName={data.name} onClose={() => setAddingSoftware(false)} />}
+      </Dialog>
 
       {/* The cryptographic components the discovery sources stored on it (#3976 slice 5). */}
       <AssetCryptoSection crypto={data?.crypto} isLoading={isLoading} />
