@@ -23354,5 +23354,8 @@
   "The Cloud SQL engine with its version": "The Cloud SQL engine with its version",
   "The Google Cloud resources read as assets: Compute Engine instances, Cloud SQL instances, GKE clusters, Cloud Run services, Cloud Functions, load balancer forwarding rules and Cloud Storage buckets.": "The Google Cloud resources read as assets: Compute Engine instances, Cloud SQL instances, GKE clusters, Cloud Run services, Cloud Functions, load balancer forwarding rules and Cloud Storage buckets.",
   "A Cloud Asset Inventory query, for example labels.env:prod. Empty: every resource of the integration's scope.": "A Cloud Asset Inventory query, for example labels.env:prod. Empty: every resource of the integration's scope.",
-  "The query syntax of Cloud Asset Inventory search, applied on top of the resource types.": "The query syntax of Cloud Asset Inventory search, applied on top of the resource types."
+  "The query syntax of Cloud Asset Inventory search, applied on top of the resource types.": "The query syntax of Cloud Asset Inventory search, applied on top of the resource types.",
+  "The first name runZero found, else the first IP address": "The first name runZero found, else the first IP address",
+  "The runZero asset type: server, desktop, laptop, virtual machine, network device, printer, camera or OT device": "The runZero asset type: server, desktop, laptop, virtual machine, network device, printer, camera or OT device",
+  "The runZero type, the site and the asset's runZero tags": "The runZero type, the site and the asset's runZero tags"
 }
