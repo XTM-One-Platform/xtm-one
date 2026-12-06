@@ -213,6 +213,36 @@ def cluster_row(host: str, version: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def cloud_resource_id(provider_id: str) -> str:
+    """A node's ``providerID`` in the form the Azure and GCP sources key the same machine by, else ''.
+
+    ``azure:///subscriptions/...`` -> the ARM id ``/subscriptions/...`` (the Azure source's key);
+    ``gce://<project>/<zone>/<name>`` -> the Cloud Asset name
+    ``//compute.googleapis.com/projects/<project>/zones/<zone>/instances/<name>`` (the GCP source's key).
+    An EKS ``aws:///<zone>/<instance id>`` names no account, so the ARN the AWS source keys by cannot be
+    built: such a node reconciles with its EC2 row through its addresses, its instance id kept as a tag.
+    """
+    text = (provider_id or "").strip()
+    if text.lower().startswith("azure://"):
+        arm = "/" + text[len("azure://") :].lstrip("/")
+        return arm if arm.lower().startswith("/subscriptions/") else ""
+    if text.lower().startswith("gce://"):
+        parts = [p for p in text[len("gce://") :].split("/") if p]
+        if len(parts) == 3:
+            project, zone, name = parts
+            return f"//compute.googleapis.com/projects/{project}/zones/{zone}/instances/{name}"
+    return ""
+
+
+def aws_instance_id(provider_id: str) -> str:
+    """The EC2 instance id of an EKS node's ``aws:///<zone>/<instance id>`` providerID, else ''."""
+    text = (provider_id or "").strip()
+    if not text.lower().startswith("aws://"):
+        return ""
+    last = text.rstrip("/").rsplit("/", 1)[-1]
+    return last if last.startswith("i-") else ""
+
+
 def node_row(host: str, node: Mapping[str, Any]) -> dict[str, Any]:
     """A node as an asset row with its identity keys (host name, addresses), {} without a name."""
     name = _text(_meta(node).get("name"), 200)
@@ -251,6 +281,8 @@ def node_row(host: str, node: Mapping[str, Any]) -> dict[str, Any]:
     if spec.get("unschedulable"):
         tags.append("cordoned")
     provider_id = _text(spec.get("providerID"), 300)
+    if instance := aws_instance_id(provider_id):
+        tags.append(f"aws_instance:{instance}")
     return {
         "name": name,
         "category": category,
@@ -263,7 +295,7 @@ def node_row(host: str, node: Mapping[str, Any]) -> dict[str, Any]:
         "os_family": os_family(os_image or _text(info.get("operatingSystem"), 40)),
         "os_version": os_image,
         "internet_facing": "yes" if external else "unknown",
-        "cloud_resource_id": provider_id if provider_id.startswith(("aws://", "azure://", "gce://")) else "",
+        "cloud_resource_id": cloud_resource_id(provider_id),
         "status": "" if ready is None else ("active" if ready == "True" else "inactive"),
         "tags": tags,
     }

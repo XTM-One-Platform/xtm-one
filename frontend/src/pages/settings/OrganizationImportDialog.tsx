@@ -213,7 +213,7 @@ const MAPPING_NOTES = {
   k8sTaxonomy: "Kubernetes cluster, node, container (a deployment, stateful set or daemon set) or container image",
   k8sExposure: "Internet-facing when a LoadBalancer or NodePort service, or one with external IPs, selects the workload's pods, or the node has an external IP",
   k8sTags: "The resource kind, the namespace, the cluster and the workload's labels",
-  k8sKey: "The node's cloud instance (AWS, Azure or Google Cloud provider ID), the key the cloud source gives the same machine",
+  k8sKey: "The node's Azure or Google Cloud instance, from its provider ID, the key the cloud source gives the same machine. An AWS node keeps its EC2 instance ID as a tag",
   k8sSoftware: "The images each workload runs with their tags, the kubelet and container runtime of each node",
 } as const;
 

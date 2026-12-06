@@ -137,6 +137,26 @@ def test_split_image() -> None:
     assert k8s.split_image("postgres@sha256:abc123") == ("postgres", "sha256:abc123")
 
 
+def test_cloud_resource_id_matches_the_azure_and_gcp_row_keys() -> None:
+    from app.services.organization_asset_identity import normalize_identifier
+
+    # The Azure source keys a VM by its ARM id (Resource Graph ``id``), the GCP source by its
+    # Cloud Asset ``name``: the node's providerID must normalise to the same identifier.
+    arm = (
+        "/subscriptions/0000-1111/resourceGroups/MC_rg_aks_westeurope/providers/"
+        "Microsoft.Compute/virtualMachineScaleSets/aks-pool-1/virtualMachines/0"
+    )
+    assert normalize_identifier("cloud_resource_id", k8s.cloud_resource_id(f"azure://{arm}")) == normalize_identifier(
+        "cloud_resource_id", arm
+    )
+    name = "//compute.googleapis.com/projects/my-project/zones/europe-west1-b/instances/gke-pool-1-abcd"
+    assert k8s.cloud_resource_id("gce://my-project/europe-west1-b/gke-pool-1-abcd") == name
+    assert k8s.cloud_resource_id("aws:///eu-west-1a/i-0abc") == ""
+    assert k8s.aws_instance_id("aws:///eu-west-1a/i-0abc") == "i-0abc"
+    assert k8s.cloud_resource_id("kind://docker/kind/kind-control-plane") == ""
+    assert k8s.cloud_resource_id("") == ""
+
+
 def test_cluster_host() -> None:
     assert k8s.cluster_host("https://K8S.example.com:6443") == "k8s.example.com"
     assert k8s.cluster_host("") == ""
@@ -155,7 +175,9 @@ async def test_read_maps_cluster_nodes_workloads_images() -> None:
     assert node["hostname"] == "ip-10-0-1-12"
     assert node["ip"] == ["10.0.1.12", "54.1.2.3"]
     assert node["internet_facing"] == "yes"
-    assert node["cloud_resource_id"] == "aws:///eu-west-1a/i-0abc123def4567890"
+    # An EKS providerID names no account: no ARN, the instance id kept as a tag (#4010 review).
+    assert node["cloud_resource_id"] == ""
+    assert "aws_instance:i-0abc123def4567890" in node["tags"]
     assert node["status"] == "active"
     cordoned = rows[f"k8s:{HOST}/node/worker-2"]
     assert cordoned["status"] == "inactive" and "cordoned" in cordoned["tags"]
