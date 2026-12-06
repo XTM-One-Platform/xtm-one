@@ -28,10 +28,11 @@ NEW_SOURCES = {
     ("code_flaw", "wiz", "configuration"),
 }
 #: Default-off sources that are not listener deliveries, so they have no listener row (#3929: runZero sync,
-#: Okta risk read; #3927 slice 3: Entra ID Protection sync).
+#: Okta risk read, Snyk issues read; #3927 slice 3: Entra ID Protection sync).
 NEW_NON_LISTENER_SOURCES = {
     ("surface_drift", "runzero", "sync"),
     ("credential_leak", "okta", "sync"),
+    ("code_flaw", "snyk", "sync"),
     ("credential_leak", "entra", "sync"),
 }
 

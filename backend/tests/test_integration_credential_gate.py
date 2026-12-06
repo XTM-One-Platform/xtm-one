@@ -294,6 +294,10 @@ PRIVATE_RESOLVERS: dict[str, set[str]] = {
         # sources drawer keeps on (okta:sync), for its owner (integration.user_id); the token
         # only reads the System Log risk and ThreatInsight events (read-only).
         "services/ctem_okta_risk_events.py",
+        # CTEM Snyk code flaw pass (#3929): each connected Snyk integration the signal sources
+        # drawer keeps on (snyk:sync), for its owner (integration.user_id); the token only
+        # reads the orgs, projects and open issues (read-only REST).
+        "services/ctem_snyk_issues.py",
         # CTEM-26 reachability assertions (#1164): the OpenAEV integration a verified
         # delivery came through, for its owner (integration.user_id); the token only
         # reads the delivered scenario's assertion flag (stamp_reachability_assertion).

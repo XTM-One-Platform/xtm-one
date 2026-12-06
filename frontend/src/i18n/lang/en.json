@@ -22201,6 +22201,7 @@
   "The Defender asset sync reads a vulnerability on one of your devices": "The Defender asset sync reads a vulnerability on one of your devices",
   "The runZero asset sync finds an asset that no other inventory source knows": "The runZero asset sync finds an asset that no other inventory source knows",
   "The Okta risk read finds an identity Okta rates at risk": "The Okta risk read finds an identity Okta rates at risk",
+  "The Snyk issues read finds an open dependency vulnerability or code issue": "The Snyk issues read finds an open dependency vulnerability or code issue",
   "The Tenable scanner sync reads a vulnerability on one of your scanned assets": "The Tenable scanner sync reads a vulnerability on one of your scanned assets",
   "The Qualys scanner sync reads a vulnerability on one of your scanned hosts": "The Qualys scanner sync reads a vulnerability on one of your scanned hosts",
   "The Rapid7 InsightVM sync reads a vulnerability on one of your scanned assets": "The Rapid7 InsightVM sync reads a vulnerability on one of your scanned assets",

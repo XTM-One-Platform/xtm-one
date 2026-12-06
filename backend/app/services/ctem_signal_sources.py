@@ -221,6 +221,13 @@ PATH_SOURCES: dict[str, tuple[Source, ...]] = {
             name="configuration",
             default_on=False,
         ),
+        # #3929: new after #2436 and mirrors no default-on source: off until an administrator includes it.
+        Source(
+            "snyk",
+            "sync",
+            "The Snyk issues read finds an open dependency vulnerability or code issue",
+            default_on=False,
+        ),
     ),
     "proven_exploitable": (
         Source("openaev", "listener", "A finished simulation reached a high or very high criticality asset"),

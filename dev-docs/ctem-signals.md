@@ -290,6 +290,21 @@ source `okta:sync` of path 10, off by default (#2436: new, it mirrors no
 default-on source), one integration taken off it per #2736; never on
 copilot. Read-only: nothing is written to Okta.
 
+A Snyk open issue (#3929, `ctem_snyk_issues`): a detached read every 6 hours
+(background pass `snyk issues`) of each connected Snyk integration: every org
+the token reaches, its projects, and its open, not ignored issues of types
+`package_vulnerability` and `code` (REST `/orgs/{org_id}/issues`). Each issue
+is a path 3 signal (`code_flaw`, lens `inside`, subject `code`: the package,
+else the issue title; key `<org id>:<issue id>`) through the shared sync
+recorder, with the installed version, the smallest fixed version above it (an
+upgrade case keys on it), the CVE, CWEs, severity, Snyk id and project in the
+evidence, and the repository (the project name before `:`), the project name
+and id in `evidence.assets`. An issue an org read whole no longer lists closes
+its case members; an org whose read fails or passes 20 pages records and
+closes nothing. It is the source `snyk:sync` of path 3, off by default (#2436:
+new, it mirrors no default-on source), one integration taken off it per #2736;
+never on copilot. Read-only: nothing is written to Snyk.
+
 A repository dependency known vulnerable in OpenCTI (#1331, slice 4,
 `ctem_dependency_matches`): after a GitHub or GitLab sync is saved, each
 repository's components that carry a PURL and a known version are looked up in
