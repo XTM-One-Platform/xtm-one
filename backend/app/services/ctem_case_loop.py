@@ -701,9 +701,10 @@ def case_data(case: CtemCase) -> dict[str, Any]:
     Severity, SLA, owner, risk scenarios, the signal and the validation stay on
     the case, read with ``get_ctem_case`` under the run's own view. The event
     reaches only subscribers whose run-as user sees the case
-    (``platform_events.can_read_object``).
+    (``platform_events.can_read_object``). A resolved case also carries its
+    ``resolution_kind`` (#3979), so a subscriber filters on how it closed.
     """
-    return {
+    data: dict[str, Any] = {
         "case_id": str(case.id),
         "vertical": case.vertical,
         "state": case.state,
@@ -712,6 +713,9 @@ def case_data(case: CtemCase) -> dict[str, Any]:
         "object_id": str(case.id),
         "participant_agent_ids": [],
     }
+    if case.state == "resolved":
+        data["resolution_kind"] = getattr(case, "resolution_kind", None)
+    return data
 
 
 def opened_data(case: CtemCase) -> dict[str, Any]:

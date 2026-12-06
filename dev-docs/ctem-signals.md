@@ -30,7 +30,7 @@ lenses disagree. Before this change none of that had a place to land.
 | 9 | `control_decay` | inside | tool and API |
 | 10 | `credential_leak` | world | Aikido `leaked_secret` issue; an OpenCTI `user-account` or `email-addr` observable with a domain, the identity as subject (the secret is never stored: a fingerprint); Entra ID Protection high-risk, compromised or leaked accounts: daily sync (lens inside, #3927) |
 | 11 | `third_party_event` | world | an OpenCTI report or incident naming a tracked organization by identity, one signal per organization (the tracked-organizations trigger of the third-party fleet) |
-| 12 | `blind_spot` | inside | tool and API |
+| 12 | `blind_spot` | inside | inventory devices no EDR sensor reports, or whose sensor went silent: daily inventory evaluation, off by default (#3927); tool and API |
 
 Path and subject kind (#2797): `normalize()` refuses a subject kind the path does not take
 (`PATH_SUBJECT_KINDS`: `relevant_threat` takes `threat` only), and the refusal names the
@@ -257,8 +257,24 @@ listed agent, the installed version the agent reported, the check id
 Both are cut past 200 pages and are the sources `crowdstrike:sync` and
 `sentinelone:sync`, on by default as `defender:sync` (a version the sensor
 measured). The CrowdStrike cryptographic inventory (#3976) stays with
-`ctem_crypto_sync`: the vulnerability pass never stores or clears it. The
-`blind_spot` source for inventory devices with no sensor reporting is slice 4b.
+`ctem_crypto_sync`: the vulnerability pass never stores or clears it.
+
+EDR sensor coverage (#3927 slice 4b, `ctem_sensor_coverage`): the source
+`xtm_one:pass` of `blind_spot`, off by default (new after #2436, it mirrors no
+default-on source). It runs at the end of the daily inventory evaluation
+(`ctem_inventory_staleness`, `sensor_coverage` in its outcome), once the
+inventory was read whole, and also when path 6 is excluded. It reads the
+inventory records of category `host` page by page (keyset on the record id,
+20,000 at most) and, per canonical asset, the latest `last_seen_at` of a record
+of an EDR source (`defender`, `crowdstrike`, `sentinelone`, `tanium`). A device
+with no EDR record is `no_sensor`; one whose EDR records were all last seen
+past `attack_surface.stale_after_days` is `sensor_silent`; an EDR record with
+no date is never silent. One signal per device (dedupe key
+`blind_spot:xtm_one:<detail>:asset:<id>`, or `record:<id>` while the identity
+engine has not matched it), lens inside, the device's name and identity keys
+in `evidence.assets`. Nothing is evaluated while no record of an EDR source
+exists (`skipped: no_edr_source`): without a sensor fleet every host would
+read as a blind spot.
 
 Entra ID Protection risky accounts (#3927 slice 3, `ctem_identity_risk`): once
 a day, started on the `scanner sync` tick, each connected Entra ID integration
@@ -305,6 +321,21 @@ a read that fails or passes 20 pages records and closes nothing. It is the
 source `okta:sync` of path 10, off by default (#2436: new, it mirrors no
 default-on source), one integration taken off it per #2736; never on
 copilot. Read-only: nothing is written to Okta.
+
+A Snyk open issue (#3929, `ctem_snyk_issues`): a detached read every 6 hours
+(background pass `snyk issues`) of each connected Snyk integration: every org
+the token reaches, its projects, and its open, not ignored issues of types
+`package_vulnerability` and `code` (REST `/orgs/{org_id}/issues`). Each issue
+is a path 3 signal (`code_flaw`, lens `inside`, subject `code`: the package,
+else the issue title; key `<org id>:<issue id>`) through the shared sync
+recorder, with the installed version, the smallest fixed version above it (an
+upgrade case keys on it), the CVE, CWEs, severity, Snyk id and project in the
+evidence, and the repository (the project name before `:`), the project name
+and id in `evidence.assets`. An issue an org read whole no longer lists closes
+its case members; an org whose read fails or passes 20 pages records and
+closes nothing. It is the source `snyk:sync` of path 3, off by default (#2436:
+new, it mirrors no default-on source), one integration taken off it per #2736;
+never on copilot. Read-only: nothing is written to Snyk.
 
 A repository dependency known vulnerable in OpenCTI (#1331, slice 4,
 `ctem_dependency_matches`): after a GitHub or GitLab sync is saved, each
@@ -636,6 +667,14 @@ scores dropped first).
 
 The Signals page reads one page at a time; it never downloads every signal.
 
+- **Several providers (#4013).** A source several providers saw in one pass
+  (the attack-surface pass stores `shodan+censys`) is read as its providers:
+  `provider_keys` splits it, the API adds `source.providers` (`["shodan",
+  "censys"]`) and `source.name` reads `Shodan, Censys`; the `source_provider`
+  filter, the source facet counts and the trigger filter match per provider
+  (`provider_condition`: Censys keeps `shodan+censys`). The UI draws each
+  provider's logo and name (`SourceBadge`, the first two logos then `+N`),
+  never the joined key; the CSV export writes the names.
 - **Filters.** `trigger_path` and `source_provider` take several values
   (repeat the parameter: any of them); `q` searches the subject label and
   reference, the source key and product name, and the type label

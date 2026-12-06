@@ -186,6 +186,7 @@ def _not_executed_replay() -> dict:
             {"technique": "T1059", "asset": f"host-{status.lower()}", "status": status, "evidence": status}
             for status in ("AGENT_INACTIVE", "TIMEOUT", "ERROR", "ASSET_AGENTLESS")
         ],
+        "execution_failures": [],
         "coverage": {"prevention": 0, "detection": 0, "logging": 100},
         "missing_context": [],
     }
@@ -233,6 +234,104 @@ def test_both_personas_keep_an_untested_pair_out_of_the_gaps_and_the_remediation
     gap_step = next(line for line in orchestrator.splitlines() if m2.REMEDIATION_PREFIX in line)
     assert f"A `not_executed` pair gets no `{m2.REMEDIATION_PREFIX}` item" in gap_step
     assert "at most one per asset group and simulation" in gap_step
+
+
+def _recon_replay(*statuses: str) -> dict:
+    """An analyst answer for a recon-only simulation (no expectation measured), one inject per status (#3987)."""
+    injects = [(f"Discovery {i} (inject-{i})", status) for i, status in enumerate(statuses)]
+    return {
+        "simulation": "Daily discovery (sim-7)",
+        "gaps": [],
+        "not_executed": [],
+        "execution_failures": [
+            {"inject": name, "injector": "injector-nmap", "status": status, "trace": "API key expired (401)"}
+            for name, status in injects
+            if status in m2.EXECUTION_FAILURE_STATUSES
+        ],
+        "coverage": {"prevention": None, "detection": None, "logging": None, "measured": {}},
+        "missing_context": [],
+    }
+
+
+def _execution_failure_items(answer: dict, filed: dict[str, dict]) -> dict[str, dict]:
+    """Apply the Simulation finished rule to *answer*: one item per injector keyed by the prefix, deduped."""
+    for failure in answer["execution_failures"]:
+        key = f"{m2.EXECUTION_FAILURE_PREFIX}{failure['injector']}"
+        item = filed.setdefault(key, {"notes": []})
+        item["notes"].append((answer["simulation"], failure["inject"], failure["status"], failure["trace"]))
+    return filed
+
+
+def _finished_prompt() -> str:
+    return next(a for a in m2.DETECTION_DESK_ASSIGNMENTS if a["name"] == "Simulation finished")["prompt"]
+
+
+def test_an_inject_in_error_with_no_expectation_raises_one_execution_failure_item():
+    """#3987: a recon-only simulation with one inject in ERROR files exactly one item with the trace."""
+    import jsonschema
+
+    answer = _recon_replay("SUCCESS", "ERROR")
+    jsonschema.validate(answer, m2._GAP_SCHEMA)
+    assert "execution_failures" in m2._GAP_SCHEMA["required"]
+    item = m2._GAP_SCHEMA["properties"]["execution_failures"]["items"]
+    assert set(item["required"]) == {"inject", "injector", "status", "trace"}
+    assert item["properties"]["status"]["enum"] == ["ERROR", "TIMEOUT"]
+    filed = _execution_failure_items(answer, {})
+    assert list(filed) == [f"{m2.EXECUTION_FAILURE_PREFIX}injector-nmap"]
+    assert filed[f"{m2.EXECUTION_FAILURE_PREFIX}injector-nmap"]["notes"][0][3] == "API key expired (401)"
+    # Coverage rates are unchanged: no gap, no remediation, every rate unmeasured.
+    assert answer["gaps"] == [] and answer["coverage"]["detection"] is None
+    prompt = _finished_prompt()
+    assert m2.EXECUTION_FAILURE_PREFIX in prompt and "execution_failures" in prompt
+    assert "even when the simulation measured no expectation" in prompt
+    assert "never a gap and never a coverage figure" in prompt
+    assert "trace message" in prompt and "dedupe true, dedupe_by key" in prompt
+    assert "case_id" in prompt
+    # The answer reaches the orchestrator: its Gate answered hears the prefix.
+    gate = next(a for a in m2.DETECTION_DESK_ASSIGNMENTS if a["name"] == "Gate answered")
+    assert m2.EXECUTION_FAILURE_PREFIX in gate["trigger_config"]["filter"]["correlation_key"]["starts_with"]
+    assert m2.EXECUTION_FAILURE_PREFIX in gate["prompt"]
+    assert m2.EXECUTION_FAILURE_PREFIX.startswith("openaev:detection-desk:")
+    assert not m2.EXECUTION_FAILURE_PREFIX.startswith(m2.REMEDIATION_PREFIX)
+
+
+def test_the_same_failure_in_the_next_simulation_updates_the_same_item():
+    first = _execution_failure_items(_recon_replay("ERROR"), {})
+    following = {**_recon_replay("TIMEOUT"), "simulation": "Daily discovery (sim-8)"}
+    both = _execution_failure_items(following, first)
+    assert list(both) == [f"{m2.EXECUTION_FAILURE_PREFIX}injector-nmap"]
+    assert [n[0] for n in both[f"{m2.EXECUTION_FAILURE_PREFIX}injector-nmap"]["notes"]] == [
+        "Daily discovery (sim-7)",
+        "Daily discovery (sim-8)",
+    ]
+    prompt = _finished_prompt()
+    assert "at most one work item per injector" in prompt
+    assert "gets a note naming this simulation" in prompt and "never a second item" in prompt
+
+
+def test_a_simulation_where_every_inject_executes_raises_no_execution_failure_item():
+    import jsonschema
+
+    answer = _recon_replay("SUCCESS", "EXECUTED")
+    jsonschema.validate(answer, m2._GAP_SCHEMA)
+    assert answer["execution_failures"] == []
+    assert _execution_failure_items(answer, {}) == {}
+    assert "No inject failed: no execution-failure item" in _finished_prompt()
+    bad = {**answer, "execution_failures": [{"inject": "x", "injector": "i", "status": "SUCCESS", "trace": ""}]}
+    try:
+        jsonschema.validate(bad, m2._GAP_SCHEMA)
+    except jsonschema.ValidationError:
+        pass
+    else:
+        raise AssertionError("an executed inject validated as an execution failure")
+
+
+def test_both_personas_route_an_execution_failure_to_an_owner():
+    analyst = (_PERSONAS / f"{m2.GAP_ANALYST}.md").read_text(encoding="utf-8")
+    assert "`execution_failures`" in analyst and "whether or not it carries expectations" in analyst
+    orchestrator = (_PERSONAS / f"{m2.ORCHESTRATOR}.md").read_text(encoding="utf-8")
+    assert f"`{m2.EXECUTION_FAILURE_PREFIX}`" in orchestrator
+    assert "changes no coverage rate" in orchestrator
 
 
 def test_no_hard_dependency_on_the_new_findings_model():

@@ -295,6 +295,10 @@ PRIVATE_RESOLVERS: dict[str, set[str]] = {
         # sources drawer keeps on (okta:sync), for its owner (integration.user_id); the token
         # only reads the System Log risk and ThreatInsight events (read-only).
         "services/ctem_okta_risk_events.py",
+        # CTEM Snyk code flaw pass (#3929): each connected Snyk integration the signal sources
+        # drawer keeps on (snyk:sync), for its owner (integration.user_id); the token only
+        # reads the orgs, projects and open issues (read-only REST).
+        "services/ctem_snyk_issues.py",
         # CTEM-26 reachability assertions (#1164): the OpenAEV integration a verified
         # delivery came through, for its owner (integration.user_id); the token only
         # reads the delivered scenario's assertion flag (stamp_reachability_assertion).
@@ -320,6 +324,10 @@ PRIVATE_RESOLVERS: dict[str, set[str]] = {
         # administrator who runs the sync (organization_context_microsoft._integration), a token minted
         # for that administrator; it only lists nodes, namespaces, services and workloads (read_cluster).
         "services/organization_context_kubernetes.py",
+        # The Entra ID inventory source (#3928 S4): the Entra ID integration visible to the
+        # administrator who runs the sync (organization_context_microsoft._integration), a token minted
+        # for that administrator; it only lists users, service principals, apps, groups and roles (read_directory).
+        "services/organization_context_entra.py",
         # The data context of a post-quantum case (#3879): the Purview integrations visible
         # to the caller (integration_visible_filter), a token minted for that caller, read only.
         "services/ctem_data_context_loop.py",

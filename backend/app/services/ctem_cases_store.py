@@ -341,8 +341,12 @@ async def apply_recompute(
                 )
             )
             counts["resolved" if plan.new_state == "resolved" else "reopened"] += 1
-            if plan.evidence in (rules.FIXED_IN_INVENTORY, rules.ALL_FIXED_BELOW_RUNNING):
-                case.resolution_kind = "fixed"
+            if plan.new_state == "resolved":
+                # Every close says how (#3979): ctem_case.resolved carries it and subscribers filter on it.
+                fixed = plan.evidence in (rules.FIXED_IN_INVENTORY, rules.ALL_FIXED_BELOW_RUNNING)
+                case.resolution_kind = "fixed" if fixed else rules.CLOSED_AT_SOURCE_KIND
+            elif plan.new_state in OPEN_STATES:
+                case.resolution_kind = None
             closing = plan.new_state == "resolved" and case.state in OPEN_STATES
             case.state = plan.new_state
             case.state_since = now
@@ -450,6 +454,8 @@ async def remap_members(
             )
             case.state = "resolved"
             case.state_since = now
+            # Its own kind (#3979): a filter on fixed closes never wakes for a re-key.
+            case.resolution_kind = rules.RETIRED_KIND
             _state_event(case, events, now)
             # Nothing is left to act on: its open items and timers end with it (#3560).
             await cancel_on_close(db, case, state="resolved", actor=rules.SYSTEM_ACTOR, actor_kind="system", now=now)

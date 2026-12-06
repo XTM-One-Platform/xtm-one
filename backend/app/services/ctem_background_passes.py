@@ -292,6 +292,16 @@ async def _okta_risk(deadline: float) -> None:
         logger.info("CTEM Okta risk sync started")
 
 
+async def _snyk_issues(deadline: float) -> None:
+    """#3929: the 6-hourly Snyk open issues read, started detached, off until included."""
+    from app.services import ctem_snyk_issues
+
+    if await _paused():
+        return
+    if await ctem_snyk_issues.scheduled_pass(deadline):
+        logger.info("CTEM Snyk issues sync started")
+
+
 #: The passes, in the order the tick ran them before #2774 (#2821: the refused-signal replay first).
 PASSES: tuple[tuple[str, Pass], ...] = (
     ("refused-signal replay", _refused_signal_replay),
@@ -309,6 +319,7 @@ PASSES: tuple[tuple[str, Pass], ...] = (
     ("ticketing sync", _ticketing_sync),
     ("scanner sync", _scanner_sync),
     ("okta risk events", _okta_risk),
+    ("snyk issues", _snyk_issues),
 )
 
 

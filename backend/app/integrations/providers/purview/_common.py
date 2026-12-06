@@ -304,17 +304,21 @@ class PurviewClient:
         path: str,
         action: str,
         *,
-        top: int,
+        top: int | None,
         version: str = "v1.0",
         params: dict[str, Any] | None = None,
         extra_headers: dict[str, str] | None = None,
     ) -> tuple[list[dict[str, Any]], str | None, str]:
         """Fetch a single page of a Graph collection.
 
+        ``top=None`` sends no ``$top``, for a collection Graph refuses it on
+        (``/security/labels/retentionLabels``): the service sizes the page and the
+        ``@odata.nextLink`` alone pages it.
+
         Returns ``(items, error, next_skiptoken)`` - the ``$skiptoken`` from the
         ``@odata.nextLink`` (empty when there are no more pages).
         """
-        merged = {"$top": top, **(params or {})}
+        merged = {**({"$top": top} if top is not None else {}), **(params or {})}
         data, err = await self.graph_get_json(
             path, action, version=version, params=merged, extra_headers=extra_headers
         )

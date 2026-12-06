@@ -92,6 +92,10 @@ const FILTER_HELP = {
   // Kubernetes (#3928 S3).
   k8s_type: { helper: "Only these resources. Empty: the cluster, its nodes, workloads and images.", info: "Workloads are the deployments, stateful sets and daemon sets of the cluster. Container images are listed once each, with the namespaces that run them." },
   namespaces: { helper: "Only these namespaces. Press Enter after each one. Empty: every namespace but kube-system, kube-public and kube-node-lease.", info: "Kubernetes namespace names, as kubectl get namespaces lists them." },
+  // Entra ID identities (#3928 S4).
+  entra_type: { helper: "Only these identities. Empty: users, service principals, app registrations and groups.", info: "Users are read when they hold a directory role, unless Users without a role is on. Managed identities are service principals." },
+  include_all_users: { helper: "Off: only users who hold a directory role are read.", info: "On: every user of the tenant is read, guests included. Personal data: keep it off unless your policy allows it." },
+  include_disabled: { helper: "Off: disabled accounts are left out.", info: "On: disabled users and service principals are read too, marked inactive." },
 } as const;
 
 /**
@@ -185,6 +189,7 @@ const PICKED: FilterKey[] = [
   "gcp_type",
   "scan_coverage",
   "k8s_type",
+  "entra_type",
 ];
 
 /**
@@ -274,7 +279,15 @@ export function SyncFilterFields({ section, source, direction, filters, onChange
     const id = `org-import-filter-${key}`;
     const reason = reasonOf(key);
     // An on/off choice is a switch row of its own, never a control inside a labelled field.
-    if (key === "include_owner" || key === "include_archived" || key === "include_forks" || key === "skip_dependencies" || key === "skip_software")
+    if (
+      key === "include_owner" ||
+      key === "include_archived" ||
+      key === "include_forks" ||
+      key === "skip_dependencies" ||
+      key === "skip_software" ||
+      key === "include_all_users" ||
+      key === "include_disabled"
+    )
       return (
         <SettingsSwitchField
           key={key}

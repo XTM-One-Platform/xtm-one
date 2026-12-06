@@ -33,7 +33,7 @@ import { cn } from "@/lib/utils";
 import { DateTimeCell } from "@/components/ui/date-time-cell";
 import { BackButton } from "@/components/ui/back-button";
 import { SegmentedFilter } from "@/components/ui/segmented-filter";
-import { SourceBadge, SourceMark } from "@/components/ui/source-badge";
+import { SourceBadge, SourceMark, sourceKeys } from "@/components/ui/source-badge";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { useAuth } from "@/hooks/useAuth";
 import { useCompactToolbar } from "@/hooks/useCompactToolbar";
@@ -325,7 +325,8 @@ function SignalsTab() {
         <SourceBadge source={s.source.provider} label={signalProviderName(s.source.provider, t_i18n)} className="max-w-full" testId="ctem-signal-source-cell" markUnknown />
       ),
       sortValue: (s) => signalProviderName(s.source.provider, t_i18n),
-      csv: (s) => s.source.provider,
+      // The names a person reads (#4013: "Shodan, Censys"), never the stored key.
+      csv: (s) => signalProviderName(s.source.provider, t_i18n),
     },
     {
       // The state and why (a discarded, watchlisted or opened signal always says why).
@@ -434,7 +435,8 @@ function SignalsTab() {
           {
             key: "source",
             label: "Source",
-            values: (s) => [s.source.provider],
+            // Per provider (#4013): Censys finds a signal Shodan and Censys saw together.
+            values: (s) => sourceKeys(s.source.provider),
             options: sources.map((p) => ({
               value: p,
               label: signalProviderName(p, t_i18n),

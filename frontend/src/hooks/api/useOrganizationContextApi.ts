@@ -479,7 +479,8 @@ export type ImportSourceKey =
   | "tenable"
   | "qualys"
   | "rapid7"
-  | "kubernetes";
+  | "kubernetes"
+  | "entra";
 
 export interface ImportSourcesResponse {
   sections: {
