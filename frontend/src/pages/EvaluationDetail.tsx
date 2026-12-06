@@ -65,6 +65,7 @@ import { RunMenuModelRow } from "@/components/evaluation/unavailable-model";
 import { useAiActionDisabled, useAiDisabledReason } from "@/hooks/useAiDisabled";
 import { AiDisabledTip } from "@/components/ui/ai-disabled";
 import { CompanyManagedBadge } from "@/components/ui/company-managed-badge";
+import { EvaluationOwnershipActions } from "@/components/evaluation/evaluation-ownership-actions";
 import { HeldBadge } from "@/components/ui/held-badge";
 import { AutomaticRunsPausedBadge } from "@/components/evaluation/automatic-runs-badge";
 import { configSavePayload } from "@/components/evaluation/config-save-payload";
@@ -3429,6 +3430,7 @@ export default function EvaluationDetail() {
                 <Icon name="columns-3" size={16} /> {t_i18n("Compare models")}
               </Button>
             </Tip>
+            <EvaluationOwnershipActions kind="evaluation" entity={evaluation} />
             <Tip content={t_i18n(PAGE_NOTES.export)}>
               <Button aria-label={t_i18n("Export evaluation bundle")}
                 variant="outline"

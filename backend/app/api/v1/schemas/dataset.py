@@ -151,6 +151,9 @@ class DatasetResponse(BaseModel):
     shared_user_ids: list[str] | None = None
     shared_user_permissions: dict[str, str] | None = None
     access_restricted: bool | None = None
+    # Whether ``POST /{id}/transfer`` accepts it: never a built-in (the seed
+    # sets its owner) nor one Platform Health built (owned by no one).
+    can_transfer: bool = False
     evaluation_count: int = 0
     entry_count: int = 0
     # Built from agent runs (``dataset_trajectories``): for training only, no

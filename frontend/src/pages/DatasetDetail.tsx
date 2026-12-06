@@ -34,6 +34,7 @@ import { NeedsFamilyBadge } from "@/components/ui/needs-family-badge";
 import { FamilyBadge } from "@/components/ui/family-badge";
 import { ForTrainingBadge } from "@/components/evaluation/training/ForTrainingBadge";
 import { EntityPageHeader } from "@/components/ui/entity-page-header";
+import { EvaluationOwnershipActions, EvaluationOwnershipBadges } from "@/components/evaluation/evaluation-ownership-actions";
 import { DetailTabs } from "@/components/ui/detail-tabs";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { useToast } from "@/components/ui/toast";
@@ -1160,14 +1161,18 @@ export default function DatasetDetail() {
           title={dataset.name}
           description={dataset.description}
           badges={
-            dataset.is_read_only && (
-              <InfoLabel content={t_i18n(EVALUATION_TERMS.datasetReadOnly)}>
-                <Badge variant="outline" className="content-compact">{t_i18n("Read-only")}</Badge>
-              </InfoLabel>
-            )
+            <>
+              {dataset.is_read_only && (
+                <InfoLabel content={t_i18n(EVALUATION_TERMS.datasetReadOnly)}>
+                  <Badge variant="outline" className="content-compact">{t_i18n("Read-only")}</Badge>
+                </InfoLabel>
+              )}
+              <EvaluationOwnershipBadges entity={dataset} />
+            </>
           }
           actions={
             <>
+            <EvaluationOwnershipActions kind="dataset" entity={dataset} />
             <Tip content={t_i18n("Export as ZIP")}>
               <Button variant="outline" size="sm" className="gap-1.5" onClick={handleExport} disabled={exporting} aria-busy={exporting || undefined}>
                 {exporting && <Spinner size="sm" tone="inherit" />}

@@ -56,11 +56,61 @@ def test_a_piece_never_runs_past_the_film() -> None:
     assert [(s.scene_id, s.start, s.end) for s in spans] == [("a", 0.0, 5.0)]
 
 
-def test_the_piece_is_cut_from_where_its_scene_starts_in_its_window() -> None:
-    window = {"scenes": [{"id": "s1", "start": 0.0}, {"id": "s2", "start": 9.5}, {"id": "s3", "start": 15.0}]}
+def _box(kind: bytes, body: bytes = b"") -> bytes:
+    return (8 + len(body)).to_bytes(4, "big") + kind + body
 
-    assert preview_picture.window_offset(window, 1) == 9.5
+
+#: A fragmented MP4 with one fragment, and the empty one #3507 found ready on five transition cards.
+_FMP4 = _box(b"ftyp", b"isom" * 5) + _box(b"moov", b"\0" * 40) + _box(b"moof", b"\0" * 16) + _box(b"mdat", b"x" * 64)
+_EMPTY = _box(b"ftyp", b"isom" * 5) + _box(b"moov", b"\0" * 740) + _box(b"mfra", b"\0" * 16)
+
+
+def test_the_piece_is_cut_from_the_start_of_its_scene_preview_never_past_it() -> None:
+    # The scene preview's MP4 starts at the scene's first frame (render.window_times), not at the window's start: a
+    # 2.6 s card after a 59.98 s scene was cut 59.98 s into a 2.6 s MP4, an empty piece (#3507).
+    window = {"scenes": [{"id": "s1", "start": 0.0}, {"id": "s2", "start": 59.983}, {"id": "s3", "start": 62.583}]}
+
     assert preview_picture.window_offset(window, 0) == 0.0
+    offset = preview_picture.window_offset(window, 1)
+    assert 0.0 <= offset < 1 / preview_picture.FPS
+    assert offset == pytest.approx(59.983 - 1799 / 30, abs=1e-6)
+    assert preview_picture.window_offset({"scenes": [{"id": "a", "start": 9.5}]}, 0) == 0.0
+
+
+def test_a_piece_with_no_frame_is_told_apart(tmp_path: Path) -> None:
+    full, empty = tmp_path / "full.mp4", tmp_path / "empty.mp4"
+    full.write_bytes(_FMP4)
+    empty.write_bytes(_EMPTY)
+
+    assert preview_picture.has_frames(full)
+    assert not preview_picture.has_frames(empty)
+
+
+def test_an_empty_piece_is_never_kept(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services.video_studio import encoder, render_cache
+
+    stored: list[str] = []
+
+    async def fake_ffmpeg(args, **_kw):
+        Path(args[-1]).write_bytes(_EMPTY)
+        return b"", ""
+
+    async def put_file(kind, digest, path, *, suffix=""):
+        stored.append(digest)
+
+    async def get_file(*_a, **_kw):
+        return False
+
+    monkeypatch.setattr(encoder, "ffmpeg", fake_ffmpeg)
+    monkeypatch.setattr(render_cache, "put_file", put_file)
+    monkeypatch.setattr(render_cache, "get_file", get_file)
+    monkeypatch.setattr(preview_picture, "_DIR", tmp_path)
+    piece = preview_picture.Piece("card", "d" * 40, 2.6)
+
+    with pytest.raises(RuntimeError, match="no frame"):
+        asyncio.run(preview_picture.cut(piece, "preview.mp4", 0.0))
+    assert stored == []
+    assert not (tmp_path / f"{piece.digest()}.mp4").exists()
 
 
 def test_the_digest_is_stable_and_follows_every_input() -> None:
@@ -100,7 +150,7 @@ def test_a_piece_is_cut_once_kept_in_the_store_and_served_by_another_worker(
 
     async def fake_ffmpeg(args, **_kw):
         cuts.append(list(args))
-        Path(args[-1]).write_bytes(b"fmp4")
+        Path(args[-1]).write_bytes(_FMP4)
         return b"", ""
 
     async def put_file(kind, digest, path, *, suffix=""):
@@ -122,7 +172,7 @@ def test_a_piece_is_cut_once_kept_in_the_store_and_served_by_another_worker(
     first = asyncio.run(preview_picture.cut(piece, "preview.mp4", 9.5))
     again = asyncio.run(preview_picture.cut(piece, "preview.mp4", 9.5))
 
-    assert first == again and first.read_bytes() == b"fmp4"
+    assert first == again and first.read_bytes() == _FMP4
     assert len(cuts) == 1
     assert cuts[0][cuts[0].index("-ss") + 1] == "9.500"
     assert f"{preview_picture.KIND}/{piece.digest()}.mp4" in store
@@ -130,7 +180,7 @@ def test_a_piece_is_cut_once_kept_in_the_store_and_served_by_another_worker(
     # Another worker: served from the store, never cut.
     monkeypatch.setattr(preview_picture, "_DIR", tmp_path / "worker-b")
     served = asyncio.run(preview_picture.served(piece.digest()))
-    assert served is not None and served.read_bytes() == b"fmp4"
+    assert served is not None and served.read_bytes() == _FMP4
     assert len(cuts) == 1
 
 
