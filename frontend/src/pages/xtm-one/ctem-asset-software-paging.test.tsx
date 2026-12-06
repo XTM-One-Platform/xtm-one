@@ -151,6 +151,8 @@ describe("CtemAssetDetail software paging", () => {
     fireEvent.change(within(section).getByRole("searchbox"), { target: { value: "apollo" } });
     await waitFor(() => expect(queries[queries.length - 1]).toBe("apollo"));
     expect(lastCall()).toEqual({ offset: 0, limit: 25 });
+    // The heading keeps the asset's own count while the search narrows the table.
+    expect(within(section).getAllByText(String(TOTAL)).length).toBeGreaterThan(0);
   });
 
   it("draws the no-match state when the search matches nothing", async () => {

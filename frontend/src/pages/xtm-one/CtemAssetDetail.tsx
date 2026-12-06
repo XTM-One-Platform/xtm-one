@@ -386,7 +386,7 @@ export default function CtemAssetDetail() {
       <AssetSection
         id="asset-software"
         title={isRepository ? t_i18n("Dependencies") : t_i18n("Software")}
-        count={software?.total}
+        count={softwareSearching ? softwareAll : software?.total}
         actions={sbomButton}
         empty={softwareEmpty}
         emptyLabel={isRepository ? t_i18n("No dependency known in this repository yet.") : t_i18n("No software known on this asset yet.")}
