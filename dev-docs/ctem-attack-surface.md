@@ -210,7 +210,7 @@ Parsers, each tested on a document shaped like the source's output:
 | CycloneDX 1.6 CBOM | `cryptographic-asset` components | algorithms, keys, certificates (key and signature by `bom-ref`), TLS protocols and their cipher suites |
 | Tenable | export findings of plugins 10863, 56984, 21643, 70657 | certificate key and signature, TLS versions, cipher suites per version, SSH key exchange and host key algorithms |
 | Cloudflare | zone settings and certificate packs | minimum TLS version, TLS 1.3 at the edge (hybrid key exchange), edge certificate signature |
-| Wiz | graph entities `CERTIFICATE` and `ENCRYPTION_KEY` (asset: `providerUniqueId`, the inventory row's `cloud_resource_id`) | certificate key and signature algorithms, managed key spec (a symmetric spec is `no`) |
+| Wiz | graph entities `CERTIFICATE` and `ENCRYPTION_KEY`, which are not inventory rows (asset ref: the entity's own key as `organization_context_wiz.resource_key` writes it, the cloud id with its case kept, else `wiz:<graph id>`; joined to an inventory asset at storage by the attached resource, else the certificate's domain names) | certificate key and signature algorithms, managed key spec (a symmetric spec is `no`) |
 | CrowdStrike | Falcon external assets, per service | TLS version, negotiated cipher, certificate key and signature |
 
 The roll-up (`rollup(..., components=)`) joins each host's components to its

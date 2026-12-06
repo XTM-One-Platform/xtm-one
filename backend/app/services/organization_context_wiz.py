@@ -341,7 +341,7 @@ class _Graph:
             "post",
             f"{self.endpoint}/graphql",
             LABEL,
-            "read wiz inventory",
+            "read the Wiz inventory",
             json={"query": query, "variables": variables},
             headers={"Authorization": f"Bearer {bearer}", "Content-Type": "application/json"},
             expected_statuses={401, 403},
