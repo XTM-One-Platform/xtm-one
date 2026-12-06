@@ -96,6 +96,8 @@ const FILTER_HELP = {
   entra_type: { helper: "Only these identities. Empty: users, service principals, app registrations and groups.", info: "Users are read when they hold a directory role, unless Users without a role is on. Managed identities are service principals." },
   include_all_users: { helper: "Off: only users who hold a directory role are read.", info: "On: every user of the tenant is read, guests included. Personal data: keep it off unless your policy allows it." },
   include_disabled: { helper: "Off: disabled accounts are left out.", info: "On: disabled users and service principals are read too, marked inactive." },
+  // Okta identities (#3929); OKTA_FILTER_HELP words the two switches its own way.
+  okta_type: { helper: "Only these identities. Empty: users, groups and applications.", info: "Users are read when they hold an admin role, unless Users without a role is on." },
 } as const;
 
 /**
@@ -150,6 +152,15 @@ const KUBERNETES_FILTER_HELP = {
 } as const;
 
 /**
+ * The Okta words of the identity filters (#3929): admin role holders by default.
+ * @i18n-keys
+ */
+const OKTA_FILTER_HELP = {
+  include_all_users: { helper: "Off: only users who hold an admin role are read.", info: "On: every user of the Okta org is read. Personal data: keep it off unless your policy allows it." },
+  include_disabled: { helper: "Off: suspended and deprovisioned users and inactive applications are left out.", info: "On: they are read too, marked inactive." },
+} as const;
+
+/**
  * The Prisma Cloud words of the cloud filters (#3929): the resources its CSPM scans, by cloud and account.
  * @i18n-keys
  */
@@ -168,6 +179,7 @@ const SOURCE_FILTER_HELP: Partial<Record<ImportSourceKey, Partial<Record<FilterK
   qualys: SCANNER_FILTER_HELP,
   rapid7: SCANNER_FILTER_HELP,
   kubernetes: KUBERNETES_FILTER_HELP,
+  okta: OKTA_FILTER_HELP,
   prisma_cloud: PRISMA_FILTER_HELP,
 };
 
@@ -203,6 +215,7 @@ const PICKED: FilterKey[] = [
   "scan_coverage",
   "k8s_type",
   "entra_type",
+  "okta_type",
 ];
 
 /**
