@@ -231,7 +231,7 @@ async def read_assets(token: str, filters: dict[str, Any], *, limit: int, client
                 "get",
                 url,
                 LABEL,
-                "read runzero inventory",
+                "read the runZero inventory",
                 headers=build_runzero_headers(api_token),
                 params=params,
                 expected_statuses={401, 403},
