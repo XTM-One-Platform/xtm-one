@@ -22193,6 +22193,7 @@
   "The cases recompute reads a CVE finding on one of your assets": "Le recalcul des cas lit un résultat CVE sur l'un de vos actifs",
   "The Defender asset sync reads a vulnerability on one of your devices": "La synchronisation des actifs Defender lit une vulnérabilité sur l'un de vos appareils",
   "The Tenable scanner sync reads a vulnerability on one of your scanned assets": "La synchronisation du scanner Tenable lit une vulnérabilité sur l'un de vos actifs analysés",
+  "The Cloudflare crypto sync reads the TLS settings and certificates of your zones": "La synchronisation cryptographique Cloudflare lit les paramètres TLS et les certificats de vos zones",
   "Open the notifier in {platform}": "Ouvrir le notificateur dans {platform}",
   "Open the triggers in {platform}": "Ouvrir les déclencheurs dans {platform}",
   "Open the playbook in {platform}": "Ouvrir le playbook dans {platform}",
