@@ -19,7 +19,7 @@ lenses disagree. Before this change none of that had a place to land.
 
 | # | `trigger_path` | Default lens | Listener today |
 |---|---|---|---|
-| 1 | `new_vulnerability` | world | OpenCTI Vulnerability created or updated; OpenCTI `has` relationship to a Vulnerability (lens inside); Defender Vulnerability Management after a Defender asset sync (lens inside, #3927); Tenable vulnerability export, daily scanner sync (lens inside, #3927) |
+| 1 | `new_vulnerability` | world | OpenCTI Vulnerability created or updated; OpenCTI `has` relationship to a Vulnerability (lens inside); Defender Vulnerability Management after a Defender asset sync (lens inside, #3927) |
 | 2 | `relevant_threat` | world | OpenCTI Intrusion Set, Threat Actor, Campaign or Malware created or updated |
 | 3 | `code_flaw` | inside | Aikido `issue.open.created` (and its open-source and SAST variants), `issue.sla.breached` (re-sights the issue's signal), `ci.gate.failed`, `scan.image.finished` with issues; GitHub `dependabot_alert` created, reopened, auto-reopened or reintroduced (#1331) |
 | 4 | `proven_exploitable` | inside | OpenAEV `critical_asset_reached`: a finished simulation's attack path reached a high or very high criticality asset, the simulation as subject (CTEM-13); tool and API |
@@ -215,25 +215,6 @@ cases reader on inventory software with a measured version), bound once a
 Defender integration is connected; taking it off the path stops the recording.
 Read-only: nothing is written to Defender.
 
-Vulnerability scanners on one shared finding model (#3927, slice 2,
-`ctem_scanner_findings`): each scanner reader answers `ScannerFinding`s per
-scanner asset id (asset name, identity keys: hostname, FQDN, IPs, the asset id;
-MACs; the CVE; the scanner's check id; severity; the installed and fixed
-versions the scanner wrote in its own output, never guessed; first and last
-seen; state). Each open finding is one path 1 signal (`new_vulnerability`, lens
-`inside`, subject the CVE, key `<asset id>:<CVE>:<check id>`) recorded through
-`ctem_code_findings.record_findings`; a finding reported fixed, or no longer
-reported on an asset a complete export listed, closes its members; a failed or
-cut export records and closes nothing. Tenable is the first reader (the
-`/vulns/export` of open, reopened and fixed findings, one finding per CVE of a
-plugin, versions from the plugin output). The `scanner sync` pass of the CTEM
-tick starts each scanner's export once a day, detached from the pass budget,
-with a one-hour backoff after a read that did not complete, on the platform's
-connected integrations; never on copilot. It is the source `tenable:sync` of
-path 1 (kind `sync`, on by default: it mirrors `defender:sync`, a measured
-version on an inventory asset). Read-only: nothing is written to the scanner.
-Qualys and Rapid7 join on the same model.
-
 A repository dependency known vulnerable in OpenCTI (#1331, slice 4,
 `ctem_dependency_matches`): after a GitHub or GitLab sync is saved, each
 repository's components that carry a PURL and a known version are looked up in
@@ -279,6 +260,26 @@ resource's graph id (the Wiz inventory row's external id, #3938), its cloud id
 (`providerUniqueId`) and name go to `evidence.assets`. A `resolved`, `rejected` or
 `deleted` delivery closes the members the finding or issue id opened and records
 nothing; an unsigned delivery closes nothing.
+
+The polled side (#3925 S3b, `services/ctem_wiz_findings.py`) shares the source
+`wiz:listener:vulnerability` on path 1 (UX round 1 on #3969: one source and one
+switch for both sides of the same findings, never a second chip), off by default. It
+reads the open and resolved vulnerability findings every 6 hours
+(`vulnerabilityFindings`, the query of `list_wiz_vulnerability_findings`) with the
+first connected Wiz integration not taken off that source, read as its owner, in the
+CTEM background passes. An open finding with a CVE records the same signal as the
+listener (provider `wiz`, the finding id as external id), so a finding both sides saw
+is one signal; a resolved finding closes the members it opened
+(`close_signal_members`). It reads nothing while the source is off on the path
+(`is_excluded`).
+
+The pass keeps to the CTEM pass budget (review on #3969): each finding is written in
+its own savepoint, each batch of `BATCH_SIZE` findings is committed and its case
+events published, then the cursor (the page and the findings done in it) is kept in
+Redis (`ctem:wiz-findings:cursor`, one hour). Past the deadline it stops after the
+batch and the next cycle resumes from the cursor. The 6-hour slot is set only once a
+read reached its end (or `MAX_FINDINGS`); a read Wiz refused holds it
+`ERROR_RETRY_SECONDS` and keeps the cursor.
 
 ## 2bis. Signal sources (the dialog of the command center)
 
