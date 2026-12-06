@@ -553,7 +553,14 @@ with none, it is derived from the newest validation reference when that one
 passed (`not_exposed` or `fixed`, `ctem_cases.derived_resolution_kind`), else
 `closed_by_decision`, never `not_exposed` by default. An agent that closes a
 case as out of scope passes `not_relevant` (`dismissed` stays a person's
-decision, #2252). Members keep the state the source reports (above): on a
+decision, #2252). The platform's own closes set a kind too (#3979): the source
+recompute writes `fixed` on the inventory evidence and `closed_at_source` when
+every member closed at source, the member retire path of a source re-key
+(`remap_members`) writes `retired`, a retired asset `not_exposed`, a rollback
+`not_relevant`. `ctem_case.resolved` carries the kind in its payload and lists
+it among its filter keys, so a listener that only cares about fixed closes
+subscribes with `{"filter": {"resolution_kind": "fixed"}}` and a bulk close
+for another reason wakes none of its runs. Members keep the state the source reports (above): on a
 closed case (`mitigated_watching`, `resolved`, `accepted_risk`) the read
 answers `open_issue_count` 0 and counts the members still open at source in
 `open_at_source_count`, shown on the case page as "Open at source" under a

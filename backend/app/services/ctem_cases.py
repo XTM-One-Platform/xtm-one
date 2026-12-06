@@ -58,6 +58,10 @@ ALL_FIXED_BELOW_RUNNING = (
 DISMISSED = "dismissed"
 #: An agent closing a case as out of scope at scoping (#2675): no validation is owed then.
 NOT_RELEVANT = "not_relevant"
+#: The source recompute closed the case because every member closed at source (#3979).
+CLOSED_AT_SOURCE_KIND = "closed_at_source"
+#: Every member of the case was retired by a source re-key (#3979).
+RETIRED_KIND = "retired"
 #: The trigger path of a case on a control whose evidence is missing or stale (#2937).
 CONTROL_DECAY_PATH = "control_decay"
 #: The option key of a CTEM gate ask that rejects and closes the case as not relevant (#2252).
