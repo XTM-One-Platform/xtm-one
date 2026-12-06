@@ -563,10 +563,13 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
     },
     "ctem_case.resolved": {
         "description": (
-            "A CTEM case resolved on a passing validation reference (not exposed, or fixed): close the run. "
-            "Payload: case_id, vertical, state, trigger_path. Heard only by readers of the case."
+            "A CTEM case resolved, whatever the way (#3979): a passing validation, the source recompute, a "
+            "retired asset or member, a rollback, a person or an agent; once per close, so a bulk close raises "
+            "one per case. Payload: case_id, vertical, state, trigger_path, resolution_kind (fixed, not_exposed, "
+            "mitigated, accepted_risk, dismissed, not_relevant, closed_by_decision, closed_at_source, retired). "
+            'Filter on it, e.g. {"resolution_kind": "fixed"}. Heard only by readers of the case.'
         ),
-        "filter_keys": _CTEM_CASE_KEYS,
+        "filter_keys": (*_CTEM_CASE_KEYS, "resolution_kind"),
     },
     "ctem_case.sla_breached": {
         "description": (

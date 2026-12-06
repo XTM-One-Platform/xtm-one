@@ -204,12 +204,18 @@ async def evaluate(
     started = _resumed_from(resume, organization_id)
     at: datetime = started["at"] if started else (now or datetime.now(UTC))
     if is_excluded(parse_excluded(profile), PATH, PROVIDER, KIND):
+        from app.services import ctem_sensor_coverage
+
+        # #3927 slice 4b: path 12's device coverage has its own switch; path 6 off does not stop it.
         return {
             "at": at.isoformat(),
             "stale_after_days": stale_days,
             "recorded": 0,
             "skipped": "excluded",
             "complete": True,
+            "sensor_coverage": await ctem_sensor_coverage.evaluate(
+                db, organization_id=organization_id, profile=profile, stale_days=stale_days, now=at
+            ),
         }
     syncs = await _read_syncs(db)
     inputs = _inputs(stale_days, syncs)
@@ -301,6 +307,12 @@ async def evaluate(
     }
     if complete:
         out["truncated"] = max(0, await _count(db, organization_id) - counts["evaluated"])
+        # #3927 slice 4b: once the inventory was read whole, its devices no EDR sensor reports (path 12).
+        from app.services import ctem_sensor_coverage
+
+        out["sensor_coverage"] = await ctem_sensor_coverage.evaluate(
+            db, organization_id=organization_id, profile=profile, stale_days=stale_days, now=at
+        )
     return out
 
 

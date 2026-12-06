@@ -649,6 +649,7 @@ export const IMPORT_SOURCE_NAMES: Record<string, string> = {
   qualys: "Qualys",
   rapid7: "Rapid7 InsightVM",
   kubernetes: "Kubernetes",
+  entra: "Microsoft Entra ID",
 };
 
 /**
@@ -673,6 +674,7 @@ export const IMPORT_SOURCE_PROVIDER: Record<string, string> = {
   qualys: "qualys",
   rapid7: "rapid7",
   kubernetes: "kubernetes",
+  entra: "entra",
 };
 
 /**
@@ -733,6 +735,7 @@ export const IMPORT_SOURCE_CATEGORY: Record<string, ImportSourceCategory> = {
   qualys: "vulnerability",
   rapid7: "vulnerability",
   kubernetes: "cloud",
+  entra: "identity",
 };
 
 /** The category of a source, "other" for one that declares none. */

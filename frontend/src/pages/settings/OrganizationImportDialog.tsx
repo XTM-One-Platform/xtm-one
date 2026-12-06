@@ -215,6 +215,10 @@ const MAPPING_NOTES = {
   k8sTags: "The resource kind, the namespace, the cluster and the workload's labels",
   k8sKey: "The node's Azure or Google Cloud instance, from its provider ID, the key the cloud source gives the same machine. An AWS node keeps its EC2 instance ID as a tag",
   k8sSoftware: "The images each workload runs with their tags, the kubelet and container runtime of each node",
+  entraName: "The user principal name of a user, the display name of a service principal, app registration or group",
+  entraTaxonomy: "Identity: user account, service account, non-human identity (a managed identity or an app registration) or group",
+  entraCriticality: "Very high for a tenant administration role such as Global Administrator, high for any other directory role or a role-assignable group",
+  entraTags: "The identity type, the directory roles, the user principal name or app ID, guest, and privileged when a role is held",
 } as const;
 
 /** One profile field: the source attribute(s) it reads, and the fallback when the source gives none. */
@@ -527,6 +531,17 @@ const MAPPINGS: Record<string, { fields: ProfileField[]; rows: MappingRow[] }> =
       { to: "os_family", from: ["status.nodeInfo.osImage"] },
       { to: "os_version", from: ["status.nodeInfo.osImage"] },
       { to: "software", from: ["spec.template.spec.containers.image", "status.nodeInfo"], note: "k8sSoftware" },
+    ],
+  },
+  // #3928 S4: the identities of the tenant; the directory roles drive the criticality.
+  "assets:entra": {
+    fields: ASSET_FIELDS,
+    rows: [
+      { to: "name", from: ["userPrincipalName", "displayName"], note: "entraName" },
+      { to: "type", from: ["@odata.type", "servicePrincipalType"], note: "entraTaxonomy" },
+      { to: "criticality", from: ["directoryRoles.displayName", "isAssignableToRole"], note: "entraCriticality" },
+      { to: "tags", from: ["directoryRoles", "userType", "appId"], note: "entraTags" },
+      { to: "external_id", from: ["id"] },
     ],
   },
   "asset_groups:kubernetes": {
