@@ -550,8 +550,8 @@ async def test_a_build_is_released_once_its_rollout_completes_never_at_first_boo
         # B, booting again behind C (a stale pod), is never released: it is not the newest.
         assert await boot("bbbbbbb2", settled + 2 * DRAIN_GRACE) is None
         assert release_event_id("3.0.0", "ccccccc3") != release_event_id("3.0.0", "bbbbbbb2")
-        # #3970: the range names the build it skipped.
-        assert [build["git_sha"] for build in released_c["covered_builds"]] == ["bbbbbbb2"]
+        # #3970: nothing still seen at the release. (covered_builds is read in the next test: bbbbbbb2 is also the
+        # fixture's 1.1.0 commit, recorded long before, so it is an older build, not one the range skipped.)
         assert released_c["still_seen_builds"] == []
 
 

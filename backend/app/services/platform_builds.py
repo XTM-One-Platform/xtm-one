@@ -37,7 +37,7 @@ import time
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 
-from sqlalchemy import case, literal, select, update
+from sqlalchemy import ColumnElement, case, literal, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -173,13 +173,11 @@ async def _recorded_before(db: AsyncSession, rows: list[PlatformBuild], before: 
     after the running one booted (a row without its commit, a reboot), never a newer one (#3970)."""
     versions = {row.version for row in rows}
     shas = {row.git_sha for row in rows if row.git_sha}
-    match = PlatformBuild.version.in_(versions)
+    match: ColumnElement[bool] = PlatformBuild.version.in_(versions)
     if shas:
-        match = match | PlatformBuild.git_sha.in_(shas)
+        match = or_(match, PlatformBuild.git_sha.in_(shas))
     earlier = (
-        (await db.execute(select(PlatformBuild).where(match, PlatformBuild.first_seen_at < before)))
-        .scalars()
-        .all()
+        (await db.execute(select(PlatformBuild).where(match, PlatformBuild.first_seen_at < before))).scalars().all()
     )
     return all(
         any(
@@ -254,16 +252,12 @@ async def _claim_release(db: AsyncSession, *, now: datetime) -> dict[str, object
             .limit(1)
         )
     ).one_or_none()
-    skipped = select(PlatformBuild).where(
-        PlatformBuild.released_at.is_(None), PlatformBuild.first_seen_at < first_seen
-    )
+    skipped = select(PlatformBuild).where(PlatformBuild.released_at.is_(None), PlatformBuild.first_seen_at < first_seen)
     if previous is not None:
         skipped = skipped.where(PlatformBuild.first_seen_at > previous.first_seen_at)
     skipped_rows = [
         row
-        for row in (
-            await db.execute(skipped.order_by(PlatformBuild.first_seen_at.asc()).limit(4 * _COVERED_MAX))
-        )
+        for row in (await db.execute(skipped.order_by(PlatformBuild.first_seen_at.asc()).limit(4 * _COVERED_MAX)))
         .scalars()
         .all()
         # A row an older build recorded again (no commit, a reboot) is not a build the range skipped.
