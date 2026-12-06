@@ -34,6 +34,7 @@ export const CASE_SECTION_ICON = {
   treatment_plan: "wrench",
   risk: "chart-column",
   data_context: "database",
+  crypto: "key-round",
   validation: "shield-check",
   scoping: "file-search",
   closure: "rotate-ccw",

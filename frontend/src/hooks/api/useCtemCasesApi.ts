@@ -11,6 +11,7 @@ import { api, notFoundIsOrdinary } from "@/lib/api";
 import { REFETCH_INTERVAL_SLOW, type CtemStageKey } from "@/lib/constants";
 import { isNetworkError, retryQuery } from "@/lib/query-outage-policy";
 import { saveBlobAs } from "@/lib/utils";
+import type { AssetCrypto } from "./useOrganizationAssetsApi";
 
 /**
  * The statuses of a case in lifecycle order (backend models/ctem_case.CASE_STATES, #1503): the
@@ -609,6 +610,8 @@ export interface CtemCaseDetail extends CtemCaseSummary {
   risk?: CtemCaseRisk | null;
   /** Post-quantum cases only: null before any suggestion; absent on an API older than #3879. */
   data_context?: CtemCaseDataContext | null;
+  /** The crypto components stored on a post-quantum case's assets (#3976); null on any other case or when unreadable. */
+  crypto?: AssetCrypto | null;
   /** Null when no package is attached; absent on an API older than #1115. */
   threat_package?: CtemCaseThreatPackage | null;
   /** Null when no scenario is recorded; absent on an API older than #2468. */
