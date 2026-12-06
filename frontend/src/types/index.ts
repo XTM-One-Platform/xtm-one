@@ -1093,6 +1093,9 @@ export interface Integration {
   description: string | null;
   is_company_managed: boolean;
   is_builtin: boolean;
+  /** "declared" when the deployment configuration declares it (read-only here),
+   *  "removed" once it no longer does; null when a person created it. */
+  declared_source?: "declared" | "removed" | null;
   is_custom: boolean;
   shared_group_ids: string[] | null;
   shared_group_permissions: Record<string, string> | null;

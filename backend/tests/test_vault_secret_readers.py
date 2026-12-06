@@ -59,6 +59,11 @@ STORED_READS: dict[str, str] = {
         "copies an OAuth default's client secret onto an integration (REST and agent builder create and "
         "update) as written: a reference stays a reference, which the integration's readers resolve"
     ),
+    "services/declared_integrations.py:_write": (
+        "compares a declared row's stored credentials and extra config with the deployment's declaration, as "
+        "written, to tell whether to rewrite them; never uses them (a stored reference differs, so the declared "
+        "value is written over it)"
+    ),
     "api/v1/security_audit.py:_refused_webhook_configs": (
         "only tells a stored LinkedIn client secret is readable or a reference; a reference is then read "
         "through the gate's own reveal_webhook_client_secret (_unreadable_vault_client_secrets)"

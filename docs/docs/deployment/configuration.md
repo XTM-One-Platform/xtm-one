@@ -933,6 +933,34 @@ One web search provider is given to every agent without an integration to add. B
 | `BUILTIN_BRAVE_SEARCH_API_KEY` | No | empty | Brave Search API subscription token, created in the Brave Search API dashboard. When set, the built-in **Brave Search** integration gives every agent web, news, image and video search, and Google Search below is not seeded. Its web and image tools also answer to the Google tool names (`search_google_web`, `search_google_images`), so agent instructions that name them keep working. |
 | `BUILTIN_GOOGLE_SEARCH_API_KEY` | No | empty | Google Custom Search, as `search_engine_id\|\|api_key`. Used only when `BUILTIN_BRAVE_SEARCH_API_KEY` is empty. Google's Custom Search JSON API is closed to new customers and stops on 1 January 2027: move to Brave Search before then. |
 
+## Integrations declared by the deployment
+
+A deployment that must run hands off declares its integrations instead of adding them in **Settings > Integrations**. The list is applied at every startup, before the agents and the CTEM passes read it, for any provider of the catalog.
+
+| Variable | Required | Default | Description |
+|---|---|---|---|
+| `XTM_INTEGRATIONS` | No | empty | A JSON list of integrations (shape below). Empty: nothing declared. |
+| `XTM_INTEGRATIONS_FILE` | No | empty | The path of a mounted JSON file holding the same list (a ConfigMap or a secret). Wins over `XTM_INTEGRATIONS` when both are set. |
+
+Each entry:
+
+```json
+{
+  "provider": "censys",
+  "name": "Censys",
+  "company_managed": true,
+  "config": {"organization_id": "<org>"},
+  "secrets": {"api_key": {"file": "/run/secrets/censys-api-key"}}
+}
+```
+
+- `provider` is a catalog key; `config` holds the provider's fields; `auth_type` (optional) is one the provider supports, its default otherwise; `company_managed` defaults to `true`.
+- A secret (`api_key`, `client_id`, `client_secret` or a provider field) is a literal, `{"file": path}` (a mounted Kubernetes secret) or `{"env": "NAME"}` (a variable a `secretKeyRef` fills). Secrets are encrypted at rest like every credential and never written to the logs.
+- Keyed on (`provider`, `name`): created when absent, updated when a value changed, left alone otherwise. An integration a person created with the same name is never touched (a warning names it).
+- An entry no longer listed is kept and flagged as no longer declared, never deleted: an administrator then edits or deletes it.
+- An invalid entry is refused at startup with the provider and the field named in the log; the other entries are applied.
+- A declared integration shows **Managed by the deployment** in **Settings > Integrations** and cannot be edited or deleted there, through the API or by an agent: change the declaration instead.
+
 ## Microsoft 365 integration
 
 | Variable | Required | Default | Description |

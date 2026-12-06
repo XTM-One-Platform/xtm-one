@@ -13302,6 +13302,10 @@ def build_agent_builder_tool(
                 return perm_err or f"Integration `{integration_id}` not found."
             if getattr(integ, "is_builtin", False):
                 return "Built-in integrations cannot be edited."
+            from app.services.declared_integrations import declared_refusal
+
+            if declared := declared_refusal(integ, "edited"):
+                return declared
             # The REST update's rule: only an admin changes company-managed
             # status, refused before anything is written.
             cm_change = (
@@ -13714,6 +13718,10 @@ def build_agent_builder_tool(
                 return perm_err or f"Integration `{integration_id}` not found."
             if getattr(integ, "is_builtin", False):
                 return "Built-in integrations cannot be deleted."
+            from app.services.declared_integrations import declared_refusal
+
+            if declared := declared_refusal(integ, "deleted"):
+                return declared
             i_name = integ.name
             iid = str(integ.id)
             # Purge stale references from all agents' integration_bindings
