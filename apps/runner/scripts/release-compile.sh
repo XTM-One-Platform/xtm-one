@@ -19,7 +19,7 @@
 #   release-compile.sh desktop  <tauri target> <runner version>
 #       the GUI binary, `tauri build --no-bundle`: bundle-with-retry.sh then
 #       bundles it. RELEASE_SIGNED other than "true": no updater artifacts are
-#       asked for, the installers ship unsigned.
+#       asked for, which the bundler would sign with the Tauri key.
 #   release-compile.sh headless <tauri target> <runner version>
 #       the headless flavor: same source, built without `desktop`, so it
 #       links no xcap/enigo and therefore no libxcb / libxkbcommon and starts on
@@ -30,10 +30,10 @@
 #       unblock servers, and Windows/macOS service installs already run the
 #       desktop build fine.
 #
-# The compile step never has the signing key, which only the bundling and
-# staging steps that sign are given. They run on the same machine, so this is
-# no boundary against a malicious build script.
-# RELEASE_SIGNED says whether those steps will have it.
+# The release workflow compiles with RELEASE_SIGNED=false and no key or
+# credential in the job: its own signing jobs, which run none of what the build
+# compiled, sign the updater artifacts and code-sign the installers (the
+# README's "Code signing").
 set -euo pipefail
 
 flavor="$1"
@@ -47,7 +47,7 @@ if [ "$flavor" = desktop ]; then
   mv "$tmp" tauri.conf.json
   echo "tauri.conf.json version -> $version"
   if [ "${RELEASE_SIGNED:-}" != true ]; then
-    echo "::warning::RUNNER_TAURI_SIGNING_PRIVATE_KEY is not set; building unsigned installers without self-update artifacts"
+    echo "RELEASE_SIGNED is not true: no updater artifacts are asked for"
     tmp="$(mktemp)"
     jq 'del(.bundle.createUpdaterArtifacts)' tauri.conf.json > "$tmp"
     mv "$tmp" tauri.conf.json
