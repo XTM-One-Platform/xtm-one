@@ -2,9 +2,10 @@
 // mapping with its fallbacks, then Import or Import and keep in sync (#3923: no preview step).
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 
 import { api } from "@/lib/api";
+import { MemoryRouter } from "react-router-dom";
 import { renderWithProviders } from "@/testing/providers";
 import { OrganizationImportDialog } from "./OrganizationImportDialog";
 
@@ -87,7 +88,11 @@ const plan = ({ gone = 0, ...counts }: Counts, total: number | null = 3) => ({
 });
 
 function open() {
-  renderWithProviders(<OrganizationImportDialog open onOpenChange={() => {}} />);
+  renderWithProviders(
+    <MemoryRouter>
+      <OrganizationImportDialog open onOpenChange={() => {}} />
+    </MemoryRouter>,
+  );
 }
 
 /** A choice card of the stepper (the shared OptionCard, a radio). */
@@ -118,31 +123,82 @@ beforeEach(() => {
     if (path === "/organization-context/import/sources") return SOURCES;
     if (path.startsWith("/organization-context/import/options")) return OPTIONS;
     if (path === "/auth/me") return { id: "u-1", email: "me.admin@example.com", full_name: "Me Admin" };
+    if (path === "/organization-context/syncs") return [];
     throw new Error(`unexpected GET ${path}`);
   });
+  window.localStorage.removeItem("xtm-one:org-import:shared-context-folded");
 });
 
 describe("OrganizationImportDialog (#11780)", () => {
-  it("lists a platform that is not connected as disabled, with the reason, and picks the readable one", async () => {
+  it("lists a platform that is not connected under the collapsed Not connected group, never as a choice, and picks the readable one (#3942)", async () => {
     open();
     fireEvent.click(await choice("assets"));
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
-    const openaev = await choice("openaev");
-    expect(openaev.disabled).toBe(true);
-    expect(openaev.textContent).toContain("not connected, or no token for this administrator");
     expect((await choice("opencti")).getAttribute("aria-checked")).toBe("true");
+    // Collapsed by default: the readable sources come first.
+    const toggle = screen.getByRole("button", { name: "Not connected (3)" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(document.getElementById("org-import-choice-openaev")).toBeNull();
+    fireEvent.click(toggle);
+    const openaev = await choice("openaev");
+    expect(openaev.getAttribute("role")).toBeNull();
+    expect(openaev.textContent).toContain("not connected, or no token for this administrator");
+    expect(within(screen.getByRole("radiogroup", { name: "Source" })).queryByText("OpenAEV")).toBeNull();
+  });
+
+  it("shows a step indicator, the selection strip and a notice that folds and stays folded (#3942)", async () => {
+    open();
+    fireEvent.click(await choice("assets"));
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await choice("opencti");
+    const bar = screen.getByRole("list", { name: "Steps" });
+    expect(within(bar).getByRole("button", { name: "Step 2 of 5: Source" }).getAttribute("aria-current")).toBe("step");
+    expect(within(bar).getAllByRole("button")).toHaveLength(5);
+    const strip = await screen.findByTestId("org-import.selection");
+    expect(strip.textContent).toContain("OpenCTI");
+    expect(strip.textContent).toContain("Fills: Assets");
+    expect(strip.textContent).toContain("No sync of this section from this platform yet");
+    expect(screen.getByTestId("org-shared-context.source")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Fold this notice" }));
+    expect(screen.queryByTestId("org-shared-context.source")).toBeNull();
+    expect(window.localStorage.getItem("xtm-one:org-import:shared-context-folded")).toBe("1");
+    // The first step is revisited from the bar.
+    fireEvent.click(within(bar).getAllByRole("button")[0]);
+    expect(await screen.findByTestId("org-import.sections")).toBeTruthy();
+  });
+
+  it("opens every step at the top of its scroller, and never keeps a choice the search hides (#3942 UX round 1)", async () => {
+    open();
+    fireEvent.click(await choice("assets"));
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await choice("opencti");
+    expect(await screen.findByTestId("org-import.selection")).toBeTruthy();
+    // B2: the search hides OpenCTI, so the strip goes and Next waits for a visible tile.
+    const search = screen.getByRole("searchbox", { name: "Search platforms by name or category" });
+    fireEvent.change(search, { target: { value: "zzz-nothing" } });
+    await waitFor(() => expect(screen.queryByTestId("org-import.selection")).toBeNull());
+    expect((screen.getByRole("button", { name: "Next" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(search, { target: { value: "" } });
+    fireEvent.click(await choice("opencti"));
+    // B1: a scrolled source step, then Next: the filters step opens at the top.
+    const scroller = screen.getByTestId("org-import.step").parentElement?.parentElement as HTMLElement;
+    scroller.scrollTop = 45;
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await waitFor(() => expect(scroller.scrollTop).toBe(0));
   });
 
   it("words the reason of an endpoint source from its code, never the backend's English sentence (#1251)", async () => {
     open();
     fireEvent.click(await choice("assets"));
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Not connected (3)" }));
     const intune = await choice("intune");
-    expect(intune.disabled).toBe(true);
-    expect(intune.textContent).toContain("Not available: no Microsoft Intune integration is connected. Connect it in Settings > Integrations.");
+    expect(intune.textContent).toContain("No Microsoft Intune integration is connected.");
+    // #3942: a direct link to connect it, the provider pre-selected.
+    expect(within(intune).getByRole("link", { name: "Connect" }).getAttribute("href")).toBe("/integrations/new?provider=intune");
     const defender = await choice("defender");
-    expect(defender.disabled).toBe(true);
-    expect(defender.textContent).toContain("the Microsoft Defender for Endpoint integration has no token. Authorize it again");
+    expect(defender.textContent).toContain("The Microsoft Defender for Endpoint integration has no token.");
+    expect(within(defender).getByRole("link", { name: "Authorize again" })).toBeTruthy();
     expect(defender.textContent).not.toContain("authorize it again");
   });
 

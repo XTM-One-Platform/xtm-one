@@ -30,6 +30,15 @@ at each finalize, ``CTEM_RELEVANCE_MIN_SCORE`` when the profile cannot be read.
 The PIR half of the relevance rule (a PIR score at or above the policy's
 ``pir_min_score_threat``) is not in the answer: a threat the analyst called relevant
 while its own score was under the bar was called relevant by that rule, and keeps it.
+
+The exploitation floor of the rule (#3948) is in the answer: a threat with
+``known_exploited`` and ``exposure_confirmed`` both true (in CISA KEV or exploited in the
+wild, on a running version proven vulnerable) is relevant whatever its score, and the
+finalize step writes why in ``relevance_override`` when the score is under the bar.
+
+A factor written with ``applicable`` false (a ``sector`` or ``region`` with nothing to
+match, an untargeted vulnerability) leaves the weighted sum, which is taken over the
+applicable factors' weights (#3948): "nothing to match" is not evidence against the threat.
 """
 
 from __future__ import annotations
@@ -52,16 +61,20 @@ def _weights() -> tuple[dict[str, int], int]:
 
 
 def weighted_score(factors: Any, weights: dict[str, int] | None = None) -> int | None:
-    """The weighted total of *factors* (``[{name, score}]``), rounded half up, or ``None``.
+    """The weighted total of *factors* (``[{name, score, applicable?}]``), rounded half up, or ``None``.
 
     ``None`` when the factors cannot be read as the fixed set: not a list, a name outside
-    the set or named twice, a score that is not an integer from 0 to 100. A factor of the
-    set left out scores 0, as the persona says of a factor with no evidence.
+    the set or named twice, a score that is not an integer from 0 to 100, an ``applicable``
+    that is not a boolean. A factor of the set left out scores 0, as the persona says of a
+    factor with no evidence. A factor with ``applicable`` false is left out of the sum and
+    of the weights it is divided by, so the total is renormalised over the applicable
+    factors (#3948); 0 when no factor applies.
     """
     weights = weights if weights is not None else _weights()[0]
     if not isinstance(factors, list):
         return None
     seen: dict[str, int] = {}
+    not_applicable: set[str] = set()
     for factor in factors:
         if not isinstance(factor, dict):
             return None
@@ -70,9 +83,31 @@ def weighted_score(factors: Any, weights: dict[str, int] | None = None) -> int |
             return None
         if isinstance(score, bool) or not isinstance(score, int) or not 0 <= score <= 100:
             return None
+        applicable = factor.get("applicable", True)
+        if not isinstance(applicable, bool):
+            return None
         seen[name] = score
-    hundredths = sum(score * weights[name] for name, score in seen.items())
-    return (hundredths + 50) // 100
+        if not applicable:
+            not_applicable.add(name)
+    total_weight = sum(weight for name, weight in weights.items() if name not in not_applicable)
+    if total_weight <= 0:
+        return 0
+    weighted = sum(score * weights[name] for name, score in seen.items() if name not in not_applicable)
+    # Half up of weighted / total_weight in integers (total_weight 100: (weighted + 50) // 100).
+    return (2 * weighted + total_weight) // (2 * total_weight)
+
+
+def exploitation_floor(threat: dict[str, Any]) -> bool:
+    """Whether *threat* is known exploited with a confirmed exposure: relevant whatever its score (#3948)."""
+    return threat.get("known_exploited") is True and threat.get("exposure_confirmed") is True
+
+
+def override_reason(score: int, bar: int) -> str:
+    """The ``relevance_override`` the finalize step records on a threat kept relevant by the exploitation floor."""
+    return (
+        f"Relevant by the exploitation floor: known exploited with a confirmed exposure, "
+        f"score {score} under the bar {bar}."
+    )
 
 
 def _correct_threat(threat: dict[str, Any], weights: dict[str, int], bar: int) -> dict[str, tuple[Any, Any]] | None:
@@ -89,10 +124,15 @@ def _correct_threat(threat: dict[str, Any], weights: dict[str, int], bar: int) -
     if isinstance(claimed, bool):
         # Relevant by the PIR floor: the analyst said relevant with its own score under the bar.
         by_pir_floor = claimed and isinstance(submitted, int) and not isinstance(submitted, bool) and submitted < bar
-        relevant = computed >= bar or by_pir_floor
+        relevant = computed >= bar or by_pir_floor or exploitation_floor(threat)
         if relevant != claimed:
             changes["relevant"] = (claimed, relevant)
             threat["relevant"] = relevant
+    if exploitation_floor(threat) and computed < bar:
+        reason = override_reason(computed, bar)
+        if threat.get("relevance_override") != reason:
+            changes["relevance_override"] = (threat.get("relevance_override"), reason)
+            threat["relevance_override"] = reason
     return changes or None
 
 

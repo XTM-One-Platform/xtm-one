@@ -110,8 +110,8 @@ def test_the_existing_tools_are_kept():
     names = [t.name for t in df.build_tools(token="tenant||client||secret", executor=executor)]
     assert len(names) == len(set(names))
     # 49 before #863, plus the three Live Response tools (run script, library, result),
-    # plus offboard_defender_machine (#3076).
-    assert len([n for n in names if n not in _NEW_TOOLS]) == 53
+    # plus offboard_defender_machine (#3076), plus tag_defender_machine (#3927).
+    assert len([n for n in names if n not in _NEW_TOOLS]) == 54
     assert {"create_defender_indicator", "run_defender_hunting_query"} <= set(names)
 
 

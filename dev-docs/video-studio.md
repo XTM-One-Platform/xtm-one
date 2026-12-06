@@ -9536,7 +9536,21 @@ failed, error}`; `null` while a narration is being spoken or an AI track is
 composed, or with nothing to hear. `GET /video-studio/soundtrack/{token}` (JWT
 scope `video_studio_soundtrack`, `media.mint_soundtrack_token`) serves it with
 byte ranges and never mixes: 404 until made. A clip's own sound is not in it
-(the compositor page plays it). The editor plays it alone once ready (#3507
+(the compositor page plays it). Beside it the plan answers `sound_stream`
+(#3507 slice 3c-3, same `{url, key, state, error}`): the sound of the
+one-stream player, the same mix with every clip's own sound in it as the render
+mixes it (`preview_soundtrack.ClipLine` from `plan.clip_audio` and the file the
+preview plays, `preview_media_ids`; measured, `encoder.clip_gain`, down under
+the narration), written fragmented (`STREAM_MOVFLAGS`: empty moov, a fragment
+about every second, passed as `encoder.mix_audio(container=...)`) so the next
+slice appends it to a `SourceBuffer`. `Inputs.stream` adds its keys to the
+digest only for the stream, so a soundtrack mixed before keeps its digest; a
+clip whose file is gone is left out. The stream is started only once
+`soundtrack` is no longer `making` (two mixes at once on one worker starved the
+playing preview in the merge queue's player-plays gate); until then
+`sound_stream` answers its key with state `making`. With only clips to hear,
+`soundtrack` is `null` and `sound_stream` alone is answered; the editor ignores `sound_stream`
+until the one-stream player (slice 3d-1). The editor plays it alone once ready (#3507
 slice 3b): `PreviewStage` mounts one `video.editor.soundtrack` `<audio>`
 (`preload="auto"`, its URL held by its key across token renewals) when
 `soundtrack.state` is `ready`; once it can play, it is the one sound the playing
@@ -9562,11 +9576,28 @@ in its window (`window_offset`), silent, 720p30, CRF 28, a keyframe every
 second and fragmented (`+frag_keyframe+empty_moov+default_base_moof`,
 `encode_args`), so the editor can append the pieces to one `<video>` through
 Media Source Extensions. A piece is kept in `render_cache` kind
-`preview-pictures` under `Piece.digest` (the scene's kept-preview digest, its
-offset and duration): a changed scene re-cuts its own piece only, any worker
-serves it (`served`, never cuts), and a piece is cut once (`cut`). Nothing
-calls it from a request yet: building the pieces on a plan (3c-2) and the
-one-stream player (3d) are the next slices.
+`preview-pictures` under `Piece.digest` (the scene's kept-preview digest and
+the piece's duration; the offset follows from the preview's window, read when
+it is cut): a changed scene re-cuts its own piece only, any worker serves it
+(`served`, never cuts), and a piece is cut once (`cut`).
+
+The plan names the pieces (#3507 slice 3c-2): `build_preview` answers
+`picture`, one `{scene_id, from, to, state, key, url, error}` per piece
+(`preview_picture.ranges`, the film's `piece_spans`). The scenes' kept-preview
+inputs are read once per plan (`kept_previews.shared`, then `inputs_from` per
+scene, the same digest a scene preview start computes). Nothing is cut or
+drawn in the request: a piece kept on this worker or in the store is `ready`
+with a `GET /video-studio/picture/{token}` URL (JWT scope
+`video_studio_picture`, `media.mint_picture_token`, byte ranges, 404 until
+cut); one whose scene has a ready preview made from what it is now
+(`kept_previews.kept`) is `cutting`, cut in a background task (its window
+planned and its preview downloaded on a session of its own); one without is
+`previewing`, and a manager's draft plan queues that scene's preview
+(`projects.start_scene_render` in a background task, once per kept digest and
+worker), the piece cut on a later plan; a piece that could not be cut is
+`failed` with why, never retried on every plan. At most
+`preview_picture.CONCURRENCY` cuts or preview starts run at once per worker.
+The editor ignores `picture` until the one-stream player (3d).
 
 ### Templates
 
