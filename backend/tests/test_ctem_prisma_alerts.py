@@ -330,6 +330,26 @@ async def test_the_sync_records_each_path_read_and_skips_an_integration_taken_of
     assert db.commits == 2
 
 
+async def test_each_integration_reads_its_secrets_in_its_own_group(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services.ctem_code_findings import gone_ids
+
+    calls = _connected(monkeypatch, {})
+
+    async def _reader(_token: str, _paths: tuple[str, ...]) -> prisma.PrismaRead:
+        secret = prisma.secret_finding(_secret())
+        return prisma.PrismaRead(findings={"credential_leak": {prisma.SECRETS_GROUP: [secret] if secret else []}})
+
+    await prisma.sync(_SyncDb(), ORG, ("credential_leak",), reader=_reader)  # type: ignore[arg-type]
+    first, second = ("11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222")
+    groups = [next(iter(c["findings"])) for c in calls]
+    assert groups == [prisma.secrets_group(first), prisma.secrets_group(second)]
+    ids = [c["findings"][g][0]["external_id"] for c, g in zip(calls, groups, strict=True)]
+    assert ids[0] != ids[1] and all(i.startswith(f"{g}:BC_GIT_2|") for i, g in zip(ids, groups, strict=True))
+    # The second integration's clean scan never closes the first one's secret.
+    assert gone_ids({ids[0]}, set(), {groups[1]}) == set()
+    assert gone_ids({ids[0]}, set(), {groups[0]}) == {ids[0]}
+
+
 async def test_a_failed_read_records_and_closes_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = _connected(monkeypatch, {})
 

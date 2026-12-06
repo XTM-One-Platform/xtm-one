@@ -68,8 +68,33 @@ PATH_POLICY_TYPES: dict[str, tuple[str, str]] = {
 SECRETS_PATH = "credential_leak"
 #: Every path the read serves, in the order it reads them.
 PATHS: tuple[str, ...] = (*PATH_POLICY_TYPES, SECRETS_PATH)
-#: The one group the open secrets are read whole in: a clean scan closes every secret it opened.
+#: The group the open secrets are read whole in: a clean scan closes every secret it opened.
+#: :func:`sync` scopes it to the integration that read it (:func:`scope_secrets`).
 SECRETS_GROUP = f"{SECRETS_PATH}|code"
+
+
+def secrets_group(integration_id: str) -> str:
+    """The secrets group of one integration: two tenants never close each other's secrets."""
+    return f"{SECRETS_GROUP}-{integration_id.replace(':', '_')}"
+
+
+def scope_secrets(groups: Mapping[str, list[dict[str, Any]]], integration_id: str) -> dict[str, list[dict[str, Any]]]:
+    """The secrets of a read re-keyed on *integration_id*, group and external ids alike (pure)."""
+    scoped = secrets_group(integration_id)
+    out: dict[str, list[dict[str, Any]]] = {}
+    for group, items in groups.items():
+        if group != SECRETS_GROUP:
+            out[group] = list(items)
+            continue
+        out[scoped] = [
+            {**item, "external_id": scoped + _text(item.get("external_id"))[len(SECRETS_GROUP) :]}
+            if _text(item.get("external_id")).startswith(f"{SECRETS_GROUP}:")
+            else dict(item)
+            for item in items
+        ]
+    return out
+
+
 PAGE_SIZE = 1000
 #: Pages read at most per policy type: past it the read is cut and records and closes nothing.
 MAX_PAGES = 20
@@ -380,6 +405,8 @@ async def sync(
         for path, groups in read.findings.items():
             if not groups:
                 continue
+            if path == SECRETS_PATH:
+                groups = scope_secrets(groups, integration_id)
             done = await ctem_code_findings.record_findings(
                 db, groups, organization_id=organization_id, spec=SPECS[path]
             )
