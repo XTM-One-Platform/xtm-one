@@ -22371,6 +22371,7 @@
   "A security advisory is published on one of your repositories": "リポジトリのいずれかでセキュリティアドバイザリが公開された",
   "An OpenAEV scan finds a new asset": "OpenAEV のスキャンが新しい資産を検出した",
   "An indicator is sighted in your data": "データ内でインジケーターが観測された",
+  "The inventory evaluation finds a device that no EDR sensor reports": "インベントリ評価で、どの EDR センサーも報告していないデバイスが見つかった",
   "The inventory evaluation finds an asset unseen past the threshold or no longer synced": "インベントリ評価で、しきい値を超えて未確認の資産、または同期されなくなった資産が見つかった",
   "Threat relevance minimum": "脅威の関連度の最小値",
   "0 to 100. Below it, a threat case closes at scoping as not relevant. Default: 50.": "0〜100。これを下回る脅威ケースは、スコーピングで関連なしとしてクローズされます。既定値: 50。",
