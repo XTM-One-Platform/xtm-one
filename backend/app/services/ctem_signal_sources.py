@@ -62,7 +62,9 @@ EVIDENCE_HEALTH_PROVIDERS: tuple[str, ...] = ("opencrq",)
 #: (``ctem_webhook_sources``, #2506); never in :data:`PATH_SOURCES`, read from its table.
 #: ``cases_reader``: the scheduled cases recompute's reader of a provider's open issues (#2583 note of
 #: 27 Nov 2026), its own source so the row lists it and its switch stops it.
-SOURCE_KINDS: tuple[str, ...] = ("listener", "pass", "pir_playbook", "webhook", "cases_reader")
+#: ``sync``: the findings an asset sync of the provider reads with its devices (#3927, Defender
+#: vulnerability management), recorded after the sync is saved; on as soon as the provider is connected.
+SOURCE_KINDS: tuple[str, ...] = ("listener", "pass", "pir_playbook", "webhook", "cases_reader", "sync")
 #: A path's status (#2436, Sam 26 Nov 2026): read from its sources' on/off state, never from the
 #: integration connection alone: ``enabled`` (every source used on the path is on), ``partly_enabled``
 #: (some are), then ``error``, ``not_set_up``, ``off``, ``not_connected`` and ``agents_api``.
@@ -171,13 +173,14 @@ PATH_SOURCES: dict[str, tuple[Source, ...]] = {
         Source("opencti", "pir_playbook", "The PIR playbook flags a vulnerability in one of your PIRs"),
         Source("opencti", "cases_reader", "The cases recompute reads a vulnerability on your inventory software"),
         Source("github", "listener", "A security advisory is published on one of your repositories"),
+        # #3927: on by default, it mirrors the OpenCTI cases reader (a vulnerability on your inventory
+        # software) with the version Defender measured, and records only after a Defender asset sync.
+        Source("defender", "sync", "The Defender asset sync reads a vulnerability on one of your devices"),
         # #3925: Wiz sources are new after #2436 and mirror no default-on source: off until switched on.
-        # One source for both sides of the findings (UX round 1 on #3969, B1, B2): the Automation Rule
-        # delivery and the 6-hourly read of ``ctem_wiz_findings`` record the same signal, one switch.
         Source(
             "wiz",
             "listener",
-            "A Wiz automation rule reports, or a read every 6 hours finds, a vulnerability finding on a cloud workload",
+            "A Wiz automation rule reports a vulnerability finding on a cloud workload",
             name="vulnerability",
             default_on=False,
         ),
@@ -672,6 +675,16 @@ def reader_pairs(connected: Any) -> set[tuple[str, str]]:
     return {(provider, "cases_reader") for provider in connected if provider in readers}
 
 
+def sync_pairs(connected: Any) -> set[tuple[str, str]]:
+    """The ``(provider, "sync")`` sources bound for the connected *providers* (#3927).
+
+    An asset sync's findings need nothing set up in the provider: the source is on once the
+    provider is connected, and only an exclusion on a path turns it off there.
+    """
+    syncs = {s.provider for row in PATH_SOURCES.values() for s in row if s.kind == "sync"}
+    return {(provider, "sync") for provider in connected if provider in syncs}
+
+
 def _connected_ids(rows: list[tuple[Any, str]]) -> dict[str, set[str]]:
     out: dict[str, set[str]] = {}
     for integration_id, provider in rows:
@@ -724,6 +737,7 @@ async def bound_sources(db: AsyncSession, user_id: Any) -> BoundSources:
     connected = _connected_ids([(r[0], r[1]) for r in rows])
     bound = BoundSources((p, "listener") for p in connected)
     bound.update(reader_pairs(connected))
+    bound.update(sync_pairs(connected))
     # #2642: the inventory evaluation reads XTM One's own records: no integration, always on.
     bound.add(INVENTORY_PASS)
 

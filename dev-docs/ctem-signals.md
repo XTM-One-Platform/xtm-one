@@ -19,7 +19,7 @@ lenses disagree. Before this change none of that had a place to land.
 
 | # | `trigger_path` | Default lens | Listener today |
 |---|---|---|---|
-| 1 | `new_vulnerability` | world | OpenCTI Vulnerability created or updated; OpenCTI `has` relationship to a Vulnerability (lens inside) |
+| 1 | `new_vulnerability` | world | OpenCTI Vulnerability created or updated; OpenCTI `has` relationship to a Vulnerability (lens inside); Defender Vulnerability Management after a Defender asset sync (lens inside, #3927) |
 | 2 | `relevant_threat` | world | OpenCTI Intrusion Set, Threat Actor, Campaign or Malware created or updated |
 | 3 | `code_flaw` | inside | Aikido `issue.open.created` (and its open-source and SAST variants), `issue.sla.breached` (re-sights the issue's signal), `ci.gate.failed`, `scan.image.finished` with issues; GitHub `dependabot_alert` created, reopened, auto-reopened or reintroduced (#1331) |
 | 4 | `proven_exploitable` | inside | OpenAEV `critical_asset_reached`: a finished simulation's attack path reached a high or very high criticality asset, the simulation as subject (CTEM-13); tool and API |
@@ -57,13 +57,19 @@ chooses it from the asset type and the tenant's live integrations, read at
 decision time, a permanent control first: (1) a control an integration already
 offers for the asset (a repository with Aikido: enable Aikido scanning; an IP
 or host with a vulnerability scanner such as Tenable, Qualys, Rapid7 or Wiz:
-permanent scanning; an endpoint with an EDR: its policy or coverage); (2) a
+permanent scanning; an endpoint with an EDR: its policy or coverage; a network
+or web control with a gateway such as Zscaler: the gateway policy, measured by a
+recurring OpenAEV scenario through it with PREVENTION expectations); (2) a
 recurring OpenAEV scenario at a period below `evidence_health.max_age_days`,
 with DETECTION or PREVENTION expectations on a covered technique or OpenAEV
 generic vulnerability scanning (CVE output, which OpenCRQ books); (3) a one-off
 only when neither fits, with the reason (its result expires and the pass opens
 the case again). A port-only scan with no expectation and no CVE output reaches
-OpenCRQ as nothing: never the measurement, never reused as evidence. Several
+OpenCRQ as nothing: never the measurement, never reused as evidence. A
+compensating control at the edge (#3929: the gateway classifies or blocks the
+threat's URLs, read with its tools at decision time) is cited as "blocked at the
+edge" with the rule or category; it lowers the urgency and can be the interim
+remediation, never the measurement and never a close on its own. Several
 options may be offered, the recommended one first, each saying permanent or
 one-off and what OpenCRQ will and will not update; nothing applicable at all:
 "no measuring source connected" and the integration to connect, no scan. The
@@ -189,6 +195,26 @@ package (`ctem_case_loop.fix_of`), never a guessed version. A vulnerability
 a project read whole no longer lists closes its members (a cut, refused or
 off-tier list closes nothing). Read-only: nothing is written to GitLab.
 
+A Defender device vulnerability (#3927, slice 1) comes with the Defender asset
+source the same way: after the machines and the software inventory,
+`organization_context_microsoft.read_defender` reads the tenant's
+`/api/machines/SoftwareVulnerabilitiesByMachine` export (permission
+`Vulnerability.Read.All`) into findings per machine read in the sync. After the
+sync saved, `record_findings` with `ctem_code_findings.DEFENDER_TVM` records
+each one as a path 1 signal (`new_vulnerability`, lens `inside`, subject the
+CVE), provider `defender`, keyed `<deviceId>:<cveId>:<vendor>/<software>`, with
+the software, the installed version Defender measured, severity,
+exploitability, the recommended update, and the device's name, Defender id and
+identity keys (Entra device id, hostname, FQDN) in `evidence.assets`. The case
+reads `installed_version` as the running version, so a workstation case shows
+a verified version instead of one inferred by name matching. A CVE a device read
+whole no longer lists closes its members; a refused or cut export records and
+closes nothing, and the devices and software still sync. It is the source
+`defender:sync` of path 1 (kind `sync`, on by default: it mirrors the OpenCTI
+cases reader on inventory software with a measured version), bound once a
+Defender integration is connected; taking it off the path stops the recording.
+Read-only: nothing is written to Defender.
+
 A repository dependency known vulnerable in OpenCTI (#1331, slice 4,
 `ctem_dependency_matches`): after a GitHub or GitLab sync is saved, each
 repository's components that carry a PURL and a known version are looked up in
@@ -234,26 +260,6 @@ resource's graph id (the Wiz inventory row's external id, #3938), its cloud id
 (`providerUniqueId`) and name go to `evidence.assets`. A `resolved`, `rejected` or
 `deleted` delivery closes the members the finding or issue id opened and records
 nothing; an unsigned delivery closes nothing.
-
-The polled side (#3925 S3b, `services/ctem_wiz_findings.py`) shares the source
-`wiz:listener:vulnerability` on path 1 (UX round 1 on #3969: one source and one
-switch for both sides of the same findings, never a second chip), off by default. It
-reads the open and resolved vulnerability findings every 6 hours
-(`vulnerabilityFindings`, the query of `list_wiz_vulnerability_findings`) with the
-first connected Wiz integration not taken off that source, read as its owner, in the
-CTEM background passes. An open finding with a CVE records the same signal as the
-listener (provider `wiz`, the finding id as external id), so a finding both sides saw
-is one signal; a resolved finding closes the members it opened
-(`close_signal_members`). It reads nothing while the source is off on the path
-(`is_excluded`).
-
-The pass keeps to the CTEM pass budget (review on #3969): each finding is written in
-its own savepoint, each batch of `BATCH_SIZE` findings is committed and its case
-events published, then the cursor (the page and the findings done in it) is kept in
-Redis (`ctem:wiz-findings:cursor`, one hour). Past the deadline it stops after the
-batch and the next cycle resumes from the cursor. The 6-hour slot is set only once a
-read reached its end (or `MAX_FINDINGS`); a read Wiz refused holds it
-`ERROR_RETRY_SECONDS` and keeps the cursor.
 
 ## 2bis. Signal sources (the dialog of the command center)
 
