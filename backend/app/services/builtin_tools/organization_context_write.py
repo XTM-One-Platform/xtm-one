@@ -1058,8 +1058,8 @@ def build_organization_context_write_tools(
         ToolDefinition(
             name=ORGANIZATION_CREATE_SYNC_TOOL,
             description=(
-                "Keep one section in sync with a platform on a schedule (the import's rules: hand rows kept), or "
-                "section all to run every section sync. Runs with your admin's token. Preview the import "
+                "Keep one section in sync with a platform on a schedule (import rules: hand rows kept), or "
+                "section all for every section. Runs with your admin's token. Preview "
                 "with run_organization_import first." + SHARED_CONTEXT_CLAUSE
             ),
             input_schema={
