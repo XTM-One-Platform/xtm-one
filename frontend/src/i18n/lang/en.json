@@ -23357,5 +23357,20 @@
   "The query syntax of Cloud Asset Inventory search, applied on top of the resource types.": "The query syntax of Cloud Asset Inventory search, applied on top of the resource types.",
   "The first name runZero found, else the first IP address": "The first name runZero found, else the first IP address",
   "The runZero asset type: server, desktop, laptop, virtual machine, network device, printer, camera or OT device": "The runZero asset type: server, desktop, laptop, virtual machine, network device, printer, camera or OT device",
-  "The runZero type, the site and the asset's runZero tags": "The runZero type, the site and the asset's runZero tags"
+  "The runZero type, the site and the asset's runZero tags": "The runZero type, the site and the asset's runZero tags",
+  "Seen by": "Seen by",
+  "Scanner agent": "Scanner agent",
+  "Credentialed scan": "Credentialed scan",
+  "Network scan only": "Network scan only",
+  "Tenable": "Tenable",
+  "Only assets seen this way. Empty: every asset the scanner lists.": "Only assets seen this way. Empty: every asset the scanner lists.",
+  "Scanner agent: an agent of the scanner reports the asset. Credentialed scan: a scan logged in to it. Network scan only: found on the network, nothing installed on it.": "Scanner agent: an agent of the scanner reports the asset. Credentialed scan: a scan logged in to it. Network scan only: found on the network, nothing installed on it.",
+  "Off: the software the scanner found on each asset is read.": "Off: the software the scanner found on each asset is read.",
+  "The installed software the scanner reports on each asset, with its version. On: assets only, faster.": "The installed software the scanner reports on each asset, with its version. On: assets only, faster.",
+  "Only assets assessed in this window. Empty: any time.": "Only assets assessed in this window. Empty: any time.",
+  "The last time the scanner assessed the asset, by an agent report or a scan.": "The last time the scanner assessed the asset, by an agent report or a scan.",
+  "The operating system, or the system type for a router, switch or firewall": "The operating system, or the system type for a router, switch or firewall",
+  "How the scanner sees the asset (agent, credentialed scan or network scan only), no agent when it has none, and its Tenable tags": "How the scanner sees the asset (agent, credentialed scan or network scan only), no agent when it has none, and its Tenable tags",
+  "The EC2 instance ARN or Azure resource ID when Tenable saw the asset in a cloud": "The EC2 instance ARN or Azure resource ID when Tenable saw the asset in a cloud",
+  "The installed software CPEs with their versions": "The installed software CPEs with their versions"
 }
