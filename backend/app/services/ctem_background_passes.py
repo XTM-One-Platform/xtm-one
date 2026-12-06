@@ -136,6 +136,15 @@ async def _paced_opening(_deadline: float) -> None:
         logger.info("CTEM paced case opening: %s", paced)
 
 
+async def _drop_catch_up(_deadline: float) -> None:
+    """#4021: the owners whose ``ctem_case.opened`` was dropped at the queue limit, asked again within minutes."""
+    from app.services import ctem_case_drop_catch_up
+
+    if await _paused():
+        return
+    await ctem_case_drop_catch_up.run_due()
+
+
 async def _case_sweep(deadline: float) -> None:
     """#857: open the waiting cases, escalate SLA breaches; #1505 profile recheck first; #1390, #2451 after."""
     from app.core.database import async_session
@@ -311,6 +320,7 @@ PASSES: tuple[tuple[str, Pass], ...] = (
     ("signal inbox", _signal_inbox),
     ("paced case opening", _paced_opening),
     ("case sweep", _case_sweep),
+    ("dropped case catch-up", _drop_catch_up),
     ("cases recompute", _cases_refresh),
     ("attack surface", _attack_surface),
     ("wiz findings", _wiz_findings),

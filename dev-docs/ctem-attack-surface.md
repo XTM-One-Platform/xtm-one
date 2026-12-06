@@ -286,6 +286,16 @@ The readiness roll-up of every pass reads the stored components back by host
 key (`load_components`) and joins them to the asset's group; an out-of-scope
 host stays out, an unreadable store leaves the TLS reading alone.
 
+**On the asset page** (slice 5): `GET /organization-context/assets/{id}`
+answers `crypto` (`components_for_asset`): the stored components whose asset
+ref is one of the asset's host keys (`asset_refs`: its name and its records'
+FQDN, host name, address and cloud resource id, through `host_key`), every
+source kept apart, the quantum-vulnerable first, then by kind and name, cut at
+200 (`ASSET_CAP`) with `total` and `counts`. The Cryptography section of the
+asset page (`AssetCryptoSection`) lists them with their verdict in words
+(Quantum-vulnerable, Quantum-safe, Not known), the key size beside the name and
+the source. Read only; nothing is recomputed in the page.
+
 **Readers**: the daily Tenable scanner sync (`ctem_scanner_findings`) stores
 the components of the same export's certificate, TLS and SSH plugin outputs
 (`tenable_crypto`, open rows only) after its findings are recorded. Wiz and

@@ -70,6 +70,10 @@ was read from, so one read tells a fleet orchestrator everything the seeded
   per-user) it does not lend and that are not already shared with every group
   and person it is shared with: those people run without them (#2719).
   Lending is the owner's choice, never a safe fix.
+* ``case_deliveries_dropped``: an enabled automation of a member whose re-raised
+  case events were dropped at its queue limit in the last burst (#4021,
+  :mod:`app.services.ctem_case_drop_catch_up`); evidence ``assignment_id:dropped``,
+  the summary names the cases still waiting for their catch-up.
 
 Reads only, on the caller's session and under the caller's visibility (the
 runs of ``run_visible_filter``, the work items and entries the caller may
@@ -139,6 +143,7 @@ FINDING_FIX: dict[str, str] = {
     "handover_not_allowed": FIX_OWNER,
     "cost_spike": FIX_OWNER,
     "shared_agent_without_lending": FIX_OWNER,
+    "case_deliveries_dropped": FIX_OWNER,
 }
 
 #: The recommendation each kind carries, one line.
@@ -193,6 +198,10 @@ FINDING_ADVICE: dict[str, str] = {
     "shared_agent_without_lending": (
         "Its owner withholds these integrations, so the people it is shared with run without them: the owner "
         "lends them again (update_agent integration_lending='true') or switches the binding to per-user."
+    ),
+    "case_deliveries_dropped": (
+        "The automation's queue was full and case openings were dropped; the platform asks those cases again "
+        "within minutes. If bursts repeat, raise its max_concurrent_runs or batch size."
     ),
 }
 
@@ -524,7 +533,23 @@ async def _assignment_findings(
                 silent,
             )
         )
+    out += await _dropped_delivery_findings([r[0] for r in rows])
     return out
+
+
+async def _dropped_delivery_findings(assignment_ids: Sequence[uuid.UUID]) -> list[FleetFinding]:
+    """#4021: the automations whose re-raised case events were dropped at their queue limit this burst."""
+    from app.services.ctem_case_drop_catch_up import dropped_bursts
+
+    bursts = await dropped_bursts(assignment_ids)
+    if not bursts:
+        return []
+    dropped = sum(b["count"] for b in bursts.values())
+    waiting = sum(b["waiting"] or 0 for b in bursts.values())
+    summary = f"{dropped} case delivery(ies) dropped at the queue limit of {len(bursts)} automation(s)"
+    if waiting:
+        summary += f", {waiting} case(s) still waiting for their catch-up"
+    return [_finding("case_deliveries_dropped", summary, [f"{aid}:{b['count']}" for aid, b in sorted(bursts.items())])]
 
 
 async def _work_item_findings(
