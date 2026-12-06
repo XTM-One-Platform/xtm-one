@@ -234,6 +234,19 @@ path 1 (kind `sync`, on by default: it mirrors `defender:sync`, a measured
 version on an inventory asset). Read-only: nothing is written to the scanner.
 Qualys and Rapid7 join on the same model.
 
+A runZero asset no other inventory source knows (#3929,
+`ctem_runzero_unknown_assets`): after every asset write of the records
+(`apply_record_import`, any source), the runZero source records whose
+inventory asset no other source record joins are path 7 signals
+(`surface_drift`, lens `outside`, subject `asset`, key
+`unknown:<runZero asset id>`) through the shared sync recorder, with the
+asset's runZero id, name and identity keys in `evidence.assets`. An asset
+another source now knows, or that runZero no longer lists, closes its case
+members. Above 1,000 unknown assets nothing is recorded (an inventory coverage
+gap, logged). It is the source `runzero:sync` of path 7, off by default
+(#2436: new, it mirrors no default-on source); never on copilot. Read-only:
+nothing is written to runZero.
+
 A repository dependency known vulnerable in OpenCTI (#1331, slice 4,
 `ctem_dependency_matches`): after a GitHub or GitLab sync is saved, each
 repository's components that carry a PURL and a known version are looked up in

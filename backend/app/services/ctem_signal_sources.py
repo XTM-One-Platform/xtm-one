@@ -262,6 +262,13 @@ PATH_SOURCES: dict[str, tuple[Source, ...]] = {
             name="asset_created",
             default_on=False,
         ),
+        # #3929: new after #2436 and mirrors no default-on source: off until an administrator includes it.
+        Source(
+            "runzero",
+            "sync",
+            "The runZero asset sync finds an asset that no other inventory source knows",
+            default_on=False,
+        ),
     ),
     "mitigation_regression": (Source("openaev", "listener", "A scenario's score degraded"),),
     "control_decay": tuple(
