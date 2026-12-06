@@ -4,7 +4,10 @@
 
 A discovery source that completed a read hands its components here
 (:func:`store_inventory`): they replace, per asset ref, what that source stored
-before (``ctem_crypto_inventories``). An asset ref the source read for the first
+before (``ctem_crypto_inventories``), and a complete read also clears the asset
+refs of that source it no longer reports (a decommissioned host, an output no
+longer emitted, an integration taken off the source), so a component that is
+gone never stays in the readiness roll-up. An asset ref the source read for the first
 time is a baseline and raises nothing. On an asset ref it read before, a
 quantum-vulnerable component that was not there is a drift
 (``ctem_crypto_inventory.new_vulnerable``), recorded as one ``new_exposure``
@@ -25,7 +28,7 @@ from collections.abc import Iterable
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services import ctem_crypto_inventory as inventory
@@ -94,14 +97,33 @@ async def store_inventory(
     *,
     now: datetime | None = None,
     critical: Any = None,
+    complete: bool = True,
 ) -> dict[str, int]:
-    """Replace *source*'s stored inventory of each asset ref it read; record the drifts. The caller commits."""
+    """Replace *source*'s stored inventory of each asset ref it read; record the drifts. The caller commits.
+
+    *complete*: the components are every asset *source* reports for the organization (every
+    integration of the source read without error); the stored refs absent from them are then
+    deleted, an empty read included. A partial read only replaces the refs it carries.
+    """
     from app.models.ctem_crypto_inventory import CtemCryptoInventory
     from app.services import ctem_signals
 
     at = now or datetime.now(UTC)
     current = by_asset(components)
-    counts = {"assets": len(current), "components": sum(len(v) for v in current.values()), "drifts": 0}
+    counts = {
+        "assets": len(current),
+        "components": sum(len(v) for v in current.values()),
+        "drifts": 0,
+        "cleared": 0,
+    }
+    if complete:
+        stale = delete(CtemCryptoInventory).where(
+            CtemCryptoInventory.organization_id == organization_id,
+            CtemCryptoInventory.source == source,
+        )
+        if current:
+            stale = stale.where(CtemCryptoInventory.asset_ref.not_in(list(current)))
+        counts["cleared"] = int(getattr(await db.execute(stale), "rowcount", 0) or 0)
     if not current:
         return counts
     rows = {

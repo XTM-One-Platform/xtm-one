@@ -227,8 +227,14 @@ vulnerable component on a business-critical asset (criticality `high` or
 **Storage and drift signal** (`services/ctem_crypto_store.py`, table
 `ctem_crypto_inventories`, `models/ctem_crypto_inventory.py`): one row per
 organization, source and asset ref holds the components of that source's last
-complete read, replaced whole by the next one (`store_inventory`). A failed or
-cut read never reaches the store, so it never erases an inventory. An asset ref
+complete read, replaced whole by the next one (`store_inventory`). The sync
+stores once per pass, every integration of the source together: when every
+integration was read (`complete`), the source's stored refs the pass no longer
+reports are deleted (a decommissioned host, an output no longer emitted, an
+integration taken off the source), so a gone component never stays in the
+readiness roll-up. A failed or cut read never reaches the store: a pass with
+one integration unread only replaces the refs it read and keeps the rest, so it
+never erases an inventory. An asset ref
 read for the first time is a baseline. On a ref read before, a new
 quantum-vulnerable component on a business-critical declared asset records one
 `new_exposure` signal (dedupe `new_exposure:<source>:<asset>:cbom_drift`,

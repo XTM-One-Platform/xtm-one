@@ -360,6 +360,7 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
     from app.services.integration_tools import _get_token
 
     counts = {"recorded": 0, "closed": 0, "failed": 0}
+    crypto: list[Any] = []
     reader = READERS[provider]
     connected = await platform_connected_ids(db, (provider,))
     # #2736: an integration taken off ``<provider>:sync`` in the drawer is never exported nor recorded.
@@ -387,17 +388,22 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
         await db.commit()
         counts["recorded"] += done["recorded"]
         counts["closed"] += done["closed"]
-        if read.crypto:
-            await _store_crypto(db, provider, organization_id, read.crypto)
+        crypto.extend(read.crypto or [])
+    # One store per pass, every integration's components together: with every integration read the
+    # source's refs no longer reported (or on an integration taken off) are cleared; with one unread,
+    # the refs it carried are kept and only the refs read are replaced.
+    await _store_crypto(db, provider, organization_id, crypto, complete=counts["failed"] == 0)
     return counts
 
 
-async def _store_crypto(db: AsyncSession, provider: str, organization_id: uuid.UUID, components: list[Any]) -> None:
-    """Store the cryptographic inventory of a complete read (#3976); a failure leaves the findings recorded."""
+async def _store_crypto(
+    db: AsyncSession, provider: str, organization_id: uuid.UUID, components: list[Any], *, complete: bool
+) -> None:
+    """Store the cryptographic inventory read in a pass (#3976); a failure leaves the findings recorded."""
     from app.services import ctem_crypto_store
 
     try:
-        stored = await ctem_crypto_store.store_inventory(db, organization_id, provider, components)
+        stored = await ctem_crypto_store.store_inventory(db, organization_id, provider, components, complete=complete)
         await db.commit()
         logger.info("CTEM %s crypto inventory: %s", provider, stored)
     except Exception:

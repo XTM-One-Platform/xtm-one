@@ -13,6 +13,7 @@ from typing import Any, cast
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.dml import Delete
 
 from app.services import ctem_crypto_inventory as inventory
 from app.services import ctem_crypto_store, ctem_scanner_findings, ctem_signals
@@ -78,8 +79,12 @@ class _Db:
     def __init__(self, rows: list[Any]) -> None:
         self.rows = rows
         self.added: list[Any] = []
+        self.deletes: list[str] = []
 
-    async def execute(self, _stmt: Any) -> _Result:
+    async def execute(self, stmt: Any) -> Any:
+        if isinstance(stmt, Delete):
+            self.deletes.append(str(stmt.compile(compile_kwargs={"literal_binds": True})))
+            return SimpleNamespace(rowcount=1)
         return _Result(self.rows)
 
     def add(self, row: Any) -> None:
@@ -100,7 +105,9 @@ async def test_store_replaces_the_inventory_and_records_one_drift(monkeypatch: p
     counts = await ctem_crypto_store.store_inventory(
         cast(AsyncSession, db), ORG, "tenable", [old, _rsa(), _rsa(ref="new.acme.io")], critical=lambda _ref: True
     )
-    assert counts == {"assets": 2, "components": 3, "drifts": 1}
+    assert counts == {"assets": 2, "components": 3, "drifts": 1, "cleared": 1}
+    (clear,) = db.deletes
+    assert "NOT IN" in clear and HOST in clear and "new.acme.io" in clear and "'tenable'" in clear
     assert {c["name"] for c in stored.components} == {"ML-KEM-768", "RSA"}
     assert [r.asset_ref for r in db.added] == ["new.acme.io"]
     (signal,) = recorded
@@ -113,12 +120,23 @@ async def test_store_replaces_the_inventory_and_records_one_drift(monkeypatch: p
     assert signal.evidence["cbom_drift"]["components_total"] == 1
 
 
-async def test_an_empty_read_stores_and_records_nothing() -> None:
+async def test_an_empty_complete_read_clears_the_source_and_records_nothing() -> None:
     db = _Db([])
     counts = await ctem_crypto_store.store_inventory(
         cast(AsyncSession, db), ORG, "tenable", [], critical=lambda _ref: True
     )
-    assert counts == {"assets": 0, "components": 0, "drifts": 0} and db.added == []
+    assert counts == {"assets": 0, "components": 0, "drifts": 0, "cleared": 1} and db.added == []
+    (clear,) = db.deletes
+    assert "NOT IN" not in clear and "'tenable'" in clear
+
+
+async def test_a_partial_read_keeps_the_refs_it_did_not_carry() -> None:
+    db = _Db([])
+    counts = await ctem_crypto_store.store_inventory(
+        cast(AsyncSession, db), ORG, "tenable", [_rsa()], critical=lambda _ref: True, complete=False
+    )
+    assert counts["cleared"] == 0 and db.deletes == []
+    assert [r.asset_ref for r in db.added] == [HOST]
 
 
 CERT_OUTPUT = """Subject Name:
@@ -167,8 +185,8 @@ async def test_a_complete_tenable_sync_stores_its_crypto_inventory(monkeypatch: 
     async def _record(*_a: Any, **_k: Any) -> dict[str, int]:
         return {"recorded": 0, "closed": 0}
 
-    async def _store(_db: Any, _org: Any, source: str, components: list[Any]) -> dict[str, int]:
-        stored.append((source, len(components)))
+    async def _store(_db: Any, _org: Any, source: str, components: list[Any], *, complete: bool) -> dict[str, int]:
+        stored.append((source, len(components), complete))
         return {"assets": 1, "components": 1, "drifts": 0}
 
     async def _token(*_a: Any, **_k: Any) -> str:
@@ -197,4 +215,58 @@ async def test_a_complete_tenable_sync_stores_its_crypto_inventory(monkeypatch: 
     monkeypatch.setattr(sources, "platform_connected_ids", _connected_uuid)
     counts = await ctem_scanner_findings.sync_provider(_SyncDb(), "tenable", ORG)  # type: ignore[arg-type]
     assert counts["failed"] == 0
-    assert stored == [("tenable", 1)]
+    assert stored == [("tenable", 1, True)]
+
+
+async def test_a_pass_with_an_unread_integration_keeps_the_stored_refs(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services import ctem_code_findings
+    from app.services import ctem_signal_sources as sources
+
+    stored: list[Any] = []
+    first, second = sorted(str(uuid.uuid4()) for _ in range(2))
+
+    async def _none(_db: Any, _org: Any) -> dict[str, set[str]]:
+        return {}
+
+    async def _connected(_db: Any, _providers: Any) -> dict[str, set[str]]:
+        return {"tenable": {first, second}}
+
+    reads = iter(
+        [
+            ctem_scanner_findings.ScannerRead(findings={}, crypto=[_rsa()]),
+            ctem_scanner_findings.ScannerRead(findings={}, error="export cut"),
+        ]
+    )
+
+    async def _reader(_token: str) -> Any:
+        return next(reads)
+
+    async def _record(*_a: Any, **_k: Any) -> dict[str, int]:
+        return {"recorded": 0, "closed": 0}
+
+    async def _store(_db: Any, _org: Any, source: str, components: list[Any], *, complete: bool) -> dict[str, int]:
+        stored.append((source, len(components), complete))
+        return {}
+
+    async def _token(*_a: Any, **_k: Any) -> str:
+        return "https://cloud.tenable.com||ak||sk"
+
+    class _SyncDb:
+        async def get(self, _model: Any, _id: Any) -> Any:
+            return SimpleNamespace(user_id=None)
+
+        async def commit(self) -> None:
+            return None
+
+        async def rollback(self) -> None:
+            return None
+
+    monkeypatch.setattr(sources, "excluded_integrations", _none)
+    monkeypatch.setattr(sources, "platform_connected_ids", _connected)
+    monkeypatch.setattr("app.services.integration_tools._get_token", _token)
+    monkeypatch.setattr(ctem_code_findings, "record_findings", _record)
+    monkeypatch.setattr(ctem_crypto_store, "store_inventory", _store)
+    monkeypatch.setitem(ctem_scanner_findings.READERS, "tenable", _reader)
+    counts = await ctem_scanner_findings.sync_provider(_SyncDb(), "tenable", ORG)  # type: ignore[arg-type]
+    assert counts["failed"] == 1
+    assert stored == [("tenable", 1, False)]
