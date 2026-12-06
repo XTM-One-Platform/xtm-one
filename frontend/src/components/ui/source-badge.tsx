@@ -24,11 +24,29 @@ import { INTEGRATION_PROVIDER_NAMES, PROVIDER_LOGOS } from "@/lib/constants";
 import { pivotModuleOf } from "@/lib/module-pivot";
 import { cn } from "@/lib/utils";
 
+/**
+ * The providers a stored source names, in order and once each (#4013): the attack-surface pass
+ * records the providers of one pass joined with "+" (`shodan+censys`); a single key reads as itself.
+ */
+export function sourceKeys(source: string): string[] {
+  const keys: string[] = [];
+  for (const part of source.split("+")) {
+    const key = part.trim().toLowerCase();
+    if (key && !keys.includes(key)) keys.push(key);
+  }
+  return keys.length > 1 ? keys : [source];
+}
+
 /** The name a source is shown under: a module, an integration, else the given label or the key. */
 function sourceDisplayName(source: string, label?: string | null): string {
+  const keys = sourceKeys(source);
+  if (keys.length > 1) return keys.map((k) => sourceDisplayName(k)).join(", ");
   const key = pivotModuleOf(source) ?? source;
   return INTEGRATION_PROVIDER_NAMES[key] ?? label ?? source;
 }
+
+/** The marks a several-provider source draws before its names: the first two, then "+N" (#4013). */
+const MAX_SOURCE_MARKS = 2;
 
 /**
  * The sources a signal is recorded through without a provider integration, in words (#2972): one
@@ -50,6 +68,8 @@ function builtInGlyph(key: string) {
 
 /** True when a source key is not built in and names no module and no known integration (#2971, #2972). */
 export function isUnknownSource(source: string): boolean {
+  const keys = sourceKeys(source);
+  if (keys.length > 1) return keys.every((k) => isUnknownSource(k));
   const key = pivotModuleOf(source) ?? source;
   return !builtInGlyph(key) && !PROVIDER_LOGOS[key] && !(key in INTEGRATION_PROVIDER_NAMES);
 }
@@ -87,8 +107,29 @@ export function SourceBadge({
   /** A free-text key (a signal provider): `manual` and an unknown key get a neutral glyph (#2971). */
   markUnknown?: boolean;
 }) {
-  const key = pivotModuleOf(source) ?? source;
+  const keys = sourceKeys(source);
   const name = sourceDisplayName(source, label);
+  if (keys.length > 1) {
+    // Several providers saw it (#4013): each by its own mark and name, never the joined key.
+    const extra = keys.length - MAX_SOURCE_MARKS;
+    return (
+      <span
+        className={cn("inline-flex min-w-0 max-w-full items-center gap-1.5 align-top", className)}
+        data-testid={testId}
+        data-source={keys.join(",")}
+        data-unknown-source={markUnknown && isUnknownSource(source) ? "true" : undefined}
+      >
+        <span className="inline-flex shrink-0 items-center gap-0.5">
+          {keys.slice(0, MAX_SOURCE_MARKS).map((k) =>
+            markUnknown ? <SourceMark key={k} source={k} /> : PROVIDER_LOGOS[k] ? <ProviderLogo key={k} provider={k} decorative className="size-4 shrink-0" /> : null,
+          )}
+          {extra > 0 && <span className="text-xs text-default-secondary">+{extra}</span>}
+        </span>
+        <TruncatedText text={name} />
+      </span>
+    );
+  }
+  const key = pivotModuleOf(source) ?? source;
   return (
     <span
       className={cn("inline-flex min-w-0 max-w-full items-center gap-1.5 align-top", className)}

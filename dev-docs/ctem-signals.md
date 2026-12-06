@@ -636,6 +636,14 @@ scores dropped first).
 
 The Signals page reads one page at a time; it never downloads every signal.
 
+- **Several providers (#4013).** A source several providers saw in one pass
+  (the attack-surface pass stores `shodan+censys`) is read as its providers:
+  `provider_keys` splits it, the API adds `source.providers` (`["shodan",
+  "censys"]`) and `source.name` reads `Shodan, Censys`; the `source_provider`
+  filter, the source facet counts and the trigger filter match per provider
+  (`provider_condition`: Censys keeps `shodan+censys`). The UI draws each
+  provider's logo and name (`SourceBadge`, the first two logos then `+N`),
+  never the joined key; the CSV export writes the names.
 - **Filters.** `trigger_path` and `source_provider` take several values
   (repeat the parameter: any of them); `q` searches the subject label and
   reference, the source key and product name, and the type label
