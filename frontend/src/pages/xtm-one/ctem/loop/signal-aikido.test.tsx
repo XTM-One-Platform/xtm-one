@@ -65,7 +65,10 @@ describe("aikido signal facts", () => {
     const t = (s: string) => s;
     expect(signalProviderName("aikido", t)).toBe("Aikido Security");
     expect(signalProviderName("opencti", t)).toBe("OpenCTI");
-    expect(signalProviderName("unknown-source", t)).toBe("unknown-source");
+    // #4016: a machine key no catalog names is title-cased, never shown raw; a joined pass key names each provider.
+    expect(signalProviderName("unknown-source", t)).toBe("Unknown Source");
+    expect(signalProviderName("shodan+censys", t)).toBe("Shodan, Censys");
+    expect(signalProviderName("shodan", t)).toBe("Shodan");
   });
 
   it("names a built-in source in words, translated, and keeps a free-text source as recorded (#2972)", () => {

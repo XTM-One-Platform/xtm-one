@@ -18,7 +18,7 @@ import { Icon } from "@filigran/design-system";
 import { useCtemSignal, useProposeSignalScope, type CtemDecisionRecord, type CtemSignal } from "@/hooks/api/useCtemSignalsApi";
 import { Button } from "@/components/ui/button";
 import { ModulePivotLink } from "@/components/ui/module-pivot-link";
-import { BUILT_IN_SIGNAL_SOURCE_LABEL, SourceBadge } from "@/components/ui/source-badge";
+import { BUILT_IN_SIGNAL_SOURCE_LABEL, SourceBadge, machineKeyName, signalSourceKeys } from "@/components/ui/source-badge";
 import { useModuleBaseUrls } from "@/hooks/useModuleBaseUrls";
 import { pivotModuleOf } from "@/lib/module-pivot";
 import { useFormatter } from "@/i18n";
@@ -124,9 +124,16 @@ export function signalRuleFacts(
  * integration's own name (Aikido Security), else the free text the source was recorded with.
  */
 export function signalProviderName(provider: string, t_i18n: (s: string) => string): string {
+  // #4016: a pass over several providers (shodan+censys) names each of them, never the joined key.
+  const keys = signalSourceKeys(provider);
+  if (keys.length > 1) return keys.map((key) => oneProviderName(key, t_i18n)).join(", ");
+  return oneProviderName(provider, t_i18n);
+}
+
+function oneProviderName(provider: string, t_i18n: (s: string) => string): string {
   const builtIn = (BUILT_IN_SIGNAL_SOURCE_LABEL as Record<string, string>)[provider];
   if (builtIn) return t_i18n(builtIn);
-  return CTEM_PRODUCT_INFO[provider]?.name ?? INTEGRATION_PROVIDER_NAMES[provider] ?? provider;
+  return CTEM_PRODUCT_INFO[provider]?.name ?? INTEGRATION_PROVIDER_NAMES[provider] ?? machineKeyName(provider);
 }
 
 /**

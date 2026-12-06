@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { screen } from "@testing-library/react";
 import { renderWithProviders } from "@/testing/providers";
 import { ModulePivotLink } from "./module-pivot-link";
-import { SourceBadge, isUnknownSource } from "./source-badge";
+import { SourceBadge, isUnknownSource, machineKeyName, signalSourceKeys } from "./source-badge";
 
 describe("SourceBadge", () => {
   it("draws the module's emblem next to its name", () => {
@@ -20,6 +20,21 @@ describe("SourceBadge", () => {
     expect(screen.getByTestId("source-badge").textContent).toBe("OpenAEV");
   });
 
+  it("names each provider of a joined pass key with its own logo (#4016)", () => {
+    renderWithProviders(<SourceBadge source="shodan+censys" markUnknown />);
+    const badge = screen.getByTestId("source-badge");
+    expect(badge.textContent).toBe("Shodan, Censys");
+    expect(badge.querySelectorAll("img")).toHaveLength(2);
+    expect(badge.getAttribute("data-unknown-source")).toBeNull();
+  });
+
+  it("title-cases a machine key no catalog names, never the raw key (#4016)", () => {
+    expect(machineKeyName("attack_surface")).toBe("Attack Surface");
+    expect(machineKeyName("red team notes")).toBe("red team notes");
+    expect(signalSourceKeys("shodan+censys")).toEqual(["shodan", "censys"]);
+    expect(signalSourceKeys("opencti")).toEqual(["opencti"]);
+  });
+
   it("keeps a brand-less source's name with no glyph", () => {
     renderWithProviders(<SourceBadge source="signal" label="Signal" />);
     const badge = screen.getByTestId("source-badge");
@@ -30,7 +45,7 @@ describe("SourceBadge", () => {
   it("marks an unknown free-text key with a neutral glyph, never an integration's look (#2971)", () => {
     renderWithProviders(<SourceBadge source="some-tool" markUnknown />);
     const badge = screen.getByTestId("source-badge");
-    expect(badge.textContent).toBe("some-tool");
+    expect(badge.textContent).toBe("Some Tool");
     expect(badge.getAttribute("data-unknown-source")).toBe("true");
     expect(badge.querySelector("img")).toBeNull();
     expect(badge.querySelector("svg")).not.toBeNull();
@@ -64,8 +79,8 @@ describe("SourceBadge", () => {
   });
 
   it("draws its name through TruncatedText, with no native title (UX r1 B1 on #1358)", () => {
-    renderWithProviders(<SourceBadge source="a-very-long-brand-less-source-name" />);
-    const name = screen.getByText("a-very-long-brand-less-source-name");
+    renderWithProviders(<SourceBadge source="a very long brand-less source name" />);
+    const name = screen.getByText("a very long brand-less source name");
     // TruncatedText names a cut text with the design-system tooltip, never a title attribute.
     expect(name.closest("[title]")).toBeNull();
     expect(name.hasAttribute("data-state")).toBe(true);

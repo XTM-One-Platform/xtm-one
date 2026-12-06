@@ -24,10 +24,31 @@ import { INTEGRATION_PROVIDER_NAMES, PROVIDER_LOGOS } from "@/lib/constants";
 import { pivotModuleOf } from "@/lib/module-pivot";
 import { cn } from "@/lib/utils";
 
+/**
+ * The providers a signal source key names (#4016): an attack surface pass over several providers
+ * records `shodan+censys`, which is two sources, each with its own name and logo.
+ */
+export function signalSourceKeys(source: string): string[] {
+  return source
+    .split("+")
+    .map((part) => part.trim())
+    .filter(Boolean);
+}
+
+/** A machine key no catalog names (`attack_surface`), title-cased; free text (`red team notes`) as written (#4016). */
+export function machineKeyName(key: string): string {
+  if (!/^[a-z0-9][a-z0-9_-]*$/.test(key)) return key;
+  return key
+    .split(/[_-]+/)
+    .filter(Boolean)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(" ");
+}
+
 /** The name a source is shown under: a module, an integration, else the given label or the key. */
 function sourceDisplayName(source: string, label?: string | null): string {
   const key = pivotModuleOf(source) ?? source;
-  return INTEGRATION_PROVIDER_NAMES[key] ?? label ?? source;
+  return INTEGRATION_PROVIDER_NAMES[key] ?? label ?? machineKeyName(source);
 }
 
 /**
@@ -87,6 +108,30 @@ export function SourceBadge({
   /** A free-text key (a signal provider): `manual` and an unknown key get a neutral glyph (#2971). */
   markUnknown?: boolean;
 }) {
+  const keys = signalSourceKeys(source);
+  if (keys.length > 1) {
+    // #4016: one mark per provider, then the names together (Shodan, Censys).
+    const names = keys.map((part) => sourceDisplayName(part));
+    return (
+      <span
+        className={cn("inline-flex min-w-0 max-w-full items-center gap-1.5 align-top", className)}
+        data-testid={testId}
+        data-source={keys.join(" ")}
+      >
+        <span className="inline-flex shrink-0 items-center gap-0.5">
+          {keys.map((part) => {
+            const key = pivotModuleOf(part) ?? part;
+            return markUnknown ? (
+              <SourceMark key={key} source={key} />
+            ) : (
+              PROVIDER_LOGOS[key] && <ProviderLogo key={key} provider={key} decorative className="size-4 shrink-0" />
+            );
+          })}
+        </span>
+        <TruncatedText text={names.join(", ")} />
+      </span>
+    );
+  }
   const key = pivotModuleOf(source) ?? source;
   const name = sourceDisplayName(source, label);
   return (

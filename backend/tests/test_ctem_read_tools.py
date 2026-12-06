@@ -106,7 +106,9 @@ def test_a_signal_names_its_provider_product() -> None:
     """#1782: an agent reads \"Aikido Security\", never the bare key alone."""
     assert provider_name("aikido") == "Aikido Security"
     assert provider_name("OpenAEV") == "OpenAEV"
-    assert provider_name("acme") == "acme"
+    # #4016: a machine key no catalog names is title-cased, never the raw key; free text stays as written.
+    assert provider_name("acme") == "Acme"
+    assert provider_name("red team notes") == "red team notes"
     signal = SimpleNamespace(
         id=uuid.uuid4(),
         trigger_path="code_flaw",

@@ -105,14 +105,39 @@ PROVIDER_NAMES: dict[str, str] = {
     "runzero": "runZero",
     "okta": "Okta",
     "entra": "Microsoft Entra ID",
+    "shodan": "Shodan",
+    "censys": "Censys",
+    "gti": "Google Threat Intelligence",
     "manual": "Manual",
 }
 
+#: A machine key: lower-case letters, digits, ``-`` and ``_`` only (``attack_surface``), read title-cased (#4016).
+_MACHINE_KEY = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
+
+
+def provider_keys(key: str | None) -> list[str]:
+    """The providers a source key names: ``shodan+censys`` (a pass over several providers, #4016) is two."""
+    return [part.strip() for part in (key or "").split("+") if part.strip()]
+
+
+def _one_provider_name(value: str) -> str:
+    known = PROVIDER_NAMES.get(value.lower())
+    if known:
+        return known
+    if _MACHINE_KEY.match(value):
+        return " ".join(word.capitalize() for word in re.split(r"[_-]+", value) if word)
+    return value
+
 
 def provider_name(key: str | None) -> str:
-    """The name a person reads for a provider key: the product's name when known, else the key."""
+    """The name a person reads for a provider key: the product's name when known, a machine key
+    title-cased, else the text as written. A joined key (``shodan+censys``, #4016) names each provider,
+    comma-separated (``Shodan, Censys``), so signals stored with it read right without a migration."""
     value = (key or "").strip()
-    return PROVIDER_NAMES.get(value.lower(), value)
+    parts = provider_keys(value) if "+" in value else [value]
+    if len(parts) > 1:
+        return ", ".join(_one_provider_name(p) for p in parts)
+    return _one_provider_name(value) if value else value
 
 
 class SignalError(ValueError):
