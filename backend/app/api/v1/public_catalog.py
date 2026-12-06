@@ -86,6 +86,7 @@ from app.services.integration_read_only import carried_read_only
 from app.services.skill_package_bindings import (
     reconcile_agent_skill_package_bindings,
 )
+from app.services.skill_versioning import version_skill_if_changed
 from app.services.variable_resolver import (
     extract_variable_ids,
     load_owner_visible_variable_records,
@@ -1675,6 +1676,9 @@ async def add_catalog_item_to_account(
                             )
                             db.add(clone_sk)
                             await db.flush()
+                            await version_skill_if_changed(
+                                db, clone_sk, author_id=user.id, commit_message="Initial version"
+                            )
                             await copy_skill_resources(db, sk.id, clone_sk.id)
                             final_skill_ids.append(str(clone_sk.id))
                             skill_id_map[str(sid)] = str(clone_sk.id)
@@ -1943,6 +1947,9 @@ async def add_catalog_item_to_account(
         )
         db.add(clone)
         await db.flush()
+        await version_skill_if_changed(
+            db, clone, author_id=user.id, commit_message="Initial version"
+        )
         await copy_skill_resources(db, source.id, clone.id)
         await log_audit(
             db,

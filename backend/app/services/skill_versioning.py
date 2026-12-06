@@ -232,34 +232,131 @@ async def create_skill_version(
             "URL-backed skills must be fetched before the first "
             "snapshot can be created."
         )
-
-    # Row lock on the parent skill avoids duplicate ``version_number``
-    # under concurrent edits — without this, two simultaneous create
-    # calls compute the same ``current_max + 1`` and one of them
-    # trips the ``uq_skill_versions_skill_ver`` unique constraint.
-    # Mirrors the row-lock pattern in
-    # :func:`app.services.prompt_versioning.create_prompt_version`.
-    await db.execute(
-        select(AgentSkill.id).where(AgentSkill.id == skill.id).with_for_update()
-    )
-
-    version = SkillVersion(
-        skill_id=skill.id,
-        version_number=await _next_version_number(db, skill.id),
+    return await _insert_version(
+        db,
+        skill,
         content=skill.content,
         description=skill.description,
         compatibility=skill.compatibility,
         author_id=author_id,
         commit_message=_normalize_commit_message(commit_message),
     )
+
+
+async def _insert_version(
+    db: AsyncSession,
+    skill: AgentSkill,
+    *,
+    content: str,
+    description: str | None,
+    compatibility: str | None,
+    author_id: uuid.UUID | None,
+    commit_message: str | None,
+) -> SkillVersion:
+    """Append one version to *skill*'s history with the next number.
+
+    The row lock on the parent skill keeps two concurrent writers from
+    computing the same ``max + 1`` and tripping
+    ``uq_skill_versions_skill_ver``. Retention runs after the flush, so the
+    new row is the head it keeps.
+    """
+    await db.execute(
+        select(AgentSkill.id).where(AgentSkill.id == skill.id).with_for_update()
+    )
+    version = SkillVersion(
+        skill_id=skill.id,
+        version_number=await _next_version_number(db, skill.id),
+        content=content,
+        description=description,
+        compatibility=compatibility,
+        author_id=author_id,
+        commit_message=commit_message,
+    )
     db.add(version)
     await db.flush()
-    # Enforce retention AFTER the flush so the new row is visible to
-    # the ``.offset(cap)`` query — the head is preserved, only older
-    # unlocked rows are candidates for pruning. Mirrors the call
-    # placement in ``app.services.prompt_versioning.create_prompt_version``.
     await _enforce_retention(db, skill_id=skill.id)
     return version
+
+
+async def _head_version(db: AsyncSession, skill_id: uuid.UUID) -> SkillVersion | None:
+    result = await db.execute(
+        select(SkillVersion)
+        .where(SkillVersion.skill_id == skill_id)
+        .order_by(SkillVersion.version_number.desc())
+        .limit(1)
+    )
+    return result.scalar_one_or_none()
+
+
+def _versioned_fields(row: AgentSkill | SkillVersion) -> tuple[str | None, str | None, str | None]:
+    return (row.content, row.description, row.compatibility)
+
+
+async def version_skill_if_changed(
+    db: AsyncSession,
+    skill: AgentSkill,
+    *,
+    author_id: uuid.UUID | None,
+    commit_message: str | None = None,
+) -> SkillVersion | None:
+    """Write a version when *skill* differs from its newest version, or has none.
+
+    The one rule every skill writer follows: after a write, the newest
+    version holds the skill's content, description and compatibility, so an
+    evaluation run that pins it runs what chat runs. A skill with no content
+    yet (a URL never fetched) is not versioned. The caller flushes a new
+    skill first, so it has its id, and commits.
+    """
+    if skill.content is None:
+        return None
+    head = await _head_version(db, skill.id)
+    if head is not None and _versioned_fields(head) == _versioned_fields(skill):
+        return None
+    return await create_skill_version(
+        db, skill, author_id=author_id, commit_message=commit_message
+    )
+
+
+async def append_skill_versions(
+    db: AsyncSession,
+    skill: AgentSkill,
+    snapshots: list[tuple[str, str | None, str | None]],
+    *,
+    author_id: uuid.UUID | None,
+    commit_message: str,
+) -> list[SkillVersion]:
+    """Append *snapshots* (``(content, description, compatibility)``, oldest
+    first) as new versions after the existing ones.
+
+    Never deletes or renumbers, so a number an evaluation run pinned keeps
+    naming the content it named. A snapshot equal to the version before it is
+    skipped, and nothing is written when the last snapshot already is the
+    newest version.
+    """
+    if not snapshots:
+        return []
+    head = await _head_version(db, skill.id)
+    previous = _versioned_fields(head) if head is not None else None
+    if previous == snapshots[-1]:
+        return []
+    written: list[SkillVersion] = []
+    message = _normalize_commit_message(commit_message)
+    for content, description, compatibility in snapshots:
+        if previous == (content, description, compatibility):
+            continue
+        written.append(
+            await _insert_version(
+                db,
+                skill,
+                content=content,
+                description=description,
+                compatibility=compatibility,
+                author_id=author_id,
+                commit_message=message,
+            )
+        )
+        previous = (content, description, compatibility)
+    return written
 
 
 async def list_skill_versions(
@@ -393,31 +490,15 @@ async def rollback_skill_to_version(
         f"Rollback to version {target_version_number}"
     )
 
-    # Same row-lock rationale as :func:`create_skill_version` — without
-    # this, a concurrent edit landing between ``_next_version_number``
-    # and the insert would trip the ``uq_skill_versions_skill_ver``
-    # unique constraint.
-    await db.execute(
-        select(AgentSkill.id).where(AgentSkill.id == skill.id).with_for_update()
-    )
-
-    restoration = SkillVersion(
-        skill_id=skill.id,
-        version_number=await _next_version_number(db, skill.id),
+    restoration = await _insert_version(
+        db,
+        skill,
         content=target.content,
         description=target.description,
         compatibility=target.compatibility,
         author_id=author_id,
         commit_message=rollback_msg,
     )
-    db.add(restoration)
-    await db.flush()
-    # Enforce retention AFTER the rollback insert. Repeated rollbacks
-    # would otherwise bypass the cap — each rollback creates a new
-    # forward version, so without this call the unlocked-history grows
-    # unbounded even when ``prompt_version_retention_count`` is set.
-    # Same call placement as the create path.
-    await _enforce_retention(db, skill_id=skill.id)
     logger.info(
         "Skill %s rolled back to version %d (new forward version %d)",
         skill.id,
