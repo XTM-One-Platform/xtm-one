@@ -224,6 +224,95 @@ def test_cloudflare_zone() -> None:
     assert {c.asset_ref for c in items} == {"corp.example"}
 
 
+def test_wiz_certificate_and_keys() -> None:
+    cert = {
+        "id": "g1",
+        "name": "api-cert",
+        "type": "CERTIFICATE",
+        "properties": {
+            "providerUniqueId": "arn:aws:acm:eu-west-1:1:certificate/abc",
+            "keyAlgorithm": "RSA-2048",
+            "signatureAlgorithm": "SHA256WITHRSA",
+            "domainName": "api.corp.example",
+            "region": "eu-west-1",
+        },
+    }
+    (found,) = inv.from_wiz(cert)
+    assert found.kind == inv.CERTIFICATE
+    assert found.asset_ref == "arn:aws:acm:eu-west-1:1:certificate/abc"
+    assert found.certificate == "api.corp.example"
+    assert found.quantum_vulnerable == inv.QV_YES
+    rsa_key = {"id": "g2", "name": "k", "type": "ENCRYPTION_KEY", "properties": {"keySpec": "RSA_4096"}}
+    (key,) = inv.from_wiz(rsa_key)
+    # #3991 review: no cloud id, the key Wiz alone writes (wiz:<graph id>), never the entity name.
+    assert (key.kind, key.key_size, key.quantum_vulnerable, key.asset_ref) == (inv.KEY, 4096, inv.QV_YES, "wiz:g2")
+    sym = {"id": "g3", "name": "s", "type": "ENCRYPTION_KEY", "properties": {"keySpec": "SYMMETRIC_DEFAULT"}}
+    assert inv.from_wiz(sym)[0].quantum_vulnerable == inv.QV_NO
+    pqc = {"id": "g4", "name": "p", "type": "ENCRYPTION_KEY", "properties": {"keySpec": "ML_DSA_65"}}
+    assert inv.from_wiz(pqc)[0].quantum_vulnerable == inv.QV_NO
+    assert inv.from_wiz({"type": "VIRTUAL_MACHINE", "name": "vm"}) == []
+    assert inv.from_wiz({"type": "CERTIFICATE", "name": "c", "properties": {}}) == []
+
+
+def test_wiz_asset_ref_keeps_the_cloud_id_case_and_needs_an_id() -> None:
+    """#3991 review: an Azure or GCP resource id keeps its case; an entity with no id at all gives nothing."""
+    azure = "/subscriptions/S1/resourceGroups/Prod-RG/providers/Microsoft.KeyVault/vaults/KV1/keys/Signing"
+    entity = {
+        "id": "g5",
+        "name": "Signing",
+        "type": "ENCRYPTION_KEY",
+        "properties": {"providerUniqueId": azure, "keyType": "RSA-HSM", "keySize": 3072},
+    }
+    (key,) = inv.from_wiz(entity)
+    assert key.asset_ref == azure
+    assert key.key_size == 3072
+    assert inv.CryptoComponent.from_dict(key.as_dict()) == key
+    nameless = {"name": "orphan", "type": "ENCRYPTION_KEY", "properties": {"keySpec": "RSA_2048"}}
+    assert inv.from_wiz(nameless) == []
+
+
+def test_host_refs_are_still_lower_cased() -> None:
+    """keep_case is for cloud ids only: a host name keeps its normal form."""
+    found = inv.component("tenable", "API.Corp.Example.", inv.PROTOCOL, "TLSv1.2")
+    assert found is not None and found.asset_ref == "api.corp.example"
+
+
+def test_crowdstrike_external_asset_services() -> None:
+    asset = {
+        "id": "ea1",
+        "dns_domain": {"fqdn": "Shop.Corp.Example."},
+        "services": [
+            {
+                "port": 443,
+                "transport": "TCP",
+                "tls": {"version": "TLSv1.2", "cipher": "ECDHE-RSA-AES128-GCM-SHA256"},
+                "certificate": {
+                    "subject": "shop.corp.example",
+                    "public_key_algorithm": "RSA",
+                    "public_key_size": 2048,
+                    "signature_algorithm": "sha256WithRSAEncryption",
+                },
+            },
+            {"port": 80, "transport": "tcp"},
+        ],
+    }
+    found = {(c.kind, c.name): c for c in inv.from_crowdstrike(asset)}
+    assert set(found) == {
+        (inv.PROTOCOL, "TLS 1.2"),
+        (inv.ALGORITHM, "ECDHE-RSA-AES128-GCM-SHA256"),
+        (inv.CERTIFICATE, "RSA"),
+    }
+    cert = found[(inv.CERTIFICATE, "RSA")]
+    assert (cert.asset_ref, cert.key_size, cert.location, cert.quantum_vulnerable) == (
+        "shop.corp.example",
+        2048,
+        "443/tcp",
+        inv.QV_YES,
+    )
+    assert found[(inv.ALGORITHM, "ECDHE-RSA-AES128-GCM-SHA256")].protocol == "TLS 1.2"
+    assert inv.from_crowdstrike({"services": [{"port": 443}]}) == []
+
+
 def test_drift_only_on_new_vulnerable_components() -> None:
     old = inv.component("tenable", "vpn.corp.example", inv.ALGORITHM, "ECDHE-RSA-AES128-SHA256")
     new = inv.component("tenable", "vpn.corp.example", inv.ALGORITHM, "DHE-RSA-AES256-SHA")

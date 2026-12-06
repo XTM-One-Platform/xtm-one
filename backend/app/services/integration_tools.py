@@ -92,6 +92,7 @@ from app.integrations.providers.figma import build_tools as figma_tools
 from app.integrations.providers.filigran_ai import build_tools as filigran_ai_tools
 from app.integrations.providers.flashpoint import build_tools as flashpoint_tools
 from app.integrations.providers.fortisiem import build_tools as fortisiem_tools
+from app.integrations.providers.gcp_cloud import build_tools as gcp_cloud_tools
 from app.integrations.providers.gemini import build_tools as gemini_tools
 from app.integrations.providers.giphy import MEDIA_HOSTS as GIPHY_MEDIA_HOSTS
 from app.integrations.providers.giphy import build_tools as giphy_tools
@@ -1048,6 +1049,7 @@ PROVIDER_TOOLS = {
     "defender": defender_tools,
     "entra": entra_tools,
     "azure_cloud": azure_tools,
+    "gcp_cloud": gcp_cloud_tools,
     "purview": purview_tools,
     "tanium": tanium_tools,
     "xsoar": xsoar_tools,
@@ -2732,6 +2734,27 @@ async def _resolve_token(
             )
         # Partial compound (not None): the provider names what to fix at call time.
         return f"{tenant_id}||{client_id}||{client_secret}"
+
+    # --- Google Cloud (Cloud Asset Inventory, service account JSON key) ---
+    # The key in api_key_enc, the scope in extra config; the provider mints its
+    # own access token and defaults the scope to the key's project.
+    if provider == "gcp_cloud":
+        extra = {}
+        if integ.extra_config_enc:
+            try:
+                extra = await _reveal_extra(integ)
+            except Exception as exc:
+                logger.warning(
+                    "Failed to decrypt extra_config for '%s' (gcp_cloud): %s",
+                    integ.name,
+                    format_exception_message(exc),
+                )
+        scope = str(extra.get("scope") or "").strip()
+        sa_json = ((await reveal_field(integ, "api_key_enc")) or "").strip()
+        if not sa_json:
+            logger.warning("Integration '%s' (gcp_cloud) is missing the service account JSON key.", integ.name)
+        # Partial compound (not None): the provider names what to fix at call time.
+        return f"{scope}||{sa_json}"
 
     # --- Microsoft Entra ID (Azure AD identity & access management) ---
     # Entra uses a single Microsoft Graph audience, so the OAuth (delegated)

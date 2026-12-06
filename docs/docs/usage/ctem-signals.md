@@ -51,6 +51,8 @@ The trigger path says what kind of change the signal is. There are twelve:
 
 The trigger path is shown on every row of the list and in the loop trace. Paths 5, 6 and 7 come from the attack surface pass (for example Shodan); paths 1 and 2 mostly from OpenCTI; paths 4 and 8 from OpenAEV; paths 9 and 12 from OpenCRQ.
 
+Wiz feeds four paths once a Wiz integration is connected and its source is turned on (each is off by default): path 1 from a vulnerability finding with a CVE on a cloud workload, reported by a Wiz automation rule or found by a read every 6 hours; path 3 from a cloud configuration finding; path 5 from an issue saying a resource is reachable from the internet; path 10 from a secret found on a workload, whose value is never read. A finding resolved, rejected or deleted in Wiz closes what it opened. Wiz threat detection issues are incidents, not exposure: they feed no path.
+
 ## Signal sources
 
 The `Sources` button at the top right of the page opens the signal sources: for each trigger path, what feeds it and whether that source is connected. A path shows `Not connected` when no integration feeds it, and `Off` when the integration is connected but its scheduled pass does not run; `Turn on` takes you to the setting in `Settings` > `Organization`. `Back to Signals` returns to the list.

@@ -210,6 +210,8 @@ Parsers, each tested on a document shaped like the source's output:
 | CycloneDX 1.6 CBOM | `cryptographic-asset` components | algorithms, keys, certificates (key and signature by `bom-ref`), TLS protocols and their cipher suites |
 | Tenable | export findings of plugins 10863, 56984, 21643, 70657 | certificate key and signature, TLS versions, cipher suites per version, SSH key exchange and host key algorithms |
 | Cloudflare | zone settings and certificate packs | minimum TLS version, TLS 1.3 at the edge (hybrid key exchange), edge certificate signature |
+| Wiz | graph entities `CERTIFICATE` and `ENCRYPTION_KEY`, which are not inventory rows (asset ref: the entity's own key as `organization_context_wiz.resource_key` writes it, the cloud id with its case kept, else `wiz:<graph id>`; joined to an inventory asset at storage by the attached resource, else the certificate's domain names) | certificate key and signature algorithms, managed key spec (a symmetric spec is `no`) |
+| CrowdStrike | Falcon external assets, per service | TLS version, negotiated cipher, certificate key and signature |
 
 The roll-up (`rollup(..., components=)`) joins each host's components to its
 readiness group: the vulnerable ones are listed in `pqc_readiness.components`
@@ -220,9 +222,9 @@ exchange or a protocol is `classical_kex`, `high`; anything else is
 fingerprint byte for byte. The ranking of the cases is unchanged. A new
 vulnerable component on a business-critical asset (criticality `high` or
 `very_high`, or supporting a primary asset) is a drift (`new_vulnerable`,
-`drift_evidence`, detail `cbom_drift`). The readers of Wiz, CrowdStrike and
-Cloudflare, the storage on the asset and the drift signal land in the next
-slices of #3976.
+`drift_evidence`, detail `cbom_drift`). The readers of Tenable, Wiz,
+CrowdStrike and Cloudflare, the storage on the asset and the drift signal land
+in the next slices of #3976.
 
 ## 2quater. Read completeness and the pass summary (#1498)
 
