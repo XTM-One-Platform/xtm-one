@@ -78,6 +78,7 @@ Source = Literal[
     "qualys",
     "rapid7",
     "kubernetes",
+    "entra",
 ]
 
 #: section -> the platforms that can feed it, in the order the dialog lists them.
@@ -103,6 +104,8 @@ SECTION_SOURCES: dict[str, tuple[str, ...]] = {
         "rapid7",
         # #3928 S3: the cluster, its nodes, workloads and images.
         "kubernetes",
+        # #3928 S4: the privileged users, service principals, app registrations and groups of the tenant.
+        "entra",
     ),
     # #1556: Intune (Entra device groups), Tanium computer groups, Falcon host groups, ServiceNow services;
     # #3925: Wiz projects; #3928: the AWS account, the Azure subscriptions, the Google Cloud projects, Tenable, Qualys and
@@ -178,6 +181,8 @@ SOURCE_FILTERS: dict[tuple[str, str], tuple[str, ...]] = {
     ("assets", "rapid7"): ("scan_coverage", "last_seen_days"),
     # Kubernetes (#3928 S3): resource types, namespaces, and the workload images as software.
     ("assets", "kubernetes"): ("k8s_type", "namespaces", "skip_software"),
+    # Entra ID identities (#3928 S4): the kinds, every user (not only the privileged ones), disabled accounts.
+    ("assets", "entra"): ("entra_type", "include_all_users", "include_disabled"),
     ("asset_groups", "openaev"): ("tags", "search"),
     ("asset_groups", "intune"): ("search",),
     ("asset_groups", "tanium"): ("search",),
@@ -1186,6 +1191,14 @@ async def source_statuses(db: AsyncSession, *, user_id: uuid.UUID) -> dict[str, 
         logger.warning("Organization import: kubernetes status unreadable: %s", format_exception_message(exc))
         available, reason, code = False, "unreadable", ""
     statuses[k8s.KUBERNETES] = SourceStatus(source=k8s.KUBERNETES, available=available, reason=reason, reason_code=code)
+    from app.services import organization_context_entra as entra
+
+    try:
+        available, reason, code = await entra.connection_status(db, str(user_id))
+    except Exception as exc:
+        logger.warning("Organization import: entra status unreadable: %s", format_exception_message(exc))
+        available, reason, code = False, "unreadable", ""
+    statuses[entra.ENTRA] = SourceStatus(source=entra.ENTRA, available=available, reason=reason, reason_code=code)
     return statuses
 
 
@@ -1709,6 +1722,25 @@ async def _read_kubernetes(db: AsyncSession, user_id: str, filters: dict[str, An
     return result
 
 
+async def _read_entra(db: AsyncSession, user_id: str, filters: dict[str, Any]) -> ReadResult:
+    """The identities of an Entra ID tenant: privileged users, service principals, apps, groups (#3928 S4)."""
+    from app.services import organization_context_entra as entra
+
+    token, reason = await entra.credential(db, user_id)
+    if not token:
+        return ReadResult(error=f"{entra.ENTRA}: {reason}")
+    read = await entra.read_assets(token, filters, limit=READ_ALL)
+    result = ReadResult(total=read.total, truncated=read.truncated, error=read.error)
+    if read.error:
+        return result
+    for row in read.rows:
+        try:
+            result.rows.append(AssetEntry.model_validate(row))
+        except ValueError as exc:  # one bad object never stops the others
+            logger.info("Organization import: entra object %s refused: %s", row.get("external_id"), exc)
+    return result
+
+
 async def _read_groups(db: AsyncSession, user_id: str, source: str, filters: dict[str, Any]) -> ReadResult:
     """Asset groups and their members from Intune, Tanium, CrowdStrike Falcon or ServiceNow (#1556)."""
     from app.services import organization_context_groups as groups
@@ -1831,6 +1863,8 @@ async def read_source(
             return await _read_scanner(db, str(user_id), source, filters)
         if source == "kubernetes":
             return await _read_kubernetes(db, str(user_id), filters)
+        if source == "entra":
+            return await _read_entra(db, str(user_id), filters)
         return await _read_opencrq(db, str(user_id), filters)
     except Exception as exc:  # a platform that fails is reported, never guessed
         logger.warning("Organization import: %s unreadable: %s", source, format_exception_message(exc))
@@ -2101,6 +2135,12 @@ def _kubernetes_options() -> FilterOptions:
     return FilterOptions(options={key: [_option(v) for v in values] for key, values in FILTER_VALUES.items()})
 
 
+def _entra_options() -> FilterOptions:
+    from app.services.organization_context_entra import FILTER_VALUES
+
+    return FilterOptions(options={key: [_option(v) for v in values] for key, values in FILTER_VALUES.items()})
+
+
 def _microsoft_options(source: str) -> FilterOptions:
     return FilterOptions(
         options={key: [_option(v) for v in values] for key, values in MICROSOFT_FILTER_VALUES[source].items()}
@@ -2138,6 +2178,8 @@ async def filter_options(db: AsyncSession, *, user_id: uuid.UUID, section: str, 
             return _scanner_options(source)
         if source == "kubernetes":
             return _kubernetes_options()
+        if source == "entra":
+            return _entra_options()
         return await _opencrq_options(db, str(user_id))
     except Exception as exc:  # the dialog still opens: the filters say why they are empty
         logger.warning("Organization import: %s options unreadable: %s", source, format_exception_message(exc))
