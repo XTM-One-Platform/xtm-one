@@ -222,9 +222,25 @@ exchange or a protocol is `classical_kex`, `high`; anything else is
 fingerprint byte for byte. The ranking of the cases is unchanged. A new
 vulnerable component on a business-critical asset (criticality `high` or
 `very_high`, or supporting a primary asset) is a drift (`new_vulnerable`,
-`drift_evidence`, detail `cbom_drift`). The readers of Tenable, Wiz,
-CrowdStrike and Cloudflare, the storage on the asset and the drift signal land
-in the next slices of #3976.
+`drift_evidence`, detail `cbom_drift`).
+
+**Storage and drift signal** (`services/ctem_crypto_store.py`, table
+`ctem_crypto_inventories`, `models/ctem_crypto_inventory.py`): one row per
+organization, source and asset ref holds the components of that source's last
+complete read, replaced whole by the next one (`store_inventory`). A failed or
+cut read never reaches the store, so it never erases an inventory. An asset ref
+read for the first time is a baseline. On a ref read before, a new
+quantum-vulnerable component on a business-critical declared asset records one
+`new_exposure` signal (dedupe `new_exposure:<source>:<asset>:cbom_drift`,
+evidence `cbom_drift` plus `quantum_vulnerable: true`, at most 20 components).
+The readiness roll-up of every pass reads the stored components back by host
+key (`load_components`) and joins them to the asset's group; an out-of-scope
+host stays out, an unreadable store leaves the TLS reading alone.
+
+**Readers**: the daily Tenable scanner sync (`ctem_scanner_findings`) stores
+the components of the same export's certificate, TLS and SSH plugin outputs
+(`tenable_crypto`, open rows only) after its findings are recorded. The Wiz,
+CrowdStrike and Cloudflare readers land in the next slice of #3976.
 
 ## 2quater. Read completeness and the pass summary (#1498)
 

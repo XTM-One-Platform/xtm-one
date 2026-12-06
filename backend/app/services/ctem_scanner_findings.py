@@ -92,6 +92,8 @@ class ScannerRead:
 
     findings: dict[str, list[ScannerFinding]] = field(default_factory=dict)
     error: str = ""
+    #: The cryptographic components the same read states (#3976): certificate, TLS and SSH plugin outputs.
+    crypto: list[Any] = field(default_factory=list)
 
 
 def versions_from_output(output: str) -> tuple[str, str]:
@@ -212,6 +214,15 @@ def scanner_spec(provider: str) -> FindingSpec:
 # ── Tenable reader ──────────────────────────────────────────────────────
 
 
+def tenable_crypto(rows: list[Mapping[str, Any]]) -> list[Any]:
+    """The cryptographic components the export's certificate, TLS and SSH plugin outputs state (pure, #3976)."""
+    from app.services.ctem_crypto_inventory import from_tenable, unique
+
+    return unique(
+        c for row in rows if str(row.get("state") or "open").strip().lower() in OPEN_STATES for c in from_tenable(row)
+    )
+
+
 #: The Tenable export asked: open, reopened and fixed findings (a fixed one lists its asset so it closes).
 _TENABLE_EXPORT = {"num_assets": 500, "filters": {"state": ["open", "reopened", "fixed"]}}
 EXPORT_POLLS = 60
@@ -296,6 +307,7 @@ async def read_tenable(
             body = resp.json()
             rows.extend(r for r in (body if isinstance(body, list) else []) if isinstance(r, Mapping))
         result.findings = tenable_findings(rows)
+        result.crypto = tenable_crypto(rows)
         return result
     except Exception as exc:  # reported, never guessed
         logger.warning("Tenable vulnerability export failed: %s", type(exc).__name__)
@@ -375,7 +387,22 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
         await db.commit()
         counts["recorded"] += done["recorded"]
         counts["closed"] += done["closed"]
+        if read.crypto:
+            await _store_crypto(db, provider, organization_id, read.crypto)
     return counts
+
+
+async def _store_crypto(db: AsyncSession, provider: str, organization_id: uuid.UUID, components: list[Any]) -> None:
+    """Store the cryptographic inventory of a complete read (#3976); a failure leaves the findings recorded."""
+    from app.services import ctem_crypto_store
+
+    try:
+        stored = await ctem_crypto_store.store_inventory(db, organization_id, provider, components)
+        await db.commit()
+        logger.info("CTEM %s crypto inventory: %s", provider, stored)
+    except Exception:
+        await db.rollback()
+        logger.warning("CTEM %s crypto inventory not stored", provider, exc_info=True)
 
 
 async def source_off(provider: str) -> bool:
