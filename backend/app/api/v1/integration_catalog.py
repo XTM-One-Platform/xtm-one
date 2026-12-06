@@ -5354,6 +5354,50 @@ PROVIDER_CATALOG = {
             ],
         },
     },
+    "learnworlds": {
+        "name": "LearnWorlds",
+        "description": (
+            "LearnWorlds online school (LMS): courses with their sections, bundles, subscription plans, users "
+            "and tags, enrolments per user and per course, progress and completion, certificates, payments and "
+            "course analytics, plus a per-course summary (status, dates, enrolments, completions, sales); user, "
+            "tag and enrolment writes are gated like every integration write"
+        ),
+        "logo": "/logos/learnworlds.svg",
+        "category": "integration",
+        "integration_category": "business_operations",
+        "integration_types": ["learning_management"],
+        # OAuth2 client credentials (or an access token): the secret is the stored secret.
+        "auth_type": "api_key",
+        "supported_auth_types": ["api_key"],
+        "fields": ["api_key"],
+        "extra_fields": {
+            "school_url": "School URL (https://your-school.learnworlds.com or the school's own domain)",
+            "client_id": "API client ID (Lw-Client)",
+            "credential_type": "Secret type",
+        },
+        "extra_field_options": {
+            "credential_type": [
+                {"value": "client_credentials", "label": "Client secret (an access token is minted and renewed)"},
+                {"value": "access_token", "label": "Access token generated in the school"},
+            ],
+        },
+        "setup_guide": {
+            "title": "LearnWorlds API credential",
+            "url": "https://www.learnworlds.dev/docs/api",
+            "steps": [
+                "In the LearnWorlds school, as an admin, open Settings > Developers > API (Learning Center plan or above) and click 'Request API keys'.",
+                "Copy the school's API URL host into 'School URL', the client ID into 'API client ID (Lw-Client)'.",
+                "Paste the client secret in the 'API key' field and keep the secret type 'Client secret', or generate an access token there, paste it in 'API key' and pick 'Access token generated in the school'.",
+                "Click 'Test Connection': it signs in and counts the school's courses, and names the failing part (school URL, client ID, secret or plan).",
+            ],
+            "permissions": [
+                {
+                    "scope": "School API (Learning Center plan or above)",
+                    "description": "The API client reads and writes the whole school; bind the integration read-only to keep agents to the read tools",
+                },
+            ],
+        },
+    },
     "wiz": {
         "name": "Wiz",
         "description": (
@@ -11205,6 +11249,8 @@ _SHAPED_DUMMIES: dict[str, str] = {
     "rydoo": "__dummy__||__dummy__",
     # Spendesk's token is environment||client_id||client_secret.
     "spendesk": "production||__dummy__||__dummy__",
+    # LearnWorlds' token is school_url||client_id||credential_type||secret.
+    "learnworlds": "https://dummy.example.com||__dummy__||client_credentials||__dummy__",
     # Kubernetes' token is base_url||ca_segment||token (no CA: an empty segment).
     "kubernetes": "https://dummy.example.com||||__dummy__",
     # Censys' token is organization_id||personal_access_token (the id optional).
