@@ -475,7 +475,8 @@ export type ImportSourceKey =
   | "aws"
   | "azure"
   | "gcp"
-  | "runzero";
+  | "runzero"
+  | "tenable";
 
 export interface ImportSourcesResponse {
   sections: {

@@ -645,6 +645,7 @@ export const IMPORT_SOURCE_NAMES: Record<string, string> = {
   azure: "Microsoft Azure",
   runzero: "runZero",
   gcp: "Google Cloud",
+  tenable: "Tenable",
 };
 
 /**
@@ -665,6 +666,7 @@ export const IMPORT_SOURCE_PROVIDER: Record<string, string> = {
   azure: "azure_cloud",
   runzero: "runzero",
   gcp: "gcp_cloud",
+  tenable: "tenable",
 };
 
 /**
@@ -721,6 +723,7 @@ export const IMPORT_SOURCE_CATEGORY: Record<string, ImportSourceCategory> = {
   azure: "cloud",
   runzero: "cmdb",
   gcp: "cloud",
+  tenable: "vulnerability",
 };
 
 /** The category of a source, "other" for one that declares none. */
