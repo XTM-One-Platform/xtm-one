@@ -74,6 +74,10 @@ was read from, so one read tells a fleet orchestrator everything the seeded
   case events were dropped at its queue limit in the last burst (#4021,
   :mod:`app.services.ctem_case_drop_catch_up`); evidence ``assignment_id:dropped``,
   the summary names the cases still waiting for their catch-up.
+* ``ctem_pass_cancelled``: a fleet with a case automation (a ``platform_event``
+  trigger on ``ctem_case.*``) while a CTEM background pass was cancelled past its
+  budget within the hour (#4049, :func:`app.services.ctem_background_passes.cancelled_passes`);
+  evidence ``pass name:count``, the summary says what the cancellation left.
 
 Reads only, on the caller's session and under the caller's visibility (the
 runs of ``run_visible_filter``, the work items and entries the caller may
@@ -144,6 +148,7 @@ FINDING_FIX: dict[str, str] = {
     "cost_spike": FIX_OWNER,
     "shared_agent_without_lending": FIX_OWNER,
     "case_deliveries_dropped": FIX_OWNER,
+    "ctem_pass_cancelled": FIX_OWNER,
 }
 
 #: The recommendation each kind carries, one line.
@@ -202,6 +207,10 @@ FINDING_ADVICE: dict[str, str] = {
     "case_deliveries_dropped": (
         "The automation's queue was full and case openings were dropped; the platform asks those cases again "
         "within minutes. If bursts repeat, raise its max_concurrent_runs or batch size."
+    ),
+    "ctem_pass_cancelled": (
+        "A CTEM background pass ran past its budget and was cancelled; the case sweep runs again on the next "
+        "cycle, any other pass at its next due run. If it repeats, read the platform log for the pass's backlog."
     ),
 }
 
@@ -534,7 +543,30 @@ async def _assignment_findings(
             )
         )
     out += await _dropped_delivery_findings([r[0] for r in rows])
+    if any(_hears_case_events(trigger, config) for _aid, trigger, config, *_rest in rows):
+        out += await _cancelled_pass_findings()
     return out
+
+
+def _hears_case_events(trigger: object, config: object) -> bool:
+    """#4049: an automation the CTEM case passes feed (a ``platform_event`` trigger on a ``ctem_case.*`` event)."""
+    from app.services.platform_events import TRIGGER_TYPE, event_names
+
+    if trigger != TRIGGER_TYPE or not isinstance(config, dict):
+        return False
+    return any(name.startswith("ctem_case.") for name in event_names(config))
+
+
+async def _cancelled_pass_findings() -> list[FleetFinding]:
+    """#4049: the CTEM background passes cancelled past their budget within the hour, each named with its count."""
+    from app.services.ctem_background_passes import cancel_note, cancelled_passes
+
+    cancelled = await cancelled_passes()
+    if not cancelled:
+        return []
+    parts = [f"'{name}' x{c['count']} ({cancel_note(name)})" for name, c in sorted(cancelled.items())]
+    summary = f"{len(cancelled)} CTEM pass(es) cancelled past their budget in the last hour: " + "; ".join(parts)
+    return [_finding("ctem_pass_cancelled", summary, [f"{name}:{c['count']}" for name, c in sorted(cancelled.items())])]
 
 
 async def _dropped_delivery_findings(assignment_ids: Sequence[uuid.UUID]) -> list[FleetFinding]:

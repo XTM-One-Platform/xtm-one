@@ -2445,6 +2445,7 @@ class ImportRequest(BaseModel):
         "rapid7",
         "kubernetes",
         "entra",
+        "okta",
         "prisma_cloud",
         "sentinelone",
     ]
@@ -2533,6 +2534,7 @@ async def list_organization_import_options(
         "rapid7",
         "kubernetes",
         "entra",
+        "okta",
         "prisma_cloud",
         "sentinelone",
     ],
@@ -2647,6 +2649,7 @@ class OrganizationSyncRequest(BaseModel):
         "rapid7",
         "kubernetes",
         "entra",
+        "okta",
         "prisma_cloud",
         "sentinelone",
         "",

@@ -222,6 +222,10 @@ const MAPPING_NOTES = {
   entraTaxonomy: "Identity: user account, service account, non-human identity (a managed identity or an app registration) or group",
   entraCriticality: "Very high for a tenant administration role such as Global Administrator, high for any other directory role or a role-assignable group",
   entraTags: "The identity type, the directory roles, the user principal name or app ID, guest, and privileged when a role is held",
+  oktaName: "The login of a user, the name of a group or the label of an application",
+  oktaTaxonomy: "Identity: user account, group, or non-human identity for an application",
+  oktaCriticality: "Very high for a super, org, user or API access administrator role, high for any other admin role",
+  oktaTags: "The identity type, the admin roles, the user status, the group type or sign-on mode, and privileged when a role is held",
   sentineloneTags: "The operating system, the SentinelOne site and group, and inactive when the agent stopped reporting",
   sentineloneSoftware: "The installed applications of each agent with their versions",
 } as const;
@@ -563,6 +567,17 @@ const MAPPINGS: Record<string, { fields: ProfileField[]; rows: MappingRow[] }> =
       { to: "type", from: ["@odata.type", "servicePrincipalType"], note: "entraTaxonomy" },
       { to: "criticality", from: ["directoryRoles.displayName", "isAssignableToRole"], note: "entraCriticality" },
       { to: "tags", from: ["directoryRoles", "userType", "appId"], note: "entraTags" },
+      { to: "external_id", from: ["id"] },
+    ],
+  },
+  // #3929: the identities of the Okta org; the admin roles drive the criticality.
+  "assets:okta": {
+    fields: ASSET_FIELDS,
+    rows: [
+      { to: "name", from: ["profile.login", "profile.name", "label"], note: "oktaName" },
+      { to: "type", from: ["user", "group", "app"], note: "oktaTaxonomy" },
+      { to: "criticality", from: ["roles.type"], note: "oktaCriticality" },
+      { to: "tags", from: ["roles", "status", "type", "signOnMode"], note: "oktaTags" },
       { to: "external_id", from: ["id"] },
     ],
   },

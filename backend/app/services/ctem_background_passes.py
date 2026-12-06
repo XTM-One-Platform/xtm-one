@@ -18,7 +18,12 @@ profile cadences) and its intake-paused rule (#2528), opens its own session and
 is given a deadline (:data:`PASS_BUDGET_SECONDS`): the batch passes stop at it
 row by row and commit what they did; a pass still running past the deadline and
 :data:`PASS_GRACE_SECONDS` is cancelled (its open transaction rolls back) and the
-next pass runs. The rest waits for the next cycle.
+next pass runs. What it did not reach waits for its next due run: the next cycle
+for a pass without a slot, the next cadence window for one that keeps a slot,
+except the case sweep, which gives its slot back when it does not complete
+(#4049) so the next cycle runs it again. A cancellation is counted per pass for
+an hour (:func:`cancelled_passes`) and answered by ``get_fleet_health`` as the
+``ctem_pass_cancelled`` finding.
 
 dev-docs/ctem-cases.md section 9bis.3 is the contract.
 """
@@ -49,6 +54,12 @@ LOCK_KEY = "ctem:background-passes:lock"
 LOCK_SECONDS = 900
 #: A cycle longer than this is logged once, naming its slowest pass.
 CYCLE_WARNING_SECONDS = 120.0
+#: #4049: the passes that give their cadence slot back when they do not complete (the next cycle runs them again).
+SLOT_RELEASING_PASSES = frozenset({"case sweep"})
+#: #4049: the per-pass cancellation record of the last hour (a hash: count, last_at, slot).
+CANCELLED_KEY_PREFIX = "ctem:pass-cancelled:"
+#: How long a pass's cancellation record is kept after its last cancellation.
+CANCELLED_WINDOW_SECONDS = 3600
 
 _UNLOCK_SCRIPT = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end"
 
@@ -155,28 +166,39 @@ async def _case_sweep(deadline: float) -> None:
     # #2528: no recheck and no case sweep while a purge of every signal runs.
     if await _paused() or not await ctem_case_loop.sweep_due():
         return
-    async with async_session() as db:
-        # #2726: only the unmatched signals seen within their retention window.
-        unmatched_days = (await effective_coordination_retention()).get("ctem_signal_unmatched_days", 0)
-        rechecked = await ctem_scope_gate_store.recheck_parked(db, seen_within_days=unmatched_days, deadline=deadline)
-        await db.commit()
-        if rechecked:
-            logger.info("CTEM unmatched signals re-checked after a profile change: %s", rechecked)
-        pending = ctem_case_loop.PendingEvents()
-        counts = await ctem_case_loop.sweep(db, events=pending, deadline=deadline)
-        await db.commit()
-        await ctem_case_loop.publish_pending(pending)
-        counts["caught_up"] = await catch_up()
-        # #3560: the work a close before #3337/#3563 left open on a closed case ends, once.
-        counts["orphans_closed"] = await ctem_cases_store.cancel_orphaned_close_work(db)
-        # #3589: the evidence requests a close after #3337 left open with no item to select the case.
-        counts["evidence_requests_closed"] = await ctem_cases_store.answer_orphaned_evidence_requests(db)
-        counts["decisions_grouped"] = await ctem_decision_groups.consolidate(db)
-        # #2816: group cards left with deleted cases by an earlier delete heal here.
-        counts["groups_pruned"] = await ctem_decision_groups.prune_open_groups(db)
-        await db.commit()
-        if any(counts.values()):
-            logger.info("CTEM case sweep: %s", counts)
+    try:
+        # #4049: the catch-up first, in its own session: a recheck and sweep that spend the budget
+        # on a large backlog never leave the cases the queue room left behind unasked for a cadence.
+        caught_up = await catch_up()
+        async with async_session() as db:
+            # #2726: only the unmatched signals seen within their retention window.
+            unmatched_days = (await effective_coordination_retention()).get("ctem_signal_unmatched_days", 0)
+            rechecked = await ctem_scope_gate_store.recheck_parked(
+                db, seen_within_days=unmatched_days, deadline=deadline
+            )
+            await db.commit()
+            if rechecked:
+                logger.info("CTEM unmatched signals re-checked after a profile change: %s", rechecked)
+            pending = ctem_case_loop.PendingEvents()
+            counts = await ctem_case_loop.sweep(db, events=pending, deadline=deadline)
+            await db.commit()
+            await ctem_case_loop.publish_pending(pending)
+            counts["caught_up"] = caught_up
+            # #3560: the work a close before #3337/#3563 left open on a closed case ends, once.
+            counts["orphans_closed"] = await ctem_cases_store.cancel_orphaned_close_work(db)
+            # #3589: the evidence requests a close after #3337 left open with no item to select the case.
+            counts["evidence_requests_closed"] = await ctem_cases_store.answer_orphaned_evidence_requests(db)
+            counts["decisions_grouped"] = await ctem_decision_groups.consolidate(db)
+            # #2816: group cards left with deleted cases by an earlier delete heal here.
+            counts["groups_pruned"] = await ctem_decision_groups.prune_open_groups(db)
+            await db.commit()
+            if any(counts.values()):
+                logger.info("CTEM case sweep: %s", counts)
+    except BaseException:
+        # #4049: only a completed sweep spends the slot; a cancelled or failed one gives it back,
+        # so the next cycle (LOOP_SECONDS later) runs it again instead of one cadence later.
+        await ctem_case_loop.release_sweep_slot()
+        raise
 
 
 async def _cases_refresh(_deadline: float) -> None:
@@ -347,6 +369,53 @@ PASSES: tuple[tuple[str, Pass], ...] = (
 )
 
 
+def cancel_note(name: str) -> str:
+    """#4049: what a cancellation of pass *name* leaves, as the log line and the finding say it."""
+    if name in SLOT_RELEASING_PASSES:
+        return "its slot was given back, the next cycle runs it again"
+    return "what it did not reach waits for its next due run"
+
+
+async def _record_cancel(name: str) -> None:
+    """#4049: count one cancellation of pass *name* for the hour. Never raises."""
+    try:
+        from app.core.redis import redis_client
+
+        client: Any = await redis_client()
+        key = f"{CANCELLED_KEY_PREFIX}{name}"
+        await client.hincrby(key, "count", 1)
+        slot = "released" if name in SLOT_RELEASING_PASSES else "kept"
+        await client.hset(key, mapping={"last_at": str(int(time.time())), "slot": slot})
+        await client.expire(key, CANCELLED_WINDOW_SECONDS)
+    except Exception:
+        logger.debug("CTEM pass cancellation of '%s' not counted: Redis unavailable", name, exc_info=True)
+
+
+async def cancelled_passes(names: tuple[str, ...] | None = None) -> dict[str, dict[str, Any]]:
+    """#4049: each pass cancelled within the last hour: ``{name: {count, last_at, slot}}``; empty without Redis."""
+    names = names if names is not None else tuple(name for name, _ in PASSES)
+    try:
+        from app.core.redis import redis_client
+
+        client: Any = await redis_client()
+        out: dict[str, dict[str, Any]] = {}
+        for name in names:
+            raw = await client.hgetall(f"{CANCELLED_KEY_PREFIX}{name}")
+            if not raw:
+                continue
+            row = {_text(k): _text(v) for k, v in raw.items()}
+            count = int(row.get("count") or 0)
+            if count > 0:
+                out[name] = {"count": count, "last_at": row.get("last_at"), "slot": row.get("slot") or "kept"}
+        return out
+    except Exception:
+        return {}
+
+
+def _text(value: Any) -> str:
+    return value.decode() if isinstance(value, bytes) else str(value)
+
+
 async def run_pass(name: str, call: Pass) -> float:
     """One pass within its deadline; its duration. A pass past the deadline and the grace is cancelled."""
     started = time.monotonic()
@@ -355,10 +424,12 @@ async def run_pass(name: str, call: Pass) -> float:
         await asyncio.wait_for(call(deadline), timeout=PASS_BUDGET_SECONDS + PASS_GRACE_SECONDS)
     except TimeoutError:
         logger.warning(
-            "CTEM pass '%s' cancelled past its %ds budget: the rest waits for the next cycle",
+            "CTEM pass '%s' cancelled past its %ds budget: %s",
             name,
             int(PASS_BUDGET_SECONDS + PASS_GRACE_SECONDS),
+            cancel_note(name),
         )
+        await _record_cancel(name)
     except Exception as e:
         logger.error("CTEM pass '%s' error: %s", name, format_exception_message(e), exc_info=True)
     return time.monotonic() - started
