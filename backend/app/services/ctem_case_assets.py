@@ -210,6 +210,21 @@ async def resolve_named_rows(db: AsyncSession, organization_id: uuid.UUID | None
         row["source_ids"] = [dict(p) for p in hit.get("source_ids") or ()]
 
 
+def mark_inventory_rows(rows: Iterable[Any] | None) -> None:
+    """Set ``in_inventory`` on affected-asset *rows* from the asset itself, not the product read (#4039, pure).
+
+    Run after :func:`resolve_named_rows`: a row that carries an ``asset_id`` names an inventory asset, so it
+    is ``in_inventory`` and opens that asset, whether or not the inventory reads the case's product on it
+    (``product_read`` says that). A row whose name matched no asset, or several, keeps ``in_inventory``
+    false and no link: never guessed.
+    """
+    for row in rows or ():
+        if isinstance(row, dict) and row.get("asset_id"):
+            # A row no product read reached (an attached host) says so instead of inheriting the asset's presence.
+            row.setdefault("product_read", bool(row.get("in_inventory")))
+            row["in_inventory"] = True
+
+
 def attach_run_order(
     entry: dict[str, Any], order: list[str], resolved: Mapping[str, Mapping[str, Any]], *, actor: str, at: str
 ) -> None:

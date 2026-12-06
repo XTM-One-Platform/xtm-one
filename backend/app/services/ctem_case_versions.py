@@ -1491,7 +1491,9 @@ async def assets_for_case(db: AsyncSession, case: Any, issues: Iterable[Mapping[
     answer["version_source"] = "inventory"
     for row in answer["assets"]:
         seen = by_asset.get(_key(row["name"]))
-        row["in_inventory"] = seen is not None
+        # #4039: whether the inventory reads the case's product on the asset; ``in_inventory`` (the asset
+        # exists) is settled by the read's name lookup (ctem_case_assets.mark_inventory_rows).
+        row["product_read"] = row["in_inventory"] = seen is not None
         if seen:
             row.update(seen)
     return answer
@@ -1652,7 +1654,8 @@ def join_patch_assets(
         key = _key(row["name"])
         named.add(key)
         held = merged.get(key)
-        row["in_inventory"] = held is not None
+        # #4039: the product reading; the asset's own presence is settled by the read's name lookup.
+        row["product_read"] = row["in_inventory"] = held is not None
         if held:
             row.update(held)
     joined = [
@@ -1663,6 +1666,7 @@ def join_patch_assets(
             "kev": False,
             "max_cvss": None,
             "in_inventory": True,
+            "product_read": True,
             "joined_from": JOINED_FROM_INVENTORY,
             **entry,
         }
