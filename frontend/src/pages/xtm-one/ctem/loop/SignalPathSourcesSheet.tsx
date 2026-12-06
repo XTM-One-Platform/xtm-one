@@ -306,9 +306,9 @@ export function SignalPathSourcesSheet({
       hideable: true,
       // One word repeated on most rows (#2822): one click away in Columns, never drawn by default.
       defaultHidden: true,
-      // Fixed widths on every column but Source, which takes the free width (UX round 1 on #2509, B2). The kind word
-      // alone fits on one line in every locale, so every row keeps its 40 px height; no break-words, so a longer word
-      // wraps whole, never mid-word (lab retest of #3966, D1).
+      // Fixed widths on every column but Source, which takes the free width (UX round 1 on #2509, B2). A long kind label
+      // wraps whole onto two lines inside the 40 px row (es, UX round 2 on #3974, A2); no break-words, so a word never
+      // breaks mid-word (lab retest of #3966, D1).
       width: SOURCE_SHEET_COLUMN_WIDTH.kind,
       // The kind word alone, whole (UX round 1 on #2741, B4): what tells two rows apart is in the Source name.
       sortValue: (row) => t_i18n(SOURCE_KIND_LABEL[row.source.kind]),

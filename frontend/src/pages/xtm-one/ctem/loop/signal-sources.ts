@@ -566,17 +566,19 @@ export const SOURCE_KIND_LABEL = {
 } as const satisfies Record<CtemSignalPathSource["kind"], string>;
 
 /**
- * The fixed columns of the path sources table, in px; Source takes the free width. Kind holds the longest kind word
- * of en, fr, es and ja on one line ("Recálculo de casos", 104 px at the 12 px body size, plus 24 px of padding), so no
- * row grows past 40 px and no word breaks mid-word (lab retest of #3966, D1), and stays narrow so Source keeps at least
- * 200 px at 1728 (UX round 1 on #3974, B1). Signals (30 days) holds its longest header and sort mark (fr, 99 + 20 px).
+ * The fixed columns of the path sources table, in px; Source takes the free width. Kind stays narrow so Source keeps
+ * at least 200 px at 1728 (UX round 1 on #3974, B1); a long kind word wraps whole, never mid-word (es "Recálculo de
+ * casos" takes two lines at 128 px, the row stays 40 px; lab retest of #3966, D1; UX round 2 on #3974, A2). Signals
+ * (30 days) holds its longest header with the header letter spacing, the 4 px gap and the 16 px sort mark (fr "Signaux
+ * (30 jours)" 101 + 4 + 16 + 24 px of padding = 145 px; UX round 2 on #3974, B3); the 8 px it took back come from
+ * Integrations, whose first name already truncates with its tooltip.
  */
 export const SOURCE_SHEET_COLUMN_WIDTH = {
   kind: 128,
-  integration: 176,
+  integration: 168,
   run_as: 128,
   status: 160,
-  count_30d: 144,
+  count_30d: 152,
   last_signal_at: 128,
 } as const;
 

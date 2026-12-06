@@ -435,14 +435,27 @@ describe("SignalSourcesPanel", () => {
 });
 
 describe("the Kind column width (lab retest of #3966, D1; UX round 1 on #3974, B1)", () => {
-  it("holds the longest kind word of every locale on one line, so no row grows past 40 px", () => {
-    // The table's 12 px body size (IBM Plex Sans, measured in the lab: "Recálculo de casos" 104 px): 5.75 px a Latin
-    // glyph, 12 px a CJK glyph, plus the 24 px of the cell padding.
-    const glyphs = (text: string) => [...text].reduce((sum, ch) => sum + (/[\u3000-\u9fff\uff00-\uffef]/.test(ch) ? 12 : 5.75), 0);
-    const catalogs: Record<string, Record<string, string>> = { fr, es, ja };
+  // The table's 12 px size (IBM Plex Sans, measured in the lab: "Recálculo de casos" 104 px): 5.75 px a Latin glyph,
+  // 12 px a CJK glyph, plus the 0.09 px letter spacing of the header font on every glyph (UX round 2 on #3974, B3).
+  const glyphs = (text: string, spacing = 0) =>
+    [...text].reduce((sum, ch) => sum + (/[\u3000-\u9fff\uff00-\uffef]/.test(ch) ? 12 : 5.75) + spacing, 0);
+  const catalogs: Record<string, Record<string, string>> = { fr, es, ja };
+  const everyLocale = (english: string) => [english, ...Object.values(catalogs).map((c) => c[english] ?? english)];
+
+  it("holds every word of the kind labels whole, so a long label wraps between words, never mid-word", () => {
+    // A label may take two lines (es "Recálculo de casos", UX round 2 on #3974, A2); no single word may be wider than
+    // the column less its 24 px of cell padding.
     for (const english of Object.values(SOURCE_KIND_LABEL)) {
-      const words = [english, ...Object.values(catalogs).map((c) => c[english] ?? english)];
-      for (const word of words) expect(glyphs(word) + 24, word).toBeLessThanOrEqual(SOURCE_KIND_COLUMN_WIDTH);
+      for (const label of everyLocale(english)) {
+        for (const word of label.split(/\s+/)) expect(glyphs(word) + 24, word).toBeLessThanOrEqual(SOURCE_KIND_COLUMN_WIDTH);
+      }
+    }
+  });
+
+  it("holds the Signals (30 days) header whole with its sort mark in every locale (UX round 2 on #3974, B3)", () => {
+    // Label with the 0.09 px header letter spacing, the 4 px gap, the 16 px sort mark and the 24 px of padding.
+    for (const header of everyLocale("Signals (30 days)")) {
+      expect(glyphs(header, 0.09) + 4 + 16 + 24, header).toBeLessThanOrEqual(SOURCE_SHEET_COLUMN_WIDTH.count_30d);
     }
   });
 
