@@ -190,49 +190,6 @@ on a passing rescan validation. The pass counts it in `counts.pqc_readiness`
 (`groups`, `with_debt`, `unchanged`, `ready`, `endpoints`, `closed`). The drift
 rules above are unchanged.
 
-### Post-quantum compliance (#3975)
-
-`services/ctem_pqc_compliance.py` maps that readiness work to dated
-requirements (`REQUIREMENTS`): NIST SP 800-52 Rev. 2 (TLS 1.2 minimum,
-`legacy_tls`), Chrome's end of trust in ECDSA P-256 authorities on 15 March 2027
-(`ca_p256`, counted apart inside `cert_debt` since #3975, marked on each listed
-endpoint), NIST IR 8547 deprecated in 2030 and disallowed in 2035
-(`classical_kex`, `cert_debt`), and NSA CNSA 2.0 for web servers and cloud
-services (exclusive use by 2033, `classical_kex`). It reads the readiness
-signals (system-recorded, dedupe key ending `:pqc_readiness`, newest per group),
-their cases and the measured `tls_pqc` verdicts; a read, no model call and no
-write. A group counts against a requirement while its case is open or no case
-holds its signal yet; a resolved case clears it, an accepted risk is counted
-apart. Status: `no_data` (nothing read), `ready` (no open debt covered),
-`migrating`, `at_risk` (open debt, deadline within 365 days), `overdue`. A group
-recorded before the `ca_p256` count marks the Chrome row `partial` until its
-next pass (the fingerprint carries the P-256 mark, so that pass records it once).
-`GET /api/v1/ctem-cases/pqc-compliance` answers the view;
-`GET /api/v1/ctem-cases/pqc-compliance/evidence` downloads the audit export (the
-view, each group's listed endpoint verdicts, the measured verdicts, and the
-state, validation, gate, owner and due history of every covering case).
-
-A deadline at risk raises a decision. The hourly case sweep (`ctem_case_loop.sweep`,
-in a savepoint) calls `ctem_pqc_compliance.sweep_deadline_risks`: for every open
-readiness case that covers a requirement `at_risk` or `overdue`, it writes one
-`deadline_risk` case event (`to_value` `<requirement>:<status>`, the reason in
-plain words: deadline, days left or past, endpoints that still owe it) and
-raises `ctem_case.deadline_at_risk` (payload: the case routing plus
-`requirement`, `requirement_status`, `deadline`). The marker is one per case,
-requirement and status: a replayed sweep raises nothing, a requirement that moves
-from `at_risk` to `overdue` raises it again. The case listeners of both CTEM
-fleets hear it and file one needs_human decision keyed `ctem:remediation:<case id>`
-(accelerate, accept the risk with a review date, defer with a new date), or add
-the requirement to the one already open. A resolved, accepted or demo case, and a
-group with no case yet, raise nothing. No existing case flow changes.
-
-The Governance & Risk page shows the view as the "Post-quantum compliance" card
-(`frontend/src/pages/xtm-one/ctem/PqcComplianceCard.tsx`): one row per
-requirement with its deadline, the days left or past, the status badge, the open
-and accepted endpoints and a link to each open readiness case, and an "Export
-evidence" button that saves the audit export. Before any TLS endpoint is read
-the card says so and offers no export. The card never recomputes a status.
-
 ### Cryptographic inventories (CBOM, #3976)
 
 The discovery tools an organization already runs state more cryptography than
@@ -288,8 +245,17 @@ host stays out, an unreadable store leaves the TLS reading alone.
 
 **Readers**: the daily Tenable scanner sync (`ctem_scanner_findings`) stores
 the components of the same export's certificate, TLS and SSH plugin outputs
-(`tenable_crypto`, open rows only) after its findings are recorded. The Wiz,
-CrowdStrike and Cloudflare readers land in the next slice of #3976.
+(`tenable_crypto`, open rows only) after its findings are recorded. Wiz and
+CrowdStrike are read by their own daily pass (`services/ctem_crypto_sync.py`,
+started on the scanner sync tick, a Redis slot per provider and an hour of
+backoff after a read that did not complete): Wiz with a `graphSearch` on
+`CERTIFICATE` and `ENCRYPTION_KEY` across every project, CrowdStrike with the
+Falcon Exposure Management external assets (`/fem/queries/external-assets/v1`
+then `/fem/entities/external-assets/v1`). Every connected integration of the
+provider not taken off `<provider>:sync` is read with its owner's token, and
+the components are stored once per pass (complete only when every integration
+was read; nothing stored when none was). The Cloudflare reader lands with the
+Cloudflare provider in the closing slice of #3976.
 
 ## 2quater. Read completeness and the pass summary (#1498)
 
