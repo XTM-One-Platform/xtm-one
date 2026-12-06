@@ -2422,6 +2422,7 @@ class ImportRequest(BaseModel):
         "wiz",
         "aws",
         "azure",
+        "runzero",
         "gcp",
     ]
     filters: dict[str, Any] = {}
@@ -2502,6 +2503,7 @@ async def list_organization_import_options(
         "wiz",
         "aws",
         "azure",
+        "runzero",
         "gcp",
     ],
     db: AsyncSession = Depends(get_db),
@@ -2608,6 +2610,7 @@ class OrganizationSyncRequest(BaseModel):
         "wiz",
         "aws",
         "azure",
+        "runzero",
         "gcp",
         "",
     ] = ""

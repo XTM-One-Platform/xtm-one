@@ -1,0 +1,206 @@
+# SPDX-License-Identifier: Apache-2.0
+
+"""The cryptographic inventories stored per asset, and their drift signal (#3976, slice 3b).
+
+A discovery source that completed a read hands its components here
+(:func:`store_inventory`): they replace, per asset ref, what that source stored
+before (``ctem_crypto_inventories``), and a complete read also clears the asset
+refs of that source it no longer reports (a decommissioned host, an output no
+longer emitted, an integration taken off the source), so a component that is
+gone never stays in the readiness roll-up. An asset ref the source read for the first
+time is a baseline and raises nothing. On an asset ref it read before, a
+quantum-vulnerable component that was not there is a drift
+(``ctem_crypto_inventory.new_vulnerable``), recorded as one ``new_exposure``
+signal when the asset is business-critical (``ctem_crypto_inventory.
+business_critical`` on the declared asset the ref matches). A failed or cut
+read never reaches this module, so it never erases an inventory.
+
+The post-quantum readiness roll-up reads the stored components back with
+:func:`load_components`, by host key, and joins them to the asset's readiness
+group. Rules only, no model call; nothing is written to a source.
+"""
+
+from __future__ import annotations
+
+import logging
+import uuid
+from collections.abc import Iterable
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.services import ctem_crypto_inventory as inventory
+from app.services.ctem_crypto_inventory import CryptoComponent
+
+logger = logging.getLogger(__name__)
+
+#: The trigger path of a drift signal.
+DRIFT_PATH = "new_exposure"
+#: Components a drift signal names at most (its evidence stays under the signal's size limit).
+DRIFT_CAP = 20
+#: Inventory rows read back per roll-up at most.
+READ_CAP = 5000
+
+
+def by_asset(components: Iterable[CryptoComponent | None]) -> dict[str, list[CryptoComponent]]:
+    """The components grouped by asset ref, repeats dropped (pure)."""
+    out: dict[str, list[CryptoComponent]] = {}
+    for item in inventory.unique(components):
+        out.setdefault(item.asset_ref, []).append(item)
+    return out
+
+
+def drift_key(source: str, asset_ref: str) -> str:
+    """The dedupe key of the drift signal of one asset: ``new_exposure:<source>:<asset>:cbom_drift``."""
+    return f"{DRIFT_PATH}:{source}:{asset_ref}:{inventory.DRIFT_DETAIL}"[:200]
+
+
+def drifts(
+    previous: dict[str, list[str]], current: dict[str, list[CryptoComponent]], critical: Any
+) -> dict[str, list[CryptoComponent]]:
+    """The new quantum-vulnerable components per asset ref read before whose asset is business-critical (pure).
+
+    *previous*: asset ref to the component keys stored; an asset ref missing from it is a baseline.
+    *critical*: asset ref to whether its asset is business-critical (a callable).
+    """
+    out: dict[str, list[CryptoComponent]] = {}
+    for ref, items in sorted(current.items()):
+        if ref not in previous or not critical(ref):
+            continue
+        found = inventory.new_vulnerable(previous[ref], items)
+        if found:
+            out[ref] = found
+    return out
+
+
+async def _critical_lookup(db: AsyncSession, organization_id: uuid.UUID) -> Any:
+    """A callable: asset ref to whether the declared asset it matches is business-critical."""
+    from app.services import organization_context as org_context
+    from app.services.ctem_attack_surface import _declared, declared_match
+
+    _row, profile = await org_context.current_profile(db, organization_id)
+    declared = _declared(profile)
+
+    def critical(ref: str) -> bool:
+        return inventory.business_critical(declared_match(declared, ref)[0])
+
+    return critical
+
+
+async def store_inventory(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    source: str,
+    components: Iterable[CryptoComponent | None],
+    *,
+    now: datetime | None = None,
+    critical: Any = None,
+    complete: bool = True,
+) -> dict[str, int]:
+    """Replace *source*'s stored inventory of each asset ref it read; record the drifts. The caller commits.
+
+    *complete*: the components are every asset *source* reports for the organization (every
+    integration of the source read without error); the stored refs absent from them are then
+    deleted, an empty read included. A partial read only replaces the refs it carries.
+    """
+    from app.models.ctem_crypto_inventory import CtemCryptoInventory
+    from app.services import ctem_signals
+
+    at = now or datetime.now(UTC)
+    current = by_asset(components)
+    counts = {
+        "assets": len(current),
+        "components": sum(len(v) for v in current.values()),
+        "drifts": 0,
+        "cleared": 0,
+    }
+    if complete:
+        stale = delete(CtemCryptoInventory).where(
+            CtemCryptoInventory.organization_id == organization_id,
+            CtemCryptoInventory.source == source,
+        )
+        if current:
+            stale = stale.where(CtemCryptoInventory.asset_ref.not_in(list(current)))
+        counts["cleared"] = int(getattr(await db.execute(stale), "rowcount", 0) or 0)
+    if not current:
+        return counts
+    rows = {
+        row.asset_ref: row
+        for row in (
+            await db.execute(
+                select(CtemCryptoInventory).where(
+                    CtemCryptoInventory.organization_id == organization_id,
+                    CtemCryptoInventory.source == source,
+                    CtemCryptoInventory.asset_ref.in_(list(current)),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    }
+    previous = {
+        ref: [c.key for c in (CryptoComponent.from_dict(d) for d in row.components or []) if c is not None]
+        for ref, row in rows.items()
+    }
+    found = drifts(previous, current, critical or await _critical_lookup(db, organization_id))
+    for ref, items in current.items():
+        data = [c.as_dict() for c in items]
+        row = rows.get(ref)
+        if row is None:
+            db.add(
+                CtemCryptoInventory(
+                    organization_id=organization_id, source=source, asset_ref=ref, components=data, read_at=at
+                )
+            )
+        else:
+            row.components = data
+            row.read_at = at
+    for ref, items in found.items():
+        await ctem_signals.record_signal(
+            db,
+            organization_id=organization_id,
+            signal=ctem_signals.SignalInput(
+                trigger_path=DRIFT_PATH,
+                source_provider=source,
+                subject_kind="asset",
+                subject_ref=ref,
+                lens="outside",
+                subject_label=f"{ref}: new quantum-vulnerable cryptography",
+                observed_at=at,
+                evidence={
+                    **inventory.drift_evidence(ref, items, cap=DRIFT_CAP),
+                    "reason": "new quantum-vulnerable cryptography on a business-critical asset",
+                    ctem_signals.SOURCE_KEY_EVIDENCE: f"{source}:cbom",
+                },
+                dedupe_key=drift_key(source, ref),
+            ),
+            recorded_via="listener",
+            recorded_by=ctem_signals.SYSTEM_ACTOR,
+            now=at,
+        )
+        counts["drifts"] += 1
+    return counts
+
+
+async def load_components(db: AsyncSession, organization_id: uuid.UUID) -> dict[str, list[CryptoComponent]]:
+    """Every stored component of *organization_id*, by the host key of its asset ref (every source merged)."""
+    from app.models.ctem_crypto_inventory import CtemCryptoInventory
+    from app.services.ctem_attack_surface import host_key
+
+    rows = (
+        await db.execute(
+            select(CtemCryptoInventory.asset_ref, CtemCryptoInventory.components)
+            .where(CtemCryptoInventory.organization_id == organization_id)
+            .order_by(CtemCryptoInventory.read_at.desc())
+            .limit(READ_CAP)
+        )
+    ).all()
+    out: dict[str, list[CryptoComponent]] = {}
+    for ref, data in rows:
+        key = host_key(ref) or ref
+        items = [c for c in (CryptoComponent.from_dict(d) for d in data or [] if isinstance(d, dict)) if c]
+        if items:
+            out.setdefault(key, []).extend(items)
+    return out
