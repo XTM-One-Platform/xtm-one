@@ -21,9 +21,9 @@ row by row and commit what they did; a pass still running past the deadline and
 next pass runs. What it did not reach waits for its next due run: the next cycle
 for a pass without a slot, the next cadence window for one that keeps a slot,
 except the case sweep, which gives its slot back when it does not complete
-(#4049) so the next cycle runs it again. A cancellation is counted per pass for
-an hour (:func:`cancelled_passes`) and answered by ``get_fleet_health`` as the
-``ctem_pass_cancelled`` finding.
+(#4049) so the next cycle runs it again. A cancellation is counted per pass over
+a rolling hour (:func:`cancelled_passes`, #4076) and answered by
+``get_fleet_health`` as the ``ctem_pass_cancelled`` finding.
 
 dev-docs/ctem-cases.md section 9bis.3 is the contract.
 """
@@ -57,10 +57,17 @@ CYCLE_WARNING_SECONDS = 120.0
 #: #4049: the passes that give their cadence slot back when they do not complete (the next cycle runs them again).
 #: #4056: the evidence health pass too, resumed from its cursor.
 SLOT_RELEASING_PASSES = frozenset({"case sweep", "evidence health"})
-#: #4049: the per-pass cancellation record of the last hour (a hash: count, last_at, slot).
-CANCELLED_KEY_PREFIX = "ctem:pass-cancelled:"
-#: How long a pass's cancellation record is kept after its last cancellation.
+#: #4076: the per-pass cancellations of the rolling hour, a sorted set (score: the cancellation's epoch seconds).
+#: A new prefix: the #4049 hashes under ``ctem:pass-cancelled:`` are never read and expire within the hour.
+CANCELLED_KEY_PREFIX = "ctem:pass-cancelled-at:"
+#: The rolling window a cancellation is counted in, and the record's expiry after its last cancellation.
 CANCELLED_WINDOW_SECONDS = 3600
+
+
+def _now() -> float:
+    """The wall clock the cancellation window reads (a seam for the tests' fake clock)."""
+    return time.time()
+
 
 _UNLOCK_SCRIPT = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end"
 
@@ -412,44 +419,55 @@ def cancel_note(name: str) -> str:
     return "what it did not reach waits for its next due run"
 
 
+def _slot(name: str) -> str:
+    return "released" if name in SLOT_RELEASING_PASSES else "kept"
+
+
 async def _record_cancel(name: str) -> None:
-    """#4049: count one cancellation of pass *name* for the hour. Never raises."""
+    """#4049, #4076: add one cancellation of pass *name* to its rolling hour. Never raises."""
     try:
         from app.core.redis import redis_client
 
         client: Any = await redis_client()
         key = f"{CANCELLED_KEY_PREFIX}{name}"
-        await client.hincrby(key, "count", 1)
-        slot = "released" if name in SLOT_RELEASING_PASSES else "kept"
-        await client.hset(key, mapping={"last_at": str(int(time.time())), "slot": slot})
+        now = _now()
+        await client.zadd(key, {f"{now:.6f}:{uuid.uuid4().hex}": now})
+        await client.zremrangebyscore(key, "-inf", now - CANCELLED_WINDOW_SECONDS)
         await client.expire(key, CANCELLED_WINDOW_SECONDS)
     except Exception:
         logger.debug("CTEM pass cancellation of '%s' not counted: Redis unavailable", name, exc_info=True)
 
 
 async def cancelled_passes(names: tuple[str, ...] | None = None) -> dict[str, dict[str, Any]]:
-    """#4049: each pass cancelled within the last hour: ``{name: {count, last_at, slot}}``; empty without Redis."""
+    """#4049, #4076: each pass cancelled within the rolling hour: ``{name: {count, last_at, slot}}``.
+
+    The count is the cancellations of the last :data:`CANCELLED_WINDOW_SECONDS`, trimmed at each read,
+    ``last_at`` the newest one (epoch seconds, as text). Empty without Redis; a pass whose key cannot be
+    read (a key of another type) is left out, never raised.
+    """
     names = names if names is not None else tuple(name for name, _ in PASSES)
     try:
         from app.core.redis import redis_client
 
         client: Any = await redis_client()
-        out: dict[str, dict[str, Any]] = {}
-        for name in names:
-            raw = await client.hgetall(f"{CANCELLED_KEY_PREFIX}{name}")
-            if not raw:
-                continue
-            row = {_text(k): _text(v) for k, v in raw.items()}
-            count = int(row.get("count") or 0)
-            if count > 0:
-                out[name] = {"count": count, "last_at": row.get("last_at"), "slot": row.get("slot") or "kept"}
-        return out
     except Exception:
         return {}
-
-
-def _text(value: Any) -> str:
-    return value.decode() if isinstance(value, bytes) else str(value)
+    out: dict[str, dict[str, Any]] = {}
+    cutoff = _now() - CANCELLED_WINDOW_SECONDS
+    for name in names:
+        key = f"{CANCELLED_KEY_PREFIX}{name}"
+        try:
+            await client.zremrangebyscore(key, "-inf", cutoff)
+            count = int(await client.zcard(key) or 0)
+            if count <= 0:
+                continue
+            newest = await client.zrange(key, -1, -1, withscores=True)
+            last_at = str(int(float(newest[0][1]))) if newest else None
+        except Exception:
+            logger.debug("CTEM pass cancellations of '%s' not read", name, exc_info=True)
+            continue
+        out[name] = {"count": count, "last_at": last_at, "slot": _slot(name)}
+    return out
 
 
 async def run_pass(name: str, call: Pass) -> float:

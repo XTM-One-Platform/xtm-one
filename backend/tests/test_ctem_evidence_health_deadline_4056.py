@@ -32,6 +32,7 @@ class FakeRedis:
     def __init__(self) -> None:
         self.data: dict[str, Any] = {}
         self.hashes: dict[str, dict[str, str]] = {}
+        self.zsets: dict[str, dict[str, float]] = {}
 
     async def set(self, key: str, value: Any, ex: Any = None, nx: bool = False) -> bool:
         if nx and key in self.data:
@@ -59,6 +60,25 @@ class FakeRedis:
 
     async def expire(self, key: str, seconds: int) -> bool:
         return True
+
+    async def zadd(self, key: str, mapping: dict[str, float]) -> int:
+        self.zsets.setdefault(key, {}).update(mapping)
+        return len(mapping)
+
+    async def zremrangebyscore(self, key: str, low: Any, high: float) -> int:
+        row = self.zsets.get(key, {})
+        gone = [member for member, score in row.items() if score <= high]
+        for member in gone:
+            del row[member]
+        return len(gone)
+
+    async def zcard(self, key: str) -> int:
+        return len(self.zsets.get(key, {}))
+
+    async def zrange(self, key: str, start: int, end: int, withscores: bool = False) -> list[Any]:
+        ranked = sorted(self.zsets.get(key, {}).items(), key=lambda item: item[1])
+        stop = None if end == -1 else end + 1
+        return ranked[start:stop]
 
 
 class _Db:

@@ -558,15 +558,27 @@ def _hears_case_events(trigger: object, config: object) -> bool:
 
 
 async def _cancelled_pass_findings() -> list[FleetFinding]:
-    """#4049: the CTEM background passes cancelled past their budget within the hour, each named with its count."""
+    """#4049, #4076: the CTEM passes cancelled past their budget in the rolling hour, each with its count and last time."""
     from app.services.ctem_background_passes import cancel_note, cancelled_passes
 
     cancelled = await cancelled_passes()
     if not cancelled:
         return []
-    parts = [f"'{name}' x{c['count']} ({cancel_note(name)})" for name, c in sorted(cancelled.items())]
+    parts = [
+        f"'{name}' x{c['count']}{_last_at_text(c.get('last_at'))} ({cancel_note(name)})"
+        for name, c in sorted(cancelled.items())
+    ]
     summary = f"{len(cancelled)} CTEM pass(es) cancelled past their budget in the last hour: " + "; ".join(parts)
     return [_finding("ctem_pass_cancelled", summary, [f"{name}:{c['count']}" for name, c in sorted(cancelled.items())])]
+
+
+def _last_at_text(last_at: object) -> str:
+    """#4076: ', last at HH:MMZ' for a cancellation's epoch seconds, so a reader sees when they stopped."""
+    try:
+        moment = datetime.fromtimestamp(int(str(last_at)), tz=UTC)
+    except (TypeError, ValueError, OverflowError, OSError):
+        return ""
+    return f", last at {moment:%H:%M}Z"
 
 
 async def _dropped_delivery_findings(assignment_ids: Sequence[uuid.UUID]) -> list[FleetFinding]:
