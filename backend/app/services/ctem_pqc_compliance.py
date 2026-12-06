@@ -150,6 +150,19 @@ class GroupState:
     endpoints: list[dict[str, Any]] = field(default_factory=list)
     #: False when the evidence predates the ``ca_p256`` count (recorded before #3975).
     ca_known: bool = True
+    #: Endpoints per exact issue set (``"cert_debt,classical_kex"``: n); empty when the evidence predates it.
+    issue_sets: dict[str, int] = field(default_factory=dict)
+
+    def endpoints_owing(self, covers: Iterable[str]) -> int:
+        """The distinct endpoints owing at least one issue of *covers*.
+
+        Read from the issue sets; evidence recorded before them falls back to the largest single
+        count, a lower bound when the issues sit on different endpoints.
+        """
+        wanted = set(covers)
+        if self.issue_sets:
+            return sum(n for key, n in self.issue_sets.items() if wanted & set(key.split(",")))
+        return max((self.counts.get(issue, 0) for issue in wanted), default=0)
 
     @property
     def open(self) -> bool:
@@ -185,7 +198,14 @@ def group_of_signal(signal_id: str, evidence: Any, last_seen_at: datetime | None
         endpoints=endpoints,
         # Evidence recorded before #3975 carries no ca_p256 count: the next pass records it (its fingerprint marks it).
         ca_known=CA_P256 in data or not counts[readiness.CERT_DEBT],
+        issue_sets=_issue_sets(data.get("issue_sets")),
     )
+
+
+def _issue_sets(value: Any) -> dict[str, int]:
+    if not isinstance(value, dict):
+        return {}
+    return {str(k): n for k, v in value.items() if (n := _int(v))}
 
 
 def _int(value: Any) -> int:
@@ -232,7 +252,7 @@ def build(
         for g in states:
             if CA_P256 in requirement.covers and not g.ca_known and g.open:
                 partial = True
-            hit = max((g.counts.get(issue, 0) for issue in requirement.covers), default=0)
+            hit = g.endpoints_owing(requirement.covers)
             if not hit:
                 continue
             if g.open:

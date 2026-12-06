@@ -25,6 +25,7 @@ with no debt opens no case. Design: ``dev-docs/ctem-attack-surface.md``.
 from __future__ import annotations
 
 import hashlib
+from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -82,6 +83,14 @@ class Endpoint:
         if self.ca_p256:
             out["ca_p256"] = True
         return out
+
+
+def _issue_set(endpoint: Endpoint) -> str:
+    """The issues one endpoint owes as a sorted comma-joined key, ``ca_p256`` included (pure)."""
+    issues = set(endpoint.issues) - {UNKNOWN}
+    if endpoint.ca_p256:
+        issues.add("ca_p256")
+    return ",".join(sorted(issues))
 
 
 def issues_of(posture: TlsPosture, kex_class: str | None = None) -> tuple[str, ...]:
@@ -225,6 +234,8 @@ class ReadinessGroup:
             "legacy_tls": sum(1 for e in debt if LEGACY_TLS in e.issues),
             "cert_debt": sum(1 for e in debt if CERT_DEBT in e.issues),
             "ca_p256": sum(1 for e in debt if e.ca_p256),
+            # #3975: endpoints per exact issue set, so a requirement covering two issues counts each endpoint once.
+            "issue_sets": dict(sorted(Counter(_issue_set(e) for e in debt).items())),
             "unknown": [
                 {"endpoint": e.key, "reason": "the source did not state the key exchange"} for e in unknowns[:cap]
             ],

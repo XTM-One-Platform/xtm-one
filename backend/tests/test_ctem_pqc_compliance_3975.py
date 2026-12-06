@@ -74,11 +74,26 @@ def test_an_open_group_counts_against_each_requirement_it_owes() -> None:
     assert rows["chrome-ecdsa-p256-ca"]["open_endpoints"] == 1
     assert rows["cnsa-2-0-web-cloud"]["status"] == "migrating"
     assert rows["cnsa-2-0-web-cloud"]["open_endpoints"] == 1
-    assert rows["nist-ir-8547-deprecated"]["open_endpoints"] == 1
+    assert rows["nist-ir-8547-deprecated"]["open_endpoints"] == 2
     assert rows["nist-sp-800-52r2-tls"]["status"] == "ready"
     assert rows["chrome-ecdsa-p256-ca"]["case_ids"] == ["c1"]
     assert body["requirements"][0]["status"] == "at_risk"
     assert body["counts"]["at_risk"] == 1
+
+
+def test_a_requirement_covering_two_issues_counts_distinct_endpoints() -> None:
+    # One endpoint with a classical key exchange, another with a P-256 authority (cert_debt): two endpoints.
+    postures = {"a.corp.example": {"443/tcp": CLASSICAL}, "b.corp.example": {"443/tcp": P256_CA}}
+    evidence = readiness.rollup(postures, dict.fromkeys(postures, "g"))["g"].evidence()
+    assert evidence["pqc_readiness"]["issue_sets"] == {"ca_p256,cert_debt": 1, "classical_kex": 1}
+    rows = _rows(compliance.build([_state(evidence)], {}, now=NOW))
+    assert rows["nist-ir-8547-deprecated"]["open_endpoints"] == 2
+    assert rows["nist-ir-8547-disallowed"]["open_endpoints"] == 2
+    assert rows["cnsa-2-0-web-cloud"]["open_endpoints"] == 1
+    # Evidence recorded before the issue sets keeps the largest single count.
+    del evidence["pqc_readiness"]["issue_sets"]
+    rows = _rows(compliance.build([_state(evidence)], {}, now=NOW))
+    assert rows["nist-ir-8547-deprecated"]["open_endpoints"] == 1
 
 
 def test_legacy_tls_is_overdue_against_sp_800_52() -> None:
