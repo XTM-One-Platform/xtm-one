@@ -274,6 +274,21 @@ async def test_list_url_categories_filters_by_name(monkeypatch):
     assert router.calls[0]["params"] == {"customOnly": "true"}
 
 
+async def test_a_lite_category_without_url_list_never_claims_zero_urls(monkeypatch):
+    router = _Router(
+        {
+            ("get", "/zia/api/v1/urlCategories/lite"): [
+                {"id": "CUSTOM_02", "configuredName": "Counted", "customCategory": True, "customUrlsCount": 7},
+                {"id": "CUSTOM_03", "configuredName": "Bare", "customCategory": True},
+            ]
+        }
+    )
+    result = await _run(_build(monkeypatch, router), "list_zscaler_url_categories")
+    assert "CUSTOM_02: Counted (custom, super category ?, 7 custom URL(s))" in result.content
+    assert "CUSTOM_03: Bare (custom, super category ?, custom URLs: get_zscaler_url_category)" in result.content
+    assert "0 custom URL(s)" not in result.content
+
+
 async def test_get_url_category_shows_urls_and_keywords(monkeypatch):
     router = _Router({("get", "/zia/api/v1/urlCategories/CUSTOM_01"): CATEGORY})
     result = await _run(_build(monkeypatch, router), "get_zscaler_url_category", category_id="CUSTOM_01")

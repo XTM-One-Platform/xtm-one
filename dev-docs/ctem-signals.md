@@ -57,13 +57,19 @@ chooses it from the asset type and the tenant's live integrations, read at
 decision time, a permanent control first: (1) a control an integration already
 offers for the asset (a repository with Aikido: enable Aikido scanning; an IP
 or host with a vulnerability scanner such as Tenable, Qualys, Rapid7 or Wiz:
-permanent scanning; an endpoint with an EDR: its policy or coverage); (2) a
+permanent scanning; an endpoint with an EDR: its policy or coverage; a network
+or web control with a gateway such as Zscaler: the gateway policy, measured by a
+recurring OpenAEV scenario through it with PREVENTION expectations); (2) a
 recurring OpenAEV scenario at a period below `evidence_health.max_age_days`,
 with DETECTION or PREVENTION expectations on a covered technique or OpenAEV
 generic vulnerability scanning (CVE output, which OpenCRQ books); (3) a one-off
 only when neither fits, with the reason (its result expires and the pass opens
 the case again). A port-only scan with no expectation and no CVE output reaches
-OpenCRQ as nothing: never the measurement, never reused as evidence. Several
+OpenCRQ as nothing: never the measurement, never reused as evidence. A
+compensating control at the edge (#3929: the gateway classifies or blocks the
+threat's URLs, read with its tools at decision time) is cited as "blocked at the
+edge" with the rule or category; it lowers the urgency and can be the interim
+remediation, never the measurement and never a close on its own. Several
 options may be offered, the recommended one first, each saying permanent or
 one-off and what OpenCRQ will and will not update; nothing applicable at all:
 "no measuring source connected" and the integration to connect, no scan. The
