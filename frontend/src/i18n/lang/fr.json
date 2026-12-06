@@ -23342,7 +23342,7 @@
   "The post-quantum compliance could not be read": "La conformité post-quantique n’a pas pu être lue",
   "No TLS endpoint read yet: the requirements are judged after the first post-quantum readiness pass": "Aucun point de terminaison TLS lu pour l’instant : les exigences sont évaluées après la première passe de préparation post-quantique",
   "Requirement": "Exigence",
-  "Open endpoints": "Points ouverts",
+  "Open endpoints": "Points de terminaison ouverts",
   "Migrating": "En migration",
   "Partial: read again on the next pass": "Partiel : relu à la prochaine passe",
   "None open": "Aucun ouvert",

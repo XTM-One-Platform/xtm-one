@@ -16,6 +16,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/ui/toast";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
+import { TruncatedText } from "@/components/ui/truncated-text";
 import { type PqcComplianceRequirement, useCtemPqcCompliance, useExportPqcComplianceEvidence } from "@/hooks/api/useCtemCasesApi";
 import { useFormatter } from "@/i18n";
 import { downloadErrorDescription } from "@/lib/download-error";
@@ -31,14 +32,17 @@ export function PqcComplianceCard() {
   const requirements = data?.requirements ?? [];
   const nothingRead = pqcNothingRead(requirements);
 
+  // Fixed layout, two-line rows (UX round 1 of #3981, B1): Requirement takes the free
+  // width, every other column has its own, and each line is cut with an ellipsis and the
+  // shared tooltip instead of wrapping to a third line.
   const columns: DataTableColumn<PqcComplianceRequirement>[] = [
     {
       key: "requirement",
       header: "Requirement",
       cell: (r) => (
-        <div data-testid={`ctem-pqc-requirement-${r.key}`}>
-          <div className="font-medium">{r.title}</div>
-          <div className="content-caption text-default-secondary">{r.authority}</div>
+        <div className="flex min-w-0 flex-col" data-testid={`ctem-pqc-requirement-${r.key}`}>
+          <TruncatedText text={r.title} className="font-medium" />
+          <TruncatedText text={r.authority} className="content-caption text-default-secondary" />
         </div>
       ),
       sortValue: (r) => r.title.toLowerCase(),
@@ -55,30 +59,34 @@ export function PqcComplianceCard() {
       key: "deadline",
       header: "Deadline",
       cell: (r) => (
-        <div className="whitespace-nowrap" data-testid={`ctem-pqc-deadline-${r.key}`}>
-          <div className="tabular-nums">{intl.formatDate(r.deadline, { dateStyle: "medium", timeZone: "UTC" })}</div>
+        <div className="flex min-w-0 flex-col" data-testid={`ctem-pqc-deadline-${r.key}`}>
+          <TruncatedText text={intl.formatDate(r.deadline, { dateStyle: "medium", timeZone: "UTC" })} className="tabular-nums" />
           {r.status !== "ready" && r.status !== "no_data" && (
-            <div className="content-caption text-default-secondary">{pqcDeadlineLine(r.days_left, t_i18n)}</div>
+            <TruncatedText text={pqcDeadlineLine(r.days_left, t_i18n)} className="content-caption text-default-secondary" />
           )}
         </div>
       ),
       sortValue: (r) => r.deadline,
       csv: (r) => r.deadline,
       hideable: true,
+      width: 136,
     },
     {
       key: "status",
       header: "Status",
       cell: (r) => (
-        <div>
+        <div className="flex min-w-0 flex-col items-start">
           <Badge variant={PQC_STATUS_VARIANTS[r.status]} className="whitespace-nowrap" data-testid={`ctem-pqc-status-${r.key}`}>
             {t_i18n(PQC_STATUS_LABELS[r.status])}
           </Badge>
-          {r.partial && <div className="mt-1 content-caption text-default-secondary">{t_i18n("Partial: read again on the next pass")}</div>}
+          {r.partial && (
+            <TruncatedText text={t_i18n("Partial: read again on the next pass")} className="max-w-full content-caption text-default-secondary" />
+          )}
         </div>
       ),
       sortValue: (r) => PQC_STATUS_ORDER.indexOf(r.status),
       csv: (r) => t_i18n(PQC_STATUS_LABELS[r.status]),
+      width: 136,
     },
     {
       key: "open_endpoints",
@@ -98,22 +106,26 @@ export function PqcComplianceCard() {
       csv: (r) => r.open_endpoints,
       firstSort: "desc",
       hideable: true,
+      width: 168,
+      // A narrow card keeps Requirement and Cases readable: the count steps aside, still
+      // sorted and exported.
+      hideBelow: "4xl",
     },
     {
       key: "cases",
       header: "Cases",
       hideable: true,
-      // The last column takes the free width: the others hug their content.
-      headerClassName: "w-full",
+      width: 200,
       cell: (r) => {
         const openCases = pqcOpenCases(r);
         if (openCases.length === 0) return <span className="text-default-secondary">{t_i18n("None open")}</span>;
         return (
-          <div data-testid={`ctem-pqc-cases-${r.key}`}>
-            <div>{openCases.map((g) => g.group).join(", ")}</div>
-            <div className="content-caption text-default-secondary">
-              {t_i18n("{count, plural, one {# open case} other {# open cases}}", { count: openCases.length })}
-            </div>
+          <div className="flex min-w-0 flex-col" data-testid={`ctem-pqc-cases-${r.key}`}>
+            <TruncatedText text={openCases.map((g) => g.group).join(", ")} />
+            <TruncatedText
+              text={t_i18n("{count, plural, one {# open case} other {# open cases}}", { count: openCases.length })}
+              className="content-caption text-default-secondary"
+            />
           </div>
         );
       },
@@ -163,6 +175,8 @@ export function PqcComplianceCard() {
       ) : (
         <DataTable
           framed={false}
+          layout="fixed"
+          rowLines={2}
           rows={requirements}
           columns={columns}
           rowKey={(r) => r.key}
