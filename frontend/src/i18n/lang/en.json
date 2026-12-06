@@ -23460,5 +23460,12 @@
   "Protocol": "Protocol",
   "Component": "Component",
   "Quantum": "Quantum",
-  "{count, plural, one {# component a quantum computer would break} other {# components a quantum computer would break}}": "{count, plural, one {# component a quantum computer would break} other {# components a quantum computer would break}}"
+  "{count, plural, one {# component a quantum computer would break} other {# components a quantum computer would break}}": "{count, plural, one {# component a quantum computer would break} other {# components a quantum computer would break}}",
+  "The Prisma Cloud asset type: virtual machine, Kubernetes cluster, serverless function, load balancer, bucket, database, registry, IAM principal, key or network resource": "The Prisma Cloud asset type: virtual machine, Kubernetes cluster, serverless function, load balancer, bucket, database, registry, IAM principal, key or network resource",
+  "The asset type, cloud, region and cloud account, and a failed policy when the resource fails one": "The asset type, cloud, region and cloud account, and a failed policy when the resource fails one",
+  "The AWS ARN or Azure resource ID, the key Wiz and the cloud sources give the same resource": "The AWS ARN or Azure resource ID, the key Wiz and the cloud sources give the same resource",
+  "Only resources on these clouds. Empty: every cloud Prisma Cloud scans.": "Only resources on these clouds. Empty: every cloud Prisma Cloud scans.",
+  "The cloud Prisma Cloud gives the resource: AWS, Azure, GCP, Alibaba Cloud or OCI.": "The cloud Prisma Cloud gives the resource: AWS, Azure, GCP, Alibaba Cloud or OCI.",
+  "Only resources of these cloud accounts. Press Enter after each one. Empty: every account the access key reaches.": "Only resources of these cloud accounts. Press Enter after each one. Empty: every account the access key reaches.",
+  "The cloud account ID or name, as Prisma Cloud lists it under Settings > Providers.": "The cloud account ID or name, as Prisma Cloud lists it under Settings > Providers."
 }

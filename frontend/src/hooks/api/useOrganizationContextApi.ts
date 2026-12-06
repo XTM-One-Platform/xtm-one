@@ -480,7 +480,8 @@ export type ImportSourceKey =
   | "qualys"
   | "rapid7"
   | "kubernetes"
-  | "entra";
+  | "entra"
+  | "prisma_cloud";
 
 export interface ImportSourcesResponse {
   sections: {

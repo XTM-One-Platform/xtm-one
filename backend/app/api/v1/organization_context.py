@@ -2435,6 +2435,7 @@ class ImportRequest(BaseModel):
         "rapid7",
         "kubernetes",
         "entra",
+        "prisma_cloud",
     ]
     filters: dict[str, Any] = {}
     #: The asset type of the batch, for a source without a type taxonomy (OpenCTI Systems).
@@ -2521,6 +2522,7 @@ async def list_organization_import_options(
         "rapid7",
         "kubernetes",
         "entra",
+        "prisma_cloud",
     ],
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(require_admin),
@@ -2633,6 +2635,7 @@ class OrganizationSyncRequest(BaseModel):
         "rapid7",
         "kubernetes",
         "entra",
+        "prisma_cloud",
         "",
     ] = ""
     filters: dict[str, Any] = {}
