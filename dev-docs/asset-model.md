@@ -603,6 +603,12 @@ type, origin and CPE state; each row opens `/ctem/inventory/software/{id}`: the 
 asset counts (`unknown` named), the assets it is installed on (server paged), depends on and used by. Each row of
 an asset page's Software section carries `software_id` and opens that page.
 
+An administrator adds software to an asset by hand from its page (Add software, beside Import SBOM; not on a code
+repository): a hand-typed software is picked (the picker searches `origin manual` only, a synced software being
+attached by its sources) or typed new by vendor and product (`POST /software` then the attach), at a version, empty
+for `unknown`. A Software row whose sources include `manual` carries Remove, which detaches that version
+(`DELETE .../installations/{asset_id}?version=`); the software itself stays.
+
 Next slice: the `tech_stack` profile rows migrated to manual software
 and the concept retired, every reader moved to the Software entity, the CVE matcher of the CTEM case source
 (`ctem_cases_source.read_open_issues`, `ctem_metrics_collector._profile_tech_stack`) included (3). Platform

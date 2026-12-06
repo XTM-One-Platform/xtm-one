@@ -304,6 +304,37 @@ export function useImportAssetSbom(assetId: string | undefined) {
   });
 }
 
+/** What the asset page's Add software writes (#4025): a hand-typed software picked by id, or a new one typed by vendor and product. */
+export type SoftwareAttachInput = { version: string } & ({ softwareId: string } | { vendor: string; product: string });
+
+/**
+ * Attach a hand-typed software to an asset at a version (`POST /software/{id}/installations`, administrators);
+ * a new software is typed first (`POST /software`). Empty version is `unknown`. The asset's software reads again.
+ */
+export function useAttachAssetSoftware(assetId: string | undefined) {
+  const qc = useQueryClient();
+  return useMutation<{ software_id: string; version: string; added: boolean }, Error, SoftwareAttachInput>({
+    mutationFn: async (input) => {
+      const softwareId =
+        "softwareId" in input
+          ? input.softwareId
+          : (await api.post<{ id: string }>("/organization-context/software", { vendor: input.vendor, product: input.product })).id;
+      return api.post(`/organization-context/software/${softwareId}/installations`, { asset_id: assetId, version: input.version });
+    },
+    onSettled: () => invalidateAssets(qc),
+  });
+}
+
+/** Remove a hand attachment of a software from an asset, at one version (`DELETE /software/{id}/installations/{asset_id}`). */
+export function useDetachAssetSoftware(assetId: string | undefined) {
+  const qc = useQueryClient();
+  return useMutation<void, Error, { softwareId: string; version: string }>({
+    mutationFn: ({ softwareId, version }) =>
+      api.delete(`/organization-context/software/${softwareId}/installations/${assetId}?${new URLSearchParams({ version })}`),
+    onSettled: () => invalidateAssets(qc),
+  });
+}
+
 /** One source record as a merge or split names it; `id` is the asset record the row APIs write (#1543). */
 export interface AssetRecordRef {
   source: string;
