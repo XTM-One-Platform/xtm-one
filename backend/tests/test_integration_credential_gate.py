@@ -316,6 +316,10 @@ PRIVATE_RESOLVERS: dict[str, set[str]] = {
         # who runs the sync (organization_context_microsoft._integration), a token minted for that
         # administrator; it only reads the asset export (read_assets, read_groups).
         "services/organization_context_scanners.py",
+        # The Kubernetes inventory source (#3928 S3): the Kubernetes integration visible to the
+        # administrator who runs the sync (organization_context_microsoft._integration), a token minted
+        # for that administrator; it only lists nodes, namespaces, services and workloads (read_cluster).
+        "services/organization_context_kubernetes.py",
         # The data context of a post-quantum case (#3879): the Purview integrations visible
         # to the caller (integration_visible_filter), a token minted for that caller, read only.
         "services/ctem_data_context_loop.py",

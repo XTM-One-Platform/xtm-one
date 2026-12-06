@@ -23412,5 +23412,21 @@
   "Chrome: no ECDSA P-256 certificate authority": "Chrome : aucune autorité de certification ECDSA P-256",
   "NIST IR 8547: quantum-vulnerable algorithms deprecated": "NIST IR 8547 : algorithmes vulnérables au quantique dépréciés",
   "CNSA 2.0: quantum-resistant key exchange": "CNSA 2.0 : échange de clés résistant au quantique",
-  "NIST IR 8547: quantum-vulnerable algorithms disallowed": "NIST IR 8547 : algorithmes vulnérables au quantique interdits"
+  "NIST IR 8547: quantum-vulnerable algorithms disallowed": "NIST IR 8547 : algorithmes vulnérables au quantique interdits",
+  "The cluster": "Le cluster",
+  "Nodes": "Nœuds",
+  "Workloads": "Charges de travail",
+  "Namespaces": "Espaces de noms",
+  "Only these resources. Empty: the cluster, its nodes, workloads and images.": "Uniquement ces ressources. Vide : le cluster, ses nœuds, charges de travail et images.",
+  "Workloads are the deployments, stateful sets and daemon sets of the cluster. Container images are listed once each, with the namespaces that run them.": "Les charges de travail sont les deployments, stateful sets et daemon sets du cluster. Chaque image de conteneur est listée une fois, avec les espaces de noms qui l’exécutent.",
+  "Only these namespaces. Press Enter after each one. Empty: every namespace but kube-system, kube-public and kube-node-lease.": "Uniquement ces espaces de noms. Appuyez sur Entrée après chacun. Vide : tous les espaces de noms sauf kube-system, kube-public et kube-node-lease.",
+  "Kubernetes namespace names, as kubectl get namespaces lists them.": "Les noms des espaces de noms Kubernetes, tels que kubectl get namespaces les liste.",
+  "Off: the images each workload runs and each node's kubelet and runtime are read.": "Désactivé : les images de chaque charge de travail, ainsi que le kubelet et le runtime de chaque nœud, sont lus.",
+  "The container images with their tags, so a workload links to its image SBOM, and the Kubernetes and container runtime versions of the nodes. On: resources only, faster.": "Les images de conteneur avec leurs tags, pour relier une charge de travail au SBOM de son image, et les versions de Kubernetes et du runtime de conteneur des nœuds. Activé : ressources seules, plus rapide.",
+  "The namespace and name of a workload, the node name, the image reference, or the API server host for the cluster": "L’espace de noms et le nom d’une charge de travail, le nom du nœud, la référence de l’image, ou l’hôte du serveur d’API pour le cluster",
+  "Kubernetes cluster, node, container (a deployment, stateful set or daemon set) or container image": "Cluster Kubernetes, nœud, conteneur (un deployment, un stateful set ou un daemon set) ou image de conteneur",
+  "Internet-facing when a LoadBalancer or NodePort service, or one with external IPs, selects the workload's pods, or the node has an external IP": "Exposé sur Internet quand un service LoadBalancer ou NodePort, ou un service avec des IP externes, sélectionne les pods de la charge de travail, ou quand le nœud a une IP externe",
+  "The resource kind, the namespace, the cluster and the workload's labels": "Le type de ressource, l’espace de noms, le cluster et les labels de la charge de travail",
+  "The node's Azure or Google Cloud instance, from its provider ID, the key the cloud source gives the same machine. An AWS node keeps its EC2 instance ID as a tag": "L’instance Azure ou Google Cloud du nœud, tirée de son provider ID, la clé que la source cloud donne à la même machine. Un nœud AWS garde l’ID de son instance EC2 en tag",
+  "The images each workload runs with their tags, the kubelet and container runtime of each node": "Les images de chaque charge de travail avec leurs tags, le kubelet et le runtime de conteneur de chaque nœud"
 }

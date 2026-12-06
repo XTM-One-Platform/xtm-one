@@ -100,6 +100,10 @@ describe("Intune and Defender as import sources (#1251)", () => {
     expect(importSourcesOfProvider("qualys")).toEqual(["qualys"]);
     expect(importSourcesOfProvider("rapid7")).toEqual(["rapid7"]);
     expect(IMPORT_SOURCE_CATEGORY.rapid7).toBe("vulnerability");
+    expect(IMPORT_SOURCE_NAMES.kubernetes).toBe("Kubernetes");
+    expect(importSourcesOfProvider("kubernetes")).toEqual(["kubernetes"]);
+    expect(IMPORT_SOURCE_CATEGORY.kubernetes).toBe("cloud");
+    expect(filterValueLabel(t, "k8s_type", "workload")).toBe("Workloads");
     expect(filterValueLabel(t, "scan_coverage", "unauthenticated")).toBe("Network scan only");
     expect(filterValueLabel(t, "scan_coverage", "agent")).toBe("Scanner agent");
   });

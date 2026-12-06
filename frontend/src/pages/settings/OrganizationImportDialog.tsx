@@ -209,6 +209,12 @@ const MAPPING_NOTES = {
   qualysTags: "How Qualys tracks the host (Cloud Agent, authenticated scan or network scan only), no agent when it has none, and its Qualys tags",
   rapid7Tags: "How InsightVM sees the asset (Insight Agent, scan with working credentials or network scan only), no agent when it has none, and its tags",
   scannerLastSeen: "The latest activity or vulnerability scan of the asset",
+  k8sName: "The namespace and name of a workload, the node name, the image reference, or the API server host for the cluster",
+  k8sTaxonomy: "Kubernetes cluster, node, container (a deployment, stateful set or daemon set) or container image",
+  k8sExposure: "Internet-facing when a LoadBalancer or NodePort service, or one with external IPs, selects the workload's pods, or the node has an external IP",
+  k8sTags: "The resource kind, the namespace, the cluster and the workload's labels",
+  k8sKey: "The node's Azure or Google Cloud instance, from its provider ID, the key the cloud source gives the same machine. An AWS node keeps its EC2 instance ID as a tag",
+  k8sSoftware: "The images each workload runs with their tags, the kubelet and container runtime of each node",
 } as const;
 
 /** One profile field: the source attribute(s) it reads, and the fallback when the source gives none. */
@@ -503,6 +509,31 @@ const MAPPINGS: Record<string, { fields: ProfileField[]; rows: MappingRow[] }> =
     rows: [
       { to: "name", from: ["tags.name"] },
       { to: "external_id", from: ["tags.type", "tags.name"] },
+    ],
+  },
+  // #3928 S3: the cluster, its nodes, workloads and images; the namespaces as groups.
+  "assets:kubernetes": {
+    fields: [...ASSET_FIELDS, "resource_id", "hostname", "fqdn", "os_family", "os_version", "software"],
+    rows: [
+      { to: "name", from: ["metadata.namespace", "metadata.name"], note: "k8sName" },
+      { to: "type", from: ["kind"], note: "k8sTaxonomy" },
+      { to: "exposure", from: ["service.spec.type", "status.addresses"], note: "k8sExposure" },
+      { to: "environment", from: ["env label"] },
+      { to: "tags", from: ["kind", "metadata.namespace", "metadata.labels"], note: "k8sTags" },
+      { to: "external_id", from: ["metadata.namespace", "kind", "metadata.name"] },
+      { to: "resource_id", from: ["spec.providerID"], note: "k8sKey" },
+      { to: "hostname", from: ["status.addresses"] },
+      { to: "fqdn", from: ["status.addresses"] },
+      { to: "os_family", from: ["status.nodeInfo.osImage"] },
+      { to: "os_version", from: ["status.nodeInfo.osImage"] },
+      { to: "software", from: ["spec.template.spec.containers.image", "status.nodeInfo"], note: "k8sSoftware" },
+    ],
+  },
+  "asset_groups:kubernetes": {
+    fields: ["name", "external_id"],
+    rows: [
+      { to: "name", from: ["namespace.metadata.name"] },
+      { to: "external_id", from: ["namespace.metadata.name"] },
     ],
   },
   "asset_groups:openaev": { fields: ["name", "external_id"], rows: [{ to: "name", from: ["asset_group_name"] }, { to: "external_id", from: ["asset_group_id"] }] },
