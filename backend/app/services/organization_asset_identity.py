@@ -498,6 +498,8 @@ BUILTIN_SOURCE_CLASSES: dict[str, str] = {
     "kubernetes": "cspm",
     #: The identity provider's directory (#3928 S4): users, service principals, apps and groups.
     "entra": "idp",
+    #: The third EDR of the trio with Defender and CrowdStrike (#3928 S5).
+    "sentinelone": "edr",
 }
 #: Precedence of a field not listed above: a person first, then the suite, then anything.
 FALLBACK_PRECEDENCE: tuple[str, ...] = (HAND_CLASS, "openaev", "opencrq", "opencti", "*")

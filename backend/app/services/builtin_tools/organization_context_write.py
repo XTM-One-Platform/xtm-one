@@ -1036,7 +1036,7 @@ def build_organization_context_write_tools(
                         "enum": ["assets", "asset_groups", "software", "primary_assets", "pirs"],
                     },
                     "source": {"type": "string", "enum": _import_sources},
-                    "filters": {"type": "object", "description": "The filters the dialog offers for that source."},
+                    "filters": {"type": "object", "description": "The dialog's filters for that source."},
                     "batch_type": {"type": "string"},
                     "apply": _apply,
                 },
@@ -1071,7 +1071,7 @@ def build_organization_context_write_tools(
                     "batch_type": {"type": "string"},
                     "remove_gone": {
                         "type": "boolean",
-                        "description": "Drop rows gone from the source (default true).",
+                        "description": "Drop gone rows (default true).",
                     },
                     "direction": {"type": "string", "enum": ["inbound", "outbound"]},
                     "run_as": {"type": "string", "description": "Module source: who to act as, me or a user id."},
