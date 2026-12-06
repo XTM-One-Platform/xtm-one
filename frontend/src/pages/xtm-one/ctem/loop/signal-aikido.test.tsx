@@ -66,6 +66,8 @@ describe("aikido signal facts", () => {
     expect(signalProviderName("aikido", t)).toBe("Aikido Security");
     expect(signalProviderName("opencti", t)).toBe("OpenCTI");
     expect(signalProviderName("unknown-source", t)).toBe("unknown-source");
+    // A source several providers saw in one pass (#4013): each by name, never "shodan+censys".
+    expect(signalProviderName("shodan+censys", t)).toBe("Shodan, Censys");
   });
 
   it("names a built-in source in words, translated, and keeps a free-text source as recorded (#2972)", () => {

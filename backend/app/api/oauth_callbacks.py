@@ -483,6 +483,9 @@ async def _complete_integration_callback(
                     extra["sites"] = sites
                     if sites:
                         extra["cloud_id"] = sites[0]["id"]
+                        # The site a person opens (#3924): ticket links are built on it, never
+                        # on the API gateway the REST calls use.
+                        extra["site_url"] = str(sites[0].get("url") or "").strip().rstrip("/")
                     _save_extra(target, extra)
                 else:
                     logger.warning(
@@ -1571,6 +1574,40 @@ async def _discover_tools_after_authorization(
     )
 
 
+# The authorization-server error codes (RFC 6749 §4.1.2.1, OpenID Connect) that
+# mean nobody granted the access asked for, as opposed to a broken request.
+_NOT_GRANTED_ERRORS = frozenset({"access_denied", "consent_required"})
+
+
+async def _handle_provider_refusal(request: Request, state: str | None) -> RedirectResponse:
+    """The provider answered a sign-in with ``error`` instead of a code.
+
+    The browser goes back to the page the sign-in started from (the integrations
+    list when the state has expired: an approval screen can outlive it) with one
+    of our own two error codes. The provider's texts are anyone's to write in
+    this URL, so they are logged and never shown.
+    """
+    error = request.query_params.get("error", "")
+    state_data = (await get_state_data(state) if state else None) or {}
+    logger.warning(
+        "OAuth authorization refused by the provider (provider=%s): error=%r description=%r",
+        state_data.get("provider"),
+        error[:100],
+        request.query_params.get("error_description", "")[:500],
+    )
+
+    path = "integrations"
+    if state_data.get("entity_type") == "mcp_server":
+        if state_data.get("entity_id"):
+            path = f"mcp-servers/{uuid.UUID(state_data['entity_id'])}"
+    elif state_data.get("integration_id"):
+        path = f"integrations/{uuid.UUID(state_data['integration_id'])}"
+
+    code = "authorization_denied" if error in _NOT_GRANTED_ERRORS else "authorization_failed"
+    frontend_url = (settings.frontend_url or settings.base_url).rstrip("/")
+    return RedirectResponse(url=f"{frontend_url}/{path}?{urlencode({'error': code})}")
+
+
 @router.get("/callback")
 async def oauth_callback(
     request: Request,
@@ -1578,7 +1615,7 @@ async def oauth_callback(
 ):
     """Unified OAuth callback for all providers and entity types.
 
-    Handles four flows:
+    Handles five flows:
     1. Standard OAuth (has ``state``): dispatch by entity type (integration or MCP server)
     2. GitHub App installation (has ``setup_action=install`` + ``installation_id``, no ``state``)
     3. OAuth2 implicit grant (no query at all): the token is in the URL
@@ -1586,7 +1623,9 @@ async def oauth_callback(
        to the frontend's implicit page — a redirect keeps the fragment — and
        that page posts the token back with the state
        (``POST /api/v1/integrations/openapi/oauth/implicit``).
-    4. Otherwise: 400 error
+    4. Refusal (``error`` and no ``code``: declined or unapproved consent,
+       refused request): back to the page the sign-in started from
+    5. Otherwise: 400 error
     """
     if not request.query_params:
         frontend_url = settings.frontend_url or settings.base_url
@@ -1601,6 +1640,9 @@ async def oauth_callback(
 
     if setup_action == "install" and installation_id and code and not state:
         return await _handle_github_app_install(code, installation_id, db, request)
+
+    if not code and request.query_params.get("error"):
+        return await _handle_provider_refusal(request, state)
 
     # --- Standard OAuth callback (requires state) ---
     if not code or not state:

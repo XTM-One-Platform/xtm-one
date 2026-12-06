@@ -14,6 +14,8 @@ const state = vi.hoisted(() => ({
   saved: [] as unknown[],
   created: [] as unknown[],
   hooksOf: {} as Record<string, { repo: string; target: string }[]>,
+  /** The integrations the attack surface pass declares (#3934): Shodan prod by default. */
+  passIntegration: "i-shodan",
 }));
 
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ isAdmin: state.admin }) }));
@@ -46,7 +48,7 @@ vi.mock("@/hooks/api/useOrganizationContextApi", async (importOriginal) => ({
       profile: {
         name: "Acme",
         owned_domains: ["acme.example"],
-        attack_surface: { enabled: true, integration: "i-shodan", integrations: [], cadence_hours: 24, stale_after_days: 30 },
+        attack_surface: { enabled: true, integration: state.passIntegration, integrations: [], cadence_hours: 24, stale_after_days: 30 },
         signal_sources: { excluded: { new_exposure: ["gti:pass"] } },
       },
     },
@@ -100,6 +102,7 @@ function configOf(provider: string): HTMLElement {
 beforeEach(() => {
   state.admin = true;
   state.saved = [];
+  state.passIntegration = "i-shodan";
 });
 
 describe("per path exclusion rules (#1445)", () => {
@@ -138,6 +141,10 @@ describe("the sources side panel (#1445)", () => {
     expect(rowsBy().map((r) => r.getAttribute("data-state"))).toEqual(["bound", "excluded", "not_connected"]);
     const [shodan, gti, censys] = [configOf("shodan"), configOf("gti"), configOf("censys")];
     expect(within(shodan).getByTestId("ctem-path-source-runs-on").textContent).toContain("Shodan prod");
+    // #3934: the Integrations column names the integration the pass runs on, as Runs on does, never "No integration".
+    const [shodanRow, , censysRow] = rowsBy();
+    expect(within(shodanRow).getByTestId("ctem-path-source-integration-first").textContent).toBe("Shodan prod");
+    expect(within(censysRow).getByTestId("ctem-path-source-integration").textContent).toBe("No integration");
     // #2740: the paths the pass feeds read as chips, this path first and marked.
     const feeds = within(shodan).getAllByTestId("ctem-path-source-feed");
     expect(feeds[0].getAttribute("data-current")).toBe("true");
@@ -147,6 +154,17 @@ describe("the sources side panel (#1445)", () => {
     expect(within(gti).getByTestId("ctem-path-source-use").getAttribute("aria-checked")).toBe("false");
     expect(within(censys).getByTestId("ctem-path-source-connect")).toBeTruthy();
     expect(within(censys).queryByTestId("ctem-path-source-use")).toBeNull();
+  });
+
+  it("says a connected pass with no integration of its provider is not set up, never No integration (#3934)", () => {
+    // The pass declares an integration of another provider: nothing it runs on is a Shodan integration.
+    state.passIntegration = "i-opencrq";
+    open();
+    const [shodanRow] = rowsBy();
+    expect(within(shodanRow).getByTestId("ctem-path-source-integration").textContent).toBe("Pass not set up");
+    expect(within(configOf("shodan")).getByTestId("ctem-path-source-runs-on").textContent).toBe("None");
+    // Its settings stay one click away to set it up.
+    expect(within(configOf("shodan")).getByTestId("ctem-path-source-settings")).toBeTruthy();
   });
 
   it("puts an excluded source back on the path through the organization profile", () => {
@@ -181,6 +199,8 @@ describe("the sources side panel (#1445)", () => {
     const row = screen.getByTestId("ctem-path-source");
     // None declared: the pass runs on the single connected OpenCRQ, and says so.
     expect(within(row).getByTestId("ctem-path-source-runs-on").textContent).toContain("OpenCRQ risk");
+    // #3934: its row's Integrations column names the same integration.
+    expect(screen.getByTestId("ctem-path-source-integration-first").textContent).toBe("OpenCRQ risk");
     const pass = within(row).getByTestId("ctem-path-source-pass");
     expect(pass.getAttribute("aria-checked")).toBe("true");
     fireEvent.click(pass);

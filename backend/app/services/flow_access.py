@@ -46,6 +46,8 @@ from app.services.flow_catalog import (
     SOURCE_AGENTS,
     SOURCE_ASSIGNMENTS,
     SOURCE_CUSTOM_TOOLS,
+    SOURCE_DATASETS,
+    SOURCE_EVALUATIONS,
     SOURCE_EVENT_TYPES,
     SOURCE_FLEETS,
     SOURCE_FLOWS,
@@ -98,6 +100,44 @@ BUILTIN_TOOL_CATALOG: tuple[tuple[str, str, str, str], ...] = (
 )
 
 
+def _switched_off_node_kinds() -> dict[str, str]:
+    """Node kinds an operator switch turns off, each with the code of why.
+
+    The builder words each code (``FlowNodeUnavailableReason`` in the
+    frontend types): a new switch adds its code there too.
+    """
+    from app.core.config import settings as app_settings
+
+    off: dict[str, str] = {}
+    if security_option("disable_code_interpreter"):
+        # The Run code node rides the code interpreter's sandbox.
+        off["util.code"] = "code_interpreter_disabled"
+    if security_option("disable_custom_tools"):
+        # The Script node runs Custom tools, which the executor then refuses.
+        off["action.script"] = "custom_tools_disabled"
+    if not app_settings.runners_enabled:
+        # No enrolled-machine transport: a command could only fail.
+        off["action.runner_command"] = "runners_disabled"
+    return off
+
+
+def unavailable_node_kinds() -> list[dict]:
+    """The node kinds an operator switched off, for the builder to explain.
+
+    Each is its static definition plus ``unavailable_reason``. A kind behind a
+    feature flag that is off is not listed: that feature is not announced
+    anywhere (``core/feature_flags.py``).
+    """
+    from app.core.feature_flags import is_feature_enabled
+    from app.services.flow_catalog import FEATURE_GATED_NODE_KINDS, static_catalog
+
+    off = _switched_off_node_kinds()
+    for kind, flag in FEATURE_GATED_NODE_KINDS.items():
+        if not is_feature_enabled(flag):
+            off.pop(kind, None)
+    return [{**nk, "unavailable_reason": off[nk["kind"]]} for nk in static_catalog() if nk["kind"] in off]
+
+
 def available_node_kinds() -> list[dict]:
     """The static node kinds this platform can run, for every catalog consumer.
 
@@ -107,7 +147,6 @@ def available_node_kinds() -> list[dict]:
     kind: a graph saved before the switch flipped stays loadable, and the
     executor refuses the step with its own message.
     """
-    from app.core.config import settings as app_settings
     from app.services.flow_catalog import (
         FEATURE_GATED_NODE_KINDS,
         SOURCE_RELAY_GROUPS,
@@ -115,16 +154,7 @@ def available_node_kinds() -> list[dict]:
     )
     from app.services.relays import relays_active
 
-    hidden: set[str] = set()
-    if security_option("disable_code_interpreter"):
-        # The Run code node rides the code interpreter's sandbox.
-        hidden.add("util.code")
-    if security_option("disable_custom_tools"):
-        # The Script node runs Custom tools, which the executor then refuses.
-        hidden.add("action.script")
-    if not app_settings.runners_enabled:
-        # No enrolled-machine transport: a command could only fail.
-        hidden.add("action.runner_command")
+    hidden = set(_switched_off_node_kinds())
     from app.core.feature_flags import is_feature_enabled
 
     hidden.update(
@@ -240,6 +270,19 @@ async def catalog_sources(
         report_templates = await search_containers(
             db, user_id=user.id, user_group_ids=user_group_ids, kind=REPORT_KIND
         )
+
+    # Evaluations and datasets are an administrator's (the Evaluation module):
+    # anyone else is offered none, whatever the bypass a tool passes.
+    evaluations: list = []
+    datasets: list = []
+    if user.is_admin and _want(SOURCE_EVALUATIONS, SOURCE_DATASETS):
+        from app.models.dataset import Dataset
+        from app.models.evaluation import Evaluation
+
+        if _want(SOURCE_EVALUATIONS):
+            evaluations = list((await db.execute(select(Evaluation).order_by(Evaluation.name))).scalars().all())
+        if _want(SOURCE_DATASETS):
+            datasets = list((await db.execute(select(Dataset).order_by(Dataset.name))).scalars().all())
 
     # Assignments carry no audience of their own — they inherit their agent's,
     # with the same admin bypass as the agents above.
@@ -548,6 +591,14 @@ async def catalog_sources(
                 "icon": "Boxes",
             }
             for f in fleets
+        ],
+        SOURCE_EVALUATIONS: [
+            {"value": str(e.id), "label": e.name, "description": _desc(e.description), "icon": "ChartBar"}
+            for e in evaluations
+        ],
+        SOURCE_DATASETS: [
+            {"value": str(d.id), "label": d.name, "description": _desc(getattr(d, "description", None)), "icon": "Database"}
+            for d in datasets
         ],
         SOURCE_REPORT_TEMPLATES: [
             {

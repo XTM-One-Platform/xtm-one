@@ -204,6 +204,8 @@ async def visible_case(
         return None
     # The list's asset-count rule on the single read (#1704): list and case read agree.
     version_history.with_asset_count(rendered, events)
+    # Jira ticket links stored on the API gateway are served on the Jira site (#3924).
+    await ticketing.person_ticket_links(db, [rendered])
     return found, rendered
 
 
@@ -333,6 +335,8 @@ async def list_ctem_cases(
     async with view_of.timed("extras"):
         target = await ticketing.ticketing_target(db)
         fresh = await refresh.freshness(vertical)
+        # Jira ticket links stored on the API gateway are served on the Jira site (#3924).
+        await ticketing.person_ticket_links(db, rows)
     body = {
         "vertical": vertical,
         "counts": {s: counts.get(s, 0) for s in CASE_STATES},
@@ -840,6 +844,50 @@ async def put_ctem_case_opening(
     return {**current, "changed": changed, "draining": draining}
 
 
+@router.get("/pqc-compliance")
+async def ctem_pqc_compliance(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Post-quantum compliance (#3975): each dated requirement (CNSA 2.0, NIST IR 8547, NIST SP
+    800-52, Chrome's P-256 authorities) with its status, the open endpoints it covers and the
+    readiness groups and cases behind them, read from the readiness signals and the measured
+    ``tls-pqc`` verdicts. A read: no model call, no write.
+    """
+    _require_xtm_one()
+    from app.services import ctem_pqc_compliance as compliance
+
+    organization_id = await _organization_id(db)
+    reader = await ctem_access.signal_reader(db, user)
+    return compliance.public(await compliance.read(db, organization_id, recorded_by=reader))
+
+
+@router.get("/pqc-compliance/evidence")
+async def ctem_pqc_compliance_evidence(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> Response:
+    """The audit export of the post-quantum compliance view (#3975), as a JSON download: the view,
+    the listed endpoint verdicts of every readiness group, the measured ``tls-pqc`` verdicts and
+    the history of every covering case.
+    """
+    _require_xtm_one()
+    import json
+
+    from app.core.utils import build_content_disposition
+    from app.services import ctem_pqc_compliance as compliance
+
+    organization_id = await _organization_id(db)
+    reader = await ctem_access.signal_reader(db, user)
+    body = await compliance.evidence_export(db, organization_id, recorded_by=reader)
+    stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M")
+    return Response(
+        content=json.dumps(body, indent=2, default=str),
+        media_type="application/json",
+        headers={"Content-Disposition": build_content_disposition(f"pqc-compliance-evidence-{stamp}.json")},
+    )
+
+
 @router.get("/{case_id}")
 async def get_ctem_case(
     case_id: uuid.UUID,
@@ -1102,6 +1150,82 @@ async def record_ctem_case_validation(
     if refreshed is None:
         raise HTTPException(status_code=404, detail="Case not found")
     return refreshed[1]
+
+
+class CaseDataContextGroup(BaseModel):
+    """The owner's values for one asset group (#3879): the suggestion, or what the owner typed."""
+
+    group_id: str = Field(min_length=1, max_length=64)
+    sensitivity_lifetime_years: float = Field(ge=0, le=100)
+    decryption_horizon_years: float = Field(default=8, ge=0, le=100)
+    classification: str | None = Field(default=None, max_length=200)
+
+
+class CaseDataContextConfirm(BaseModel):
+    """Confirm the data context of a post-quantum case: written to OpenCRQ only on this call (#3879)."""
+
+    groups: list[CaseDataContextGroup] = Field(min_length=1, max_length=50)
+    scenario_id: str = Field(default="", max_length=200)
+
+
+async def _acted_case(db: AsyncSession, case_id: uuid.UUID, user: User) -> tuple[Any, str]:
+    vertical = normalize_vertical(getattr(user, "ctem_vertical", None))
+    shown = await visible_case(db, case_id, str(user.id), vertical, for_update=True)
+    if shown is None or demo_hidden_from(shown[0][0], user):
+        raise HTTPException(status_code=404, detail="Case not found")
+    (case, rows, _), _ = shown
+    await require_acts_on(db, user, rows, vertical)
+    return case, vertical
+
+
+@router.post("/{case_id}/data-context/suggest")
+async def suggest_ctem_case_data_context(
+    case_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Read the data-security platforms the caller sees and record the suggestion per asset group (#3879).
+
+    Read-only on the platform (Microsoft Purview); nothing is written to OpenCRQ. Without a
+    connected platform the answer is ``no_provider`` and the case is unchanged.
+    """
+    from app.services import ctem_data_context_loop as data_loop
+
+    _require_xtm_one()
+    case, _ = await _acted_case(db, case_id, user)
+    result = await data_loop.suggest(db, case, user_id=str(user.id), actor=str(user.id))
+    await db.commit()
+    return result
+
+
+@router.post("/{case_id}/data-context/confirm")
+async def confirm_ctem_case_data_context(
+    case_id: uuid.UUID,
+    body: CaseDataContextConfirm,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    """The owner confirms the data context; only then is it written to the OpenCRQ scenario (#3879)."""
+    from app.services import ctem_data_context_loop as data_loop
+
+    _require_xtm_one()
+    case, _ = await _acted_case(db, case_id, user)
+    try:
+        result = await data_loop.confirm(
+            db,
+            case,
+            [g.model_dump() for g in body.groups],
+            user_id=str(user.id),
+            actor=str(user.id),
+            scenario_id=body.scenario_id,
+        )
+    except rules.CaseRuleError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if result.get("status") == "error":
+        await db.rollback()
+        raise HTTPException(status_code=502, detail=f"OpenCRQ refused the write: {result.get('reason')}")
+    await db.commit()
+    return result
 
 
 @router.post("/{case_id}/ticket/relink")

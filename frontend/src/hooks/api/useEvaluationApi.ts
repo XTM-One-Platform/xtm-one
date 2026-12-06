@@ -307,6 +307,8 @@ export interface NewBareModel {
   systemPrompt?: string;
   /** Absent: the vendors' default, 1.0. */
   temperature?: number | null;
+  /** `json`: JSON asked of the provider, the answer delivered as a JSON producer's. Absent: text. */
+  outputFormat?: "json" | null;
 }
 
 /** Add a bare model to the evaluation: it runs once per model, beside the agents. */
@@ -319,6 +321,7 @@ export function useAddBareModel() {
         name: subject.name,
         system_prompt: subject.systemPrompt?.trim() ? subject.systemPrompt : null,
         temperature: subject.temperature ?? null,
+        output_format: subject.outputFormat === "json" ? "json" : null,
       }),
     onSuccess: (_d, { evaluationId }) => {
       qc.invalidateQueries({ queryKey: ["evaluation", evaluationId] });

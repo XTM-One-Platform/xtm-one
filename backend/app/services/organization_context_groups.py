@@ -179,6 +179,48 @@ async def read_groups(db: Any, user_id: str, source: str, filters: dict[str, Any
             if not token:
                 return GroupRead(error=f"{INTUNE}: {reason}")
             return await read_intune_groups(token, filters, limit=limit)
+        if source == "wiz":
+            from app.services import organization_context_wiz as wiz
+
+            token, reason = await wiz.credential(db, user_id)
+            if not token:
+                return GroupRead(error=f"{source}: {reason}")
+            return await wiz.read_groups(token, filters, limit=limit)
+        if source == "aws":
+            from app.services import organization_context_aws as aws
+
+            token, reason = await aws.credential(db, user_id)
+            if not token:
+                return GroupRead(error=f"{source}: {reason}")
+            return await aws.read_groups(token, filters, limit=limit)
+        if source == "azure":
+            from app.services import organization_context_azure as azure
+
+            token, reason = await azure.credential(db, user_id)
+            if not token:
+                return GroupRead(error=f"{source}: {reason}")
+            return await azure.read_groups(token, filters, limit=limit)
+        if source == "gcp":
+            from app.services import organization_context_gcp as gcp
+
+            token, reason = await gcp.credential(db, user_id)
+            if not token:
+                return GroupRead(error=f"{source}: {reason}")
+            return await gcp.read_groups(token, filters, limit=limit)
+        if source in ("tenable", "qualys", "rapid7"):
+            from app.services import organization_context_scanners as scanners
+
+            token, reason = await scanners.credential(db, user_id, source)
+            if not token:
+                return GroupRead(error=f"{source}: {reason}")
+            return await scanners.read_groups(token, filters, limit=limit, source=source)
+        if source == "kubernetes":
+            from app.services import organization_context_kubernetes as k8s
+
+            token, reason = await k8s.credential(db, user_id)
+            if not token:
+                return GroupRead(error=f"{source}: {reason}")
+            return await k8s.read_groups(token, filters, limit=limit)
         from app.services import organization_context_endpoints as endpoints
 
         token, reason = await endpoints.credential(db, user_id, source)

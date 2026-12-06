@@ -24,6 +24,7 @@ import { Button } from "@/components/ui/button";
 import { EnvLockBadge } from "@/components/ui/env-lock-badge";
 import { Input } from "@/components/ui/input";
 import { ModelRetirementNote } from "@/components/ui/model-retirement";
+import { listedModel } from "@/components/ui/model-select-options";
 import { ModelListRefreshing, ModelSelect } from "@/components/ui/model-select";
 import { SearchableSelect, type SelectOption } from "@/components/ui/searchable-select";
 import { SettingsField, settingsFieldHintId } from "@/components/ui/settings-form";
@@ -37,6 +38,7 @@ import { useFormatter } from "@/i18n";
 import { sortWithinGroups } from "@/lib/select-options";
 import { modelChoiceValue, parseModelChoice, providerDisplayName } from "@/lib/utils";
 import type { AvailableModel, GeneralAssistantConfig, LLMProvider, SpeechVoice } from "@/types";
+import { EmptyDefaultNote } from "./EmptyDefaultNote";
 
 import {
   fallbackChoice,
@@ -89,9 +91,10 @@ export function SpeechGenerationSection({
   }, [envLocked]);
   const options: AvailableModel[] = speechModels ?? [];
   const current = gaConfig?.speech_model || null;
-  // With none saved, the model speech really runs on (a built-in or AI Gateway default).
-  const { data: inUse } = useMediaModelsInUse(!!gaConfig && !current);
+  // With none saved, the model speech really runs on (a built-in or AI Gateway default), and the marked fallback.
+  const { data: inUse } = useMediaModelsInUse(!!gaConfig && (!current || !gaConfig.speech_fallback_model));
   const automatic = !current ? inUse?.speech ?? null : null;
+  const speechUnresolved = !current && !automatic && !!inUse?.states?.speech && inUse.states.speech !== "automatic";
   const draftChoice = parseModelChoice(draft || "");
   const draftMatch = draftChoice.model
     ? options.find((m) => m.model === draftChoice.model && (m.provider_id ?? null) === draftChoice.providerId)
@@ -180,7 +183,7 @@ export function SpeechGenerationSection({
               </div>
               <div>
                 <p className="content-base font-medium">
-                  {current ?? automatic?.model ?? t_i18n("Auto (provider default)")}
+                  {current ?? automatic?.model ?? (speechUnresolved ? t_i18n("No speech model") : t_i18n("Auto (provider default)"))}
                 </p>
                 <span className="content-compact text-default-secondary">
                   {current
@@ -191,14 +194,22 @@ export function SpeechGenerationSection({
                       ? t_i18n("Speech Provider: {provider}", {
                           provider: providerDisplayName(automatic.provider, automatic.provider_id ?? null, providers),
                         })
-                      : t_i18n("A voice generator such as ElevenLabs speaks first, else the first provider with a built-in speech model.")}
+                      : speechUnresolved
+                        ? null
+                        : t_i18n("A voice generator such as ElevenLabs speaks first, else the first provider with a built-in speech model.")}
                 </span>
-                <ModelRetirementNote model={automatic} />
+                <ModelRetirementNote model={automatic ?? listedModel(options, current, gaConfig?.speech_provider_id, gaConfig?.speech_provider)} />
+                {!current && !automatic ? (
+                  <EmptyDefaultNote state={inUse?.states?.speech} features={t_i18n("speech generation")} />
+                ) : null}
                 <MediaFallbackSummary
                   model={gaConfig?.speech_fallback_model}
                   providerId={gaConfig?.speech_fallback_provider_id}
                   providers={providers}
                   models={options}
+                  inUse={inUse?.speech_fallback}
+                  state={inUse?.states?.speech_fallback}
+                  features={t_i18n("speech generation failover")}
                 />
               </div>
             </div>

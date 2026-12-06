@@ -84,6 +84,8 @@ const BARE: Record<string, string> = {
  * ("sur la dernière exécution" with no run).
  */
 const NEVER_ZERO: Record<string, string> = {
+  "{count, plural, one {Show the data store behind it} other {Show the # data stores behind it}}":
+    "The evidence toggle of a data context group is drawn only when the group has evidence (CaseDataContext, evidence.length > 0).",
   "{count, plural, one {Every hour} other {Every # hours}}":
     "The outside lens cadence_hours is 1 to 720 (AttackSurfacePass, OrganizationOutsideLensCard).",
   "{count, plural, one {Last # day} other {Last # days}}":

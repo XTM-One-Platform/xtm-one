@@ -104,7 +104,7 @@ async def test_send_chat_message_uses_bot_framework_not_graph():
     assert bf_body["bot"] == {"id": "client-abc"}
     assert bf_body["members"] == [{"id": "user-aad-1"}]
     assert bf_body["tenantId"] == "tenant-123"
-    assert bf_body["activity"]["textFormat"] == "markdown"
+    assert bf_body["activity"]["textFormat"] == "extendedmarkdown"
 
 
 @pytest.mark.asyncio
@@ -153,10 +153,8 @@ async def test_send_group_chat_message_posts_to_conversation_activities():
     )
     activity = call["json"]
     assert activity["from"] == {"id": "client-abc"}
-    assert activity["textFormat"] == "markdown"
-    # markdown_to_teams_text downgrades headings (Bot Framework text surface)
-    assert "## Update" not in activity["text"]
-    assert "**Update**" in activity["text"]
+    assert activity["textFormat"] == "extendedmarkdown"
+    assert "## Update" in activity["text"]
 
 
 @pytest.mark.asyncio
@@ -353,7 +351,7 @@ async def test_edit_group_chat_message_puts_activity():
         "/v3/conversations/19:groupchat@thread.v2/activities/act-1"
     )
     activity = call["json"]
-    assert activity["textFormat"] == "markdown"
+    assert activity["textFormat"] == "extendedmarkdown"
     assert "[https://example.com](https://example.com)" in activity["text"]
     assert "`https://example.com`" not in activity["text"]
 

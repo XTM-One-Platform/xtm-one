@@ -1,0 +1,417 @@
+{
+  "version": 2,
+  "title": "OVHcloud AI Endpoints - Models and prices",
+  "description": "The OVHcloud AI Endpoints models: chat and embedding models, vendors, context windows, output caps and USD prices per million tokens.",
+  "dataSources": {
+    "available": {
+      "type": "integration",
+      "name": "Models",
+      "options": {
+        "tool": "ovhcloud_ai_endpoints_list_models",
+        "arguments": {},
+        "shape": "number",
+        "refresh": "1h",
+        "path": "total_models"
+      }
+    },
+    "embedding_count": {
+      "type": "integration",
+      "name": "Embedding models",
+      "options": {
+        "tool": "ovhcloud_ai_endpoints_list_models",
+        "arguments": {},
+        "shape": "number",
+        "refresh": "1h",
+        "path": "embedding_models"
+      }
+    },
+    "chat_count": {
+      "type": "integration",
+      "name": "Chat models",
+      "options": {
+        "tool": "ovhcloud_ai_endpoints_list_models",
+        "arguments": {},
+        "shape": "number",
+        "refresh": "1h",
+        "path": "chat_models"
+      }
+    },
+    "lowest_input": {
+      "type": "integration",
+      "name": "Lowest input price per million tokens",
+      "options": {
+        "tool": "ovhcloud_ai_endpoints_list_models",
+        "arguments": {},
+        "shape": "number",
+        "refresh": "1h",
+        "path": "lowest_input_per_million"
+      }
+    },
+    "largest_context": {
+      "type": "integration",
+      "name": "Largest context window",
+      "options": {
+        "tool": "ovhcloud_ai_endpoints_list_models",
+        "arguments": {},
+        "shape": "number",
+        "refresh": "1h",
+        "path": "largest_context_window"
+      }
+    },
+    "kinds": {
+      "type": "integration",
+      "name": "Models per kind",
+      "options": {
+        "tool": "ovhcloud_ai_endpoints_list_models",
+        "arguments": {},
+        "shape": "distribution",
+        "refresh": "1h",
+        "path": "kinds"
+      }
+    },
+    "context_windows": {
+      "type": "integration",
+      "name": "Context window per model",
+      "options": {
+        "tool": "ovhcloud_ai_endpoints_list_models",
+        "arguments": {},
+        "shape": "distribution",
+        "refresh": "1h",
+        "path": "context_windows"
+      }
+    },
+    "max_output": {
+      "type": "integration",
+      "name": "Output cap per model",
+      "options": {
+        "tool": "ovhcloud_ai_endpoints_list_models",
+        "arguments": {},
+        "shape": "distribution",
+        "refresh": "1h",
+        "path": "max_output_tokens"
+      }
+    },
+    "input_prices": {
+      "type": "integration",
+      "name": "Input price per model",
+      "options": {
+        "tool": "ovhcloud_ai_endpoints_list_models",
+        "arguments": {},
+        "shape": "distribution",
+        "refresh": "1h",
+        "path": "input_prices"
+      }
+    },
+    "output_prices": {
+      "type": "integration",
+      "name": "Output price per model",
+      "options": {
+        "tool": "ovhcloud_ai_endpoints_list_models",
+        "arguments": {},
+        "shape": "distribution",
+        "refresh": "1h",
+        "path": "output_prices"
+      }
+    },
+    "vendors": {
+      "type": "integration",
+      "name": "Models per vendor",
+      "options": {
+        "tool": "ovhcloud_ai_endpoints_list_models",
+        "arguments": {},
+        "shape": "distribution",
+        "refresh": "1h",
+        "path": "vendors"
+      }
+    },
+    "catalog": {
+      "type": "integration",
+      "name": "Model catalog",
+      "options": {
+        "tool": "ovhcloud_ai_endpoints_list_models",
+        "arguments": {},
+        "shape": "rows",
+        "refresh": "1h"
+      }
+    }
+  },
+  "visualizations": {
+    "kpi_available": {
+      "type": "xtm.singlevalue",
+      "title": "Models",
+      "dataSources": {
+        "primary": "available"
+      },
+      "options": {},
+      "description": "Models OVHcloud AI Endpoints lists now: chat, embedding, speech and image models."
+    },
+    "kpi_embedding": {
+      "type": "xtm.singlevalue",
+      "title": "Embedding models",
+      "dataSources": {
+        "primary": "embedding_count"
+      },
+      "options": {},
+      "description": "Models that read text and write none: Settings > AI Models offers them for embeddings."
+    },
+    "kpi_chat": {
+      "type": "xtm.singlevalue",
+      "title": "Chat models",
+      "dataSources": {
+        "primary": "chat_count"
+      },
+      "options": {},
+      "description": "Models that write text: the platform provider offers them to the chat and the agents."
+    },
+    "kpi_lowest_input": {
+      "type": "xtm.singlevalue",
+      "title": "Lowest input price / 1M tokens",
+      "dataSources": {
+        "primary": "lowest_input"
+      },
+      "options": {
+        "unit": "$",
+        "unitPosition": "before",
+        "numberPrecision": 3,
+        "shouldUseThousandSeparators": true
+      }
+    },
+    "kpi_context": {
+      "type": "xtm.singlevalue",
+      "title": "Largest context window",
+      "dataSources": {
+        "primary": "largest_context"
+      },
+      "options": {
+        "shouldAbbreviateValue": true
+      },
+      "description": "Tokens of input the largest model reads in one call."
+    },
+    "chart_kinds": {
+      "type": "xtm.pie",
+      "title": "Models per kind",
+      "dataSources": {
+        "primary": "kinds"
+      },
+      "options": {
+        "showDonutHole": true
+      }
+    },
+    "chart_context": {
+      "type": "xtm.bar",
+      "title": "Context window per model (tokens)",
+      "dataSources": {
+        "primary": "context_windows"
+      },
+      "options": {
+        "legendDisplay": "off"
+      }
+    },
+    "chart_output": {
+      "type": "xtm.bar",
+      "title": "Output cap per model (tokens)",
+      "description": "Chat models only: the most tokens one answer may hold.",
+      "dataSources": {
+        "primary": "max_output"
+      },
+      "options": {
+        "legendDisplay": "off"
+      }
+    },
+    "chart_input_prices": {
+      "type": "xtm.column",
+      "title": "Input price per model (USD / 1M tokens)",
+      "dataSources": {
+        "primary": "input_prices"
+      },
+      "options": {
+        "legendDisplay": "off"
+      }
+    },
+    "chart_output_prices": {
+      "type": "xtm.column",
+      "title": "Output price per model (USD / 1M tokens)",
+      "description": "Chat models only.",
+      "dataSources": {
+        "primary": "output_prices"
+      },
+      "options": {
+        "legendDisplay": "off"
+      }
+    },
+    "table_catalog": {
+      "type": "xtm.table",
+      "title": "Model catalog",
+      "description": "Every model with its vendor, kind, limits, prices and the date OVHcloud added it.",
+      "dataSources": {
+        "primary": "catalog"
+      },
+      "options": {}
+    },
+    "chart_vendors": {
+      "type": "xtm.pie",
+      "title": "Models per vendor",
+      "dataSources": {
+        "primary": "vendors"
+      },
+      "options": {
+        "showDonutHole": true
+      }
+    }
+  },
+  "layout": {
+    "tabs": {
+      "items": [
+        {
+          "layoutId": "overview",
+          "label": "Overview"
+        },
+        {
+          "layoutId": "prices",
+          "label": "Prices"
+        },
+        {
+          "layoutId": "catalog",
+          "label": "Catalog"
+        }
+      ]
+    },
+    "layoutDefinitions": {
+      "overview": {
+        "type": "grid",
+        "structure": [
+          {
+            "item": "kpi_available",
+            "type": "block",
+            "position": {
+              "x": 0,
+              "y": 0,
+              "w": 3,
+              "h": 4
+            }
+          },
+          {
+            "item": "kpi_embedding",
+            "type": "block",
+            "position": {
+              "x": 3,
+              "y": 0,
+              "w": 3,
+              "h": 4
+            }
+          },
+          {
+            "item": "kpi_chat",
+            "type": "block",
+            "position": {
+              "x": 6,
+              "y": 0,
+              "w": 3,
+              "h": 4
+            }
+          },
+          {
+            "item": "kpi_context",
+            "type": "block",
+            "position": {
+              "x": 9,
+              "y": 0,
+              "w": 3,
+              "h": 4
+            }
+          },
+          {
+            "item": "chart_kinds",
+            "type": "block",
+            "position": {
+              "x": 0,
+              "y": 4,
+              "w": 4,
+              "h": 8
+            }
+          },
+          {
+            "item": "chart_context",
+            "type": "block",
+            "position": {
+              "x": 4,
+              "y": 4,
+              "w": 8,
+              "h": 8
+            }
+          },
+          {
+            "item": "chart_output",
+            "type": "block",
+            "position": {
+              "x": 4,
+              "y": 12,
+              "w": 8,
+              "h": 7
+            }
+          },
+          {
+            "item": "chart_vendors",
+            "type": "block",
+            "position": {
+              "x": 0,
+              "y": 12,
+              "w": 4,
+              "h": 7
+            }
+          }
+        ]
+      },
+      "prices": {
+        "type": "grid",
+        "structure": [
+          {
+            "item": "kpi_lowest_input",
+            "type": "block",
+            "position": {
+              "x": 0,
+              "y": 0,
+              "w": 4,
+              "h": 4
+            }
+          },
+          {
+            "item": "chart_input_prices",
+            "type": "block",
+            "position": {
+              "x": 0,
+              "y": 4,
+              "w": 6,
+              "h": 8
+            }
+          },
+          {
+            "item": "chart_output_prices",
+            "type": "block",
+            "position": {
+              "x": 6,
+              "y": 4,
+              "w": 6,
+              "h": 8
+            }
+          }
+        ]
+      },
+      "catalog": {
+        "type": "grid",
+        "structure": [
+          {
+            "item": "table_catalog",
+            "type": "block",
+            "position": {
+              "x": 0,
+              "y": 0,
+              "w": 12,
+              "h": 10
+            }
+          }
+        ]
+      }
+    }
+  }
+}

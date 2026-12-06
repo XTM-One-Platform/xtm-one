@@ -195,6 +195,19 @@ async def _attack_surface(_deadline: float) -> None:
             logger.info("CTEM attack surface pass: %s", counts)
 
 
+async def _wiz_findings(deadline: float) -> None:
+    """#3925 S3b: Wiz vulnerability findings read on a schedule, off until its source is switched on; batched to the deadline."""
+    from app.core.database import async_session
+    from app.services import ctem_wiz_findings
+
+    if await _paused():
+        return
+    async with async_session() as db:
+        counts = await ctem_wiz_findings.scheduled_pass(db, deadline=deadline)
+        if counts:
+            logger.info("CTEM Wiz findings pass: %s", counts)
+
+
 async def _evidence_health(_deadline: float) -> None:
     """CTEM-28: evidence decay and blind spots from OpenCRQ, opt-in, its own cadence."""
     from app.core.database import async_session
@@ -249,6 +262,46 @@ async def _refused_signal_replay(_deadline: float) -> None:
     await ctem_signal_refused.replay(key=ctem_signal_refused.MANUAL_KEY)
 
 
+async def _scanner_sync(deadline: float) -> None:
+    """#3927: each vulnerability scanner's daily export, started detached (the export outlives the budget).
+
+    #3976: the daily cryptographic inventory reads of Wiz and CrowdStrike start on the same tick.
+    #3927 slice 3: so does the daily Entra ID Protection read of risky accounts.
+    """
+    from app.services import ctem_crypto_sync, ctem_identity_risk, ctem_scanner_findings
+
+    if await _paused():
+        return
+    started = await ctem_scanner_findings.scheduled_pass(deadline)
+    if started:
+        logger.info("CTEM scanner sync started: %s", started)
+    crypto = await ctem_crypto_sync.scheduled_pass(deadline)
+    if crypto:
+        logger.info("CTEM crypto sync started: %s", crypto)
+    if await ctem_identity_risk.scheduled_pass(deadline):
+        logger.info("CTEM Entra ID Protection sync started")
+
+
+async def _okta_risk(deadline: float) -> None:
+    """#3929: the hourly Okta System Log read of identities at risk, started detached, off until included."""
+    from app.services import ctem_okta_risk_events
+
+    if await _paused():
+        return
+    if await ctem_okta_risk_events.scheduled_pass(deadline):
+        logger.info("CTEM Okta risk sync started")
+
+
+async def _snyk_issues(deadline: float) -> None:
+    """#3929: the 6-hourly Snyk open issues read, started detached, off until included."""
+    from app.services import ctem_snyk_issues
+
+    if await _paused():
+        return
+    if await ctem_snyk_issues.scheduled_pass(deadline):
+        logger.info("CTEM Snyk issues sync started")
+
+
 #: The passes, in the order the tick ran them before #2774 (#2821: the refused-signal replay first).
 PASSES: tuple[tuple[str, Pass], ...] = (
     ("refused-signal replay", _refused_signal_replay),
@@ -260,9 +313,13 @@ PASSES: tuple[tuple[str, Pass], ...] = (
     ("case sweep", _case_sweep),
     ("cases recompute", _cases_refresh),
     ("attack surface", _attack_surface),
+    ("wiz findings", _wiz_findings),
     ("evidence health", _evidence_health),
     ("inventory evaluation", _inventory_evaluation),
     ("ticketing sync", _ticketing_sync),
+    ("scanner sync", _scanner_sync),
+    ("okta risk events", _okta_risk),
+    ("snyk issues", _snyk_issues),
 )
 
 

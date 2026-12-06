@@ -59,14 +59,72 @@ logger = logging.getLogger(__name__)
 
 Section = Literal["assets", "asset_groups", "software", "primary_assets", "pirs"]
 Source = Literal[
-    "openaev", "opencti", "opencrq", "intune", "defender", "tanium", "crowdstrike", "servicenow", "github", "gitlab"
+    "openaev",
+    "opencti",
+    "opencrq",
+    "intune",
+    "defender",
+    "tanium",
+    "crowdstrike",
+    "servicenow",
+    "github",
+    "gitlab",
+    "wiz",
+    "aws",
+    "azure",
+    "runzero",
+    "gcp",
+    "tenable",
+    "qualys",
+    "rapid7",
+    "kubernetes",
+    "entra",
 ]
 
 #: section -> the platforms that can feed it, in the order the dialog lists them.
 SECTION_SOURCES: dict[str, tuple[str, ...]] = {
-    "assets": ("openaev", "opencti", "intune", "defender", "tanium", "crowdstrike", "servicenow", "github", "gitlab"),
-    # #1556: Intune (Entra device groups), Tanium computer groups, Falcon host groups, ServiceNow services.
-    "asset_groups": ("openaev", "intune", "tanium", "crowdstrike", "servicenow"),
+    "assets": (
+        "openaev",
+        "opencti",
+        "intune",
+        "defender",
+        "tanium",
+        "crowdstrike",
+        "servicenow",
+        "github",
+        "gitlab",
+        "wiz",
+        "aws",
+        "azure",
+        # #3929: runZero asset discovery (unmanaged hosts, network gear, OT).
+        "runzero",
+        "gcp",
+        "tenable",
+        "qualys",
+        "rapid7",
+        # #3928 S3: the cluster, its nodes, workloads and images.
+        "kubernetes",
+        # #3928 S4: the privileged users, service principals, app registrations and groups of the tenant.
+        "entra",
+    ),
+    # #1556: Intune (Entra device groups), Tanium computer groups, Falcon host groups, ServiceNow services;
+    # #3925: Wiz projects; #3928: the AWS account, the Azure subscriptions, the Google Cloud projects, Tenable, Qualys and
+    # InsightVM tags, the Kubernetes namespaces.
+    "asset_groups": (
+        "openaev",
+        "intune",
+        "tanium",
+        "crowdstrike",
+        "servicenow",
+        "wiz",
+        "aws",
+        "azure",
+        "gcp",
+        "tenable",
+        "qualys",
+        "rapid7",
+        "kubernetes",
+    ),
     "software": ("openaev",),
     "primary_assets": ("opencrq",),
     "pirs": ("opencti",),
@@ -106,11 +164,38 @@ SOURCE_FILTERS: dict[tuple[str, str], tuple[str, ...]] = {
     # Code sources: repositories as source_code assets, their SBOM as software.
     ("assets", "github"): ("organizations", "include_archived", "include_forks", "skip_dependencies"),
     ("assets", "gitlab"): ("groups", "include_archived", "include_forks", "skip_dependencies"),
+    # Cloud workloads from the Wiz Security Graph (#3925), their technologies as software.
+    ("assets", "wiz"): ("entity_type", "cloud_platform", "subscription", "project", "skip_software"),
+    # AWS native resources (#3928): EC2, RDS, ELB, Lambda, EKS and S3 in the picked regions.
+    ("assets", "aws"): ("resource_type", "regions"),
+    # Azure native resources (#3928): Resource Graph over the reachable subscriptions.
+    ("assets", "azure"): ("azure_type", "subscriptions"),
+    # runZero discovered assets (#3929): the console's search syntax and a last-seen window.
+    ("assets", "runzero"): ("search", "last_seen_days"),
+    # Google Cloud native resources (#3928): Cloud Asset Inventory under the integration's scope.
+    ("assets", "gcp"): ("gcp_type", "asset_query"),
+    # Vulnerability scanner asset lists (#3928 S2): what the scanner sees, with or without its agent.
+    ("assets", "tenable"): ("scan_coverage", "last_seen_days", "skip_software"),
+    # Qualys host list and InsightVM assets (#3928 S2b): no installed software in either list.
+    ("assets", "qualys"): ("scan_coverage", "last_seen_days"),
+    ("assets", "rapid7"): ("scan_coverage", "last_seen_days"),
+    # Kubernetes (#3928 S3): resource types, namespaces, and the workload images as software.
+    ("assets", "kubernetes"): ("k8s_type", "namespaces", "skip_software"),
+    # Entra ID identities (#3928 S4): the kinds, every user (not only the privileged ones), disabled accounts.
+    ("assets", "entra"): ("entra_type", "include_all_users", "include_disabled"),
     ("asset_groups", "openaev"): ("tags", "search"),
     ("asset_groups", "intune"): ("search",),
     ("asset_groups", "tanium"): ("search",),
     ("asset_groups", "crowdstrike"): ("search",),
     ("asset_groups", "servicenow"): ("search",),
+    ("asset_groups", "wiz"): ("search",),
+    ("asset_groups", "aws"): ("search",),
+    ("asset_groups", "azure"): ("search",),
+    ("asset_groups", "gcp"): ("search",),
+    ("asset_groups", "tenable"): ("search",),
+    ("asset_groups", "qualys"): ("search",),
+    ("asset_groups", "rapid7"): ("search",),
+    ("asset_groups", "kubernetes"): ("search",),
     ("software", "openaev"): ("type",),
     # link_supporting_assets (#1591, on unless "false") is read by the link import, not by the preview;
     # listed so the add and edit dialogs of the Inventory source show its switch (#1754).
@@ -149,8 +234,10 @@ OPENAEV_PLATFORMS: tuple[str, ...] = (
     "Internal",
     "Unknown",
 )
-#: Entities read at most per import (the source's own count is still reported).
-MAX_ROWS = 1000
+#: The limit an import passes its source readers: none (#3923). Every reader pages its source (200 to
+#: 1,000 rows a request) until the last page, so any estate size is read; the bound only keeps the
+#: readers' ``limit`` contract.
+READ_ALL = 1 << 62
 #: Rows of the preview sample.
 SAMPLE_SIZE = 20
 #: OpenCRQ criticality, lowest first; a threshold keeps it and everything above.
@@ -186,7 +273,7 @@ class ReadResult:
     #: The source's own count of matching entities (``totalElements``, ``globalCount``); ``None`` unknown.
     total: int | None = None
     error: str | None = None
-    #: True when the source holds more matching entities than :data:`MAX_ROWS`.
+    #: True when a reader stopped before the source's last page (kept for the readers' contract).
     truncated: bool = False
     #: Rows that took the batch type because the source gave them none (OpenCTI Systems without a category).
     batch_typed: int = 0
@@ -198,7 +285,8 @@ class ReadResult:
     software_unread: set[str] = field(default_factory=set)
     #: Why the software read failed (devices still sync): said in the run status, never a silent zero.
     software_error: str = ""
-    #: GitLab dependency vulnerabilities per project read whole (#1331), recorded as CTEM signals at save.
+    #: GitLab dependency vulnerabilities per project (#1331) or Defender vulnerabilities per device (#3927)
+    #: read whole, recorded as CTEM signals at save.
     findings: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     #: Name and identity key per repository id (#1331, slice 4): the asset a dependency match lands on.
     repositories: dict[str, dict[str, str]] = field(default_factory=dict)
@@ -1044,6 +1132,73 @@ async def source_statuses(db: AsyncSession, *, user_id: uuid.UUID) -> dict[str, 
             logger.warning("Organization import: %s status unreadable: %s", source, format_exception_message(exc))
             available, reason, code = False, "unreadable", ""
         statuses[source] = SourceStatus(source=source, available=available, reason=reason, reason_code=code)
+    from app.services import organization_context_wiz as wiz
+
+    try:
+        available, reason, code = await wiz.connection_status(db, str(user_id))
+    except Exception as exc:
+        logger.warning("Organization import: wiz status unreadable: %s", format_exception_message(exc))
+        available, reason, code = False, "unreadable", ""
+    statuses[wiz.WIZ] = SourceStatus(source=wiz.WIZ, available=available, reason=reason, reason_code=code)
+    from app.services import organization_context_aws as aws
+
+    try:
+        available, reason, code = await aws.connection_status(db, str(user_id))
+    except Exception as exc:
+        logger.warning("Organization import: aws status unreadable: %s", format_exception_message(exc))
+        available, reason, code = False, "unreadable", ""
+    statuses[aws.AWS] = SourceStatus(source=aws.AWS, available=available, reason=reason, reason_code=code)
+    from app.services import organization_context_azure as azure
+
+    try:
+        available, reason, code = await azure.connection_status(db, str(user_id))
+    except Exception as exc:
+        logger.warning("Organization import: azure status unreadable: %s", format_exception_message(exc))
+        available, reason, code = False, "unreadable", ""
+    statuses[azure.AZURE] = SourceStatus(source=azure.AZURE, available=available, reason=reason, reason_code=code)
+    from app.services import organization_context_runzero as runzero
+
+    try:
+        available, reason, code = await runzero.connection_status(db, str(user_id))
+    except Exception as exc:
+        logger.warning("Organization import: runzero status unreadable: %s", format_exception_message(exc))
+        available, reason, code = False, "unreadable", ""
+    statuses[runzero.RUNZERO] = SourceStatus(
+        source=runzero.RUNZERO, available=available, reason=reason, reason_code=code
+    )
+    from app.services import organization_context_gcp as gcp
+
+    try:
+        available, reason, code = await gcp.connection_status(db, str(user_id))
+    except Exception as exc:
+        logger.warning("Organization import: gcp status unreadable: %s", format_exception_message(exc))
+        available, reason, code = False, "unreadable", ""
+    statuses[gcp.GCP] = SourceStatus(source=gcp.GCP, available=available, reason=reason, reason_code=code)
+    from app.services import organization_context_scanners as scanners
+
+    for source in scanners.SOURCES:
+        try:
+            available, reason, code = await scanners.connection_status(db, str(user_id), source)
+        except Exception as exc:
+            logger.warning("Organization import: %s status unreadable: %s", source, format_exception_message(exc))
+            available, reason, code = False, "unreadable", ""
+        statuses[source] = SourceStatus(source=source, available=available, reason=reason, reason_code=code)
+    from app.services import organization_context_kubernetes as k8s
+
+    try:
+        available, reason, code = await k8s.connection_status(db, str(user_id))
+    except Exception as exc:
+        logger.warning("Organization import: kubernetes status unreadable: %s", format_exception_message(exc))
+        available, reason, code = False, "unreadable", ""
+    statuses[k8s.KUBERNETES] = SourceStatus(source=k8s.KUBERNETES, available=available, reason=reason, reason_code=code)
+    from app.services import organization_context_entra as entra
+
+    try:
+        available, reason, code = await entra.connection_status(db, str(user_id))
+    except Exception as exc:
+        logger.warning("Organization import: entra status unreadable: %s", format_exception_message(exc))
+        available, reason, code = False, "unreadable", ""
+    statuses[entra.ENTRA] = SourceStatus(source=entra.ENTRA, available=available, reason=reason, reason_code=code)
     return statuses
 
 
@@ -1055,7 +1210,7 @@ async def _openaev_search(
     result = ReadResult()
     page = 0
     items: list[dict[str, Any]] = []
-    while len(items) < MAX_ROWS:
+    while len(items) < READ_ALL:
         resp, err = await _api(
             base_url,
             headers,
@@ -1076,8 +1231,8 @@ async def _openaev_search(
         if len(content) < 200 or (result.total is not None and len(items) >= result.total):
             break
         page += 1
-    result.truncated = result.total is not None and result.total > MAX_ROWS
-    result.rows = items[:MAX_ROWS]
+    result.truncated = result.total is not None and result.total > READ_ALL
+    result.rows = items[:READ_ALL]
     return result
 
 
@@ -1121,8 +1276,8 @@ async def _openaev_inventory(
         if str(r.get("asset_type") or "").strip().lower() not in _OPENAEV_TYPES_READ_ELSEWHERE
         and str(r.get("asset_id") or "") not in seen
     ]
-    read.rows = (read.rows + others)[:MAX_ROWS]
-    read.truncated = read.truncated or rest.truncated or (bool(others) and len(read.rows) >= MAX_ROWS)
+    read.rows = (read.rows + others)[:READ_ALL]
+    read.truncated = read.truncated or rest.truncated or (bool(others) and len(read.rows) >= READ_ALL)
     if read.total is not None:
         read.total += len(others)
     return read
@@ -1159,6 +1314,30 @@ async def _openaev_group_members(
     return list(dict.fromkeys(m for ids in by_group.values() for m in ids)), None
 
 
+async def _openaev_group_memberships(base_url: str, headers: dict[str, Any], read: ReadResult) -> None:
+    """Carry every OpenAEV group's members on an assets read, so the records it creates join their groups (#4028).
+
+    The ``asset_groups`` sync binds a member to the OpenAEV record holding its id; a record the
+    ``assets`` sync creates after it (a later run, a host OpenAEV re-created) stayed out of its
+    groups until the next groups run. The assets read answers the members too, and
+    :func:`apply_record_import` writes them once its records exist, whatever the order of the two
+    syncs. Only the groups already in the inventory are touched (:func:`sync_group_members` keys on
+    them). A failed member read keeps the stored memberships and never fails the assets sync.
+    """
+    groups = await _openaev_search(base_url, headers, "/api/asset_groups/search", None)
+    ids = [str(g.get("asset_group_id") or "") for g in groups.rows if isinstance(g, dict)]
+    ids = [i for i in ids if i]
+    if groups.error or groups.truncated or not ids:
+        if groups.error:
+            logger.warning("OpenAEV assets import: group memberships not read: %s", groups.error)
+        return
+    members, err = await _openaev_members_by_group(base_url, headers, ids)
+    if err:
+        logger.warning("OpenAEV assets import: group memberships not read: %s", err)
+        return
+    read.members, read.members_source = members, "openaev"
+
+
 async def _read_openaev(
     db: AsyncSession, user_id: str, section: str, filters: dict[str, Any], batch_type: str
 ) -> ReadResult:
@@ -1185,7 +1364,10 @@ async def _read_openaev(
             endpoints_only=bool(_values(filters, "platform")),
         )
         read.rows = [r for r in (openaev_asset(a, batch_type) for a in read.rows) if r]
-        if read.error or not _reads_ai_targets(filters, batch_type):
+        if read.error:
+            return read
+        await _openaev_group_memberships(base_url, headers, read)
+        if not _reads_ai_targets(filters, batch_type):
             return read
         # #1501: OpenAEV's AI targets are assets too; an assets sync keeps them (and never drops them as gone).
         targets = await _openaev_search(
@@ -1320,7 +1502,7 @@ async def _read_opencti(
         query = opencti_systems_query(taxonomy)
         variables: dict[str, Any] = {"first": 200, "after": None, "filters": opencti_filter_group(filters)}
         nodes: list[dict[str, Any]] = []
-        while len(nodes) < MAX_ROWS:
+        while len(nodes) < READ_ALL:
             data, err = await _graphql(client, base_url, headers, query, variables)
             if err:
                 return ReadResult(error=f"OpenCTI: {err}")
@@ -1332,9 +1514,9 @@ async def _read_opencti(
             if not info.get("hasNextPage") or not info.get("endCursor"):
                 break
             variables["after"] = info["endCursor"]
-    result.truncated = result.total is not None and result.total > MAX_ROWS
-    result.rows = [r for r in (opencti_system(n, batch_type) for n in nodes[:MAX_ROWS]) if r]
-    result.batch_typed = sum(1 for n in nodes[:MAX_ROWS] if not opencti_system_has_type(n))
+    result.truncated = result.total is not None and result.total > READ_ALL
+    result.rows = [r for r in (opencti_system(n, batch_type) for n in nodes[:READ_ALL]) if r]
+    result.batch_typed = sum(1 for n in nodes[:READ_ALL] if not opencti_system_has_type(n))
     return result
 
 
@@ -1375,7 +1557,7 @@ async def _read_microsoft(db: AsyncSession, user_id: str, source: str, filters: 
     if not token:
         return ReadResult(error=f"{source}: {reason}")
     reader = microsoft.read_intune if source == microsoft.INTUNE else microsoft.read_defender
-    read = await reader(token, filters, limit=MAX_ROWS)
+    read = await reader(token, filters, limit=READ_ALL)
     result = ReadResult(total=read.total, truncated=read.truncated, error=read.error)
     if read.error:
         return result
@@ -1389,6 +1571,8 @@ async def _read_microsoft(db: AsyncSession, user_id: str, source: str, filters: 
     result.software_rows = sum(len(v) for v in result.software.values())
     result.software_unread = {k for k in read.software_unread if k in kept}
     result.software_error = read.software_error if result.software_unread else ""
+    # #3927: Defender vulnerabilities per device kept, recorded as CTEM signals at save.
+    result.findings = {k: v for k, v in getattr(read, "findings", {}).items() if k in kept}
     return result
 
 
@@ -1399,7 +1583,7 @@ async def _read_endpoint(db: AsyncSession, user_id: str, source: str, filters: d
     token, reason = await endpoints.credential(db, user_id, source)
     if not token:
         return ReadResult(error=f"{source}: {reason}")
-    read = await endpoints.READERS[source](token, filters, limit=MAX_ROWS)
+    read = await endpoints.READERS[source](token, filters, limit=READ_ALL)
     result = ReadResult(total=read.total, truncated=read.truncated, error=read.error)
     if read.error:
         return result
@@ -1414,11 +1598,181 @@ async def _read_endpoint(db: AsyncSession, user_id: str, source: str, filters: d
     return result
 
 
+async def _read_runzero(db: AsyncSession, user_id: str, filters: dict[str, Any]) -> ReadResult:
+    """Discovered assets from runZero (#3929), read-only with the administrator's integration."""
+    from app.services import organization_context_runzero as runzero
+
+    token, reason = await runzero.credential(db, user_id)
+    if not token:
+        return ReadResult(error=f"{runzero.RUNZERO}: {reason}")
+    read = await runzero.read_assets(token, filters, limit=READ_ALL)
+    result = ReadResult(total=read.total, truncated=read.truncated, error=read.error)
+    if read.error:
+        return result
+    for row in read.rows:
+        try:
+            result.rows.append(AssetEntry.model_validate(row))
+        except ValueError as exc:  # one bad asset never stops the others
+            logger.info("Organization import: runzero asset %s refused: %s", row.get("external_id"), exc)
+    return result
+
+
+async def _read_wiz(db: AsyncSession, user_id: str, filters: dict[str, Any]) -> ReadResult:
+    """Cloud workloads and their technologies from the Wiz Security Graph (#3925), read-only."""
+    from app.services import organization_context_wiz as wiz
+
+    token, reason = await wiz.credential(db, user_id)
+    if not token:
+        return ReadResult(error=f"{wiz.WIZ}: {reason}")
+    read = await wiz.read_assets(token, filters, limit=READ_ALL)
+    result = ReadResult(total=read.total, truncated=read.truncated, error=read.error)
+    if read.error:
+        return result
+    for row in read.rows:
+        try:
+            result.rows.append(AssetEntry.model_validate(row))
+        except ValueError as exc:  # one bad resource never stops the others
+            logger.info("Organization import: wiz resource %s refused: %s", row.get("external_id"), exc)
+    kept = {r.external_id for r in result.rows}
+    result.software = {k: v for k, v in read.software.items() if k in kept}
+    result.software_rows = sum(len(v) for v in result.software.values())
+    return result
+
+
+async def _read_aws(db: AsyncSession, user_id: str, filters: dict[str, Any]) -> ReadResult:
+    """AWS native cloud resources (EC2, RDS, ELB, Lambda, EKS, S3) and their software (#3928), read-only."""
+    from app.services import organization_context_aws as aws
+
+    token, reason = await aws.credential(db, user_id)
+    if not token:
+        return ReadResult(error=f"{aws.AWS}: {reason}")
+    read = await aws.read_assets(token, filters, limit=READ_ALL)
+    result = ReadResult(total=read.total, truncated=read.truncated, error=read.error)
+    if read.error:
+        return result
+    for row in read.rows:
+        try:
+            result.rows.append(AssetEntry.model_validate(row))
+        except ValueError as exc:  # one bad resource never stops the others
+            logger.info("Organization import: aws resource %s refused: %s", row.get("external_id"), exc)
+    kept = {r.external_id for r in result.rows}
+    result.software = {k: v for k, v in read.software.items() if k in kept}
+    result.software_rows = sum(len(v) for v in result.software.values())
+    return result
+
+
+async def _read_azure(db: AsyncSession, user_id: str, filters: dict[str, Any]) -> ReadResult:
+    """Azure native cloud resources through Resource Graph and their software (#3928), read-only."""
+    from app.services import organization_context_azure as azure
+
+    token, reason = await azure.credential(db, user_id)
+    if not token:
+        return ReadResult(error=f"{azure.AZURE}: {reason}")
+    read = await azure.read_assets(token, filters, limit=READ_ALL)
+    result = ReadResult(total=read.total, truncated=read.truncated, error=read.error)
+    if read.error:
+        return result
+    for row in read.rows:
+        try:
+            result.rows.append(AssetEntry.model_validate(row))
+        except ValueError as exc:  # one bad resource never stops the others
+            logger.info("Organization import: azure resource %s refused: %s", row.get("external_id"), exc)
+    kept = {r.external_id for r in result.rows}
+    result.software = {k: v for k, v in read.software.items() if k in kept}
+    result.software_rows = sum(len(v) for v in result.software.values())
+    return result
+
+
+async def _read_gcp(db: AsyncSession, user_id: str, filters: dict[str, Any]) -> ReadResult:
+    """Google Cloud native resources through Cloud Asset Inventory and their software (#3928), read-only."""
+    from app.services import organization_context_gcp as gcp
+
+    token, reason = await gcp.credential(db, user_id)
+    if not token:
+        return ReadResult(error=f"{gcp.GCP}: {reason}")
+    read = await gcp.read_assets(token, filters, limit=READ_ALL)
+    result = ReadResult(total=read.total, truncated=read.truncated, error=read.error)
+    if read.error:
+        return result
+    for row in read.rows:
+        try:
+            result.rows.append(AssetEntry.model_validate(row))
+        except ValueError as exc:  # one bad resource never stops the others
+            logger.info("Organization import: gcp resource %s refused: %s", row.get("external_id"), exc)
+    kept = {r.external_id for r in result.rows}
+    result.software = {k: v for k, v in read.software.items() if k in kept}
+    result.software_rows = sum(len(v) for v in result.software.values())
+    return result
+
+
+async def _read_scanner(db: AsyncSession, user_id: str, source: str, filters: dict[str, Any]) -> ReadResult:
+    """The assets a vulnerability scanner sees and their installed software (#3928 S2), read-only."""
+    from app.services import organization_context_scanners as scanners
+
+    token, reason = await scanners.credential(db, user_id, source)
+    if not token:
+        return ReadResult(error=f"{source}: {reason}")
+    read = await scanners.read_assets(token, filters, limit=READ_ALL, source=source)
+    result = ReadResult(total=read.total, truncated=read.truncated, error=read.error)
+    if read.error:
+        return result
+    for row in read.rows:
+        try:
+            result.rows.append(AssetEntry.model_validate(row))
+        except ValueError as exc:  # one bad asset never stops the others
+            logger.info("Organization import: %s asset %s refused: %s", source, row.get("external_id"), exc)
+    kept = {r.external_id for r in result.rows}
+    result.software = {k: v for k, v in read.software.items() if k in kept}
+    result.software_rows = sum(len(v) for v in result.software.values())
+    return result
+
+
+async def _read_kubernetes(db: AsyncSession, user_id: str, filters: dict[str, Any]) -> ReadResult:
+    """A Kubernetes cluster, its nodes, workloads and images, the images as software (#3928 S3), read-only."""
+    from app.services import organization_context_kubernetes as k8s
+
+    token, reason = await k8s.credential(db, user_id)
+    if not token:
+        return ReadResult(error=f"{k8s.KUBERNETES}: {reason}")
+    read = await k8s.read_assets(token, filters, limit=READ_ALL)
+    result = ReadResult(total=read.total, truncated=read.truncated, error=read.error)
+    if read.error:
+        return result
+    for row in read.rows:
+        try:
+            result.rows.append(AssetEntry.model_validate(row))
+        except ValueError as exc:  # one bad resource never stops the others
+            logger.info("Organization import: kubernetes resource %s refused: %s", row.get("external_id"), exc)
+    kept = {r.external_id for r in result.rows}
+    result.software = {k: v for k, v in read.software.items() if k in kept}
+    result.software_rows = sum(len(v) for v in result.software.values())
+    return result
+
+
+async def _read_entra(db: AsyncSession, user_id: str, filters: dict[str, Any]) -> ReadResult:
+    """The identities of an Entra ID tenant: privileged users, service principals, apps, groups (#3928 S4)."""
+    from app.services import organization_context_entra as entra
+
+    token, reason = await entra.credential(db, user_id)
+    if not token:
+        return ReadResult(error=f"{entra.ENTRA}: {reason}")
+    read = await entra.read_assets(token, filters, limit=READ_ALL)
+    result = ReadResult(total=read.total, truncated=read.truncated, error=read.error)
+    if read.error:
+        return result
+    for row in read.rows:
+        try:
+            result.rows.append(AssetEntry.model_validate(row))
+        except ValueError as exc:  # one bad object never stops the others
+            logger.info("Organization import: entra object %s refused: %s", row.get("external_id"), exc)
+    return result
+
+
 async def _read_groups(db: AsyncSession, user_id: str, source: str, filters: dict[str, Any]) -> ReadResult:
     """Asset groups and their members from Intune, Tanium, CrowdStrike Falcon or ServiceNow (#1556)."""
     from app.services import organization_context_groups as groups
 
-    read = await groups.read_groups(db, user_id, source, filters, limit=MAX_ROWS)
+    read = await groups.read_groups(db, user_id, source, filters, limit=READ_ALL)
     result = ReadResult(total=read.total, truncated=read.truncated, error=read.error)
     if read.error:
         return result
@@ -1441,7 +1795,7 @@ async def _read_code(db: AsyncSession, user_id: str, source: str, filters: dict[
     token, api, reason = await code_sources.access_token(db, user_id, source)
     if not token:
         return ReadResult(error=f"{source}: {reason}")
-    read = await code_sources.read_repositories(source, token, api, filters, limit=MAX_ROWS)
+    read = await code_sources.read_repositories(source, token, api, filters, limit=READ_ALL)
     result = ReadResult(total=read.total, truncated=read.truncated, error=read.error)
     if read.error:
         return result
@@ -1487,7 +1841,8 @@ async def store_endpoint_software(db: AsyncSession, plan: ImportPlan, *, user_id
         # GitLab dependency vulnerabilities (#1331, slice 3): path 3 signals on the repository.
         from app.services import ctem_code_findings
 
-        await ctem_code_findings.record_findings(db, plan.findings, organization_id=primary.id)
+        spec = ctem_code_findings.DEFENDER_TVM if plan.source == "defender" else ctem_code_findings.GITLAB
+        await ctem_code_findings.record_findings(db, plan.findings, organization_id=primary.id, spec=spec)
     if plan.repositories and user_id:
         # Dependencies matched to OpenCTI vulnerabilities, PURL first (#1331, slice 4).
         from app.services import ctem_dependency_matches
@@ -1521,6 +1876,22 @@ async def read_source(
             return await _read_endpoint(db, str(user_id), source, filters)
         if source in ("github", "gitlab"):
             return await _read_code(db, str(user_id), source, filters)
+        if source == "wiz":
+            return await _read_wiz(db, str(user_id), filters)
+        if source == "aws":
+            return await _read_aws(db, str(user_id), filters)
+        if source == "azure":
+            return await _read_azure(db, str(user_id), filters)
+        if source == "runzero":
+            return await _read_runzero(db, str(user_id), filters)
+        if source == "gcp":
+            return await _read_gcp(db, str(user_id), filters)
+        if source in ("tenable", "qualys", "rapid7"):
+            return await _read_scanner(db, str(user_id), source, filters)
+        if source == "kubernetes":
+            return await _read_kubernetes(db, str(user_id), filters)
+        if source == "entra":
+            return await _read_entra(db, str(user_id), filters)
         return await _read_opencrq(db, str(user_id), filters)
     except Exception as exc:  # a platform that fails is reported, never guessed
         logger.warning("Organization import: %s unreadable: %s", source, format_exception_message(exc))
@@ -1749,6 +2120,54 @@ def _endpoint_options(source: str) -> FilterOptions:
     return FilterOptions(options={key: [_option(v) for v in values] for key, values in FILTER_VALUES[source].items()})
 
 
+def _wiz_options() -> FilterOptions:
+    from app.services.organization_context_wiz import FILTER_VALUES
+
+    return FilterOptions(options={key: [_option(v) for v in values] for key, values in FILTER_VALUES.items()})
+
+
+def _aws_options() -> FilterOptions:
+    from app.services.organization_context_aws import FILTER_VALUES
+
+    return FilterOptions(options={key: [_option(v) for v in values] for key, values in FILTER_VALUES.items()})
+
+
+def _azure_options() -> FilterOptions:
+    from app.services.organization_context_azure import FILTER_VALUES
+
+    return FilterOptions(options={key: [_option(v) for v in values] for key, values in FILTER_VALUES.items()})
+
+
+def _runzero_options() -> FilterOptions:
+    from app.services.organization_context_runzero import FILTER_VALUES
+
+    return FilterOptions(options={key: [_option(v) for v in values] for key, values in FILTER_VALUES.items()})
+
+
+def _gcp_options() -> FilterOptions:
+    from app.services.organization_context_gcp import FILTER_VALUES
+
+    return FilterOptions(options={key: [_option(v) for v in values] for key, values in FILTER_VALUES.items()})
+
+
+def _scanner_options(source: str) -> FilterOptions:
+    from app.services.organization_context_scanners import FILTER_VALUES
+
+    return FilterOptions(options={key: [_option(v) for v in values] for key, values in FILTER_VALUES[source].items()})
+
+
+def _kubernetes_options() -> FilterOptions:
+    from app.services.organization_context_kubernetes import FILTER_VALUES
+
+    return FilterOptions(options={key: [_option(v) for v in values] for key, values in FILTER_VALUES.items()})
+
+
+def _entra_options() -> FilterOptions:
+    from app.services.organization_context_entra import FILTER_VALUES
+
+    return FilterOptions(options={key: [_option(v) for v in values] for key, values in FILTER_VALUES.items()})
+
+
 def _microsoft_options(source: str) -> FilterOptions:
     return FilterOptions(
         options={key: [_option(v) for v in values] for key, values in MICROSOFT_FILTER_VALUES[source].items()}
@@ -1772,6 +2191,22 @@ async def filter_options(db: AsyncSession, *, user_id: uuid.UUID, section: str, 
             return _endpoint_options(source)
         if source in ("github", "gitlab"):
             return await _code_options(db, str(user_id), source)
+        if source == "wiz":
+            return _wiz_options()
+        if source == "aws":
+            return _aws_options()
+        if source == "azure":
+            return _azure_options()
+        if source == "runzero":
+            return _runzero_options()
+        if source == "gcp":
+            return _gcp_options()
+        if source in ("tenable", "qualys", "rapid7"):
+            return _scanner_options(source)
+        if source == "kubernetes":
+            return _kubernetes_options()
+        if source == "entra":
+            return _entra_options()
         return await _opencrq_options(db, str(user_id))
     except Exception as exc:  # the dialog still opens: the filters say why they are empty
         logger.warning("Organization import: %s options unreadable: %s", source, format_exception_message(exc))
@@ -1901,8 +2336,11 @@ async def apply_record_import(db: AsyncSession, plan: ImportPlan, *, actor: str)
                 db, plan.organization_id, plan.section, plan.remove_refs, origin=origin, actor=actor
             )
         )
-    if plan.section == "asset_groups" and plan.members and plan.members_source:
+    rows_changed = count
+    if plan.section in RECORD_SECTIONS and plan.members and plan.members_source:
         # #1556: the source's memberships, after its group rows exist; a hand membership is never touched.
+        # #4028: an assets import carries them too, written after its records exist, so a record the
+        # assets sync creates joins its groups in the same run whatever the order of the two syncs.
         synced = await records.sync_group_members(
             db,
             plan.organization_id,
@@ -1912,6 +2350,11 @@ async def apply_record_import(db: AsyncSession, plan: ImportPlan, *, actor: str)
             sync_id=plan.sync_id,
         )
         count += synced.added + synced.removed
+    if plan.section == "assets" and rows_changed:
+        # #3929: a runZero asset no other source knows is a path 7 drift (runzero:sync, off by default).
+        from app.services import ctem_runzero_unknown_assets
+
+        await ctem_runzero_unknown_assets.evaluate(db, plan.organization_id)
     return count
 
 

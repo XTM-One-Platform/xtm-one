@@ -79,6 +79,8 @@ const PLATFORM_EVENT_LABELS = {
   "ctem_case.resolved": "CTEM case resolved",
   "ctem_case.sla_breached": "CTEM case past its SLA",
   "ctem_case.stalled": "CTEM case waiting on nobody",
+  "ctem_case.retargeted": "CTEM case moved to a new fixed version",
+  "ctem_case.deadline_at_risk": "CTEM case compliance deadline at risk",
   "ctem_case.opening_changed": "CTEM case opening turned on or off",
   "ctem_case.validation_started": "CTEM case validation started",
   "ctem_case.validation_finished": "CTEM case validation finished",
@@ -87,6 +89,11 @@ const PLATFORM_EVENT_LABELS = {
   "ctem_signal.triaged": "CTEM signal triaged",
   "platform.default_model_route.changed": "Default model route changed",
   "timer.due": "Timer due",
+  "training_job.delivered": "Training job delivered",
+  "training_job.due": "Training job due",
+  "training_job.planned": "Training job planned",
+  "training_job.scored": "Training job scored",
+  "training_job.status_changed": "Training job status changed",
 } as const;
 
 /** The catalog label of a platform event (an English key for `t_i18n`), or null for an event it does not list. */

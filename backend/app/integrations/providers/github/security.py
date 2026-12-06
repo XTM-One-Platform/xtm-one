@@ -1,4 +1,4 @@
-"""GitHub security tools - code scanning, Dependabot, secret scanning, repo advisory reads + private reports."""
+"""GitHub security tools - code scanning, Dependabot, secret scanning, repo advisories (read, create, update) + private reports."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from app.core.egress import egress_client
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 from . import _common
-from ._common import _BASE_URL, _PROVIDER, _json_headers, parse_repo
+from ._common import _BASE_URL, _PROVIDER, _json_headers, is_permission_error, parse_repo
 
 _SOURCE = "integration:github"
 
@@ -115,6 +115,132 @@ def _choice_error(name: str, value: str, choices: tuple[str, ...]) -> str | None
     if value not in choices:
         return f"Error: invalid {name} '{value}'. Use one of: {', '.join(choices)}."
     return None
+
+
+# POST /repos/{owner}/{repo}/security-advisories and PATCH .../{ghsa_id}: the
+# advisory a repository administrator or security manager drafts and edits.
+_ADVISORY_WRITE_STATES = ("draft", "closed", "published")
+_ADVISORY_CREDIT_TYPES = (
+    "analyst",
+    "finder",
+    "reporter",
+    "coordinator",
+    "remediation_developer",
+    "remediation_reviewer",
+    "remediation_verifier",
+    "tool",
+    "sponsor",
+    "other",
+)
+_CVE_ID = re.compile(r"CVE-\d{4}-\d{4,}", flags=re.IGNORECASE)
+_ADVISORY_ROLE_CAUSE = (
+    "the acting GitHub user must be an administrator or security manager of the repository "
+    "(or a collaborator on the advisory, for an edit)"
+)
+_ADVISORY_CREDENTIAL_CAUSE = (
+    "the credential must carry 'Repository security advisories: Read and write' (a GitHub App: set by "
+    "the app owner under Developer settings > GitHub Apps > Permissions & events, then accepted on the "
+    "installation; a fine-grained token: the same permission; a classic token: 'repo' or "
+    "'repository_advisories:write')"
+)
+_PVR_NOT_AUTHORIZED = re.compile(r"not authorized to report advisories", flags=re.IGNORECASE)
+
+
+def _advisory_write_error(repo: str, err: str, status: int | None) -> str:
+    """*err* of an advisory create or update, with what to do about it."""
+    low = err.lower()
+    if status == 422:
+        return f"{err}\nGitHub refused the fields above; fix them and call again."
+    if "not accessible by integration" in low or "personal access token" in low:
+        return f"{err}\nThe credential lacks the advisory write permission: {_ADVISORY_CREDENTIAL_CAUSE}."
+    if status in (403, 404) or is_permission_error(err):
+        return (
+            f"{err}\nGitHub refused the advisory write on {repo}. Two causes: (a) {_ADVISORY_ROLE_CAUSE}; "
+            f"(b) {_ADVISORY_CREDENTIAL_CAUSE}."
+        )
+    return err
+
+
+def _advisory_fields(
+    *,
+    summary: str | None,
+    description: str | None,
+    severity: str | None,
+    cvss_vector_string: str | None,
+    cwe_ids: list[str] | None,
+    cve_id: str | None,
+    vulnerabilities: list[dict[str, Any]] | None,
+    credits: list[dict[str, Any]] | None,
+) -> tuple[dict[str, Any], str | None]:
+    """The body fields an advisory create or update shares, validated; only the given ones are set."""
+    payload: dict[str, Any] = {}
+    if summary is not None and (text := summary.strip()):
+        payload["summary"] = text
+    if description is not None and (text := description.strip()):
+        payload["description"] = text
+    severity = (severity or "").strip().lower()
+    cvss_vector_string = (cvss_vector_string or "").strip()
+    if severity and cvss_vector_string:
+        return (
+            {},
+            "Error: give 'severity' or 'cvss_vector_string', not both: GitHub derives the severity from the vector.",
+        )
+    if severity:
+        if err := _choice_error("severity", severity, _REPORT_SEVERITIES):
+            return {}, err
+        payload["severity"] = severity
+    if cvss_vector_string:
+        if not cvss_vector_string.upper().startswith("CVSS:"):
+            return {}, "Error: 'cvss_vector_string' must be a CVSS vector such as 'CVSS:3.1/AV:N/AC:L/...'."
+        payload["cvss_vector_string"] = cvss_vector_string
+    if cwe_ids:
+        cwes: list[str] = []
+        for cwe in cwe_ids:
+            value = str(cwe or "").strip()
+            if not _CWE_ID.fullmatch(value):
+                return {}, f"Error: invalid CWE id '{value}'. Use the form 'CWE-79'."
+            cwes.append(value.upper())
+        payload["cwe_ids"] = cwes
+    if cve := (cve_id or "").strip():
+        if not _CVE_ID.fullmatch(cve):
+            return {}, f"Error: invalid CVE id '{cve}'. Use the form 'CVE-2026-12345'."
+        payload["cve_id"] = cve.upper()
+    affected, verr = _report_vulnerabilities(vulnerabilities)
+    if verr:
+        return {}, verr
+    if affected:
+        payload["vulnerabilities"] = affected
+    if credits:
+        if not isinstance(credits, list):
+            return {}, "Error: 'credits' must be a list of {login, type} objects."
+        out: list[dict[str, str]] = []
+        for index, credit in enumerate(credits):
+            if not isinstance(credit, dict) or not str(credit.get("login") or "").strip():
+                return {}, f"Error: credits[{index}] needs a 'login'."
+            kind = str(credit.get("type") or "").strip().lower()
+            if err := _choice_error(f"credits[{index}].type", kind, _ADVISORY_CREDIT_TYPES):
+                return {}, err
+            out.append({"login": str(credit["login"]).strip(), "type": kind})
+        payload["credits"] = out
+    return payload, None
+
+
+def _advisory_written(verb: str, repo: str, advisory: Any) -> str:
+    """The answer of an advisory create or update: GHSA, state, URL and the read-back call."""
+    if not isinstance(advisory, dict):
+        advisory = {}
+    ghsa = advisory.get("ghsa_id") or "unknown"
+    return "\n".join(
+        [
+            f"Repository security advisory {verb} in {repo}:",
+            f"  GHSA: {ghsa}",
+            f"  State: {advisory.get('state') or 'unknown'}",
+            f"  Severity: {(advisory.get('severity') or 'not set').upper()}",
+            f"  Summary: {_common._truncate(advisory.get('summary') or 'n/a', 300)}",
+            f"  URL: {advisory.get('html_url') or 'n/a'}",
+            f"Read it back with get_github_repository_security_advisory(repo='{repo}', ghsa_id='{ghsa}').",
+        ]
+    )
 
 
 def _format_vulnerability(vulnerability: Any) -> str:
@@ -781,6 +907,12 @@ def register(
                 )
                 if disabled:
                     return _report_disabled_error(repo, err)
+                if _PVR_NOT_AUTHORIZED.search(err):
+                    return (
+                        f"{err}\nPrivate vulnerability reporting is for outside reporters: a repository "
+                        "administrator or security manager drafts the advisory with "
+                        "create_github_repository_security_advisory instead."
+                    )
                 return _common.with_permission_hint(err, _REPORT_PERMISSION_HINT)
             advisory = resp.json() if resp is not None else {}
             if not isinstance(advisory, dict):
@@ -796,6 +928,124 @@ def register(
                     f"Read it back with get_github_repository_security_advisory(repo='{owner}/{name}', ghsa_id='{ghsa}').",
                 ]
             )
+
+    async def create_github_repository_security_advisory(
+        repo: str,
+        summary: str,
+        description: str,
+        severity: str = "",
+        cvss_vector_string: str = "",
+        vulnerabilities: list[dict[str, Any]] | None = None,
+        cwe_ids: list[str] | None = None,
+        cve_id: str = "",
+        credits: list[dict[str, Any]] | None = None,
+        start_private_fork: bool = False,
+    ) -> str:
+        """Draft a repository security advisory as its administrator or security manager (write)."""
+        owner, name, rerr = parse_repo(repo)
+        if rerr:
+            return rerr
+        if not (summary or "").strip() or not (description or "").strip():
+            return "Error: 'summary' and 'description' are both required."
+        payload, ferr = _advisory_fields(
+            summary=summary,
+            description=description,
+            severity=severity,
+            cvss_vector_string=cvss_vector_string,
+            cwe_ids=cwe_ids,
+            cve_id=cve_id,
+            vulnerabilities=vulnerabilities,
+            credits=credits,
+        )
+        if ferr:
+            return ferr
+        # GitHub requires the list, even empty.
+        payload.setdefault("vulnerabilities", [])
+        if start_private_fork:
+            payload["start_private_fork"] = True
+        async with egress_client(timeout=30) as client:
+            resp, err = await _common.safe_request(
+                client,
+                "post",
+                f"{_BASE_URL}/repos/{owner}/{name}/security-advisories",
+                _PROVIDER,
+                f"create a security advisory in {repo}",
+                headers=_json_headers(headers),
+                json=payload,
+                expected_statuses={403, 404, 422},
+            )
+            if err:
+                return _advisory_write_error(f"{owner}/{name}", err, getattr(resp, "status_code", None))
+            return _advisory_written("created", f"{owner}/{name}", resp.json() if resp is not None else {})
+
+    async def update_github_repository_security_advisory(
+        repo: str,
+        ghsa_id: str,
+        summary: str = "",
+        description: str = "",
+        severity: str = "",
+        cvss_vector_string: str = "",
+        vulnerabilities: list[dict[str, Any]] | None = None,
+        cwe_ids: list[str] | None = None,
+        cve_id: str = "",
+        credits: list[dict[str, Any]] | None = None,
+        state: str = "",
+        collaborating_users: list[str] | None = None,
+        collaborating_teams: list[str] | None = None,
+        confirm_publish: bool = False,
+    ) -> str:
+        """Edit, close, reopen as draft or publish a repository security advisory (write)."""
+        owner, name, rerr = parse_repo(repo)
+        if rerr:
+            return rerr
+        ghsa_id, gerr = _normalize_ghsa_id(ghsa_id)
+        if gerr:
+            return gerr
+        payload, ferr = _advisory_fields(
+            summary=summary,
+            description=description,
+            severity=severity,
+            cvss_vector_string=cvss_vector_string,
+            cwe_ids=cwe_ids,
+            cve_id=cve_id,
+            vulnerabilities=vulnerabilities,
+            credits=credits,
+        )
+        if ferr:
+            return ferr
+        state = (state or "").strip().lower()
+        if state:
+            if err := _choice_error("state", state, _ADVISORY_WRITE_STATES):
+                return err
+            if state == "published" and not confirm_publish:
+                return (
+                    "Error: publishing makes the advisory public and cannot be undone. "
+                    "Call again with confirm_publish=true once publishing is intended."
+                )
+            payload["state"] = state
+        for key, values in (("collaborating_users", collaborating_users), ("collaborating_teams", collaborating_teams)):
+            if values:
+                cleaned = [str(v).strip() for v in values if str(v).strip()]
+                if cleaned:
+                    payload[key] = cleaned
+        if not payload:
+            return "Error: nothing to update: give at least one field or a state."
+        async with egress_client(timeout=30) as client:
+            resp, err = await _common.safe_request(
+                client,
+                "patch",
+                f"{_BASE_URL}/repos/{owner}/{name}/security-advisories/{ghsa_id}",
+                _PROVIDER,
+                f"update security advisory {ghsa_id} in {repo}",
+                headers=_json_headers(headers),
+                json=payload,
+                expected_statuses={403, 404, 422},
+            )
+            if err:
+                return _advisory_write_error(f"{owner}/{name}", err, getattr(resp, "status_code", None))
+            changed = ", ".join(sorted(payload))
+            answer = _advisory_written("updated", f"{owner}/{name}", resp.json() if resp is not None else {})
+            return f"{answer}\nFields sent: {changed}."
 
     async def manage_github_alert(
         repo: str,
@@ -873,9 +1123,50 @@ def register(
     executor.register("list_github_repository_security_advisories", list_github_repository_security_advisories)
     executor.register("get_github_repository_security_advisory", get_github_repository_security_advisory)
     executor.register("report_github_private_vulnerability", report_github_private_vulnerability)
+    executor.register("create_github_repository_security_advisory", create_github_repository_security_advisory)
+    executor.register("update_github_repository_security_advisory", update_github_repository_security_advisory)
     executor.register("manage_github_alert", manage_github_alert)
 
     _repo = {"type": "string", "description": "Repository in format owner/name"}
+    _vulnerabilities = {
+        "type": "array",
+        "description": "Affected packages",
+        "items": {
+            "type": "object",
+            "properties": {
+                "package": {
+                    "type": "object",
+                    "properties": {
+                        "ecosystem": {"type": "string", "enum": list(_REPORT_ECOSYSTEMS)},
+                        "name": {"type": "string"},
+                    },
+                    "required": ["ecosystem"],
+                },
+                "vulnerable_version_range": {"type": "string"},
+                "patched_versions": {"type": "string"},
+                "vulnerable_functions": {"type": "array", "items": {"type": "string"}},
+            },
+            "required": ["package"],
+        },
+    }
+    _advisory_fields_schema = {
+        "severity": {"type": "string", "enum": list(_REPORT_SEVERITIES), "description": "Or cvss_vector_string"},
+        "cvss_vector_string": {"type": "string", "description": "CVSS vector, or severity"},
+        "vulnerabilities": _vulnerabilities,
+        "cwe_ids": {"type": "array", "items": {"type": "string"}, "description": "e.g. CWE-79"},
+        "cve_id": {"type": "string", "description": "e.g. CVE-2026-12345"},
+        "credits": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "login": {"type": "string"},
+                    "type": {"type": "string", "enum": list(_ADVISORY_CREDIT_TYPES)},
+                },
+                "required": ["login", "type"],
+            },
+        },
+    }
 
     return [
         ToolDefinition(
@@ -1064,6 +1355,61 @@ def register(
             source=_SOURCE,
             priority=1,
             # "report" is no verb the name classifier knows: declare the write.
+            writes=True,
+        ),
+        ToolDefinition(
+            name="create_github_repository_security_advisory",
+            description=(
+                "Draft a repository security advisory as a repository admin or security manager (private until "
+                "published). Answers the GHSA id; edit, close or publish it with "
+                "update_github_repository_security_advisory."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "repo": _repo,
+                    "summary": {"type": "string", "description": "Short summary"},
+                    "description": {"type": "string", "description": "Full description (Markdown)"},
+                    **_advisory_fields_schema,
+                    "start_private_fork": {
+                        "type": "boolean",
+                        "description": "Open a temporary private fork for the fix",
+                        "default": False,
+                    },
+                },
+                "required": ["repo", "summary", "description"],
+            },
+            source=_SOURCE,
+            priority=1,
+            writes=True,
+        ),
+        ToolDefinition(
+            name="update_github_repository_security_advisory",
+            description=(
+                "Edit a repository security advisory by GHSA id: any field, collaborators, or state "
+                "(draft, closed, published). Publishing is public and irreversible: needs confirm_publish=true."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "repo": _repo,
+                    "ghsa_id": {"type": "string", "description": "GHSA advisory id"},
+                    "summary": {"type": "string"},
+                    "description": {"type": "string", "description": "Markdown"},
+                    **_advisory_fields_schema,
+                    "state": {"type": "string", "enum": list(_ADVISORY_WRITE_STATES)},
+                    "collaborating_users": {"type": "array", "items": {"type": "string"}, "description": "Logins"},
+                    "collaborating_teams": {"type": "array", "items": {"type": "string"}, "description": "Team slugs"},
+                    "confirm_publish": {
+                        "type": "boolean",
+                        "description": "Required with state=published",
+                        "default": False,
+                    },
+                },
+                "required": ["repo", "ghsa_id"],
+            },
+            source=_SOURCE,
+            priority=1,
             writes=True,
         ),
         ToolDefinition(

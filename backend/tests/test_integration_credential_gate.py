@@ -273,6 +273,32 @@ PRIVATE_RESOLVERS: dict[str, set[str]] = {
         # (integration.user_id); the token only reads the outside view of the owned
         # domains and address ranges (reader_for).
         "services/ctem_attack_surface.py",
+        # CTEM scanner sync (#3927 S2): each connected integration of a vulnerability
+        # scanner provider that the signal sources drawer keeps on (<provider>:sync),
+        # for its owner (integration.user_id); the token only reads the scanner's
+        # vulnerability findings (read_tenable, read_qualys, read_rapid7; #3927 S4: the EDR
+        # vulnerability reads read_crowdstrike, Spotlight, and read_sentinelone, application CVEs).
+        "services/ctem_scanner_findings.py",
+        # CTEM crypto inventory sync (#3976 S4a): each connected Wiz or CrowdStrike integration
+        # the signal sources drawer keeps on (<provider>:sync), for its owner (integration.user_id);
+        # the token only reads certificates, keys and external assets (read_wiz, read_crowdstrike).
+        "services/ctem_crypto_sync.py",
+        # CTEM Entra ID Protection sync (#3927 S3): each connected Entra ID integration the signal
+        # sources drawer keeps on (entra:sync), for its owner (integration.user_id); the token only
+        # reads the risky users and leaked-credentials detections (read_entra).
+        "services/ctem_identity_risk.py",
+        # CTEM Wiz findings pass (#3925 S3b): the first connected Wiz integration not
+        # taken off the source, for its owner (integration.user_id); the token only
+        # reads the open and resolved vulnerability findings (read-only GraphQL).
+        "services/ctem_wiz_findings.py",
+        # CTEM Okta credential leak pass (#3929): each connected Okta integration the signal
+        # sources drawer keeps on (okta:sync), for its owner (integration.user_id); the token
+        # only reads the System Log risk and ThreatInsight events (read-only).
+        "services/ctem_okta_risk_events.py",
+        # CTEM Snyk code flaw pass (#3929): each connected Snyk integration the signal sources
+        # drawer keeps on (snyk:sync), for its owner (integration.user_id); the token only
+        # reads the orgs, projects and open issues (read-only REST).
+        "services/ctem_snyk_issues.py",
         # CTEM-26 reachability assertions (#1164): the OpenAEV integration a verified
         # delivery came through, for its owner (integration.user_id); the token only
         # reads the delivered scenario's assertion flag (stamp_reachability_assertion).
@@ -290,6 +316,21 @@ PRIVATE_RESOLVERS: dict[str, set[str]] = {
         "services/openaev_trigger_provisioning.py",
         "services/opencti_trigger_provisioning.py",
         "services/organization_context_opencrq.py",
+        # The scanner inventory sources (#3928 S2): the scanner integration visible to the administrator
+        # who runs the sync (organization_context_microsoft._integration), a token minted for that
+        # administrator; it only reads the asset export (read_assets, read_groups).
+        "services/organization_context_scanners.py",
+        # The Kubernetes inventory source (#3928 S3): the Kubernetes integration visible to the
+        # administrator who runs the sync (organization_context_microsoft._integration), a token minted
+        # for that administrator; it only lists nodes, namespaces, services and workloads (read_cluster).
+        "services/organization_context_kubernetes.py",
+        # The Entra ID inventory source (#3928 S4): the Entra ID integration visible to the
+        # administrator who runs the sync (organization_context_microsoft._integration), a token minted
+        # for that administrator; it only lists users, service principals, apps, groups and roles (read_directory).
+        "services/organization_context_entra.py",
+        # The data context of a post-quantum case (#3879): the Purview integrations visible
+        # to the caller (integration_visible_filter), a token minted for that caller, read only.
+        "services/ctem_data_context_loop.py",
         # The OpenCTI identity link and PIR sync of tracked organizations (#9157
         # M3): the company-managed OpenCTI visible to the administrator who runs
         # it (integration_visible_filter), a token minted for that administrator.
@@ -310,7 +351,9 @@ PRIVATE_RESOLVERS: dict[str, set[str]] = {
     "_do_inline_refresh": set(),
     "_make_refresh_fn": set(),
     "_make_sharepoint_token_fn": set(),
-    "_make_azure_delegated_token_fn": set(),
+    # The post-quantum data context (#3879): the Data Map audience of the same Purview
+    # integration ctem_data_context_loop already resolved with _get_token for the caller.
+    "_make_azure_delegated_token_fn": {"services/ctem_data_context_loop.py"},
     "_parallel_refresh_expiring_tokens": set(),
     "_acquire_sharepoint_token": set(),
     "_acquire_azure_delegated_token": set(),

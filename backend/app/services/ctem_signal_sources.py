@@ -55,14 +55,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 logger = logging.getLogger(__name__)
 
 #: The providers a scheduled pass reads, by the profile field that switches it on.
-ATTACK_SURFACE_PROVIDERS: tuple[str, ...] = ("shodan", "gti")
+ATTACK_SURFACE_PROVIDERS: tuple[str, ...] = ("shodan", "censys", "gti")
 EVIDENCE_HEALTH_PROVIDERS: tuple[str, ...] = ("opencrq",)
 
 #: ``webhook``: a generic signed webhook source an administrator creates on one path
 #: (``ctem_webhook_sources``, #2506); never in :data:`PATH_SOURCES`, read from its table.
 #: ``cases_reader``: the scheduled cases recompute's reader of a provider's open issues (#2583 note of
 #: 27 Nov 2026), its own source so the row lists it and its switch stops it.
-SOURCE_KINDS: tuple[str, ...] = ("listener", "pass", "pir_playbook", "webhook", "cases_reader")
+#: ``sync``: the findings an asset sync of the provider reads with its devices (#3927, Defender
+#: vulnerability management), recorded after the sync is saved; on as soon as the provider is connected.
+SOURCE_KINDS: tuple[str, ...] = ("listener", "pass", "pir_playbook", "webhook", "cases_reader", "sync")
 #: A path's status (#2436, Sam 26 Nov 2026): read from its sources' on/off state, never from the
 #: integration connection alone: ``enabled`` (every source used on the path is on), ``partly_enabled``
 #: (some are), then ``error``, ``not_set_up``, ``off``, ``not_connected`` and ``agents_api``.
@@ -171,6 +173,35 @@ PATH_SOURCES: dict[str, tuple[Source, ...]] = {
         Source("opencti", "pir_playbook", "The PIR playbook flags a vulnerability in one of your PIRs"),
         Source("opencti", "cases_reader", "The cases recompute reads a vulnerability on your inventory software"),
         Source("github", "listener", "A security advisory is published on one of your repositories"),
+        # #3927: on by default, it mirrors the OpenCTI cases reader (a vulnerability on your inventory
+        # software) with the version Defender measured, and records only after a Defender asset sync.
+        Source("defender", "sync", "The Defender asset sync reads a vulnerability on one of your devices"),
+        # #3927 slice 2: on by default for the same reason (a vulnerability on an asset the scanner
+        # measured, installed and fixed versions from its own output); a daily sync, nothing to set up.
+        Source("tenable", "sync", "The Tenable scanner sync reads a vulnerability on one of your scanned assets"),
+        # #3976 slice 4b: the daily cryptographic inventory read of Cloudflare (ctem_crypto_sync),
+        # on once the provider is connected like the other syncs; its switch takes an integration off.
+        Source(
+            "cloudflare", "sync", "The Cloudflare crypto sync reads the TLS settings and certificates of your zones"
+        ),
+        # #3927 slice 2b: Qualys and Rapid7 InsightVM on the same shared finding model and for the same reason.
+        Source("qualys", "sync", "The Qualys scanner sync reads a vulnerability on one of your scanned hosts"),
+        Source("rapid7", "sync", "The Rapid7 InsightVM sync reads a vulnerability on one of your scanned assets"),
+        # #3927 slice 4: the EDRs on the same model and for the same reason as defender:sync (a vulnerability
+        # on a device its sensor measured, the installed version read from the sensor). The CrowdStrike
+        # cryptographic inventory read (#3976) already follows crowdstrike:sync, so on keeps it running.
+        Source("crowdstrike", "sync", "The CrowdStrike Spotlight sync reads a vulnerability on one of your devices"),
+        Source("sentinelone", "sync", "The SentinelOne sync reads an application vulnerability on one of your devices"),
+        # #3925: Wiz sources are new after #2436 and mirror no default-on source: off until switched on.
+        # One source for both sides of the findings (UX round 1 on #3969, B1, B2): the Automation Rule
+        # delivery and the 6-hourly read of ``ctem_wiz_findings`` record the same signal, one switch.
+        Source(
+            "wiz",
+            "listener",
+            "A Wiz automation rule reports, or a read every 6 hours finds, a vulnerability finding on a cloud workload",
+            name="vulnerability",
+            default_on=False,
+        ),
     ),
     "relevant_threat": (
         Source("opencti", "listener", "An intrusion set, threat actor, campaign or malware is created or updated"),
@@ -193,6 +224,20 @@ PATH_SOURCES: dict[str, tuple[Source, ...]] = {
             name="code_scanning",
             default_on=False,
         ),
+        Source(
+            "wiz",
+            "listener",
+            "A Wiz automation rule reports a cloud configuration finding",
+            name="configuration",
+            default_on=False,
+        ),
+        # #3929: new after #2436 and mirrors no default-on source: off until an administrator includes it.
+        Source(
+            "snyk",
+            "sync",
+            "The Snyk issues read finds an open dependency vulnerability or code issue",
+            default_on=False,
+        ),
     ),
     "proven_exploitable": (
         Source("openaev", "listener", "A finished simulation reached a high or very high criticality asset"),
@@ -205,6 +250,13 @@ PATH_SOURCES: dict[str, tuple[Source, ...]] = {
             "listener",
             "A finding is created on one of your assets",
             name="finding_created",
+            default_on=False,
+        ),
+        Source(
+            "wiz",
+            "listener",
+            "A Wiz automation rule reports a cloud resource exposed to the internet",
+            name="exposure",
             default_on=False,
         ),
         *(
@@ -230,6 +282,13 @@ PATH_SOURCES: dict[str, tuple[Source, ...]] = {
             name="asset_created",
             default_on=False,
         ),
+        # #3929: new after #2436 and mirrors no default-on source: off until an administrator includes it.
+        Source(
+            "runzero",
+            "sync",
+            "The runZero asset sync finds an asset that no other inventory source knows",
+            default_on=False,
+        ),
     ),
     "mitigation_regression": (Source("openaev", "listener", "A scenario's score degraded"),),
     "control_decay": tuple(
@@ -246,13 +305,44 @@ PATH_SOURCES: dict[str, tuple[Source, ...]] = {
             name="secret_scanning",
             default_on=False,
         ),
+        Source(
+            "wiz",
+            "listener",
+            "A Wiz automation rule reports a secret on a cloud workload",
+            name="secret",
+            default_on=False,
+        ),
+        # #3929: new after #2436 and mirrors no default-on source: off until an administrator includes it.
+        Source(
+            "okta",
+            "sync",
+            "The Okta risk read finds an identity Okta rates at risk",
+            default_on=False,
+        ),
+        # #3927 slice 3: new after #2436 and mirrors no default-on source: off until an administrator includes it.
+        Source(
+            "entra",
+            "sync",
+            "The Entra ID Protection sync reads a high-risk, compromised or leaked account",
+            default_on=False,
+        ),
     ),
     "third_party_event": (
         Source("opencti", "listener", "A report or incident names one of your tracked organizations"),
     ),
-    "blind_spot": tuple(
-        Source(p, "pass", "The evidence health pass finds a supporting asset with no evidence")
-        for p in EVIDENCE_HEALTH_PROVIDERS
+    "blind_spot": (
+        *(
+            Source(p, "pass", "The evidence health pass finds a supporting asset with no evidence")
+            for p in EVIDENCE_HEALTH_PROVIDERS
+        ),
+        # #3927 slice 4b: the daily inventory evaluation (ctem_sensor_coverage) finds a device no EDR sensor
+        # reports. New after #2436 and mirrors no default-on source: off until an administrator includes it.
+        Source(
+            "xtm_one",
+            "pass",
+            "The inventory evaluation finds a device that no EDR sensor reports",
+            default_on=False,
+        ),
     ),
 }
 
@@ -641,6 +731,16 @@ def reader_pairs(connected: Any) -> set[tuple[str, str]]:
     return {(provider, "cases_reader") for provider in connected if provider in readers}
 
 
+def sync_pairs(connected: Any) -> set[tuple[str, str]]:
+    """The ``(provider, "sync")`` sources bound for the connected *providers* (#3927).
+
+    An asset sync's findings need nothing set up in the provider: the source is on once the
+    provider is connected, and only an exclusion on a path turns it off there.
+    """
+    syncs = {s.provider for row in PATH_SOURCES.values() for s in row if s.kind == "sync"}
+    return {(provider, "sync") for provider in connected if provider in syncs}
+
+
 def _connected_ids(rows: list[tuple[Any, str]]) -> dict[str, set[str]]:
     out: dict[str, set[str]] = {}
     for integration_id, provider in rows:
@@ -693,6 +793,7 @@ async def bound_sources(db: AsyncSession, user_id: Any) -> BoundSources:
     connected = _connected_ids([(r[0], r[1]) for r in rows])
     bound = BoundSources((p, "listener") for p in connected)
     bound.update(reader_pairs(connected))
+    bound.update(sync_pairs(connected))
     # #2642: the inventory evaluation reads XTM One's own records: no integration, always on.
     bound.add(INVENTORY_PASS)
 

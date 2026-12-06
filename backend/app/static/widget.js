@@ -1573,7 +1573,7 @@
       '</div>' +
     '</div>' +
     // Static footer brand fallback is intentionally "Filigran" — the
-    // corporate parent that hosts both the XTM One and Filigran Copilot
+    // corporate parent that hosts both the XTM One and Filigran XTM One
     // products and that the link target points at. The actual product
     // name (mode default OR admin-customised ``PlatformSettings.platform_name``)
     // is set below from ``agentConfig.platform_name`` once the public

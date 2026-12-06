@@ -40,7 +40,8 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
   --flow-grid: hsl(220 16% 30%);
   --flow-handle: hsl(220 12% 45%);
   --flow-handle-connected: hsl(152 60% 45%);
-  --flow-loop-outline: hsl(27 96% 61% / 0.6);
+  --flow-loop-march: hsl(27 96% 61%);
+  --flow-loop-outline: color-mix(in srgb, var(--flow-loop-march) 60%, transparent);
   --flow-helper-line: hsl(197 100% 55% / 0.8);
   --flow-exec-pin: hsl(220 10% 72% / 0.9);
 }
@@ -54,7 +55,8 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
   --flow-grid: hsl(220 16% 85%);
   --flow-handle: hsl(220 12% 65%);
   --flow-handle-connected: hsl(152 60% 36%);
-  --flow-loop-outline: hsl(21 90% 42% / 0.6);
+  --flow-loop-march: hsl(21 90% 42%);
+  --flow-loop-outline: color-mix(in srgb, var(--flow-loop-march) 60%, transparent);
   --flow-helper-line: hsl(197 100% 34% / 0.8);
   --flow-exec-pin: hsl(220 10% 38% / 0.9);
 }
@@ -195,6 +197,34 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 .flow-canvas .flow-loop-branch {
   outline: 1.5px solid var(--flow-loop-outline);
   outline-offset: 3px;
+}
+
+/* Selecting a member of a loop runs a chase light around the whole of it
+   (`LoopContour`): a faint track, and dashes travelling clockwise on it. */
+.flow-canvas .flow-loop-contour-track,
+.flow-canvas .flow-loop-contour-march {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.flow-canvas .flow-loop-contour-track {
+  stroke: var(--flow-loop-outline);
+  stroke-width: 1;
+}
+.flow-canvas .flow-loop-contour-march {
+  stroke: var(--flow-loop-march);
+  stroke-width: 2.5;
+  stroke-dasharray: 12 10;
+  animation: flow-loop-chase 0.8s linear infinite;
+}
+@keyframes flow-loop-chase {
+  from { stroke-dashoffset: 22; }
+  to { stroke-dashoffset: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .flow-canvas .flow-loop-contour-march {
+    animation: none;
+  }
 }
 
 /* Declared-parameter pins (trigger.manual): data affordances, not exec flow —

@@ -51,10 +51,12 @@ def opened_by(events: list[Any]) -> dict[str, Any] | None:
     return {"actor": first.actor, "at": first.at.isoformat(), "how": first.to_value}
 
 
-#: Why a case that is not an upgrade serves no running version (#3026): the inventory is read
-#: for an upgrade only, but a conclusive validation can record versions on any case (#2980).
+#: Why a case that tracks no version serves no running version (#3026): the inventory is read
+#: for an upgrade, or a patch whose fix is known (#3885), but a conclusive validation can record
+#: versions on any case (#2980).
 NOT_UPGRADE_RUNNING_VERSIONS = (
-    "no running version read: the inventory is read only for an upgrade case, and no validation recorded one"
+    "no running version read: the inventory is read only for an upgrade case or a patch case whose fixed "
+    "version is known, and no validation recorded one"
 )
 
 
@@ -93,7 +95,11 @@ def empty_sections(
             "no single fixed version: the fix differs per product or platform, see fixed_versions"
         )
     if running_versions is None:
-        if rendered.get("remediation_kind") != "upgrade":
+        if rendered.get("remediation_kind") not in ("upgrade", "patch") or (
+            rendered.get("remediation_kind") == "patch"
+            and not rendered.get("fixed_version")
+            and not rendered.get("fixed_versions")
+        ):
             reasons["running_versions"] = NOT_UPGRADE_RUNNING_VERSIONS
         elif software_assets > 0:
             reasons["running_versions"] = (
@@ -185,6 +191,10 @@ def build_case_read(*, user_id: str, agent_id: str) -> tuple[ToolDefinition, Any
 
                 # The list's asset-count rule on the single read (#1704): list and case read agree.
                 version_history.with_asset_count(rendered, events)
+                from app.services import ctem_ticketing
+
+                # Jira ticket links stored on the API gateway are served on the Jira site (#3924).
+                await ctem_ticketing.person_ticket_links(db, [rendered])
                 # The detection desk's gaps from the whole history (#2393), as the case tools answer them.
                 rendered["detection_gaps"] = view_of.detection_gaps_of(events)
                 running = await case_versions.for_case(db, case)
@@ -196,7 +206,7 @@ def build_case_read(*, user_id: str, agent_id: str) -> tuple[ToolDefinition, Any
                 base = await case_read_extra(db, case, rendered, running, user_id=str(scope))
                 # The empty reasons read the running versions served, validated ones included (#3026).
                 served = base.get("running_versions")
-                unread = served is None and rendered.get("remediation_kind") == "upgrade"
+                unread = served is None and rendered.get("remediation_kind") in ("upgrade", "patch")
                 sources = await case_versions.inventory_sources(db, primary.id) if unread else None
                 # A software row that counts assets the case matched none of: the match failed (#2450).
                 software_assets = (

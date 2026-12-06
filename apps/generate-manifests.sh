@@ -20,7 +20,7 @@
 # App name resolution (first wins), as the platform's branding
 # (backend/tests/test_generate_manifests.py holds the two together):
 #   1. PLATFORM_NAME env var, trimmed, if not blank  (e.g.  PLATFORM_NAME="Acme AI")
-#   2. PLATFORM_MODE=copilot or dev   →  "Filigran Copilot"
+#   2. PLATFORM_MODE=copilot or dev   →  "Filigran XTM One"
 #   3. Otherwise (xtm_one, the platform's default, or ai_disabled)  →  "XTM One"
 # PLATFORM_MODE is trimmed and lowercased as the platform reads it, and a value
 # the platform would refuse stops the script.
@@ -54,7 +54,7 @@ esac
 if [[ -n "$PLATFORM_NAME_TRIMMED" ]]; then
     APP_NAME="$PLATFORM_NAME_TRIMMED"
 elif [[ "$PLATFORM_MODE_NORMALIZED" == "copilot" || "$PLATFORM_MODE_NORMALIZED" == "dev" ]]; then
-    APP_NAME="Filigran Copilot"
+    APP_NAME="Filigran XTM One"
 else
     APP_NAME="XTM One"
 fi

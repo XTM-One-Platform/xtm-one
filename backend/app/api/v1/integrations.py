@@ -53,7 +53,8 @@ import app.integrations.providers.openapi
 import app.services.abliteration_llm_provider
 import app.services.lmstudio_llm_provider
 import app.services.meragpt_llm_provider
-import app.services.openrouter_llm_provider  # noqa: F401
+import app.services.openrouter_llm_provider
+import app.services.ovhcloud_ai_endpoints_llm_provider  # noqa: F401
 from app.api.deps import (
     AfterCommit,
     get_current_user,
@@ -3978,6 +3979,43 @@ async def _test_integration(
             (aws_extra.get("access_key_id") or "").strip(),
             aws_secret,
         )
+        return {"status": "ok" if ok else "error", "message": message}
+
+    # Microsoft Azure mints an ARM token from the app registration's client
+    # credentials (tenant id in extra_config) and lists the subscriptions.
+    if integration.provider == "azure_cloud":
+        from app.integrations.providers.azure_cloud import (
+            validate_connection as azure_validate,
+        )
+
+        azure_extra: dict[str, Any] = {}
+        if integration.extra_config_enc:
+            with suppress(Exception):
+                decoded = decrypt_json(integration.extra_config_enc)
+                azure_extra = decoded if isinstance(decoded, dict) else {}
+        azure_client_id = (decrypt_value(integration.client_id_enc) if integration.client_id_enc else "").strip()
+        azure_secret = ((await reveal_field(integration, "client_secret_enc")) or "").strip()
+        ok, message = await azure_validate(
+            str(azure_extra.get("tenant_id") or "").strip(),
+            azure_client_id,
+            azure_secret,
+        )
+        return {"status": "ok" if ok else "error", "message": message}
+
+    # Google Cloud mints an access token from the service account JSON key
+    # (api_key_enc) and lists the projects of the scope (extra_config).
+    if integration.provider == "gcp_cloud":
+        from app.integrations.providers.gcp_cloud import (
+            validate_connection as gcp_validate,
+        )
+
+        gcp_extra: dict[str, Any] = {}
+        if integration.extra_config_enc:
+            with suppress(Exception):
+                decoded = decrypt_json(integration.extra_config_enc)
+                gcp_extra = decoded if isinstance(decoded, dict) else {}
+        gcp_key = ((await reveal_field(integration, "api_key_enc")) or "").strip()
+        ok, message = await gcp_validate(str(gcp_extra.get("scope") or "").strip(), gcp_key)
         return {"status": "ok" if ok else "error", "message": message}
 
     # Aikido Security mints a bearer from an API client (client credentials)

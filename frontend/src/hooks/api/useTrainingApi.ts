@@ -21,19 +21,31 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * last row the page holds.
  */
 import { useEffect, useRef, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, getToken, API_BASE } from "@/lib/api";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { api, getToken, API_BASE, isOutageOverDataOnScreen, type QueryOnScreen } from "@/lib/api";
 import { saveBlobAs } from "@/lib/utils";
 import type {
   CreateTrainingJobRequest,
+  CreateTrajectoryDatasetRequest,
+  DatasetTrajectorySummary,
   TrainerComponent,
+  TrainingEvaluationOption,
   TrainingJob,
   TrainingMetricRow,
+  TrajectoryDatasetCreated,
+  TrajectoryPreview,
+  TrajectorySelectionRequest,
+  TrainingPlan,
+  TrainingPlanItem,
+  TrainingAcceptanceVerdict,
+  TrainingPriority,
 } from "@/types";
 
 const BASE = "/evaluation-training";
 /** How often a live job, and the trainer list while an install runs, are read. */
 const TRAINING_POLL_MS = 2_000;
+/** How often a finished job is read while an evaluation scores its held-out answers. */
+const SCORING_POLL_MS = 10_000;
 
 export function isLiveTrainingJob(job: Pick<TrainingJob, "status"> | undefined | null): boolean {
   return job?.status === "queued" || job?.status === "running";
@@ -47,12 +59,75 @@ export function useTrainingJobs() {
   });
 }
 
+/** The evaluation scores the held-out answers a finished job sent (#3873). */
+function isScoringHeldOut(job: Pick<TrainingJob, "status" | "held_out_scoring"> | undefined | null): boolean {
+  return !isLiveTrainingJob(job) && job?.held_out_scoring?.status === "scoring";
+}
+
 export function useTrainingJob(id: string) {
   return useQuery<TrainingJob>({
     queryKey: ["training-job", id],
     queryFn: () => api.get(`${BASE}/jobs/${id}`),
     enabled: !!id,
-    refetchInterval: (query) => (isLiveTrainingJob(query.state.data) ? TRAINING_POLL_MS : false),
+    refetchInterval: (query) =>
+      isLiveTrainingJob(query.state.data)
+        ? TRAINING_POLL_MS
+        : isScoringHeldOut(query.state.data)
+          ? SCORING_POLL_MS
+          : false,
+  });
+}
+
+/** The evaluations that score a dataset: where a job's held-out entries can be scored. */
+export function useTrainingEvaluations(datasetId: string | null | undefined) {
+  return useQuery<TrainingEvaluationOption[]>({
+    queryKey: ["training-evaluations", datasetId],
+    queryFn: () => api.get(`${BASE}/evaluations?dataset_id=${encodeURIComponent(datasetId ?? "")}`),
+    enabled: !!datasetId,
+  });
+}
+
+/** A selection the server refuses with its reason (runs of two families, a metric that is not a quality one). */
+function isRefusedSelection(error: unknown): boolean {
+  return (error as { status?: number } | null)?.status === 422;
+}
+
+/**
+ * What a dataset built from these evaluation runs would hold, and why each
+ * other result is left out (`dev-docs/training.md` > Trajectories). The server
+ * reads the trace of every result it keeps: the last answer stays on screen
+ * while the next one is computed, and a window focus does not ask again. A
+ * refused selection is the form's to show (`error`), never the page's fault.
+ */
+export function useTrajectoryPreview(selection: TrajectorySelectionRequest, enabled = true) {
+  return useQuery<TrajectoryPreview>({
+    queryKey: ["training-trajectory-preview", selection],
+    queryFn: () => api.post(`${BASE}/trajectories/preview`, selection),
+    enabled: enabled && selection.run_ids.length > 0,
+    placeholderData: keepPreviousData,
+    refetchOnWindowFocus: false,
+    retry: false,
+    throwOnError: (error: Error, query?: QueryOnScreen) =>
+      !isRefusedSelection(error) && !isOutageOverDataOnScreen(error, query),
+  });
+}
+
+/** A new dataset whose entries hold the agent runs the selection keeps. */
+export function useCreateTrajectoryDataset() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: CreateTrajectoryDatasetRequest) =>
+      api.post<TrajectoryDatasetCreated>(`${BASE}/trajectories/datasets`, body),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["datasets"] }),
+  });
+}
+
+/** How many of a dataset's entries hold an agent run: what kind of rows a job on it trains on. */
+export function useDatasetTrajectories(datasetId: string | null | undefined) {
+  return useQuery<DatasetTrajectorySummary>({
+    queryKey: ["training-dataset-trajectories", datasetId],
+    queryFn: () => api.get(`${BASE}/datasets/${encodeURIComponent(datasetId ?? "")}/trajectories`),
+    enabled: !!datasetId,
   });
 }
 
@@ -99,8 +174,58 @@ export function useTrainingMetrics(id: string, live: boolean): { rows: TrainingM
   return { rows, isLoading };
 }
 
+/** The planning board (dev-docs/training.md > Planning board), read every 2 seconds while a job runs. */
+export function useTrainingPlan() {
+  return useQuery<TrainingPlan>({
+    queryKey: ["training-plan"],
+    queryFn: () => api.get(`${BASE}/plan`),
+    refetchInterval: (query) =>
+      (query.state.data?.items ?? []).some((i) => i.stage === "queued" || i.stage === "training")
+        ? TRAINING_POLL_MS
+        : (query.state.data?.items ?? []).some((i) => i.stage === "scoring")
+          ? SCORING_POLL_MS
+          : 30_000,
+  });
+}
+
+/** One job as a self-contained plan item (what an agent reads). */
+export function useTrainingPlanItem(id: string) {
+  return useQuery<TrainingPlanItem>({
+    queryKey: ["training-plan-item", id],
+    queryFn: () => api.get(`${BASE}/jobs/${id}/plan`),
+    enabled: !!id,
+  });
+}
+
+export interface TrainingPlanUpdate {
+  objective?: string | null;
+  priority?: TrainingPriority;
+  planned_start_at?: string | null;
+  acceptance_verdict?: TrainingAcceptanceVerdict | null;
+  /** A planned (draft) job's runner; null: none. */
+  runner_id?: string | null;
+}
+
+export function useUpdateTrainingPlan() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...body }: TrainingPlanUpdate & { id: string }) => api.patch<TrainingJob>(`${BASE}/jobs/${id}`, body),
+    onSuccess: (_job, { id }) => invalidateJobs(qc, id),
+  });
+}
+
+export function useDeliverTrainingJob() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, note }: { id: string; note: string }) => api.post<TrainingJob>(`${BASE}/jobs/${id}/deliver`, { note }),
+    onSuccess: (_job, { id }) => invalidateJobs(qc, id),
+  });
+}
+
 function invalidateJobs(qc: ReturnType<typeof useQueryClient>, id?: string) {
   void qc.invalidateQueries({ queryKey: ["training-jobs"] });
+  void qc.invalidateQueries({ queryKey: ["training-plan"] });
+  if (id) void qc.invalidateQueries({ queryKey: ["training-plan-item", id] });
   if (id) void qc.invalidateQueries({ queryKey: ["training-job", id] });
 }
 

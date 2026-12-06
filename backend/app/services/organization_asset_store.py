@@ -468,7 +468,9 @@ def sbom_document_key(doc: Any, file_name: str) -> str:
 
 #: Software documents an endpoint source writes on its own device records (#1251): ``format`` is the
 #: source, so the software ranks by that source's class (``mdm``, ``edr``), not as an SBOM.
-ENDPOINT_SOFTWARE_FORMATS: frozenset[str] = frozenset({"intune", "defender", "tanium", "github", "gitlab"})
+ENDPOINT_SOFTWARE_FORMATS: frozenset[str] = frozenset(
+    {"intune", "defender", "tanium", "github", "gitlab", "wiz", "aws", "azure", "gcp", "tenable", "kubernetes"}
+)
 
 
 #: The format of the hand document that carries an administrator's software attachments on an asset (#1495).
@@ -679,10 +681,14 @@ async def ensure_built(db: AsyncSession, organization_id: uuid.UUID | None = Non
     once, later calls cost one indexed probe.
     """
     from app.services import organization_asset_records as records
+    from app.services import organization_software_store as software_store
 
     org = await records.ensure_records(db, organization_id)
-    if org is not None and await _unlinked_installation(db, org):
-        # A store built before software was an entity (#1495): one rebuild links it.
+    if org is not None and (
+        await _unlinked_installation(db, org) or await software_store.has_legacy_package_record(db, org)
+    ):
+        # A store built before software was an entity (#1495), or before a language package was
+        # keyed by its ecosystem (#3910): one rebuild links it and splits the mixed records.
         await records.rebuild_from_records(db, org)
     return org
 

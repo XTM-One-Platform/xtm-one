@@ -85,6 +85,7 @@ from app.llm.ollama_provider import OllamaProvider
 from app.llm.openai_compat import gateway_upstream_refusal
 from app.llm.openai_provider import OpenAIProvider
 from app.llm.openrouter_provider import OpenRouterProvider
+from app.llm.ovhcloud_ai_endpoints_provider import OVHcloudAIEndpointsProvider
 from app.llm.provider_access import (
     ProviderNotUsableError,
     ProviderRouting,
@@ -965,6 +966,7 @@ PROVIDER_MAP = {
     # Model accounts an integration of the same name can also feed (``integration_llm_provider``).
     AbliterationProvider.provider_name: AbliterationProvider,
     MeraGPTProvider.provider_name: MeraGPTProvider,
+    OVHcloudAIEndpointsProvider.provider_name: OVHcloudAIEndpointsProvider,
     # Keyed by its own name: an integration of that name feeds it (``integration_fed_only``).
     LMStudioProvider.provider_name: LMStudioProvider,
 }
@@ -1345,8 +1347,7 @@ async def gateway_marked_fallback(
         return None
     try:
         listed = await gateway_default(configs, "fallback")
-    except Exception as exc:
-        logger.warning("Gateway fallback model not read: %s", format_exception_message(exc))
+    except Exception:  # logged by gateway_default
         return None
     return (listed[0], listed[2]) if listed else None
 
@@ -3648,13 +3649,85 @@ async def gateway_default(
     """The first AI Gateway of *configs* marking a default *kind* model, the last fallback (#746).
 
     Read from its listing at each resolution, never written to ``PlatformSettings``.
+    A gateway that cannot be read (an unreadable vault key) is skipped for the next
+    one (#3777); its error is raised only when no later gateway marks one.
     """
+    unread: Exception | None = None
     for config in configs:
         if config.provider != FiligranGatewayProvider.provider_name:
             continue
-        provider = await _cached_provider(config)
-        if model := await provider.marked_default_model(kind):
+        try:
+            provider = await _cached_provider(config)
+            model = await provider.marked_default_model(kind)
+        except Exception as exc:
+            logger.warning("Gateway %s default not read: %s", kind, format_exception_message(exc))
+            unread = unread or exc
+            continue
+        if model:
             return config, provider, model
+    if unread is not None:
+        raise unread
+    return None
+
+
+@dataclass(frozen=True, slots=True)
+class GatewayMark:
+    """What the AI Gateways of a config list mark for one type (#3778).
+
+    ``marked`` names *config* and *model*; ``none`` is no mark on a listing read;
+    ``unread`` is no mark found while a gateway's listing could not be read.
+    """
+
+    state: str
+    config: LLMProviderConfig | None = None
+    model: str | None = None
+
+
+async def gateway_mark(configs: Iterable[LLMProviderConfig], kind: str) -> GatewayMark | None:
+    """Like :func:`gateway_default`, but says why none marks: ``None`` when *configs* hold no gateway.
+
+    One gateway that cannot be read never hides the next one's mark.
+    """
+    unread = seen = False
+    for config in configs:
+        if config.provider != FiligranGatewayProvider.provider_name:
+            continue
+        seen = True
+        try:
+            provider = await _cached_provider(config)
+            model = await provider.marked_default_model(kind)
+        except Exception as exc:
+            logger.warning("Gateway %s default not read: %s", kind, format_exception_message(exc))
+            unread = True
+            continue
+        if model:
+            return GatewayMark("marked", config, model)
+        unread = unread or not getattr(provider, "listing_read", True)
+    if not seen:
+        return None
+    return GatewayMark("unread" if unread else "none")
+
+
+def admin_embedding_choice(ps: object, configs: list[LLMProviderConfig]) -> tuple[LLMProviderConfig, str] | None:
+    """The embedding config and model an admin stored, when it still resolves: by config id, then by provider.
+
+    A reference to a deleted config, or one with no model, is no choice. Shared
+    by :func:`get_embedding_provider` and the Settings in-use read.
+    """
+    model_set = getattr(ps, "embedding_model", None)
+    provider_id = getattr(ps, "embedding_provider_id", None)
+    if provider_id:
+        config = next((c for c in configs if c.id == provider_id), None)
+        if config:
+            model = model_set or config.default_model or ""
+            if model or config.provider in _EMBEDDING_MODEL_OPTIONAL_PROVIDERS:
+                return config, model
+    provider = getattr(ps, "embedding_provider", None)
+    if provider and (matching := [c for c in configs if c.provider == provider]):
+        config = newest_config(matching)
+        model = model_set or config.default_model or ""
+        if model or config.provider in _EMBEDDING_MODEL_OPTIONAL_PROVIDERS:
+            return config, model
     return None
 
 
@@ -3739,25 +3812,9 @@ async def get_embedding_provider(
 
     result = await db.execute(select_provider_configs())
     configs = list(result.scalars().all())
-    configs_by_provider: dict[str, list[LLMProviderConfig]] = {}
-    for cfg in configs:
-        configs_by_provider.setdefault(cfg.provider, []).append(cfg)
 
     def _admin_configured() -> tuple[LLMProviderConfig, str] | None:
-        if getattr(ps, "embedding_provider_id", None):
-            config = next((c for c in configs if c.id == ps.embedding_provider_id), None)
-            if config:
-                model = ps.embedding_model or config.default_model or ""
-                if model or config.provider in _EMBEDDING_MODEL_OPTIONAL_PROVIDERS:
-                    return config, model
-        if ps.embedding_provider:
-            matching = configs_by_provider.get(ps.embedding_provider, [])
-            if matching:
-                config = newest_config(matching)
-                model = ps.embedding_model or config.default_model or ""
-                if model or config.provider in _EMBEDDING_MODEL_OPTIONAL_PROVIDERS:
-                    return config, model
-        return None
+        return admin_embedding_choice(ps, configs)
 
     # 1. Admin-configured (UUID first)
     if (chosen := _admin_configured()) is not None:

@@ -3202,6 +3202,7 @@ async def run_agent_chat(
         from app.services.langfuse_tracing import (
             build_trace_input,
             end_span,
+            keep_tool_schemas,
             set_current_trace_ctx,
             start_memory_span,
             trace_llm_call,
@@ -3244,6 +3245,10 @@ async def run_agent_chat(
             },
             parent_trace_ctx=parent_trace_ctx,
         )
+        if evaluation_mode:
+            # The turn an evaluation scores can be read back as a training
+            # trajectory, which renders the tools as the model was given them.
+            keep_tool_schemas(trace_ctx)
         _trace_unrecorded = trace_ctx is None
         _turn_stages.mark("setup")
         _turn_stages_mod.attach(trace_ctx, _turn_stages)

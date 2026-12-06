@@ -108,7 +108,9 @@ def test_github_catalog_distinguishes_repository_and_global_advisories():
     assert "published or privately reported" in events["repository_advisory"]["description"]
     assert events["security_advisory"]["label"] == "Global security advisory"
     permissions = github["setup_guide"]["permissions"]
-    assert any(permission["scope"] == "Repository — Repository security advisories: Read" for permission in permissions)
+    assert any(
+        permission["scope"] == "Repository — Repository security advisories: Read & Write" for permission in permissions
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1077,6 +1079,180 @@ def test_report_github_private_vulnerability_is_a_write_withheld_on_read_only_bi
     names = {d.name for d in kept}
     assert "report_github_private_vulnerability" not in names
     assert "get_github_repository_security_advisory" in names
+
+
+@pytest.mark.asyncio
+async def test_report_github_private_vulnerability_points_an_admin_to_the_create_tool():
+    fn = _get_fn(_executor(), "report_github_private_vulnerability")
+    refused = (
+        "Error: GitHub access denied (403): You are not authorized to report advisories in this "
+        "repository via private vulnerability reporting"
+    )
+    with patch(
+        "app.integrations.providers.github._common.safe_request",
+        new=AsyncMock(return_value=(_mock_response({}, 403), refused)),
+    ):
+        result = await fn(repo="octo/repo", summary="s", description="d", severity="low")
+    assert refused in result
+    assert "create_github_repository_security_advisory" in result
+
+
+_DRAFT_ADVISORY = {
+    "ghsa_id": "GHSA-abcd-1234-efgh",
+    "state": "draft",
+    "severity": "high",
+    "summary": "SSRF in webhook",
+    "html_url": "https://github.com/octo/repo/security/advisories/GHSA-abcd-1234-efgh",
+}
+
+
+@pytest.mark.asyncio
+async def test_create_github_repository_security_advisory_posts_a_draft_and_answers_the_ghsa():
+    fn = _get_fn(_executor(), "create_github_repository_security_advisory")
+    captured: dict = {}
+
+    async def fake_request(client, method, url, provider, action, **kwargs):
+        captured.update(method=method, url=url, json=kwargs.get("json"))
+        return _mock_response(_DRAFT_ADVISORY, 201), None
+
+    with patch("app.integrations.providers.github._common.safe_request", side_effect=fake_request):
+        result = await fn(
+            repo="octo/repo",
+            summary="SSRF in webhook",
+            description="Details",
+            severity="HIGH",
+            cwe_ids=["cwe-918"],
+            cve_id="cve-2026-12345",
+            credits=[{"login": "finder", "type": "Reporter"}],
+        )
+
+    assert captured["method"] == "post"
+    assert captured["url"].endswith("/repos/octo/repo/security-advisories")
+    assert captured["json"] == {
+        "summary": "SSRF in webhook",
+        "description": "Details",
+        "severity": "high",
+        "cwe_ids": ["CWE-918"],
+        "cve_id": "CVE-2026-12345",
+        "credits": [{"login": "finder", "type": "reporter"}],
+        "vulnerabilities": [],
+    }
+    assert "GHSA: GHSA-abcd-1234-efgh" in result
+    assert "State: draft" in result
+    assert "get_github_repository_security_advisory" in result
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("tool", "kwargs", "needle"),
+    [
+        ("create", {"severity": "high", "cvss_vector_string": "CVSS:3.1/AV:N"}, "not both"),
+        ("create", {"cve_id": "2026-1"}, "invalid CVE id"),
+        ("create", {"credits": [{"login": "x", "type": "hero"}]}, "credits[0].type"),
+        ("create", {"description": " "}, "required"),
+        ("update", {"state": "published"}, "confirm_publish=true"),
+        ("update", {"state": "triage"}, "invalid state"),
+        ("update", {}, "nothing to update"),
+        ("update", {"ghsa_id": "GHSA-1"}, "invalid GHSA"),
+    ],
+)
+async def test_repository_security_advisory_writes_refuse_bad_input_before_any_call(tool, kwargs, needle):
+    if tool == "create":
+        fn = _get_fn(_executor(), "create_github_repository_security_advisory")
+        args = {"repo": "octo/repo", "summary": "s", "description": "d", **kwargs}
+    else:
+        fn = _get_fn(_executor(), "update_github_repository_security_advisory")
+        args = {"repo": "octo/repo", "ghsa_id": "GHSA-abcd-1234-efgh", **kwargs}
+    request = AsyncMock()
+    with patch("app.integrations.providers.github._common.safe_request", new=request):
+        result = await fn(**args)
+    assert result.startswith("Error:")
+    assert needle in result
+    request.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_update_github_repository_security_advisory_sends_only_the_given_fields():
+    fn = _get_fn(_executor(), "update_github_repository_security_advisory")
+    captured: dict = {}
+
+    async def fake_request(client, method, url, provider, action, **kwargs):
+        captured.update(method=method, url=url, json=kwargs.get("json"))
+        return _mock_response({**_DRAFT_ADVISORY, "state": "closed", "summary": "New"}, 200), None
+
+    with patch("app.integrations.providers.github._common.safe_request", side_effect=fake_request):
+        result = await fn(repo="octo/repo", ghsa_id="GHSA-ABCD-1234-EFGH", summary="New", state="Closed")
+
+    assert captured["method"] == "patch"
+    assert captured["url"].endswith("/repos/octo/repo/security-advisories/ghsa-abcd-1234-efgh")
+    assert captured["json"] == {"summary": "New", "state": "closed"}
+    assert "State: closed" in result
+    assert "Fields sent: state, summary." in result
+
+
+@pytest.mark.asyncio
+async def test_update_github_repository_security_advisory_publishes_only_when_confirmed():
+    fn = _get_fn(_executor(), "update_github_repository_security_advisory")
+    captured: dict = {}
+
+    async def fake_request(client, method, url, provider, action, **kwargs):
+        captured.update(json=kwargs.get("json"))
+        return _mock_response({**_DRAFT_ADVISORY, "state": "published"}, 200), None
+
+    with patch("app.integrations.providers.github._common.safe_request", side_effect=fake_request):
+        result = await fn(repo="octo/repo", ghsa_id="GHSA-abcd-1234-efgh", state="published", confirm_publish=True)
+    assert captured["json"] == {"state": "published"}
+    assert "State: published" in result
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status", "err", "needles"),
+    [
+        (
+            403,
+            "Error: GitHub access denied (403): Resource not accessible by integration",
+            ["lacks the advisory write permission", "Read and write"],
+        ),
+        (
+            403,
+            "Error: GitHub access denied (403): Must have admin rights to Repository.",
+            ["administrator or security manager", "Read and write"],
+        ),
+        (
+            404,
+            "Error: GitHub resource not found while trying to create a security advisory in octo/repo.",
+            ["administrator or security manager", "Read and write"],
+        ),
+        (
+            422,
+            "Error: GitHub validation failed (422): vulnerabilities: package name is required",
+            ["package name is required", "fix them and call again"],
+        ),
+    ],
+)
+async def test_create_github_repository_security_advisory_says_what_to_do_on_refusal(status, err, needles):
+    fn = _get_fn(_executor(), "create_github_repository_security_advisory")
+    with patch(
+        "app.integrations.providers.github._common.safe_request",
+        new=AsyncMock(return_value=(_mock_response({}, status), err)),
+    ):
+        result = await fn(repo="octo/repo", summary="s", description="d", severity="low")
+    assert err in result
+    for needle in needles:
+        assert needle in result
+
+
+def test_repository_security_advisory_writes_are_withheld_on_read_only_bindings():
+    from app.services.integration_read_only import withhold_write_tools
+
+    ex = _executor()
+    defs = build_tools("fake-token", ex)
+    by_name = {d.name: d for d in defs}
+    kept = {d.name for d in withhold_write_tools(defs, ex, integration_label="GitHub")}
+    for name in ("create_github_repository_security_advisory", "update_github_repository_security_advisory"):
+        assert by_name[name].writes is True
+        assert name not in kept
 
 
 @pytest.mark.asyncio

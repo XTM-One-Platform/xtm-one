@@ -1093,6 +1093,17 @@ async def _claimable_slots(adapter, worker_id: str, available: int) -> int:
     return max(available - kept, min(available, len(waiting)))
 
 
+def give_back_now(execution_id: uuid.UUID) -> bool:
+    """Ask the execution *execution_id*, running in its own slot on this worker, to give its slot back now (an
+    administrator preempted it, ``video_studio.render_priority``): it hands its execution back to the queue as for
+    a render that held a slot before it, its attempt unspent. Whether it runs here and was asked."""
+    holder = _slot_holders.get(execution_id)
+    if holder is None or holder.give_back.is_set():
+        return False
+    holder.give_back.set()
+    return True
+
+
 async def _give_back_slot(adapter, worker_id: str) -> uuid.UUID | None:
     """With no slot of *adapter* free here, the execution that took its slot last gives it back to the one waiting
     with the oldest slot (``OrchestrationAdapter.keeps_slot_through``) - handed to this worker first, so that no

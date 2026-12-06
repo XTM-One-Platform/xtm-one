@@ -109,7 +109,7 @@ from app.services.budget_policy import (
 from app.services.budget_policy import (
     parse_overrides as parse_budget_overrides,
 )
-from app.services.flow_access import available_node_kinds, catalog_sources
+from app.services.flow_access import available_node_kinds, catalog_sources, unavailable_node_kinds
 from app.services.flow_catalog import (
     EDGE_KINDS,
     categories,
@@ -554,6 +554,7 @@ async def get_node_catalog(
     return FlowNodeCatalogResponse(
         categories=categories(),
         node_kinds=available_node_kinds(),
+        unavailable_node_kinds=unavailable_node_kinds(),
         edge_kinds=list(EDGE_KINDS),
         sources=await catalog_sources(db, user),
         limits={"max_nodes": MAX_NODES, "max_edges": MAX_EDGES},

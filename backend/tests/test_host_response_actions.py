@@ -211,6 +211,35 @@ async def test_other_machine_actions_keep_a_403_as_before(mde):
     assert len(mde.requests) == 1
 
 
+# --- Defender machine tags (#3927) -----------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_tag_adds_the_value_and_reads_the_tags_back(mde):
+    mde.routes[(MDE, "/api/machines/M1/tags")] = httpx.Response(
+        200, json={"id": "M1", "machineTags": ["finance", "ctem-fix-pending"]}
+    )
+
+    out = await _defender().handler("tag_defender_machine")(machine_id="M1", tag="ctem-fix-pending")
+
+    assert json.loads(mde.requests[0].content) == {"Value": "ctem-fix-pending", "Action": "Add"}
+    assert "Tags now: finance, ctem-fix-pending" in out and "action Remove" in out
+
+
+@pytest.mark.asyncio
+async def test_tag_refuses_a_bad_action_or_an_empty_tag_before_any_request(mde):
+    run = _defender().handler("tag_defender_machine")
+    assert (await run(machine_id="M1", tag="x", action="Replace")).startswith("Error")
+    assert (await run(machine_id="M1", tag=" ")).startswith("Error")
+    assert (await run(machine_id=" ", tag="x")).startswith("Error")
+    assert mde.requests == []
+
+
+def test_tag_is_a_write():
+    assert infer_tool_type("tag_defender_machine") == "write"
+    assert "tag_defender_machine" in _definitions()
+
+
 # --- AWS EC2 isolation --------------------------------------------------------
 
 _NS = 'xmlns="http://ec2.amazonaws.com/doc/2016-11-15/"'

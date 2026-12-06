@@ -84,6 +84,7 @@ from app.services.company_managed_writes import (
     refuse_restricted_write,
     restricted_governors,
 )
+from app.services.fleet_health_cards import lost_blockers_result, supersede_past_due_cards, supersession_result
 from app.services.ownership_scope import ownership_clause
 from app.services.work_item_a2a_refs import delegating_agents, names_a2a_task, refuse_unknown_a2a_tasks
 from app.services.work_item_blocked_refs import all_satisfied as all_refs_satisfied
@@ -2987,6 +2988,11 @@ async def update_work_item(
                 run_person_chosen=bool(getattr(writer, "run_person_chosen", False)),
             )
         previous_status = item.status
+        # What the item waited on before this write: a fleet health card about it
+        # is superseded when that changes (#3820).
+        blocked_on_before = list(getattr(item, "blocked_on", None) or [])
+        refs_before = list(getattr(item, "blocked_on_refs", None) or [])
+        due_before = getattr(item, "due_at", None)
         if title is not None:
             item.title = title.strip()[:2000] or item.title
         if description is not None:
@@ -3185,10 +3191,22 @@ async def update_work_item(
         relay_holder = getattr(item, "claimed_by_run_id", None) if note else None
         relay_title = item.title
         finished = item.status in WORK_ITEM_TERMINAL_STATUSES and previous_status not in WORK_ITEM_TERMINAL_STATUSES
+        cards_result = supersession_result(
+            item,
+            previous_status=previous_status,
+            blocked_on_before=blocked_on_before,
+            refs_before=refs_before,
+            blockers_written=blockers is not None or refs is not None,
+            due_before=due_before,
+            now=now,
+        )
         await db.commit()
         item_id = str(item.id)
 
     await _publish(events)
+    if cards_result is not None:
+        # A fleet health past_due card about this item no longer describes it (#3820).
+        await supersede_past_due_cards(item_id, cards_result)
     if finished:
         # Its waiters are released by this write, not at the next tick (#11711).
         await release_dependants_of(item_id)
@@ -4168,6 +4186,8 @@ async def complete_work_item(
         if cited_file_ids:
             item.attachment_file_ids = _with_cited_attachment_ids(item, cited_file_ids)
         previous_status = item.status
+        # Only an item with a due date can have a fleet health past_due card (#3820).
+        had_due = getattr(item, "due_at", None) is not None
         item.status = status
         _clear_person_wait_if_finished(item)
         if result is not None:
@@ -4187,6 +4207,9 @@ async def complete_work_item(
         await db.commit()
     await _publish(events)
     if previous_status not in WORK_ITEM_TERMINAL_STATUSES:
+        if had_due:
+            # A fleet health past_due card about a finished item asks nothing any more (#3820).
+            await supersede_past_due_cards(wid, f"Superseded: the item is {status}.")
         # Its waiters are released by this write, not at the next tick (#11711).
         await release_dependants_of(wid)
     if finished_note is not None:
@@ -7836,6 +7859,9 @@ async def release_satisfied_dependencies(*, limit: int = _RELEASE_BATCH, blocker
     now = datetime.now(UTC)
     reopened = 0
     unblocked_items: list[tuple[uuid.UUID, str]] = []
+    # Items whose blockers were all cancelled or are gone: a fleet health card
+    # about them asked about a wait that no longer exists (#3820).
+    lost_blockers: list[tuple[uuid.UUID, list[str]]] = []
     async with async_session() as db:
         rows = (
             await db.execute(
@@ -7911,6 +7937,7 @@ async def release_satisfied_dependencies(*, limit: int = _RELEASE_BATCH, blocker
                 # Treated as a release of the dependency (#762): the rest of its
                 # wait (references) still holds it below, else back to its owner.
                 unblocked = True
+                lost_blockers.append((item_id, blockers))
             # A decided UX review among its blockers still waits for its verdict
             # comment, whether the other blockers finished or were cancelled.
             followers = _pending_verdict_comments(str(item_id), blockers, reviews, verdict_items) if unblocked else []
@@ -7974,6 +8001,8 @@ async def release_satisfied_dependencies(*, limit: int = _RELEASE_BATCH, blocker
         await db.commit()
     for item_id, text in unblocked_items:
         await publish_transition(item_id, previous_status="blocked", note=text)
+    for item_id, lost in lost_blockers:
+        await supersede_past_due_cards(item_id, lost_blockers_result(lost))
     return reopened
 
 

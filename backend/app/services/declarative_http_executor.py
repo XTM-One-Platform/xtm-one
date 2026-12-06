@@ -116,6 +116,7 @@ from urllib.parse import quote, unquote, urlparse
 import httpx
 
 from app.core.egress import egress_client
+from app.core.http_headers import HEADER_NAME_RE
 from app.integrations.file_content import TEXT_MIME_PREFIXES
 from app.integrations.http import (
     TRANSIENT_RETRY_STATUSES,
@@ -247,7 +248,7 @@ _MAX_TEXT_RESPONSE_CHARS = 20_000
 # httpx.HTTPError handler) when a header name contains anything else, so an
 # invalid name must be rejected at validation time, not at call time. Method
 # names are tokens too.
-_HEADER_NAME_RE = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$")
+_HEADER_NAME_RE = HEADER_NAME_RE
 
 # Header *values* only need to exclude control characters (CR/LF injection,
 # NUL); printable ASCII keeps the prefix predictable across HTTP stacks.

@@ -40,6 +40,7 @@ import { useCreateMCPServer, useDiscoverMCPOAuth } from "@/hooks/api/useMCPServe
 import { useFormatter } from "@/i18n";
 import { PresetPicker } from "./PresetCard";
 import { AuthModePicker, TransportPicker } from "./ConnectionPickers";
+import { invalidHeaderReason } from "@/lib/invalid-header-error";
 import { findPlaceholderPath } from "./placeholder-args";
 import { presetNeedsDockerCli, type MCPPreset } from "./presets";
 import { argsFieldText, splitArgs } from "./edited-args";
@@ -80,6 +81,8 @@ export function NewServerForm() {
   const [url, setUrl] = useState("");
   const [envPairs, setEnvPairs] = useState<{ key: string; value: string }[]>([{ key: "", value: "" }]);
   const [headerPairs, setHeaderPairs] = useState<{ key: string; value: string }[]>([{ key: "", value: "" }]);
+  // Why the server refused one of the headers on the last Create.
+  const [headerError, setHeaderError] = useState<string | null>(null);
   const [newTags, setNewTags] = useState<string[]>([]);
   const [isCompanyManaged, setIsCompanyManaged] = useState(false);
 
@@ -137,6 +140,7 @@ export function NewServerForm() {
       setEnvPairs([{ key: "", value: "" }]);
     }
     setHeaderPairs([{ key: "", value: "" }]);
+    setHeaderError(null);
     // The hosted presets (VirusTotal, Recorded Future, Atlassian, ...) all
     // authenticate with OAuth rather than a static header, so land the user on
     // that tab instead of making them switch before they can connect.
@@ -162,6 +166,7 @@ export function NewServerForm() {
     setUrl("");
     setEnvPairs([{ key: "", value: "" }]);
     setHeaderPairs([{ key: "", value: "" }]);
+    setHeaderError(null);
     setAuthMode("headers");
     setClientId("");
     setClientSecret("");
@@ -214,6 +219,7 @@ export function NewServerForm() {
         holds_secret: Object.keys(env).length > 0 || (!useOAuth && Object.keys(headers).length > 0),
       },
     }))) return;
+    setHeaderError(null);
     create.mutate(
       {
         name: name.trim(),
@@ -240,6 +246,7 @@ export function NewServerForm() {
           toast({ title: t_i18n("Server created"), description: t_i18n("{name} has been created.", { name: srv.name }), variant: "success" });
           navigate(`/mcp-servers/${srv.id}`);
         },
+        onError: (err) => setHeaderError(invalidHeaderReason(err)),
       },
     );
   };
@@ -397,7 +404,8 @@ export function NewServerForm() {
             ) : (
               <KeyValueEditor
                 pairs={headerPairs}
-                onChange={setHeaderPairs}
+                onChange={(next) => { setHeaderPairs(next); setHeaderError(null); }}
+                error={headerError ? t_i18n("This header cannot be sent. {reason}", { reason: headerError }) : null}
                 showSecrets={showSecrets}
                 onToggleSecrets={setShowSecrets}
                 label="HTTP Headers (secrets)"

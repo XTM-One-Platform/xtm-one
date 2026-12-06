@@ -33,8 +33,11 @@ import { EntityPageHeader } from "@/components/ui/entity-page-header";
 import { SearchableSelect, type SelectOption } from "@/components/ui/searchable-select";
 import { StatCard } from "@/components/ui/stat-card";
 import { useToast } from "@/components/ui/toast";
+import { HeldOutScoringCards } from "@/components/evaluation/training/HeldOutScoringCards";
+import { TrainingPlanCard } from "@/components/evaluation/training/TrainingPlanCard";
 import { TrainingMetricChart } from "@/components/evaluation/training/TrainingMetricChart";
 import { glyph } from "@/components/evaluation/training/glyph";
+import { vllmServeCommand } from "@/components/evaluation/training/vllmServeCommand";
 import {
   downloadTrainingData,
   isLiveTrainingJob,
@@ -60,6 +63,7 @@ import {
   lastValue,
   preferenceKeys,
   stepSeries,
+  trainingRowsKindLabel,
 } from "@/lib/evaluation-training";
 import type { TrainingGpu, TrainingJob } from "@/types";
 
@@ -280,6 +284,7 @@ export default function EvaluationTrainingJob() {
             <Badge variant={TRAINING_STATUS_VARIANT[job.status]}>{t_i18n(TRAINING_STATUS_LABEL[job.status])}</Badge>
             <Badge variant="outline">{job.method.toUpperCase()}</Badge>
             <Badge variant="outline">{job.adapter === "qlora" ? "QLoRA" : "LoRA"}</Badge>
+            <Badge variant="outline">{t_i18n(trainingRowsKindLabel(job.rows_kind))}</Badge>
           </>
         }
         meta={
@@ -359,6 +364,10 @@ export default function EvaluationTrainingJob() {
           </div>
         </CardContent>
       </Card>
+
+      <TrainingPlanCard jobId={job.id} />
+
+      <HeldOutScoringCards scoring={job.held_out_scoring} />
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
         <StatCard icon={LOSS} label="Loss (smoothed)" value={formatMetric(smoothedLoss ?? progress.loss)} subtitle={t_i18n("raw {value}", { value: formatMetric(progress.loss) })} />
@@ -494,7 +503,7 @@ export default function EvaluationTrainingJob() {
                   {t_i18n("Serve it next to its base model, then evaluate it on the {rows} held-out entries:", { rows: job.eval_rows })}
                 </p>
                 <pre className="overflow-x-auto rounded-md bg-elevation-highlight p-3 font-mono text-xs text-default-primary">
-                  {`vllm serve ${job.base_model} --enable-lora --lora-modules ${job.name.replace(/\W+/g, "-").toLowerCase()}=${job.artifact.path}`}
+                  {vllmServeCommand(job)}
                 </pre>
               </>
             ) : (
@@ -512,6 +521,15 @@ export default function EvaluationTrainingJob() {
               <dd className="text-default-primary">{job.train_rows}</dd>
               <dt className="text-default-secondary">{t_i18n("Held-out rows")}</dt>
               <dd className="text-default-primary">{job.eval_rows}</dd>
+              <dt className="text-default-secondary">{t_i18n("Rows")}</dt>
+              <dd className="text-default-primary">
+                {job.rows_kind === "trajectory"
+                  ? t_i18n("{runs, plural, one {# agent run with its tool calls} other {# agent runs with their tool calls}}, of {rows, plural, one {# row} other {# rows}}", {
+                      runs: job.trajectory_rows,
+                      rows: job.train_rows + job.eval_rows,
+                    })
+                  : t_i18n("One answer per row")}
+              </dd>
               <dt className="text-default-secondary">{t_i18n("Split seed")}</dt>
               <dd className="text-default-primary">{job.split_seed}</dd>
               <dt className="text-default-secondary">{t_i18n("Scheduler")}</dt>
@@ -520,6 +538,18 @@ export default function EvaluationTrainingJob() {
               <dd className="font-mono text-default-primary">
                 {Array.isArray(job.lora_target_modules) ? job.lora_target_modules.join(", ") : job.lora_target_modules}
               </dd>
+              {job.lora_target_parameters?.length ? (
+                <>
+                  <dt className="text-default-secondary">{t_i18n("Expert weights")}</dt>
+                  <dd className="font-mono text-default-primary">{job.lora_target_parameters.join(", ")}</dd>
+                </>
+              ) : null}
+              {job.trust_remote_code && (
+                <>
+                  <dt className="text-default-secondary">{t_i18n("Model repository code")}</dt>
+                  <dd className="text-default-primary">{t_i18n("Allowed")}</dd>
+                </>
+              )}
               {Object.entries(job.hyperparameters).map(([key, value]) => (
                 <div key={key} className="contents">
                   <dt className="font-mono text-default-secondary">{key}</dt>

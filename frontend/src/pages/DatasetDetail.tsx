@@ -32,6 +32,7 @@ import { DetailPageSkeleton } from "@/components/ui/detail-page-skeleton";
 import { NotFoundState } from "@/components/ui/not-found-state";
 import { NeedsFamilyBadge } from "@/components/ui/needs-family-badge";
 import { FamilyBadge } from "@/components/ui/family-badge";
+import { ForTrainingBadge } from "@/components/evaluation/training/ForTrainingBadge";
 import { EntityPageHeader } from "@/components/ui/entity-page-header";
 import { DetailTabs } from "@/components/ui/detail-tabs";
 import { useConfirm } from "@/components/ui/confirm-dialog";
@@ -1203,6 +1204,7 @@ export default function DatasetDetail() {
               </Badge>
             </InfoLabel>
           )}
+          {dataset.for_training && <ForTrainingBadge />}
           {dataset.needs_family ? (
             <NeedsFamilyBadge />
           ) : (

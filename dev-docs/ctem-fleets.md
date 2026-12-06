@@ -166,10 +166,13 @@ Common rules:
   owns every case on every trigger path (section 14). Its "Case opened or
   reopened" automation (platform_event, scope all, seeded off) hears
   `ctem_case.opened`, `ctem_case.reopened`, `ctem_case.sla_breached`,
-  `ctem_case.validation_finished`, `ctem_case.retest_requested` and
-  `ctem_case.stalled`. A case never waits on nobody: the hourly case sweep
-  raises `ctem_case.stalled` on an open case with no open needs_human `ctem:`
-  item of the case, no armed `ctem-loop-reminder:` timer and no case event for
+  `ctem_case.validation_finished`, `ctem_case.retest_requested`,
+  `ctem_case.stalled` and `ctem_case.retargeted` (#3882: an upgrade case moved
+  to a higher fixed version flagged open decisions filed for the old one; the
+  run cancels each and files it again for the new version). A case never waits
+  on nobody: the hourly case sweep raises `ctem_case.stalled` on an open case
+  with no open needs_human `ctem:` item of the case (a decision flagged stale
+  by a retarget does not count), no armed `ctem-loop-reminder:` timer and no case event for
   `CTEM_CASE_STALL_HOURS` (default 6), once per stall window, and the owning
   fleet re-runs its loop; every loop run ends on an ask to a named person with a
   deadline, an armed reminder, or a terminal state. A deferred or not-validated
@@ -2559,6 +2562,30 @@ gets a drafted rule; the others get a remediation naming the log source or
 the collector. The findings data model and the logging validation are read
 when the connected OpenAEV exposes them and never required. A gap closes on
 a re-test result only, never on a remediation marked done.
+
+Execution failures (#3987): a pair whose payload never ran is `not_executed`
+and stays out of the coverage (#2380), but an inject whose execution ended
+in `ERROR` or `TIMEOUT` is also a fault to fix. The Coverage Gap Analyst
+lists it in `execution_failures` (inject, injector id or inject contract
+id, status, execution trace message), with or without expectations, so a
+recon-only simulation reports it too. **Simulation finished** raises at
+most one `needs_human` item per injector, keyed
+`openaev:detection-desk:execution-failure:` followed by the injector id
+(`EXECUTION_FAILURE_PREFIX`, deduped on the key: a recurring failure adds a
+note to the same item), owned by the orchestrator; its payload names the
+simulation and, when the simulation validates a CTEM case, the case
+(`case_id`, `ctem_case_id`), so its card opens the case. **Gate answered**
+hears that prefix and records the decision; it files no re-test. Coverage
+rates are unchanged.
+
+The weekly report checks each open gap against its live work items (#3764):
+the Coverage Reporter holds the work-item reads only (`builtin_allowed_tools`
+`work_items: [list_work_items, get_work_item]`, `REPORTER_WORK_ITEM_READS`),
+never a create, update, claim or complete, and its report lists apart the
+gaps with a live remediation item (`open_gaps`), the gaps whose item is
+cancelled or done without a passing re-test (`gaps_item_not_live`) and the
+gaps with no item (`gaps_without_item`). An existing tenant receives the
+scope at the next seed sync (`seed._sync_agent_fields`).
 
 Tests: `tests/test_openaev_detection_desk_fleet.py`.
 

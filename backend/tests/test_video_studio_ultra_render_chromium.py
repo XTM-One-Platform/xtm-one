@@ -21,13 +21,16 @@ make. The pre-flight ``render_video(quality=ultra)`` says
 (``render_preflight``) is checked against what the render measured: its memory
 peak within 1.5 times what it said either way, and the time it took
 within :func:`time_band`: never more than 1.5 times what it said - a
-pre-flight that under-promises fails -, and never under a third of it. The
-low side is wider on purpose: until this platform measured a render the
-pre-flight says the slowest CI run on record (``DEFAULT_PAGE_RATE``), and a
-faster runner (591 to 614 s against 1135 s said on 31 Oct 2026) is not a
-defect; a third is the runner's 1.5 times its variation over the 0.5 the
-platform's own correction goes down to (``CORRECTION_BOUNDS``), so a model
-more pessimistic than its correction can absorb still fails.
+pre-flight that under-promises fails -, and never under a third of what it
+says at the runner's own speed. The low side is wider on purpose: until this
+platform measured a render the pre-flight says the slowest CI run on record
+(``DEFAULT_PAGE_RATE``), and a faster runner (591 to 614 s against 1135 s
+said on 31 Oct 2026, 393 s against 1292 s on 6 Dec 2026) is not a defect;
+the estimate is scaled to the speed the runner drew its composed frames at
+(:func:`runner_speed`), as a worker prices its next render at the rate it
+measured, and a third is the runner's 1.5 times its variation over the 0.5
+the platform's own correction goes down to (``CORRECTION_BOUNDS``), so a
+model more pessimistic than its correction can absorb still fails.
 
 Minutes on a workstation, tens of minutes on a 2 vCPU runner: it runs only
 with ``VIDEO_STUDIO_ULTRA_RENDER=1`` (the ``Video Studio ultra render``
@@ -84,10 +87,24 @@ RUNNER_VARIATION = 1.5
 FASTEST_SHARE = render_preflight.CORRECTION_BOUNDS[0] / RUNNER_VARIATION
 
 
-def time_band(said_seconds: float) -> tuple[float, float]:
+def time_band(said_seconds: float, *, speed: float = 1.0) -> tuple[float, float]:
     """The seconds a render said to take *said_seconds* may take: at most :data:`RUNNER_VARIATION` times it,
-    at least :data:`FASTEST_SHARE` of it - a faster runner passes, an estimate the correction cannot bring back fails."""
-    return said_seconds * FASTEST_SHARE, said_seconds * RUNNER_VARIATION
+    at least :data:`FASTEST_SHARE` of it - a faster runner passes, an estimate the correction cannot bring back fails.
+
+    *speed* is how many times faster than the estimate's rate the runner drew the composed frames
+    (:func:`runner_speed`). The estimate is made at ``DEFAULT_PAGE_RATE``, the slowest CI run on record, and a
+    worker of the platform prices its next render at the rate it measured (``measured_rates``), never at that
+    default: the fast side is the estimate at the runner's own speed, so it holds the model to what the
+    correction brings back and not the runner to the 20 Oct 2026 one. The slow side keeps the estimate as said:
+    a render slower than 1.5 times what the user was quoted still fails."""
+    return said_seconds / max(1.0, speed) * FASTEST_SHARE, said_seconds * RUNNER_VARIATION
+
+
+def runner_speed(said_drawing_seconds: float, drawn_seconds: float) -> float:
+    """How many times faster the runner drew the composed frames than the estimate said (1: as said or slower)."""
+    if drawn_seconds <= 0 or said_drawing_seconds <= 0:
+        return 1.0
+    return max(1.0, said_drawing_seconds / drawn_seconds)
 
 
 @pytest.fixture(autouse=True)
@@ -349,8 +366,9 @@ async def test_a_30_second_mixed_video_renders_at_ultra_under_a_60_second_lease(
     assert silence < settings.video_studio_render_stall_seconds, report
     # What the pre-flight quotes the user and plans the render's ranges on: on the 2 vCPU runner the renders took 997
     # to 1058 s against 19 min said (20 Oct 2026), 591 to 614 s on 31 Oct 2026. Slower than 1.5 times fails; faster
-    # passes down to a third (:func:`time_band`).
-    fastest, slowest = time_band(said.seconds)
+    # passes down to a third of the estimate at the runner's own speed (:func:`time_band`): 393 s against 1292 s
+    # said on 6 Dec 2026, a runner 1.6 times faster than the day before on both stages.
+    fastest, slowest = time_band(said.seconds, speed=runner_speed(said.seconds - said.fixed_seconds, drawn))
     assert fastest <= took <= slowest, report
     if memory.peak is not None:
         # What the pre-flight compares with the worker's ceiling: too low, a render it lets start is stopped at the

@@ -27,11 +27,18 @@ call :func:`move` and add the event it answers:
 A move only goes forward through the open statuses (:data:`RANK`), except the
 moves out of ``waiting_decision`` and back from ``validating`` on a failed
 re-test: a late event never rewinds a case.
+
+- :func:`after_evidence_request`: a case in scoping whose only next step is an
+  open evidence request (a fact a person must confirm) waits on that person:
+  it moves to ``waiting_decision`` with the reason :data:`EVIDENCE_WAIT_LEAD`,
+  and back to ``analyzing`` once the last request is answered, so the Analyzing
+  column holds only the cases the loop works on.
 """
 
 from __future__ import annotations
 
-from datetime import datetime
+from collections.abc import Iterable
+from datetime import UTC, datetime
 
 from app.models.ctem_case import CLOSED_STATES, LEGACY_STATES, OPEN_STATES, CtemCase, CtemCaseEvent
 
@@ -52,6 +59,11 @@ GATE_NEXT: dict[str, str | None] = {
     "ctem.accept_risk": None,
     "ctem.close_without_retest": None,
 }
+
+#: The head of the reason of a move to ``waiting_decision`` on an open evidence request: the move back reads it.
+EVIDENCE_WAIT_LEAD = "waits on evidence: "
+#: The statuses an open evidence request parks a case from (scoping).
+EVIDENCE_PARK_FROM: tuple[str, ...] = ("new", "analyzing")
 
 #: Ticket statuses that say the change is in flight, and the one that says it landed.
 TICKET_ACTIVE = ("open", "in_progress")
@@ -132,6 +144,44 @@ def after_gate(case: CtemCase, at: datetime, *, key: str, outcome: str, by: str,
         return move(case, target or "analyzing", at, actor=actor, reason=f"gate {key} passed")
     if target is not None and _forward(case.state, target):
         return move(case, target, at, actor=actor, reason=f"gate {key} passed automatically")
+    return None
+
+
+def parked_on_evidence(case: CtemCase, events: Iterable[object]) -> bool:
+    """Whether *case* waits for a decision because of an evidence request: its newest move there says so. Pure.
+
+    *events* are the case events (``kind``, ``to_value``, ``reason``, ``at``), any order.
+    """
+    if case.state != "waiting_decision":
+        return False
+    moves = [
+        e for e in events if getattr(e, "kind", None) == "state" and getattr(e, "to_value", None) == "waiting_decision"
+    ]
+    if not moves:
+        return False
+    newest = max(moves, key=lambda e: getattr(e, "at", None) or datetime.min.replace(tzinfo=UTC))
+    return str(getattr(newest, "reason", "") or "").startswith(EVIDENCE_WAIT_LEAD)
+
+
+def evidence_wait_reason(pending: list[str]) -> str:
+    """The reason of the move to ``waiting_decision`` on *pending* evidence requests (non-empty). Pure."""
+    more = f" (and {len(pending) - 1} more)" if len(pending) > 1 else ""
+    return f"{EVIDENCE_WAIT_LEAD}{pending[0].strip()[:300]}{more}"
+
+
+def after_evidence_request(
+    case: CtemCase, at: datetime, *, pending: list[str], parked: bool, actor: str
+) -> CtemCaseEvent | None:
+    """The status the case's open evidence requests imply (*pending*, oldest first); ``None``: no move.
+
+    A case in scoping with an open request waits on the person asked: ``waiting_decision``.
+    A case *parked* there by an evidence request goes back to ``analyzing`` once none is open.
+    A case waiting on a gate, or past scoping, is never moved here.
+    """
+    if pending and case.state in EVIDENCE_PARK_FROM:
+        return move(case, "waiting_decision", at, actor=actor, reason=evidence_wait_reason(pending))
+    if not pending and parked and case.state == "waiting_decision":
+        return move(case, "analyzing", at, actor=actor, reason="every evidence request answered: scoping resumes")
     return None
 
 

@@ -40,6 +40,7 @@ import app.models.chat_image
 import app.models.conversation_channel_binding
 import app.models.conversation_share
 import app.models.ctem_case
+import app.models.ctem_crypto_inventory
 import app.models.ctem_integration_delivery
 import app.models.ctem_metric
 import app.models.ctem_posture_snapshot
@@ -56,6 +57,7 @@ import app.models.custom_tool_source
 import app.models.custom_tool_version
 import app.models.dashboard_widget_pack
 import app.models.dataset
+import app.models.dataset_trajectory
 import app.models.dataset_version
 import app.models.decision
 import app.models.decision_delegation

@@ -100,6 +100,9 @@ from app.services.context_usage import (
 from app.services.ctem_module_preflight import refusal_answer as ctem_refusal_answer
 from app.services.ctem_module_preflight import refused_module as ctem_refused_module
 from app.services.langfuse_tracing import (
+    FINAL_LLM_CALL_SKIPPED_KEY as _LF_FINAL_LLM_CALL_SKIPPED_KEY,
+)
+from app.services.langfuse_tracing import (
     USAGE_PARTS_KEY as _LF_USAGE_PARTS_KEY,
 )
 from app.services.langfuse_tracing import (
@@ -17830,7 +17833,7 @@ async def run_agent_loop(
                         _decision_meta = {
                             "agent.terminal_tool_decision": _terminal_decision.reason,
                             "agent.terminal_tool": tc.name,
-                            "agent.final_llm_call_skipped": (
+                            _LF_FINAL_LLM_CALL_SKIPPED_KEY: (
                                 _terminal_decision.final_content is not None
                             ),
                         }

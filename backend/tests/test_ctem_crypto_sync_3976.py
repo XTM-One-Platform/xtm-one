@@ -1,0 +1,262 @@
+# SPDX-License-Identifier: Apache-2.0
+
+"""The daily cryptographic inventory reads of Wiz and CrowdStrike (#3976, slice 4a).
+
+Recorded answer shapes only (Wiz ``graphSearch`` pages, Falcon external assets): no live tenant.
+"""
+
+from __future__ import annotations
+
+import uuid
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from app.core.config import settings
+from app.integrations import http as http_mod
+from app.integrations.providers import crowdstrike as falcon
+from app.services import ctem_crypto_store, ctem_crypto_sync, integration_tools
+from app.services import ctem_signal_sources as sources
+from app.services.organization_context_wiz import _Graph
+
+ORG = uuid.uuid4()
+WIZ_TOKEN = "https://api.us1.app.wiz.io||client-id||client-secret"
+FALCON_TOKEN = "us-1||client-id||client-secret"
+
+CERT = {
+    "id": "c0ffee00-0000-4000-8000-000000000001",
+    "name": "api.acme.io",
+    "type": "CERTIFICATE",
+    "properties": {
+        "externalId": "arn:aws:acm:eu-west-1:111122223333:certificate/AbC-1",
+        "keyAlgorithm": "RSA",
+        "signatureAlgorithm": "SHA256WITHRSA",
+        "keySize": 2048,
+        "domainName": "api.acme.io",
+        "region": "eu-west-1",
+    },
+}
+KEY = {
+    "id": "c0ffee00-0000-4000-8000-000000000002",
+    "name": "payments-kms",
+    "type": "ENCRYPTION_KEY",
+    "properties": {"providerUniqueId": "arn:aws:kms:eu-west-1:111122223333:key/Kk-1", "keySpec": "SYMMETRIC_DEFAULT"},
+}
+EXTERNAL = {
+    "id": "fem-1",
+    "dns_domain": {"fqdn": "Portal.Acme.io"},
+    "services": [
+        {
+            "port": 443,
+            "transport": "TCP",
+            "tls": {"version": "TLSv1.2", "cipher": "ECDHE-RSA-AES128-GCM-SHA256"},
+            "certificate": {"public_key_algorithm": "RSA", "public_key_size": 2048, "subject": "portal.acme.io"},
+        }
+    ],
+}
+
+
+def _page(nodes: list[Any], after: str | None = None) -> dict[str, Any]:
+    return {
+        "graphSearch": {
+            "pageInfo": {"hasNextPage": after is not None, "endCursor": after},
+            "nodes": [{"entities": [n]} for n in nodes],
+        }
+    }
+
+
+def test_a_wiz_page_gives_the_certificate_and_the_key_on_their_own_cloud_ids() -> None:
+    found = ctem_crypto_sync.wiz_components([{"entities": [CERT]}, {"entities": [KEY]}, {"entities": None}])
+    by_kind = {c.kind: c for c in found}
+    assert by_kind["certificate"].asset_ref == CERT["properties"]["externalId"]
+    assert by_kind["certificate"].quantum_vulnerable == "yes"
+    assert by_kind["key"].asset_ref == KEY["properties"]["providerUniqueId"]
+    assert by_kind["key"].quantum_vulnerable == "no"
+
+
+async def test_read_wiz_pages_the_crypto_entities_of_every_project(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[dict[str, Any]] = []
+    pages = [_page([CERT], after="cursor-1"), _page([KEY])]
+
+    async def _query(_self: Any, _q: str, variables: dict[str, Any]) -> tuple[dict[str, Any], str]:
+        calls.append(variables)
+        return pages[len(calls) - 1], ""
+
+    monkeypatch.setattr(_Graph, "query", _query)
+    read = await ctem_crypto_sync.read_wiz(WIZ_TOKEN, client=object())
+    assert read.error == "" and len(read.components) == 2
+    assert calls[0]["query"]["type"] == ["CERTIFICATE", "ENCRYPTION_KEY"] and calls[0]["projectId"] == "*"
+    assert calls[1]["after"] == "cursor-1"
+
+
+async def test_a_refused_wiz_read_answers_its_error_and_no_component(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def _query(_self: Any, _q: str, _v: dict[str, Any]) -> tuple[dict[str, Any], str]:
+        return {}, "Wiz refused the read (HTTP 403)"
+
+    monkeypatch.setattr(_Graph, "query", _query)
+    read = await ctem_crypto_sync.read_wiz(WIZ_TOKEN, client=object())
+    assert read.error.startswith("Wiz refused") and read.components == []
+
+
+class _Resp:
+    def __init__(self, body: dict[str, Any]) -> None:
+        self._body = body
+
+    def json(self) -> dict[str, Any]:
+        return self._body
+
+
+async def test_read_crowdstrike_lists_then_reads_the_external_assets(monkeypatch: pytest.MonkeyPatch) -> None:
+    urls: list[str] = []
+
+    async def _token(_base: str, _cid: str, _secret: str) -> tuple[str, int]:
+        return "bearer", 1799
+
+    async def _request(_client: Any, _method: str, url: str, *_a: Any, **kw: Any) -> tuple[Any, str]:
+        urls.append(url)
+        if url.endswith("/fem/queries/external-assets/v1"):
+            assert kw["params"]["offset"] == 0
+            return _Resp({"resources": ["fem-1"], "meta": {"pagination": {"total": 1}}}), ""
+        assert kw["params"]["ids"] == ["fem-1"]
+        return _Resp({"resources": [EXTERNAL]}), ""
+
+    monkeypatch.setattr(falcon, "request_falcon_token", _token)
+    monkeypatch.setattr(http_mod, "safe_request", _request)
+    read = await ctem_crypto_sync.read_crowdstrike(FALCON_TOKEN, client=object())
+    assert read.error == ""
+    assert urls[0] == "https://api.crowdstrike.com/fem/queries/external-assets/v1"
+    assert {c.asset_ref for c in read.components} == {"portal.acme.io"}
+    assert {c.kind for c in read.components} == {"protocol", "algorithm", "certificate"}
+
+
+async def test_a_crowdstrike_read_without_a_token_reads_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def _token(_base: str, _cid: str, _secret: str) -> tuple[None, int]:
+        return None, 0
+
+    async def _request(*_a: Any, **_k: Any) -> Any:
+        raise AssertionError("no read without a token")
+
+    monkeypatch.setattr(falcon, "request_falcon_token", _token)
+    monkeypatch.setattr(http_mod, "safe_request", _request)
+    read = await ctem_crypto_sync.read_crowdstrike(FALCON_TOKEN, client=object())
+    assert read.error == "CrowdStrike: authentication failed" and read.components == []
+
+
+class _Db:
+    def __init__(self) -> None:
+        self.commits = 0
+        self.rollbacks = 0
+
+    async def get(self, _model: Any, ident: Any) -> Any:
+        return SimpleNamespace(id=ident, user_id=None)
+
+    async def commit(self) -> None:
+        self.commits += 1
+
+    async def rollback(self) -> None:
+        self.rollbacks += 1
+
+
+def _wire(monkeypatch: pytest.MonkeyPatch, ids: set[str], taken_off: dict[str, set[str]], stored: list[Any]) -> None:
+    async def _connected(_db: Any, providers: tuple[str, ...]) -> dict[str, set[str]]:
+        return {providers[0]: ids}
+
+    async def _off(_db: Any, _org: Any) -> dict[str, set[str]]:
+        return taken_off
+
+    async def _get_token(*_a: Any, **_k: Any) -> str:
+        return WIZ_TOKEN
+
+    async def _store(_db: Any, _org: Any, source: str, components: Any, *, complete: bool) -> dict[str, int]:
+        stored.append((source, list(components), complete))
+        return {}
+
+    monkeypatch.setattr(sources, "platform_connected_ids", _connected)
+    monkeypatch.setattr(sources, "excluded_integrations", _off)
+    monkeypatch.setattr(integration_tools, "_get_token", _get_token)
+    monkeypatch.setattr(ctem_crypto_store, "store_inventory", _store)
+
+
+async def test_every_integration_read_stores_once_as_a_complete_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    stored: list[Any] = []
+    one, two = str(uuid.uuid4()), str(uuid.uuid4())
+    _wire(monkeypatch, {one, two}, {}, stored)
+
+    async def _reader(_token: str) -> ctem_crypto_sync.CryptoRead:
+        return ctem_crypto_sync.CryptoRead(components=ctem_crypto_sync.wiz_components([{"entities": [CERT]}]))
+
+    monkeypatch.setitem(ctem_crypto_sync.READERS, "wiz", _reader)
+    db = _Db()
+    counts = await ctem_crypto_sync.sync_provider(db, "wiz", ORG)  # type: ignore[arg-type]
+    assert counts == {"read": 2, "failed": 0, "components": 2}
+    assert len(stored) == 1 and stored[0][0] == "wiz" and stored[0][2] is True and db.commits == 1
+
+
+async def test_one_integration_unread_stores_a_partial_read_that_erases_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stored: list[Any] = []
+    one, two = sorted([str(uuid.uuid4()), str(uuid.uuid4())])
+    _wire(monkeypatch, {one, two}, {}, stored)
+    answers = iter([ctem_crypto_sync.CryptoRead(error="Wiz: 502"), ctem_crypto_sync.CryptoRead()])
+
+    async def _reader(_token: str) -> ctem_crypto_sync.CryptoRead:
+        return next(answers)
+
+    monkeypatch.setitem(ctem_crypto_sync.READERS, "wiz", _reader)
+    counts = await ctem_crypto_sync.sync_provider(_Db(), "wiz", ORG)  # type: ignore[arg-type]
+    assert counts["failed"] == 1 and counts["read"] == 1
+    assert stored[0][2] is False
+
+
+async def test_every_integration_unread_stores_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    stored: list[Any] = []
+    _wire(monkeypatch, {str(uuid.uuid4())}, {}, stored)
+
+    async def _reader(_token: str) -> ctem_crypto_sync.CryptoRead:
+        return ctem_crypto_sync.CryptoRead(error="Wiz: 502")
+
+    monkeypatch.setitem(ctem_crypto_sync.READERS, "wiz", _reader)
+    counts = await ctem_crypto_sync.sync_provider(_Db(), "wiz", ORG)  # type: ignore[arg-type]
+    assert counts == {"read": 0, "failed": 1, "components": 0} and stored == []
+
+
+async def test_an_integration_taken_off_the_source_is_never_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    stored: list[Any] = []
+    one = str(uuid.uuid4())
+    _wire(monkeypatch, {one}, {"crowdstrike:sync": {one}}, stored)
+
+    async def _reader(_token: str) -> ctem_crypto_sync.CryptoRead:
+        raise AssertionError("an excluded integration is never read")
+
+    monkeypatch.setitem(ctem_crypto_sync.READERS, "crowdstrike", _reader)
+    counts = await ctem_crypto_sync.sync_provider(_Db(), "crowdstrike", ORG)  # type: ignore[arg-type]
+    assert counts == {"read": 0, "failed": 0, "components": 0}
+    assert stored == [("crowdstrike", [], True)]
+
+
+async def test_the_pass_starts_each_provider_once_its_slot_is_free(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(type(settings), "is_copilot_like", property(lambda _s: False), raising=False)
+    slots: list[str] = []
+
+    async def _slot(provider: str, _s: int) -> bool:
+        slots.append(provider)
+        return provider == "wiz"
+
+    async def _on(_p: str) -> bool:
+        return False
+
+    async def _run(_p: str) -> None:
+        return None
+
+    monkeypatch.setattr(ctem_crypto_sync, "_take_slot", _slot)
+    monkeypatch.setattr(ctem_crypto_sync, "source_off", _on)
+    monkeypatch.setattr(ctem_crypto_sync, "_run", _run)
+    assert await ctem_crypto_sync.scheduled_pass() == ["wiz"]
+    assert slots == ["wiz", "crowdstrike", "cloudflare"]
+
+
+async def test_the_pass_never_runs_on_copilot(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(type(settings), "is_copilot_like", property(lambda _s: True), raising=False)
+    assert await ctem_crypto_sync.scheduled_pass() == []

@@ -66,6 +66,12 @@ VIDEO = "figure.mp4"
 KEPT_ON_DISK_SECONDS = 6 * 3600
 #: The drawings one video keeps in the object store; past it the oldest stored go.
 KEPT_PER_VIDEO = 48
+#: Where a whole render's own drawings are stored, under the video's prefix (:attr:`Kept.own`): bounded apart from
+#: the shared ones, so the drawings a render stores never push its own out before a relaunch plays them (#3452).
+OWN_DIR = "own"
+#: The own drawings one video keeps in the object store; past it the oldest stored go. Several whole renders of a
+#: video of many figures fit.
+KEPT_OWN_PER_VIDEO = 192
 
 
 @dataclass(frozen=True)
@@ -74,6 +80,8 @@ class Kept:
 
     key: str
     video_id: str | None = None
+    #: A whole render's own drawing (``figures.render_key`` with ``render``), stored under :data:`OWN_DIR`.
+    own: bool = False
 
 
 def folder(key: str) -> Path:
@@ -85,8 +93,14 @@ def folder(key: str) -> Path:
     return path
 
 
-def object_name(video_id: str, key: str) -> str:
+def object_name(video_id: str, key: str, *, own: bool = False) -> str:
+    if own:
+        return f"{PREFIX}/{video_id}/{OWN_DIR}/{key}.mp4"
     return f"{PREFIX}/{video_id}/{key}.mp4"
+
+
+def _is_own(name: str) -> bool:
+    return f"/{OWN_DIR}/" in name
 
 
 def _link(source: Path, target: Path) -> bool:
@@ -139,19 +153,27 @@ async def find(kept: Kept) -> Path | None:
     if found is not None or kept.video_id is None:
         return found
     target = folder(kept.key) / VIDEO
-    part = target.with_name(f"{VIDEO}.{uuid.uuid4().hex[:8]}.part")
-    try:
-        await file_storage.download_to_path(object_name(kept.video_id, kept.key), str(part), missing_ok=True)
-        part.replace(target)
-    except FileNotFoundInStorageError:
-        return None
-    except Exception as exc:
-        logger.info("Figure %s not read from the store, drawn instead: %s", kept.key[:12], format_exception_message(exc))
-        return None
-    finally:
-        with contextlib.suppress(OSError):
-            part.unlink()
-    return whole_on_disk(kept)
+    # An own drawing stored before :data:`OWN_DIR` existed sits beside the shared ones: read there too.
+    names = [object_name(kept.video_id, kept.key)]
+    if kept.own:
+        names.insert(0, object_name(kept.video_id, kept.key, own=True))
+    for name in names:
+        part = target.with_name(f"{VIDEO}.{uuid.uuid4().hex[:8]}.part")
+        try:
+            await file_storage.download_to_path(name, str(part), missing_ok=True)
+            part.replace(target)
+            return whole_on_disk(kept)
+        except FileNotFoundInStorageError:
+            continue
+        except Exception as exc:
+            logger.info(
+                "Figure %s not read from the store, drawn instead: %s", kept.key[:12], format_exception_message(exc)
+            )
+            return None
+        finally:
+            with contextlib.suppress(OSError):
+                part.unlink()
+    return None
 
 
 def _covers(found: tuple[str, int, int], wanted: tuple[str, int, int]) -> bool:
@@ -237,24 +259,34 @@ async def keep(kept: Kept, video: Path) -> None:
     if kept.video_id is None:
         return
     try:
-        await file_storage.upload_path(str(shared / VIDEO), object_name(kept.video_id, kept.key), "video/mp4")
+        await file_storage.upload_path(
+            str(shared / VIDEO), object_name(kept.video_id, kept.key, own=kept.own), "video/mp4"
+        )
         await _bound(kept.video_id)
     except Exception as exc:
         logger.info("Figure %s not stored beside its video: %s", kept.key[:12], format_exception_message(exc))
 
 
 async def _bound(video_id: str) -> None:
-    """Delete the drawings of *video_id* past :data:`KEPT_PER_VIDEO`, the oldest stored first."""
+    """Delete the drawings of *video_id* past :data:`KEPT_PER_VIDEO`, and its own drawings past
+    :data:`KEPT_OWN_PER_VIDEO`, the oldest stored first.
+
+    Counted apart: a whole render stores each figure twice (shared and own), so one bound over both evicted the own
+    drawings of a render of more than 24 figures before its relaunch played them (#3452, 4 Dec 2026: a relaunch drew
+    its figures again for 1,849 s).
+    """
     from datetime import UTC, datetime
 
     from app.services.file_storage import file_storage
 
     stored = await file_storage.list_objects_modified(f"{PREFIX}/{video_id}/")
-    if len(stored) <= KEPT_PER_VIDEO:
-        return
-    oldest = sorted(stored, key=lambda item: item[1] or datetime.min.replace(tzinfo=UTC))
-    for name, _modified in oldest[: len(stored) - KEPT_PER_VIDEO]:
-        await file_storage.delete(name)
+    for own, bound in ((False, KEPT_PER_VIDEO), (True, KEPT_OWN_PER_VIDEO)):
+        group = [item for item in stored if _is_own(item[0]) == own]
+        if len(group) <= bound:
+            continue
+        oldest = sorted(group, key=lambda item: item[1] or datetime.min.replace(tzinfo=UTC))
+        for name, _modified in oldest[: len(group) - bound]:
+            await file_storage.delete(name)
 
 
 async def evict(video_id: object) -> int:

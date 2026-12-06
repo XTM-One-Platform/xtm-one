@@ -130,6 +130,18 @@ async def check_dataset_families(db: AsyncSession, evaluation: Evaluation) -> No
         )
 
 
+async def check_no_training_datasets(db: AsyncSession, evaluation: Evaluation) -> None:
+    """Refuse a launch on a dataset built from agent runs for training (409), naming each.
+
+    Linking refuses one; this catches a link made before that rule
+    (``training.dataset_use``).
+    """
+    from app.services.evaluation.training.dataset_use import evaluation_training_datasets, refusal
+
+    if (reason := refusal(await evaluation_training_datasets(db, evaluation.id))) is not None:
+        raise LaunchRefusedError(reason, status_code=409)
+
+
 #: Why an evaluation whose owner lost the right to run it does not launch.
 OWNER_CANNOT_RUN = (
     "This evaluation's owner is no longer an active administrator, so it does not run. "
@@ -251,11 +263,12 @@ async def check_owner_may_run(db: AsyncSession, evaluation: Evaluation) -> None:
 
 async def check_launchable(db: AsyncSession, evaluation: Evaluation) -> None:
     """The checks every launch that runs an agent passes: an owner who may run it,
-    family, callback secret, dataset families."""
+    family, callback secret, dataset families, no dataset for training only."""
     await check_owner_may_run(db, evaluation)
     check_family(evaluation)
     check_callback_secret(evaluation)
     await check_dataset_families(db, evaluation)
+    await check_no_training_datasets(db, evaluation)
 
 
 async def check_models_served(

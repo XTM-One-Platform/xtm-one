@@ -973,6 +973,40 @@ PROVIDER_CATALOG = {
             ),
         },
     },
+    # --- Open models hosted in Europe: the account behind the platform's OVHcloud AI Endpoints LLM provider ---
+    "ovhcloud_ai_endpoints": {
+        "name": "OVHcloud AI Endpoints",
+        "description": (
+            "Open models (gpt-oss, Qwen, Mistral, Llama, DeepSeek...) and embedding models hosted by "
+            "OVHcloud in Europe, behind one OpenAI-compatible API. Browse the catalog with each model's "
+            "vendor, prices and context window, feed the platform's OVHcloud AI Endpoints LLM provider "
+            "with the models you pick, and open the ready-made OVHcloud AI Endpoints dashboard in the "
+            "Dashboard Studio."
+        ),
+        "logo": "/logos/ovhcloud.svg",
+        "category": "integration",
+        "integration_category": "ai_models",
+        "integration_types": ["llm"],
+        "auth_type": "api_key",
+        "fields": ["api_key"],
+        "setup_guide": {
+            "title": "OVHcloud AI Endpoints Setup",
+            "url": "https://www.ovhcloud.com/en/public-cloud/ai-endpoints/",
+            "steps": [
+                "Sign in to the OVHcloud Control Panel and open a Public Cloud project with a payment method (a project in Discovery mode cannot use AI Endpoints).",
+                "Open AI > AI Endpoints > API keys and create an API key (a name, and an expiration date if you want one).",
+                "Copy the key (it is shown once) and paste it as the API key.",
+                "Open the integration's Models tab to feed the platform's OVHcloud AI Endpoints LLM provider, or create the OVHcloud AI Endpoints dashboard from its Overview tab.",
+            ],
+            "notes": (
+                "AI Endpoints bills per token on the Public Cloud project. OVHcloud publishes no usage or "
+                "key-management API for it: the calls and tokens per model are read in the project's "
+                "AI Endpoints > Metrics tab, and keys are created and revoked there. A key allows 400 "
+                "requests per minute per model. Feeding the platform LLM provider is for an admin, from a "
+                "company-managed integration; its embedding models are picked in Settings > AI and models."
+            ),
+        },
+    },
     # --- Model gateway: the account behind the platform's OpenRouter LLM provider ---
     "openrouter": {
         "name": "OpenRouter",
@@ -1309,11 +1343,14 @@ PROVIDER_CATALOG = {
             "OnlineMeetings.Read OnlineMeetings.ReadWrite "
             "OnlineMeetingTranscript.Read.All OnlineMeetingRecording.Read.All "
             "OnlineMeetingArtifact.Read.All OnlineMeetingAiInsight.Read.All "
-            "CallTranscripts.Read.All"
+            "CallTranscripts.Read.All "
+            "Presence.ReadWrite"
         ),
         # Team member writes need admin consent in most tenants: a sign-in that
-        # does not obtain it keeps the integration usable (#1829).
-        "optional_scopes": "TeamMember.ReadWrite.All",
+        # does not obtain it keeps the integration usable (#1829). Presence.ReadWrite
+        # only lets a Teams agent account show itself available (#3877): an app
+        # registered before it keeps working, its agent account says what to grant.
+        "optional_scopes": "TeamMember.ReadWrite.All Presence.ReadWrite",
         "authorize_url": "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
         "token_url": "https://login.microsoftonline.com/common/oauth2/v2.0/token",
         "extra_fields": {
@@ -1372,6 +1409,10 @@ PROVIDER_CATALOG = {
                 {
                     "scope": "ChatMessage.Send",
                     "description": "Send messages in Teams chats",
+                },
+                {
+                    "scope": "Presence.ReadWrite",
+                    "description": "Show a Teams agent account as available while it answers",
                 },
                 {
                     "scope": "Team.ReadBasic.All",
@@ -1845,8 +1886,8 @@ PROVIDER_CATALOG = {
                     "description": "View Dependabot vulnerability alerts and affected packages",
                 },
                 {
-                    "scope": "Repository — Repository security advisories: Read",
-                    "description": "Read repository security advisories (unpublished ones also need the authorizing user to be a repository admin or security manager) and receive repository_advisory events; the App must also be installed on each selected repository",
+                    "scope": "Repository — Repository security advisories: Read & Write",
+                    "description": "Read repository security advisories and receive repository_advisory events; Write drafts, edits, closes and publishes them. Unpublished advisories and every write also need the authorizing user to be a repository admin or security manager; the App must also be installed on each selected repository",
                 },
                 {
                     "scope": "Repository — Issues: Read & Write",
@@ -2445,7 +2486,7 @@ PROVIDER_CATALOG = {
         "auth_type": "oauth",
         # What its sign-in learns about the account: a person's own credential
         # never reads the integration's.
-        "account_config_keys": ["sites", "cloud_id"],
+        "account_config_keys": ["sites", "cloud_id", "site_url"],
         "fields": ["client_id", "client_secret"],
         # Polled from the site's issues (services/jira_events.py, every 60 s):
         # one JQL search of the issues changed since the last poll, with their
@@ -5319,8 +5360,11 @@ PROVIDER_CATALOG = {
             "CVE/severity/exploitability/CISA-KEV filters, search the Wiz "
             "Security Graph for cloud resources by type, cloud platform, and "
             "subscription, list connected cloud accounts, and review projects "
-            "and security/compliance frameworks - plus a one-shot posture "
-            "summary for status reporting"
+            "and security/compliance frameworks, read cloud and Kubernetes "
+            "configuration findings and exposed secret findings (never the "
+            "secret value), the graph evidence of a toxic combination, the "
+            "network exposure paths and the technologies of a resource - plus "
+            "a one-shot posture summary for status reporting"
         ),
         "logo": "/logos/wiz.svg",
         "category": "integration",
@@ -5341,6 +5385,10 @@ PROVIDER_CATALOG = {
                 "/graphql)"
             ),
             "client_id": "Wiz service account client ID",
+            "webhook_secret": (
+                "Webhook token (optional - for Wiz Automation Rule deliveries; add it in Wiz as "
+                "the custom header X-Wiz-Webhook-Token)"
+            ),
         },
         "setup_guide": {
             "title": "Wiz Service Account Setup",
@@ -5348,7 +5396,7 @@ PROVIDER_CATALOG = {
             "steps": [
                 "Log in to the Wiz portal as an admin and go to Settings > Access Management > Service Accounts.",
                 "Click 'Add Service Account', give it a descriptive name (e.g. 'XTM One agent'), and select the type 'Custom Integration (GraphQL API)'.",
-                "Grant the API scopes the agent needs: read:issues, read:vulnerabilities, read:resources, read:cloud_accounts, read:projects, read:security_frameworks, and update:issues for issue triage (status updates, resolutions, and notes). Prefer least privilege - read-only scopes still enable every read tool.",
+                "Grant the API scopes the agent needs: read:issues, read:vulnerabilities, read:resources, read:cloud_accounts, read:projects, read:security_frameworks, read:cloud_configuration, read:secret_instances, read:automation_rules, update:issues for issue triage (status updates, resolutions, due dates, and notes), and update:automation_rules to turn automation rules on or off. Prefer least privilege - read-only scopes still enable every read tool.",
                 "Copy the client ID and client secret immediately - the secret is only shown once at creation and cannot be recovered.",
                 "Find your tenant's API endpoint URL in the Wiz portal under Profile > User Settings > API Endpoint URL (format https://api.<region>.app.wiz.io, e.g. https://api.us1.app.wiz.io).",
                 "Enter the API endpoint URL in 'api_endpoint_url' and the client ID in 'client_id', then paste the client secret in the 'API Key' field below (it is stored encrypted and exchanged for short-lived bearer tokens).",
@@ -5376,12 +5424,28 @@ PROVIDER_CATALOG = {
                     "description": ("List projects and security/compliance frameworks"),
                 },
                 {
+                    "scope": "read:cloud_configuration",
+                    "description": ("Read cloud and Kubernetes configuration findings"),
+                },
+                {
+                    "scope": "read:secret_instances",
+                    "description": ("Read secret findings (type, path, resource; never the value)"),
+                },
+                {
                     "scope": "update:issues",
                     "description": (
                         "Update issue status, due dates, and resolutions, and "
-                        "add investigation notes (only needed for the two "
+                        "add investigation notes (only needed for the issue "
                         "write tools)"
                     ),
+                },
+                {
+                    "scope": "read:automation_rules",
+                    "description": "List and read Automation Rules",
+                },
+                {
+                    "scope": "update:automation_rules",
+                    "description": "Turn Automation Rules on or off (only needed for that write tool)",
                 },
             ],
             "notes": (
@@ -7118,7 +7182,7 @@ PROVIDER_CATALOG = {
                 },
                 {
                     "scope": "Machine.ReadWrite.All (WindowsDefenderATP, Application - API Key mode)",
-                    "description": "Download a collected investigation package in app-only mode (Get package SAS URI); grant admin consent after adding it",
+                    "description": "Add or remove device tags (tag_defender_machine), and download a collected investigation package in app-only mode (Get package SAS URI); grant admin consent after adding it",
                 },
                 {
                     "scope": "Machine.RestrictExecution (WindowsDefenderATP)",
@@ -9224,6 +9288,351 @@ PROVIDER_CATALOG = {
             ),
         },
     },
+    "okta": {
+        "name": "Okta",
+        "description": "Workforce identity (Okta) - users (profile, status, groups, MFA factors, admin roles), groups and members, applications and their assigned users, admin role holders, the System Log and the threat, risk and suspicious activity events (ThreatInsight, Identity Threat Protection); writes: suspend, unsuspend, unlock and deactivate users, clear sessions, reset MFA factors and passwords, group membership, application assignment and admin roles",
+        "logo": "/logos/okta.svg",
+        "category": "integration",
+        "integration_category": "identity_access",
+        "integration_types": ["identity", "iam", "directory"],
+        # Okta's management API takes an API token (Authorization: SSWS <token>); the token acts with its creator's admin roles.
+        "auth_type": "api_key",
+        "supported_auth_types": ["api_key"],
+        "fields": ["api_key"],
+        "extra_fields": {
+            "base_url": "Okta org URL, e.g. https://yourcompany.okta.com",
+        },
+        "extra_field_required_when": {"base_url": {}},
+        "setup_guide": {
+            "title": "Okta API Token Setup",
+            "url": "https://developer.okta.com/docs/guides/create-an-api-token/",
+            "steps": [
+                "Sign in to the Okta Admin Console as a super administrator.",
+                "Create a dedicated service user (Directory > People) and give it an admin role (Security > Administrators): Read-Only Administrator for the reads alone; Group Membership, Help Desk or Organization Administrator for the writes it should make (Super Administrator to assign admin roles).",
+                "Sign in as that user and go to Security > API > Tokens, then click Create token and name it.",
+                "Copy the token (it is shown once) into the API Key field below.",
+                "Set the Okta org URL (e.g. https://yourcompany.okta.com, without -admin).",
+                "Click Test Connection.",
+            ],
+            "permissions": [
+                {
+                    "scope": "Read-Only Administrator",
+                    "description": "Read users, groups, applications, admin role assignments, MFA factors, the System Log and the ThreatInsight configuration",
+                },
+                {
+                    "scope": "Help Desk Administrator",
+                    "description": "Unlock users, reset passwords and MFA factors, clear sessions",
+                },
+                {
+                    "scope": "Organization Administrator",
+                    "description": "Suspend, unsuspend and deactivate users, change group membership and application assignments",
+                },
+                {
+                    "scope": "Super Administrator",
+                    "description": "Assign and remove admin roles",
+                },
+            ],
+            "notes": (
+                "An Okta API token acts with the permissions of the administrator who created it and "
+                "expires after 30 days without use. The write tools change the tenant: bind the "
+                "integration read-only to withhold them, and a token of a Read-Only Administrator "
+                "makes every write answer 403. The security events read the System Log, so they "
+                "cover the org's log retention (90 days by default)."
+            ),
+        },
+    },
+    "azure_cloud": {
+        "name": "Microsoft Azure",
+        "description": "Microsoft Azure cloud resources (Azure Resource Manager) - subscriptions, resource groups, Azure Resource Graph queries, resources by type and one resource with its properties; writes: tags, start, stop and deallocate a virtual machine, managed disk snapshots, network security group isolation rules. Also the source of Azure native resources in the organization inventory",
+        "logo": "/logos/azure.svg",
+        "category": "integration",
+        "integration_category": "exposure_management",
+        "integration_types": ["cloud", "asset_management"],
+        # An app registration's client credentials (app-only): the tenant id in
+        # extra config, the client id and secret in their columns.
+        "auth_type": "api_key",
+        "supported_auth_types": ["api_key"],
+        "fields": ["client_id", "client_secret"],
+        "extra_fields": {
+            "tenant_id": "Directory (tenant) ID of the app registration",
+        },
+        "setup_guide": {
+            "title": "Microsoft Azure App Registration Setup",
+            "url": "https://learn.microsoft.com/en-us/azure/governance/resource-graph/overview",
+            "steps": [
+                "In the Microsoft Entra admin center, open App registrations and create a registration (no redirect URI needed).",
+                "Copy the Application (client) ID and the Directory (tenant) ID from its Overview page.",
+                "Under Certificates & secrets, create a client secret and copy its value.",
+                "In the Azure portal, open each subscription (or a management group) > Access control (IAM) > Add role assignment, and give the app the Reader role.",
+                "For the write tools, add a role that allows them on the scope concerned (Tag Contributor, Virtual Machine Contributor, Disk Snapshot Contributor, Network Contributor).",
+                "Paste the tenant ID, client ID and client secret below and click Test Connection.",
+            ],
+            "permissions": [
+                {
+                    "scope": "Reader",
+                    "description": "List subscriptions, resource groups and resources, query Azure Resource Graph, read the inventory",
+                },
+                {
+                    "scope": "Tag Contributor",
+                    "description": "Set and remove resource tags",
+                },
+                {
+                    "scope": "Virtual Machine Contributor, Disk Snapshot Contributor",
+                    "description": "Start, stop and deallocate virtual machines; snapshot managed disks",
+                },
+                {
+                    "scope": "Network Contributor",
+                    "description": "Add and remove network security group isolation rules",
+                },
+            ],
+            "notes": (
+                "Reader alone is enough for the reads and the inventory source. The write tools change "
+                "Azure resources: bind the integration read-only to withhold them. Isolation always asks "
+                "for confirmation."
+            ),
+        },
+    },
+    "gcp_cloud": {
+        "name": "Google Cloud",
+        "description": "Google Cloud resources (Cloud Asset Inventory), read-only - the projects of an organization, folder or project, resources by asset type and query with their labels, IAM policies by query. Also the source of Google Cloud native resources in the organization inventory",
+        "logo": "/logos/google.svg",
+        "category": "integration",
+        "integration_category": "exposure_management",
+        "integration_types": ["cloud", "asset_management"],
+        # A service account JSON key (OAuth2 JWT-bearer flow) pasted in the API
+        # Key field; the scope (organizations/ID, folders/ID or projects/ID) in
+        # extra config.
+        "auth_type": "api_key",
+        "supported_auth_types": ["api_key"],
+        "fields": ["api_key"],
+        "extra_fields": {
+            "scope": "Scope to read (optional - organizations/ID, folders/ID or projects/ID; default: the key's project)",
+        },
+        "setup_guide": {
+            "title": "Google Cloud Service Account Setup",
+            "url": "https://cloud.google.com/asset-inventory/docs/overview",
+            "steps": [
+                "In a Google Cloud project, enable the Cloud Asset API (cloudasset.googleapis.com).",
+                "Create a service account (IAM & Admin > Service Accounts) and create a JSON key for it.",
+                "Grant the service account the Cloud Asset Viewer role (roles/cloudasset.viewer) on the organization, folder or project to read.",
+                "Paste the whole JSON key into the API Key field, set the scope (for example organizations/123456789012) and click Test Connection.",
+            ],
+            "permissions": [
+                {
+                    "scope": "Cloud Asset Viewer (roles/cloudasset.viewer)",
+                    "description": "List projects, search resources and IAM policies, read the inventory",
+                },
+                {
+                    "scope": "OAuth scope: https://www.googleapis.com/auth/cloud-platform",
+                    "description": "Granted through the service-account JWT-bearer flow",
+                },
+            ],
+            "notes": (
+                "The integration only reads: it holds no write tool. XTM One signs a short-lived JWT "
+                "with the key and redeems it for an access token, cached until shortly before it expires."
+            ),
+        },
+    },
+    "snyk": {
+        "name": "Snyk",
+        "description": "Application security (Snyk) - organizations, projects and their issue counts, issues across open source, code, container, IaC, license and secrets, the fix information of a project's issues (nearest fixed version), project SBOMs, ignores and import jobs; writes: ignore and unignore issues, activate and deactivate projects, tags and attributes, automatic fix pull requests and pull request tests, import (re-test) a repository, delete a project",
+        "logo": "/logos/snyk.svg",
+        "category": "integration",
+        "integration_category": "exposure_management",
+        # As Aikido: application_security puts it in the Application security capability
+        # of a fleet and keeps it out of the Vulnerability scanner one (#1434).
+        "integration_types": ["vulnerability_management", "application_security"],
+        # Snyk's API takes an API token or service account token (Authorization: token <token>).
+        "auth_type": "api_key",
+        "supported_auth_types": ["api_key"],
+        "fields": ["api_key"],
+        "extra_fields": {
+            "base_url": "API URL for a regional tenant (https://api.eu.snyk.io, https://api.au.snyk.io, https://api.us.snyk.io); leave empty for https://api.snyk.io",
+        },
+        "setup_guide": {
+            "title": "Snyk API Token Setup",
+            "url": "https://docs.snyk.io/snyk-api/authentication-for-api",
+            "steps": [
+                "In Snyk, open the group or organization settings and go to Service Accounts.",
+                "Create a service account with a role: Org Collaborator (or a custom role with view rights) for the reads alone; Org Admin for the writes it should make (ignores, project settings, imports, deletion).",
+                "Copy the token (it is shown once) into the API Key field below.",
+                "For a regional tenant, set its API URL (e.g. https://api.eu.snyk.io); leave it empty otherwise.",
+                "Click Test Connection.",
+            ],
+            "permissions": [
+                {
+                    "scope": "View Organization, View Projects, View Project history, View Project Ignores",
+                    "description": "Read organizations, projects, issues, SBOMs, ignores and import jobs",
+                },
+                {
+                    "scope": "Create, Edit and Remove Project Ignores",
+                    "description": "Ignore and unignore issues",
+                },
+                {
+                    "scope": "Edit Project, Project Status, Edit Project Tags, Edit Project Attributes",
+                    "description": "Activate and deactivate projects, set tags, attributes and fix pull request settings",
+                },
+                {
+                    "scope": "Add Project (import), Remove Project",
+                    "description": "Import (re-test) a repository and delete a project",
+                },
+            ],
+            "notes": (
+                "A personal API token acts with its user's rights; a service account token is the "
+                "recommended credential. The write tools change the Snyk organization: bind the "
+                "integration read-only to withhold them. Snyk opens fix pull requests itself once "
+                "they are turned on for a project; its API opens none on demand."
+            ),
+        },
+    },
+    "runzero": {
+        "name": "runZero",
+        "description": "Asset discovery and cyber asset inventory (runZero) - assets found by active and passive discovery with their addresses, OS, hardware, services, tags and owners, services (open ports), vulnerabilities and software found on the assets, sites, explorers and tasks; writes: tag assets and set their comments, start a scan of a site, stop a task, delete assets",
+        "logo": "/logos/runzero.svg",
+        "category": "integration",
+        "integration_category": "exposure_management",
+        # The asset inventory capability (cmdb) of a fleet, and its scans as a
+        # vulnerability source; the blind_spot source of #3929 builds on it.
+        "integration_types": ["cmdb", "vulnerability_management"],
+        # An Organization API token, sent as a bearer.
+        "auth_type": "api_key",
+        "supported_auth_types": ["api_key"],
+        "fields": ["api_key"],
+        "extra_fields": {
+            "base_url": "Console URL of a self-hosted runZero (optional - leave empty for https://console.runzero.com)",
+        },
+        "setup_guide": {
+            "title": "runZero Organization API Token Setup",
+            "url": "https://help.runzero.com/docs/leveraging-the-api/",
+            "steps": [
+                "In runZero, open Organizations, select the organization and generate an Organization API token.",
+                "Copy the token into the API Key field below.",
+                "For a self-hosted console, set its URL; leave it empty for console.runzero.com.",
+                "Click Test Connection (reads the organization the token belongs to).",
+            ],
+            "permissions": [
+                {
+                    "scope": "Organization API token",
+                    "description": "Read assets, services, vulnerabilities, software, sites, explorers and tasks; tag assets, set comments, start scans, stop tasks and delete assets",
+                },
+            ],
+            "notes": (
+                "An Organization API token reaches one organization with full rights over it. The write "
+                "tools change the runZero inventory and a scan sends discovery traffic to the network: "
+                "bind the integration read-only to withhold them."
+            ),
+        },
+    },
+    "prisma_cloud": {
+        "name": "Prisma Cloud",
+        "description": "Cloud security posture (Prisma Cloud CSPM) - alerts on cloud resources with their policy, resource and history, policies, onboarded cloud accounts, compliance posture per standard, the asset inventory, config RQL search over cloud resources, vulnerabilities by RQL and the proposed remediation commands; writes: dismiss, snooze and reopen alerts, remediate an alert, enable or disable a policy",
+        "logo": "/logos/prisma-cloud.svg",
+        "category": "integration",
+        "integration_category": "exposure_management",
+        # As Wiz (#3925): the cloud security model it mirrors.
+        "integration_types": ["cloud_security", "vulnerability_management"],
+        # Access key ID + secret key exchanged on POST /login for a 10-minute JWT;
+        # the secret key is the stored secret.
+        "auth_type": "api_key",
+        "supported_auth_types": ["api_key"],
+        "fields": ["api_key"],
+        "extra_fields": {
+            "access_key_id": "Prisma Cloud access key ID",
+            "api_url": "API URL of the tenant's stack (e.g. https://api2.eu.prismacloud.io); leave empty for https://api.prismacloud.io",
+        },
+        "setup_guide": {
+            "title": "Prisma Cloud Access Key Setup",
+            "url": "https://pan.dev/prisma-cloud/api/cspm/api-access/",
+            "steps": [
+                "In Prisma Cloud, go to Settings > Access Control > Access Keys and add an access key, ideally for a service account.",
+                "Give its role Account Group Read Only for the reads alone; System Admin or Account Group Admin for the writes it should make (dismiss and reopen alerts, remediation, policy status).",
+                "Copy the access key ID into access_key_id and the secret key (shown once) into the API Key field below.",
+                "Set api_url to the API host of your stack (the console URL app2.eu.prismacloud.io maps to api2.eu.prismacloud.io); leave it empty for app.prismacloud.io.",
+                "Click Test Connection (logs in and lists the cloud accounts).",
+            ],
+            "permissions": [
+                {
+                    "scope": "Account Group Read Only",
+                    "description": "Read alerts, policies, cloud accounts, compliance posture, inventory, config and vulnerability search",
+                },
+                {
+                    "scope": "Dismiss / Snooze / Reopen alerts",
+                    "description": "Dismiss, snooze and reopen alerts",
+                },
+                {
+                    "scope": "Remediate alerts (with the cloud account's remediation permissions)",
+                    "description": "Run the remediation of an alert in the cloud account",
+                },
+                {
+                    "scope": "Policies: update",
+                    "description": "Enable or disable a policy",
+                },
+            ],
+            "notes": (
+                "The write tools change the Prisma Cloud tenant and, for a remediation, the cloud "
+                "resource itself: bind the integration read-only to withhold them. The login JWT lives "
+                "10 minutes and is renewed by the integration."
+            ),
+        },
+    },
+    "zscaler": {
+        "name": "Zscaler",
+        "description": "Zero trust network security (Zscaler Internet Access and Private Access) - ZIA URL categories and the category lookup of URLs, URL filtering and cloud firewall rules, the blocklist and allowlist, locations and the activation status; ZPA application segments, segment groups, access policy rules and app connectors; writes: add or remove URLs of a URL category and of the blocklist, enable or disable a URL filtering rule or an application segment, activate the ZIA changes",
+        "logo": "/logos/zscaler.svg",
+        "category": "integration",
+        "integration_category": "detection_response",
+        # The edge control a validation or a CTEM case reads to say a destination
+        # is blocked before it is reached (#3929).
+        "integration_types": ["network_security"],
+        # A ZIdentity API client (OAuth2 client credentials, audience
+        # https://api.zscaler.com); the client secret is the stored secret.
+        "auth_type": "api_key",
+        "supported_auth_types": ["api_key"],
+        "fields": ["api_key"],
+        "extra_fields": {
+            "vanity_domain": "Vanity domain (the name before .zslogin.net)",
+            "client_id": "Client ID (ZIdentity API client)",
+            "customer_id": "ZPA customer ID (optional - for the Private Access tools)",
+            "cloud": "Zscaler cloud (optional - leave empty for production)",
+        },
+        "extra_field_required_when": {"vanity_domain": {}, "client_id": {}},
+        "setup_guide": {
+            "title": "Zscaler OneAPI client setup",
+            "url": "https://help.zscaler.com/oneapi/understanding-oneapi",
+            "steps": [
+                "In the ZIdentity Admin Portal, go to Integration > API Clients and add an API client with a client secret.",
+                "Give it the API resources the agents need: ZIA and ZPA, with a read-only role for the reads alone or a full role for the writes it should make.",
+                "Copy the client ID and the client secret (shown once): the client ID into the client ID field, the secret into the API Key field below.",
+                "Enter the vanity domain: acme for https://acme.zslogin.net.",
+                "For the Private Access tools, enter the ZPA customer ID (ZPA Admin Portal > Configuration & Control > Public API > API Keys).",
+                "Leave the cloud empty unless Zscaler gave the tenant another one (e.g. beta).",
+                "Click Test Connection (gets a token, reads the ZIA status and, with a customer ID, ZPA).",
+            ],
+            "permissions": [
+                {
+                    "scope": "ZIA read-only role",
+                    "description": "Read URL categories, URL lookup, URL filtering and firewall rules, blocklist and allowlist, locations, activation status",
+                },
+                {
+                    "scope": "ZIA policy and activation",
+                    "description": "Edit URL categories, the blocklist and URL filtering rules, then activate the changes",
+                },
+                {
+                    "scope": "ZPA read-only role",
+                    "description": "Read application segments, segment groups, access policy rules and app connectors",
+                },
+                {
+                    "scope": "ZPA application segments: update",
+                    "description": "Enable or disable an application segment",
+                },
+            ],
+            "notes": (
+                "ZIA changes are saved pending and apply to every user only once activated "
+                "(activate_zscaler_changes, which always asks). Disabling a ZPA application segment "
+                "cuts access at once. Bind the integration read-only to withhold every write."
+            ),
+        },
+    },
     "harfanglab": {
         "name": "HarfangLab",
         "description": "Endpoint security (EDR) — security events (triage, status), threats (details, notes, status), endpoints (search, isolate/deisolate), telemetry hunting (processes, network, DNS, authentications), IOC management, and investigation jobs",
@@ -9594,6 +10003,66 @@ PROVIDER_CATALOG = {
                 },
             ],
             "notes": "The API key inherits your membership's query/scan credit limits. A free key can search and look up hosts; scanning and monitoring alerts require a paid membership.",
+        },
+    },
+    "censys": {
+        "name": "Censys",
+        "description": "Internet-wide scan data from the Censys Platform - search hosts, web properties and certificates, read a host's services with their TLS posture (versions, key exchange, post-quantum groups, keys), and feed the CTEM outside lens",
+        "logo": "/logos/censys.png",
+        "category": "integration",
+        "integration_category": "threat_intelligence",
+        "integration_types": ["threat_intel", "asm"],
+        # Censys Platform API v3: a personal access token as a bearer; the organization id
+        # (extra_config) bills the organization's credits instead of the holder's free wallet.
+        "auth_type": "api_key",
+        "supported_auth_types": ["api_key"],
+        "fields": ["api_key"],
+        "extra_fields": {
+            "organization_id": "Censys organization ID (optional - bills the organization's credits)",
+        },
+        "setup_guide": {
+            "title": "Censys Platform Setup",
+            "url": "https://accounts.censys.io/settings/personal-access-tokens",
+            "steps": [
+                "Sign in to the Censys Platform (platform.censys.io) with an account of your Censys organization.",
+                "Open Account Settings > Personal Access Tokens, create a token and copy it, shown once. Paste it as the API key.",
+                "Optional: copy your organization ID (Account Settings > Organization) into the Organization ID field, so searches use the organization's credits.",
+                "To feed the CTEM outside lens, pick this integration in Settings > Organization > Attack surface.",
+            ],
+            "permissions": [
+                {"scope": "Search", "description": "Search hosts, web properties and certificates (consumes credits)"},
+                {"scope": "Assets", "description": "Read one host or one certificate"},
+                {"scope": "Account", "description": "Read the credits left (Test Connection)"},
+            ],
+            "notes": "Uses the Censys Platform API v3, not the legacy Search API v2. Read only: nothing is written on Censys.",
+        },
+    },
+    "cloudflare": {
+        "name": "Cloudflare",
+        "description": "The zones of a Cloudflare account - read each zone's edge TLS settings and certificate packs, and feed the CTEM cryptographic inventory (minimum TLS version, TLS 1.3 hybrid key exchange, certificate signatures)",
+        "logo": "/logos/cloudflare.svg",
+        "category": "integration",
+        "integration_category": "exposure_management",
+        "integration_types": ["cloud_security", "asm"],
+        # Cloudflare API v4: an API token as a bearer (the global API key is not supported).
+        "auth_type": "api_key",
+        "supported_auth_types": ["api_key"],
+        "fields": ["api_key"],
+        "setup_guide": {
+            "title": "Cloudflare Setup",
+            "url": "https://dash.cloudflare.com/profile/api-tokens",
+            "steps": [
+                "Sign in to the Cloudflare dashboard with an account that can read the zones to inventory.",
+                "Open My Profile > API Tokens, choose Create Token, then Create Custom Token.",
+                "Grant the read permissions Zone: Read, Zone Settings: Read and SSL and Certificates: Read, on all zones or the zones to inventory.",
+                "Create the token, copy it (shown once) and paste it as the API key.",
+            ],
+            "permissions": [
+                {"scope": "Zone: Read", "description": "List the zones"},
+                {"scope": "Zone Settings: Read", "description": "Read each zone's TLS settings"},
+                {"scope": "SSL and Certificates: Read", "description": "Read each zone's certificate packs"},
+            ],
+            "notes": "Read only: nothing is written on Cloudflare. The CTEM cryptographic inventory reads every zone once a day.",
         },
     },
     "nova": {
@@ -10618,8 +11087,14 @@ _URL_DUMMY_PROVIDERS = {
     "crowdstrike_ngsiem",
     # SentinelOne's compound token is base_url||api_token.
     "sentinelone",
+    # Okta's compound token is org_url||api_token.
+    "okta",
     # HarfangLab's compound token is base_url||api_token.
     "harfanglab",
+    # Snyk's compound token is base_url||api_token (an empty base URL is api.snyk.io).
+    "snyk",
+    # runZero's compound token is base_url||api_token (empty is console.runzero.com).
+    "runzero",
     # AttackIQ's compound token is base_url||api_token.
     "attackiq",
     # Elastic Security's compound token is kibana_url||es_url||api_key||space.
@@ -10631,6 +11106,10 @@ _URL_DUMMY_PROVIDERS = {
     "ses",
     # AWS Security's compound token is region||access_key_id||secret.
     "aws_security",
+    # Azure's compound token is tenant_id||client_id||client_secret.
+    "azure_cloud",
+    # Google Cloud's compound token is scope||service_account_json.
+    "gcp_cloud",
     # ThreatConnect's compound token is base_url||access_id||secret_key.
     "threatconnect",
     # Cyware's compound token is base_url||access_id||secret_key.
@@ -10713,6 +11192,12 @@ _SHAPED_DUMMIES: dict[str, str] = {
     "spendesk": "production||__dummy__||__dummy__",
     # Kubernetes' token is base_url||ca_segment||token (no CA: an empty segment).
     "kubernetes": "https://dummy.example.com||||__dummy__",
+    # Censys' token is organization_id||personal_access_token (the id optional).
+    "censys": "00000000-0000-0000-0000-000000000000||__dummy__",
+    # Prisma Cloud's token is api_url||access_key_id||secret_key.
+    "prisma_cloud": "https://dummy.example.com||__dummy__||__dummy__",
+    # Zscaler's token is vanity_domain||cloud||customer_id||client_id||client_secret.
+    "zscaler": "dummy||||__dummy__||__dummy__||__dummy__",
 }
 
 # Sentinel needs a 6-part compound token (tenant||client_id||secret||sub||rg||ws)

@@ -29,7 +29,10 @@ _RULE_CORE = (
     "A threat is relevant when its relevance score reaches the prioritization policy's relevance_min_score_threat "
     "(read live in the organization context, never a remembered value), or when an organization PIR flags it "
     "with a PIR score at or above the prioritization policy's pir_min_score_threat; a PIR flag below that "
-    "threshold is one factor of the score, never relevance by itself."
+    "threshold is one factor of the score, never relevance by itself. A vulnerability known to be exploited "
+    "(in CISA KEV or reported exploited in the wild) with a confirmed exposure (a running version proven "
+    "vulnerable) is relevant whatever its score: a sector or region with nothing to match never sends it under "
+    "the bar."
 )
 
 
@@ -319,6 +322,100 @@ def test_the_analyst_schema_carries_the_factor_set_and_the_exposure_flag():
     assert entry["properties"]["exposure_confirmed"]["type"] == "boolean"
     assert "exposure_confirmed" in entry["required"]
     assert set(entry["properties"]["factors"]["items"]["properties"]["name"]["enum"]) == set(_FACTORS)
+
+
+# #3948: the observed case, an untargeted library CVE in KEV, exploited, with a confirmed exposure.
+_KEV_FACTORS = {"sector": 0, "region": 0, "software": 80, "primary_assets": 0, "pir": 70, "activity": 95}
+
+
+def _kev_answer(*, known_exploited: bool, exposure_confirmed: bool, applicable: bool = True) -> str:
+    threat = json.loads(_answer(44, False, _KEV_FACTORS))["threats"][0]
+    threat["known_exploited"] = known_exploited
+    threat["exposure_confirmed"] = exposure_confirmed
+    if not applicable:
+        for factor in threat["factors"]:
+            factor["applicable"] = factor["name"] not in ("sector", "region")
+    return json.dumps({"threats": [threat]})
+
+
+def test_a_known_exploited_cve_with_a_confirmed_exposure_stays_relevant_at_44() -> None:
+    from app.services.builtin_tools.ctem_relevance import correct_relevance_answer
+
+    out = json.loads(correct_relevance_answer(_kev_answer(known_exploited=True, exposure_confirmed=True), 50))
+    threat = out["threats"][0]
+    assert threat["score"] == 44
+    assert threat["relevant"] is True
+    assert "exploitation floor" in threat["relevance_override"]
+    assert "score 44 under the bar 50" in threat["relevance_override"]
+
+
+@pytest.mark.parametrize(("known_exploited", "exposure_confirmed"), [(False, True), (True, False), (False, False)])
+def test_without_both_signals_the_score_rule_alone_decides(known_exploited: bool, exposure_confirmed: bool) -> None:
+    from app.services.builtin_tools.ctem_relevance import correct_relevance_answer
+
+    content = _kev_answer(known_exploited=known_exploited, exposure_confirmed=exposure_confirmed)
+    out = json.loads(correct_relevance_answer(content, 50))
+    threat = out["threats"][0]
+    assert threat["score"] == 44 and threat["relevant"] is False
+    assert "relevance_override" not in threat
+
+
+def test_a_kev_claimed_relevant_by_the_analyst_is_returned_untouched_over_the_bar() -> None:
+    from app.services.builtin_tools.ctem_relevance import correct_relevance_answer
+
+    threat = json.loads(_answer(58, True, _OBSERVED))["threats"][0]
+    threat.update(known_exploited=True, exposure_confirmed=True)
+    content = json.dumps({"threats": [threat]})
+    # Over the bar the score rule holds: no override is written.
+    assert correct_relevance_answer(content, 50) is content
+
+
+def test_a_not_applicable_sector_and_region_leave_the_weighted_sum() -> None:
+    from app.services.builtin_tools.ctem_relevance import weighted_score
+
+    factors = [{"name": n, "score": s, "applicable": n not in ("sector", "region")} for n, s in _KEV_FACTORS.items()]
+    # (80*30 + 0*20 + 70*15 + 95*10) / 75 = 4400 / 75 = 58.67, half up 59.
+    assert weighted_score(factors) == 59
+    # Every factor applicable: the fixed weights over 100, as before.
+    assert weighted_score([{**f, "applicable": True} for f in factors]) == 44
+    assert weighted_score([{"name": "pir", "score": 50, "applicable": "no"}]) is None
+    assert weighted_score([{"name": n, "score": 90, "applicable": False} for n in _KEV_FACTORS]) == 0
+
+
+def test_the_renormalised_score_lifts_the_untargeted_kev_case_over_the_bar() -> None:
+    from app.services.builtin_tools.ctem_relevance import correct_relevance_answer
+
+    content = _kev_answer(known_exploited=False, exposure_confirmed=True, applicable=False)
+    threat = json.loads(correct_relevance_answer(content, 50))["threats"][0]
+    assert threat["score"] == 59 and threat["relevant"] is True
+    assert "relevance_override" not in threat
+
+
+def test_a_non_kev_untargeted_cve_stays_under_the_bar_after_renormalisation() -> None:
+    from app.services.builtin_tools.ctem_relevance import correct_relevance_answer
+
+    factors = {"sector": 0, "region": 0, "software": 50, "primary_assets": 20, "pir": 0, "activity": 30}
+    threat = json.loads(_answer(25, False, factors))["threats"][0]
+    for factor in threat["factors"]:
+        factor["applicable"] = factor["name"] not in ("sector", "region")
+    threat.update(known_exploited=False, exposure_confirmed=False)
+    out = json.loads(correct_relevance_answer(json.dumps({"threats": [threat]}), 50))["threats"][0]
+    # (50*30 + 20*20 + 0*15 + 30*10) / 75 = 2200 / 75 = 29.33, 29.
+    assert out["score"] == 29 and out["relevant"] is False
+
+
+def test_the_personas_and_schema_carry_the_exploitation_floor() -> None:
+    analyst = _analyst()
+    assert "`known_exploited`" in analyst and "`relevance_override`" in analyst
+    assert "`applicable` false" in analyst
+    loop = (_PERSONAS / "ctem-threat-response-orchestrator.md").read_text()
+    relevance = loop.split("1. **Relevance.**", 1)[1].split("2. **Review", 1)[0]
+    assert "never close it at scoping" in relevance
+    schema = json.loads((_PERSONAS.parent / "agent_output_schema" / "ctem-threat-relevance-analyst.json").read_text())
+    entry = schema["properties"]["threats"]["items"]
+    for field in ("known_exploited", "relevance_override"):
+        assert field in entry["required"], field
+    assert "applicable" in entry["properties"]["factors"]["items"]["required"]
 
 
 def test_the_loop_routes_a_relevant_unconfirmed_threat_to_a_version_check():

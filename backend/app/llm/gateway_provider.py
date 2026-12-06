@@ -98,9 +98,10 @@ _VOICES_TIMEOUT = httpx.Timeout(15.0)
 # The listing's default models are read again after this.
 _DEFAULTS_TTL_SECONDS = 300.0
 # The types whose default model the listing marks (``"default_for": [...]``, XTM-One-Platform/ai-gateway#391),
-# and ``fallback``: a slot, not a type, so its entry must declare ``chat`` (XTM-One-Platform/ai-gateway#413).
-_DEFAULT_TYPES = ("image", "speech", "chat", "embedding", "fallback")
-_SLOT_TYPES = {"fallback": "chat"}
+# and the fallback slots: not types, so each entry must declare the type it falls back for
+# (XTM-One-Platform/ai-gateway#413, #458).
+_DEFAULT_TYPES = ("image", "speech", "chat", "embedding", "fallback", "image_fallback", "speech_fallback")
+_SLOT_TYPES = {"fallback": "chat", "image_fallback": "image", "speech_fallback": "speech"}
 # Upstreams the gateway sends a PDF ``file`` part to natively; each is also a
 # ``file_resolver`` key. Bedrock is left out: its key admits Office files too.
 _NATIVE_PDF_UPSTREAMS = frozenset({"anthropic", "gemini", "openai"})
@@ -505,8 +506,13 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
         logger.warning("%s", message)
         return message
 
+    @property
+    def listing_read(self) -> bool:
+        """Whether a listing was ever read: until then no marked default is known, absent or not."""
+        return self._listing_read
+
     async def marked_default_model(self, kind: str) -> str | None:
-        """The model the gateway marks default for *kind* (``image``, ``speech``, ``chat``, ``embedding``, ``fallback``).
+        """The model the gateway marks default for *kind* (a :data:`_DEFAULT_TYPES` entry).
 
         Read from a listing at most :data:`_DEFAULTS_TTL_SECONDS` old (:meth:`_read_stale_listing`).
         """

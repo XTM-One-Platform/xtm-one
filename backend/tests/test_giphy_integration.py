@@ -11,12 +11,14 @@ answer, and the Markdown image line the agent copies into its reply.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
 
 from app.integrations.providers import giphy
+from app.integrations.providers.microsoft._cards import parse_card
 from app.services.integration_tools import PROVIDER_MEDIA_HOSTS, PROVIDER_TOOLS
 from app.tools.base import CallableToolExecutor, ToolCall, ToolResult
 
@@ -219,3 +221,28 @@ async def test_a_rejected_key_never_reaches_the_answer(fake: FakeGiphy) -> None:
     assert result.content.startswith("Error: ")
     assert "wrong-key-value" not in result.content
     assert KEY not in result.content
+
+
+@pytest.mark.asyncio
+async def test_teams_delivery_is_told_by_every_tool_and_answer(fake: FakeGiphy) -> None:
+    definitions = giphy.build_tools(KEY, CallableToolExecutor())
+    texts = [d.description for d in definitions]
+    texts.append((await _call("search_giphy_gifs", query="party")).content)
+
+    for text in texts:
+        assert "copy its Markdown image line" in text
+        assert "Adaptive Card" in text
+        assert "Action.OpenUrl 'View on GIPHY'" in text
+
+
+def test_the_documented_teams_card_is_accepted_by_the_message_tools() -> None:
+    docs = Path(__file__).parents[2] / "docs" / "docs" / "usage" / "resources" / "integrations.md"
+    section = docs.read_text(encoding="utf-8").split("#### GIF card for Teams", 1)[1]
+    template = section.split("```json\n", 1)[1].split("```", 1)[0]
+
+    card, error = parse_card(template)
+
+    assert error is None
+    assert card is not None
+    assert [element["type"] for element in card["body"]] == ["TextBlock", "Image", "TextBlock"]
+    assert card["actions"][0]["type"] == "Action.OpenUrl"

@@ -47,6 +47,12 @@ class LMStudioProvider(CustomOpenAIProvider):
     context_window = 32_768
     max_output_tokens = 4_096
     max_tools = 64
+    # LM Studio documents ``json_schema`` only, no ``json_object``: JSON mode is
+    # a schema any object meets, not strict (strict would close the object).
+    native_json_mode: dict[str, object] | None = {
+        "type": "json_schema",
+        "json_schema": {"name": "response", "schema": {"type": "object"}},
+    }
 
     def __init__(self, api_key: str, *, provider_config_id: Any = None, **kwargs: Any) -> None:
         from app.services.lmstudio_llm_provider import PLACEHOLDER_ROOT, integration_http_client

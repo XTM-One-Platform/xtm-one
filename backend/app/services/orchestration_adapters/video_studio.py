@@ -817,6 +817,10 @@ class VideoRenderAdapter(_VideoStudioAdapter):
 
         if self.claims_here:
             await render_preflight.publish_worker()
+            # A render an administrator preempted gives its slot back, its segments kept (#3858).
+            from app.services.video_studio import render_priority
+
+            await render_priority.honour_preempts(ctx.worker_id)
         draining = getattr(ctx, "draining", None)
         if draining is not None and draining.is_set():
             # Asked to stop: a render under half its frames goes to a running worker now; those past half are
