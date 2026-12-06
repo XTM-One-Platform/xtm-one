@@ -33,6 +33,8 @@ NEW_NON_LISTENER_SOURCES = {
     ("surface_drift", "runzero", "sync"),
     ("credential_leak", "okta", "sync"),
     ("code_flaw", "snyk", "sync"),
+    ("code_flaw", "prisma_cloud", "sync"),
+    ("new_exposure", "prisma_cloud", "sync"),
     ("credential_leak", "entra", "sync"),
     ("blind_spot", "xtm_one", "pass"),
 }
