@@ -23457,5 +23457,7 @@
   "Protocol": "プロトコル",
   "Component": "コンポーネント",
   "Quantum": "量子",
-  "{count, plural, one {# component a quantum computer would break} other {# components a quantum computer would break}}": "{count, plural, other {量子コンピューターが破る可能性のあるコンポーネント：#}}"
+  "{count, plural, one {# component a quantum computer would break} other {# components a quantum computer would break}}": "{count, plural, other {量子コンピューターが破る可能性のあるコンポーネント：#}}",
+  "The operating system, the SentinelOne site and group, and inactive when the agent stopped reporting": "オペレーティングシステム、SentinelOne のサイトとグループ、エージェントの報告が止まった場合は非アクティブ",
+  "The installed applications of each agent with their versions": "各エージェントのインストール済みアプリケーションとそのバージョン"
 }
