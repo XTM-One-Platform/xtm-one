@@ -20913,6 +20913,7 @@
   "On the fixed version or later": "On the fixed version or later",
   "Cannot be compared": "Cannot be compared",
   "SBOM": "SBOM",
+  "CBOM": "CBOM",
   "Entered by hand": "Entered by hand",
   "{added} added, {updated} updated, {removed} removed": "{added} added, {updated} updated, {removed} removed",
   "View history": "View history",
@@ -21205,6 +21206,7 @@
   "The two records are kept apart": "The two records are kept apart",
   "The records were not split": "The records were not split",
   "No open case on this asset.": "No open case on this asset.",
+  "Cryptography": "Cryptography",
   "Primary assets it supports": "Primary assets it supports",
   "No primary asset names this asset.": "No primary asset names this asset.",
   "SBOM file": "SBOM file",
@@ -23447,6 +23449,13 @@
   "Identity: user account, service account, non-human identity (a managed identity or an app registration) or group": "Identity: user account, service account, non-human identity (a managed identity or an app registration) or group",
   "Very high for a tenant administration role such as Global Administrator, high for any other directory role or a role-assignable group": "Very high for a tenant administration role such as Global Administrator, high for any other directory role or a role-assignable group",
   "The identity type, the directory roles, the user principal name or app ID, guest, and privileged when a role is held": "The identity type, the directory roles, the user principal name or app ID, guest, and privileged when a role is held",
-  "The operating system, the SentinelOne site and group, and inactive when the agent stopped reporting": "The operating system, the SentinelOne site and group, and inactive when the agent stopped reporting",
-  "The installed applications of each agent with their versions": "The installed applications of each agent with their versions"
+  "No cryptographic component known on this asset yet.": "No cryptographic component known on this asset yet.",
+  "Quantum-vulnerable": "Quantum-vulnerable",
+  "Quantum-safe": "Quantum-safe",
+  "Algorithm": "Algorithm",
+  "Certificate": "Certificate",
+  "Protocol": "Protocol",
+  "Component": "Component",
+  "Quantum": "Quantum",
+  "{count, plural, one {# component a quantum computer would break} other {# components a quantum computer would break}}": "{count, plural, one {# component a quantum computer would break} other {# components a quantum computer would break}}"
 }
