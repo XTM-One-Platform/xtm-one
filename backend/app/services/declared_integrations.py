@@ -78,6 +78,10 @@ class DeclaredIntegrationError(ValueError):
     """An entry the loader refuses; the message names the provider and the field."""
 
 
+class DeclaredCarryOverError(RuntimeError):
+    """A changed entry whose provider ``on_update`` hook failed: the pass is not applied."""
+
+
 @dataclass
 class DeclaredEntry:
     """One validated entry, its secrets resolved (never logged, never repr'd)."""
@@ -290,6 +294,14 @@ async def _rows_named(db: AsyncSession, provider: str, name: str) -> list[Any]:
     return list(result.scalars().all())
 
 
+async def _owner(db: AsyncSession, owner_id: uuid.UUID | None) -> Any:
+    from app.models.user import User
+
+    if owner_id is None:
+        return None
+    return await db.get(User, owner_id)
+
+
 async def _declared_rows(db: AsyncSession) -> list[Any]:
     from app.models.integration import Integration
 
@@ -303,15 +315,27 @@ async def apply_declared_integrations(
     *,
     owner_id: uuid.UUID | None,
     catalog: dict[str, dict[str, Any]] | None = None,
+    after_commit: Any = None,
 ) -> ApplyReport:
-    """Apply the declared list; the caller commits."""
-    from app.integrations.lifecycle import dispatch_on_connect
+    """Apply the declared list; the caller commits, then runs ``after_commit``.
+
+    A changed entry runs its provider's ``on_update`` hook, as an edit in
+    Settings does, so what the integration feeds follows a rotated credential
+    (a platform LLM provider fed by it gets the new key). The actor is the
+    company-managed owner. A hook that fails raises
+    :class:`DeclaredCarryOverError`: the caller commits nothing, so the
+    integration and what it feeds never drift apart.
+    """
+    from app.api.deps import AfterCommit
+    from app.integrations.lifecycle import IntegrationUpdate, dispatch_on_connect, dispatch_on_update
     from app.models.integration import Integration
 
     if catalog is None:
         from app.api.v1.integration_catalog import PROVIDER_CATALOG
 
         catalog = PROVIDER_CATALOG
+    if after_commit is None:
+        after_commit = AfterCommit()
     report = ApplyReport()
     kept: set[tuple[str, str]] = set()
     for index, raw in enumerate(raw_entries):
@@ -342,6 +366,21 @@ async def apply_declared_integrations(
             await dispatch_on_connect(db, integration)
             report.created.append(label)
         elif _write(declared_row, entry):
+            await db.flush()
+            actor = await _owner(db, owner_id)
+            if actor is None:
+                logger.warning(
+                    "Declared integration %s changed with no owner to act as: its provider hook was not run", label
+                )
+            else:
+                try:
+                    await dispatch_on_update(
+                        db, declared_row, IntegrationUpdate(actor=actor, request=None, after_commit=after_commit)
+                    )
+                except Exception as exc:
+                    raise DeclaredCarryOverError(
+                        f"{label}: the change could not be carried over to what it feeds"
+                    ) from exc
             report.updated.append(label)
         else:
             report.unchanged.append(label)
@@ -355,6 +394,7 @@ async def apply_declared_integrations(
 
 async def sync_declared_integrations() -> ApplyReport | None:
     """The startup pass: read the source, apply it, log what it did. Never raises."""
+    from app.api.deps import AfterCommit
     from app.api.v1.helpers import resolve_company_managed_owner_id
     from app.core.config import settings
     from app.core.database import async_session
@@ -366,16 +406,21 @@ async def sync_declared_integrations() -> ApplyReport | None:
         return None
     if raw_entries is None:
         raw_entries = []
+    after_commit = AfterCommit()
     try:
         async with async_session() as db:
             report = await apply_declared_integrations(
-                db, raw_entries, owner_id=await resolve_company_managed_owner_id(db)
+                db, raw_entries, owner_id=await resolve_company_managed_owner_id(db), after_commit=after_commit
             )
             await db.commit()
+    except DeclaredCarryOverError as exc:
+        logger.error("Declared integrations not applied: %s", exc)
+        return None
     except Exception as exc:
         # The type only: a driver message may quote a value.
         logger.error("Declared integrations not applied: %s", type(exc).__name__)
         return None
+    await after_commit.run()
     for line in report.refused:
         logger.error("Declared integration refused: %s", line)
     for label in report.skipped_manual:

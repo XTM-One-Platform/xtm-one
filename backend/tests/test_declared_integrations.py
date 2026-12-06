@@ -56,7 +56,16 @@ def session(monkeypatch: pytest.MonkeyPatch) -> _Session:
 
     monkeypatch.setattr(di, "_rows_named", rows_named)
     monkeypatch.setattr(di, "_declared_rows", declared_rows)
+
+    async def no_update(_db: Any, _integration: Any, _update: Any) -> None:
+        return None
+
+    async def owner(_db: Any, owner_id: Any) -> Any:
+        return None if owner_id is None else SimpleNamespace(id=owner_id, email="owner@example.test")
+
+    monkeypatch.setattr(di, "_owner", owner)
     monkeypatch.setattr("app.integrations.lifecycle.dispatch_on_connect", no_hook)
+    monkeypatch.setattr("app.integrations.lifecycle.dispatch_on_update", no_update)
     return db
 
 
@@ -104,6 +113,54 @@ async def test_a_second_start_changes_nothing_and_a_changed_key_rotates_it(sessi
     assert rotated.updated == ["keyed/Keyed"]
     assert decrypt_stored_value(session.rows[0].api_key_enc) == "k2"
     assert len(session.rows) == 1
+
+
+async def test_a_rotation_runs_the_provider_on_update_hook_once(
+    session: _Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import uuid
+
+    calls: list[tuple[str, Any]] = []
+
+    async def on_update(_db: Any, integration: Any, update: Any) -> None:
+        calls.append((decrypt_stored_value(integration.api_key_enc), update))
+
+    monkeypatch.setattr("app.integrations.lifecycle.dispatch_on_update", on_update)
+    owner_id = uuid.uuid4()
+    entry = {"provider": "keyed", "name": "Keyed", "secrets": {"api_key": "k1"}}
+    await di.apply_declared_integrations(session, [entry], owner_id=owner_id, catalog=_CATALOG)  # type: ignore[arg-type]
+    await di.apply_declared_integrations(session, [entry], owner_id=owner_id, catalog=_CATALOG)  # type: ignore[arg-type]
+    assert calls == []  # created, then unchanged: no edit to carry over
+
+    await di.apply_declared_integrations(
+        session,  # type: ignore[arg-type]
+        [{**entry, "secrets": {"api_key": "k2"}}],
+        owner_id=owner_id,
+        catalog=_CATALOG,
+    )
+    ((key, update),) = calls
+    assert key == "k2"
+    assert update.actor.id == owner_id and update.request is None
+
+
+async def test_a_failing_on_update_hook_fails_the_pass(session: _Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    import uuid
+
+    async def broken(_db: Any, _integration: Any, _update: Any) -> None:
+        raise RuntimeError("feed unreachable")
+
+    owner_id = uuid.uuid4()
+    entry = {"provider": "keyed", "name": "Keyed", "secrets": {"api_key": "k1"}}
+    await di.apply_declared_integrations(session, [entry], owner_id=owner_id, catalog=_CATALOG)  # type: ignore[arg-type]
+    monkeypatch.setattr("app.integrations.lifecycle.dispatch_on_update", broken)
+    with pytest.raises(di.DeclaredCarryOverError) as failed:
+        await di.apply_declared_integrations(
+            session,  # type: ignore[arg-type]
+            [{**entry, "secrets": {"api_key": "k2"}}],
+            owner_id=owner_id,
+            catalog=_CATALOG,
+        )
+    assert "k2" not in str(failed.value)
 
 
 async def test_an_integration_created_by_a_person_is_never_touched(session: _Session) -> None:
@@ -223,8 +280,8 @@ async def test_no_secret_reaches_the_logs(
 
     real_apply = di.apply_declared_integrations
 
-    async def apply(_db: Any, raw: list, *, owner_id: Any) -> di.ApplyReport:
-        return await real_apply(session, raw, owner_id=owner_id, catalog=_CATALOG)  # type: ignore[arg-type]
+    async def apply(_db: Any, raw: list[Any], *, owner_id: Any, after_commit: Any = None) -> di.ApplyReport:
+        return await real_apply(session, raw, owner_id=owner_id, catalog=_CATALOG, after_commit=after_commit)  # type: ignore[arg-type]
 
     class _Ctx:
         async def __aenter__(self) -> Any:
