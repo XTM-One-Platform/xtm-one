@@ -99,6 +99,8 @@ PROVIDER_NAMES: dict[str, str] = {
     "tenable": "Tenable",
     "qualys": "Qualys",
     "rapid7": "Rapid7 InsightVM",
+    "crowdstrike": "CrowdStrike Falcon",
+    "sentinelone": "SentinelOne",
     "runzero": "runZero",
     "entra": "Microsoft Entra ID",
     "manual": "Manual",

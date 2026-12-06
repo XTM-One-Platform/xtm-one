@@ -182,6 +182,11 @@ PATH_SOURCES: dict[str, tuple[Source, ...]] = {
         # #3927 slice 2b: Qualys and Rapid7 InsightVM on the same shared finding model and for the same reason.
         Source("qualys", "sync", "The Qualys scanner sync reads a vulnerability on one of your scanned hosts"),
         Source("rapid7", "sync", "The Rapid7 InsightVM sync reads a vulnerability on one of your scanned assets"),
+        # #3927 slice 4: the EDRs on the same model and for the same reason as defender:sync (a vulnerability
+        # on a device its sensor measured, the installed version read from the sensor). The CrowdStrike
+        # cryptographic inventory read (#3976) already follows crowdstrike:sync, so on keeps it running.
+        Source("crowdstrike", "sync", "The CrowdStrike Spotlight sync reads a vulnerability on one of your devices"),
+        Source("sentinelone", "sync", "The SentinelOne sync reads an application vulnerability on one of your devices"),
         # #3925: Wiz sources are new after #2436 and mirror no default-on source: off until switched on.
         # One source for both sides of the findings (UX round 1 on #3969, B1, B2): the Automation Rule
         # delivery and the 6-hourly read of ``ctem_wiz_findings`` record the same signal, one switch.

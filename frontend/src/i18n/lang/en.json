@@ -22203,6 +22203,8 @@
   "The Tenable scanner sync reads a vulnerability on one of your scanned assets": "The Tenable scanner sync reads a vulnerability on one of your scanned assets",
   "The Qualys scanner sync reads a vulnerability on one of your scanned hosts": "The Qualys scanner sync reads a vulnerability on one of your scanned hosts",
   "The Rapid7 InsightVM sync reads a vulnerability on one of your scanned assets": "The Rapid7 InsightVM sync reads a vulnerability on one of your scanned assets",
+  "The CrowdStrike Spotlight sync reads a vulnerability on one of your devices": "The CrowdStrike Spotlight sync reads a vulnerability on one of your devices",
+  "The SentinelOne sync reads an application vulnerability on one of your devices": "The SentinelOne sync reads an application vulnerability on one of your devices",
   "The Entra ID Protection sync reads a high-risk, compromised or leaked account": "The Entra ID Protection sync reads a high-risk, compromised or leaked account",
   "Open the notifier in {platform}": "Open the notifier in {platform}",
   "Open the triggers in {platform}": "Open the triggers in {platform}",
