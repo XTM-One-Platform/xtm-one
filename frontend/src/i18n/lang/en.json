@@ -21139,7 +21139,6 @@
   "Affected assets": "Affected assets",
   "Version source: none yet": "Version source: none yet",
   "Not in the inventory": "Not in the inventory",
-  "Product not seen on this asset": "Product not seen on this asset",
   "Running version": "Running version",
   "Search asset": "Search asset",
   "Show fixed assets": "Show fixed assets",
@@ -21208,6 +21207,9 @@
   "The records were not split": "The records were not split",
   "No open case on this asset.": "No open case on this asset.",
   "Cryptography": "Cryptography",
+  "No cryptographic component on these assets.": "No cryptographic component on these assets.",
+  "No component on these assets is known to be quantum-vulnerable.": "No component on these assets is known to be quantum-vulnerable.",
+  "Cryptographic components": "Cryptographic components",
   "Primary assets it supports": "Primary assets it supports",
   "No primary asset names this asset.": "No primary asset names this asset.",
   "SBOM file": "SBOM file",
@@ -22213,6 +22215,7 @@
   "The CrowdStrike Spotlight sync reads a vulnerability on one of your devices": "The CrowdStrike Spotlight sync reads a vulnerability on one of your devices",
   "The SentinelOne sync reads an application vulnerability on one of your devices": "The SentinelOne sync reads an application vulnerability on one of your devices",
   "The Entra ID Protection sync reads a high-risk, compromised or leaked account": "The Entra ID Protection sync reads a high-risk, compromised or leaked account",
+  "The SecurityScorecard sync reads a poor or sharply dropping rating of a tracked organization": "The SecurityScorecard sync reads a poor or sharply dropping rating of a tracked organization",
   "The Cloudflare crypto sync reads the TLS settings and certificates of your zones": "The Cloudflare crypto sync reads the TLS settings and certificates of your zones",
   "Open the notifier in {platform}": "Open the notifier in {platform}",
   "Open the triggers in {platform}": "Open the triggers in {platform}",
@@ -23460,5 +23463,7 @@
   "Protocol": "Protocol",
   "Component": "Component",
   "Quantum": "Quantum",
-  "{count, plural, one {# component a quantum computer would break} other {# components a quantum computer would break}}": "{count, plural, one {# component a quantum computer would break} other {# components a quantum computer would break}}"
+  "{count, plural, one {# component a quantum computer would break} other {# components a quantum computer would break}}": "{count, plural, one {# component a quantum computer would break} other {# components a quantum computer would break}}",
+  "The operating system, the SentinelOne site and group, and inactive when the agent stopped reporting": "The operating system, the SentinelOne site and group, and inactive when the agent stopped reporting",
+  "The installed applications of each agent with their versions": "The installed applications of each agent with their versions"
 }
