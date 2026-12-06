@@ -31,6 +31,7 @@ import { IN_APP_LINK_CLASS } from "@/components/ui/in-app-link";
 import { workItemPath } from "@/lib/task-routes";
 import { useOpenCaseDecision } from "./CaseDecisionDialog";
 import { CASE_EVENT_LABEL } from "./case-events";
+import { pqcDeadlineRiskOf, pqcDeadlineRiskText } from "./pqc-compliance";
 import { GATE_LABEL, GATE_OUTCOME_LABEL, GATE_REASON_LABEL, isGateOutcome, isUserId, latestGate } from "./case-gates";
 import { CASE_FACT_ICON, CaseFactChip, CaseIcon, actorIcon } from "./case-icons";
 import { CASE_STATE_LABEL, CaseStateChip } from "./cases-shared";
@@ -321,6 +322,8 @@ export function GateDecisionRecord({
   const statusAt = answered ? record.answered_at : passed ? record.passed_at : status === "expired" ? record.deadline : null;
   const next = record.next;
   const nextGate = next?.kind === "gate" && next.from ? next.from : null;
+  // A compliance deadline at risk names its requirement, status and deadline, as the History does (UX round 4 on #3981, B1).
+  const nextRisk = next ? pqcDeadlineRiskOf(next) : null;
   const nextState = next?.kind === "state" && next.to && next.to in CASE_STATE_LABEL ? (next.to as CtemCaseState) : null;
   const waiting = status === "waiting";
   const stillWaits = waiting && !applying;
@@ -457,6 +460,11 @@ export function GateDecisionRecord({
                 <span className="min-w-0">{t_i18n(GATE_LABEL[nextGate] ?? "Gate")}</span>
               ) : (
                 <span className="min-w-0">{t_i18n((next.kind && CASE_EVENT_LABEL[next.kind]) || "Case updated")}</span>
+              )}
+              {nextRisk && (
+                <span className="min-w-0 text-default-secondary" data-testid={`${testId}-next-risk`}>
+                  {pqcDeadlineRiskText(nextRisk, t_i18n, (iso) => intl.formatDate(iso, { dateStyle: "medium", timeZone: "UTC" }))}
+                </span>
               )}
               {nextState && <CaseStateChip state={nextState} />}
               {next.kind === "state" && next.to && !nextState && <span>{t_i18n("Case updated")}</span>}

@@ -67,6 +67,7 @@ import { keyVersion } from "./ctem/case-version";
 import { CaseAttackPath } from "./ctem/CaseAttackPath";
 import { CaseExploitation } from "./ctem/CaseExploitation";
 import { CASE_EVENT_LABEL } from "./ctem/case-events";
+import { pqcDeadlineRiskOf, pqcDeadlineRiskText } from "./ctem/pqc-compliance";
 import { GATE_LABEL, GATE_OUTCOME_LABEL, GATE_REASON_LABEL, gateReason, isGateOutcome, isUserId } from "./ctem/case-gates";
 import { CaseRemediationDecision } from "./ctem/CaseRemediationDecision";
 import { CaseAnalystReview } from "./ctem/CaseAnalystReview";
@@ -376,6 +377,10 @@ export default function CtemCaseDetail() {
       person: (personId) => personName(personId) ?? t_i18n("a person"),
       date: (iso) => (forCsv ? iso.slice(0, 10) : intl.formatDate(iso, { dateStyle: "medium" })),
     });
+  const deadlineRiskTextOf = (e: CtemCaseEvent): string | null => {
+    const risk = pqcDeadlineRiskOf(e);
+    return risk ? pqcDeadlineRiskText(risk, t_i18n, (iso) => intl.formatDate(iso, { dateStyle: "medium", timeZone: "UTC" })) : null;
+  };
   const actionTextOf = (row: AuditRow): string => {
     if (row.kind === "run") return t_i18n(CASE_RUN_LINE[caseRunLine(timelineOutcome(row.run.outcome, row.run.status))]);
     const e = row.event;
@@ -390,6 +395,9 @@ export default function CtemCaseDetail() {
     // An applied change names its kind, on screen and in the CSV (UX round 1 on #2076, B1).
     const changeKind = appliedChangeKindLabel(e);
     if (changeKind) return `${eventLabel(e)}: ${t_i18n(changeKind)}`;
+    // A compliance deadline at risk names its requirement, status, deadline and endpoints (UX round 4 on #3981, B1).
+    const risk = deadlineRiskTextOf(e);
+    if (risk) return `${eventLabel(e)}: ${risk}`;
     const said = reasonLabel(e);
     const detail =
       e.kind === "gate" ? (e.from ? t_i18n(GATE_LABEL[e.from] ?? e.from) : "") : said ? t_i18n(said) : e.kind === "note" ? (e.headline ?? "") : "";
@@ -433,6 +441,9 @@ export default function CtemCaseDetail() {
           </span>
         )}
         {e.issue === "Restricted" && <span className="text-default-secondary">{t_i18n("Restricted")}</span>}
+        {deadlineRiskTextOf(e) && (
+          <span className="text-default-secondary" data-testid="ctem-case-deadline-risk">{deadlineRiskTextOf(e)}</span>
+        )}
         {e.to && e.kind === "state" && <span>{t_i18n(CASE_STATE_LABEL[e.to as keyof typeof CASE_STATE_LABEL] ?? e.to)}</span>}
         {e.kind === "retargeted" && keyVersion(e.to) && <span>{keyVersion(e.to)}</span>}
         {e.to && e.kind === "validation" && <span>{t_i18n(VALIDATION_RESULT_LABEL[e.to] ?? e.to)}</span>}

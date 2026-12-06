@@ -20158,6 +20158,7 @@
   "Escalated: SLA breached": "Escalado: SLA incumplido",
   "Stalled: waiting on nobody": "Estancado: sin nadie a cargo",
   "Compliance deadline at risk": "Plazo de cumplimiento en riesgo",
+  "NIST SP 800-52 Rev. 2: TLS 1.2 minimum": "NIST SP 800-52 Rev. 2: TLS 1.2 como mínimo",
   "Not exposed": "No expuesto",
   "Not exposed, not conclusive": "No expuesto, no concluyente",
   "Reopened: re-test failed": "Reabierto: la nueva prueba falló",
@@ -23372,5 +23373,11 @@
   "{count, plural, one {# day past the deadline} other {# days past the deadline}}": "{count, plural, one {# día después de la fecha límite} other {# días después de la fecha límite}}",
   "{count, plural, =0 {Due today} one {# day left} other {# days left}}": "{count, plural, =0 {Vence hoy} one {Queda # día} other {Quedan # días}}",
   "No requirement": "Ningún requisito",
-  "Search requirement": "Buscar requisito"
+  "Search requirement": "Buscar requisito",
+  "Chrome: no ECDSA P-256 certificate authority": "Chrome: ninguna autoridad de certificación ECDSA P-256",
+  "NIST IR 8547: quantum-vulnerable algorithms deprecated": "NIST IR 8547: algoritmos vulnerables a la computación cuántica obsoletos",
+  "CNSA 2.0: quantum-resistant key exchange": "CNSA 2.0: intercambio de claves resistente a la computación cuántica",
+  "NIST IR 8547: quantum-vulnerable algorithms disallowed": "NIST IR 8547: algoritmos vulnerables a la computación cuántica prohibidos",
+  "{requirement}: {status}, deadline {deadline}": "{requirement}: {status}, plazo {deadline}",
+  "{requirement}: {status}, deadline {deadline}, {count, plural, one {# endpoint still owes it} other {# endpoints still owe it}}": "{requirement}: {status}, plazo {deadline}, {count, plural, one {# endpoint aún pendiente} other {# endpoints aún pendientes}}"
 }
