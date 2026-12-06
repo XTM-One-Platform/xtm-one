@@ -22,9 +22,14 @@ import {
   sourceIntegrationNames,
   sourceState,
   sourceStateIcon,
+  SOURCE_KIND_COLUMN_WIDTH,
+  SOURCE_KIND_LABEL,
   SOURCE_STATE_LEGEND,
   type SourceState,
 } from "./signal-sources";
+import es from "@/i18n/lang/es.json";
+import fr from "@/i18n/lang/fr.json";
+import ja from "@/i18n/lang/ja.json";
 
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
@@ -425,6 +430,18 @@ describe("SignalSourcesPanel", () => {
     const vuln = rows.find((r) => r.getAttribute("data-path") === "new_vulnerability") as HTMLElement;
     fireEvent.click(within(vuln).getByTestId("ctem-signal-sources-path-open"));
     expect(screen.getByTestId("location").textContent).toBe("/ctem/signals?s_f_path=new_vulnerability");
+  });
+});
+
+describe("the Kind column width (lab retest of #3966, D1)", () => {
+  it("holds the longest kind word of every locale on one line, so no row grows past 40 px", () => {
+    // 7.5 px a Latin glyph and 14 px a CJK glyph at the 14 px body size, plus the 24 px of the cell padding.
+    const glyphs = (text: string) => [...text].reduce((sum, ch) => sum + (/[\u3000-\u9fff\uff00-\uffef]/.test(ch) ? 14 : 7.5), 0);
+    const catalogs: Record<string, Record<string, string>> = { fr, es, ja };
+    for (const english of Object.values(SOURCE_KIND_LABEL)) {
+      const words = [english, ...Object.values(catalogs).map((c) => c[english] ?? english)];
+      for (const word of words) expect(glyphs(word) + 24, word).toBeLessThanOrEqual(SOURCE_KIND_COLUMN_WIDTH);
+    }
   });
 });
 

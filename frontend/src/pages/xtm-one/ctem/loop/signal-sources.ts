@@ -561,6 +561,12 @@ export const SOURCE_KIND_LABEL = {
 } as const satisfies Record<CtemSignalPathSource["kind"], string>;
 
 /**
+ * The Kind column of the path sources table, in px: the longest kind word on one line in en, fr, es and ja
+ * ("Synchronisation des actifs"), so no row grows past 40 px and no word breaks mid-word (lab retest of #3966, D1).
+ */
+export const SOURCE_KIND_COLUMN_WIDTH = 224;
+
+/**
  * The names that tell apart two sources of one provider and kind on one path (#2436, UX round 1 on #2454, B2):
  * shown after the kind wherever a source is listed. @i18n-keys
  */

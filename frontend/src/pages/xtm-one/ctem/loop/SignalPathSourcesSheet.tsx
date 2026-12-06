@@ -60,6 +60,7 @@ import { WebhookSourceDialog } from "./WebhookSourceDialog";
 import {
   PATH_ICON,
   PATH_STATUS_TONE,
+  SOURCE_KIND_COLUMN_WIDTH,
   SOURCE_KIND_LABEL,
   sourceKindText,
   pathStatus,
@@ -306,13 +307,14 @@ export function SignalPathSourcesSheet({
       // One word repeated on most rows (#2822): one click away in Columns, never drawn by default.
       defaultHidden: true,
       // Fixed widths on every column but Source, which takes the free width (UX round 1 on #2509, B2). The kind word
-      // alone fits 96 px and wraps whole when longer; its spare width went to Integrations (UX advisory A5 on #2741).
-      width: 96,
+      // alone fits on one line in every locale, so every row keeps its 40 px height; no break-words, so a longer word
+      // wraps whole, never mid-word (lab retest of #3966, D1).
+      width: SOURCE_KIND_COLUMN_WIDTH,
       // The kind word alone, whole (UX round 1 on #2741, B4): what tells two rows apart is in the Source name.
       sortValue: (row) => t_i18n(SOURCE_KIND_LABEL[row.source.kind]),
       csv: (row) => sourceKindText(t_i18n, row.source),
       cell: (row) => (
-        <span className="break-words text-default-secondary" data-testid="ctem-path-source-kind">
+        <span className="text-default-secondary" data-testid="ctem-path-source-kind">
           {t_i18n(SOURCE_KIND_LABEL[row.source.kind])}
         </span>
       ),
