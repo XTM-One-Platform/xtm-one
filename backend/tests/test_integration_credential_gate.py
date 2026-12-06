@@ -290,6 +290,10 @@ PRIVATE_RESOLVERS: dict[str, set[str]] = {
         # taken off the source, for its owner (integration.user_id); the token only
         # reads the open and resolved vulnerability findings (read-only GraphQL).
         "services/ctem_wiz_findings.py",
+        # CTEM Okta credential leak pass (#3929): each connected Okta integration the signal
+        # sources drawer keeps on (okta:sync), for its owner (integration.user_id); the token
+        # only reads the System Log risk and ThreatInsight events (read-only).
+        "services/ctem_okta_risk_events.py",
         # CTEM-26 reachability assertions (#1164): the OpenAEV integration a verified
         # delivery came through, for its owner (integration.user_id); the token only
         # reads the delivered scenario's assertion flag (stamp_reachability_assertion).

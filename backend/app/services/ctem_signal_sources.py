@@ -295,6 +295,13 @@ PATH_SOURCES: dict[str, tuple[Source, ...]] = {
             name="secret",
             default_on=False,
         ),
+        # #3929: new after #2436 and mirrors no default-on source: off until an administrator includes it.
+        Source(
+            "okta",
+            "sync",
+            "The Okta risk read finds an identity Okta rates at risk",
+            default_on=False,
+        ),
         # #3927 slice 3: new after #2436 and mirrors no default-on source: off until an administrator includes it.
         Source(
             "entra",

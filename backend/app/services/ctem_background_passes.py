@@ -282,6 +282,16 @@ async def _scanner_sync(deadline: float) -> None:
         logger.info("CTEM Entra ID Protection sync started")
 
 
+async def _okta_risk(deadline: float) -> None:
+    """#3929: the hourly Okta System Log read of identities at risk, started detached, off until included."""
+    from app.services import ctem_okta_risk_events
+
+    if await _paused():
+        return
+    if await ctem_okta_risk_events.scheduled_pass(deadline):
+        logger.info("CTEM Okta risk sync started")
+
+
 #: The passes, in the order the tick ran them before #2774 (#2821: the refused-signal replay first).
 PASSES: tuple[tuple[str, Pass], ...] = (
     ("refused-signal replay", _refused_signal_replay),
@@ -298,6 +308,7 @@ PASSES: tuple[tuple[str, Pass], ...] = (
     ("inventory evaluation", _inventory_evaluation),
     ("ticketing sync", _ticketing_sync),
     ("scanner sync", _scanner_sync),
+    ("okta risk events", _okta_risk),
 )
 
 
