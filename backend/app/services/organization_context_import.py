@@ -117,7 +117,7 @@ SECTION_SOURCES: dict[str, tuple[str, ...]] = {
     ),
     # #1556: Intune (Entra device groups), Tanium computer groups, Falcon host groups, ServiceNow services;
     # #3925: Wiz projects; #3928: the AWS account, the Azure subscriptions, the Google Cloud projects, Tenable, Qualys and
-    # InsightVM tags, the Kubernetes namespaces, the SentinelOne sites and groups.
+    # InsightVM tags, the Kubernetes namespaces, the SentinelOne sites and groups; #3929: the Prisma Cloud accounts.
     "asset_groups": (
         "openaev",
         "intune",
@@ -133,6 +133,7 @@ SECTION_SOURCES: dict[str, tuple[str, ...]] = {
         "rapid7",
         "kubernetes",
         "sentinelone",
+        "prisma_cloud",
     ),
     "software": ("openaev",),
     "primary_assets": ("opencrq",),
@@ -212,6 +213,7 @@ SOURCE_FILTERS: dict[tuple[str, str], tuple[str, ...]] = {
     ("asset_groups", "rapid7"): ("search",),
     ("asset_groups", "kubernetes"): ("search",),
     ("asset_groups", "sentinelone"): ("search",),
+    ("asset_groups", "prisma_cloud"): ("search",),
     ("software", "openaev"): ("type",),
     # link_supporting_assets (#1591, on unless "false") is read by the link import, not by the preview;
     # listed so the add and edit dialogs of the Inventory source show its switch (#1754).

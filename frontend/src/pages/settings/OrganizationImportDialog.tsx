@@ -657,6 +657,14 @@ const MAPPINGS: Record<string, { fields: ProfileField[]; rows: MappingRow[] }> =
       { to: "external_id", from: ["Account"] },
     ],
   },
+  // #3929: each Prisma Cloud account as a group, the resources it scans as members.
+  "asset_groups:prisma_cloud": {
+    fields: ["name", "external_id"],
+    rows: [
+      { to: "name", from: ["accountName", "cloudType"] },
+      { to: "external_id", from: ["accountId"] },
+    ],
+  },
   "asset_groups:wiz": {
     fields: ["name", "external_id"],
     rows: [

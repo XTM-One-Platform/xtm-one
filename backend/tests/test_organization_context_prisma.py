@@ -13,7 +13,7 @@ from app.integrations.providers import prisma_cloud as provider
 from app.services import organization_context_import as imp
 from app.services import organization_context_prisma as prisma
 from app.services.organization_asset_identity import BUILTIN_SOURCE_CLASSES
-from app.services.organization_context import AssetEntry
+from app.services.organization_context import AssetEntry, AssetGroupEntry
 from app.services.organization_context_sources import DISPLAY_NAMES
 
 TOKEN = "https://app2.eu.prismacloud.io||ak-id||sk-secret"
@@ -162,6 +162,42 @@ async def test_a_failed_login_is_said(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(provider, "request_prisma_token", refused)
     read = await prisma.read_assets(TOKEN, {}, limit=10, client=object())
     assert read.error == "Prisma Cloud: login failed (401)"
+
+
+def test_prisma_cloud_accounts_are_offered_as_asset_groups() -> None:
+    assert "prisma_cloud" in imp.SECTION_SOURCES["asset_groups"]
+    assert imp.SOURCE_FILTERS[("asset_groups", "prisma_cloud")] == ("search",)
+
+
+def test_an_account_group_row() -> None:
+    row = AssetGroupEntry.model_validate(prisma.account_group_row(RESOURCES[0]))
+    assert row.name == "prod-aws (AWS)" and row.source == "prisma_cloud"
+    assert row.external_id == "prisma_cloud:account:111122223333"
+    assert {"account:111122223333", "cloud:aws"} <= set(row.tags)
+    assert prisma.account_group_row(RESOURCES[2])["name"] == "p1 (GCP)"
+    assert prisma.account_group_row(RESOURCES[3]) == {}
+
+
+@pytest.mark.asyncio
+async def test_read_groups_answers_each_account_with_its_resources(logged_in: list[tuple[str, str, str]]) -> None:
+    async with _client([(200, {"resources": RESOURCES})], []) as client:
+        read = await prisma.read_groups(TOKEN, {}, limit=10, client=client)
+    assert read.error is None and read.total == 3 and not read.truncated
+    assert [g["name"] for g in read.rows] == ["corp-azure (Azure)", "p1 (GCP)", "prod-aws (AWS)"]
+    assert read.members["prisma_cloud:account:111122223333"] == [RESOURCES[0]["rrn"]]
+    assert read.members["prisma_cloud:account:p1"] == ["p1:projects/p1/zones/z/instances/9"]
+    for row in read.rows:
+        AssetGroupEntry.model_validate(row)
+
+
+@pytest.mark.asyncio
+async def test_read_groups_search_and_refusal(logged_in: list[tuple[str, str, str]]) -> None:
+    async with _client([(200, {"resources": RESOURCES})], []) as client:
+        read = await prisma.read_groups(TOKEN, {"search": "azure"}, limit=10, client=client)
+    assert [g["external_id"] for g in read.rows] == ["prisma_cloud:account:0000-1111"]
+    async with _client([(403, {"message": "forbidden"})], []) as client:
+        refused = await prisma.read_groups(TOKEN, {}, limit=10, client=client)
+    assert refused.error and refused.rows == [] and refused.members == {}
 
 
 @pytest.mark.asyncio

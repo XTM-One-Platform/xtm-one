@@ -1,19 +1,21 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""Prisma Cloud as an inventory source (#3929): the cloud resources its CSPM scans, read-only.
+"""Prisma Cloud as an inventory source (#3929): the cloud resources its CSPM scans and their accounts, read-only.
 
 One source of the ``assets`` section, read with the administrator's connected ``prisma_cloud``
 integration (the compound ``api_url||access_key_id||secret_key`` its agent tools use). The read is
 ``GET /v2/resource/scan_info`` (Asset Explorer): every resource of the cloud accounts the key reaches,
 scanned or not, with its cloud, account, region and asset type. An AWS ARN or an Azure resource ID is
 kept as ``cloud_resource_id``, the key Wiz and the native cloud sources give the same resource, so a
-resource both see is one row. The mapping is pure (no I/O) and tested on recorded answers.
+resource both see is one row. The ``asset_groups`` section answers each cloud account the read
+reaches as one group, its resources as members (the AWS account model of #3928). The mapping is
+pure (no I/O) and tested on recorded answers.
 """
 
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from app.core.utils import format_exception_message
 from app.services.organization_context_microsoft import (
@@ -23,6 +25,9 @@ from app.services.organization_context_microsoft import (
     _text,
     has_credential,
 )
+
+if TYPE_CHECKING:
+    from app.services.organization_context_groups import GroupRead
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +39,8 @@ FILTERS: tuple[str, ...] = ("cloud_platform", "subscription")
 #: The clouds a read may keep, as the picker shows them -> Prisma Cloud's ``cloudType``.
 CLOUD_TYPES: dict[str, str] = {"AWS": "aws", "Azure": "azure", "GCP": "gcp", "Alibaba": "alibaba_cloud", "OCI": "oci"}
 FILTER_VALUES: dict[str, tuple[str, ...]] = {"cloud_platform": tuple(CLOUD_TYPES)}
+#: Prisma Cloud's ``cloudType`` -> the name an account group carries.
+CLOUD_NAMES: dict[str, str] = {v: k for k, v in CLOUD_TYPES.items()}
 PAGE_SIZE = 10000
 MAX_PAGES = 20
 
@@ -117,6 +124,23 @@ def asset_row(resource: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def account_group_row(resource: dict[str, Any]) -> dict[str, Any]:
+    """The cloud account of a resource as an ``asset_groups`` row (source ``prisma_cloud``); {} without an id."""
+    account_id = _text(resource.get("accountId"), 100)
+    if not account_id:
+        return {}
+    cloud = _text(resource.get("cloudType"), 40).lower()
+    name = _text(resource.get("accountName"), 150) or account_id
+    tags = [f"account:{account_id}"] + ([f"cloud:{cloud}"] if cloud else [])
+    return {
+        "name": f"{name} ({CLOUD_NAMES.get(cloud, cloud)})" if cloud else name,
+        "description": "",
+        "source": PRISMA,
+        "external_id": f"prisma_cloud:account:{account_id}"[:200],
+        "tags": tags,
+    }
+
+
 def kept(resource: dict[str, Any], clouds: set[str], accounts: set[str]) -> bool:
     """Whether a resource passes the picked clouds and accounts (empty: every one)."""
     if clouds and _text(resource.get("cloudType"), 40).lower() not in clouds:
@@ -183,8 +207,49 @@ async def connection_status(db: Any, user_id: str) -> tuple[bool, str, str]:
 # ── Reading (I/O) ─────────────────────────────────────────────────────
 
 
-async def read_assets(token: str, filters: dict[str, Any], *, limit: int, client: Any = None) -> EndpointRead:
-    """Every resource the key reaches (``limit`` at most); a refusal or a cut read fails it whole."""
+async def read_groups(token: str, filters: dict[str, Any], *, limit: int, client: Any = None) -> GroupRead:
+    """The cloud accounts the key reaches as asset groups, their resources as members (#3929)."""
+    from app.services.organization_context_groups import MAX_MEMBERS_PER_GROUP, GroupRead, matches_search
+
+    result = GroupRead()
+    resources: list[dict[str, Any]] = []
+    read = await read_assets(token, {}, limit=MAX_MEMBERS_PER_GROUP, client=client, raw=resources)
+    if read.error:
+        result.error = read.error
+        return result
+    groups: dict[str, dict[str, Any]] = {}
+    members: dict[str, list[str]] = {}
+    for resource, row in zip(resources, read.rows, strict=False):
+        group = account_group_row(resource)
+        if not group or not matches_search(group["name"], filters):
+            continue
+        groups.setdefault(group["external_id"], group)
+        members.setdefault(group["external_id"], []).append(row["external_id"])
+    rows = sorted(groups.values(), key=lambda g: g["name"].casefold())
+    result.total = len(rows)
+    result.truncated = len(rows) > limit
+    for group in rows[:limit]:
+        result.rows.append(group)
+        if read.truncated:
+            # A cut resource read leaves the stored memberships as they are.
+            result.members_unread.add(group["external_id"])
+        else:
+            result.members[group["external_id"]] = list(dict.fromkeys(members[group["external_id"]]))
+    return result
+
+
+async def read_assets(
+    token: str,
+    filters: dict[str, Any],
+    *,
+    limit: int,
+    client: Any = None,
+    raw: list[dict[str, Any]] | None = None,
+) -> EndpointRead:
+    """Every resource the key reaches (``limit`` at most); a refusal or a cut read fails it whole.
+
+    *raw*, when given, receives the resource of each kept row, in the order of ``rows``.
+    """
     from app.core.egress import egress_client
     from app.integrations.http import TRANSIENT_RETRY_STATUSES, parse_compound_token, safe_request
     from app.integrations.providers.prisma_cloud import build_prisma_headers, prisma_api_url, request_prisma_token
@@ -238,6 +303,8 @@ async def read_assets(token: str, filters: dict[str, Any], *, limit: int, client
                     count += 1
                     if len(result.rows) < limit:
                         result.rows.append(row)
+                        if raw is not None:
+                            raw.append(resource)
                 page_token = _text(body.get("nextPageToken"), 4000)
                 if not page_token:
                     break
