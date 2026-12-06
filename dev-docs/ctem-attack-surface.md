@@ -212,6 +212,13 @@ next pass (the fingerprint carries the P-256 mark, so that pass records it once)
 view, each group's listed endpoint verdicts, the measured verdicts, and the
 state, validation, gate, owner and due history of every covering case).
 
+The Governance & Risk page shows the view as the "Post-quantum compliance" card
+(`frontend/src/pages/xtm-one/ctem/PqcComplianceCard.tsx`): one row per
+requirement with its deadline, the days left or past, the status badge, the open
+and accepted endpoints and a link to each open readiness case, and an "Export
+evidence" button that saves the audit export. Before any TLS endpoint is read
+the card says so and offers no export. The card never recomputes a status.
+
 ## 2quater. Read completeness and the pass summary (#1498)
 
 A host missing from the baseline is only new when the previous pass could have
