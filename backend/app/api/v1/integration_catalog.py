@@ -2870,7 +2870,7 @@ PROVIDER_CATALOG = {
     },
     "aws_security": {
         "name": "AWS Security",
-        "description": "AWS-native security operations — Amazon GuardDuty threat-detection findings (list/get/statistics/archive), AWS Security Hub aggregated findings, insights, and workflow triage (NEW/NOTIFIED/RESOLVED/SUPPRESSED), and AWS CloudTrail audit-event lookup for investigations",
+        "description": "AWS-native security operations — Amazon GuardDuty threat-detection findings (list/get/statistics/archive), AWS Security Hub aggregated findings, insights, and workflow triage (NEW/NOTIFIED/RESOLVED/SUPPRESSED), and AWS CloudTrail audit-event lookup for investigations; EC2 response actions: isolate and release an instance, set or remove tags, start and stop an instance, snapshot an EBS volume",
         "logo": "/logos/aws_security.svg",
         "category": "integration",
         "integration_category": "detection_response",
@@ -2952,6 +2952,10 @@ PROVIDER_CATALOG = {
                 {
                     "scope": "cloudtrail:LookupEvents",
                     "description": "Look up management events for audit investigations (90-day window)",
+                },
+                {
+                    "scope": "Optional: ec2:CreateTags, ec2:DeleteTags, ec2:StartInstances, ec2:StopInstances, ec2:CreateSnapshot",
+                    "description": "EC2 resource actions: tag a resource, start or stop an instance, snapshot an EBS volume",
                 },
             ],
             "notes": "GuardDuty and Security Hub are region-scoped — the integration talks to a single AWS Region, so configure one integration per region you monitor. CloudTrail LookupEvents covers the last 90 days of management events and is rate-limited by AWS to 2 requests per second. Archiving GuardDuty findings requires the GuardDuty administrator account (member accounts cannot archive). Credentials are stored encrypted; rotate the IAM access key periodically and prefer read-only policies unless the agent should triage findings.",
@@ -8763,8 +8767,10 @@ PROVIDER_CATALOG = {
     "kubernetes": {
         "name": "Kubernetes",
         "description": (
-            "Kubernetes, read-only - a cluster's services with their type, cluster IP, "
-            "ports, node ports and external IPs, its namespaces and its nodes' addresses"
+            "Kubernetes - a cluster's services with their type, cluster IP, ports, node ports "
+            "and external IPs, its namespaces, its nodes' addresses and its deployments with "
+            "their images; writes: scale or restart a deployment, cordon or uncordon a node, "
+            "delete a pod"
         ),
         "logo": "/logos/kubernetes.svg",
         "category": "integration",
@@ -8781,23 +8787,28 @@ PROVIDER_CATALOG = {
         },
         "extra_field_required_when": {"base_url": {}},
         "setup_guide": {
-            "title": "Kubernetes Read-only Service Account Setup",
+            "title": "Kubernetes Service Account Setup",
             "url": "https://kubernetes.io/docs/reference/access-authn-authz/service-accounts-admin/",
             "steps": [
                 "Create a service account, e.g. 'kubectl create serviceaccount copilot-reader -n kube-system'.",
-                "Create a ClusterRole with get and list on services, namespaces and nodes only, and bind it to the service account with a ClusterRoleBinding.",
+                "Create a ClusterRole with get and list on services, namespaces, nodes and deployments (apps); add patch on deployments, deployments/scale and nodes and delete on pods only for the response actions the agents should hold. Bind it to the service account with a ClusterRoleBinding.",
                 "Create a token for it, e.g. 'kubectl create token copilot-reader -n kube-system --duration=8760h' (or a long-lived Secret of type kubernetes.io/service-account-token).",
                 "Paste the token in the 'API Key' field, the API server URL in 'base_url' and, for a private CA, the cluster CA certificate (PEM) in 'ca_cert'.",
                 "Click 'Test Connection' (lists one namespace).",
             ],
             "permissions": [
                 {
-                    "scope": "get, list on services, namespaces, nodes (ClusterRole)",
-                    "description": "List services with their ports and node ports, namespaces, and the nodes' addresses. Nothing is written.",
+                    "scope": "get, list on services, namespaces, nodes, deployments (ClusterRole)",
+                    "description": "List services with their ports and node ports, namespaces, the nodes' addresses and the deployments with their images.",
+                },
+                {
+                    "scope": "Optional: patch on deployments, deployments/scale, nodes; delete on pods",
+                    "description": "Scale and restart deployments, cordon and uncordon nodes, delete a pod. Without them the write tools answer the API server's refusal.",
                 },
             ],
             "notes": (
-                "Every tool is a read. The token is stored encrypted here and only sent to the "
+                "The reads need only get and list; each write is declared as one, so a read-only "
+                "binding withholds it and deleting a pod asks a person every time. The token is stored encrypted here and only sent to the "
                 "configured API server, whose certificate is verified against the pasted CA or "
                 "the public roots, never skipped."
             ),
@@ -9394,7 +9405,7 @@ PROVIDER_CATALOG = {
     },
     "gcp_cloud": {
         "name": "Google Cloud",
-        "description": "Google Cloud resources (Cloud Asset Inventory), read-only - the projects of an organization, folder or project, resources by asset type and query with their labels, IAM policies by query. Also the source of Google Cloud native resources in the organization inventory",
+        "description": "Google Cloud resources (Cloud Asset Inventory) - the projects of an organization, folder or project, resources by asset type and query with their labels, IAM policies by query; writes (Compute Engine): start and stop an instance, set or remove its labels, snapshot a disk. Also the source of Google Cloud native resources in the organization inventory",
         "logo": "/logos/google.svg",
         "category": "integration",
         "integration_category": "exposure_management",
@@ -9426,9 +9437,13 @@ PROVIDER_CATALOG = {
                     "scope": "OAuth scope: https://www.googleapis.com/auth/cloud-platform",
                     "description": "Granted through the service-account JWT-bearer flow",
                 },
+                {
+                    "scope": "Optional: compute.instances.start, .stop, .setLabels, compute.disks.createSnapshot",
+                    "description": "The Compute Engine write tools (Compute Instance Admin or a custom role), only where agents should act",
+                },
             ],
             "notes": (
-                "The integration only reads: it holds no write tool. XTM One signs a short-lived JWT "
+                "Each write tool is declared as one, so a read-only binding withholds it. XTM One signs a short-lived JWT "
                 "with the key and redeems it for an access token, cached until shortly before it expires."
             ),
         },

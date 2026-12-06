@@ -213,11 +213,14 @@ async def test_an_unusable_key_is_refused_without_a_call() -> None:
     assert not ok and "JSON key" in message
 
 
-def test_the_tools_are_read_only() -> None:
+def test_reads_are_read_only_and_writes_declared() -> None:
     class _Exec:
         def register(self, *_a: Any) -> None:
             return None
 
-    tools = gc.build_tools(TOKEN, _Exec())  # type: ignore[arg-type]
-    assert {t.name for t in tools} == {"list_gcp_projects", "search_gcp_resources", "search_gcp_iam_policies"}
-    assert all(t.read_only and not t.writes for t in tools)
+    tools = {t.name: t for t in gc.build_tools(TOKEN, _Exec())}  # type: ignore[arg-type]
+    reads = {"list_gcp_projects", "search_gcp_resources", "search_gcp_iam_policies"}
+    writes = {"start_gcp_instance", "stop_gcp_instance", "set_gcp_instance_labels", "create_gcp_disk_snapshot"}
+    assert set(tools) == reads | writes
+    assert all(tools[n].read_only and not tools[n].writes for n in reads)
+    assert all(tools[n].writes and not tools[n].read_only for n in writes)

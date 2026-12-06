@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""Google Cloud integration: read-only cloud resource reads for agents (#3928).
+"""Google Cloud integration: cloud resource reads and Compute Engine actions for agents (#3928).
 
 Cloud Asset Inventory (``https://cloudasset.googleapis.com/v1``) with a service account
 JSON key (OAuth2 JWT-bearer grant, scope ``cloud-platform``). Reads only:
@@ -11,7 +11,12 @@ JSON key (OAuth2 JWT-bearer grant, scope ``cloud-platform``). Reads only:
   ``page_token``.
 - IAM policies of the scope by query (``searchAllIamPolicies``).
 
-The integration never writes: Google Cloud is read with the Cloud Asset Viewer role.
+Writes, Compute Engine (``https://compute.googleapis.com/compute/v1``), each declared
+``writes``: start and stop an instance, merge or remove its labels (read with its label
+fingerprint first, as the API requires), and snapshot a zonal persistent disk. The reads need
+Cloud Asset Viewer; the writes need a role with ``compute.instances.start``, ``.stop``,
+``.setLabels`` and ``compute.disks.createSnapshot`` (Compute Instance Admin, or a custom role)
+only where the agents should act.
 
 Authentication: the compound ``scope||service_account_json`` assembled by
 ``integration_tools._get_token``: the scope from extra config (``organizations/ID``,
@@ -48,6 +53,7 @@ logger = logging.getLogger(__name__)
 _PROVIDER = "Google Cloud"
 _SOURCE = "integration:gcp_cloud"
 ASSET_API = "https://cloudasset.googleapis.com/v1"
+COMPUTE_API = "https://compute.googleapis.com/compute/v1"
 SCOPE = "https://www.googleapis.com/auth/cloud-platform"
 _DEFAULT_TOKEN_URI = "https://oauth2.googleapis.com/token"  # noqa: S105 - an endpoint, not a secret
 _TIMEOUT = 30
@@ -55,6 +61,12 @@ _MAX_PAGE = 500
 _DEFAULT_PAGE = 100
 PROJECT_TYPE = "cloudresourcemanager.googleapis.com/Project"
 _SCOPE_RE = re.compile(r"^(organizations|folders|projects)/[A-Za-z0-9._:-]{1,100}$")
+#: A project id, a zone and a Compute resource name (RFC 1035) as the Compute API takes them.
+_PROJECT_RE = re.compile(r"^(?:[a-z0-9.-]{1,63}:)?[a-z][a-z0-9-]{4,28}[a-z0-9]$")
+_ZONE_RE = re.compile(r"^[a-z]+-[a-z]+[0-9]+-[a-z]$")
+_COMPUTE_NAME_RE = re.compile(r"^[a-z]([-a-z0-9]{0,61}[a-z0-9])?$")
+_LABEL_KEY_RE = re.compile(r"^[a-z][a-z0-9_-]{0,62}$")
+_LABEL_VALUE_RE = re.compile(r"^[a-z0-9_-]{0,63}$")
 
 #: Why an access token could not be minted: the key was refused or unusable, or Google was not reached.
 MINT_REFUSED = "refused"
@@ -294,10 +306,104 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         lines = [json.dumps(r, separators=(",", ":"), default=str)[:2000] for r in rows]
         return f"{len(lines)} policy binding set(s):\n" + "\n".join(lines)
 
+    # ── Writes (Compute Engine) ────────────────────────────────────────────
+
+    def _where(project: str, zone: str, name: str, what: str) -> str | None:
+        if not _PROJECT_RE.match((project or "").strip()):
+            return "Error: project must be a Google Cloud project id (e.g. my-project-123)."
+        if not _ZONE_RE.match((zone or "").strip()):
+            return "Error: zone must be a Compute Engine zone (e.g. europe-west1-b)."
+        if not _COMPUTE_NAME_RE.match((name or "").strip()):
+            return f"Error: {what} must be a Compute Engine name (lower-case letters, digits and '-')."
+        return None
+
+    async def _compute(
+        method: str, path: str, action: str, body: dict[str, Any] | None = None
+    ) -> tuple[dict[str, Any] | None, str | None]:
+        """One Compute Engine call: ``(answer, None)`` or ``(None, error)``."""
+        if not service_account(sa_json):
+            return (
+                None,
+                "Error: Google Cloud is not configured. Edit the integration and paste the service account JSON key.",
+            )
+        access, failure = await access_token(sa_json)
+        if not access:
+            return None, token_error(failure)
+        kwargs: dict[str, Any] = {"headers": {"Authorization": f"Bearer {access}", "Accept": "application/json"}}
+        if body is not None:
+            kwargs["json"] = body
+        async with egress_client(timeout=_TIMEOUT) as client:
+            resp, err = await safe_request(client, method, f"{COMPUTE_API}{path}", _PROVIDER, action, **kwargs)
+        if err or resp is None:
+            return None, err or "Error: Compute Engine returned no response."
+        try:
+            data = resp.json()
+        except ValueError:
+            data = {}
+        return (data if isinstance(data, dict) else {}), None
+
+    def _instance_path(project: str, zone: str, name: str) -> str:
+        return f"/projects/{project.strip()}/zones/{zone.strip()}/instances/{name.strip()}"
+
+    async def start_gcp_instance(project: str, zone: str, instance: str) -> str:
+        """Start a Compute Engine instance."""
+        if refusal := _where(project, zone, instance, "instance"):
+            return refusal
+        _data, err = await _compute("post", _instance_path(project, zone, instance) + "/start", "start instance")
+        return err or f"Start requested for {project.strip()}/{zone.strip()}/{instance.strip()}."
+
+    async def stop_gcp_instance(project: str, zone: str, instance: str) -> str:
+        """Stop a Compute Engine instance (its disks are kept)."""
+        if refusal := _where(project, zone, instance, "instance"):
+            return refusal
+        _data, err = await _compute("post", _instance_path(project, zone, instance) + "/stop", "stop instance")
+        return err or f"Stop requested for {project.strip()}/{zone.strip()}/{instance.strip()} (its disks are kept)."
+
+    async def set_gcp_instance_labels(project: str, zone: str, instance: str, labels: str, remove: bool = False) -> str:
+        """Merge labels onto an instance (key=value pairs), or remove the keys given."""
+        if refusal := _where(project, zone, instance, "instance"):
+            return refusal
+        pairs = [[*kv.split("=", 1), ""][:2] for kv in _csv(labels)]
+        given = {k.strip(): v.strip() for k, v in pairs if k.strip()}
+        if not given:
+            return "Error: no label given (key=value pairs separated by commas)."
+        bad = [k for k, v in given.items() if not _LABEL_KEY_RE.match(k) or not _LABEL_VALUE_RE.match(v)]
+        if bad:
+            return f"Error: invalid label(s) {', '.join(bad)}: lower-case letters, digits, '_' and '-' only."
+        path = _instance_path(project, zone, instance)
+        current, err = await _compute("get", path, "read instance")
+        if err:
+            return err
+        merged = dict((current or {}).get("labels") or {})
+        if remove:
+            for key in given:
+                merged.pop(key, None)
+        else:
+            merged.update(given)
+        body = {"labels": merged, "labelFingerprint": (current or {}).get("labelFingerprint") or ""}
+        _data, err = await _compute("post", path + "/setLabels", "set labels", body)
+        if err:
+            return err
+        return f"Labels {'removed from' if remove else 'set on'} {instance.strip()}: {', '.join(given)}."
+
+    async def create_gcp_disk_snapshot(project: str, zone: str, disk: str, snapshot_name: str) -> str:
+        """Snapshot a zonal persistent disk."""
+        if refusal := _where(project, zone, disk, "disk"):
+            return refusal
+        if not _COMPUTE_NAME_RE.match((snapshot_name or "").strip()):
+            return "Error: snapshot_name must be a Compute Engine name (lower-case letters, digits and '-')."
+        path = f"/projects/{project.strip()}/zones/{zone.strip()}/disks/{disk.strip()}/createSnapshot"
+        _data, err = await _compute("post", path, "create snapshot", {"name": snapshot_name.strip()})
+        return err or f"Snapshot {snapshot_name.strip()} of disk {disk.strip()} requested."
+
     for tool_name, fn in (
         ("list_gcp_projects", list_gcp_projects),
         ("search_gcp_resources", search_gcp_resources),
         ("search_gcp_iam_policies", search_gcp_iam_policies),
+        ("start_gcp_instance", start_gcp_instance),
+        ("stop_gcp_instance", stop_gcp_instance),
+        ("set_gcp_instance_labels", set_gcp_instance_labels),
+        ("create_gcp_disk_snapshot", create_gcp_disk_snapshot),
     ):
         executor.register(tool_name, fn)
 
@@ -307,15 +413,28 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         "description": "organizations/ID, folders/ID or projects/ID (default: the integration's).",
     }
 
-    def _def(name: str, description: str, properties: dict[str, Any]) -> ToolDefinition:
+    def _def(
+        name: str,
+        description: str,
+        properties: dict[str, Any],
+        required: list[str] | None = None,
+        *,
+        write: bool = False,
+    ) -> ToolDefinition:
         return ToolDefinition(
             name=name,
             description=description,
-            input_schema={"type": "object", "properties": properties, "required": []},
+            input_schema={"type": "object", "properties": properties, "required": required or []},
             source=_SOURCE,
-            read_only=True,
-            writes=False,
+            read_only=not write,
+            writes=write,
         )
+
+    where = {
+        "project": {"type": "string", "description": "Project id."},
+        "zone": {"type": "string", "description": "Zone, e.g. europe-west1-b."},
+    }
+    instance_prop = {"instance": {"type": "string", "description": "Instance name."}}
 
     return [
         _def(
@@ -345,6 +464,43 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 "scope": scope_prop,
                 "count": count_prop,
             },
+        ),
+        _def(
+            "start_gcp_instance",
+            "Start a Google Compute Engine instance.",
+            {**where, **instance_prop},
+            ["project", "zone", "instance"],
+            write=True,
+        ),
+        _def(
+            "stop_gcp_instance",
+            "Stop a Google Compute Engine instance (its disks are kept).",
+            {**where, **instance_prop},
+            ["project", "zone", "instance"],
+            write=True,
+        ),
+        _def(
+            "set_gcp_instance_labels",
+            "Merge labels onto a Google Compute Engine instance, or remove them.",
+            {
+                **where,
+                **instance_prop,
+                "labels": {"type": "string", "description": "key=value pairs, comma separated."},
+                "remove": {"type": "boolean", "description": "Remove these keys instead of merging."},
+            },
+            ["project", "zone", "instance", "labels"],
+            write=True,
+        ),
+        _def(
+            "create_gcp_disk_snapshot",
+            "Snapshot a Google Compute Engine zonal persistent disk.",
+            {
+                **where,
+                "disk": {"type": "string", "description": "Disk name."},
+                "snapshot_name": {"type": "string", "description": "Name of the new snapshot."},
+            },
+            ["project", "zone", "disk", "snapshot_name"],
+            write=True,
         ),
     ]
 
