@@ -96,7 +96,9 @@ def criticality(roles: list[str]) -> str:
     return "high" if roles else "unknown"
 
 
-def _row(kind: str, oid: str, name: str, subcategory: str, roles: list[str], tags: list[str], *, active: bool) -> dict:
+def _row(
+    kind: str, oid: str, name: str, subcategory: str, roles: list[str], tags: list[str], *, active: bool
+) -> dict[str, Any]:
     role_tags = [f"okta_role:{r}"[:100] for r in roles]
     if roles:
         role_tags.insert(0, "privileged")
@@ -115,7 +117,8 @@ def _row(kind: str, oid: str, name: str, subcategory: str, roles: list[str], tag
 def user_row(user: Mapping[str, Any], roles: list[str]) -> dict[str, Any]:
     """A user as an identity row, {} without an id or a name."""
     oid = _text(user.get("id"), 64)
-    profile = user.get("profile") if isinstance(user.get("profile"), Mapping) else {}
+    raw_profile = user.get("profile")
+    profile: Mapping[str, Any] = raw_profile if isinstance(raw_profile, Mapping) else {}
     login = _text(profile.get("login"), 200).lower()
     full = " ".join(p for p in (_text(profile.get("firstName"), 80), _text(profile.get("lastName"), 80)) if p)
     name = login or full
@@ -134,7 +137,8 @@ def user_row(user: Mapping[str, Any], roles: list[str]) -> dict[str, Any]:
 def group_row(group: Mapping[str, Any]) -> dict[str, Any]:
     """A group as an identity row, {} without an id or a name."""
     oid = _text(group.get("id"), 64)
-    profile = group.get("profile") if isinstance(group.get("profile"), Mapping) else {}
+    raw_profile = group.get("profile")
+    profile: Mapping[str, Any] = raw_profile if isinstance(raw_profile, Mapping) else {}
     name = _text(profile.get("name"), 200)
     if not oid or not name:
         return {}
@@ -239,7 +243,9 @@ def _items(data: Any) -> list[Mapping[str, Any]]:
     return [r for r in rows if isinstance(r, Mapping)] if isinstance(rows, list) else []
 
 
-async def _collection(get_page: GetPage, path: str, action: str, params: dict[str, Any] | None = None) -> list:
+async def _collection(
+    get_page: GetPage, path: str, action: str, params: dict[str, Any] | None = None
+) -> list[Mapping[str, Any]]:
     items: list[Mapping[str, Any]] = []
     cursor = ""
     for _page in range(MAX_PAGES):
