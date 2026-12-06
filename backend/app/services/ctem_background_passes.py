@@ -195,6 +195,19 @@ async def _attack_surface(_deadline: float) -> None:
             logger.info("CTEM attack surface pass: %s", counts)
 
 
+async def _wiz_findings(deadline: float) -> None:
+    """#3925 S3b: Wiz vulnerability findings read on a schedule, off until its source is switched on; batched to the deadline."""
+    from app.core.database import async_session
+    from app.services import ctem_wiz_findings
+
+    if await _paused():
+        return
+    async with async_session() as db:
+        counts = await ctem_wiz_findings.scheduled_pass(db, deadline=deadline)
+        if counts:
+            logger.info("CTEM Wiz findings pass: %s", counts)
+
+
 async def _evidence_health(_deadline: float) -> None:
     """CTEM-28: evidence decay and blind spots from OpenCRQ, opt-in, its own cadence."""
     from app.core.database import async_session
@@ -249,17 +262,6 @@ async def _refused_signal_replay(_deadline: float) -> None:
     await ctem_signal_refused.replay(key=ctem_signal_refused.MANUAL_KEY)
 
 
-async def _scanner_sync(deadline: float) -> None:
-    """#3927: each vulnerability scanner's daily export, started detached (the export outlives the budget)."""
-    from app.services import ctem_scanner_findings
-
-    if await _paused():
-        return
-    started = await ctem_scanner_findings.scheduled_pass(deadline)
-    if started:
-        logger.info("CTEM scanner sync started: %s", started)
-
-
 #: The passes, in the order the tick ran them before #2774 (#2821: the refused-signal replay first).
 PASSES: tuple[tuple[str, Pass], ...] = (
     ("refused-signal replay", _refused_signal_replay),
@@ -271,10 +273,10 @@ PASSES: tuple[tuple[str, Pass], ...] = (
     ("case sweep", _case_sweep),
     ("cases recompute", _cases_refresh),
     ("attack surface", _attack_surface),
+    ("wiz findings", _wiz_findings),
     ("evidence health", _evidence_health),
     ("inventory evaluation", _inventory_evaluation),
     ("ticketing sync", _ticketing_sync),
-    ("scanner sync", _scanner_sync),
 )
 
 

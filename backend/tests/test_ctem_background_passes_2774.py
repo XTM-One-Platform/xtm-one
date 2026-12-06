@@ -58,10 +58,10 @@ def test_every_pass_of_the_former_segment_is_listed_in_order() -> None:
         "case sweep",
         "cases recompute",
         "attack surface",
+        "wiz findings",
         "evidence health",
         "inventory evaluation",
         "ticketing sync",
-        "scanner sync",
     ]
 
 
