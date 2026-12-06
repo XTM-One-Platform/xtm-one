@@ -498,6 +498,8 @@ BUILTIN_SOURCE_CLASSES: dict[str, str] = {
     "kubernetes": "cspm",
     #: The identity provider's directory (#3928 S4): users, service principals, apps and groups.
     "entra": "idp",
+    #: The Okta org's directory (#3929), ranked with the other identity provider.
+    "okta": "idp",
     #: The cloud resources a CSPM scans (#3929), ranked as the other cloud posture sources.
     "prisma_cloud": "cspm",
     #: The third EDR of the trio with Defender and CrowdStrike (#3928 S5).
