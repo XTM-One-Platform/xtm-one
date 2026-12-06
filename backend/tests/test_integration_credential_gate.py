@@ -276,20 +276,20 @@ PRIVATE_RESOLVERS: dict[str, set[str]] = {
         # CTEM scanner sync (#3927 S2): each connected integration of a vulnerability
         # scanner provider that the signal sources drawer keeps on (<provider>:sync),
         # for its owner (integration.user_id); the token only reads the scanner's
-        # vulnerability export (read_tenable).
+        # vulnerability findings (read_tenable, read_qualys, read_rapid7).
         "services/ctem_scanner_findings.py",
         # CTEM crypto inventory sync (#3976 S4a): each connected Wiz or CrowdStrike integration
         # the signal sources drawer keeps on (<provider>:sync), for its owner (integration.user_id);
         # the token only reads certificates, keys and external assets (read_wiz, read_crowdstrike).
         "services/ctem_crypto_sync.py",
+        # CTEM Entra ID Protection sync (#3927 S3): each connected Entra ID integration the signal
+        # sources drawer keeps on (entra:sync), for its owner (integration.user_id); the token only
+        # reads the risky users and leaked-credentials detections (read_entra).
+        "services/ctem_identity_risk.py",
         # CTEM Wiz findings pass (#3925 S3b): the first connected Wiz integration not
         # taken off the source, for its owner (integration.user_id); the token only
         # reads the open and resolved vulnerability findings (read-only GraphQL).
         "services/ctem_wiz_findings.py",
-        # CTEM Okta credential leak pass (#3929): each connected Okta integration the signal
-        # sources drawer keeps on (okta:sync), for its owner (integration.user_id); the token
-        # only reads the System Log risk and ThreatInsight events (read-only).
-        "services/ctem_okta_risk_events.py",
         # CTEM-26 reachability assertions (#1164): the OpenAEV integration a verified
         # delivery came through, for its owner (integration.user_id); the token only
         # reads the delivered scenario's assertion flag (stamp_reachability_assertion).

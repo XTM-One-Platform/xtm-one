@@ -266,8 +266,9 @@ async def _scanner_sync(deadline: float) -> None:
     """#3927: each vulnerability scanner's daily export, started detached (the export outlives the budget).
 
     #3976: the daily cryptographic inventory reads of Wiz and CrowdStrike start on the same tick.
+    #3927 slice 3: so does the daily Entra ID Protection read of risky accounts.
     """
-    from app.services import ctem_crypto_sync, ctem_scanner_findings
+    from app.services import ctem_crypto_sync, ctem_identity_risk, ctem_scanner_findings
 
     if await _paused():
         return
@@ -277,16 +278,8 @@ async def _scanner_sync(deadline: float) -> None:
     crypto = await ctem_crypto_sync.scheduled_pass(deadline)
     if crypto:
         logger.info("CTEM crypto sync started: %s", crypto)
-
-
-async def _okta_risk(deadline: float) -> None:
-    """#3929: the hourly Okta System Log read of identities at risk, started detached, off until included."""
-    from app.services import ctem_okta_risk_events
-
-    if await _paused():
-        return
-    if await ctem_okta_risk_events.scheduled_pass(deadline):
-        logger.info("CTEM Okta risk sync started")
+    if await ctem_identity_risk.scheduled_pass(deadline):
+        logger.info("CTEM Entra ID Protection sync started")
 
 
 #: The passes, in the order the tick ran them before #2774 (#2821: the refused-signal replay first).
@@ -305,7 +298,6 @@ PASSES: tuple[tuple[str, Pass], ...] = (
     ("inventory evaluation", _inventory_evaluation),
     ("ticketing sync", _ticketing_sync),
     ("scanner sync", _scanner_sync),
-    ("okta risk events", _okta_risk),
 )
 
 
