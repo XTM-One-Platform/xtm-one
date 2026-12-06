@@ -83,6 +83,9 @@ const FILTER_HELP = {
   // Azure native resources (#3928).
   azure_type: { helper: "Only these resource types. Empty: every type listed.", info: "The Azure resources read as assets: virtual machines, databases, load balancers, App Service and Function apps, AKS clusters and storage accounts." },
   subscriptions: { helper: "Only these subscription IDs, separated by commas. Empty: every subscription the app registration reads.", info: "The Azure subscription IDs, from the Subscriptions page of the Azure portal." },
+  // Google Cloud native resources (#3928).
+  gcp_type: { helper: "Only these resource types. Empty: every type listed.", info: "The Google Cloud resources read as assets: Compute Engine instances, Cloud SQL instances, GKE clusters, Cloud Run services, Cloud Functions, load balancer forwarding rules and Cloud Storage buckets." },
+  asset_query: { helper: "A Cloud Asset Inventory query, for example labels.env:prod. Empty: every resource of the integration's scope.", info: "The query syntax of Cloud Asset Inventory search, applied on top of the resource types." },
 } as const;
 
 /**
@@ -128,6 +131,7 @@ const PICKED: FilterKey[] = [
   "cloud_platform",
   "resource_type",
   "azure_type",
+  "gcp_type",
 ];
 
 /** The OpenCTI filters that need the System taxonomy (OpenCTI-Platform/opencti#19943). */

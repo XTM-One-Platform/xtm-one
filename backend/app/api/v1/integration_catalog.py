@@ -9392,6 +9392,47 @@ PROVIDER_CATALOG = {
             ),
         },
     },
+    "gcp_cloud": {
+        "name": "Google Cloud",
+        "description": "Google Cloud resources (Cloud Asset Inventory), read-only - the projects of an organization, folder or project, resources by asset type and query with their labels, IAM policies by query. Also the source of Google Cloud native resources in the organization inventory",
+        "logo": "/logos/google.svg",
+        "category": "integration",
+        "integration_category": "exposure_management",
+        "integration_types": ["cloud", "asset_management"],
+        # A service account JSON key (OAuth2 JWT-bearer flow) pasted in the API
+        # Key field; the scope (organizations/ID, folders/ID or projects/ID) in
+        # extra config.
+        "auth_type": "api_key",
+        "supported_auth_types": ["api_key"],
+        "fields": ["api_key"],
+        "extra_fields": {
+            "scope": "Scope to read (optional - organizations/ID, folders/ID or projects/ID; default: the key's project)",
+        },
+        "setup_guide": {
+            "title": "Google Cloud Service Account Setup",
+            "url": "https://cloud.google.com/asset-inventory/docs/overview",
+            "steps": [
+                "In a Google Cloud project, enable the Cloud Asset API (cloudasset.googleapis.com).",
+                "Create a service account (IAM & Admin > Service Accounts) and create a JSON key for it.",
+                "Grant the service account the Cloud Asset Viewer role (roles/cloudasset.viewer) on the organization, folder or project to read.",
+                "Paste the whole JSON key into the API Key field, set the scope (for example organizations/123456789012) and click Test Connection.",
+            ],
+            "permissions": [
+                {
+                    "scope": "Cloud Asset Viewer (roles/cloudasset.viewer)",
+                    "description": "List projects, search resources and IAM policies, read the inventory",
+                },
+                {
+                    "scope": "OAuth scope: https://www.googleapis.com/auth/cloud-platform",
+                    "description": "Granted through the service-account JWT-bearer flow",
+                },
+            ],
+            "notes": (
+                "The integration only reads: it holds no write tool. XTM One signs a short-lived JWT "
+                "with the key and redeems it for an access token, cached until shortly before it expires."
+            ),
+        },
+    },
     "snyk": {
         "name": "Snyk",
         "description": "Application security (Snyk) - organizations, projects and their issue counts, issues across open source, code, container, IaC, license and secrets, the fix information of a project's issues (nearest fixed version), project SBOMs, ignores and import jobs; writes: ignore and unignore issues, activate and deactivate projects, tags and attributes, automatic fix pull requests and pull request tests, import (re-test) a repository, delete a project",
@@ -10999,6 +11040,8 @@ _URL_DUMMY_PROVIDERS = {
     "aws_security",
     # Azure's compound token is tenant_id||client_id||client_secret.
     "azure_cloud",
+    # Google Cloud's compound token is scope||service_account_json.
+    "gcp_cloud",
     # ThreatConnect's compound token is base_url||access_id||secret_key.
     "threatconnect",
     # Cyware's compound token is base_url||access_id||secret_key.

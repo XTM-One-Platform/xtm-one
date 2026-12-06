@@ -82,4 +82,11 @@ describe("Intune and Defender as import sources (#1251)", () => {
     expect(filterValueLabel(t, "azure_type", "aks_cluster")).toBe("AKS clusters");
     expect(filterValueLabel(t, "azure_type", "function_app")).toBe("Function apps");
   });
+
+  it("names Google Cloud, opens it from the Google Cloud integration and words its resource types (#3928)", () => {
+    expect(IMPORT_SOURCE_NAMES.gcp).toBe("Google Cloud");
+    expect(importSourcesOfProvider("gcp_cloud")).toEqual(["gcp"]);
+    expect(filterValueLabel(t, "gcp_type", "gke_cluster")).toBe("GKE clusters");
+    expect(filterValueLabel(t, "gcp_type", "cloud_run")).toBe("Cloud Run services");
+  });
 });
