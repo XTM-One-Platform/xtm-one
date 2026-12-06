@@ -427,6 +427,34 @@ export function followStep(sound: SoundClock, target: number, rate: number): { s
   return { seek: false, rate, play: sound.paused };
 }
 
+/** The longest start latency a sound's start is moved ahead by: past it the measure is a stall, not a start. */
+const MAX_START_LATENCY_S = 0.3;
+/**
+ * The start latency assumed before the page measured one. Started at the playhead itself, the first sounds of a play
+ * lagged and were moved once settled, and the bed taking the clock stepped the picture back: the seeks and the
+ * backward step seen at the first scene change after a start or a seek (#3507, E2E job 144932546073).
+ */
+export const DEFAULT_START_LATENCY_S = 0.1;
+
+/**
+ * Where a sound sent to play (from a stop, or moved while playing) is put so it sounds at `target` once it has
+ * started: `target` plus the start latency the page measured (`latency`, wall seconds), at the transport's speed.
+ * Started at `target` itself it lags by that latency, and closing the lag with a seek starts it again: a narration
+ * started at each scene change was moved about ten times in a row, heard as half a second of jitter (#3507, 4 Dec 2026).
+ */
+export function soundStartAt(target: number, latency: number | null, rate: number): number {
+  return target + Math.min(MAX_START_LATENCY_S, Math.max(0, latency ?? DEFAULT_START_LATENCY_S)) * rate;
+}
+
+/**
+ * The start latency once one more start is measured (`measured`, wall seconds from the play or the move to the sound
+ * at its place): the first measure as is, then an average that follows the browser's audio output.
+ */
+export function nextStartLatency(previous: number | null, measured: number): number {
+  const m = Math.min(MAX_START_LATENCY_S, Math.max(0, measured));
+  return previous === null ? m : previous * 0.7 + m * 0.3;
+}
+
 /** What the load gate reads of a media element: its state and the seconds of it already loaded. */
 export interface LoadedMedia {
   readyState: number;

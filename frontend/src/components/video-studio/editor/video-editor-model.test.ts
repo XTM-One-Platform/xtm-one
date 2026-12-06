@@ -29,7 +29,10 @@ import {
 } from "../video-format.ts";
 import {
   adoptDismissalSignatures,
+  DEFAULT_START_LATENCY_S,
   followStep,
+  nextStartLatency,
+  soundStartAt,
   blankScene,
   canDismiss,
   coverRect,
@@ -512,6 +515,21 @@ test("a sound plays at the transport's speed and is moved only past a gap (#3507
   assert.deepEqual(followStep({ readyState: 4, seeking: false, paused: true, currentTime: 1.1 }, 1.2, 1), { seek: true, rate: 1, play: true });
   // Paused on the playhead: played from where it is.
   assert.equal(followStep({ readyState: 4, seeking: false, paused: true, currentTime: 1.19 }, 1.2, 1).seek, false);
+});
+
+test("a sound is started ahead by the measured start latency, so it is not moved again once it plays (#3507 jitter)", () => {
+  // Nothing measured yet: started the assumed latency ahead, so the first sounds are not moved once settled.
+  assert.ok(Math.abs(soundStartAt(2, null, 1) - (2 + DEFAULT_START_LATENCY_S)) < 1e-9);
+  // 120 ms measured: started 0.12 s ahead, twice that at 2x.
+  assert.ok(Math.abs(soundStartAt(2, 0.12, 1) - 2.12) < 1e-9);
+  assert.ok(Math.abs(soundStartAt(2, 0.12, 2) - 2.24) < 1e-9);
+  // A stall read as a latency is capped; a negative read is none.
+  assert.ok(Math.abs(soundStartAt(2, 5, 1) - 2.3) < 1e-9);
+  assert.equal(soundStartAt(2, -1, 1), 2);
+  // The first measure is taken as is, the next ones averaged.
+  assert.equal(nextStartLatency(null, 0.1), 0.1);
+  assert.ok(Math.abs(nextStartLatency(0.1, 0.2) - 0.13) < 1e-9);
+  assert.equal(nextStartLatency(null, 9), 0.3);
 });
 
 test("a media element holds a window only once it is loaded, however long that takes, unless it failed", () => {

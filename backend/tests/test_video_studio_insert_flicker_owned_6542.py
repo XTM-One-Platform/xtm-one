@@ -312,13 +312,62 @@ def test_the_page_s_progress_and_incoming_opacity_are_the_ones_the_fixture_reads
     (``FrameOwners.owner``); the fixture's :func:`_incoming` reads the page's ``N``."""
     script = compositor_page.page_html("")
     for line in (
-        "const p = tr.duration > 0 ? clamp((t - sc.start) / tr.duration, 0, 1) : 1;",
+        "const p0 = tr.duration > 0 ? clamp((t - sc.start) / tr.duration, 0, 1) : 1;",
+        # A render runs the move on the clock's progress; the playing preview on `q`, from the frame the take coming
+        # in presents, the scene left frozen and whole until then (#3762, blinks on cc57acc3).
+        "const p = S.media && S.playing ? q : p0;",
         "const e = easeOf('move')(p);",
         "N.opacity = String(out3(clamp(p * 2 - 1, 0, 1)));",
-        "N.opacity = String(out3(p));",
+        # A render's zoom is ``out3(p)``; the preview ramps it linearly to DISSOLVE_MAX, never stepping from
+        # PRESHOW_ALPHA to a quarter opacity the frame its take presents (#3762, zoom blinks at progress 0.05..0.12).
+        "N.opacity = String(S.media ? DISSOLVE_MAX * q : out3(p));",
         "N.filter = `blur(${(1 - e) * 14}px)`; N.opacity = String(e);",
         "N.opacity = String(clamp((p - 0.3) / 0.25, 0, 1));",
         "const swap = clamp((p - 0.44) / 0.12, 0, 1);",
-        "N.opacity = String(e); N.transform = `scale(${1.03 - 0.03 * e})`;",
+        # A render's dissolve is ``e``; the preview ramps the scene coming in linearly up to DISSOLVE_MAX, never
+        # standing still on a cap before the ramp ends and never snapped opaque.
+        "N.opacity = String(S.media ? DISSOLVE_MAX * p : e); N.transform = `scale(${1.03 - 0.03 * e})`;",
+        "const DISSOLVE_MAX = 0.96;",
+        # The scene about to come in is composited in its last two frames, all but transparent, never shown from
+        # display none, and never over the whole preroll (two playing takes composited cost the outgoing its frames).
+        "const PRESHOW_ALPHA = '0.001';",
+        "const PRESHOW_S = 0.07;",
+        "if (S.media && S.playing && lead > 0 && lead <= PRESHOW_S) {",
+        # A slide dims the scene left in the preview too: without the filter the slides blinked more (a9e1ff76).
+        "P.filter = `brightness(${1 - 0.45 * e})`;",
+        # The blur and the whip blur no layer in the preview (a blurred playing take presents its frames late); a
+        # render keeps them.
+        "N.opacity = String(DISSOLVE_MAX * q); N.transform = `scale(${1.04 - 0.04 * e})`;",
+        "if (!S.media) { P.filter = `blur(${peak * 26}px)`; N.filter = `blur(${peak * 26}px)`; }",
+        # In the preview the scene coming in over an opaque scene left (zoom, blur) waits all but
+        # transparent until its take presents a frame from the boundary (at most FRESH_MAX_MS); a render never waits.
+        # Its ramp then starts from the progress the hold ended at, never jumping to where the transition stands.
+        "const holding = S.media && (S.playing || HOLDS_FRESH.has(tr.type)) && next.sources.some((s) => s.fresh);",
+        "const q = next.heldTo != null && next.heldTo < 1 ? clamp((p0 - next.heldTo) / (1 - next.heldTo), 0, 1) : p0;",
+        "if (holding) N.opacity = PRESHOW_ALPHA;",
+        "const HOLDS_FRESH = new Set(['zoom', 'blur']);",
+        "const FRESH_MAX_MS = 220;",
+        # A take is warmed up for its scene away from the boundary of the scene on screen (its transition and the
+        # take it left playing out), never skipped: a skipped warm-up left the next take cold (96841231, reverted).
+        "const WAKE_QUIET_S = 0.6;",
+        "const quiet = last < 0 || T - S.scenes[last].start >= WAKE_QUIET_S;",
+        "(quiet || lead <= WAKE_AFTER_S + WAKE_LATE_S)",
+        # A transition's styles are worked out on plain objects and written once, each only where it changed: the
+        # reset that rewrote both layers' filter, clip and mask every frame made both playing takes late together
+        # (#3762, PLAYER-JITTER on f92e9e2e).
+        "const P = restStyle(), N = restStyle();",
+        "commitStyle(next.layer, N); commitStyle(prev.layer, P);",
+        "for (const k in want) if (st[k] !== want[k]) st[k] = want[k];",
+        # In the preview neither layer drops below PRESHOW_ALPHA inside the ramp: a layer going to opacity 0 and back
+        # stops and restarts its playing take's compositing (#3762, PLAYER-JITTER on fa33046c).
+        "if (S.media) { keepComposited(N); keepComposited(P); }",
+        "if (Number(style.opacity) < Number(PRESHOW_ALPHA)) style.opacity = PRESHOW_ALPHA;",
+        # Playing in the preview, the scene leaving under a transition freezes on its boundary frame, paused and
+        # silent, so one video plays at a time (#3762, Sam's option A, 5 Dec 2026); a render draws both frame-exact.
+        "const freeze = !!(S.media && S.playing && over);",
+        "b.update(freeze ? Math.min(local, Math.max(0, over.start - sc.start)) : local);",
+        "if (S.freezing) {",
+        "if (!video.paused) video.pause();\n    video.muted = true;",
     ):
         assert line in script, line
+    assert "const reset = (l) => {" not in script
