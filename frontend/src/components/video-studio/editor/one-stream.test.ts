@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { VideoPreviewPicturePiece, VideoPreviewSoundtrack } from "@/types";
 
-import { evictionCut, piecesAhead, rangesHold, soundRestart, streamReady } from "./one-stream";
+import { evictionCut, nextStreamSlots, piecesAhead, promoteStream, rangesHold, soundRestart, streamReady } from "./one-stream";
 
 const piece = (scene: string, from: number, to: number, over: Partial<VideoPreviewPicturePiece> = {}): VideoPreviewPicturePiece => ({
   scene_id: scene,
@@ -20,6 +20,35 @@ const ranges = (spans: [number, number][]): TimeRanges => ({
   length: spans.length,
   start: (i: number) => spans[i][0],
   end: (i: number) => spans[i][1],
+});
+
+describe("nextStreamSlots", () => {
+  it("loads a new stream beside the one that plays the film, never in its place (#3507: no blink on a re-cut)", () => {
+    const { slots, close } = nextStreamSlots({ current: "a", pending: null }, "b", "a");
+    expect(slots).toEqual({ current: "a", pending: "b" });
+    expect(close).toEqual([]);
+  });
+
+  it("replaces a stream that never played, and a pending one superseded by a newer plan", () => {
+    expect(nextStreamSlots({ current: "a", pending: null }, "b", null)).toEqual({ slots: { current: "b", pending: null }, close: ["a"] });
+    expect(nextStreamSlots({ current: "a", pending: "b" }, "c", "a")).toEqual({ slots: { current: "a", pending: "c" }, close: ["b"] });
+  });
+
+  it("keeps the slots when the plan answers the same stream, drops a pending one when the plan goes back", () => {
+    expect(nextStreamSlots({ current: "a", pending: "b" }, "b", "a")).toEqual({ slots: { current: "a", pending: "b" }, close: [] });
+    expect(nextStreamSlots({ current: "a", pending: "b" }, "a", "a")).toEqual({ slots: { current: "a", pending: null }, close: ["b"] });
+  });
+
+  it("closes every stream when a piece is being made again (the compositor plays the new plan)", () => {
+    expect(nextStreamSlots({ current: "a", pending: "b" }, null, "a")).toEqual({ slots: { current: null, pending: null }, close: ["a", "b"] });
+  });
+});
+
+describe("promoteStream", () => {
+  it("hands the film to the pending stream and retires the old one", () => {
+    expect(promoteStream({ current: "a", pending: "b" })).toEqual({ slots: { current: "b", pending: null }, retire: "a" });
+    expect(promoteStream({ current: "a", pending: null })).toEqual({ slots: { current: "a", pending: null }, retire: null });
+  });
 });
 
 describe("streamReady", () => {
