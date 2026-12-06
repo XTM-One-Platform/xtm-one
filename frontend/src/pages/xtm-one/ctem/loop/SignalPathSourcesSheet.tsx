@@ -60,6 +60,7 @@ import { WebhookSourceDialog } from "./WebhookSourceDialog";
 import {
   PATH_ICON,
   PATH_STATUS_TONE,
+  SOURCE_SHEET_COLUMN_WIDTH,
   SOURCE_KIND_LABEL,
   sourceKindText,
   pathStatus,
@@ -305,14 +306,15 @@ export function SignalPathSourcesSheet({
       hideable: true,
       // One word repeated on most rows (#2822): one click away in Columns, never drawn by default.
       defaultHidden: true,
-      // Fixed widths on every column but Source, which takes the free width (UX round 1 on #2509, B2). The kind word
-      // alone fits 96 px and wraps whole when longer; its spare width went to Integrations (UX advisory A5 on #2741).
-      width: 96,
+      // Fixed widths on every column but Source, which takes the free width (UX round 1 on #2509, B2). A long kind label
+      // wraps whole onto two lines inside the 40 px row (es, UX round 2 on #3974, A2); no break-words, so a word never
+      // breaks mid-word (lab retest of #3966, D1).
+      width: SOURCE_SHEET_COLUMN_WIDTH.kind,
       // The kind word alone, whole (UX round 1 on #2741, B4): what tells two rows apart is in the Source name.
       sortValue: (row) => t_i18n(SOURCE_KIND_LABEL[row.source.kind]),
       csv: (row) => sourceKindText(t_i18n, row.source),
       cell: (row) => (
-        <span className="break-words text-default-secondary" data-testid="ctem-path-source-kind">
+        <span className="text-default-secondary" data-testid="ctem-path-source-kind">
           {t_i18n(SOURCE_KIND_LABEL[row.source.kind])}
         </span>
       ),
@@ -322,8 +324,8 @@ export function SignalPathSourcesSheet({
       header: "Integrations",
       hideable: true,
       hideBelow: "4xl",
-      // 40 px from Kind so the first integration name reads whole (UX advisory A5 on #2741).
-      width: 184,
+      // The first integration name reads whole (UX advisory A5 on #2741), a few px given to Source (#3974, B1).
+      width: SOURCE_SHEET_COLUMN_WIDTH.integration,
       sortValue: (row) => row.integration,
       csv: (row) => row.integration,
       // "No integration" in words, never "None" beside a status (#2736).
@@ -352,7 +354,7 @@ export function SignalPathSourcesSheet({
       header: "Run as",
       hideable: true,
       hideBelow: "6xl",
-      width: 128,
+      width: SOURCE_SHEET_COLUMN_WIDTH.run_as,
       sortValue: (row) => row.runAs,
       csv: (row) => row.runAs,
       cell: (row) => (row.runAs ? <RunAsName ids={row.runAs} /> : <span className="text-default-secondary">{t_i18n("None")}</span>),
@@ -361,7 +363,7 @@ export function SignalPathSourcesSheet({
       key: "status",
       header: "Status",
       // Room for the longest state word in en/fr/es/ja; a longer one wraps, never cut (UX round 1 on #2653, B3).
-      width: 160,
+      width: SOURCE_SHEET_COLUMN_WIDTH.status,
       sortValue: (row) => STATE_RANK[row.state],
       csv: (row) => t_i18n(rowStateLabel(row)),
       // A source not connected shows its next step on its row (#2822): Connect, never a passive word.
@@ -386,8 +388,8 @@ export function SignalPathSourcesSheet({
       key: "count_30d",
       header: "Signals (30 days)",
       align: "right",
-      // Wide enough for the header and its sort mark (UX A3 of #2436).
-      width: 168,
+      // Wide enough for the header and its sort mark in every locale (UX A3 of #2436, UX round 1 on #3974, B1).
+      width: SOURCE_SHEET_COLUMN_WIDTH.count_30d,
       hideable: true,
       firstSort: "desc",
       sortValue: (row) => row.source.count_30d ?? 0,
@@ -399,7 +401,7 @@ export function SignalPathSourcesSheet({
       header: "Last signal",
       hideable: true,
       hideBelow: "4xl",
-      width: 128,
+      width: SOURCE_SHEET_COLUMN_WIDTH.last_signal_at,
       sortValue: (row) => row.source.last_signal_at ?? "",
       csv: (row) => row.source.last_signal_at ?? "",
       cell: (row) =>

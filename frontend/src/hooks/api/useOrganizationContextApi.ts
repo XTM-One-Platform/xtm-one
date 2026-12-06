@@ -473,7 +473,8 @@ export type ImportSourceKey =
   | "gitlab"
   | "wiz"
   | "aws"
-  | "azure";
+  | "azure"
+  | "gcp";
 
 export interface ImportSourcesResponse {
   sections: {

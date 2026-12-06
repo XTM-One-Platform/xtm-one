@@ -60,6 +60,9 @@ export const FILTER_LABELS = {
   // Azure native resources (#3928).
   azure_type: "Resource type",
   subscriptions: "Subscriptions",
+  // Google Cloud native resources (#3928).
+  gcp_type: "Resource type",
+  asset_query: "Cloud Asset query",
 } as const;
 export type FilterKey = keyof typeof FILTER_LABELS;
 
@@ -154,6 +157,17 @@ const AZURE_TYPE_LABELS = {
   storage_account: "Storage accounts",
 } as const;
 
+/** The Google Cloud resource types a sync may read (#3928). @i18n-keys */
+const GCP_TYPE_LABELS = {
+  compute_instance: "Compute Engine instances",
+  cloud_sql: "Cloud SQL instances",
+  gke_cluster: "GKE clusters",
+  cloud_run: "Cloud Run services",
+  cloud_function: "Cloud Functions",
+  forwarding_rule: "Load balancer forwarding rules",
+  bucket: "Cloud Storage buckets",
+} as const;
+
 /** The filters whose values are ids of the source (labels, markings, authors, groups, tags, PIRs, tenant): counted, never printed. */
 const ID_FILTERS: ReadonlySet<string> = new Set(["labels", "markings", "created_by", "creator", "asset_groups", "tags", "pir_ids", "tenant_id"]);
 
@@ -189,6 +203,7 @@ export function filterValueLabel(t: Translate, key: string, value: string): stri
   if (key === "entity_type" && value in ENTITY_TYPE_LABELS) return t(ENTITY_TYPE_LABELS[value as keyof typeof ENTITY_TYPE_LABELS]);
   if (key === "resource_type" && value in RESOURCE_TYPE_LABELS) return t(RESOURCE_TYPE_LABELS[value as keyof typeof RESOURCE_TYPE_LABELS]);
   if (key === "azure_type" && value in AZURE_TYPE_LABELS) return t(AZURE_TYPE_LABELS[value as keyof typeof AZURE_TYPE_LABELS]);
+  if (key === "gcp_type" && value in GCP_TYPE_LABELS) return t(GCP_TYPE_LABELS[value as keyof typeof GCP_TYPE_LABELS]);
   if (key === "last_seen_days" && /^\d+$/.test(value)) return t("{count, plural, one {Within # day} other {Within # days}}", { count: Number(value) });
   if (key in SWITCH_VALUE_LABELS) return t(SWITCH_VALUE_LABELS[key as keyof typeof SWITCH_VALUE_LABELS]);
   if (key === "link_supporting_assets") return linkOptionOn({ link_supporting_assets: value }) ? t("On") : t("Off");

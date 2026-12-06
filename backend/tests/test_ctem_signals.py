@@ -1037,6 +1037,7 @@ async def test_the_paths_name_their_sources_status_and_30_day_activity(client: A
         ("opencti", "cases_reader", False),
         ("github", "listener", False),
         ("defender", "sync", False),
+        ("tenable", "sync", False),
         ("wiz", "listener", False),
     }
     assert paths["code_flaw"]["status"] == "not_connected"
