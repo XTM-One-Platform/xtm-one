@@ -119,9 +119,10 @@ def test_a_qualys_page_parses_its_hosts_and_next_id_min() -> None:
     assert error == "" and id_min == "103" and [h["id"] for h in hosts] == ["101", "102"]
     assert hosts[0]["tags"] == [("7001", "Paris")]
     assert scanners.qualys_page("<not xml")[2]
-    assert scanners.qualys_page(
-        "<SIMPLE_RETURN><RESPONSE><CODE>1965</CODE></RESPONSE></SIMPLE_RETURN>"
-    )[2] == "Qualys: API error 1965"
+    assert (
+        scanners.qualys_page("<SIMPLE_RETURN><RESPONSE><CODE>1965</CODE></RESPONSE></SIMPLE_RETURN>")[2]
+        == "Qualys: API error 1965"
+    )
 
 
 def test_qualys_hosts_map_with_coverage_and_identity_keys() -> None:
@@ -195,9 +196,7 @@ async def test_a_failed_qualys_page_reads_nothing_so_nothing_is_retired() -> Non
 
 @pytest.mark.asyncio
 async def test_a_refused_read_names_the_permission() -> None:
-    read = await scanners.read_assets(
-        RAPID7_TOKEN, {}, limit=10, client=_Client([_Resp(401, {})]), source="rapid7"
-    )
+    read = await scanners.read_assets(RAPID7_TOKEN, {}, limit=10, client=_Client([_Resp(401, {})]), source="rapid7")
     assert read.error and "InsightVM" in read.error and read.rows == []
     no_key = await scanners.read_assets("https://eu.api.insight.rapid7.com||", {}, limit=10, source="rapid7")
     assert no_key.error == scanners.no_token_message("rapid7")

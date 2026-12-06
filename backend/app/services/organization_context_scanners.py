@@ -666,8 +666,8 @@ async def list_rapid7_assets(token: str, *, client: Any = None) -> tuple[list[Ma
                 return [], "Rapid7: asset page unreadable"
             rows = [r for r in data if isinstance(r, Mapping)]
             assets.extend(rows)
-            metadata = answer.get("metadata") if isinstance(answer.get("metadata"), Mapping) else {}
-            cursor = _text(metadata.get("cursor"), 400)
+            metadata = answer.get("metadata")
+            cursor = _text(metadata.get("cursor"), 400) if isinstance(metadata, Mapping) else ""
             if not cursor or not rows:
                 return assets, ""
         return [], f"Rapid7: asset list cut at {MAX_PAGES} pages"
@@ -679,7 +679,9 @@ async def list_rapid7_assets(token: str, *, client: Any = None) -> tuple[list[Ma
             await http.__aexit__(None, None, None)
 
 
-async def _listed(source: str, token: str, client: Any) -> tuple[list[tuple[dict[str, Any], list[tuple[str, str]]]], str]:
+async def _listed(
+    source: str, token: str, client: Any
+) -> tuple[list[tuple[dict[str, Any], list[tuple[str, str]]]], str]:
     """The rows of a Qualys or InsightVM asset list with each row's tag groups, or the error."""
     if source == QUALYS:
         hosts, err = await list_qualys_hosts(token, client=client)
