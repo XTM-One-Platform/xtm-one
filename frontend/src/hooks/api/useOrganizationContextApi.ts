@@ -474,7 +474,7 @@ export type ImportSourceKey =
   | "wiz"
   | "aws"
   | "azure"
-  | "runzero";
+  | "gcp";
 
 export interface ImportSourcesResponse {
   sections: {
