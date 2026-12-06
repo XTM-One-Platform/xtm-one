@@ -203,10 +203,22 @@ async def test_services_and_software(monkeypatch):
     router = _Router(
         {
             ("get", "/org/services"): [
-                {"service_address": "10.0.4.21", "service_port": "22", "service_transport": "tcp", "service_protocol": "ssh", "service_asset_id": ASSET_ID}
+                {
+                    "service_address": "10.0.4.21",
+                    "service_port": "22",
+                    "service_transport": "tcp",
+                    "service_protocol": "ssh",
+                    "service_asset_id": ASSET_ID,
+                }
             ],
             ("get", "/export/org/software.json"): [
-                {"software_vendor": "OpenSSL", "software_product": "OpenSSL", "software_version": "1.1.1k", "software_asset_id": ASSET_ID, "software_cpe23": "cpe:2.3:a:openssl:openssl:1.1.1k"}
+                {
+                    "software_vendor": "OpenSSL",
+                    "software_product": "OpenSSL",
+                    "software_version": "1.1.1k",
+                    "software_asset_id": ASSET_ID,
+                    "software_cpe23": "cpe:2.3:a:openssl:openssl:1.1.1k",
+                }
             ],
         }
     )
@@ -221,8 +233,22 @@ async def test_vulnerabilities_come_riskiest_first(monkeypatch):
     router = _Router(
         {
             ("get", "/export/org/vulnerabilities.json"): [
-                {"vulnerability_cve": "CVE-2023-1111", "vulnerability_severity": "medium", "vulnerability_name": "Low one", "vulnerability_risk_score": 4.1, "vulnerability_asset_id": "a"},
-                {"vulnerability_cve": "CVE-2024-3400", "vulnerability_severity": "critical", "vulnerability_name": "PAN-OS command injection", "vulnerability_risk_score": 10, "vulnerability_asset_id": ASSET_ID, "vulnerability_service_address": "10.0.4.1", "vulnerability_service_port": "443"},
+                {
+                    "vulnerability_cve": "CVE-2023-1111",
+                    "vulnerability_severity": "medium",
+                    "vulnerability_name": "Low one",
+                    "vulnerability_risk_score": 4.1,
+                    "vulnerability_asset_id": "a",
+                },
+                {
+                    "vulnerability_cve": "CVE-2024-3400",
+                    "vulnerability_severity": "critical",
+                    "vulnerability_name": "PAN-OS command injection",
+                    "vulnerability_risk_score": 10,
+                    "vulnerability_asset_id": ASSET_ID,
+                    "vulnerability_service_address": "10.0.4.1",
+                    "vulnerability_service_port": "443",
+                },
             ]
         }
     )
@@ -238,9 +264,33 @@ async def test_sites_explorers_and_tasks(monkeypatch):
     router = _Router(
         {
             ("get", "/org/sites"): [{"id": SITE_ID, "name": "HQ", "scope": "10.0.0.0/16"}],
-            ("get", "/org/explorers"): [{"id": "e1", "name": "hq-explorer", "connected": True, "os": "Linux", "version": "4.0", "site_name": "HQ"}],
-            ("get", "/org/tasks"): [{"id": TASK_ID, "name": "Weekly", "status": "processed", "type": "scan", "site_name": "HQ", "created_at": 1764892800}],
-            ("get", f"/org/tasks/{TASK_ID}"): {"id": TASK_ID, "name": "Weekly", "status": "active", "params": {"targets": "10.0.0.0/16"}, "stats": {"assets": 40}},
+            ("get", "/org/explorers"): [
+                {
+                    "id": "e1",
+                    "name": "hq-explorer",
+                    "connected": True,
+                    "os": "Linux",
+                    "version": "4.0",
+                    "site_name": "HQ",
+                }
+            ],
+            ("get", "/org/tasks"): [
+                {
+                    "id": TASK_ID,
+                    "name": "Weekly",
+                    "status": "processed",
+                    "type": "scan",
+                    "site_name": "HQ",
+                    "created_at": 1764892800,
+                }
+            ],
+            ("get", f"/org/tasks/{TASK_ID}"): {
+                "id": TASK_ID,
+                "name": "Weekly",
+                "status": "active",
+                "params": {"targets": "10.0.0.0/16"},
+                "stats": {"assets": 40},
+            },
         }
     )
     executor = _build(monkeypatch, router)
@@ -259,9 +309,14 @@ async def test_sites_explorers_and_tasks(monkeypatch):
 async def test_tags_are_patched_per_asset_and_never_retried(monkeypatch):
     router = _Router()
     executor = _build(monkeypatch, router)
-    result = await _run(executor, "update_runzero_asset_tags", asset_ids=f"{ASSET_ID}, b", add="owner=secops", remove="stale")
+    result = await _run(
+        executor, "update_runzero_asset_tags", asset_ids=f"{ASSET_ID}, b", add="owner=secops", remove="stale"
+    )
     assert "Tags updated on 2 runZero asset(s) (owner=secops -stale)" in result.content
-    assert [c["url"].split("/api/v1.0", 1)[1] for c in router.calls] == [f"/org/assets/{ASSET_ID}/tags", "/org/assets/b/tags"]
+    assert [c["url"].split("/api/v1.0", 1)[1] for c in router.calls] == [
+        f"/org/assets/{ASSET_ID}/tags",
+        "/org/assets/b/tags",
+    ]
     assert all(c["json"] == {"tags": "owner=secops -stale"} and "retry_statuses" not in c for c in router.calls)
     refused = await _run(executor, "update_runzero_asset_tags", asset_ids=ASSET_ID)
     assert "give tags to add or remove" in refused.content
@@ -270,7 +325,10 @@ async def test_tags_are_patched_per_asset_and_never_retried(monkeypatch):
 async def test_comments_scan_stop_and_delete(monkeypatch):
     router = _Router({("put", f"/org/sites/{SITE_ID}/scan"): {"id": TASK_ID}})
     executor = _build(monkeypatch, router)
-    assert "Comments set" in (await _run(executor, "set_runzero_asset_comments", asset_id=ASSET_ID, comments="EOL host")).content
+    assert (
+        "Comments set"
+        in (await _run(executor, "set_runzero_asset_comments", asset_id=ASSET_ID, comments="EOL host")).content
+    )
     scan = await _run(executor, "start_runzero_scan", site_id=SITE_ID, targets="10.0.4.0/24, 10.0.5.10", rate=500)
     assert f"task {TASK_ID}" in scan.content and "2 target(s)" in scan.content
     assert "stopped" in (await _run(executor, "stop_runzero_task", task_id=TASK_ID)).content
@@ -282,7 +340,11 @@ async def test_comments_scan_stop_and_delete(monkeypatch):
         ("post", f"/org/tasks/{TASK_ID}/stop"),
         ("post", "/org/assets/bulk/delete"),
     ]
-    assert router.calls[1]["json"] == {"targets": "10.0.4.0/24\n10.0.5.10", "scan-name": "Scan started by XTM One", "rate": "500"}
+    assert router.calls[1]["json"] == {
+        "targets": "10.0.4.0/24\n10.0.5.10",
+        "scan-name": "Scan started by XTM One",
+        "rate": "500",
+    }
     assert router.calls[3]["json"] == {"asset_ids": ["a", "b"]}
     assert all("retry_statuses" not in c for c in router.calls)
 

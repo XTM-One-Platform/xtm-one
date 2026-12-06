@@ -133,8 +133,7 @@ def _asset_line(asset: dict[str, Any]) -> str:
     os_name = " ".join(str(v) for v in (asset.get("os_vendor"), asset.get("os"), asset.get("os_version")) if v)
     head = (
         f"- {_join(asset.get('names'), 2) or '(no name)'} ({asset.get('id') or '?'}): "
-        f"{asset.get('type') or '?'}, {os_name or 'OS unknown'}"
-        + ("" if asset.get("alive", True) else ", offline")
+        f"{asset.get('type') or '?'}, {os_name or 'OS unknown'}" + ("" if asset.get("alive", True) else ", offline")
     )
     lines = [head]
     where = " | ".join(
@@ -149,7 +148,9 @@ def _asset_line(asset: dict[str, Any]) -> str:
     if where:
         lines.append(f"  {where}")
     seen = " | ".join(
-        p for p in (f"first {_ts(asset.get('first_seen'))}", f"last {_ts(asset.get('last_seen'))}") if not p.endswith(" ")
+        p
+        for p in (f"first {_ts(asset.get('first_seen'))}", f"last {_ts(asset.get('last_seen'))}")
+        if not p.endswith(" ")
     )
     if seen:
         lines.append(f"  {seen}")
@@ -162,8 +163,7 @@ def _task_line(task: dict[str, Any]) -> str:
     return (
         f"- {task.get('id') or '?'} {task.get('name') or '?'} [{task.get('status') or '?'}] "
         f"{task.get('type') or 'scan'}, site {task.get('site_name') or task.get('site_id') or '?'}, "
-        f"created {_ts(task.get('created_at')) or '?'}"
-        + (f", {task.get('error')}" if task.get("error") else "")
+        f"created {_ts(task.get('created_at')) or '?'}" + (f", {task.get('error')}" if task.get("error") else "")
     )
 
 
@@ -182,7 +182,9 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
 
     def _missing() -> str | None:
         if not api_token:
-            return "Error: runZero API token is not configured. Edit the integration and set the Organization API token."
+            return (
+                "Error: runZero API token is not configured. Edit the integration and set the Organization API token."
+            )
         return None
 
     async def _call(
@@ -253,13 +255,15 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         for key, label in (("risk", "risk"), ("criticality", "criticality"), ("detected_by", "detected by")):
             if data.get(key):
                 lines.append(f"  {label}: {data.get(key)}")
-        owners = data.get("owners") if isinstance(data.get("owners"), list) else []
+        raw_owners = data.get("owners")
+        owners: list[Any] = raw_owners if isinstance(raw_owners, list) else []
         names = [str(o.get("name") or o.get("owner") or "") for o in owners if isinstance(o, dict)]
         if any(names):
             lines.append(f"  owners: {_join(names, 5)}")
         if data.get("comments"):
             lines.append(f"  comments: {_trunc(data.get('comments'), 400)}")
-        services = data.get("services") if isinstance(data.get("services"), list) else []
+        raw_services = data.get("services")
+        services: list[Any] = raw_services if isinstance(raw_services, list) else []
         for svc in services[:20]:
             if isinstance(svc, dict):
                 lines.append(
@@ -295,20 +299,28 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         rows = _rows(data)
         if not rows:
             return "No runZero vulnerability matches this search."
-        rows.sort(key=lambda v: -float(v.get("vulnerability_risk_score") or v.get("vulnerability_cvss3_base_score") or 0))
+        rows.sort(
+            key=lambda v: -float(v.get("vulnerability_risk_score") or v.get("vulnerability_cvss3_base_score") or 0)
+        )
         shown = rows[: _limit(count)]
         lines = [
             f"- {v.get('vulnerability_cve') or v.get('vulnerability_id') or '?'} "
             f"[{str(v.get('vulnerability_severity') or v.get('vulnerability_risk') or '?').upper()}] "
             f"{_trunc(v.get('vulnerability_name'), 120)} on {v.get('vulnerability_asset_id') or '?'}"
-            + (f" ({v.get('vulnerability_service_address')}:{v.get('vulnerability_service_port')})" if v.get("vulnerability_service_port") else "")
+            + (
+                f" ({v.get('vulnerability_service_address')}:{v.get('vulnerability_service_port')})"
+                if v.get("vulnerability_service_port")
+                else ""
+            )
             for v in shown
         ]
         return _capped(lines, len(rows), len(shown), "vulnerabilit(ies), riskiest first")
 
     async def list_runzero_software(search: str = "", count: int = _DEFAULT_LIMIT) -> str:
         """Software found on the assets, from the export API."""
-        data, err = await _call("get", "/export/org/software.json", "export software", params={"search": search.strip()})
+        data, err = await _call(
+            "get", "/export/org/software.json", "export software", params={"search": search.strip()}
+        )
         if err:
             return err
         rows = _rows(data)
@@ -379,10 +391,12 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         if not isinstance(data, dict) or not data.get("id"):
             return f"runZero task {task_id} was not found."
         lines = [_task_line(data)]
-        params = data.get("params") if isinstance(data.get("params"), dict) else {}
+        raw_params = data.get("params")
+        params: dict[str, Any] = raw_params if isinstance(raw_params, dict) else {}
         if params.get("targets"):
             lines.append(f"  targets: {_trunc(params.get('targets'), 300)}")
-        stats = data.get("stats") if isinstance(data.get("stats"), dict) else {}
+        raw_stats = data.get("stats")
+        stats: dict[str, Any] = raw_stats if isinstance(raw_stats, dict) else {}
         if stats:
             lines.append("  stats: " + ", ".join(f"{k}={v}" for k, v in list(stats.items())[:10]))
         for key, label in (("start_time", "started"), ("updated_at", "updated")):
@@ -398,7 +412,11 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         if not isinstance(data, dict) or not data.get("id"):
             return "runZero answered no organization for this token."
         parts = [f"runZero organization {data.get('name') or '?'} ({data.get('id')})"]
-        for key, label in (("asset_count", "assets"), ("service_count", "services"), ("live_asset_count", "live assets")):
+        for key, label in (
+            ("asset_count", "assets"),
+            ("service_count", "services"),
+            ("live_asset_count", "live assets"),
+        ):
             if data.get(key) is not None:
                 parts.append(f"{label}: {data.get(key)}")
         if data.get("description"):
@@ -444,7 +462,9 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             return err
         return f"Comments {'set' if comments.strip() else 'cleared'} on runZero asset {asset_id.strip()}."
 
-    async def start_runzero_scan(site_id: str, targets: str, name: str = "", explorer_id: str = "", rate: int = 0) -> str:
+    async def start_runzero_scan(
+        site_id: str, targets: str, name: str = "", explorer_id: str = "", rate: int = 0
+    ) -> str:
         """Start a scan of targets (CIDRs, ranges, hosts) on a site, from an explorer."""
         if not site_id.strip():
             return "Error: site_id is required (list_runzero_sites)."
@@ -467,9 +487,8 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         if err:
             return err
         task_id = data.get("id") if isinstance(data, dict) else None
-        return (
-            f"runZero scan started on site {site_id.strip()} for {len(target_list)} target(s)"
-            + (f": task {task_id} (follow it with get_runzero_task)." if task_id else ".")
+        return f"runZero scan started on site {site_id.strip()} for {len(target_list)} target(s)" + (
+            f": task {task_id} (follow it with get_runzero_task)." if task_id else "."
         )
 
     async def stop_runzero_task(task_id: str) -> str:
@@ -629,8 +648,14 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 "site_id": {"type": "string", "description": "Site id (list_runzero_sites)."},
                 "targets": {"type": "string", "description": "Comma list of CIDRs, ranges or hosts, e.g. 10.0.0.0/24."},
                 "name": {"type": "string", "description": "Scan name (optional)."},
-                "explorer_id": {"type": "string", "description": "Explorer that runs it (optional; list_runzero_explorers)."},
-                "rate": {"type": "integer", "description": "Packets per second (optional; the site's default otherwise)."},
+                "explorer_id": {
+                    "type": "string",
+                    "description": "Explorer that runs it (optional; list_runzero_explorers).",
+                },
+                "rate": {
+                    "type": "integer",
+                    "description": "Packets per second (optional; the site's default otherwise).",
+                },
             },
             ["site_id", "targets"],
             always_ask=True,

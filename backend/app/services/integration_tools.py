@@ -170,6 +170,7 @@ from app.integrations.providers.recorded_future import (
     build_tools as recorded_future_tools,
 )
 from app.integrations.providers.rss import build_tools as rss_tools
+from app.integrations.providers.runzero import build_tools as runzero_tools
 from app.integrations.providers.rydoo import build_tools as rydoo_tools
 from app.integrations.providers.securityscorecard import (
     build_tools as securityscorecard_tools,
@@ -182,7 +183,6 @@ from app.integrations.providers.ses import build_tools as ses_tools
 from app.integrations.providers.shodan import build_tools as shodan_tools
 from app.integrations.providers.slack import build_tools as slack_tools
 from app.integrations.providers.slack_bot import build_tools as slack_bot_tools
-from app.integrations.providers.runzero import build_tools as runzero_tools
 from app.integrations.providers.snyk import build_tools as snyk_tools
 from app.integrations.providers.socradar import build_tools as socradar_tools
 from app.integrations.providers.spendesk import build_tools as spendesk_tools
