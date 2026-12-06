@@ -20913,6 +20913,7 @@
   "On the fixed version or later": "En la versión corregida o posterior",
   "Cannot be compared": "No se puede comparar",
   "SBOM": "SBOM",
+  "CBOM": "CBOM",
   "Entered by hand": "Introducido a mano",
   "{added} added, {updated} updated, {removed} removed": "{added} añadidos, {updated} actualizados, {removed} eliminados",
   "View history": "Ver historial",
@@ -21205,6 +21206,7 @@
   "The two records are kept apart": "Los dos registros se mantienen separados",
   "The records were not split": "Los registros no se separaron",
   "No open case on this asset.": "Ningún caso abierto en este activo.",
+  "Cryptography": "Criptografía",
   "Primary assets it supports": "Activos primarios que soporta",
   "No primary asset names this asset.": "Ningún activo primario nombra este activo.",
   "SBOM file": "Archivo SBOM",
@@ -23447,6 +23449,13 @@
   "Identity: user account, service account, non-human identity (a managed identity or an app registration) or group": "Identidad: cuenta de usuario, cuenta de servicio, identidad no humana (una identidad administrada o un registro de aplicación) o grupo",
   "Very high for a tenant administration role such as Global Administrator, high for any other directory role or a role-assignable group": "Muy alta para un rol de administración del inquilino como Administrador global, alta para cualquier otro rol de directorio o un grupo asignable a roles",
   "The identity type, the directory roles, the user principal name or app ID, guest, and privileged when a role is held": "El tipo de identidad, los roles de directorio, el nombre principal de usuario o el ID de aplicación, invitado, y privilegiado cuando tiene un rol",
-  "The operating system, the SentinelOne site and group, and inactive when the agent stopped reporting": "El sistema operativo, el sitio y el grupo de SentinelOne, e inactivo cuando el agente dejó de informar",
-  "The installed applications of each agent with their versions": "Las aplicaciones instaladas de cada agente con sus versiones"
+  "No cryptographic component known on this asset yet.": "Todavía no se conoce ningún componente criptográfico en este activo.",
+  "Quantum-vulnerable": "Vulnerable a la cuántica",
+  "Quantum-safe": "Resistente a la cuántica",
+  "Algorithm": "Algoritmo",
+  "Certificate": "Certificado",
+  "Protocol": "Protocolo",
+  "Component": "Componente",
+  "Quantum": "Cuántica",
+  "{count, plural, one {# component a quantum computer would break} other {# components a quantum computer would break}}": "{count, plural, one {# componente que un ordenador cuántico rompería} other {# componentes que un ordenador cuántico rompería}}"
 }
