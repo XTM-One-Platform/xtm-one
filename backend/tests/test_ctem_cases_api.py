@@ -164,6 +164,19 @@ def api(monkeypatch):
 
     monkeypatch.setattr(ctem_access, "group_right", _decide)
 
+    # A write's case events (ctem_case.owner_changed on Start or a reassignment, #4053) are recorded,
+    # never published: the publisher drops demo cases through its own PostgreSQL session (#3475).
+    from app.services import ctem_case_loop
+
+    seen.published = []
+
+    async def _publish(pending: ctem_case_loop.PendingEvents | None) -> int:
+        items = list(pending.items) if pending else []
+        seen.published.extend(name for name, _data, _id in items)
+        return len(items)
+
+    monkeypatch.setattr(ctem_case_loop, "publish_pending", _publish)
+
     @asynccontextmanager
     async def _detail_session() -> AsyncIterator[_Db]:
         # The independent detail reads open their own session (#1986); here, the fake one.
