@@ -233,7 +233,7 @@ _LEARNWORLDS_FILTER_KEYS: dict[str, str] = {
 }
 #: The one description of every LearnWorlds webhook event in the trigger picker.
 _LEARNWORLDS_EVENT_DESCRIPTION = (
-    "Triggers on this LearnWorlds webhook event. In the school, open Settings > Developers > Webhooks, add the "
+    "Triggers on this LearnWorlds webhook event. In the school's settings, open Developers > Webhooks, add the "
     "webhook URL shown below for the event, and paste the school's webhook signature in the integration's "
     "'Webhook signature' field: a delivery without it is refused."
 )

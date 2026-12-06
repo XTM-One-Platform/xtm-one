@@ -23611,5 +23611,5 @@
   "LearnWorlds free section previewed": "LearnWorlds free section previewed",
   "LearnWorlds tags added to a user": "LearnWorlds tags added to a user",
   "LearnWorlds tags removed from a user": "LearnWorlds tags removed from a user",
-  "Triggers on this LearnWorlds webhook event. In the school, open Settings > Developers > Webhooks, add the webhook URL shown below for the event, and paste the school's webhook signature in the integration's 'Webhook signature' field: a delivery without it is refused.": "Triggers on this LearnWorlds webhook event. In the school, open Settings > Developers > Webhooks, add the webhook URL shown below for the event, and paste the school's webhook signature in the integration's 'Webhook signature' field: a delivery without it is refused."
+  "Triggers on this LearnWorlds webhook event. In the school's settings, open Developers > Webhooks, add the webhook URL shown below for the event, and paste the school's webhook signature in the integration's 'Webhook signature' field: a delivery without it is refused.": "Triggers on this LearnWorlds webhook event. In the school's settings, open Developers > Webhooks, add the webhook URL shown below for the event, and paste the school's webhook signature in the integration's 'Webhook signature' field: a delivery without it is refused."
 }
