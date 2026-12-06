@@ -325,6 +325,11 @@ async def export_assets(
             await sleep(EXPORT_POLL_SECONDS)
         if str(status.get("status") or "").upper() != "FINISHED":
             return [], f"Tenable: asset export {str(status.get('status') or 'not finished').lower()}"
+        # A FINISHED export can still carry failed or cancelled chunks: its asset list is then
+        # partial, and a partial read must never retire the assets it misses (#3998 review).
+        lost = len(status.get("chunks_failed") or []) + len(status.get("chunks_cancelled") or [])
+        if lost:
+            return [], f"Tenable: asset export incomplete ({lost} chunk(s) failed or cancelled)"
         chunks = list(status.get("chunks_available") or [])
         if len(chunks) > MAX_CHUNKS:
             return [], f"Tenable: asset export cut at {MAX_CHUNKS} chunks"

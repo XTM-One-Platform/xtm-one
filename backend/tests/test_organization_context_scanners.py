@@ -101,10 +101,10 @@ async def _no_sleep(_s: float) -> None:
     return None
 
 
-def _export(chunks: dict[int, list[dict[str, Any]]], status: str = "FINISHED") -> _Client:
+def _export(chunks: dict[int, list[dict[str, Any]]], status: str = "FINISHED", **extra: list[int]) -> _Client:
     answers: list[tuple[str, str, _Resp]] = [("GET", f"/chunks/{n}", _Resp(200, body)) for n, body in chunks.items()]
     answers += [
-        ("GET", "/status", _Resp(200, {"status": status, "chunks_available": list(chunks)})),
+        ("GET", "/status", _Resp(200, {"status": status, "chunks_available": list(chunks), **extra})),
         ("POST", "/assets/export", _Resp(200, {"export_uuid": "x-1"})),
     ]
     return _Client(answers)
@@ -213,6 +213,14 @@ async def test_coverage_filter_skip_software_and_limit() -> None:
 async def test_an_unfinished_export_reads_nothing_so_nothing_is_retired(status: str) -> None:
     read = await scanners.read_assets(TOKEN, {}, limit=10, client=_export({1: ASSETS}, status), sleep=_no_sleep)
     assert read.error and read.rows == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lost", ["chunks_failed", "chunks_cancelled"])
+async def test_a_finished_export_with_lost_chunks_reads_nothing_so_nothing_is_retired(lost: str) -> None:
+    client = _export({1: ASSETS}, "FINISHED", **{lost: [2]})
+    read = await scanners.read_assets(TOKEN, {}, limit=10, client=client, sleep=_no_sleep)
+    assert read.error and "incomplete" in read.error and read.rows == []
 
 
 @pytest.mark.asyncio
