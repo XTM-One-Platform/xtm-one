@@ -23296,7 +23296,7 @@
   "The AWS account, Azure subscription or GCP project ID, as Wiz names it.": "El ID de la cuenta de AWS, la suscripción de Azure o el proyecto de GCP, tal como lo nombra Wiz.",
   "Only resources of this Wiz project. Empty: every project the service account sees.": "Solo los recursos de este proyecto de Wiz. Vacío: todos los proyectos que ve la cuenta de servicio.",
   "The ID of a Wiz project, from its URL in Wiz.": "El ID de un proyecto de Wiz, tomado de su URL en Wiz.",
-  "A Wiz automation rule reports a vulnerability finding on a cloud workload": "Una regla de automatización de Wiz informa de una vulnerabilidad en una carga de trabajo en la nube",
+  "A Wiz automation rule reports, or a read every 6 hours finds, a vulnerability finding on a cloud workload": "Una regla de automatización de Wiz informa, o una lectura cada 6 horas encuentra, una vulnerabilidad en una carga de trabajo en la nube",
   "A Wiz automation rule reports a cloud configuration finding": "Una regla de automatización de Wiz informa de un hallazgo de configuración en la nube",
   "A Wiz automation rule reports a cloud resource exposed to the internet": "Una regla de automatización de Wiz informa de un recurso en la nube expuesto a internet",
   "A Wiz automation rule reports a secret on a cloud workload": "Una regla de automatización de Wiz informa de un secreto en una carga de trabajo en la nube",
