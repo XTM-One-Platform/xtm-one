@@ -27,6 +27,7 @@ class FakeRedis:
     def __init__(self) -> None:
         self.data: dict[str, Any] = {}
         self.hashes: dict[str, dict[str, str]] = {}
+        self.zsets: dict[str, dict[str, float]] = {}
 
     async def set(self, key: str, value: Any, ex: Any = None, nx: bool = False) -> bool:
         if nx and key in self.data:
@@ -51,6 +52,25 @@ class FakeRedis:
 
     async def expire(self, key: str, seconds: int) -> bool:
         return True
+
+    async def zadd(self, key: str, mapping: dict[str, float]) -> int:
+        self.zsets.setdefault(key, {}).update(mapping)
+        return len(mapping)
+
+    async def zremrangebyscore(self, key: str, low: Any, high: float) -> int:
+        row = self.zsets.get(key, {})
+        gone = [member for member, score in row.items() if score <= high]
+        for member in gone:
+            del row[member]
+        return len(gone)
+
+    async def zcard(self, key: str) -> int:
+        return len(self.zsets.get(key, {}))
+
+    async def zrange(self, key: str, start: int, end: int, withscores: bool = False) -> list[Any]:
+        ranked = sorted(self.zsets.get(key, {}).items(), key=lambda item: item[1])
+        stop = None if end == -1 else end + 1
+        return ranked[start:stop]
 
 
 class _Session:
@@ -189,7 +209,7 @@ async def test_another_cancelled_pass_says_it_waits_for_its_next_due_run(
     assert await passes.cancelled_passes(("cases recompute",)) == {
         "cases recompute": {
             "count": 1,
-            "last_at": redis.hashes["ctem:pass-cancelled:cases recompute"]["last_at"],
+            "last_at": str(int(max(redis.zsets["ctem:pass-cancelled-at:cases recompute"].values()))),
             "slot": "kept",
         }
     }
@@ -209,7 +229,7 @@ async def test_the_fleet_health_finding_names_the_cancelled_pass(
     [finding] = await signals._cancelled_pass_findings()
     assert finding.kind == "ctem_pass_cancelled"
     assert finding.evidence == ["case sweep:2"]
-    assert "'case sweep' x2" in finding.summary and "slot was given back" in finding.summary
+    assert "'case sweep' x2, last at " in finding.summary and "slot was given back" in finding.summary
     assert signals.FINDING_FIX["ctem_pass_cancelled"] == signals.FIX_OWNER
 
 
