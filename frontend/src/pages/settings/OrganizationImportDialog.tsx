@@ -197,6 +197,9 @@ const MAPPING_NOTES = {
   runzeroName: "The first name runZero found, else the first IP address",
   runzeroTaxonomy: "The runZero asset type: server, desktop, laptop, virtual machine, network device, printer, camera or OT device",
   runzeroTags: "The runZero type, the site and the asset's runZero tags",
+  prismaTaxonomy: "The Prisma Cloud asset type: virtual machine, Kubernetes cluster, serverless function, load balancer, bucket, database, registry, IAM principal, key or network resource",
+  prismaTags: "The asset type, cloud, region and cloud account, and a failed policy when the resource fails one",
+  prismaKey: "The AWS ARN or Azure resource ID, the key Wiz and the cloud sources give the same resource",
   gcpTaxonomy: "The Google Cloud asset type: Compute Engine instance, Cloud SQL instance, GKE cluster, Cloud Run service, Cloud Function, forwarding rule or bucket",
   gcpExposure: "Internet-facing when the instance has an external IP or the forwarding rule is external; unknown for the other resources",
   gcpTags: "The asset type, location, project and the resource's Google Cloud labels",
@@ -219,10 +222,6 @@ const MAPPING_NOTES = {
   entraTaxonomy: "Identity: user account, service account, non-human identity (a managed identity or an app registration) or group",
   entraCriticality: "Very high for a tenant administration role such as Global Administrator, high for any other directory role or a role-assignable group",
   entraTags: "The identity type, the directory roles, the user principal name or app ID, guest, and privileged when a role is held",
-  oktaName: "The login of a user, the name of a group or the label of an application",
-  oktaTaxonomy: "Identity: user account, group, or non-human identity for an application",
-  oktaCriticality: "Very high for a super, org, user or API access administrator role, high for any other admin role",
-  oktaTags: "The identity type, the admin roles, the user status, the group type or sign-on mode, and privileged when a role is held",
   sentineloneTags: "The operating system, the SentinelOne site and group, and inactive when the agent stopped reporting",
   sentineloneSoftware: "The installed applications of each agent with their versions",
 } as const;
@@ -567,15 +566,15 @@ const MAPPINGS: Record<string, { fields: ProfileField[]; rows: MappingRow[] }> =
       { to: "external_id", from: ["id"] },
     ],
   },
-  // #3929: the identities of the Okta org; the admin roles drive the criticality.
-  "assets:okta": {
-    fields: ASSET_FIELDS,
+  // #3929: the cloud resources Prisma Cloud's CSPM scans (Asset Explorer).
+  "assets:prisma_cloud": {
+    fields: [...ASSET_FIELDS, "resource_id"],
     rows: [
-      { to: "name", from: ["profile.login", "profile.name", "label"], note: "oktaName" },
-      { to: "type", from: ["user", "group", "app"], note: "oktaTaxonomy" },
-      { to: "criticality", from: ["roles.type"], note: "oktaCriticality" },
-      { to: "tags", from: ["roles", "status", "type", "signOnMode"], note: "oktaTags" },
-      { to: "external_id", from: ["id"] },
+      { to: "name", from: ["name", "id"] },
+      { to: "type", from: ["assetType"], note: "prismaTaxonomy" },
+      { to: "tags", from: ["assetType", "cloudType", "regionName", "accountName", "overallPassed"], note: "prismaTags" },
+      { to: "external_id", from: ["rrn"] },
+      { to: "resource_id", from: ["id"], note: "prismaKey" },
     ],
   },
   "asset_groups:kubernetes": {
