@@ -21119,6 +21119,7 @@
   "The two records are kept apart": "2つのレコードは分けたままになります",
   "The records were not split": "レコードは分割されませんでした",
   "No open case on this asset.": "この資産に未解決のケースはありません。",
+  "Cryptography": "暗号",
   "Primary assets it supports": "支えている主要資産",
   "No primary asset names this asset.": "この資産を指定している主要資産はありません。",
   "SBOM file": "SBOMファイル",
@@ -23428,5 +23429,14 @@
   "Internet-facing when a LoadBalancer or NodePort service, or one with external IPs, selects the workload's pods, or the node has an external IP": "LoadBalancer または NodePort のサービス、あるいは外部 IP を持つサービスがワークロードの Pod を選択する場合、またはノードに外部 IP がある場合はインターネット公開",
   "The resource kind, the namespace, the cluster and the workload's labels": "リソースの種類、名前空間、クラスター、ワークロードのラベル",
   "The node's Azure or Google Cloud instance, from its provider ID, the key the cloud source gives the same machine. An AWS node keeps its EC2 instance ID as a tag": "ノードの Azure または Google Cloud のインスタンス（プロバイダー ID から取得）。クラウドのソースが同じマシンに付けるキー。AWS のノードは EC2 インスタンス ID をタグとして保持",
-  "The images each workload runs with their tags, the kubelet and container runtime of each node": "各ワークロードが実行するイメージとそのタグ、各ノードの kubelet とコンテナーランタイム"
+  "The images each workload runs with their tags, the kubelet and container runtime of each node": "各ワークロードが実行するイメージとそのタグ、各ノードの kubelet とコンテナーランタイム",
+  "No cryptographic component known on this asset yet.": "この資産で把握されている暗号コンポーネントはまだありません。",
+  "Quantum-vulnerable": "量子脆弱",
+  "Quantum-safe": "量子耐性",
+  "Algorithm": "アルゴリズム",
+  "Certificate": "証明書",
+  "Protocol": "プロトコル",
+  "Component": "コンポーネント",
+  "Quantum": "量子",
+  "{count, plural, one {# component a quantum computer would break} other {# components a quantum computer would break}}": "{count, plural, other {量子コンピューターが破る可能性のあるコンポーネント: #}}"
 }

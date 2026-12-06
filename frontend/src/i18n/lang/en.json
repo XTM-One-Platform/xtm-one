@@ -21205,6 +21205,7 @@
   "The two records are kept apart": "The two records are kept apart",
   "The records were not split": "The records were not split",
   "No open case on this asset.": "No open case on this asset.",
+  "Cryptography": "Cryptography",
   "Primary assets it supports": "Primary assets it supports",
   "No primary asset names this asset.": "No primary asset names this asset.",
   "SBOM file": "SBOM file",
@@ -23428,5 +23429,14 @@
   "Internet-facing when a LoadBalancer or NodePort service, or one with external IPs, selects the workload's pods, or the node has an external IP": "Internet-facing when a LoadBalancer or NodePort service, or one with external IPs, selects the workload's pods, or the node has an external IP",
   "The resource kind, the namespace, the cluster and the workload's labels": "The resource kind, the namespace, the cluster and the workload's labels",
   "The node's Azure or Google Cloud instance, from its provider ID, the key the cloud source gives the same machine. An AWS node keeps its EC2 instance ID as a tag": "The node's Azure or Google Cloud instance, from its provider ID, the key the cloud source gives the same machine. An AWS node keeps its EC2 instance ID as a tag",
-  "The images each workload runs with their tags, the kubelet and container runtime of each node": "The images each workload runs with their tags, the kubelet and container runtime of each node"
+  "The images each workload runs with their tags, the kubelet and container runtime of each node": "The images each workload runs with their tags, the kubelet and container runtime of each node",
+  "No cryptographic component known on this asset yet.": "No cryptographic component known on this asset yet.",
+  "Quantum-vulnerable": "Quantum-vulnerable",
+  "Quantum-safe": "Quantum-safe",
+  "Algorithm": "Algorithm",
+  "Certificate": "Certificate",
+  "Protocol": "Protocol",
+  "Component": "Component",
+  "Quantum": "Quantum",
+  "{count, plural, one {# component a quantum computer would break} other {# components a quantum computer would break}}": "{count, plural, one {# component a quantum computer would break} other {# components a quantum computer would break}}"
 }
