@@ -276,8 +276,12 @@ PRIVATE_RESOLVERS: dict[str, set[str]] = {
         # CTEM scanner sync (#3927 S2): each connected integration of a vulnerability
         # scanner provider that the signal sources drawer keeps on (<provider>:sync),
         # for its owner (integration.user_id); the token only reads the scanner's
-        # vulnerability findings (read_tenable, read_qualys, read_rapid7).
+        # vulnerability export (read_tenable).
         "services/ctem_scanner_findings.py",
+        # CTEM crypto inventory sync (#3976 S4a): each connected Wiz or CrowdStrike integration
+        # the signal sources drawer keeps on (<provider>:sync), for its owner (integration.user_id);
+        # the token only reads certificates, keys and external assets (read_wiz, read_crowdstrike).
+        "services/ctem_crypto_sync.py",
         # CTEM Wiz findings pass (#3925 S3b): the first connected Wiz integration not
         # taken off the source, for its owner (integration.user_id); the token only
         # reads the open and resolved vulnerability findings (read-only GraphQL).
@@ -299,6 +303,10 @@ PRIVATE_RESOLVERS: dict[str, set[str]] = {
         "services/openaev_trigger_provisioning.py",
         "services/opencti_trigger_provisioning.py",
         "services/organization_context_opencrq.py",
+        # The scanner inventory sources (#3928 S2): the scanner integration visible to the administrator
+        # who runs the sync (organization_context_microsoft._integration), a token minted for that
+        # administrator; it only reads the asset export (read_assets, read_groups).
+        "services/organization_context_scanners.py",
         # The data context of a post-quantum case (#3879): the Purview integrations visible
         # to the caller (integration_visible_filter), a token minted for that caller, read only.
         "services/ctem_data_context_loop.py",
