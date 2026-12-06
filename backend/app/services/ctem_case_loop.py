@@ -2626,15 +2626,27 @@ async def sweep(
     deadline: float | None = None,
 ) -> dict[str, int]:
     """The scheduled pass: open the cases of waiting confirmed signals, close the cases of retired assets,
-    escalate SLA breaches. The caller commits.
+    escalate SLA breaches.
 
-    *deadline* (a ``time.monotonic()`` value, #2774) is read before every waiting signal the
-    opening pass takes: past it the opening stops and the rest waits for the next sweep.
+    Without *deadline* (a manual or test call) every step runs and the caller commits.
+
+    With *deadline* (a ``time.monotonic()`` value, #2774, #4063) the sweep is a list of steps
+    (:data:`SWEEP_STEPS`) read against the deadline before each one: each step is committed and its
+    events raised as soon as it ends, so a stop or a cancellation never rolls back the steps done; past
+    the deadline the sweep stops, keeps the next step in the Redis cursor :data:`SWEEP_STEP_KEY` and
+    answers ``stopped_at_step`` in its counts; the next sweep resumes from that step and wraps round to
+    the steps before it. A step still marked running at the next sweep (cancelled past the grace) is
+    run last, after the others, so one slow step never starves the rest. The opening step also reads
+    the deadline before every waiting signal.
 
     While an administrator paused case opening (#1951, services/ctem_case_opening.py) the
     waiting signals stay confirmed with no case; the SLA, announce and stall passes still run.
     """
     from app.services import ctem_case_opening as case_opening
+    from app.services.ctem_case_asset_retire import close_retired_asset_cases
+    from app.services.ctem_case_drift_declared import close_declared_drift_cases
+    from app.services.ctem_case_owner import backfill_owners
+    from app.services.ctem_case_stall import sweep_stalled
 
     now = now or datetime.now(UTC)
     counts = {
@@ -2652,71 +2664,214 @@ async def sweep(
         "evidence_waits": 0,
         "deadline_risks": 0,
     }
+    postgres = _is_postgres(db)
     # #2558: every writer that takes several key locks (this sweep, a drain pass, a recompute) holds the
     # vertical's writer lock first, so their key locks never cross; a listener takes one key lock only.
     # The try form (#2555): when a drain pass or a recompute holds it, the sweep never waits on it; the
     # opening and duplicate passes wait for the next tick and the other passes run now.
-    writer = not _is_postgres(db) or await case_opening.try_vertical_lock(db, vertical)
-    if not writer:
-        logger.info(
-            "CTEM sweep of %s: the writer lock is busy, opening and duplicate merge wait for the next tick", vertical
-        )
-    if writer and await case_opening.may_open_waiting(db, vertical):
-        await open_waiting(db, vertical=vertical, events=events, now=now, counts=counts, deadline=deadline)
-    # #2452, #2560: an open case never waits with no owner, and the system-set owners are re-routed
-    # to the asset group owner once (capped batch, no platform event).
-    from app.services.ctem_case_owner import backfill_owners
+    # #4063: with a deadline each step commits, which releases the transaction-scoped lock, so the
+    # opening and merge steps take it again for their own transaction.
+    writer = True
+    if deadline is None:
+        writer = not postgres or await case_opening.try_vertical_lock(db, vertical)
+        if not writer:
+            logger.info(
+                "CTEM sweep of %s: the writer lock is busy, opening and duplicate merge wait for the next tick",
+                vertical,
+            )
 
-    counts["owned"] = await backfill_owners(db, now=now, actor=rules.SYSTEM_ACTOR)
-    # ctem-autoresolve-archived-asset: a case on an asset the inventory archived or removed closes, its
-    # decisions cancelled, before the SLA pass escalates it.
-    from app.services.ctem_case_asset_retire import close_retired_asset_cases
+    async def _writer() -> bool:
+        if deadline is None or not postgres:
+            return writer
+        taken = await case_opening.try_vertical_lock(db, vertical)
+        if not taken:
+            logger.info("CTEM sweep of %s: the writer lock is busy, this step waits for the next sweep", vertical)
+        return taken
 
-    counts["retired"] = await close_retired_asset_cases(db, events=events, now=now)
-    # #4026: a drift case on a host the inventory declares since closes (or proposes its close to its gate).
-    from app.services.ctem_case_drift_declared import close_declared_drift_cases
+    async def _opening() -> None:
+        if await _writer() and await case_opening.may_open_waiting(db, vertical):
+            await open_waiting(db, vertical=vertical, events=events, now=now, counts=counts, deadline=deadline)
 
-    counts["declared"] = await close_declared_drift_cases(db, events=events, now=now)
-    rows = (
-        (
-            await db.execute(
-                select(CtemCase).where(
-                    CtemCase.state.in_(OPEN_STATES),
-                    # No SLA runs on a demo case (#3475).
-                    CtemCase.demo.is_(False),
-                    CtemCase.sla_due_at.is_not(None),
-                    CtemCase.sla_due_at <= now,
-                    CtemCase.sla_breached_at.is_(None),
+    async def _owners() -> None:
+        # #2452, #2560: an open case never waits with no owner, and the system-set owners are re-routed
+        # to the asset group owner once (capped batch, no platform event).
+        counts["owned"] = await backfill_owners(db, now=now, actor=rules.SYSTEM_ACTOR)
+
+    async def _retired() -> None:
+        # ctem-autoresolve-archived-asset: a case on an asset the inventory archived or removed closes, its
+        # decisions cancelled, before the SLA pass escalates it.
+        counts["retired"] = await close_retired_asset_cases(db, events=events, now=now)
+
+    async def _declared() -> None:
+        # #4026: a drift case on a host the inventory declares since closes (or proposes its close to its gate).
+        counts["declared"] = await close_declared_drift_cases(db, events=events, now=now)
+
+    async def _sla() -> None:
+        rows = (
+            (
+                await db.execute(
+                    select(CtemCase).where(
+                        CtemCase.state.in_(OPEN_STATES),
+                        # No SLA runs on a demo case (#3475).
+                        CtemCase.demo.is_(False),
+                        CtemCase.sla_due_at.is_not(None),
+                        CtemCase.sla_due_at <= now,
+                        CtemCase.sla_breached_at.is_(None),
+                    )
                 )
             )
+            .scalars()
+            .all()
         )
-        .scalars()
-        .all()
-    )
-    for case in rows:
-        if not breached(case, now):
-            continue
-        case.sla_breached_at = now
-        db.add(_event(case.id, rules.SYSTEM_ACTOR, "sla_breached", now, to_value=case.severity, reason="SLA breached"))
-        counts["sla_breached"] += 1
-        if events is not None:
-            events.add(CASE_SLA_BREACHED, case_data(case), _event_id(CASE_SLA_BREACHED, case, "sla"))
-            events.frame(case, "sla_breached", now)
-    if writer:
-        counts["merged"] = await merge_open_duplicates(db, vertical=vertical, events=events, now=now)
-        # #3202: the per-asset first-measurement cases opened before the roll-up join their group's case.
-        counts["merged"] += await merge_first_measurement_cases(db, vertical=vertical, events=events, now=now)
-    counts["labelled"] = await backfill_product_labels(db)
-    counts["announced"] = await announce_unannounced(db, events=events, now=now)
-    # A case parked on an evidence request waits on a person, never in Analyzing; an answered one resumes.
-    counts["evidence_waits"] = await sweep_evidence_waits(db, now=now)
-    # #1736: an open case no gate and no reminder waits on is raised once per stall window.
-    from app.services.ctem_case_stall import sweep_stalled
+        for case in rows:
+            if not breached(case, now):
+                continue
+            case.sla_breached_at = now
+            db.add(
+                _event(case.id, rules.SYSTEM_ACTOR, "sla_breached", now, to_value=case.severity, reason="SLA breached")
+            )
+            counts["sla_breached"] += 1
+            if events is not None:
+                events.add(CASE_SLA_BREACHED, case_data(case), _event_id(CASE_SLA_BREACHED, case, "sla"))
+                events.frame(case, "sla_breached", now)
 
-    counts["stalled"] = await sweep_stalled(db, events=events, now=now, actor=rules.SYSTEM_ACTOR)
-    # #3975: an open post-quantum readiness case covering a requirement at risk or overdue raises a decision.
-    counts["deadline_risks"] = await _sweep_deadline_risks(db, events=events, now=now)
+    async def _merge() -> None:
+        if await _writer():
+            counts["merged"] = await merge_open_duplicates(db, vertical=vertical, events=events, now=now)
+            # #3202: the per-asset first-measurement cases opened before the roll-up join their group's case.
+            counts["merged"] += await merge_first_measurement_cases(db, vertical=vertical, events=events, now=now)
+
+    async def _labels() -> None:
+        counts["labelled"] = await backfill_product_labels(db)
+
+    async def _announce() -> None:
+        counts["announced"] = await announce_unannounced(db, events=events, now=now)
+
+    async def _evidence_waits() -> None:
+        # A case parked on an evidence request waits on a person, never in Analyzing; an answered one resumes.
+        counts["evidence_waits"] = await sweep_evidence_waits(db, now=now)
+
+    async def _stall() -> None:
+        # #1736: an open case no gate and no reminder waits on is raised once per stall window.
+        counts["stalled"] = await sweep_stalled(db, events=events, now=now, actor=rules.SYSTEM_ACTOR)
+
+    async def _deadline_risks() -> None:
+        # #3975: an open post-quantum readiness case covering a requirement at risk or overdue raises a decision.
+        counts["deadline_risks"] = await _sweep_deadline_risks(db, events=events, now=now)
+
+    steps = {
+        "opening": _opening,
+        "owners": _owners,
+        "retired": _retired,
+        "declared": _declared,
+        "sla": _sla,
+        "merge": _merge,
+        "labels": _labels,
+        "announce": _announce,
+        "evidence waits": _evidence_waits,
+        "stall": _stall,
+        "deadline risks": _deadline_risks,
+    }
+    if deadline is None:
+        for step in steps.values():
+            await step()
+        return counts
+    order = await _sweep_order(vertical)
+    for position, index in enumerate(order):
+        if time.monotonic() >= deadline:
+            await _write_sweep_step(index, "next", vertical)
+            counts["stopped_at_step"] = index
+            counts["steps_done"] = position
+            logger.info(
+                "CTEM sweep of %s stopped at its deadline before step '%s' (%d of %d done); the next sweep resumes there",
+                vertical,
+                SWEEP_STEPS[index],
+                position,
+                len(order),
+            )
+            return counts
+        await _write_sweep_step(index, "running", vertical)
+        await steps[SWEEP_STEPS[index]]()
+        await db.commit()
+        await publish_pending(events)
+    await _clear_sweep_step(vertical)
     return counts
+
+
+#: #4063: the steps of a sweep with a deadline, in their order; the cursor names a step by its index.
+SWEEP_STEPS = (
+    "opening",
+    "owners",
+    "retired",
+    "declared",
+    "sla",
+    "merge",
+    "labels",
+    "announce",
+    "evidence waits",
+    "stall",
+    "deadline risks",
+)
+#: #4063: the cursor of a sweep stopped at its deadline (``<vertical>`` field: ``<index>:next`` or ``<index>:running``).
+SWEEP_STEP_KEY = "ctem:cases:sweep-step:{vertical}"
+#: How long a cursor is kept: past it the next sweep starts from the first step.
+SWEEP_STEP_SECONDS = 6 * 3600
+
+
+async def _sweep_order(vertical: str) -> list[int]:
+    """#4063: the step indexes the sweep runs, from the cursor's step round to the one before it.
+
+    A step left ``running`` (its sweep was cancelled inside it) is moved to the end, so the other
+    steps run first. Without Redis or a cursor: every step from the first.
+    """
+    count = len(SWEEP_STEPS)
+    start, stale = 0, None
+    try:
+        from app.core.redis import redis_client
+
+        client = await redis_client()
+        raw = await client.get(SWEEP_STEP_KEY.format(vertical=vertical))
+        if raw is not None:
+            text_value = raw.decode() if isinstance(raw, bytes) else str(raw)
+            index_text, _sep, state = text_value.partition(":")
+            index = int(index_text)
+            if 0 <= index < count:
+                start = index
+                if state == "running":
+                    stale = index
+    except Exception:
+        logger.debug("CTEM sweep cursor unreadable; the sweep starts from its first step", exc_info=True)
+    order = [(start + offset) % count for offset in range(count)]
+    if stale is not None:
+        logger.warning(
+            "CTEM sweep of %s: step '%s' did not end within the last sweep's budget; it runs last this time",
+            vertical,
+            SWEEP_STEPS[stale],
+        )
+        order = [*order[1:], stale]
+    return order
+
+
+async def _write_sweep_step(index: int, state: str, vertical: str = "cyber") -> None:
+    """#4063: keep the sweep's cursor. Never raises."""
+    try:
+        from app.core.redis import redis_client
+
+        client = await redis_client()
+        await client.set(SWEEP_STEP_KEY.format(vertical=vertical), f"{index}:{state}", ex=SWEEP_STEP_SECONDS)
+    except Exception:
+        logger.debug("CTEM sweep cursor not kept: Redis unavailable", exc_info=True)
+
+
+async def _clear_sweep_step(vertical: str = "cyber") -> None:
+    """#4063: a sweep that ran every step leaves no cursor. Never raises."""
+    try:
+        from app.core.redis import redis_client
+
+        client = await redis_client()
+        await client.delete(SWEEP_STEP_KEY.format(vertical=vertical))
+    except Exception:
+        logger.debug("CTEM sweep cursor not cleared: Redis unavailable", exc_info=True)
 
 
 async def _sweep_deadline_risks(db: AsyncSession, *, events: PendingEvents | None, now: datetime) -> int:

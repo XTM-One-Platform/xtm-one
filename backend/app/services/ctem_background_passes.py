@@ -172,29 +172,42 @@ async def _case_sweep(deadline: float) -> None:
         # on a large backlog never leave the cases the queue room left behind unasked for a cadence.
         caught_up = await catch_up()
         async with async_session() as db:
-            # #2726: only the unmatched signals seen within their retention window.
-            unmatched_days = (await effective_coordination_retention()).get("ctem_signal_unmatched_days", 0)
-            rechecked = await ctem_scope_gate_store.recheck_parked(
-                db, seen_within_days=unmatched_days, deadline=deadline
-            )
-            await db.commit()
-            if rechecked:
-                logger.info("CTEM unmatched signals re-checked after a profile change: %s", rechecked)
+            if time.monotonic() < deadline:
+                # #2726: only the unmatched signals seen within their retention window.
+                unmatched_days = (await effective_coordination_retention()).get("ctem_signal_unmatched_days", 0)
+                rechecked = await ctem_scope_gate_store.recheck_parked(
+                    db, seen_within_days=unmatched_days, deadline=deadline
+                )
+                await db.commit()
+                if rechecked:
+                    logger.info("CTEM unmatched signals re-checked after a profile change: %s", rechecked)
             pending = ctem_case_loop.PendingEvents()
+            # #4063: each step of the sweep commits as it ends and the sweep stops at the deadline,
+            # its next step kept in a cursor the next sweep resumes from.
             counts = await ctem_case_loop.sweep(db, events=pending, deadline=deadline)
             await db.commit()
             await ctem_case_loop.publish_pending(pending)
             counts["caught_up"] = caught_up
-            # #3560: the work a close before #3337/#3563 left open on a closed case ends, once.
-            counts["orphans_closed"] = await ctem_cases_store.cancel_orphaned_close_work(db)
-            # #3589: the evidence requests a close after #3337 left open with no item to select the case.
-            counts["evidence_requests_closed"] = await ctem_cases_store.answer_orphaned_evidence_requests(db)
-            counts["decisions_grouped"] = await ctem_decision_groups.consolidate(db)
-            # #2816: group cards left with deleted cases by an earlier delete heal here.
-            counts["groups_pruned"] = await ctem_decision_groups.prune_open_groups(db)
-            await db.commit()
+            stopped = "stopped_at_step" in counts
+            if not stopped and time.monotonic() < deadline:
+                # #3560: the work a close before #3337/#3563 left open on a closed case ends, once.
+                counts["orphans_closed"] = await ctem_cases_store.cancel_orphaned_close_work(db)
+                await db.commit()
+                # #3589: the evidence requests a close after #3337 left open with no item to select the case.
+                counts["evidence_requests_closed"] = await ctem_cases_store.answer_orphaned_evidence_requests(db)
+                await db.commit()
+            if not stopped and time.monotonic() < deadline:
+                counts["decisions_grouped"] = await ctem_decision_groups.consolidate(db)
+                await db.commit()
+                # #2816: group cards left with deleted cases by an earlier delete heal here.
+                counts["groups_pruned"] = await ctem_decision_groups.prune_open_groups(db)
+                await db.commit()
             if any(counts.values()):
                 logger.info("CTEM case sweep: %s", counts)
+        if stopped:
+            # #4063: a sweep stopped at its deadline kept what it did; the next cycle resumes it
+            # from its cursor instead of waiting a cadence.
+            await ctem_case_loop.release_sweep_slot()
     except BaseException:
         # #4049: only a completed sweep spends the slot; a cancelled or failed one gives it back,
         # so the next cycle (LOOP_SECONDS later) runs it again instead of one cadence later.
@@ -202,15 +215,37 @@ async def _case_sweep(deadline: float) -> None:
         raise
 
 
-async def _cases_refresh(_deadline: float) -> None:
-    """dev-docs/ctem-cases.md s.4.3: the source recompute on its own interval."""
+#: #4063: the detached scheduled recompute; one at a time per process.
+_REFRESH_TASKS: set[asyncio.Task[None]] = set()
+#: #4063: the budget of the detached recompute: it stops before the next identity past it, its rest resumed next cycle.
+REFRESH_BUDGET_SECONDS = 240.0
+
+
+async def _run_cases_refresh(deadline: float) -> None:
     from app.core.database import async_session
     from app.services import ctem_cases_refresh
 
-    async with async_session() as db:
-        counts = await ctem_cases_refresh.scheduled_pass(db)
-        if counts and counts.get("applied"):
+    try:
+        async with async_session() as db:
+            counts = await ctem_cases_refresh.scheduled_pass(db, deadline=deadline)
+        if counts and (counts.get("applied") or counts.get("deferred")):
             logger.info("CTEM cases scheduled recompute: %s", counts)
+    except Exception as e:
+        logger.warning("CTEM cases scheduled recompute failed: %s", format_exception_message(e))
+
+
+async def _cases_refresh(_deadline: float) -> None:
+    """dev-docs/ctem-cases.md s.4.3: the source recompute on its own interval.
+
+    #4063: one recompute of a large case set takes longer than the pass budget, and a cancelled
+    recompute wrote nothing: it runs detached (as the scanner sync does), under its own budget
+    :data:`REFRESH_BUDGET_SECONDS` read before each identity, and this pass only starts it.
+    """
+    if any(not task.done() for task in _REFRESH_TASKS):
+        return
+    task = asyncio.create_task(_run_cases_refresh(time.monotonic() + REFRESH_BUDGET_SECONDS), name="ctem-cases-refresh")
+    _REFRESH_TASKS.add(task)
+    task.add_done_callback(_REFRESH_TASKS.discard)
 
 
 async def _attack_surface(_deadline: float) -> None:
