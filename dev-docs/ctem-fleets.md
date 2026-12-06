@@ -2563,6 +2563,21 @@ the collector. The findings data model and the logging validation are read
 when the connected OpenAEV exposes them and never required. A gap closes on
 a re-test result only, never on a remediation marked done.
 
+Execution failures (#3987): a pair whose payload never ran is `not_executed`
+and stays out of the coverage (#2380), but an inject whose execution ended
+in `ERROR` or `TIMEOUT` is also a fault to fix. The Coverage Gap Analyst
+lists it in `execution_failures` (inject, injector id or inject contract
+id, status, execution trace message), with or without expectations, so a
+recon-only simulation reports it too. **Simulation finished** raises at
+most one `needs_human` item per injector, keyed
+`openaev:detection-desk:execution-failure:` followed by the injector id
+(`EXECUTION_FAILURE_PREFIX`, deduped on the key: a recurring failure adds a
+note to the same item), owned by the orchestrator; its payload names the
+simulation and, when the simulation validates a CTEM case, the case
+(`case_id`, `ctem_case_id`), so its card opens the case. **Gate answered**
+hears that prefix and records the decision; it files no re-test. Coverage
+rates are unchanged.
+
 The weekly report checks each open gap against its live work items (#3764):
 the Coverage Reporter holds the work-item reads only (`builtin_allowed_tools`
 `work_items: [list_work_items, get_work_item]`, `REPORTER_WORK_ITEM_READS`),
