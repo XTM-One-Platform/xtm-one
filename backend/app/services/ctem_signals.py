@@ -106,6 +106,7 @@ PROVIDER_NAMES: dict[str, str] = {
     "okta": "Okta",
     "snyk": "Snyk",
     "entra": "Microsoft Entra ID",
+    "securityscorecard": "SecurityScorecard",
     "shodan": "Shodan",
     "censys": "Censys",
     "gti": "Google Threat Intelligence",

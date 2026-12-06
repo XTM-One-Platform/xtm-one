@@ -29,7 +29,7 @@ lenses disagree. Before this change none of that had a place to land.
 | 8 | `mitigation_regression` | inside | OpenAEV scenario score degraded (CTEM-15) |
 | 9 | `control_decay` | inside | tool and API |
 | 10 | `credential_leak` | world | Aikido `leaked_secret` issue; an OpenCTI `user-account` or `email-addr` observable with a domain, the identity as subject (the secret is never stored: a fingerprint); Entra ID Protection high-risk, compromised or leaked accounts: daily sync (lens inside, #3927) |
-| 11 | `third_party_event` | world | an OpenCTI report or incident naming a tracked organization by identity, one signal per organization (the tracked-organizations trigger of the third-party fleet) |
+| 11 | `third_party_event` | world | an OpenCTI report or incident naming a tracked organization by identity, one signal per organization (the tracked-organizations trigger of the third-party fleet); a SecurityScorecard rating of a tracked organization at grade D or F or down 7 points or more in 30 days: daily sync, off by default (#3927) |
 | 12 | `blind_spot` | inside | inventory devices no EDR sensor reports, or whose sensor went silent: daily inventory evaluation, off by default (#3927); tool and API |
 
 Path and subject kind (#2797): `normalize()` refuses a subject kind the path does not take
@@ -292,6 +292,26 @@ evidence carries the risk level, state, detail and detection types, never a
 credential. It is the source `entra:sync` of path 10, off by default (#2436:
 new, it mirrors no default-on source); never on copilot. Read-only: confirming
 or dismissing a risk stays the agent tools behind a person's decision.
+
+SecurityScorecard ratings of tracked suppliers (#3927 slice 5,
+`ctem_supplier_ratings`): once a day, started on the `scanner sync` tick, each
+connected SecurityScorecard integration not taken off the source is read whole:
+`/portfolios` and `/portfolios/{id}/companies` (cut past 50 portfolios or 5,000
+companies in one portfolio). A company is matched to a live tracked organization
+by its name, else by its domain (whole, or its label left of the suffix); an
+unmatched company is never recorded. A matched company at score under 70 (grade
+D or F) or whose score dropped 7 points or more over 30 days is one path 11
+signal (`third_party_event`, lens `world`, subject `third_party`, the tracked
+organization's name; key `<integration id>:<domain>`), so the scope gate opens a
+case when a primary asset depends on it and watches it otherwise, as for the
+OpenCTI listener. A company a whole read no longer flags (score recovered, or out
+of every portfolio) closes its case members; a failed or cut read records and
+closes nothing and backs off one hour. The evidence carries the domain, score,
+grade, 30-day change, industry, portfolios, the reasons (`poor_grade`,
+`score_drop`) and the organization's relationship and criticality. It is the
+source `securityscorecard:sync` of path 11, off by default (#2436: new, it
+mirrors no default-on source); never on copilot. Read-only: following or
+unfollowing a vendor stays the agent tools behind a person's decision.
 
 A runZero asset no other inventory source knows (#3929,
 `ctem_runzero_unknown_assets`): after every asset write of the records

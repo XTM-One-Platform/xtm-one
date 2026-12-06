@@ -329,6 +329,13 @@ PATH_SOURCES: dict[str, tuple[Source, ...]] = {
     ),
     "third_party_event": (
         Source("opencti", "listener", "A report or incident names one of your tracked organizations"),
+        # #3927 slice 5: new after #2436 and mirrors no default-on source: off until an administrator includes it.
+        Source(
+            "securityscorecard",
+            "sync",
+            "The SecurityScorecard sync reads a poor or sharply dropping rating of a tracked organization",
+            default_on=False,
+        ),
     ),
     "blind_spot": (
         *(
