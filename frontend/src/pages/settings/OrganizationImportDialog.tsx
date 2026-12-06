@@ -202,6 +202,10 @@ const MAPPING_NOTES = {
   gcpTags: "The asset type, location, project and the resource's Google Cloud labels",
   gcpKey: "The Cloud Asset full resource name, the key Wiz gives the same resource",
   gcpSoftware: "The Cloud SQL engine with its version",
+  tenableTaxonomy: "The operating system, or the system type for a router, switch or firewall",
+  tenableTags: "How the scanner sees the asset (agent, credentialed scan or network scan only), no agent when it has none, and its Tenable tags",
+  tenableKey: "The EC2 instance ARN or Azure resource ID when Tenable saw the asset in a cloud",
+  tenableSoftware: "The installed software CPEs with their versions",
 } as const;
 
 /** One profile field: the source attribute(s) it reads, and the fallback when the source gives none. */
@@ -427,6 +431,30 @@ const MAPPINGS: Record<string, { fields: ProfileField[]; rows: MappingRow[] }> =
       { to: "fqdn", from: ["dnsName", "Endpoint.Address", "DNSName"] },
       { to: "os_family", from: ["platformDetails"] },
       { to: "software", from: ["Engine", "EngineVersion", "Runtime"], note: "awsSoftware" },
+    ],
+  },
+  "assets:tenable": {
+    fields: [...ASSET_FIELDS, "resource_id", "hostname", "fqdn", "serial", "os_family", "os_version", "last_seen", "software"],
+    rows: [
+      { to: "name", from: ["fqdns", "hostnames", "ipv4s"] },
+      { to: "type", from: ["operating_systems", "system_types"], note: "tenableTaxonomy" },
+      { to: "tags", from: ["has_agent", "last_authenticated_scan_date", "tags"], note: "tenableTags" },
+      { to: "external_id", from: ["id"] },
+      { to: "resource_id", from: ["aws_ec2_instance_id", "azure_resource_id"], note: "tenableKey" },
+      { to: "hostname", from: ["hostnames", "netbios_names"] },
+      { to: "fqdn", from: ["fqdns"] },
+      { to: "serial", from: ["serial_number", "bios_uuid"] },
+      { to: "os_family", from: ["operating_systems"] },
+      { to: "os_version", from: ["operating_systems"] },
+      { to: "last_seen", from: ["last_seen"] },
+      { to: "software", from: ["installed_software"], note: "tenableSoftware" },
+    ],
+  },
+  "asset_groups:tenable": {
+    fields: ["name", "external_id"],
+    rows: [
+      { to: "name", from: ["tags.key", "tags.value"] },
+      { to: "external_id", from: ["tags.uuid"] },
     ],
   },
   "asset_groups:openaev": { fields: ["name", "external_id"], rows: [{ to: "name", from: ["asset_group_name"] }, { to: "external_id", from: ["asset_group_id"] }] },
