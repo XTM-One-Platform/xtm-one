@@ -265,8 +265,48 @@ async def test_the_pass_starts_nothing_without_its_slot(monkeypatch: pytest.Monk
     async def _no_slot(_p: str, _s: int) -> bool:
         return False
 
+    async def _on(_p: str) -> bool:
+        return False
+
+    monkeypatch.setattr(ctem_scanner_findings, "source_off", _on)
     monkeypatch.setattr(ctem_scanner_findings, "_take_slot", _no_slot)
     assert await ctem_scanner_findings.scheduled_pass() == []
+
+
+async def test_a_source_taken_off_path_1_takes_no_slot_and_reads_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(type(settings), "is_copilot_like", property(lambda _s: False), raising=False)
+    taken: list[str] = []
+
+    async def _slot(provider: str, _s: int) -> bool:
+        taken.append(provider)
+        return True
+
+    monkeypatch.setattr(ctem_scanner_findings, "_take_slot", _slot)
+    monkeypatch.setattr(sources, "cached_exclusions", lambda: (ORG, {"new_vulnerability": {("tenable", "sync")}}))
+    assert await ctem_scanner_findings.scheduled_pass() == [] and taken == []
+    assert await ctem_scanner_findings.source_off("tenable") is True
+    monkeypatch.setattr(sources, "cached_exclusions", lambda: (ORG, {}))
+    assert await ctem_scanner_findings.source_off("tenable") is False
+
+
+async def test_an_integration_taken_off_the_source_is_never_exported(monkeypatch: pytest.MonkeyPatch) -> None:
+    read: list[str] = []
+
+    async def _connected(_db: Any, _providers: Any) -> dict[str, set[str]]:
+        return {"tenable": {ASSET}}
+
+    async def _taken_off(_db: Any, _org: Any) -> dict[str, set[str]]:
+        return {"tenable:sync": {ASSET}}
+
+    async def _reader(token: str) -> Any:
+        read.append(token)
+        raise AssertionError("an excluded integration is never read")
+
+    monkeypatch.setattr(sources, "platform_connected_ids", _connected)
+    monkeypatch.setattr(sources, "excluded_integrations", _taken_off)
+    monkeypatch.setitem(ctem_scanner_findings.READERS, "tenable", _reader)
+    counts = await ctem_scanner_findings.sync_provider(_db(), "tenable", ORG)
+    assert counts == {"recorded": 0, "closed": 0, "failed": 0} and read == []
 
 
 async def test_the_pass_never_runs_on_copilot(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -43,6 +43,8 @@ logger = logging.getLogger(__name__)
 TRIGGER_PATH = "new_vulnerability"
 LENS = "inside"
 SUBJECT_KIND = "vulnerability"
+#: The kind of the scanner sources on the drawer: ``<provider>:sync``.
+SOURCE_KIND = "sync"
 #: The finding states a scanner reports open; any other state (fixed) closes.
 OPEN_STATES = frozenset({"open", "reopened", "active", "new"})
 
@@ -204,7 +206,7 @@ def scanner_signal_fields(finding: Mapping[str, Any]) -> dict[str, Any] | None:
 
 def scanner_spec(provider: str) -> FindingSpec:
     """The :class:`FindingSpec` of one scanner's sync: path 1, lens inside, source ``<provider>:sync``."""
-    return FindingSpec(provider, TRIGGER_PATH, LENS, SUBJECT_KIND, scanner_signal_fields, source_kind="sync")
+    return FindingSpec(provider, TRIGGER_PATH, LENS, SUBJECT_KIND, scanner_signal_fields, source_kind=SOURCE_KIND)
 
 
 # ── Tenable reader ──────────────────────────────────────────────────────
@@ -342,13 +344,17 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
     """Read every connected integration of *provider* and record its findings; the counts. Commits."""
     from app.models.integration import Integration
     from app.services import ctem_code_findings
-    from app.services.ctem_signal_sources import platform_connected_ids
+    from app.services.ctem_signal_sources import excluded_integrations, integration_excluded, platform_connected_ids
     from app.services.integration_tools import _get_token
 
     counts = {"recorded": 0, "closed": 0, "failed": 0}
     reader = READERS[provider]
     connected = await platform_connected_ids(db, (provider,))
+    # #2736: an integration taken off ``<provider>:sync`` in the drawer is never exported nor recorded.
+    taken_off = await excluded_integrations(db, organization_id)
     for integration_id in sorted(connected.get(provider) or set()):
+        if integration_excluded(taken_off, provider, SOURCE_KIND, "", integration_id):
+            continue
         integration = await db.get(Integration, uuid.UUID(integration_id))
         if integration is None:
             continue
@@ -370,6 +376,28 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
         counts["recorded"] += done["recorded"]
         counts["closed"] += done["closed"]
     return counts
+
+
+async def source_off(provider: str) -> bool:
+    """Whether ``<provider>:sync`` is excluded from path 1: then no slot is taken and Tenable is not read.
+
+    The exclusion map is the one the recorders trust (30 s cache, else the primary organization's profile).
+    """
+    from app.core.database import async_session
+    from app.services.ctem_signal_sources import cached_exclusions, excluded_sources, is_excluded, remember_exclusions
+    from app.services.organizations import get_primary
+
+    cached = cached_exclusions()
+    if cached is None:
+        async with async_session() as db:
+            primary = await get_primary(db)
+            if primary is None:
+                return True
+            excluded = await excluded_sources(db, primary.id)
+        remember_exclusions(primary.id, excluded)
+    else:
+        excluded = cached[1]
+    return is_excluded(excluded, TRIGGER_PATH, provider, SOURCE_KIND)
 
 
 async def _run(provider: str) -> None:
@@ -399,6 +427,8 @@ async def scheduled_pass(_deadline: float = 0.0) -> list[str]:
     started = []
     for provider in READERS:
         if any(t.get_name() == f"ctem-scanner-sync:{provider}" and not t.done() for t in _RUNNING):
+            continue
+        if await source_off(provider):
             continue
         if not await _take_slot(provider, CADENCE_HOURS * 3600):
             continue
