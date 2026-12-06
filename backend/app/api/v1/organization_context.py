@@ -2422,8 +2422,8 @@ class ImportRequest(BaseModel):
         "wiz",
         "aws",
         "azure",
+        "runzero",
         "gcp",
-        "tenable",
     ]
     filters: dict[str, Any] = {}
     #: The asset type of the batch, for a source without a type taxonomy (OpenCTI Systems).
@@ -2503,8 +2503,8 @@ async def list_organization_import_options(
         "wiz",
         "aws",
         "azure",
+        "runzero",
         "gcp",
-        "tenable",
     ],
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(require_admin),
@@ -2610,8 +2610,8 @@ class OrganizationSyncRequest(BaseModel):
         "wiz",
         "aws",
         "azure",
+        "runzero",
         "gcp",
-        "tenable",
         "",
     ] = ""
     filters: dict[str, Any] = {}
