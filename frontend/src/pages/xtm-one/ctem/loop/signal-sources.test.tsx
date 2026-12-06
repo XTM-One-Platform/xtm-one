@@ -370,6 +370,13 @@ describe("SignalSourcesPanel", () => {
     for (const name of ["Tenable", "Qualys", "Rapid7"]) expect(rest.textContent).toContain(name);
     expect(rest.textContent?.split(", ")).toHaveLength(9 - chips.length);
     expect(document.body.textContent).not.toMatch(/\+\d+ more/);
+    // Line 1 may cut a chip's name with an ellipsis (UX round 2 on #3996, B1): the line 2 tooltip names all nine
+    // sources with their state, so a name cut on line 1 is still read whole.
+    const tip = rest.getAttribute("data-tip") ?? "";
+    expect(tip.split(", ")).toHaveLength(9);
+    for (const name of ["OpenCTI", "OpenCTI PIR playbook", "Microsoft Defender", "Tenable", "Qualys", "Rapid7", "CrowdStrike", "SentinelOne", "Wiz"]) {
+      expect(tip).toContain(name);
+    }
   });
 
   it("draws four sources or fewer as wrapping chips, with no split row", async () => {

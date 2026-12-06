@@ -404,7 +404,9 @@ A path with more than four sources (nine on New vulnerability on a running
 version with the #3927 scanners) keeps its row at two lines (UX round 1 on
 #3996, B1): line 1 at most three chips of the sources on, in error or
 waiting, line 2 every other source in the one-line compact form (short names
-with their state, cut with an ellipsis, the whole list in its tooltip).
+with their state, cut with an ellipsis). Line 1 never clips a chip (UX round 2
+on #3996, B1): its chips narrow, each name cut with an ellipsis, and the
+line 2 tooltip lists every source of the path with its state.
 Connect sends a listener to
 `/integrations/new?provider=`; Connect or Turn on sends a pass and the
 playbook to their card in Settings > Organization (attack surface: outside

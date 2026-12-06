@@ -134,6 +134,7 @@ function SourceChip({
   platform,
   integrations,
   profile,
+  shrink,
 }: {
   source: CtemSignalPathSource;
   pathId: string;
@@ -142,6 +143,11 @@ function SourceChip({
   integrations: readonly Integration[];
   /** The scheduled passes' settings: a pass chip names the integrations its pass runs on (#3934). */
   profile?: PassProfile;
+  /**
+   * Line 1 of a split row (UX round 2 on #3996, B1): the chip may narrow, its name cut with an ellipsis, so the line
+   * never clips a chip; the whole name stays in the chip's tooltip and in the line 2 tooltip.
+   */
+  shrink?: boolean;
 }) {
   const { t_i18n } = useFormatter();
   // The row opens the path's sources (#1445): it is the one tab stop, the tooltip triggers add none.
@@ -163,7 +169,11 @@ function SourceChip({
       <span
         tabIndex={tabIndex}
         aria-label={`${name}: ${t_i18n(icon.label)}`}
-        className={cn("inline-flex h-5 shrink-0 items-center gap-1 whitespace-nowrap rounded-sm border px-1.5 content-caption", CHIP_TONE[state])}
+        className={cn(
+          "inline-flex h-5 items-center gap-1 whitespace-nowrap rounded-sm border px-1.5 content-caption",
+          shrink ? "min-w-0 shrink overflow-hidden" : "shrink-0",
+          CHIP_TONE[state],
+        )}
         data-testid="ctem-signal-source"
         data-provider={source.provider}
         data-kind={source.kind}
@@ -173,8 +183,8 @@ function SourceChip({
       >
         <Icon name={icon.icon} size={16} className={cn("shrink-0", icon.className)} aria-hidden data-testid="ctem-signal-source-status-icon" />
         <ProviderLogo provider={source.provider} className={cn("size-3.5 shrink-0", state === "not_connected" && "opacity-60")} decorative />
-        {/* Never cut (UX round 1 on #2741, B2): the short name fits whole, the kind is in the tooltip. */}
-        <span data-testid="ctem-signal-source-name">
+        {/* Never cut on a wrapping row (UX round 1 on #2741, B2); on line 1 of a split row it ends with an ellipsis. */}
+        <span className={shrink ? "min-w-0 truncate" : undefined} data-testid="ctem-signal-source-name">
           {name}
         </span>
       </span>
@@ -331,18 +341,19 @@ function SourceList({
     const icon = sourceStateIcon(stateOf(s));
     return `${sourceShortName(s, path.id, providerName, t_i18n)} (${t_i18n(icon.label)})`;
   };
-  const compactLine = (list: readonly CtemSignalPathSource[], testId: string) => {
+  const compactLine = (list: readonly CtemSignalPathSource[], testId: string, tipList: readonly CtemSignalPathSource[] = list) => {
     const names = list.map(label).join(", ");
+    const tip = tipList.map(label).join(", ");
     return (
-      <Tip content={names}>
-        <span tabIndex={tabIndex} className="flex min-w-0 flex-1 items-center gap-2 rounded-sm" data-testid={testId}>
+      <Tip content={tip}>
+        <span tabIndex={tabIndex} className="flex min-w-0 flex-1 items-center gap-2 rounded-sm" data-testid={testId} data-tip={tip}>
           <span className="min-w-0 truncate">{names}</span>
         </span>
       </Tip>
     );
   };
-  const chip = (s: CtemSignalPathSource) => (
-    <SourceChip key={s.key ?? `${s.provider}:${s.kind}:${s.name ?? ""}`} source={s} pathId={path.id} connected={connected} platform={platform} integrations={integrations} profile={profile} />
+  const chip = (s: CtemSignalPathSource, shrink?: boolean) => (
+    <SourceChip key={s.key ?? `${s.provider}:${s.kind}:${s.name ?? ""}`} source={s} pathId={path.id} connected={connected} platform={platform} integrations={integrations} profile={profile} shrink={shrink} />
   );
   if (compact) {
     if (!shown.some((s) => stateOf(s) === "bound")) return <NoSourceOn className={className} />;
@@ -351,21 +362,23 @@ function SourceList({
   if (shown.length <= SOURCES_WRAPPED_CHIPS_MAX) {
     return (
       <span className={cn("flex min-w-0 flex-wrap items-center gap-1", className)} data-testid="ctem-signal-sources-line">
-        {shown.map(chip)}
+        {shown.map((s) => chip(s))}
       </span>
     );
   }
   // More sources than two lines of chips hold: line 1 the chips that matter, line 2 the rest in the compact form.
   // A path with none on still opens line 1 with its first sources, so the row never starts with an empty line.
+  // Line 1 never clips a chip (UX round 2 on #3996, B1): its chips narrow with an ellipsis, and the line 2 tooltip
+  // lists every source of the path with its state, so a name cut on line 1 is still read whole.
   const leading = shown.filter((s) => FIRST_LINE_STATES.has(stateOf(s))).slice(0, SOURCES_FIRST_LINE_CHIPS);
   const first = leading.length > 0 ? leading : shown.slice(0, SOURCES_FIRST_LINE_CHIPS);
   const rest = shown.filter((s) => !first.includes(s));
   return (
     <span className={cn("flex min-w-0 flex-col gap-0.5", className)} data-testid="ctem-signal-sources-split">
       <span className="flex min-w-0 flex-nowrap items-center gap-1 overflow-hidden" data-testid="ctem-signal-sources-line">
-        {first.map(chip)}
+        {first.map((s) => chip(s, true))}
       </span>
-      <span className="flex min-w-0 items-center content-caption text-default-secondary">{compactLine(rest, "ctem-signal-sources-rest")}</span>
+      <span className="flex min-w-0 items-center content-caption text-default-secondary">{compactLine(rest, "ctem-signal-sources-rest", shown)}</span>
     </span>
   );
 }
