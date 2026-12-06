@@ -22196,6 +22196,7 @@
   "The Tenable scanner sync reads a vulnerability on one of your scanned assets": "Tenable スキャナーの同期がスキャン済み資産の脆弱性を読み取る",
   "The Qualys scanner sync reads a vulnerability on one of your scanned hosts": "Qualys スキャナーの同期がスキャン済みホストの脆弱性を読み取る",
   "The Rapid7 InsightVM sync reads a vulnerability on one of your scanned assets": "Rapid7 InsightVM の同期がスキャン済み資産の脆弱性を読み取る",
+  "The Entra ID Protection sync reads a high-risk, compromised or leaked account": "Entra ID Protection の同期が高リスク、侵害済み、または漏洩したアカウントを読み取る",
   "Open the notifier in {platform}": "{platform} で通知先を開く",
   "Open the triggers in {platform}": "{platform} でトリガーを開く",
   "Open the playbook in {platform}": "{platform} でプレイブックを開く",
