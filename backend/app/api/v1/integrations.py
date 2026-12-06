@@ -158,6 +158,7 @@ from app.models.integration import Integration
 from app.models.oauth_default import OAuthDefault
 from app.models.user import User
 from app.services.audit import log_audit
+from app.services.declared_integrations import declared_refusal
 from app.services.email import is_email_configured
 from app.services.hitl_whitelist import platform_approval_by_provider
 from app.services.integration_bundle_manager import (
@@ -2730,6 +2731,11 @@ async def update_integration(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Built-in integrations cannot be edited.",
         )
+    if declared_refusal(integration, "edited"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=declared_refusal(integration, "edited"),
+        )
 
     await require_vault_writer(db, user, api_key=body.api_key, client_secret=body.client_secret)
     # Resolved with the owner's visibility at use time: both must see it.
@@ -3449,6 +3455,11 @@ async def delete_integration(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Built-in integrations cannot be deleted.",
+        )
+    if declared_refusal(integration, "deleted"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=declared_refusal(integration, "deleted"),
         )
 
     catalog = PROVIDER_CATALOG.get(integration.provider, {})
@@ -5060,6 +5071,7 @@ def _to_response(
         description=r.description,
         is_company_managed=r.is_company_managed,
         is_builtin=r.is_builtin,
+        declared_source=getattr(r, "declared_source", None),
         is_custom=r.provider.startswith("custom:"),
         shared_group_ids=r.shared_group_ids,
         shared_group_permissions=r.shared_group_permissions,

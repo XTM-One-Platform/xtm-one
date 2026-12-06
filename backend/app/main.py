@@ -1746,6 +1746,14 @@ async def _bootstrap_platform_data() -> None:
                 "Admin user pre-provisioned for seeding: %s", settings.admin_email
             )
 
+    # Integrations the deployment declares (XTM_INTEGRATIONS, #3943): owned by
+    # the admin resolved above, applied before anything reads them (the CTEM
+    # passes, the agents). Not behind the AI gate: an integration feeds the
+    # deterministic passes too. Never raises.
+    from app.services.declared_integrations import sync_declared_integrations
+
+    await sync_declared_integrations()
+
     # Runner event types are NOT behind the AI gate: they are what lets
     # `On event` / `Wait for event` bind at all, and UPGRADING promises
     # deterministic flows keep working with AI disabled (FR-014).

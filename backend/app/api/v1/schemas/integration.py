@@ -306,6 +306,10 @@ class IntegrationResponse(BaseModel):
     description: str | None = None
     is_company_managed: bool = False
     is_builtin: bool = False
+    #: ``declared`` when the deployment configuration declares it (XTM_INTEGRATIONS,
+    #: #3943: read-only here), ``removed`` once it no longer does; None when a
+    #: person created it.
+    declared_source: str | None = None
     is_custom: bool = False
     shared_group_ids: list[str] | None = None
     shared_group_permissions: dict[str, str] | None = None
