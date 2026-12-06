@@ -91,6 +91,19 @@ export function piecesAhead(stream: OneStream, t: number, ahead: number, appende
   return out;
 }
 
+/**
+ * Where the eviction may cut the picture: the end of the last piece that lies wholly behind `before` (0 when none
+ * does). Cutting on a piece boundary never leaves a piece half in the buffer, so a piece is either whole (and stays
+ * appended) or gone (and is fetched again when the playhead comes back to it).
+ */
+export function evictionCut(stream: OneStream, before: number): number {
+  let cut = 0;
+  for (const piece of stream.pieces) {
+    if (piece.to <= before) cut = Math.max(cut, piece.to);
+  }
+  return cut;
+}
+
 /** Whether the buffered ranges of `buffered` hold `from` to `to`, unbroken. */
 export function rangesHold(buffered: TimeRanges, from: number, to: number): boolean {
   for (let i = 0; i < buffered.length; i += 1) {
@@ -223,12 +236,14 @@ class OneStreamPlayer {
   private async evict(video: SourceBuffer, audio: SourceBuffer, t: number): Promise<void> {
     const before = t - STREAM_BEHIND_S;
     if (before <= 1) return;
-    for (const buffer of [video, audio]) {
-      if (buffer.buffered.length > 0 && buffer.buffered.start(0) < before) await this.remove(buffer, 0, before);
-    }
+    // The picture is cut on a piece boundary: a piece cut in half would stay marked appended and never be fetched again
+    // after a seek back, a replay or a loop. The sound is read again from its start when needed (soundRestart).
+    const cut = evictionCut(this.stream, before);
+    if (cut > 0 && video.buffered.length > 0 && video.buffered.start(0) < cut) await this.remove(video, 0, cut);
+    if (audio.buffered.length > 0 && audio.buffered.start(0) < before) await this.remove(audio, 0, before);
     // A piece removed whole is fetched again if the playhead comes back to it.
     this.stream.pieces.forEach((piece, index) => {
-      if (piece.to <= before) this.appended.delete(index);
+      if (piece.to <= cut) this.appended.delete(index);
     });
   }
 

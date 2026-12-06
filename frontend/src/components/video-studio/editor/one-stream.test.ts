@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { VideoPreviewPicturePiece, VideoPreviewSoundtrack } from "@/types";
 
-import { piecesAhead, rangesHold, soundRestart, streamReady } from "./one-stream";
+import { evictionCut, piecesAhead, rangesHold, soundRestart, streamReady } from "./one-stream";
 
 const piece = (scene: string, from: number, to: number, over: Partial<VideoPreviewPicturePiece> = {}): VideoPreviewPicturePiece => ({
   scene_id: scene,
@@ -55,6 +55,32 @@ describe("piecesAhead", () => {
 
   it("skips the pieces already appended", () => {
     expect(piecesAhead(stream, 0, 30, new Set([0, 1]))).toEqual([2]);
+  });
+});
+
+describe("evictionCut", () => {
+  const stream = streamReady({
+    picture: [piece("a", 0, 10), piece("b", 10, 20), piece("c", 20, 30), piece("d", 30, 44.1)],
+    sound_stream: sound,
+    duration: 44.1,
+  })!;
+
+  it("cuts at the end of the last piece wholly behind, never inside a piece", () => {
+    expect(evictionCut(stream, 8.7)).toBe(0);
+    expect(evictionCut(stream, 14.1)).toBe(10);
+    expect(evictionCut(stream, 20)).toBe(20);
+  });
+
+  it("puts a piece the playhead comes back to into the next fetch", () => {
+    // Played to 38.7 s: the cut stops at 0, piece a stays whole and appended. Played on to 44.1 s (before = 14.1): piece a
+    // is removed whole and unmarked, so a seek to the start fetches it again.
+    const appended = new Set([0, 1, 2, 3]);
+    const cut = evictionCut(stream, 44.1 - 30);
+    stream.pieces.forEach((p, index) => {
+      if (p.to <= cut) appended.delete(index);
+    });
+    expect(piecesAhead(stream, 0, 30, appended)).toEqual([0]);
+    expect(piecesAhead(stream, 12, 30, appended)).toEqual([]);
   });
 });
 
