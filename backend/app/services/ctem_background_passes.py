@@ -55,7 +55,8 @@ LOCK_SECONDS = 900
 #: A cycle longer than this is logged once, naming its slowest pass.
 CYCLE_WARNING_SECONDS = 120.0
 #: #4049: the passes that give their cadence slot back when they do not complete (the next cycle runs them again).
-SLOT_RELEASING_PASSES = frozenset({"case sweep"})
+#: #4056: the evidence health pass too, resumed from its cursor.
+SLOT_RELEASING_PASSES = frozenset({"case sweep", "evidence health"})
 #: #4049: the per-pass cancellation record of the last hour (a hash: count, last_at, slot).
 CANCELLED_KEY_PREFIX = "ctem:pass-cancelled:"
 #: How long a pass's cancellation record is kept after its last cancellation.
@@ -239,15 +240,15 @@ async def _wiz_findings(deadline: float) -> None:
             logger.info("CTEM Wiz findings pass: %s", counts)
 
 
-async def _evidence_health(_deadline: float) -> None:
-    """CTEM-28: evidence decay and blind spots from OpenCRQ, opt-in, its own cadence."""
+async def _evidence_health(deadline: float) -> None:
+    """CTEM-28: evidence decay and blind spots from OpenCRQ, opt-in; #4056: stopped at the deadline, resumed next cycle."""
     from app.core.database import async_session
     from app.services import ctem_evidence_health
 
     if await _paused():
         return
     async with async_session() as db:
-        counts = await ctem_evidence_health.scheduled_pass(db)
+        counts = await ctem_evidence_health.scheduled_pass(db, deadline=deadline)
         if counts:
             logger.info("CTEM evidence health pass: %s", counts)
 

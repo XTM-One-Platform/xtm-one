@@ -26,7 +26,9 @@ decides what each signal becomes. No model call, no gate. Design:
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
+import time
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -61,7 +63,7 @@ STATE_REASONS: dict[str, str] = {
 #: Risk scenarios one pass reads at most, and assets per scenario (OpenCRQ caps it at 500).
 MAX_SCENARIOS = 50
 ASSETS_PER_SCENARIO = 500
-#: New signals the scheduled pass commits at once: a cut pass loses one batch at most.
+#: Recorded gaps (created or refreshed) the scheduled pass commits at once: a cut pass loses one batch at most.
 COMMIT_BATCH = 25
 
 
@@ -195,6 +197,48 @@ def gaps_of(scenario: dict[str, Any], health: dict[str, Any]) -> list[Gap]:
     return out
 
 
+def _clock() -> float:
+    return time.monotonic()
+
+
+def _past(deadline: float | None) -> bool:
+    return deadline is not None and _clock() >= deadline
+
+
+def _mark(dedupe_key: str) -> str:
+    """A short, stable mark of a gap's dedupe key: what a cursor keeps of the gaps a cut run already handled."""
+    return hashlib.sha256(dedupe_key.encode()).hexdigest()[:16]
+
+
+def _resumed_from(
+    resume: Any, organization_id: uuid.UUID, max_age_days: int, scenario_ids: list[str]
+) -> dict[str, Any] | None:
+    """#4056: the cursor *resume* as typed values, or ``None`` when absent, unreadable or for other inputs.
+
+    A cursor is valid only for the same organization, re-test delay and list of scenarios:
+    otherwise the gaps already handled were read on other inputs than the rest, so the pass
+    starts again from the first scenario.
+    """
+    if not isinstance(resume, dict) or resume.get("organization_id") != str(organization_id):
+        return None
+    if resume.get("max_age_days") != max_age_days or resume.get("scenario_ids") != scenario_ids:
+        return None
+    try:
+        return {
+            "at": datetime.fromisoformat(str(resume["at"])),
+            "scenario": int(resume["scenario"]),
+            "offset": int(resume["offset"]),
+            "seen": {str(m) for m in resume.get("seen") or ()},
+            "measured": {str(m) for m in resume.get("measured") or ()},
+            "unmeasured": {str(m) for m in resume.get("unmeasured") or ()},
+            "counts": {str(k): int(v) for k, v in (resume.get("counts") or {}).items()},
+            "by_state": {str(k): int(v) for k, v in (resume.get("by_state") or {}).items()},
+            "resumed": int(resume.get("resumed", 0)),
+        }
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return None
+
+
 async def run_pass(
     db: AsyncSession,
     *,
@@ -203,90 +247,136 @@ async def run_pass(
     max_age_days: int,
     now: datetime | None = None,
     checkpoint: Callable[[Any], Awaitable[None]] | None = None,
+    deadline: float | None = None,
+    resume: dict[str, Any] | None = None,
+    keep_cursor: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
 ) -> dict[str, Any]:
     """Read every scenario's evidence health and record each gap; the caller commits.
 
-    Answers the counts and the case events to publish once committed. A source
-    sync seen in several scenarios is recorded once.
+    Answers the counts, the case events to publish once committed, ``complete`` and,
+    for a cut pass, the ``cursor`` to resume from. A gap or a source sync seen in
+    several scenarios is recorded once.
 
     *checkpoint*, when given, is awaited with the case events of every
-    :data:`COMMIT_BATCH` new signals (then cleared): the scheduled pass commits
-    and publishes there, so a pass cut by a restart keeps what it recorded and
-    the next one skips it by dedupe key instead of redoing it from zero.
+    :data:`COMMIT_BATCH` recorded gaps, created or refreshed (then cleared): the
+    scheduled pass commits and publishes there, then *keep_cursor* is awaited with
+    the position reached, so a pass cut past its budget keeps what it recorded.
+
+    #4056: with *deadline* (``time.monotonic()``), the pass stops between two
+    scenarios or two gaps once the deadline is past and answers ``complete: False``
+    with its cursor (the scenario index, the gap offset in it, the gaps handled,
+    the counts so far); *resume*, a cursor a cut pass kept, makes the next one go
+    on from there with the same ``at`` and counts. Without a deadline the pass
+    reads every scenario.
     """
     from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals
-
-    at = now or datetime.now(UTC)
-    gaps: dict[str, Gap] = {}
-    # #3202: the assets OpenCRQ read with a first measurement booked, and those still never measured.
-    measured: set[str] = set()
-    unmeasured: set[str] = set()
-    scenarios = (await reader.scenarios())[:MAX_SCENARIOS]
-    for scenario in scenarios:
-        if not scenario.get("id"):
-            continue
-        health = await reader.evidence_health(str(scenario["id"]), max_age_days)
-        for gap in gaps_of(scenario, health):
-            gaps.setdefault(gap.dedupe_key, gap)
-        seen, never = measured_assets(health)
-        measured |= seen
-        unmeasured |= never
-
     from app.services.ctem_signal_sources import excluded_sources, is_excluded
+
+    scenarios = (await reader.scenarios())[:MAX_SCENARIOS]
+    scenario_ids = [str(s.get("id") or "") for s in scenarios]
+    started = _resumed_from(resume, organization_id, max_age_days, scenario_ids)
+    at = started["at"] if started else (now or datetime.now(UTC))
+    counts: dict[str, int] = started["counts"] if started else {"recorded": 0, "new": 0}
+    counts["scenarios"] = len(scenarios)
+    # The gaps by OpenCRQ state (never_measured, attested_only, expired, ...), new or already
+    # recorded: what a read of the last outcome counts per bucket (#3042).
+    by_state: dict[str, int] = started["by_state"] if started else {}
+    seen: set[str] = started["seen"] if started else set()
+    # #3202: the assets OpenCRQ read with a first measurement booked, and those still never measured.
+    measured: set[str] = started["measured"] if started else set()
+    unmeasured: set[str] = started["unmeasured"] if started else set()
+    resumed = started["resumed"] + 1 if started else 0
+    first_scenario, first_offset = (started["scenario"], started["offset"]) if started else (0, 0)
+
+    def _cursor(index: int, offset: int) -> dict[str, Any]:
+        return {
+            "organization_id": str(organization_id),
+            "at": at.isoformat(),
+            "max_age_days": max_age_days,
+            "scenario_ids": scenario_ids,
+            "scenario": index,
+            "offset": offset,
+            "seen": sorted(seen),
+            "measured": sorted(measured),
+            "unmeasured": sorted(unmeasured),
+            "counts": dict(counts),
+            "by_state": dict(by_state),
+            "resumed": resumed,
+        }
 
     # A path an administrator took the pass off (#1445) records nothing from it.
     excluded = await excluded_sources(db, organization_id)
     pending = ctem_case_loop.PendingEvents()
-    counts: dict[str, int] = {"scenarios": len(scenarios), "recorded": 0, "new": 0}
-    # The gaps by OpenCRQ state (never_measured, attested_only, expired, ...), new or already
-    # recorded: what a read of the last outcome counts per bucket (#3042).
-    by_state: dict[str, int] = {}
     batch = 0
-    for gap in gaps.values():
-        if is_excluded(excluded, gap.trigger_path, PROVIDER, "pass"):
-            counts["excluded"] = counts.get("excluded", 0) + 1
+    # The deadline is checked only once this call handled a gap or a whole scenario: every call moves the cursor.
+    progressed = False
+    for index in range(first_scenario, len(scenarios)):
+        if not scenario_ids[index]:
             continue
-        signal, created = await ctem_signals.record_signal(
-            db,
-            organization_id=organization_id,
-            signal=ctem_signals.SignalInput(
-                trigger_path=gap.trigger_path,
-                source_provider=PROVIDER,
-                subject_kind="asset",
-                subject_ref=gap.subject_ref,
-                lens="inside",
-                subject_label=gap.subject_label,
-                observed_at=at,
-                evidence={
-                    **gap.evidence,
-                    "reason": gap.reason,
-                    **_asset_link(reader, gap),
-                    # #2436: the source that recorded it, counted apart on the signal sources view.
-                    ctem_signals.SOURCE_KEY_EVIDENCE: f"{PROVIDER}:pass",
-                },
-                dedupe_key=gap.dedupe_key,
-            ),
-            recorded_via="listener",
-            recorded_by=ctem_signals.SYSTEM_ACTOR,
-            now=at,
-        )
-        counts["recorded"] += 1
-        by_state[gap.state] = by_state.get(gap.state, 0) + 1
-        if not created:
-            continue
-        counts["new"] += 1
-        counts[gap.event] = counts.get(gap.event, 0) + 1
-        events = await ctem_scope_gate_store.evaluate_after_record(db, signal, created=created)
-        # Hand the loop back between signals: a pass of hundreds of gaps never holds it in one go.
-        await asyncio.sleep(0)
-        if events:
-            pending.items.extend(events.items)
-            pending.verticals |= events.verticals
-            pending.frames.extend(events.frames)
-        batch += 1
-        if checkpoint is not None and batch >= COMMIT_BATCH:
-            await checkpoint(pending)
-            pending, batch = ctem_case_loop.PendingEvents(), 0
+        offset_from = first_offset if index == first_scenario else 0
+        if progressed and offset_from == 0 and _past(deadline):
+            return _cut(counts, by_state, pending, resumed, _cursor(index, 0))
+        health = await reader.evidence_health(scenario_ids[index], max_age_days)
+        seen_assets, never = measured_assets(health)
+        measured |= seen_assets
+        unmeasured |= never
+        gaps = gaps_of(scenarios[index], health)
+        for offset in range(offset_from, len(gaps)):
+            if progressed and _past(deadline):
+                return _cut(counts, by_state, pending, resumed, _cursor(index, offset))
+            progressed = True
+            gap = gaps[offset]
+            mark = _mark(gap.dedupe_key)
+            if mark in seen:
+                continue
+            seen.add(mark)
+            if is_excluded(excluded, gap.trigger_path, PROVIDER, "pass"):
+                counts["excluded"] = counts.get("excluded", 0) + 1
+                continue
+            signal, created = await ctem_signals.record_signal(
+                db,
+                organization_id=organization_id,
+                signal=ctem_signals.SignalInput(
+                    trigger_path=gap.trigger_path,
+                    source_provider=PROVIDER,
+                    subject_kind="asset",
+                    subject_ref=gap.subject_ref,
+                    lens="inside",
+                    subject_label=gap.subject_label,
+                    observed_at=at,
+                    evidence={
+                        **gap.evidence,
+                        "reason": gap.reason,
+                        **_asset_link(reader, gap),
+                        # #2436: the source that recorded it, counted apart on the signal sources view.
+                        ctem_signals.SOURCE_KEY_EVIDENCE: f"{PROVIDER}:pass",
+                    },
+                    dedupe_key=gap.dedupe_key,
+                ),
+                recorded_via="listener",
+                recorded_by=ctem_signals.SYSTEM_ACTOR,
+                now=at,
+            )
+            counts["recorded"] += 1
+            by_state[gap.state] = by_state.get(gap.state, 0) + 1
+            if created:
+                counts["new"] += 1
+                counts[gap.event] = counts.get(gap.event, 0) + 1
+                events = await ctem_scope_gate_store.evaluate_after_record(db, signal, created=created)
+                if events:
+                    pending.items.extend(events.items)
+                    pending.verticals |= events.verticals
+                    pending.frames.extend(events.frames)
+            # Hand the loop back between signals: a pass of hundreds of gaps never holds it in one go.
+            await asyncio.sleep(0)
+            # #4056: a batch counts every recorded gap, created or refreshed, so a cut pass keeps its progress.
+            batch += 1
+            if checkpoint is not None and batch >= COMMIT_BATCH:
+                await checkpoint(pending)
+                pending, batch = ctem_case_loop.PendingEvents(), 0
+                if keep_cursor is not None:
+                    await keep_cursor(_cursor(index, offset + 1))
+        progressed = True
     # #3202: an asset measured for the first time leaves its first-measurement case; the last one resolves it.
     first = await ctem_case_loop.close_first_measured(
         db,
@@ -298,7 +388,21 @@ async def run_pass(
     )
     if first:
         counts["first_measured"] = first
-    return {"counts": counts, "by_state": by_state, "pending": pending}
+    return {"counts": counts, "by_state": by_state, "pending": pending, "complete": True, "resumed": resumed}
+
+
+def _cut(
+    counts: dict[str, int], by_state: dict[str, int], pending: Any, resumed: int, cursor: dict[str, Any]
+) -> dict[str, Any]:
+    """#4056: the answer of a pass stopped at its deadline: what it reached and where the next one goes on."""
+    return {
+        "counts": counts,
+        "by_state": by_state,
+        "pending": pending,
+        "complete": False,
+        "resumed": resumed,
+        "cursor": cursor,
+    }
 
 
 def measured_assets(health: dict[str, Any]) -> tuple[set[str], set[str]]:
@@ -471,6 +575,44 @@ _CADENCE_SLOT_KEY = "ctem:evidence-health:pass"
 #: The last pass's outcome, kept for the reads (``last_outcome``), as the inventory evaluation keeps its own.
 _LAST_KEY = "ctem:evidence-health:last"
 _LAST_SECONDS = 30 * 24 * 3600
+#: #4056: where a pass cut by its deadline stops (scenario index, gap offset, gaps handled, counts so far).
+_CURSOR_KEY = "ctem:evidence-health:cursor"
+#: A cursor older than this is dropped (the pass starts again from the first scenario).
+_CURSOR_SECONDS = 2 * 24 * 3600
+
+
+async def _load_cursor() -> dict[str, Any] | None:
+    """The cursor a pass cut by its deadline kept, or ``None``."""
+    try:
+        import json
+
+        from app.core.redis import redis_client
+
+        raw = await (await redis_client()).get(_CURSOR_KEY)
+        value = json.loads(raw) if raw else None
+    except Exception:  # no Redis or an unreadable cursor: the pass starts from the first scenario
+        return None
+    return value if isinstance(value, dict) else None
+
+
+async def _save_cursor(cursor: dict[str, Any]) -> None:
+    try:
+        import json
+
+        from app.core.redis import redis_client
+
+        await (await redis_client()).set(_CURSOR_KEY, json.dumps(cursor), ex=_CURSOR_SECONDS)
+    except Exception:
+        logger.debug("CTEM evidence health cursor not kept: Redis unavailable")
+
+
+async def _clear_cursor() -> None:
+    try:
+        from app.core.redis import redis_client
+
+        await (await redis_client()).delete(_CURSOR_KEY)
+    except Exception:
+        logger.debug("CTEM evidence health cursor not cleared: Redis unavailable")
 
 
 async def _keep(outcome: dict[str, Any]) -> None:
@@ -521,8 +663,11 @@ async def release_pass_slot() -> None:
         logger.debug("CTEM evidence health pass slot not released: Redis unavailable")
 
 
-async def scheduled_pass(db: AsyncSession) -> dict[str, Any] | None:
+async def scheduled_pass(db: AsyncSession, *, deadline: float | None = None) -> dict[str, Any] | None:
     """The tick's pass on the primary organization; ``None`` when off (:func:`resolve_pass`).
+
+    #4056: *deadline* (``time.monotonic()``) is the background pass budget: the pass stops there,
+    keeps its cursor and gives the slot back, and the next tick goes on from the cursor.
 
     A declared integration is read as declared (:func:`reader_for` checks it);
     with none declared, the connected OpenCRQ integrations decide. The run's start, end,
@@ -554,12 +699,21 @@ async def scheduled_pass(db: AsyncSession) -> dict[str, Any] | None:
     return await ctem_pass_runs.track(
         "evidence_health",
         ctem_pass_runs.evidence_health_settings(settings),
-        _run_due_pass(db, primary.id, profile, settings),
+        _run_due_pass(db, primary.id, profile, settings, deadline=deadline),
     )
 
 
-async def _run_due_pass(db: AsyncSession, organization_id: uuid.UUID, profile: Any, settings: Any) -> dict[str, Any]:
-    """The pass once its slot is taken: read, record, commit, keep the outcome (:func:`scheduled_pass`)."""
+async def _run_due_pass(
+    db: AsyncSession, organization_id: uuid.UUID, profile: Any, settings: Any, *, deadline: float | None = None
+) -> dict[str, Any]:
+    """The pass once its slot is taken: read, record, commit, keep the outcome (:func:`scheduled_pass`).
+
+    #4056: the cadence slot stays taken only once the pass reached its last scenario. A pass stopped
+    at its *deadline*, skipped, failed, or cancelled past its budget (``asyncio.CancelledError`` is a
+    ``BaseException``) gives the slot back, so the next tick goes on from the kept cursor (every
+    committed batch moves it) instead of redoing every gap or waiting a whole cadence. Without a
+    deadline (the purge resync, ``run_ctem_pass``) the pass starts from the first scenario.
+    """
     from app.services import ctem_case_loop
 
     completed = False
@@ -575,6 +729,7 @@ async def _run_due_pass(db: AsyncSession, organization_id: uuid.UUID, profile: A
             await db.commit()
             await ctem_case_loop.publish_pending(pending)
 
+        resume = await _load_cursor() if deadline is not None else None
         try:
             result = await run_pass(
                 db,
@@ -582,6 +737,9 @@ async def _run_due_pass(db: AsyncSession, organization_id: uuid.UUID, profile: A
                 reader=reader,
                 max_age_days=settings.max_age_days,
                 checkpoint=_checkpoint,
+                deadline=deadline,
+                resume=resume,
+                keep_cursor=_save_cursor if deadline is not None else None,
             )
         except EvidenceReadError as exc:
             await db.rollback()
@@ -589,13 +747,27 @@ async def _run_due_pass(db: AsyncSession, organization_id: uuid.UUID, profile: A
             await _keep({"at": datetime.now(UTC).isoformat(), "recorded": 0, "skipped": str(exc)})
             return {"skipped": str(exc)}
         await db.commit()
-        completed = True
+        completed = bool(result.get("complete", True))
     finally:
-        # The slot is kept only by a pass that committed: a skipped or failed
-        # pass (no credential yet, an OpenCRQ error) retries next tick.
+        # The slot is kept only by a pass that reached its end: a cut, skipped or failed
+        # pass (the deadline, no credential yet, an OpenCRQ error) goes on next tick.
         if not completed:
             await release_pass_slot()
     await ctem_case_loop.publish_pending(result["pending"])
     counts: dict[str, Any] = result["counts"]
-    await _keep({"at": datetime.now(UTC).isoformat(), **counts, "by_state": result.get("by_state") or {}})
+    kept = {
+        "at": datetime.now(UTC).isoformat(),
+        **counts,
+        "by_state": result.get("by_state") or {},
+        "complete": completed,
+        "resumed": result.get("resumed", 0),
+    }
+    if not completed:
+        # #4056: stopped at the deadline; the cursor stays for the next tick and the kept outcome says
+        # what was reached so far (``complete: false``, the counts of the cut passes summed).
+        await _save_cursor(result["cursor"])
+        await _keep(kept)
+        return {**counts, "complete": False, "resumed": kept["resumed"], "deferred": True}
+    await _clear_cursor()
+    await _keep(kept)
     return counts
