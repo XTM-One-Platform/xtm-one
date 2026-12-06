@@ -1098,7 +1098,7 @@ def build_organization_context_write_tools(
             name=ORGANIZATION_IMPORT_TOOL,
             description=(
                 "Run the Settings > Organization import of one section from a connected platform (hand rows kept). "
-                "Preview first: new, updated, skipped, count." + SHARED_CONTEXT_CLAUSE
+                "Preview first: new, updated, skipped, source count." + SHARED_CONTEXT_CLAUSE
             ),
             input_schema={
                 "type": "object",
@@ -1108,7 +1108,7 @@ def build_organization_context_write_tools(
                         "enum": ["assets", "asset_groups", "software", "primary_assets", "pirs"],
                     },
                     "source": {"type": "string", "enum": _import_sources},
-                    "filters": {"type": "object", "description": "The dialog's filters."},
+                    "filters": {"type": "object", "description": "The dialog's filters for that source."},
                     "batch_type": {"type": "string"},
                     "apply": _apply,
                 },
@@ -1130,8 +1130,8 @@ def build_organization_context_write_tools(
         ToolDefinition(
             name=ORGANIZATION_CREATE_SYNC_TOOL,
             description=(
-                "Keep one section in sync with a platform on a schedule (the import's rules: hand rows kept), or "
-                "section all to run every section sync. Runs with your admin's token. Preview the import "
+                "Keep one section in sync with a platform on a schedule (import rules: hand rows kept), or "
+                "section all for every section. Runs with your admin's token. Preview "
                 "with run_organization_import first." + SHARED_CONTEXT_CLAUSE
             ),
             input_schema={
