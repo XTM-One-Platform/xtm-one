@@ -5073,6 +5073,12 @@ async def receive_assignment_webhook(
                 .where(Integration.id == integration_id)
             )
         ).scalar_one_or_none()
+    if integ_pre and integ_pre.provider == "learnworlds":
+        # LearnWorlds: the school's pre-shared signature header gates the
+        # per-assignment URL too, refused (and counted) without one.
+        _verify_learnworlds_signature(
+            integ_pre.extra_config_enc, request, context=f"integration={integration_id} assignment={assignment_id}"
+        )
     if integ_pre and integ_pre.extra_config_enc:
         # HubSpot signs every delivery with the app client secret, so verify
         # for the configured provider regardless of payload shape (a non-list

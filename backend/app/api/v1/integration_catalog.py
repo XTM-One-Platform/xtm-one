@@ -5449,13 +5449,16 @@ PROVIDER_CATALOG = {
             "LearnWorlds online school (LMS): courses with their sections, bundles, subscription plans, users "
             "and tags, enrolments per user and per course, progress and completion, certificates, payments and "
             "course analytics, plus a per-course summary (status, dates, enrolments, completions, sales); user, "
-            "tag and enrolment writes are gated like every integration write"
+            "tag and enrolment writes are gated like every integration write, plus webhook triggers"
         ),
         "logo": "/logos/learnworlds.svg",
         "category": "integration",
         "integration_category": "business_operations",
         # Training and people development: the HR & People type (no LMS type yet).
         "integration_types": ["hr"],
+        # Each assignment gets its own URL; the receiver checks the school's
+        # signature header on it as on the integration URL.
+        "supports_assignment_webhooks": True,
         "available_events": [
             {
                 "event": LEARNWORLDS_TRIGGER_EVENTS[event],

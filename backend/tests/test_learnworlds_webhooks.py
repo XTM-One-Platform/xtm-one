@@ -97,6 +97,8 @@ def test_the_catalog_declares_every_event_and_the_signature_field() -> None:
     assert any("Settings > Developers > Webhooks" in step for step in entry["setup_guide"]["steps"])
     # Test Connection is unchanged: the credential fields are the provider's.
     assert entry["fields"] == ["api_key"]
+    # Each assignment shows its own webhook URL (TriggerCard reads this flag).
+    assert entry["supports_assignment_webhooks"] is True
 
 
 # --- the receiver -----------------------------------------------------------------------------
@@ -228,6 +230,28 @@ async def test_an_unsigned_or_wrongly_signed_delivery_is_refused_and_counted(
     with pytest.raises(HTTPException) as refused:
         await webhooks.receive_integration_webhook(
             str(integration.id), cast(Any, _request(_delivery("courseCompleted"), headers))
+        )
+    assert refused.value.status_code == 401
+    assert _refusals(reason) == before + 1
+    assert trigger.await_count == 0
+
+
+@pytest.mark.parametrize(
+    ("config", "headers", "reason"),
+    [
+        (None, {lw.SIGNATURE_HEADER: f"v1={SIGNATURE}"}, "not_configured"),
+        (CONFIG, {}, "missing"),
+        (CONFIG, {lw.SIGNATURE_HEADER: "v1=wrong"}, "mismatch"),
+    ],
+)
+async def test_the_per_assignment_url_refuses_and_counts_an_unsigned_delivery(
+    monkeypatch: pytest.MonkeyPatch, config: dict[str, Any] | None, headers: dict[str, str], reason: str
+) -> None:
+    integration, trigger = _serve(monkeypatch, config, lw.TRIGGER_EVENTS["courseCompleted"])
+    before = _refusals(reason)
+    with pytest.raises(HTTPException) as refused:
+        await webhooks.receive_assignment_webhook(
+            str(integration.id), str(uuid.uuid4()), cast(Any, _request(_delivery("courseCompleted"), headers))
         )
     assert refused.value.status_code == 401
     assert _refusals(reason) == before + 1
