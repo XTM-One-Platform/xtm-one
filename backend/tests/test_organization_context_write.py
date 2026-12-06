@@ -237,6 +237,74 @@ class _SyncSession:
 
 
 @pytest.mark.asyncio
+async def test_software_rows_with_an_asset_id_attach_and_detach_by_hand(monkeypatch):  # #4025
+    import json
+
+    from app.core import database
+    from app.services import audit, organization_asset_store
+    from app.services import organization_software_store as software_store
+
+    session = _SyncSession()
+    org, asset, soft_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    calls: list = []
+
+    async def _built(_db, *_a):
+        return org
+
+    async def _attach(_db, organization_id, asset_id, **kwargs):
+        calls.append(("attach", organization_id, asset_id, kwargs["product"], kwargs["version"]))
+        return {
+            "software_id": str(soft_id),
+            "asset_id": str(asset_id),
+            "version": kwargs["version"],
+            "added": True,
+            "created": True,
+        }
+
+    async def _by_name(_db, _org, vendor, product):
+        return SimpleNamespace(id=soft_id)
+
+    async def _detach(_db, _org, software_id, asset_id, *, version):
+        calls.append(("detach", software_id, asset_id, version))
+        return 1
+
+    async def _rebuild(_db, _org):
+        calls.append(("rebuild",))
+        return 0
+
+    async def _log_audit(db, **kwargs):
+        calls.append(("audit", kwargs["entity_name"]))
+
+    monkeypatch.setattr(database, "async_session", lambda: session)
+    monkeypatch.setattr(organization_asset_store, "ensure_built", _built)
+    monkeypatch.setattr(organization_asset_store, "rebuild_from_profile", _rebuild)
+    monkeypatch.setattr(software_store, "attach_software_by_name", _attach)
+    monkeypatch.setattr(software_store, "software_by_name", _by_name)
+    monkeypatch.setattr(software_store, "detach_software", _detach)
+    monkeypatch.setattr(audit, "log_audit", _log_audit)
+    _, executor = build_organization_context_write_tools(user_id=_ADMIN_ID, caller_is_admin=True, agent_name="Ops")
+    upsert = executor.handler(module.ORGANIZATION_UPSERT_ROWS_TOOL)
+    rows = [
+        {"asset_id": str(asset), "vendor": "Elastic", "product": "Kibana", "version": "8.15.0"},
+        {"asset_id": str(asset), "vendor": "Elastic", "product": "Kibana", "version": "8.14.0", "detach": True},
+    ]
+    preview = json.loads(await upsert(section="software", source="manual", rows=rows))
+    assert preview["applied"] is False and [p["action"] for p in preview["planned"]] == ["attach", "detach"]
+    assert calls == [] and not session.committed
+    mixed = await upsert(section="software", source="manual", rows=[rows[0], {"product": "Nginx"}], apply=True)
+    assert mixed.startswith("Not saved: send the rows with an asset_id")
+    applied = json.loads(await upsert(section="software", source="manual", rows=rows, apply=True))
+    assert applied["applied"] is True and len(applied["rows"]) == 2
+    assert calls == [
+        ("attach", org, asset, "Kibana", "8.15.0"),
+        ("detach", soft_id, asset, "8.14.0"),
+        ("rebuild",),
+        ("audit", "software"),
+    ]
+    assert session.committed
+
+
+@pytest.mark.asyncio
 async def test_the_sync_tools_refuse_a_former_administrator(monkeypatch):
     from app.core import database
 

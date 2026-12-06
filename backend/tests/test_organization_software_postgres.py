@@ -365,6 +365,32 @@ async def test_a_hand_attachment_follows_the_asset_through_rebuilds_and_detaches
     assert docs == []
 
 
+async def test_attach_by_name_types_the_software_once_and_refuses_a_synced_one() -> None:  # #4025
+    async with _database() as sessions, sessions() as session:
+        org = await _setup(session, [HOST])
+        asset_id = (await session.execute(select(OrganizationAsset.id))).scalars().one()
+        first = await sw.attach_software_by_name(
+            session, org, asset_id, vendor="Elastic", product="Kibana", version="8.15.0"
+        )
+        again = await sw.attach_software_by_name(
+            session, org, asset_id, vendor="elastic", product=" Kibana ", version="8.15.1"
+        )
+        await store.rebuild_from_profile(session, org)
+        await session.commit()
+        found = await sw.software_by_name(session, org, "Elastic", "Kibana")
+        assert found is not None
+        attached = await sw.get_software(session, org, found.id)
+        with pytest.raises(sw.SoftwareError) as synced:
+            await sw.attach_software_by_name(session, org, asset_id, vendor="Google", product="Chrome")
+    assert first["created"] and not again["created"]
+    assert first["software_id"] == again["software_id"] == str(found.id)
+    assert attached is not None and sorted(i["version"] for i in attached["installations"]["items"]) == [
+        "8.15.0",
+        "8.15.1",
+    ]
+    assert synced.value.status == 422
+
+
 async def test_deleting_a_hand_typed_software_removes_its_attachments() -> None:
     async with _database() as sessions, sessions() as session:
         org = await _setup(session, [HOST])
