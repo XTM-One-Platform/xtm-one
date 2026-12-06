@@ -189,6 +189,11 @@ const MAPPING_NOTES = {
   awsTags: "The service, region, account and the resource's AWS tags",
   awsKey: "The resource ARN, the key Wiz gives the same resource",
   awsSoftware: "The RDS engine with its version, the Lambda runtime",
+  azureTaxonomy: "The Azure resource type: virtual machine, database, load balancer, App Service or Function app, AKS cluster or storage account",
+  azureExposure: "Internet-facing when the load balancer has a public front end or the app answers publicly; no when public network access is disabled",
+  azureTags: "The resource type, region, subscription, resource group and the resource's Azure tags",
+  azureKey: "The Azure resource ID, the key Wiz gives the same resource",
+  azureSoftware: "The database engine with its version",
 } as const;
 
 /** One profile field: the source attribute(s) it reads, and the fallback when the source gives none. */
@@ -358,6 +363,21 @@ const MAPPINGS: Record<string, { fields: ProfileField[]; rows: MappingRow[] }> =
       { to: "software", from: ["technologies"], note: "wizTechnologies" },
     ],
   },
+  "assets:azure": {
+    fields: [...ASSET_FIELDS, "resource_id", "fqdn", "os_family", "software"],
+    rows: [
+      { to: "name", from: ["name"] },
+      { to: "type", from: ["type", "kind"], note: "azureTaxonomy" },
+      { to: "exposure", from: ["publicNetworkAccess", "frontendIPConfigurations"], note: "azureExposure" },
+      { to: "environment", from: ["env tag"] },
+      { to: "tags", from: ["type", "location", "subscriptionId", "resourceGroup", "tags"], note: "azureTags" },
+      { to: "external_id", from: ["id"] },
+      { to: "resource_id", from: ["id"], note: "azureKey" },
+      { to: "fqdn", from: ["fullyQualifiedDomainName", "defaultHostName", "fqdn"] },
+      { to: "os_family", from: ["osDisk.osType"] },
+      { to: "software", from: ["version"], note: "azureSoftware" },
+    ],
+  },
   "assets:aws": {
     fields: [...ASSET_FIELDS, "resource_id", "fqdn", "os_family", "software"],
     rows: [
@@ -401,6 +421,13 @@ const MAPPINGS: Record<string, { fields: ProfileField[]; rows: MappingRow[] }> =
     rows: [
       { to: "name", from: ["cmdb_ci_service.name"] },
       { to: "external_id", from: ["sys_id"] },
+    ],
+  },
+  "asset_groups:azure": {
+    fields: ["name", "external_id"],
+    rows: [
+      { to: "name", from: ["subscription name"] },
+      { to: "external_id", from: ["subscriptionId"] },
     ],
   },
   "asset_groups:aws": {

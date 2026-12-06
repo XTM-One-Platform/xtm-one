@@ -193,6 +193,13 @@ async def read_groups(db: Any, user_id: str, source: str, filters: dict[str, Any
             if not token:
                 return GroupRead(error=f"{source}: {reason}")
             return await aws.read_groups(token, filters, limit=limit)
+        if source == "azure":
+            from app.services import organization_context_azure as azure
+
+            token, reason = await azure.credential(db, user_id)
+            if not token:
+                return GroupRead(error=f"{source}: {reason}")
+            return await azure.read_groups(token, filters, limit=limit)
         from app.services import organization_context_endpoints as endpoints
 
         token, reason = await endpoints.credential(db, user_id, source)
