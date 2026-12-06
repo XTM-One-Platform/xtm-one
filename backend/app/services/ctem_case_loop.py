@@ -2973,15 +2973,30 @@ def sweep_seconds() -> int:
     return max(60, value)
 
 
+#: The Redis slot of the scheduled sweep: taken for one cadence window by the tick that runs it.
+SWEEP_SLOT_KEY = "ctem:cases:sweep"
+
+
 async def sweep_due() -> bool:
     """Take the sweep slot for this cadence window; True when this tick runs it (or Redis is unavailable)."""
     try:
         from app.core.redis import redis_client
 
         client = await redis_client()
-        return bool(await client.set("ctem:cases:sweep", "1", nx=True, ex=sweep_seconds()))
+        return bool(await client.set(SWEEP_SLOT_KEY, "1", nx=True, ex=sweep_seconds()))
     except Exception:  # no Redis: every tick sweeps; the sweep is idempotent
         return True
+
+
+async def release_sweep_slot() -> None:
+    """#4049: give the slot back after a sweep that did not complete, so the next tick runs it again. Never raises."""
+    try:
+        from app.core.redis import redis_client
+
+        client = await redis_client()
+        await client.delete(SWEEP_SLOT_KEY)
+    except Exception:  # no Redis: no slot was held
+        logger.debug("CTEM case sweep slot not released: Redis unavailable", exc_info=True)
 
 
 async def publish_pending(events: PendingEvents | None) -> int:
