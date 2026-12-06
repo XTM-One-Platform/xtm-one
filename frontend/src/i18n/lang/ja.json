@@ -23611,5 +23611,5 @@
   "LearnWorlds free section previewed": "LearnWorlds 無料セクションのプレビュー",
   "LearnWorlds tags added to a user": "LearnWorlds ユーザーへのタグ追加",
   "LearnWorlds tags removed from a user": "LearnWorlds ユーザーからのタグ削除",
-  "Triggers on this LearnWorlds webhook event. In the school, open Settings > Developers > Webhooks, add the webhook URL shown below for the event, and paste the school's webhook signature in the integration's 'Webhook signature' field: a delivery without it is refused.": "この LearnWorlds の Webhook イベントで起動します。スクールで Settings > Developers > Webhooks を開き、下に表示される Webhook URL をイベントに追加して、スクールの Webhook 署名を連携の「Webhook signature」欄に貼り付けてください：署名のない配信は拒否されます。"
+  "Triggers on this LearnWorlds webhook event. In the school's settings, open Developers > Webhooks, add the webhook URL shown below for the event, and paste the school's webhook signature in the integration's 'Webhook signature' field: a delivery without it is refused.": "この LearnWorlds の Webhook イベントで起動します。スクールの設定で Developers > Webhooks を開き、下に表示される Webhook URL をイベントに追加して、スクールの Webhook 署名を連携の「Webhook signature」欄に貼り付けてください：署名のない配信は拒否されます。"
 }
