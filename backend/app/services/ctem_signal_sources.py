@@ -231,6 +231,13 @@ PATH_SOURCES: dict[str, tuple[Source, ...]] = {
             name="configuration",
             default_on=False,
         ),
+        # #3929: new after #2436 and mirrors no default-on source: off until an administrator includes it.
+        Source(
+            "snyk",
+            "sync",
+            "The Snyk issues read finds an open dependency vulnerability or code issue",
+            default_on=False,
+        ),
     ),
     "proven_exploitable": (
         Source("openaev", "listener", "A finished simulation reached a high or very high criticality asset"),
@@ -323,19 +330,9 @@ PATH_SOURCES: dict[str, tuple[Source, ...]] = {
     "third_party_event": (
         Source("opencti", "listener", "A report or incident names one of your tracked organizations"),
     ),
-    "blind_spot": (
-        *(
-            Source(p, "pass", "The evidence health pass finds a supporting asset with no evidence")
-            for p in EVIDENCE_HEALTH_PROVIDERS
-        ),
-        # #3927 slice 4b: the daily inventory evaluation (ctem_sensor_coverage) finds a device no EDR sensor
-        # reports. New after #2436 and mirrors no default-on source: off until an administrator includes it.
-        Source(
-            "xtm_one",
-            "pass",
-            "The inventory evaluation finds a device that no EDR sensor reports",
-            default_on=False,
-        ),
+    "blind_spot": tuple(
+        Source(p, "pass", "The evidence health pass finds a supporting asset with no evidence")
+        for p in EVIDENCE_HEALTH_PROVIDERS
     ),
 }
 
