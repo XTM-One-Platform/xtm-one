@@ -9393,6 +9393,44 @@ PROVIDER_CATALOG = {
             ),
         },
     },
+    "runzero": {
+        "name": "runZero",
+        "description": "Asset discovery and cyber asset inventory (runZero) - assets found by active and passive discovery with their addresses, OS, hardware, services, tags and owners, services (open ports), vulnerabilities and software found on the assets, sites, explorers and tasks; writes: tag assets and set their comments, start a scan of a site, stop a task, delete assets",
+        "logo": "/logos/runzero.svg",
+        "category": "integration",
+        "integration_category": "exposure_management",
+        # The asset inventory capability (cmdb) of a fleet, and its scans as a
+        # vulnerability source; the blind_spot source of #3929 builds on it.
+        "integration_types": ["cmdb", "vulnerability_management"],
+        # An Organization API token, sent as a bearer.
+        "auth_type": "api_key",
+        "supported_auth_types": ["api_key"],
+        "fields": ["api_key"],
+        "extra_fields": {
+            "base_url": "Console URL of a self-hosted runZero (optional - leave empty for https://console.runzero.com)",
+        },
+        "setup_guide": {
+            "title": "runZero Organization API Token Setup",
+            "url": "https://help.runzero.com/docs/leveraging-the-api/",
+            "steps": [
+                "In runZero, open Organizations, select the organization and generate an Organization API token.",
+                "Copy the token into the API Key field below.",
+                "For a self-hosted console, set its URL; leave it empty for console.runzero.com.",
+                "Click Test Connection (reads the organization the token belongs to).",
+            ],
+            "permissions": [
+                {
+                    "scope": "Organization API token",
+                    "description": "Read assets, services, vulnerabilities, software, sites, explorers and tasks; tag assets, set comments, start scans, stop tasks and delete assets",
+                },
+            ],
+            "notes": (
+                "An Organization API token reaches one organization with full rights over it. The write "
+                "tools change the runZero inventory and a scan sends discovery traffic to the network: "
+                "bind the integration read-only to withhold them."
+            ),
+        },
+    },
     "prisma_cloud": {
         "name": "Prisma Cloud",
         "description": "Cloud security posture (Prisma Cloud CSPM) - alerts on cloud resources with their policy, resource and history, policies, onboarded cloud accounts, compliance posture per standard, the asset inventory, config RQL search over cloud resources, vulnerabilities by RQL and the proposed remediation commands; writes: dismiss, snooze and reopen alerts, remediate an alert, enable or disable a policy",
@@ -10935,6 +10973,8 @@ _URL_DUMMY_PROVIDERS = {
     "harfanglab",
     # Snyk's compound token is base_url||api_token (an empty base URL is api.snyk.io).
     "snyk",
+    # runZero's compound token is base_url||api_token (empty is console.runzero.com).
+    "runzero",
     # AttackIQ's compound token is base_url||api_token.
     "attackiq",
     # Elastic Security's compound token is kibana_url||es_url||api_key||space.

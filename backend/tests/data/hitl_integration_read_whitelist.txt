@@ -1775,6 +1775,16 @@ recorded_future:search_rf_threat_actors
 rss:fetch_rss_feeds
 rss:list_rss_feeds
 rss:search_rss_entries
+runzero:get_runzero_asset
+runzero:get_runzero_organization
+runzero:get_runzero_task
+runzero:list_runzero_assets
+runzero:list_runzero_explorers
+runzero:list_runzero_services
+runzero:list_runzero_sites
+runzero:list_runzero_software
+runzero:list_runzero_tasks
+runzero:list_runzero_vulnerabilities
 rydoo:count_rydoo_custom_field_list_items
 rydoo:count_rydoo_groups
 rydoo:count_rydoo_linked_accounts

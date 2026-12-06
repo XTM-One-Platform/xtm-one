@@ -182,6 +182,7 @@ from app.integrations.providers.ses import build_tools as ses_tools
 from app.integrations.providers.shodan import build_tools as shodan_tools
 from app.integrations.providers.slack import build_tools as slack_tools
 from app.integrations.providers.slack_bot import build_tools as slack_bot_tools
+from app.integrations.providers.runzero import build_tools as runzero_tools
 from app.integrations.providers.snyk import build_tools as snyk_tools
 from app.integrations.providers.socradar import build_tools as socradar_tools
 from app.integrations.providers.spendesk import build_tools as spendesk_tools
@@ -1080,6 +1081,7 @@ PROVIDER_TOOLS = {
     "tenable": tenable_tools,
     "okta": okta_tools,
     "snyk": snyk_tools,
+    "runzero": runzero_tools,
     "prisma_cloud": prisma_cloud_tools,
     "zscaler": zscaler_tools,
     "thehive": thehive_tools,
@@ -4365,6 +4367,8 @@ async def _resolve_token(
     # credential-less ``__no_auth__`` marker. GitLab defaults to
     # https://gitlab.com; a self-managed instance sets its URL. Snyk defaults
     # to https://api.snyk.io; a regional tenant sets api.eu/au/us.snyk.io.
+    # runZero defaults to https://console.runzero.com; a self-hosted console
+    # sets its URL.
     if provider in (
         "gitlab",
         "infoblox",
@@ -4375,6 +4379,7 @@ async def _resolve_token(
         "sublime",
         "flashpoint",
         "snyk",
+        "runzero",
         "xtm_hub",
     ):
         base_url = ""
