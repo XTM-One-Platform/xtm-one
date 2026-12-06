@@ -2055,6 +2055,7 @@
   "CTEM case waiting on nobody": "CTEM case waiting on nobody",
   "CTEM case moved to a new fixed version": "CTEM case moved to a new fixed version",
   "CTEM case compliance deadline at risk": "CTEM case compliance deadline at risk",
+  "CTEM case changed owner": "CTEM case changed owner",
   "CTEM case validation started": "CTEM case validation started",
   "CTEM case validation finished": "CTEM case validation finished",
   "CTEM case re-test requested": "CTEM case re-test requested",

@@ -607,6 +607,16 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
         ),
         "filter_keys": (*_CTEM_CASE_KEYS, "requirement", "requirement_status"),
     },
+    "ctem_case.owner_changed": {
+        "description": (
+            "A CTEM case changed owner (#4053): a person clicked Start, was assigned or "
+            "cleared (owner_kind person, user ids), or the fleet running it switched under fleet case "
+            "ownership (owner_kind fleet, owner tokens). Raised once per change, never for an owner written "
+            "unchanged. Payload: case_id, vertical, state, trigger_path, owner_fleet, from_owner, to_owner, "
+            "owner_kind. Heard only by readers of the case."
+        ),
+        "filter_keys": (*_CTEM_CASE_KEYS, "owner_kind", "from_owner", "to_owner"),
+    },
     "ctem_case.validation_started": {
         "description": (
             "A CTEM validation or re-test simulation was launched in OpenAEV (manage_openaev_scenario launch, "
@@ -754,6 +764,7 @@ VIEWER_CHECKED_EVENTS: frozenset[str] = frozenset(
         "ctem_case.stalled",
         "ctem_case.retargeted",
         "ctem_case.deadline_at_risk",
+        "ctem_case.owner_changed",
         "ctem_case.validation_started",
         "ctem_case.validation_finished",
         "ctem_case.retest_requested",

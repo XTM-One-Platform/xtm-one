@@ -65,6 +65,11 @@ CASE_STALLED = "ctem_case.stalled"
 CASE_RETARGETED = "ctem_case.retargeted"
 #: An open post-quantum readiness case covers a requirement whose deadline is at risk or passed (#3975).
 CASE_DEADLINE_AT_RISK = "ctem_case.deadline_at_risk"
+#: A case changed owner (#4053): a person (Start, a reassignment) or the fleet that runs it.
+CASE_OWNER_CHANGED = "ctem_case.owner_changed"
+#: ``owner_kind`` of :data:`CASE_OWNER_CHANGED`: the person owning the case, or the fleet running it.
+OWNER_KIND_PERSON = "person"
+OWNER_KIND_FLEET = "fleet"
 CASE_EVENTS: tuple[str, ...] = (
     CASE_OPENED,
     CASE_REOPENED,
@@ -73,6 +78,7 @@ CASE_EVENTS: tuple[str, ...] = (
     CASE_STALLED,
     CASE_RETARGETED,
     CASE_DEADLINE_AT_RISK,
+    CASE_OWNER_CHANGED,
 )
 
 #: SLA per severity when the decision record carries none (dev-docs/ctem-scope-gate.md section 4).
@@ -761,6 +767,36 @@ def queue_retargeted(
     data["to_version"] = new
     data["decision_ids"] = sorted(str(getattr(item, "id", "")) for item in flagged if getattr(item, "id", None))
     events.add(CASE_RETARGETED, data, _event_id(CASE_RETARGETED, case, new))
+    return True
+
+
+def queue_owner_changed(
+    events: PendingEvents | None,
+    case: CtemCase,
+    *,
+    from_owner: str | None,
+    to_owner: str | None,
+    owner_kind: str,
+    at: datetime,
+    owner_fleet: str | None = None,
+) -> bool:
+    """Queue ``ctem_case.owner_changed`` for *case* (#4053); whether queued.
+
+    Nothing when *events* is None or the owner is written unchanged. The id is one per case,
+    kind, change and time, so a replayed publish of the same write is one delivery.
+    *owner_fleet* stamps the new owning fleet of a fleet switch (a person change is stamped
+    with the case's current fleet at publish, ``ctem_case_routing.stamp_owners``).
+    """
+    if events is None or (from_owner or None) == (to_owner or None):
+        return False
+    data = case_data(case)
+    data["from_owner"] = from_owner or None
+    data["to_owner"] = to_owner or None
+    data["owner_kind"] = owner_kind
+    if owner_fleet:
+        data["owner_fleet"] = owner_fleet
+    marker = f"{owner_kind}\n{from_owner or ''}\n{to_owner or ''}\n{at.isoformat()}"
+    events.add(CASE_OWNER_CHANGED, data, _event_id(CASE_OWNER_CHANGED, case, marker))
     return True
 
 
