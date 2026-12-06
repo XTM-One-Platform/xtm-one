@@ -67,6 +67,32 @@ export interface CanonicalAssetDetail extends CanonicalAssetSummary {
   /** The asset groups any of its records belongs to (#1556), by name. */
   groups?: { id: string; name: string; source: string }[];
   software: { items: AssetSoftware[]; total: number; offset: number; limit: number };
+  /** The cryptographic components the discovery sources stored on it (#3976 slice 5), the quantum-vulnerable first. */
+  crypto?: AssetCrypto;
+}
+
+/** Whether a cryptographic component is breakable by a quantum computer (ctem_crypto_inventory QV_*). */
+export type QuantumVerdict = "yes" | "no" | "unknown";
+
+/** One cryptographic component of an asset, as one source states it (ctem_crypto_inventory.CryptoComponent). */
+export interface AssetCryptoComponent {
+  source: string;
+  asset: string;
+  kind: "algorithm" | "certificate" | "protocol" | "key";
+  name: string;
+  quantum_vulnerable: QuantumVerdict;
+  key_size?: number;
+  protocol?: string;
+  certificate?: string;
+  location?: string;
+  read_at: string | null;
+}
+
+export interface AssetCrypto {
+  items: AssetCryptoComponent[];
+  /** Every component stored, beyond the listed cap. */
+  total: number;
+  counts: Record<string, number>;
 }
 
 export interface Page<T> {

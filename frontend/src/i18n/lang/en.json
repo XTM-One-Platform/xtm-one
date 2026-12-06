@@ -21205,6 +21205,7 @@
   "The two records are kept apart": "The two records are kept apart",
   "The records were not split": "The records were not split",
   "No open case on this asset.": "No open case on this asset.",
+  "Cryptography": "Cryptography",
   "Primary assets it supports": "Primary assets it supports",
   "No primary asset names this asset.": "No primary asset names this asset.",
   "SBOM file": "SBOM file",
@@ -23412,5 +23413,14 @@
   "Chrome: no ECDSA P-256 certificate authority": "Chrome: no ECDSA P-256 certificate authority",
   "NIST IR 8547: quantum-vulnerable algorithms deprecated": "NIST IR 8547: quantum-vulnerable algorithms deprecated",
   "CNSA 2.0: quantum-resistant key exchange": "CNSA 2.0: quantum-resistant key exchange",
-  "NIST IR 8547: quantum-vulnerable algorithms disallowed": "NIST IR 8547: quantum-vulnerable algorithms disallowed"
+  "NIST IR 8547: quantum-vulnerable algorithms disallowed": "NIST IR 8547: quantum-vulnerable algorithms disallowed",
+  "No cryptographic component known on this asset yet.": "No cryptographic component known on this asset yet.",
+  "Quantum-vulnerable": "Quantum-vulnerable",
+  "Quantum-safe": "Quantum-safe",
+  "Algorithm": "Algorithm",
+  "Certificate": "Certificate",
+  "Protocol": "Protocol",
+  "Component": "Component",
+  "Quantum": "Quantum",
+  "{count, plural, one {# component a quantum computer would break} other {# components a quantum computer would break}}": "{count, plural, one {# component a quantum computer would break} other {# components a quantum computer would break}}"
 }

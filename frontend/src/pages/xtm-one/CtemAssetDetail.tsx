@@ -31,6 +31,7 @@ import { useFormatter } from "@/i18n";
 import { CasePriorityChip, CaseStateChip } from "./ctem/cases-shared";
 import { EntityPageHeader } from "@/components/ui/entity-page-header";
 import { AssetOverviewCard, AssetSection } from "./ctem/AssetOverview";
+import { AssetCryptoSection } from "./ctem/AssetCryptoSection";
 import { deletableRows, recordRefs } from "./ctem/inventory-entries";
 import { InventoryDeleteAction } from "./ctem/InventoryDeleteAction";
 import { InventoryEntryDialog, type EntryDialogMode } from "./ctem/InventoryEntryDialog";
@@ -397,6 +398,9 @@ export default function CtemAssetDetail() {
           rowTestId="ctem-asset-software-row"
         />
       </AssetSection>
+
+      {/* The cryptographic components the discovery sources stored on it (#3976 slice 5). */}
+      <AssetCryptoSection crypto={data?.crypto} isLoading={isLoading} />
 
       <AssetSection
         id="asset-sources"
