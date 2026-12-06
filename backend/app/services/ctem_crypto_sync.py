@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""The cryptographic inventories read from Wiz and CrowdStrike, stored once a day (#3976, slice 4a).
+"""The cryptographic inventories read from Wiz, CrowdStrike and Cloudflare, stored once a day (#3976).
 
-Tenable's components ride on the scanner sync (``ctem_scanner_findings``). The two other
+Slice 4a brought Wiz and CrowdStrike, slice 4b Cloudflare.
+
+Tenable's components ride on the scanner sync (``ctem_scanner_findings``). The other
 discovery sources state their cryptography outside any finding, so they are read here, with
 the platform's connected integrations, read-only:
 
@@ -10,7 +12,10 @@ the platform's connected integrations, read-only:
   (``graphSearch``, paged), parsed by ``ctem_crypto_inventory.from_wiz``;
 - ``crowdstrike``: the Falcon Exposure Management external assets
   (``/fem/queries/external-assets/v1`` then ``/fem/entities/external-assets/v1``), parsed by
-  ``ctem_crypto_inventory.from_crowdstrike``.
+  ``ctem_crypto_inventory.from_crowdstrike``;
+- ``cloudflare``: every zone the API token reads, its settings and certificate packs
+  (``/zones``, ``/zones/{id}/settings``, ``/zones/{id}/ssl/certificate_packs``), parsed by
+  ``ctem_crypto_inventory.from_cloudflare``.
 
 Each source is one daily pass (a Redis slot per provider, a backoff after a read that did not
 complete), every connected integration of the provider read together and stored once through
@@ -204,10 +209,87 @@ async def read_crowdstrike(token: str, *, client: Any = None) -> CryptoRead:
             await http.__aexit__(None, None, None)
 
 
+# ── Cloudflare ──────────────────────────────────────────────────────────
+
+
+def cloudflare_components(zone: Any, settings: Any, packs: Any) -> list[Any]:
+    """The components of one zone from its settings and certificate packs answers (pure)."""
+    from app.services.ctem_crypto_inventory import from_cloudflare
+
+    return from_cloudflare(zone, settings, packs)
+
+
+async def read_cloudflare(token: str, *, client: Any = None) -> CryptoRead:
+    """The edge cryptography of every zone the Cloudflare API token reads; never raises.
+
+    Per zone: ``/zones/{id}/settings`` (minimum TLS version, TLS 1.3) and
+    ``/zones/{id}/ssl/certificate_packs`` (the edge certificates' signatures). A zone whose
+    settings cannot be read stops the read (nothing stored for the integration then).
+    """
+    from app.core.egress import egress_client
+    from app.integrations.providers.cloudflare import ZONE_PAGE, cloudflare_get
+    from app.services.ctem_crypto_inventory import unique
+
+    result = CryptoRead()
+    secret = (token or "").strip()
+    if not secret:
+        result.error = "Cloudflare: no API token"
+        return result
+    own = client is None
+    http = client or egress_client(timeout=60)
+    try:
+        if own:
+            http = await http.__aenter__()
+        page, read = 1, 0
+        while True:
+            body, err = await cloudflare_get(
+                http, secret, "/zones", "list the zones", {"page": page, "per_page": ZONE_PAGE}
+            )
+            if err or body is None:
+                result.error = err or "Cloudflare: zones unread"
+                return result
+            zones = [z for z in body.get("result") or [] if isinstance(z, dict) and z.get("id")]
+            for zone in zones:
+                zone_id = str(zone["id"])
+                settings, err = await cloudflare_get(
+                    http, secret, f"/zones/{zone_id}/settings", f"read the settings of zone {zone.get('name')}"
+                )
+                if err or settings is None:
+                    result.error = err or "Cloudflare: zone settings unread"
+                    return result
+                packs, err = await cloudflare_get(
+                    http,
+                    secret,
+                    f"/zones/{zone_id}/ssl/certificate_packs",
+                    f"list the certificate packs of zone {zone.get('name')}",
+                    {"status": "all"},
+                )
+                # A token without SSL and Certificates: Read still states the TLS settings.
+                result.components.extend(cloudflare_components(zone, settings, packs if not err else None))
+            read += len(zones)
+            info = body.get("result_info") or {}
+            pages = info.get("total_pages")
+            if not zones or not isinstance(pages, int) or page >= pages:
+                break
+            if read >= MAX_ENTITIES:
+                result.error = f"Cloudflare: crypto read cut at {MAX_ENTITIES} zones"
+                return result
+            page += 1
+        result.components = unique(result.components)
+        return result
+    except Exception as exc:  # reported, never guessed
+        logger.warning("Cloudflare crypto read failed: %s", type(exc).__name__)
+        result.error = f"Cloudflare: {type(exc).__name__}"
+        return result
+    finally:
+        if own:
+            await http.__aexit__(None, None, None)
+
+
 Reader = Callable[[str], Awaitable[CryptoRead]]
 
 #: The crypto readers by provider key (Tenable's components ride on the scanner sync).
-READERS: dict[str, Reader] = {"wiz": read_wiz, "crowdstrike": read_crowdstrike}
+READERS: dict[str, Reader] = {"wiz": read_wiz, "crowdstrike": read_crowdstrike, "cloudflare": read_cloudflare}
 
 
 # ── the pass ────────────────────────────────────────────────────────────

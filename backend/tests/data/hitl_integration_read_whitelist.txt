@@ -305,6 +305,9 @@ censys:get_censys_certificate
 censys:get_censys_credits
 censys:get_censys_host
 censys:search_censys
+cloudflare:get_cloudflare_zone_tls
+cloudflare:list_cloudflare_certificate_packs
+cloudflare:list_cloudflare_zones
 concord:count_concord_agreements
 concord:get_concord_agreement
 concord:get_concord_agreement_activities

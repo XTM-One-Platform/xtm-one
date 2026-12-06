@@ -63,6 +63,7 @@ from app.integrations.providers.azure_cloud import build_tools as azure_tools
 from app.integrations.providers.bluesky import build_tools as bluesky_tools
 from app.integrations.providers.brave_search import build_tools as brave_search_tools
 from app.integrations.providers.censys import build_tools as censys_tools
+from app.integrations.providers.cloudflare import build_tools as cloudflare_tools
 from app.integrations.providers.concord import build_tools as concord_tools
 from app.integrations.providers.credly import build_tools as credly_tools
 from app.integrations.providers.crowdsec import build_tools as crowdsec_tools
@@ -1115,6 +1116,7 @@ PROVIDER_TOOLS = {
     "mitre_attack": mitre_attack_tools,
     "shodan": shodan_tools,
     "censys": censys_tools,
+    "cloudflare": cloudflare_tools,
     "urlscan": urlscan_tools,
     "picus": picus_tools,
     "anomali": anomali_tools,
