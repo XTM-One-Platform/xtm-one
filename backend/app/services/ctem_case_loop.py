@@ -968,6 +968,11 @@ async def open_from_signal(
     if not await case_opening.is_on(db, vertical):
         return None
     now = now or datetime.now(UTC)
+    # #4026: a drift on a host the inventory declares by now opens no case; the signal is discarded.
+    from app.services.ctem_case_drift_declared import drop_if_declared
+
+    if await drop_if_declared(db, signal, now=now):
+        return None
     fix = fix_of(signal)
     if nothing_to_upgrade(signal, fix):
         # #2047: no CVE, no affected range, no fixed version: a vendor fix made service-side leaves nothing to
@@ -2604,6 +2609,7 @@ async def sweep(
         "announced": 0,
         "stalled": 0,
         "retired": 0,
+        "declared": 0,
         "owned": 0,
         "merged": 0,
         "labelled": 0,
@@ -2631,6 +2637,10 @@ async def sweep(
     from app.services.ctem_case_asset_retire import close_retired_asset_cases
 
     counts["retired"] = await close_retired_asset_cases(db, events=events, now=now)
+    # #4026: a drift case on a host the inventory declares since closes (or proposes its close to its gate).
+    from app.services.ctem_case_drift_declared import close_declared_drift_cases
+
+    counts["declared"] = await close_declared_drift_cases(db, events=events, now=now)
     rows = (
         (
             await db.execute(

@@ -505,6 +505,9 @@ async def test_the_sweep_skips_a_signal_it_cannot_open_and_goes_on(monkeypatch):
         return 0
 
     monkeypatch.setattr(ctem_case_asset_retire, "close_retired_asset_cases", none_retired)
+    from app.services import ctem_case_drift_declared
+
+    monkeypatch.setattr(ctem_case_drift_declared, "close_declared_drift_cases", none_retired)
     from app.services import ctem_case_owner
 
     async def no_decider(_db):
@@ -525,6 +528,7 @@ async def test_the_sweep_skips_a_signal_it_cannot_open_and_goes_on(monkeypatch):
         "announced": 0,
         "stalled": 0,
         "retired": 0,
+        "declared": 0,
         "owned": 0,
         "merged": 0,
         "labelled": 0,
