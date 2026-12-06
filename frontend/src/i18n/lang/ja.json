@@ -23334,5 +23334,8 @@
   "Internet-facing when the load balancer has a public front end or the app answers publicly; no when public network access is disabled": "ロードバランサーにパブリック フロントエンドがあるか、アプリが公開で応答する場合はインターネット公開。パブリック ネットワーク アクセスが無効な場合は非公開",
   "The resource type, region, subscription, resource group and the resource's Azure tags": "リソースの種類、リージョン、サブスクリプション、リソース グループ、リソースの Azure タグ",
   "The Azure resource ID, the key Wiz gives the same resource": "Azure リソース ID (Wiz が同じリソースに付けるキー)",
-  "The database engine with its version": "データベース エンジンとそのバージョン"
+  "The database engine with its version": "データベース エンジンとそのバージョン",
+  "The first name runZero found, else the first IP address": "runZero が見つけた最初の名前、なければ最初の IP アドレス",
+  "The runZero asset type: server, desktop, laptop, virtual machine, network device, printer, camera or OT device": "runZero の資産タイプ: サーバー、デスクトップ、ノート PC、仮想マシン、ネットワーク機器、プリンター、カメラ、OT 機器",
+  "The runZero type, the site and the asset's runZero tags": "runZero のタイプ、サイト、資産の runZero タグ"
 }
