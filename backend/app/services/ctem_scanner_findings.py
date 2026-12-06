@@ -405,15 +405,24 @@ def qualys_page(content: str) -> tuple[list[dict[str, Any]], str, str]:
     return hosts, match.group(1) if match else "", ""
 
 
-def qualys_checks(content: str) -> CheckIndex:
-    """The CVEs and title of each QID of one KnowledgeBase answer (pure); empty when unreadable."""
+def qualys_checks(content: str) -> tuple[CheckIndex, str]:
+    """The CVEs and title of each QID of one KnowledgeBase answer (pure), and an error.
+
+    A body that is not XML or an API error envelope is an error, never an empty index: an empty index
+    would read as "no CVEs" and close the findings already recorded on every listed host.
+    """
     root = _xml(content)
+    if root is None:
+        return {}, "Qualys: KnowledgeBase answer unreadable"
+    code = _text(root.find("RESPONSE"), "CODE")
+    if code:
+        return {}, f"Qualys: KnowledgeBase API error {code}"
     out: CheckIndex = {}
-    for vuln in root.findall(".//VULN_LIST/VULN") if root is not None else []:
+    for vuln in root.findall(".//VULN_LIST/VULN"):
         qid = _text(vuln, "QID")
         if qid:
             out[qid] = (_cves([_text(c, "ID") for c in vuln.findall("CVE_LIST/CVE")]), _text(vuln, "TITLE"))
-    return out
+    return out, ""
 
 
 def qualys_findings(hosts: Sequence[Mapping[str, Any]], checks: CheckIndex) -> dict[str, list[ScannerFinding]]:
@@ -527,7 +536,16 @@ async def read_qualys(token: str, *, client: Any = None) -> ScannerRead:
             if err or resp is None:
                 result.error = err or "Qualys: KnowledgeBase unread"
                 return result
-            checks.update(qualys_checks(resp.text))
+            found_checks, error = qualys_checks(resp.text)
+            if error:
+                result.error = error
+                return result
+            checks.update(found_checks)
+        missing = [q for q in qids if q not in checks]
+        if missing:
+            # A QID left out reads as "no CVEs" and would close what its hosts recorded: no partial read.
+            result.error = f"Qualys: {len(missing)} KnowledgeBase definition(s) missing"
+            return result
         result.findings = qualys_findings(hosts, checks)
         return result
     except Exception as exc:  # reported, never guessed
@@ -645,17 +663,27 @@ async def read_rapid7(token: str, *, client: Any = None) -> ScannerRead:
             }
             - {""}
         )
-        safe = [v for v in vids if "'" not in v]
+        # A vulnerability id is the definition's vulnKey (the filter get_rapid7_vulnerability uses). An id
+        # that cannot be queried, or one the answer leaves out, fails the read: skipping it would read as
+        # "no CVEs" and close the findings already recorded on every listed asset.
+        if any("'" in v for v in vids):
+            raise _CutReadError("Rapid7: a vulnerability id cannot be queried")
         checks: CheckIndex = {}
-        for start in range(0, len(safe), KB_BATCH):
-            batch = ", ".join(f"'{v}'" for v in safe[start : start + KB_BATCH])
+        for start in range(0, len(vids), KB_BATCH):
+            batch = ", ".join(f"'{v}'" for v in vids[start : start + KB_BATCH])
             rows = await _pages(
-                _RAPID7_VULNS, "read vulnerability definitions", {"vulnerability": f"vulnerability.id IN [{batch}]"}, {}
+                _RAPID7_VULNS,
+                "read vulnerability definitions",
+                {"vulnerability": f"vulnerability.vulnKey IN [{batch}]"},
+                {},
             )
             for row in rows:
                 vid = str(row.get("id") or "").strip()
                 if vid:
                     checks[vid] = (_cves(row.get("cves")), str(row.get("title") or ""))
+        missing = [v for v in vids if v not in checks]
+        if missing:
+            raise _CutReadError(f"Rapid7: {len(missing)} vulnerability definition(s) missing")
         result.findings = rapid7_findings(assets, checks)
         return result
     except _CutReadError as cut:

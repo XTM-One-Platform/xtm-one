@@ -270,7 +270,9 @@ def test_a_confirmed_open_qualys_detection_is_one_finding_per_cve_with_the_measu
         )
     )
     assert (next_id, error) == ("", "")
-    found = ctem_scanner_findings.qualys_findings(hosts, ctem_scanner_findings.qualys_checks(QUALYS_KB))
+    checks, kb_error = ctem_scanner_findings.qualys_checks(QUALYS_KB)
+    assert kb_error == ""
+    found = ctem_scanner_findings.qualys_findings(hosts, checks)
     assert found["1002"] == []
     keys = [f.external_id for f in found["1001"]]
     assert keys == ["1001:CVE-2023-4045:qid-376543", "1001:CVE-2023-4046:qid-376543"]
@@ -288,7 +290,38 @@ def test_a_qualys_detection_whose_qid_has_no_cve_is_no_path_1_finding() -> None:
     hosts, _next, _err = ctem_scanner_findings.qualys_page(
         _qualys_page(_qualys_host("1001", _qualys_detection("90882")))
     )
-    assert ctem_scanner_findings.qualys_findings(hosts, ctem_scanner_findings.qualys_checks(QUALYS_KB)) == {"1001": []}
+    checks, _kb_error = ctem_scanner_findings.qualys_checks(QUALYS_KB)
+    assert ctem_scanner_findings.qualys_findings(hosts, checks) == {"1001": []}
+
+
+def test_an_unreadable_or_error_knowledgebase_answer_is_an_error_not_an_empty_index() -> None:
+    assert ctem_scanner_findings.qualys_checks("not xml") == ({}, "Qualys: KnowledgeBase answer unreadable")
+    error_page = "<SIMPLE_RETURN><RESPONSE><CODE>1965</CODE><TEXT>Rate limit</TEXT></RESPONSE></SIMPLE_RETURN>"
+    assert ctem_scanner_findings.qualys_checks(error_page) == ({}, "Qualys: KnowledgeBase API error 1965")
+
+
+@pytest.mark.parametrize(
+    "kb",
+    [
+        "<SIMPLE_RETURN><RESPONSE><CODE>1965</CODE><TEXT>Rate limit</TEXT></RESPONSE></SIMPLE_RETURN>",
+        "not xml",
+        '<?xml version="1.0" ?><KNOWLEDGE_BASE_VULN_LIST_OUTPUT><RESPONSE><VULN_LIST>'
+        "</VULN_LIST></RESPONSE></KNOWLEDGE_BASE_VULN_LIST_OUTPUT>",
+    ],
+)
+async def test_a_bad_or_incomplete_knowledgebase_answer_records_and_closes_nothing(kb: str) -> None:
+    client = _SeqClient(
+        [
+            (
+                "GET",
+                "/vm/detection/",
+                [_TextResp(200, _qualys_page(_qualys_host("1001", _qualys_detection("376543"))))],
+            ),
+            ("GET", "/knowledge_base/vuln/", [_TextResp(200, kb)]),
+        ]
+    )
+    read = await ctem_scanner_findings.read_qualys(QUALYS_TOKEN, client=client)
+    assert read.error and read.findings == {}
 
 
 def test_a_qualys_error_or_an_entity_payload_is_refused() -> None:
@@ -438,8 +471,45 @@ async def test_the_rapid7_read_follows_the_cursor_then_reads_the_cves_of_each_vu
     assert client.params[0]["includeSame"] == "true" and client.params[1]["cursor"] == "c2"
     assert (
         client.bodies[2]["vulnerability"]
-        == "vulnerability.id IN ['apache-log4j-core-cve-2021-44228', 'tls-weak-cipher']"
+        == "vulnerability.vulnKey IN ['apache-log4j-core-cve-2021-44228', 'tls-weak-cipher']"
     )
+
+
+@pytest.mark.parametrize(
+    "definitions",
+    [
+        {"data": [{"id": "apache-log4j-core-cve-2021-44228", "title": "Log4j", "cves": ["CVE-2021-44228"]}]},
+        {"data": [], "metadata": {}},
+        {"unexpected": True},
+    ],
+)
+async def test_an_incomplete_rapid7_definitions_answer_records_and_closes_nothing(definitions: dict[str, Any]) -> None:
+    client = _SeqClient(
+        [
+            (
+                "POST",
+                "/integration/assets",
+                [_Resp(200, {"data": [_r7_asset(new=[_r7_vuln(), _r7_vuln("tls-weak-cipher")])], "metadata": {}})],
+            ),
+            ("POST", "/integration/vulnerabilities", [_Resp(200, definitions)]),
+        ]
+    )
+    read = await ctem_scanner_findings.read_rapid7(R7_TOKEN, client=client)
+    assert "missing" in read.error and read.findings == {}
+
+
+async def test_a_rapid7_vulnerability_id_that_cannot_be_queried_records_and_closes_nothing() -> None:
+    client = _SeqClient(
+        [
+            (
+                "POST",
+                "/integration/assets",
+                [_Resp(200, {"data": [_r7_asset(new=[_r7_vuln("x' OR '1")])], "metadata": {}})],
+            )
+        ]
+    )
+    read = await ctem_scanner_findings.read_rapid7(R7_TOKEN, client=client)
+    assert read.error and read.findings == {}
 
 
 async def test_a_failed_rapid7_page_records_and_closes_nothing() -> None:
