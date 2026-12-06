@@ -8,8 +8,9 @@ dataset version, on one runner, in the trainer image that runner installed; the
 runner relays the trainer's events, which land as ``training_job_metrics``
 rows and the job's live summary columns.
 
-Jobs are an Evaluation-module entity, administrators only, as evaluations are:
-not shareable, so no visibility column set (``dev-docs/training.md`` > Access).
+Jobs are an Evaluation-module entity, administrators only, as evaluations are,
+with the three-tier visibility column set: sharing decides which
+administrators' Training page lists a job (``dev-docs/training.md`` > Access).
 """
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ from sqlalchemy.dialects.postgresql import JSON, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
+from app.models.visibility import VisibilityColumns
 
 # ── Vocabularies (single source of truth) ───────────────────────────────────
 
@@ -67,7 +69,7 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
-class TrainingJob(Base):
+class TrainingJob(VisibilityColumns, Base):
     __tablename__ = "training_jobs"
     __table_args__ = (
         Index("ix_training_jobs_status", "status"),

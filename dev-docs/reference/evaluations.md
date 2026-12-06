@@ -208,6 +208,7 @@ Admin = `require_admin`; +AI = `require_ai_enabled`; +EE = `require_agentic_ai` 
 | List, detail | `GET ""` (`agent_id`, `scope`; three-tier, `scope=all` for every row), `GET /{id}` | Admin |
 | Create | `POST ""` | Admin +EE |
 | Update, delete, copy | `PUT /{id}`, `DELETE /{id}`, `POST /{id}/copy` | Admin +AI |
+| Transfer (below, Sharing and ownership) | `POST /{id}/transfer` | Admin +AI |
 | Export | `GET /{id}/export` | Admin |
 | Import | `POST /import` | Admin +AI |
 | Family catalogue | `GET /families`: `[{id, label, description, metric_keys, structured_output, extractor_output_kinds}]`; open to any user, the flag still applies | User |
@@ -234,8 +235,19 @@ A placebo comparison's run is refused by `trigger-from-runs`, `replay`, `resume-
 |---|---|---|
 | No AI gate | `GET ""` (`family` also keeps family-less datasets), `GET /{id}`, `GET /{id}/versions[/{n}]`, `GET /for-evaluation/{evaluation_id}`, `GET /{id}/export`, `GET /hf-splits`, `GET /hf-preview`, `GET /github-tree`, `GET /github-file`, `DELETE /entries/{entry_id}/files/{file_id}` | Admin |
 | Create | `POST ""` | Admin +EE |
-| AI gate | `PUT`/`DELETE /{id}`, `GET /{id}/seed-ground-truth` (a preview), entries (`POST /{id}/entries`, `PUT`/`DELETE /entries/{entry_id}`, `POST /entries/{entry_id}/upload`), `POST`/`DELETE /{id}/link/{evaluation_id}` (409 on a family conflict) | Admin +AI |
+| AI gate | `PUT`/`DELETE /{id}`, `POST /{id}/transfer` (below, Sharing and ownership), `GET /{id}/seed-ground-truth` (a preview), entries (`POST /{id}/entries`, `PUT`/`DELETE /entries/{entry_id}`, `POST /entries/{entry_id}/upload`), `POST`/`DELETE /{id}/link/{evaluation_id}` (409 on a family conflict) | Admin +AI |
 | Import | `POST /import` (ZIP ≤ 500 MB, ≤ 2 GB declared uncompressed), `POST /hf-import` (≤ 500,000 rows, SSE progress), `POST /github-preview`, `POST /github-import` (a sandboxed conversion script, §2) | Admin +AI |
+
+### Sharing and ownership
+
+Evaluations, datasets and training jobs (§15) carry the visibility column set; the module stays administrators only, so sharing decides which administrators' lists show a row (the list routes read the three tiers, `scope=all` every row) and records the tier asked; every administrator manages every row (`can_manage`).
+
+- Sharing and company-managed travel through the entity's own update route alone (`PUT /evaluations/{id}`, `PUT /datasets/{id}`, `PATCH /evaluation-training/jobs/{id}`): the detail pages' **Share** dialog (`components/evaluation/evaluation-ownership-actions.tsx`, on `EntityShareDialog`) sends only those fields. The toggle sweeps no reference (`agent_field=None`). A built-in dataset is made company-managed again by the startup seed (§1).
+- `POST /{id}/transfer` (`OwnerTransferRequest` `{user_id, keep_access}`, strict; `services/evaluation/ownership.py`, on `helpers.apply_owner_transfer` and `keep_former_owner_access`): the new owner must be an active administrator (422, `NEW_OWNER_NOT_ADMIN`; 404 unknown, 400 deactivated, 422 malformed); `keep_access` leaves the former owner a `config` grant and a grant naming the new owner is dropped; audited `transfer_ownership`; answers `OwnerTransferResponse` (`transferred` false when they already owned it).
+- An evaluation: its runs act as its owner (§8 launch refusals), so the new owner must see every agent and flow it links (422, `hidden_subjects`, nothing kept); models their providers do not serve come back in `unavailable_model_ids`. A built-in one changes hands, the seed then leaves it alone.
+- A dataset: refused (403) for a built-in (`slug`, the seed sets its owner at every startup) and one Platform Health built (`concierge_built`, owned by no one); served as `can_transfer` false (`datasets.dataset_transfer_refusal`). `is_read_only` does not lock it.
+- A training job: transferred at any status; its runner, plan and split stay.
+- Served `can_transfer` on the evaluation and dataset responses and on a training job.
 
 ### Request bodies
 

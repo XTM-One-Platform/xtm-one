@@ -132,9 +132,17 @@ def _iso(value: datetime | None) -> str | None:
 def serialize_job(job: TrainingJob, *, runner: Runner | None = None, dataset_name: str | None = None) -> dict[str, Any]:
     return {
         "id": str(job.id),
+        "user_id": str(job.user_id) if job.user_id else None,
         "name": job.name,
         "description": job.description,
         "status": job.status,
+        # Three-tier visibility (``dev-docs/training.md`` > Access).
+        "is_company_managed": bool(job.is_company_managed),
+        "shared_group_ids": job.shared_group_ids or [],
+        "shared_group_permissions": job.shared_group_permissions,
+        "shared_user_ids": job.shared_user_ids or [],
+        "shared_user_permissions": job.shared_user_permissions,
+        "access_restricted": bool(job.access_restricted),
         "method": job.method,
         "base_model": job.base_model,
         "adapter": job.adapter,

@@ -31,12 +31,24 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_runner, require_admin, require_agentic_ai
+from app.api.deps import get_current_runner, require_admin, require_agentic_ai, require_ai_enabled
+from app.api.v1.helpers import (
+    ENTITY_LIST_SCOPE_DESCRIPTION,
+    EntityListScope,
+    apply_group_share_fields,
+    apply_user_share_fields,
+    can_manage,
+    get_user_group_ids,
+    handle_company_managed_toggle,
+    list_scope_admin_bypass,
+    user_visible_query,
+    wants_access_restriction,
+)
 from app.core.config import settings
 from app.core.database import get_db
 from app.models.dataset import Dataset
@@ -44,6 +56,12 @@ from app.models.runner import Runner
 from app.models.training import TrainingComponent, TrainingJob, TrainingJobMetric
 from app.models.user import User
 from app.services.audit import log_audit
+from app.services.evaluation.ownership import (
+    OwnerTransferRequest,
+    OwnerTransferResponse,
+    transfer_evaluation_module_entity,
+    transfer_response,
+)
 from app.services.evaluation.training import component as components
 from app.services.evaluation.training import held_out, trajectories
 from app.services.evaluation.training import jobs as job_service
@@ -115,6 +133,13 @@ class TrainingJobUpdate(BaseModel):
     priority: str | None = None
     planned_start_at: str | None = None
     acceptance_verdict: str | None = None
+    # Sharing (``dev-docs/training.md`` > Access): an omitted field is kept.
+    is_company_managed: bool | None = None
+    shared_group_ids: list[str] | None = None
+    shared_group_permissions: dict[str, str] | None = None
+    shared_user_ids: list[str] | None = None
+    shared_user_permissions: dict[str, str] | None = None
+    access_restricted: bool | None = None
 
 
 class ComponentUpdate(BaseModel):
@@ -164,11 +189,17 @@ async def _job(db: AsyncSession, job_id: uuid.UUID, *, lock: bool = False) -> Tr
     return job
 
 
-async def _serialize(db: AsyncSession, job: TrainingJob) -> dict[str, Any]:
+async def _serialize(db: AsyncSession, job: TrainingJob, user: User) -> dict[str, Any]:
     runner = await db.get(Runner, job.runner_id) if job.runner_id else None
     dataset_name = await db.scalar(select(Dataset.name).where(Dataset.id == job.dataset_id)) if job.dataset_id else None
+    owner = await db.get(User, job.user_id) if job.user_id else None
+    managed = can_manage(user, job)
     return {
         **job_service.serialize_job(job, runner=runner, dataset_name=dataset_name),
+        "owner_name": (owner.full_name or owner.email) if owner else None,
+        "can_manage": managed,
+        # The transfer route takes whoever manages the job: administrators, as the module.
+        "can_transfer": managed,
         "held_out_scoring": await held_out.summary(db, job),
     }
 
@@ -189,9 +220,18 @@ def _require_runners() -> None:
 
 
 @router.get("/jobs")
-async def list_jobs(user: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
-    jobs = (await db.execute(select(TrainingJob).order_by(TrainingJob.created_at.desc()).limit(500))).scalars().all()
-    return [await _serialize(db, job) for job in jobs]
+async def list_jobs(
+    scope: EntityListScope = Query("visible", description=ENTITY_LIST_SCOPE_DESCRIPTION),
+    user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """The caller's own jobs, those shared with them and the company-managed ones; ``scope=all`` every job."""
+    user_group_ids = await get_user_group_ids(db, user.id)
+    query = user_visible_query(
+        TrainingJob, user.id, user_group_ids, is_admin=list_scope_admin_bypass(scope, user)
+    )
+    jobs = (await db.execute(query.order_by(TrainingJob.created_at.desc()).limit(500))).scalars().all()
+    return [await _serialize(db, job, user) for job in jobs]
 
 
 @router.get("/plan")
@@ -228,7 +268,7 @@ async def create_job(body: TrainingJobCreate, user: User = Depends(require_admin
     await db.commit()
     await db.refresh(job)
     await training_plan.publish(training_plan.EVENT_PLANNED, job)
-    return await _serialize(db, job)
+    return await _serialize(db, job, user)
 
 
 @router.get("/jobs/{job_id}")
@@ -239,7 +279,7 @@ async def get_job(job_id: uuid.UUID, user: User = Depends(require_admin), db: As
     await db.commit()
     await db.refresh(job)
     await training_plan.announce_status(job, previous)
-    return await _serialize(db, job)
+    return await _serialize(db, job, user)
 
 
 @router.get("/jobs/{job_id}/plan")
@@ -289,13 +329,51 @@ async def update_job(
         job_service.apply_plan(job, {k: getattr(body, k) for k in fields & job_service.PLAN_FIELDS})
     except job_service.TrainingJobInvalidError as exc:
         raise _bad_request(exc) from exc
+    # Sharing: groups, then the company-managed toggle (no agent binds a job),
+    # then the per-user grants, which read it (``access_restricted``).
+    await apply_group_share_fields(db, job, body, partial=True)
+    await handle_company_managed_toggle(
+        db,
+        user,
+        job,
+        body.is_company_managed,
+        agent_field=None,
+        keep_grants=wants_access_restriction(body, job),
+    )
+    await apply_user_share_fields(db, job, body, partial=True)
     await log_audit(
         db, user=user, action="update", entity_type="training_job", entity_id=str(job.id),
         entity_name=job.name, summary=f"Updated training job '{job.name}'",
     )
     await db.commit()
     await db.refresh(job)
-    return await _serialize(db, job)
+    return await _serialize(db, job, user)
+
+
+@router.post("/jobs/{job_id}/transfer", response_model=OwnerTransferResponse)
+async def transfer_job(
+    job_id: uuid.UUID,
+    body: OwnerTransferRequest,
+    request: Request,
+    user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    _ai_gate: None = Depends(require_ai_enabled),
+):
+    """Give a job to another active administrator (``services/evaluation/ownership.py``), whatever its status.
+
+    Behind the AI gate, as the evaluation and dataset transfers."""
+    job = await _job(db, job_id, lock=True)
+    transferred = await transfer_evaluation_module_entity(
+        db,
+        actor=user,
+        entity=job,
+        entity_type="training_job",
+        new_owner_id=body.user_id,
+        keep_access=body.keep_access,
+        request=request,
+    )
+    await db.commit()
+    return await transfer_response(db, job, transferred=transferred, keep_access=body.keep_access)
 
 
 @router.delete("/jobs/{job_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -331,7 +409,7 @@ async def start_job(job_id: uuid.UUID, user: User = Depends(require_admin), db: 
     await db.commit()
     await db.refresh(job)
     await training_plan.announce_status(job, previous)
-    return await _serialize(db, job)
+    return await _serialize(db, job, user)
 
 
 @router.post("/jobs/{job_id}/cancel")
@@ -349,7 +427,7 @@ async def cancel_job(job_id: uuid.UUID, user: User = Depends(require_admin), db:
     await db.commit()
     await db.refresh(job)
     await training_plan.announce_status(job, previous)
-    return await _serialize(db, job)
+    return await _serialize(db, job, user)
 
 
 @router.post("/jobs/{job_id}/deliver")
@@ -372,7 +450,7 @@ async def deliver_job(
     await db.commit()
     await db.refresh(job)
     await training_plan.publish(training_plan.EVENT_DELIVERED, job)
-    return await _serialize(db, job)
+    return await _serialize(db, job, user)
 
 
 @router.post("/jobs/{job_id}/duplicate", status_code=status.HTTP_201_CREATED)
@@ -391,7 +469,7 @@ async def duplicate_job(job_id: uuid.UUID, user: User = Depends(require_admin), 
     await db.commit()
     await db.refresh(copy)
     await training_plan.publish(training_plan.EVENT_PLANNED, copy)
-    return await _serialize(db, copy)
+    return await _serialize(db, copy, user)
 
 
 @router.get("/evaluations")
