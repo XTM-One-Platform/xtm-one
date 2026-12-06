@@ -23296,7 +23296,7 @@
   "The Wiz resource types read as assets: virtual machines, containers, container images, Kubernetes clusters, serverless functions, buckets and databases.": "資産として読み込む Wiz のリソースの種類: 仮想マシン、コンテナー、コンテナーイメージ、Kubernetes クラスター、サーバーレス関数、バケット、データベース。",
   "Only resources on these clouds. Empty: every cloud.": "これらのクラウド上のリソースのみ。空の場合: すべてのクラウド。",
   "The cloud platform Wiz gives the resource, such as AWS, Azure or GCP.": "Wiz がリソースに付けるクラウドプラットフォーム (AWS、Azure、GCP など)。",
-  "Only resources of these cloud accounts, separated by commas. Empty: every account Wiz scans.": "これらのクラウドアカウントのリソースのみ (カンマ区切り)。空の場合: Wiz がスキャンするすべてのアカウント。",
+  "Only resources of these cloud accounts. Press Enter after each one. Empty: every account Wiz scans.": "これらのクラウドアカウントのリソースのみ。1 件ごとに Enter キーを押します。空の場合: Wiz がスキャンするすべてのアカウント。",
   "The AWS account, Azure subscription or GCP project ID, as Wiz names it.": "Wiz が示す AWS アカウント、Azure サブスクリプション、または GCP プロジェクトの ID。",
   "Only resources of this Wiz project. Empty: every project the service account sees.": "この Wiz プロジェクトのリソースのみ。空の場合: サービスアカウントが参照できるすべてのプロジェクト。",
   "The ID of a Wiz project, from its URL in Wiz.": "Wiz での URL から取得した Wiz プロジェクトの ID。",
@@ -23312,7 +23312,7 @@
   "EKS clusters": "EKS クラスター",
   "S3 buckets": "S3 バケット",
   "The AWS resources read as assets: EC2 instances, RDS databases, load balancers, Lambda functions, EKS clusters and S3 buckets.": "資産として読み込む AWS リソース: EC2 インスタンス、RDS データベース、ロードバランサー、Lambda 関数、EKS クラスター、S3 バケット。",
-  "Only these regions, separated by commas. Empty: the integration's region.": "これらのリージョンのみ(カンマ区切り)。空欄: 連携のリージョン。",
+  "Only these regions. Press Enter after each one. Empty: the integration's region.": "これらのリージョンのみ。1 件ごとに Enter キーを押します。空欄: 連携のリージョン。",
   "AWS region codes, such as eu-west-1. S3 buckets are listed once for the whole account.": "eu-west-1 などの AWS リージョンコード。S3 バケットはアカウント全体で一度だけ一覧表示されます。",
   "The AWS service: EC2 instance, RDS database, load balancer, Lambda function, EKS cluster or S3 bucket": "AWS サービス: EC2 インスタンス、RDS データベース、ロードバランサー、Lambda 関数、EKS クラスター、または S3 バケット",
   "Internet-facing when the instance has a public IP, the database is publicly accessible or the load balancer is internet-facing": "インスタンスにパブリック IP がある、データベースがパブリックにアクセス可能、またはロードバランサーがインターネット向けの場合はインターネット公開",
@@ -23331,7 +23331,7 @@
   "AKS clusters": "AKS クラスター",
   "Storage accounts": "ストレージ アカウント",
   "The Azure resources read as assets: virtual machines, databases, load balancers, App Service and Function apps, AKS clusters and storage accounts.": "資産として読み取る Azure リソース: 仮想マシン、データベース、ロードバランサー、App Service アプリと関数アプリ、AKS クラスター、ストレージ アカウント。",
-  "Only these subscription IDs, separated by commas. Empty: every subscription the app registration reads.": "これらのサブスクリプション ID のみ (カンマ区切り)。空: アプリ登録が読み取れるすべてのサブスクリプション。",
+  "Only these subscription IDs. Press Enter after each one. Empty: every subscription the app registration reads.": "これらのサブスクリプション ID のみ。1 件ごとに Enter キーを押します。空: アプリ登録が読み取れるすべてのサブスクリプション。",
   "The Azure subscription IDs, from the Subscriptions page of the Azure portal.": "Azure portal の [サブスクリプション] ページにある Azure サブスクリプション ID。",
   "The Azure resource type: virtual machine, database, load balancer, App Service or Function app, AKS cluster or storage account": "Azure リソースの種類: 仮想マシン、データベース、ロードバランサー、App Service アプリまたは関数アプリ、AKS クラスター、ストレージ アカウント",
   "Internet-facing when the load balancer has a public front end or the app answers publicly; no when public network access is disabled": "ロードバランサーにパブリック フロントエンドがあるか、アプリが公開で応答する場合はインターネット公開。パブリック ネットワーク アクセスが無効な場合は非公開",
@@ -23354,5 +23354,8 @@
   "The Cloud SQL engine with its version": "Cloud SQL のエンジンとそのバージョン",
   "The Google Cloud resources read as assets: Compute Engine instances, Cloud SQL instances, GKE clusters, Cloud Run services, Cloud Functions, load balancer forwarding rules and Cloud Storage buckets.": "アセットとして読み取る Google Cloud リソース: Compute Engine インスタンス、Cloud SQL インスタンス、GKE クラスター、Cloud Run サービス、Cloud Functions、ロードバランサーの転送ルール、Cloud Storage バケット。",
   "A Cloud Asset Inventory query, for example labels.env:prod. Empty: every resource of the integration's scope.": "Cloud Asset Inventory のクエリ (例: labels.env:prod)。空の場合: インテグレーションのスコープ内のすべてのリソース。",
-  "The query syntax of Cloud Asset Inventory search, applied on top of the resource types.": "Cloud Asset Inventory 検索のクエリ構文。リソースタイプに加えて適用されます。"
+  "The query syntax of Cloud Asset Inventory search, applied on top of the resource types.": "Cloud Asset Inventory 検索のクエリ構文。リソースタイプに加えて適用されます。",
+  "The first name runZero found, else the first IP address": "runZero が見つけた最初の名前、なければ最初の IP アドレス",
+  "The runZero asset type: server, desktop, laptop, virtual machine, network device, printer, camera or OT device": "runZero の資産タイプ: サーバー、デスクトップ、ノート PC、仮想マシン、ネットワーク機器、プリンター、カメラ、OT 機器",
+  "The runZero type, the site and the asset's runZero tags": "runZero のタイプ、サイト、資産の runZero タグ"
 }

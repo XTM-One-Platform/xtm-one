@@ -23296,7 +23296,7 @@
   "The Wiz resource types read as assets: virtual machines, containers, container images, Kubernetes clusters, serverless functions, buckets and databases.": "Les types de ressource Wiz lus comme actifs : machines virtuelles, conteneurs, images de conteneur, clusters Kubernetes, fonctions serverless, buckets et bases de données.",
   "Only resources on these clouds. Empty: every cloud.": "Uniquement les ressources de ces clouds. Vide : tous les clouds.",
   "The cloud platform Wiz gives the resource, such as AWS, Azure or GCP.": "La plateforme cloud que Wiz donne à la ressource, comme AWS, Azure ou GCP.",
-  "Only resources of these cloud accounts, separated by commas. Empty: every account Wiz scans.": "Uniquement les ressources de ces comptes cloud, séparés par des virgules. Vide : tous les comptes analysés par Wiz.",
+  "Only resources of these cloud accounts. Press Enter after each one. Empty: every account Wiz scans.": "Uniquement les ressources de ces comptes cloud. Appuyez sur Entrée après chacun. Vide : tous les comptes analysés par Wiz.",
   "The AWS account, Azure subscription or GCP project ID, as Wiz names it.": "L'ID du compte AWS, de l'abonnement Azure ou du projet GCP, tel que Wiz le nomme.",
   "Only resources of this Wiz project. Empty: every project the service account sees.": "Uniquement les ressources de ce projet Wiz. Vide : tous les projets visibles par le compte de service.",
   "The ID of a Wiz project, from its URL in Wiz.": "L'ID d'un projet Wiz, tiré de son URL dans Wiz.",
@@ -23312,7 +23312,7 @@
   "EKS clusters": "Clusters EKS",
   "S3 buckets": "Buckets S3",
   "The AWS resources read as assets: EC2 instances, RDS databases, load balancers, Lambda functions, EKS clusters and S3 buckets.": "Les ressources AWS lues comme actifs : instances EC2, bases de données RDS, répartiteurs de charge, fonctions Lambda, clusters EKS et buckets S3.",
-  "Only these regions, separated by commas. Empty: the integration's region.": "Uniquement ces régions, séparées par des virgules. Vide : la région de l'intégration.",
+  "Only these regions. Press Enter after each one. Empty: the integration's region.": "Uniquement ces régions. Appuyez sur Entrée après chacune. Vide : la région de l'intégration.",
   "AWS region codes, such as eu-west-1. S3 buckets are listed once for the whole account.": "Codes de région AWS, comme eu-west-1. Les buckets S3 sont listés une fois pour tout le compte.",
   "The AWS service: EC2 instance, RDS database, load balancer, Lambda function, EKS cluster or S3 bucket": "Le service AWS : instance EC2, base de données RDS, répartiteur de charge, fonction Lambda, cluster EKS ou bucket S3",
   "Internet-facing when the instance has a public IP, the database is publicly accessible or the load balancer is internet-facing": "Exposé sur Internet quand l'instance a une IP publique, que la base est accessible publiquement ou que le répartiteur de charge est exposé sur Internet",
@@ -23331,7 +23331,7 @@
   "AKS clusters": "Clusters AKS",
   "Storage accounts": "Comptes de stockage",
   "The Azure resources read as assets: virtual machines, databases, load balancers, App Service and Function apps, AKS clusters and storage accounts.": "Les ressources Azure lues comme actifs : machines virtuelles, bases de données, équilibreurs de charge, applications App Service et de fonctions, clusters AKS et comptes de stockage.",
-  "Only these subscription IDs, separated by commas. Empty: every subscription the app registration reads.": "Uniquement ces ID d'abonnement, séparés par des virgules. Vide : chaque abonnement que l'inscription d'application lit.",
+  "Only these subscription IDs. Press Enter after each one. Empty: every subscription the app registration reads.": "Uniquement ces ID d'abonnement. Appuyez sur Entrée après chacun. Vide : chaque abonnement que l'inscription d'application lit.",
   "The Azure subscription IDs, from the Subscriptions page of the Azure portal.": "Les ID d'abonnement Azure, depuis la page Abonnements du portail Azure.",
   "The Azure resource type: virtual machine, database, load balancer, App Service or Function app, AKS cluster or storage account": "Le type de ressource Azure : machine virtuelle, base de données, équilibreur de charge, application App Service ou de fonctions, cluster AKS ou compte de stockage",
   "Internet-facing when the load balancer has a public front end or the app answers publicly; no when public network access is disabled": "Exposé à Internet quand l'équilibreur de charge a un frontal public ou que l'application répond publiquement ; non quand l'accès réseau public est désactivé",
@@ -23354,5 +23354,8 @@
   "The Cloud SQL engine with its version": "Le moteur Cloud SQL avec sa version",
   "The Google Cloud resources read as assets: Compute Engine instances, Cloud SQL instances, GKE clusters, Cloud Run services, Cloud Functions, load balancer forwarding rules and Cloud Storage buckets.": "Les ressources Google Cloud lues comme actifs : instances Compute Engine, instances Cloud SQL, clusters GKE, services Cloud Run, Cloud Functions, règles de transfert des équilibreurs de charge et buckets Cloud Storage.",
   "A Cloud Asset Inventory query, for example labels.env:prod. Empty: every resource of the integration's scope.": "Une requête Cloud Asset Inventory, par exemple labels.env:prod. Vide : toutes les ressources du périmètre de l’intégration.",
-  "The query syntax of Cloud Asset Inventory search, applied on top of the resource types.": "La syntaxe de recherche de Cloud Asset Inventory, appliquée en plus des types de ressource."
+  "The query syntax of Cloud Asset Inventory search, applied on top of the resource types.": "La syntaxe de recherche de Cloud Asset Inventory, appliquée en plus des types de ressource.",
+  "The first name runZero found, else the first IP address": "Le premier nom trouvé par runZero, sinon la première adresse IP",
+  "The runZero asset type: server, desktop, laptop, virtual machine, network device, printer, camera or OT device": "Le type d’actif runZero : serveur, poste de travail, portable, machine virtuelle, équipement réseau, imprimante, caméra ou équipement OT",
+  "The runZero type, the site and the asset's runZero tags": "Le type runZero, le site et les étiquettes runZero de l’actif"
 }
