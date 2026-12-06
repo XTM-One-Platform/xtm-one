@@ -321,6 +321,23 @@ closes nothing. It is the source `snyk:sync` of path 3, off by default (#2436:
 new, it mirrors no default-on source), one integration taken off it per #2736;
 never on copilot. Read-only: nothing is written to Snyk.
 
+A Prisma Cloud open alert (#3929, `ctem_prisma_alerts`): a detached read every
+6 hours (background pass `prisma cloud alerts`) of each connected Prisma Cloud
+integration: the cloud accounts the key reaches (`GET /cloud/name`), then the
+open alerts of every age (`POST /v2/alert`, time range `to_now` / `EPOCH`) of
+the policy type each included source reads, mirroring the Wiz model of #3925:
+a `network` policy alert is a path 5 signal (`new_exposure`, lens `outside`),
+a `config` policy alert a path 3 signal (`code_flaw`, lens `inside`), both on
+subject `asset` (the resource name; key `<path>|<cloud account id>:<alert id>`)
+through the shared sync recorder, with the policy, severity, resource type,
+cloud, account and region in the evidence, and the resource id, RRN and name in
+`evidence.assets`. An alert a cloud account read whole no longer lists
+(resolved, dismissed or snoozed) closes its case members, a clean account
+included; a read that fails or passes 20 pages records and closes nothing. They
+are the sources `prisma_cloud:sync` of paths 5 and 3, off by default (#2436:
+new, they mirror no default-on source), one integration taken off them per
+#2736; never on copilot. Read-only: nothing is written to Prisma Cloud.
+
 A repository dependency known vulnerable in OpenCTI (#1331, slice 4,
 `ctem_dependency_matches`): after a GitHub or GitLab sync is saved, each
 repository's components that carry a PURL and a known version are looked up in

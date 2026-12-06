@@ -299,6 +299,10 @@ PRIVATE_RESOLVERS: dict[str, set[str]] = {
         # drawer keeps on (snyk:sync), for its owner (integration.user_id); the token only
         # reads the orgs, projects and open issues (read-only REST).
         "services/ctem_snyk_issues.py",
+        # CTEM Prisma Cloud alerts pass (#3929): each connected Prisma Cloud integration the signal
+        # sources drawer keeps on (prisma_cloud:sync), for its owner (integration.user_id); the
+        # token only logs in and reads the open network and config policy alerts (read-only).
+        "services/ctem_prisma_alerts.py",
         # CTEM-26 reachability assertions (#1164): the OpenAEV integration a verified
         # delivery came through, for its owner (integration.user_id); the token only
         # reads the delivered scenario's assertion flag (stamp_reachability_assertion).

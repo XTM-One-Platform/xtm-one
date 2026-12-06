@@ -22201,6 +22201,8 @@
   "The Defender asset sync reads a vulnerability on one of your devices": "La sincronización de activos de Defender lee una vulnerabilidad en uno de sus dispositivos",
   "The runZero asset sync finds an asset that no other inventory source knows": "La sincronización de activos de runZero encuentra un activo que ninguna otra fuente del inventario conoce",
   "The Okta risk read finds an identity Okta rates at risk": "La lectura de riesgos de Okta encuentra una identidad que Okta considera en riesgo",
+  "The Prisma Cloud alerts read finds an open configuration policy alert on a cloud resource": "La lectura de alertas de Prisma Cloud encuentra una alerta de política de configuración abierta en un recurso en la nube",
+  "The Prisma Cloud alerts read finds an open network policy alert on a cloud resource": "La lectura de alertas de Prisma Cloud encuentra una alerta de política de red abierta en un recurso en la nube",
   "The Snyk issues read finds an open dependency vulnerability or code issue": "La lectura de problemas de Snyk encuentra una vulnerabilidad de dependencia o un problema de código sin resolver",
   "The Tenable scanner sync reads a vulnerability on one of your scanned assets": "La sincronización del escáner Tenable lee una vulnerabilidad en uno de sus activos analizados",
   "The Qualys scanner sync reads a vulnerability on one of your scanned hosts": "La sincronización del escáner Qualys lee una vulnerabilidad en uno de sus hosts analizados",

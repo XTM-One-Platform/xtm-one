@@ -238,6 +238,13 @@ PATH_SOURCES: dict[str, tuple[Source, ...]] = {
             "The Snyk issues read finds an open dependency vulnerability or code issue",
             default_on=False,
         ),
+        # #3929: new after #2436 and mirrors no default-on source: off until an administrator includes it.
+        Source(
+            "prisma_cloud",
+            "sync",
+            "The Prisma Cloud alerts read finds an open configuration policy alert on a cloud resource",
+            default_on=False,
+        ),
     ),
     "proven_exploitable": (
         Source("openaev", "listener", "A finished simulation reached a high or very high criticality asset"),
@@ -257,6 +264,13 @@ PATH_SOURCES: dict[str, tuple[Source, ...]] = {
             "listener",
             "A Wiz automation rule reports a cloud resource exposed to the internet",
             name="exposure",
+            default_on=False,
+        ),
+        # #3929: new after #2436 and mirrors no default-on source: off until an administrator includes it.
+        Source(
+            "prisma_cloud",
+            "sync",
+            "The Prisma Cloud alerts read finds an open network policy alert on a cloud resource",
             default_on=False,
         ),
         *(

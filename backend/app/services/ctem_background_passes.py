@@ -302,6 +302,16 @@ async def _snyk_issues(deadline: float) -> None:
         logger.info("CTEM Snyk issues sync started")
 
 
+async def _prisma_alerts(deadline: float) -> None:
+    """#3929: the 6-hourly Prisma Cloud open alerts read, started detached, off until included."""
+    from app.services import ctem_prisma_alerts
+
+    if await _paused():
+        return
+    if await ctem_prisma_alerts.scheduled_pass(deadline):
+        logger.info("CTEM Prisma Cloud alerts sync started")
+
+
 #: The passes, in the order the tick ran them before #2774 (#2821: the refused-signal replay first).
 PASSES: tuple[tuple[str, Pass], ...] = (
     ("refused-signal replay", _refused_signal_replay),
@@ -320,6 +330,7 @@ PASSES: tuple[tuple[str, Pass], ...] = (
     ("scanner sync", _scanner_sync),
     ("okta risk events", _okta_risk),
     ("snyk issues", _snyk_issues),
+    ("prisma cloud alerts", _prisma_alerts),
 )
 
 
