@@ -22194,6 +22194,8 @@
   "The Defender asset sync reads a vulnerability on one of your devices": "Defender の資産同期がデバイスの脆弱性を読み取る",
   "The runZero asset sync finds an asset that no other inventory source knows": "runZero の資産同期が、他のインベントリソースが把握していない資産を検出する",
   "The Tenable scanner sync reads a vulnerability on one of your scanned assets": "Tenable スキャナーの同期がスキャン済み資産の脆弱性を読み取る",
+  "The Qualys scanner sync reads a vulnerability on one of your scanned hosts": "Qualys スキャナーの同期がスキャン済みホストの脆弱性を読み取る",
+  "The Rapid7 InsightVM sync reads a vulnerability on one of your scanned assets": "Rapid7 InsightVM の同期がスキャン済み資産の脆弱性を読み取る",
   "Open the notifier in {platform}": "{platform} で通知先を開く",
   "Open the triggers in {platform}": "{platform} でトリガーを開く",
   "Open the playbook in {platform}": "{platform} でプレイブックを開く",
