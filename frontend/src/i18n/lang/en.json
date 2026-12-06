@@ -23354,5 +23354,21 @@
   "The Cloud SQL engine with its version": "The Cloud SQL engine with its version",
   "The Google Cloud resources read as assets: Compute Engine instances, Cloud SQL instances, GKE clusters, Cloud Run services, Cloud Functions, load balancer forwarding rules and Cloud Storage buckets.": "The Google Cloud resources read as assets: Compute Engine instances, Cloud SQL instances, GKE clusters, Cloud Run services, Cloud Functions, load balancer forwarding rules and Cloud Storage buckets.",
   "A Cloud Asset Inventory query, for example labels.env:prod. Empty: every resource of the integration's scope.": "A Cloud Asset Inventory query, for example labels.env:prod. Empty: every resource of the integration's scope.",
-  "The query syntax of Cloud Asset Inventory search, applied on top of the resource types.": "The query syntax of Cloud Asset Inventory search, applied on top of the resource types."
+  "The query syntax of Cloud Asset Inventory search, applied on top of the resource types.": "The query syntax of Cloud Asset Inventory search, applied on top of the resource types.",
+  "Post-quantum compliance": "Post-quantum compliance",
+  "Each dated requirement against the TLS endpoints the readiness pass read: a requirement is at risk when open debt remains within a year of its deadline": "Each dated requirement against the TLS endpoints the readiness pass read: a requirement is at risk when open debt remains within a year of its deadline",
+  "Export evidence": "Export evidence",
+  "Evidence exported": "Evidence exported",
+  "The post-quantum compliance could not be read": "The post-quantum compliance could not be read",
+  "No TLS endpoint read yet: the requirements are judged after the first post-quantum readiness pass": "No TLS endpoint read yet: the requirements are judged after the first post-quantum readiness pass",
+  "Requirement": "Requirement",
+  "Open endpoints": "Open endpoints",
+  "Migrating": "Migrating",
+  "Partial: read again on the next pass": "Partial: read again on the next pass",
+  "None open": "None open",
+  "{count, plural, one {# accepted} other {# accepted}}": "{count, plural, one {# accepted} other {# accepted}}",
+  "{count, plural, one {# day past the deadline} other {# days past the deadline}}": "{count, plural, one {# day past the deadline} other {# days past the deadline}}",
+  "{count, plural, =0 {Due today} one {# day left} other {# days left}}": "{count, plural, =0 {Due today} one {# day left} other {# days left}}",
+  "No requirement": "No requirement",
+  "Search requirement": "Search requirement"
 }
