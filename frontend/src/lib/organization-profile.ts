@@ -644,6 +644,7 @@ export const IMPORT_SOURCE_NAMES: Record<string, string> = {
   aws: "AWS",
   azure: "Microsoft Azure",
   gcp: "Google Cloud",
+  tenable: "Tenable",
 };
 
 /**
@@ -663,6 +664,7 @@ export const IMPORT_SOURCE_PROVIDER: Record<string, string> = {
   aws: "aws_security",
   azure: "azure_cloud",
   gcp: "gcp_cloud",
+  tenable: "tenable",
 };
 
 /**
@@ -718,6 +720,7 @@ export const IMPORT_SOURCE_CATEGORY: Record<string, ImportSourceCategory> = {
   aws: "cloud",
   azure: "cloud",
   gcp: "cloud",
+  tenable: "vulnerability",
 };
 
 /** The category of a source, "other" for one that declares none. */

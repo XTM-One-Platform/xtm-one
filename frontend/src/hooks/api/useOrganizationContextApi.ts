@@ -474,7 +474,8 @@ export type ImportSourceKey =
   | "wiz"
   | "aws"
   | "azure"
-  | "gcp";
+  | "gcp"
+  | "tenable";
 
 export interface ImportSourcesResponse {
   sections: {

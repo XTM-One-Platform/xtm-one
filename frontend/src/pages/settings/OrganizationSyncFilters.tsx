@@ -86,6 +86,8 @@ const FILTER_HELP = {
   // Google Cloud native resources (#3928).
   gcp_type: { helper: "Only these resource types. Empty: every type listed.", info: "The Google Cloud resources read as assets: Compute Engine instances, Cloud SQL instances, GKE clusters, Cloud Run services, Cloud Functions, load balancer forwarding rules and Cloud Storage buckets." },
   asset_query: { helper: "A Cloud Asset Inventory query, for example labels.env:prod. Empty: every resource of the integration's scope.", info: "The query syntax of Cloud Asset Inventory search, applied on top of the resource types." },
+  // Vulnerability scanner asset lists (#3928).
+  scan_coverage: { helper: "Only assets seen this way. Empty: every asset the scanner lists.", info: "Scanner agent: an agent of the scanner reports the asset. Credentialed scan: a scan logged in to it. Network scan only: found on the network, nothing installed on it." },
 } as const;
 
 /**
@@ -115,8 +117,24 @@ const WIZ_FILTER_HELP = {
   },
 } as const;
 
+/**
+ * The scanner words of the shared filters (#3928): a scanner lists the software its plugins found, and dates an asset
+ * by its last assessment.
+ * @i18n-keys
+ */
+const SCANNER_FILTER_HELP = {
+  skip_software: {
+    helper: "Off: the software the scanner found on each asset is read.",
+    info: "The installed software the scanner reports on each asset, with its version. On: assets only, faster.",
+  },
+  last_seen_days: { helper: "Only assets assessed in this window. Empty: any time.", info: "The last time the scanner assessed the asset, by an agent report or a scan." },
+} as const;
+
 /** Source -> the filters it words in its own way; any other filter keeps the shared help. */
-const SOURCE_FILTER_HELP: Partial<Record<ImportSourceKey, Partial<Record<FilterKey, { helper: string; info: string }>>>> = { wiz: WIZ_FILTER_HELP };
+const SOURCE_FILTER_HELP: Partial<Record<ImportSourceKey, Partial<Record<FilterKey, { helper: string; info: string }>>>> = {
+  wiz: WIZ_FILTER_HELP,
+  tenable: SCANNER_FILTER_HELP,
+};
 
 /** The filters read from the source as a list of values (a picker, never free text). */
 const PICKED: FilterKey[] = [
@@ -147,6 +165,7 @@ const PICKED: FilterKey[] = [
   "resource_type",
   "azure_type",
   "gcp_type",
+  "scan_coverage",
 ];
 
 /** The OpenCTI filters that need the System taxonomy (OpenCTI-Platform/opencti#19943). */

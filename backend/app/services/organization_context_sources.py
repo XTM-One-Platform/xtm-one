@@ -65,6 +65,7 @@ DISPLAY_NAMES: dict[str, str] = {
     "aws": "AWS",
     "azure": "Microsoft Azure",
     "gcp": "Google Cloud",
+    "tenable": "Tenable",
 }
 #: The kinds of source, in the order the table lists them.
 KINDS: tuple[str, ...] = ("platform", "agent", "csv", "api", "manual")

@@ -73,6 +73,7 @@ Source = Literal[
     "aws",
     "azure",
     "gcp",
+    "tenable",
 ]
 
 #: section -> the platforms that can feed it, in the order the dialog lists them.
@@ -91,10 +92,22 @@ SECTION_SOURCES: dict[str, tuple[str, ...]] = {
         "aws",
         "azure",
         "gcp",
+        "tenable",
     ),
     # #1556: Intune (Entra device groups), Tanium computer groups, Falcon host groups, ServiceNow services;
-    # #3925: Wiz projects; #3928: the AWS account, the Azure subscriptions, the Google Cloud projects.
-    "asset_groups": ("openaev", "intune", "tanium", "crowdstrike", "servicenow", "wiz", "aws", "azure", "gcp"),
+    # #3925: Wiz projects; #3928: the AWS account, the Azure subscriptions, the Google Cloud projects, Tenable tags.
+    "asset_groups": (
+        "openaev",
+        "intune",
+        "tanium",
+        "crowdstrike",
+        "servicenow",
+        "wiz",
+        "aws",
+        "azure",
+        "gcp",
+        "tenable",
+    ),
     "software": ("openaev",),
     "primary_assets": ("opencrq",),
     "pirs": ("opencti",),
@@ -142,6 +155,8 @@ SOURCE_FILTERS: dict[tuple[str, str], tuple[str, ...]] = {
     ("assets", "azure"): ("azure_type", "subscriptions"),
     # Google Cloud native resources (#3928): Cloud Asset Inventory under the integration's scope.
     ("assets", "gcp"): ("gcp_type", "asset_query"),
+    # Vulnerability scanner asset lists (#3928 S2): what the scanner sees, with or without its agent.
+    ("assets", "tenable"): ("scan_coverage", "last_seen_days", "skip_software"),
     ("asset_groups", "openaev"): ("tags", "search"),
     ("asset_groups", "intune"): ("search",),
     ("asset_groups", "tanium"): ("search",),
@@ -151,6 +166,7 @@ SOURCE_FILTERS: dict[tuple[str, str], tuple[str, ...]] = {
     ("asset_groups", "aws"): ("search",),
     ("asset_groups", "azure"): ("search",),
     ("asset_groups", "gcp"): ("search",),
+    ("asset_groups", "tenable"): ("search",),
     ("software", "openaev"): ("type",),
     # link_supporting_assets (#1591, on unless "false") is read by the link import, not by the preview;
     # listed so the add and edit dialogs of the Inventory source show its switch (#1754).
@@ -1119,6 +1135,15 @@ async def source_statuses(db: AsyncSession, *, user_id: uuid.UUID) -> dict[str, 
         logger.warning("Organization import: gcp status unreadable: %s", format_exception_message(exc))
         available, reason, code = False, "unreadable", ""
     statuses[gcp.GCP] = SourceStatus(source=gcp.GCP, available=available, reason=reason, reason_code=code)
+    from app.services import organization_context_scanners as scanners
+
+    for source in scanners.SOURCES:
+        try:
+            available, reason, code = await scanners.connection_status(db, str(user_id), source)
+        except Exception as exc:
+            logger.warning("Organization import: %s status unreadable: %s", source, format_exception_message(exc))
+            available, reason, code = False, "unreadable", ""
+        statuses[source] = SourceStatus(source=source, available=available, reason=reason, reason_code=code)
     return statuses
 
 
@@ -1579,6 +1604,28 @@ async def _read_gcp(db: AsyncSession, user_id: str, filters: dict[str, Any]) -> 
     return result
 
 
+async def _read_scanner(db: AsyncSession, user_id: str, source: str, filters: dict[str, Any]) -> ReadResult:
+    """The assets a vulnerability scanner sees and their installed software (#3928 S2), read-only."""
+    from app.services import organization_context_scanners as scanners
+
+    token, reason = await scanners.credential(db, user_id, source)
+    if not token:
+        return ReadResult(error=f"{source}: {reason}")
+    read = await scanners.read_assets(token, filters, limit=READ_ALL)
+    result = ReadResult(total=read.total, truncated=read.truncated, error=read.error)
+    if read.error:
+        return result
+    for row in read.rows:
+        try:
+            result.rows.append(AssetEntry.model_validate(row))
+        except ValueError as exc:  # one bad asset never stops the others
+            logger.info("Organization import: %s asset %s refused: %s", source, row.get("external_id"), exc)
+    kept = {r.external_id for r in result.rows}
+    result.software = {k: v for k, v in read.software.items() if k in kept}
+    result.software_rows = sum(len(v) for v in result.software.values())
+    return result
+
+
 async def _read_groups(db: AsyncSession, user_id: str, source: str, filters: dict[str, Any]) -> ReadResult:
     """Asset groups and their members from Intune, Tanium, CrowdStrike Falcon or ServiceNow (#1556)."""
     from app.services import organization_context_groups as groups
@@ -1695,6 +1742,8 @@ async def read_source(
             return await _read_azure(db, str(user_id), filters)
         if source == "gcp":
             return await _read_gcp(db, str(user_id), filters)
+        if source == "tenable":
+            return await _read_scanner(db, str(user_id), source, filters)
         return await _read_opencrq(db, str(user_id), filters)
     except Exception as exc:  # a platform that fails is reported, never guessed
         logger.warning("Organization import: %s unreadable: %s", source, format_exception_message(exc))
@@ -1947,6 +1996,12 @@ def _gcp_options() -> FilterOptions:
     return FilterOptions(options={key: [_option(v) for v in values] for key, values in FILTER_VALUES.items()})
 
 
+def _scanner_options(source: str) -> FilterOptions:
+    from app.services.organization_context_scanners import FILTER_VALUES
+
+    return FilterOptions(options={key: [_option(v) for v in values] for key, values in FILTER_VALUES[source].items()})
+
+
 def _microsoft_options(source: str) -> FilterOptions:
     return FilterOptions(
         options={key: [_option(v) for v in values] for key, values in MICROSOFT_FILTER_VALUES[source].items()}
@@ -1978,6 +2033,8 @@ async def filter_options(db: AsyncSession, *, user_id: uuid.UUID, section: str, 
             return _azure_options()
         if source == "gcp":
             return _gcp_options()
+        if source == "tenable":
+            return _scanner_options(source)
         return await _opencrq_options(db, str(user_id))
     except Exception as exc:  # the dialog still opens: the filters say why they are empty
         logger.warning("Organization import: %s options unreadable: %s", source, format_exception_message(exc))
