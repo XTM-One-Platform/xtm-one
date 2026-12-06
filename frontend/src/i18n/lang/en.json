@@ -22370,6 +22370,7 @@
   "A security advisory is published on one of your repositories": "A security advisory is published on one of your repositories",
   "An OpenAEV scan finds a new asset": "An OpenAEV scan finds a new asset",
   "An indicator is sighted in your data": "An indicator is sighted in your data",
+  "The inventory evaluation finds a device that no EDR sensor reports": "The inventory evaluation finds a device that no EDR sensor reports",
   "The inventory evaluation finds an asset unseen past the threshold or no longer synced": "The inventory evaluation finds an asset unseen past the threshold or no longer synced",
   "Threat relevance minimum": "Threat relevance minimum",
   "0 to 100. Below it, a threat case closes at scoping as not relevant. Default: 50.": "0 to 100. Below it, a threat case closes at scoping as not relevant. Default: 50.",
