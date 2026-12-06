@@ -541,7 +541,9 @@ def openaev_asset(asset: dict[str, Any], batch_type: str = "") -> AssetEntry | N
         hostname=str(asset.get("asset_hostname") or "").strip()[:255],
         # Its addresses: the MACs a strong key, the IPs a weak one (possible matches only).
         mac=_openaev_list(asset.get("asset_mac_addresses")),
-        ip=_openaev_list(asset.get("asset_ips")),
+        # #4027: an agentless asset (a DNS-enumerated web application) may carry only the address
+        # OpenAEV last saw it on; that one stands in when ``asset_ips`` is empty.
+        ip=_openaev_list(asset.get("asset_ips")) or _openaev_list(asset.get("asset_seen_ip")),
         # The platform as an OS family named as the Microsoft sources name it (``Windows``, ``macOS``).
         os_family=openaev_os_family(asset.get("endpoint_platform")),
         last_seen=openaev_last_seen(asset.get("asset_last_seen")),
