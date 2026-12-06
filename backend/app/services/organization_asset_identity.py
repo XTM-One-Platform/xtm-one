@@ -492,6 +492,8 @@ BUILTIN_SOURCE_CLASSES: dict[str, str] = {
     "runzero": "cmdb",
     "gcp": "cspm",
     "tenable": "vm",
+    "qualys": "vm",
+    "rapid7": "vm",
 }
 #: Precedence of a field not listed above: a person first, then the suite, then anything.
 FALLBACK_PRECEDENCE: tuple[str, ...] = (HAND_CLASS, "openaev", "opencrq", "opencti", "*")

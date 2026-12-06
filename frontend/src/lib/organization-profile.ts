@@ -646,6 +646,8 @@ export const IMPORT_SOURCE_NAMES: Record<string, string> = {
   runzero: "runZero",
   gcp: "Google Cloud",
   tenable: "Tenable",
+  qualys: "Qualys",
+  rapid7: "Rapid7 InsightVM",
 };
 
 /**
@@ -667,6 +669,8 @@ export const IMPORT_SOURCE_PROVIDER: Record<string, string> = {
   runzero: "runzero",
   gcp: "gcp_cloud",
   tenable: "tenable",
+  qualys: "qualys",
+  rapid7: "rapid7",
 };
 
 /**
@@ -724,6 +728,8 @@ export const IMPORT_SOURCE_CATEGORY: Record<string, ImportSourceCategory> = {
   runzero: "cmdb",
   gcp: "cloud",
   tenable: "vulnerability",
+  qualys: "vulnerability",
+  rapid7: "vulnerability",
 };
 
 /** The category of a source, "other" for one that declares none. */
