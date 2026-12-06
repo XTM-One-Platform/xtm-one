@@ -395,6 +395,7 @@ export const INTEGRATION_PROVIDER_NAMES: Record<string, string> = {
   aikido: "Aikido Security",
   airwallex: "Airwallex",
   rydoo: "Rydoo",
+  workramp: "WorkRamp",
   spendesk: "Spendesk",
   whatsapp: "WhatsApp",
   securityscorecard: "SecurityScorecard",
@@ -619,6 +620,7 @@ const INTEGRATION_TYPE_LABEL_KEYS = {
   erp: "ERP",
   finance: "Finance & Treasury",
   expense_management: "Expense Management",
+  learning_management: "Learning Management",
   cpq: "Quoting (CPQ)",
 } as const;
 
@@ -936,6 +938,7 @@ export const PROVIDER_LOGOS: Record<string, string> = assetPaths({
   kubernetes: "/logos/kubernetes.svg",
   airwallex: "/logos/airwallex.svg",
   rydoo: "/logos/rydoo.svg",
+  workramp: "/logos/workramp.svg",
   spendesk: "/logos/spendesk.svg",
   wordsmith: "/logos/wordsmith.svg",
   openrouter: "/logos/openrouter.svg",

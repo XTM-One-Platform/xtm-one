@@ -211,6 +211,11 @@ from app.integrations.providers.spendesk.webhooks import verify_signature as ver
 from app.integrations.providers.wiz_webhooks import TOKEN_HEADER as WIZ_TOKEN_HEADER
 from app.integrations.providers.wiz_webhooks import event_key as wiz_event_key
 from app.integrations.providers.wiz_webhooks import is_wiz_delivery
+from app.integrations.providers.workramp.webhooks import TOKEN_FIELD as WORKRAMP_TOKEN_FIELD
+from app.integrations.providers.workramp.webhooks import TOKEN_PARAM as WORKRAMP_TOKEN_PARAM
+from app.integrations.providers.workramp.webhooks import is_delivery as is_workramp_delivery
+from app.integrations.providers.workramp.webhooks import token_matches as workramp_token_matches
+from app.integrations.providers.workramp.webhooks import trigger_event as workramp_trigger_event
 from app.models.agent import Agent
 from app.models.assignment import (
     Assignment,
@@ -2238,6 +2243,12 @@ def _extract_event_key(request: Request, payload: dict) -> str:
     if is_rydoo_delivery(payload):
         return rydoo_trigger_event(payload["eventType"])
 
+    # WorkRamp: ``eventType`` (assignmentCompleted.guide), ``timestamp`` and
+    # ``user``; the trigger key is workramp_ and its snake form
+    # (workramp_assignment_completed_guide).
+    if is_workramp_delivery(payload):
+        return workramp_trigger_event(payload["eventType"])
+
     # Spendesk: ``event.entity`` and ``event.eventType`` name the event
     # (payables + created -> payables_created), signed per delivery.
     if request.headers.get(SPENDESK_SIGNATURE_HEADER):
@@ -2283,6 +2294,8 @@ def _generic_webhook_event_key(payload: object, request: Request) -> object:
         return airwallex_trigger_event(payload["name"])
     if is_rydoo_delivery(payload):
         return rydoo_trigger_event(payload["eventType"])
+    if is_workramp_delivery(payload):
+        return workramp_trigger_event(payload["eventType"])
     if request.headers.get(SPENDESK_SIGNATURE_HEADER) and spendesk_event_key(payload):
         return spendesk_event_key(payload)
     if is_wiz_delivery(request.headers, payload):
@@ -4027,6 +4040,28 @@ def _verify_rydoo_webhook_token(extra_config_enc: str | None, request: Request, 
         raise HTTPException(status_code=401, detail="Missing or invalid Rydoo webhook token")
 
 
+def _verify_workramp_webhook_token(extra_config_enc: str | None, request: Request, *, context: str) -> None:
+    """Refuse (401) a WorkRamp delivery that does not carry the integration's webhook token.
+
+    WorkRamp neither signs its webhook deliveries nor sets a custom header, so
+    the subscription URL carries the integration's ``webhook_token`` as
+    ``?token=`` (``X-Webhook-Token`` is accepted too). No token configured
+    refuses every delivery: the integration URL is never left open.
+    """
+    extra = _read_webhook_config(extra_config_enc, context=context) if extra_config_enc else {}
+    configured = _usable_secret(
+        extra.get(WORKRAMP_TOKEN_FIELD), refusal="Missing or invalid WorkRamp webhook token", context=context
+    )
+    if not configured:
+        logger.warning("WorkRamp webhook delivery refused (%s): no webhook token configured", context)
+        raise HTTPException(status_code=401, detail="Missing or invalid WorkRamp webhook token")
+    presented = str(request.query_params.get(WORKRAMP_TOKEN_PARAM) or "") or request.headers.get(
+        _STATIC_TOKEN_HEADERS[0], ""
+    )
+    if not workramp_token_matches(presented, configured):
+        raise HTTPException(status_code=401, detail="Missing or invalid WorkRamp webhook token")
+
+
 async def _store_notion_verification_token(integration_id: str, token: str) -> bool:
     """Keep a Notion handshake's token on the integration when none is stored; ``True`` when kept."""
     from app.core.security import encrypt_value
@@ -4227,6 +4262,10 @@ async def receive_integration_webhook(integration_id: str, request: Request) -> 
         # Rydoo expense webhook: unsigned, so the integration's webhook token
         # in the URL gates it before the dedup cache; refused without one.
         _verify_rydoo_webhook_token(integ_pre.extra_config_enc, request, context=f"integration={integration_id}")
+    if integ_pre and integ_pre.provider == "workramp":
+        # WorkRamp webhook: unsigned, so the integration's webhook token in the
+        # URL gates it before the dedup cache; refused without one.
+        _verify_workramp_webhook_token(integ_pre.extra_config_enc, request, context=f"integration={integration_id}")
     if integ_pre and integ_pre.extra_config_enc:
         # HubSpot signs every delivery with the app client secret, so the
         # signature must be verified for the configured provider regardless of
