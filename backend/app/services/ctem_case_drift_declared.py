@@ -22,11 +22,17 @@ read on the hydrated profile (the asset records, #1543) with the pass's own matc
   person decides (the rule of ``ctem_case_asset_retire``, #3802).
 
 The caller commits and publishes the pending events.
+
+The sweep step is bounded (#4084): with a *deadline* it stops before the next inventory read
+or case past it, and it locks each case with ``SKIP LOCKED``, so a case row another writer
+(or a cancelled sweep whose transaction the server has not ended yet) still holds is left to
+the next sweep instead of blocking the step past the pass budget.
 """
 
 from __future__ import annotations
 
 import logging
+import time
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -138,11 +144,35 @@ async def drop_if_declared(db: AsyncSession, signal: CtemSignal, *, now: datetim
     return True
 
 
-async def close_declared_drift_cases(db: AsyncSession, *, events: Any = None, now: datetime | None = None) -> int:
+async def _skip_locked_case(db: AsyncSession, case_id: uuid.UUID) -> CtemCase | None:
+    """The case row locked until the caller's commit, or ``None`` when another transaction holds it (#4084)."""
+    return (
+        (
+            await db.execute(
+                select(CtemCase)
+                .where(CtemCase.id == case_id)
+                .with_for_update(skip_locked=True)
+                .execution_options(populate_existing=True)
+            )
+        )
+        .scalars()
+        .first()
+    )
+
+
+def _past(deadline: float | None) -> bool:
+    return deadline is not None and time.monotonic() >= deadline
+
+
+async def close_declared_drift_cases(
+    db: AsyncSession, *, events: Any = None, now: datetime | None = None, deadline: float | None = None
+) -> int:
     """Resolve the open cases whose every open member is a drift signal on a host declared since.
 
     Answers how many cases were resolved. The caller commits and publishes *events*
-    (a ``ctem_case_loop.PendingEvents``).
+    (a ``ctem_case_loop.PendingEvents``). With *deadline* (a ``time.monotonic()`` value, #4084) the
+    pass stops before the next inventory read or case past it; what it did not reach waits for the
+    next sweep. A case row another transaction holds is skipped this time, never waited on.
     """
     from app.services import ctem_case_asset_retire as retire
     from app.services import ctem_case_loop as loop
@@ -172,6 +202,8 @@ async def close_declared_drift_cases(db: AsyncSession, *, events: Any = None, no
         return 0
     declared_signal: dict[str, tuple[dict[str, str], str]] = {}
     for signal in signals:
+        if _past(deadline):
+            break
         try:
             declared = await declared_index(db, signal.organization_id)
         except Exception:
@@ -182,7 +214,11 @@ async def close_declared_drift_cases(db: AsyncSession, *, events: Any = None, no
             declared_signal[str(signal.id)] = (record, signal.subject_ref)
     case_ids = list(dict.fromkeys(s.case_id for s in signals if str(s.id) in declared_signal and s.case_id))
     resolved = 0
+    skipped_locked = 0
     for case_id in case_ids:
+        if _past(deadline):
+            logger.info("CTEM drift close: the sweep reached its deadline; the cases left wait for the next sweep")
+            break
         members = list(
             (
                 await db.execute(
@@ -194,8 +230,11 @@ async def close_declared_drift_cases(db: AsyncSession, *, events: Any = None, no
         )
         if not members or any(m.source != loop.SIGNAL_SOURCE or m.external_id not in declared_signal for m in members):
             continue
-        case = await loop.locked_case(db, case_id)
-        if case is None or case.state not in OPEN_STATES:
+        case = await _skip_locked_case(db, case_id)
+        if case is None:
+            skipped_locked += 1
+            continue
+        if case.state not in OPEN_STATES:
             continue
         found = [declared_signal[m.external_id] for m in members]
         reason = "; ".join(dict.fromkeys(f"{host} is {describe(record)}" for record, host in found))
@@ -233,6 +272,8 @@ async def close_declared_drift_cases(db: AsyncSession, *, events: Any = None, no
             )
             events.verticals.add(case.vertical)
             events.frame(case, "state", now)
+    if skipped_locked:
+        logger.info("CTEM drift close: %d case(s) held by another writer, left to the next sweep", skipped_locked)
     if resolved:
         await db.flush()
     return resolved

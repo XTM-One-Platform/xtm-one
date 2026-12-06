@@ -226,9 +226,10 @@ async def _case_sweep(deadline: float) -> None:
                 # #2816: group cards left with deleted cases by an earlier delete heal here.
                 counts["groups_pruned"] = await ctem_decision_groups.prune_open_groups(db)
                 await db.commit()
-            # #4084: a stopped sweep is logged too (its ``stopped_at_step`` may be 0, falsy).
-            if stopped or any(counts.values()):
-                logger.info("CTEM case sweep: %s", counts)
+            # #4084: every sweep is logged, a stopped one (its ``stopped_at_step`` may be 0, falsy) and a
+            # complete one with nothing to do (``steps_done`` names how many steps ran), so a quiet log
+            # never hides a sweep that does not run.
+            logger.info("CTEM case sweep: %s", counts)
         if stopped:
             # #4063: a sweep stopped at its deadline kept what it did; the next cycle resumes it
             # from its cursor instead of waiting a cadence.
