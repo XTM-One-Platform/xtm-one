@@ -19,7 +19,7 @@ lenses disagree. Before this change none of that had a place to land.
 
 | # | `trigger_path` | Default lens | Listener today |
 |---|---|---|---|
-| 1 | `new_vulnerability` | world | OpenCTI Vulnerability created or updated; OpenCTI `has` relationship to a Vulnerability (lens inside); Defender Vulnerability Management after a Defender asset sync (lens inside, #3927); Tenable vulnerability export, Qualys host detections, Rapid7 InsightVM assets: daily scanner sync (lens inside, #3927) |
+| 1 | `new_vulnerability` | world | OpenCTI Vulnerability created or updated; OpenCTI `has` relationship to a Vulnerability (lens inside); Defender Vulnerability Management after a Defender asset sync (lens inside, #3927); Tenable vulnerability export, Qualys host detections, Rapid7 InsightVM assets, CrowdStrike Spotlight vulnerabilities, SentinelOne application CVEs: daily scanner sync (lens inside, #3927) |
 | 2 | `relevant_threat` | world | OpenCTI Intrusion Set, Threat Actor, Campaign or Malware created or updated |
 | 3 | `code_flaw` | inside | Aikido `issue.open.created` (and its open-source and SAST variants), `issue.sla.breached` (re-sights the issue's signal), `ci.gate.failed`, `scan.image.finished` with issues; GitHub `dependabot_alert` created, reopened, auto-reopened or reintroduced (#1331) |
 | 4 | `proven_exploitable` | inside | OpenAEV `critical_asset_reached`: a finished simulation's attack path reached a high or very high criticality asset, the simulation as subject (CTEM-13); tool and API |
@@ -243,6 +243,22 @@ from `/vm/v4/integration/vulnerabilities`; versions come from the finding's
 proof; the check id is `vuln-<id>`. Both are cut past 200 pages (records and
 closes nothing) and are the sources `qualys:sync` and `rapid7:sync`, on by
 default for the same reason as `tenable:sync`.
+
+The EDRs join the same model (slice 4). CrowdStrike Spotlight reads every
+`after` page of `/spotlight/combined/vulnerabilities/v1` (status open, reopen
+and closed, facets cve, host_info, remediation): one finding per CVE on a host
+(`aid`), the installed version read from the app's `product_name_version`, no
+fixed version (Spotlight names an action, never a version), the check id
+`spotlight`; a closed record lists its host so its CVE closes. SentinelOne
+reads every cursor page of `/web/api/v2.1/agents` (not decommissioned), then
+of `/installed-applications/cves`: one finding per CVE of an application on a
+listed agent, the installed version the agent reported, the check id
+`app-<application>`; a CVE on an agent the read did not list is left out.
+Both are cut past 200 pages and are the sources `crowdstrike:sync` and
+`sentinelone:sync`, on by default as `defender:sync` (a version the sensor
+measured). The CrowdStrike cryptographic inventory (#3976) stays with
+`ctem_crypto_sync`: the vulnerability pass never stores or clears it. The
+`blind_spot` source for inventory devices with no sensor reporting is slice 4b.
 
 Entra ID Protection risky accounts (#3927 slice 3, `ctem_identity_risk`): once
 a day, started on the `scanner sync` tick, each connected Entra ID integration

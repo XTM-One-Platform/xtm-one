@@ -100,6 +100,8 @@ PROVIDER_NAMES: dict[str, str] = {
     "cloudflare": "Cloudflare",
     "qualys": "Qualys",
     "rapid7": "Rapid7 InsightVM",
+    "crowdstrike": "CrowdStrike Falcon",
+    "sentinelone": "SentinelOne",
     "runzero": "runZero",
     "okta": "Okta",
     "entra": "Microsoft Entra ID",

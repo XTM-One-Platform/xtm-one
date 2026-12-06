@@ -1041,6 +1041,8 @@ async def test_the_paths_name_their_sources_status_and_30_day_activity(client: A
         ("cloudflare", "sync", False),
         ("qualys", "sync", False),
         ("rapid7", "sync", False),
+        ("crowdstrike", "sync", False),
+        ("sentinelone", "sync", False),
         ("wiz", "listener", False),
     }
     assert paths["code_flaw"]["status"] == "not_connected"

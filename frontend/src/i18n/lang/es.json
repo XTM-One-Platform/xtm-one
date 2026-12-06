@@ -22204,6 +22204,8 @@
   "The Tenable scanner sync reads a vulnerability on one of your scanned assets": "La sincronización del escáner Tenable lee una vulnerabilidad en uno de sus activos analizados",
   "The Qualys scanner sync reads a vulnerability on one of your scanned hosts": "La sincronización del escáner Qualys lee una vulnerabilidad en uno de sus hosts analizados",
   "The Rapid7 InsightVM sync reads a vulnerability on one of your scanned assets": "La sincronización de Rapid7 InsightVM lee una vulnerabilidad en uno de sus activos analizados",
+  "The CrowdStrike Spotlight sync reads a vulnerability on one of your devices": "La sincronización de CrowdStrike Spotlight lee una vulnerabilidad en uno de sus dispositivos",
+  "The SentinelOne sync reads an application vulnerability on one of your devices": "La sincronización de SentinelOne lee una vulnerabilidad de aplicación en uno de sus dispositivos",
   "The Entra ID Protection sync reads a high-risk, compromised or leaked account": "La sincronización de Entra ID Protection lee una cuenta de alto riesgo, comprometida o filtrada",
   "The Cloudflare crypto sync reads the TLS settings and certificates of your zones": "La sincronización criptográfica de Cloudflare lee la configuración TLS y los certificados de sus zonas",
   "Open the notifier in {platform}": "Abrir el notificador en {platform}",
