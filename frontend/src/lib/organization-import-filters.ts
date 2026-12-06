@@ -68,6 +68,10 @@ export const FILTER_LABELS = {
   // Kubernetes (#3928 S3).
   k8s_type: "Resource type",
   namespaces: "Namespaces",
+  // Entra ID identities (#3928 S4).
+  entra_type: "Identity type",
+  include_all_users: "Users without a role",
+  include_disabled: "Disabled accounts",
 } as const;
 export type FilterKey = keyof typeof FILTER_LABELS;
 
@@ -188,6 +192,14 @@ const K8S_TYPE_LABELS = {
   image: "Container images",
 } as const;
 
+/** The Entra ID identities a sync may read (#3928 S4). @i18n-keys */
+const ENTRA_TYPE_LABELS = {
+  user: "Users",
+  service_principal: "Service principals",
+  application: "App registrations",
+  group: "Groups",
+} as const;
+
 /** The filters whose values are ids of the source (labels, markings, authors, groups, tags, PIRs, tenant): counted, never printed. */
 const ID_FILTERS: ReadonlySet<string> = new Set(["labels", "markings", "created_by", "creator", "asset_groups", "tags", "pir_ids", "tenant_id"]);
 
@@ -198,6 +210,8 @@ const SWITCH_VALUE_LABELS = {
   include_forks: "Included",
   skip_dependencies: "Not read",
   skip_software: "Not read (software)",
+  include_all_users: "Included",
+  include_disabled: "Included",
 } as const;
 
 type Translate = (text: string, values?: Record<string, string | number>) => string;
@@ -225,6 +239,7 @@ export function filterValueLabel(t: Translate, key: string, value: string): stri
   if (key === "azure_type" && value in AZURE_TYPE_LABELS) return t(AZURE_TYPE_LABELS[value as keyof typeof AZURE_TYPE_LABELS]);
   if (key === "gcp_type" && value in GCP_TYPE_LABELS) return t(GCP_TYPE_LABELS[value as keyof typeof GCP_TYPE_LABELS]);
   if (key === "k8s_type" && value in K8S_TYPE_LABELS) return t(K8S_TYPE_LABELS[value as keyof typeof K8S_TYPE_LABELS]);
+  if (key === "entra_type" && value in ENTRA_TYPE_LABELS) return t(ENTRA_TYPE_LABELS[value as keyof typeof ENTRA_TYPE_LABELS]);
   if (key === "scan_coverage" && value in SCAN_COVERAGE_LABELS) return t(SCAN_COVERAGE_LABELS[value as keyof typeof SCAN_COVERAGE_LABELS]);
   if (key === "last_seen_days" && /^\d+$/.test(value)) return t("{count, plural, one {Within # day} other {Within # days}}", { count: Number(value) });
   if (key in SWITCH_VALUE_LABELS) return t(SWITCH_VALUE_LABELS[key as keyof typeof SWITCH_VALUE_LABELS]);
