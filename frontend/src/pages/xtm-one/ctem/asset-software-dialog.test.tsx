@@ -87,6 +87,45 @@ describe("AssetSoftwareDialog", () => {
     expect(post).not.toHaveBeenCalled();
   });
 
+  it("attaches the software a failed first try created on retry, without creating it again (#4058)", async () => {
+    post
+      .mockResolvedValueOnce({ id: "sw-new" })
+      .mockRejectedValueOnce(new Error("Asset not found"))
+      .mockResolvedValueOnce({ software_id: "sw-new", version: "1.0", added: true });
+    const onClose = renderDialog();
+    await pick("New software");
+    fireEvent.change(screen.getByRole("textbox", { name: "Vendor" }), { target: { value: "Acme" } });
+    fireEvent.change(screen.getByRole("textbox", { name: /Product/ }), { target: { value: "Gateway" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Version" }), { target: { value: "1.0" } });
+    fireEvent.click(screen.getByTestId("ctem-asset-software-save"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Asset not found");
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("ctem-asset-software-save"));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(post.mock.calls).toEqual([
+      ["/organization-context/software", { vendor: "Acme", product: "Gateway" }],
+      ["/organization-context/software/sw-new/installations", { asset_id: "asset-1", version: "1.0" }],
+      ["/organization-context/software/sw-new/installations", { asset_id: "asset-1", version: "1.0" }],
+    ]);
+  });
+
+  it("creates a new software again when the names change after a failed attach", async () => {
+    post
+      .mockResolvedValueOnce({ id: "sw-new" })
+      .mockRejectedValueOnce(new Error("Asset not found"))
+      .mockResolvedValueOnce({ id: "sw-other" })
+      .mockResolvedValueOnce({ software_id: "sw-other", version: "unknown", added: true });
+    const onClose = renderDialog();
+    await pick("New software");
+    fireEvent.change(screen.getByRole("textbox", { name: /Product/ }), { target: { value: "Gateway" } });
+    fireEvent.click(screen.getByTestId("ctem-asset-software-save"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Asset not found");
+    fireEvent.change(screen.getByRole("textbox", { name: /Product/ }), { target: { value: "Proxy" } });
+    fireEvent.click(screen.getByTestId("ctem-asset-software-save"));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(post.mock.calls[2]).toEqual(["/organization-context/software", { vendor: "", product: "Proxy" }]);
+  });
+
   it("keeps the dialog open with the server's refusal", async () => {
     post.mockRejectedValue(new Error("A synced software is attached by its sources"));
     const onClose = renderDialog();

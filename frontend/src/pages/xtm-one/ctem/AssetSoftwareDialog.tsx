@@ -34,7 +34,12 @@ export function AssetSoftwareDialog({ assetId, assetName, onClose }: { assetId: 
   // The missing pick is a field error of the picker (UX round 1 B3, #4050); `error` stays for the server's answer.
   const [pickMissing, setPickMissing] = useState(false);
   const list = useSoftwareList({ q: query, offset: 0, limit: PICK_LIMIT, filters: { origin: ["manual"] } });
-  const attach = useAttachAssetSoftware(assetId);
+  // The software a first try created when its attach failed, with the vendor and product it was created for: a retry
+  // with the same names attaches it instead of creating it again (409, #4058).
+  const [created, setCreated] = useState<{ id: string; vendor: string; product: string } | null>(null);
+  const attach = useAttachAssetSoftware(assetId, {
+    onSoftwareCreated: (id, names) => setCreated({ id, ...names }),
+  });
   const typing = picked === NEW_SOFTWARE;
   const options = (list.data?.items ?? []).map((s) => ({ value: s.id, label: s.name, description: [s.vendor, s.product].filter(Boolean).join(" ") }));
 
@@ -48,7 +53,12 @@ export function AssetSoftwareDialog({ assetId, assetName, onClose }: { assetId: 
       setProductMissing(true);
       return;
     }
-    const input = typing ? { vendor: vendor.trim(), product: product.trim(), version: version.trim() } : { softwareId: picked, version: version.trim() };
+    const reuse = typing && created && created.vendor === vendor.trim() && created.product === product.trim() ? created.id : null;
+    const input = reuse
+      ? { softwareId: reuse, version: version.trim() }
+      : typing
+        ? { vendor: vendor.trim(), product: product.trim(), version: version.trim() }
+        : { softwareId: picked, version: version.trim() };
     attach.mutate(input, {
       onSuccess: (result) => {
         toast({
