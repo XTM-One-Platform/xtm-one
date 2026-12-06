@@ -620,8 +620,13 @@ async def update_case(
     accepted_until: datetime | None = None,
     note: str | None = None,
     now: datetime | None = None,
+    events: PendingEvents | None = None,
 ) -> CtemCase:
     """Change owner, due date, note or state of one case; every change is an event.
+
+    A new owner (Start, a reassignment, a clear) also queues ``ctem_case.owner_changed`` on
+    *events* (#4053), raised by the caller's ``publish_pending`` after its commit; an owner
+    written unchanged queues nothing.
 
     The caller has checked that the actor sees the case and, for a new owner,
     that the owner sees it too (``ctem_cases_view.owner_sees``). Raises
@@ -669,6 +674,7 @@ async def update_case(
             dismissal_answered=dismissal is not None,
             trigger_path=trigger_path,
         )
+    previous_owner = case.owner_user_id
     if new_owner != case.owner_user_id:
         db.add(
             _event(
@@ -736,6 +742,18 @@ async def update_case(
             case.accepted_until = None
         if closing:
             await cancel_on_close(db, case, state=state, actor=actor, actor_kind=actor_kind, now=now)
+    if new_owner != previous_owner:
+        from app.services import ctem_case_loop as loop
+
+        # Queued last, so the payload carries the state this same write set (Start: remediating).
+        loop.queue_owner_changed(
+            events,
+            case,
+            from_owner=str(previous_owner) if previous_owner else None,
+            to_owner=str(new_owner) if new_owner else None,
+            owner_kind=loop.OWNER_KIND_PERSON,
+            at=now,
+        )
     return case
 
 

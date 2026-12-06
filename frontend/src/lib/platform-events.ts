@@ -81,6 +81,7 @@ const PLATFORM_EVENT_LABELS = {
   "ctem_case.stalled": "CTEM case waiting on nobody",
   "ctem_case.retargeted": "CTEM case moved to a new fixed version",
   "ctem_case.deadline_at_risk": "CTEM case compliance deadline at risk",
+  "ctem_case.owner_changed": "CTEM case changed owner",
   "ctem_case.opening_changed": "CTEM case opening turned on or off",
   "ctem_case.validation_started": "CTEM case validation started",
   "ctem_case.validation_finished": "CTEM case validation finished",

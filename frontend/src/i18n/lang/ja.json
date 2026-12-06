@@ -2054,6 +2054,7 @@
   "CTEM case waiting on nobody": "誰も対応していない CTEM ケース",
   "CTEM case moved to a new fixed version": "CTEM ケースが新しい修正バージョンに移行しました",
   "CTEM case compliance deadline at risk": "CTEM ケースのコンプライアンス期限が危険な状態です",
+  "CTEM case changed owner": "CTEM ケースの担当者が変更されました",
   "CTEM case validation started": "CTEMケースの検証が開始されました",
   "CTEM case validation finished": "CTEMケースの検証が完了しました",
   "CTEM case re-test requested": "CTEMケースの再テストが要求されました",

@@ -689,14 +689,83 @@ async def catch_up(
         return 0
 
 
-async def catch_up_after_change(fleet: Any) -> int:
+async def owners_before(db: AsyncSession, fleet: Any | None = None) -> list[CaseFleet] | None:
+    """The routing before a fleet change, for :func:`raise_fleet_switches` (#4053); None when nothing can switch.
+
+    Read before the change is written. *fleet* declaring no case ownership cannot move a case
+    (its enable, pause or reset changes no routing): None, no read. Never raises.
+    """
+    if fleet is not None and parse_declaration(getattr(fleet, "case_ownership", None)) is None:
+        return None
+    try:
+        return await case_fleets(db)
+    except Exception:
+        logger.warning("CTEM case owners before the fleet change unreadable; no owner_changed event", exc_info=True)
+        return None
+
+
+async def raise_fleet_switches(before: list[CaseFleet] | None, *, now: datetime | None = None) -> int:
+    """Raise ``ctem_case.owner_changed`` (``owner_kind`` fleet) for each open case whose fleet changed (#4053).
+
+    *before* is :func:`owners_before`, read before the change; the routing after it is read
+    now, after the caller's commit. A case whose owning fleet is the same raises nothing.
+    The event is stamped with the new owner, so the fleet taking the case hears it. Bounded
+    by :data:`SCAN_MAX` open cases; how many were raised. Never raises.
+    """
+    if before is None:
+        return 0
+    from app.core.database import async_session
+    from app.services import ctem_case_loop as loop
+
+    now = now or datetime.now(UTC)
+    try:
+        async with async_session() as db:
+            after = await case_fleets(db)
+            # A path no declaration names routes like any unlisted path (None stands for it).
+            named = {p for f in (*before, *after) if f.paths for p in f.paths}
+            if all(owner_of(p, before) == owner_of(p, after) for p in (None, *named)):
+                return 0
+            cases = (
+                (
+                    await db.execute(
+                        select(CtemCase)
+                        .where(CtemCase.state.in_(OPEN_STATES), CtemCase.demo.is_(False))
+                        .order_by(CtemCase.severity.asc().nulls_last(), CtemCase.sla_due_at.asc().nulls_last())
+                        .limit(SCAN_MAX)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            events = loop.PendingEvents()
+            for case in cases:
+                old, new = owner_of(case.trigger_path, before), owner_of(case.trigger_path, after)
+                loop.queue_owner_changed(
+                    events,
+                    case,
+                    from_owner=old,
+                    to_owner=new,
+                    owner_kind=loop.OWNER_KIND_FLEET,
+                    at=now,
+                    owner_fleet=new,
+                )
+        return await loop.publish_pending(events)
+    except Exception:
+        logger.warning("CTEM case owner_changed events of a fleet change not raised", exc_info=True)
+        return 0
+
+
+async def catch_up_after_change(fleet: Any, *, before: list[CaseFleet] | None = None) -> int:
     """The catch-up after *fleet*'s case automations or declaration changed; 0 for a fleet declaring none.
 
     Every owner is caught up, not only *fleet*: the paths a paused fleet gives
     back are taken by the next owner at once, and an enabled fleet takes its own.
+    *before* (:func:`owners_before`, read before the change) first raises
+    ``ctem_case.owner_changed`` for each open case whose fleet switched (#4053).
     """
     if parse_declaration(getattr(fleet, "case_ownership", None)) is None:
         return 0
+    await raise_fleet_switches(before)
     return await catch_up()
 
 
