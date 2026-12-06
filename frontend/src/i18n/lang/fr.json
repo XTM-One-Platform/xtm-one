@@ -23334,5 +23334,8 @@
   "Internet-facing when the load balancer has a public front end or the app answers publicly; no when public network access is disabled": "Exposé à Internet quand l'équilibreur de charge a un frontal public ou que l'application répond publiquement ; non quand l'accès réseau public est désactivé",
   "The resource type, region, subscription, resource group and the resource's Azure tags": "Le type de ressource, la région, l'abonnement, le groupe de ressources et les tags Azure de la ressource",
   "The Azure resource ID, the key Wiz gives the same resource": "L'ID de ressource Azure, la clé que Wiz donne à la même ressource",
-  "The database engine with its version": "Le moteur de base de données avec sa version"
+  "The database engine with its version": "Le moteur de base de données avec sa version",
+  "The first name runZero found, else the first IP address": "Le premier nom trouvé par runZero, sinon la première adresse IP",
+  "The runZero asset type: server, desktop, laptop, virtual machine, network device, printer, camera or OT device": "Le type d’actif runZero : serveur, poste de travail, portable, machine virtuelle, équipement réseau, imprimante, caméra ou équipement OT",
+  "The runZero type, the site and the asset's runZero tags": "Le type runZero, le site et les étiquettes runZero de l’actif"
 }
