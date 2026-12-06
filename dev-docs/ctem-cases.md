@@ -352,7 +352,15 @@ and falls back to the grouped read, so it never answers a case fixed.
   inventory, newly reported, status changed), `evidence` the snapshot and the
   changes as JSON. An inventory that cannot be read records nothing, never
   every device gone. Each entry: `{at, summary, changes: [{asset_id, before,
-  after, reason}], more_changes}`. The `versions` events stay out of the
+  after, reason}], more_changes}`. An entry written before scope tracking
+  (#3971: its evidence has no `elsewhere`, which every event carries since,
+  empty included) on a scoped case that names a device `no longer reported by
+  the inventory` also carries `legacy_wording: true` and `note` (`written
+  before scope tracking: an exit may be a scope exit`); stored events are never
+  rewritten. When the latest event is such an entry and the assets outside the
+  scope do not move, the next recompute writes one `scope baseline: N device(s)
+  run the product outside this case's scope` event, so a later re-entry reads
+  `entered this case's scope`. The `versions` events stay out of the
   served `history` of the case and out of its phase; this field serves them.
   No version-range engine.
 - the Cases list `asset_count` (#1694): the assets the visible issues name;
