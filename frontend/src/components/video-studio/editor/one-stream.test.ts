@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { VideoPreviewPicturePiece, VideoPreviewSoundtrack } from "@/types";
 
-import { evictionCut, nextStreamSlots, piecesAhead, promoteStream, rangesHold, soundRestart, streamReady } from "./one-stream";
+import { evictionCut, nextStreamSlots, piecesAhead, promoteStream, rangesHold, soundRestart, streamProblem, streamReady } from "./one-stream";
 
 const piece = (scene: string, from: number, to: number, over: Partial<VideoPreviewPicturePiece> = {}): VideoPreviewPicturePiece => ({
   scene_id: scene,
@@ -77,6 +77,21 @@ describe("streamReady", () => {
     expect(streamReady({ picture: [piece("a", 0, 4), piece("b", 5, 10)], sound_stream: sound, duration: 10 })).toBeNull();
     expect(streamReady({ picture: [piece("a", 0, 4)], sound_stream: sound, duration: 10 })).toBeNull();
     expect(streamReady({ picture: [], sound_stream: sound, duration: 10 })).toBeNull();
+  });
+});
+
+describe("streamProblem", () => {
+  it("says nothing once the plan has its one stream (#3507: the console never blames pieces that are made)", () => {
+    expect(streamProblem({ picture: [piece("a", 0, 4), piece("b", 4, 10)], sound_stream: sound, duration: 10 })).toBeNull();
+  });
+
+  it("names what the plan still lacks: the piece, the sound, the gap or the short end", () => {
+    expect(streamProblem({ picture: [piece("a", 0, 4), piece("b", 4, 10, { state: "cutting", url: null })], sound_stream: sound, duration: 10 })).toBe("the piece of b is cutting");
+    expect(streamProblem({ picture: [piece("a", 0, 10)], sound_stream: { ...sound, state: "making" }, duration: 10 })).toBe("its sound is making");
+    expect(streamProblem({ picture: [piece("a", 0, 10)], sound_stream: null, duration: 10 })).toBe("its sound is not planned");
+    expect(streamProblem({ picture: [piece("a", 0, 4), piece("b", 5, 10)], sound_stream: sound, duration: 10 })).toBe("a gap at 4.000 s before b");
+    expect(streamProblem({ picture: [piece("a", 0, 4)], sound_stream: sound, duration: 10 })).toBe("the pieces end at 4.000 s, the film at 10.000 s");
+    expect(streamProblem(null)).toBe("no plan yet");
   });
 });
 

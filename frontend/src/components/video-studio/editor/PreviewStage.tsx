@@ -490,9 +490,9 @@ export function PreviewStage({
     console.warn(
       streamLive
         ? "The preview plays from the one stream."
-        : `The preview plays from the compositor: ${oneStream.url ? "the one stream is still loading" : "its picture pieces or its sound are not all made yet"}.`,
+        : `The preview plays from the compositor: ${oneStream.url ? "the one stream is still loading" : (oneStream.reason ?? "the one stream is not started yet")}.`,
     );
-  }, [playing, streamLive, oneStream.url]);
+  }, [playing, streamLive, oneStream.url, oneStream.reason]);
   const bufferedRef = useRef(buffered);
   bufferedRef.current = buffered;
   // Where the read-ahead starts, in AHEAD_STEP_S steps: the narrations of the next READ_AHEAD_S load, the others
