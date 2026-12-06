@@ -190,35 +190,6 @@ on a passing rescan validation. The pass counts it in `counts.pqc_readiness`
 (`groups`, `with_debt`, `unchanged`, `ready`, `endpoints`, `closed`). The drift
 rules above are unchanged.
 
-### Post-quantum compliance (#3975)
-
-`services/ctem_pqc_compliance.py` maps that readiness work to dated
-requirements (`REQUIREMENTS`): NIST SP 800-52 Rev. 2 (TLS 1.2 minimum,
-`legacy_tls`), Chrome's end of trust in ECDSA P-256 authorities on 15 March 2027
-(`ca_p256`, counted apart inside `cert_debt` since #3975, marked on each listed
-endpoint), NIST IR 8547 deprecated in 2030 and disallowed in 2035
-(`classical_kex`, `cert_debt`), and NSA CNSA 2.0 for web servers and cloud
-services (exclusive use by 2033, `classical_kex`). It reads the readiness
-signals (system-recorded, dedupe key ending `:pqc_readiness`, newest per group),
-their cases and the measured `tls_pqc` verdicts; a read, no model call and no
-write. A group counts against a requirement while its case is open or no case
-holds its signal yet; a resolved case clears it, an accepted risk is counted
-apart. Status: `no_data` (nothing read), `ready` (no open debt covered),
-`migrating`, `at_risk` (open debt, deadline within 365 days), `overdue`. A group
-recorded before the `ca_p256` count marks the Chrome row `partial` until its
-next pass (the fingerprint carries the P-256 mark, so that pass records it once).
-`GET /api/v1/ctem-cases/pqc-compliance` answers the view;
-`GET /api/v1/ctem-cases/pqc-compliance/evidence` downloads the audit export (the
-view, each group's listed endpoint verdicts, the measured verdicts, and the
-state, validation, gate, owner and due history of every covering case).
-
-The Governance & Risk page shows the view as the "Post-quantum compliance" card
-(`frontend/src/pages/xtm-one/ctem/PqcComplianceCard.tsx`): one row per
-requirement with its deadline, the days left or past, the status badge, the open
-and accepted endpoints and a link to each open readiness case, and an "Export
-evidence" button that saves the audit export. Before any TLS endpoint is read
-the card says so and offers no export. The card never recomputes a status.
-
 ### Cryptographic inventories (CBOM, #3976)
 
 The discovery tools an organization already runs state more cryptography than
@@ -239,6 +210,8 @@ Parsers, each tested on a document shaped like the source's output:
 | CycloneDX 1.6 CBOM | `cryptographic-asset` components | algorithms, keys, certificates (key and signature by `bom-ref`), TLS protocols and their cipher suites |
 | Tenable | export findings of plugins 10863, 56984, 21643, 70657 | certificate key and signature, TLS versions, cipher suites per version, SSH key exchange and host key algorithms |
 | Cloudflare | zone settings and certificate packs | minimum TLS version, TLS 1.3 at the edge (hybrid key exchange), edge certificate signature |
+| Wiz | graph entities `CERTIFICATE` and `ENCRYPTION_KEY`, which are not inventory rows (asset ref: the entity's own key as `organization_context_wiz.resource_key` writes it, the cloud id with its case kept, else `wiz:<graph id>`; joined to an inventory asset at storage by the attached resource, else the certificate's domain names) | certificate key and signature algorithms, managed key spec (a symmetric spec is `no`) |
+| CrowdStrike | Falcon external assets, per service | TLS version, negotiated cipher, certificate key and signature |
 
 The roll-up (`rollup(..., components=)`) joins each host's components to its
 readiness group: the vulnerable ones are listed in `pqc_readiness.components`
@@ -249,9 +222,9 @@ exchange or a protocol is `classical_kex`, `high`; anything else is
 fingerprint byte for byte. The ranking of the cases is unchanged. A new
 vulnerable component on a business-critical asset (criticality `high` or
 `very_high`, or supporting a primary asset) is a drift (`new_vulnerable`,
-`drift_evidence`, detail `cbom_drift`). The readers of Wiz, CrowdStrike and
-Cloudflare, the storage on the asset and the drift signal land in the next
-slices of #3976.
+`drift_evidence`, detail `cbom_drift`). The readers of Tenable, Wiz,
+CrowdStrike and Cloudflare, the storage on the asset and the drift signal land
+in the next slices of #3976.
 
 ## 2quater. Read completeness and the pass summary (#1498)
 
