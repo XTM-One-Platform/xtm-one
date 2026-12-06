@@ -21475,6 +21475,8 @@
   "Network gear": "Network gear",
   "Off: each endpoint's installed applications are read.": "Off: each endpoint's installed applications are read.",
   "Tanium's installed applications with their versions. On: endpoints only, faster.": "Tanium's installed applications with their versions. On: endpoints only, faster.",
+  "Off: the technologies Wiz detected on each workload are read.": "Off: the technologies Wiz detected on each workload are read.",
+  "The technologies Wiz detected on each cloud workload, with their versions when Wiz gives one. On: workloads only, faster.": "The technologies Wiz detected on each cloud workload, with their versions when Wiz gives one. On: workloads only, faster.",
   "Only hosts this FQL expression matches. Empty: every host.": "Only hosts this FQL expression matches. Empty: every host.",
   "A Falcon Query Language filter on the host fields, such as tags:'SensorGroupingTags/Finance'.": "A Falcon Query Language filter on the host fields, such as tags:'SensorGroupingTags/Finance'.",
   "The CMDB class to read. Default: Computers.": "The CMDB class to read. Default: Computers.",
