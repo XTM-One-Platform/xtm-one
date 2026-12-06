@@ -66,14 +66,17 @@ def register(
     def _guard() -> str | None:
         return DELEGATED_ONLY_HINT if client.app_only else None
 
-    async def list_purview_retention_labels(top: int = 50, skiptoken: str = "") -> str:
+    async def list_purview_retention_labels(top: int = 0, skiptoken: str = "") -> str:
+        # ``top`` is accepted from older calls and not sent: Graph refuses ``$top`` on
+        # this collection ("Query option 'Top' is not allowed", #3985) and sizes the page.
+        del top
         if guard := _guard():
             return guard
         params: dict[str, Any] = {}
         if skiptoken:
             params["$skiptoken"] = skiptoken
         items, err, next_tok = await client.graph_paged(
-            _LABELS, "list retention labels", top=min(top, 100), params=params
+            _LABELS, "list retention labels", top=None, params=params
         )
         if err:
             return err
@@ -277,7 +280,6 @@ def register(
             input_schema={
                 "type": "object",
                 "properties": {
-                    "top": {"type": "integer", "default": 50},
                     "skiptoken": {"type": "string"},
                 },
             },

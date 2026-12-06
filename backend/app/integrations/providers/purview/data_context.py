@@ -28,8 +28,12 @@ PROVIDER = "purview"
 _SENSITIVITY = "/security/dataSecurityAndGovernance/sensitivityLabels"
 _RETENTION = "/security/labels/retentionLabels"
 _SEARCH = "/datamap/api/search/query"
-#: Graph pages read per label catalog at most (100 labels a page).
+#: Graph pages read per label catalog at most.
 _LABEL_PAGES = 5
+#: The page size asked per catalog: Graph refuses ``$top`` on the retention labels
+#: ("Query option 'Top' is not allowed", #3985), so that catalog follows the
+#: ``@odata.nextLink`` alone.
+_PAGE_SIZE = {_SENSITIVITY: 100, _RETENTION: None}
 #: The business-attribute keys a Data Map asset may name its retention label under.
 _RETENTION_KEYS = ("retentionLabel", "retention_label", "RetentionLabel")
 
@@ -119,7 +123,9 @@ class PurviewDataContext:
         token = ""
         for _ in range(_LABEL_PAGES):
             params = {"$skiptoken": token} if token else None
-            items, err, token = await self._client.graph_paged(path, action, top=100, params=params)
+            items, err, token = await self._client.graph_paged(
+                path, action, top=_PAGE_SIZE.get(path, 100), params=params
+            )
             if err:
                 return out, err
             out.extend(items)
@@ -133,16 +139,18 @@ class PurviewDataContext:
         if err:
             result.error = err
             return result
-        retention, err = await self._labels(_RETENTION, "list retention labels")
-        if err:
-            result.error = err
-            return result
+        # A retention catalog that cannot be read is a warning (#3985): the sensitivity
+        # labels and the Data Map stores still make a suggestion, lifetimes come from
+        # the defaults.
+        retention, warning = await self._labels(_RETENTION, "list retention labels")
+        warnings = [warning] if warning else []
         for raw in sensitivity:
             if lab := sensitivity_label(raw):
                 result.labels[lab.id] = lab
         for raw in retention:
             if lab := retention_label(raw):
                 result.labels[lab.id] = lab
+        result.error = "; ".join(warnings) or None
         if not self._client.has_account:
             # The compliance pillar alone: labels are known, no data store to map.
             return result
@@ -153,7 +161,7 @@ class PurviewDataContext:
                 body["continuationToken"] = token
             resp, err = await self._client.map_request("post", _SEARCH, "search the data catalog", json=body)
             if err:
-                result.error = err
+                result.error = "; ".join([*warnings, err])
                 return result
             data = safe_json(resp)
             for hit in data.get("value") or []:
