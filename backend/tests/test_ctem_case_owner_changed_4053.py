@@ -112,7 +112,9 @@ def test_the_event_id_is_stable_per_change() -> None:
     assert not loop.queue_owner_changed(first, case, from_owner="a", to_owner="a", owner_kind="person", at=NOW)
 
 
-def _fleet(token: str, paths: tuple[str, ...] | None, *, active: bool = True, builtin: bool = False) -> routing.CaseFleet:
+def _fleet(
+    token: str, paths: tuple[str, ...] | None, *, active: bool = True, builtin: bool = False
+) -> routing.CaseFleet:
     return routing.CaseFleet(
         token=token,
         fleet_id=token,
@@ -165,7 +167,9 @@ async def test_a_fleet_switch_raises_one_fleet_change_per_moved_case(routed: dic
     stays: CtemCase = _case(state="analyzing", trigger_path="new_exposure")
     routed["after"] = [loop_fleet, fork]
     routed["cases"] = [moved, stays]
-    raised = await routing.raise_fleet_switches([loop_fleet, _fleet("fleet:fork", ("new_vulnerability",), active=False)])
+    raised = await routing.raise_fleet_switches(
+        [loop_fleet, _fleet("fleet:fork", ("new_vulnerability",), active=False)]
+    )
     assert raised == 1
     ((name, data, _id),) = routed["published"]
     assert name == loop.CASE_OWNER_CHANGED
