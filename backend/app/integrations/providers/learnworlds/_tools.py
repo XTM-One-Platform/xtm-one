@@ -270,13 +270,19 @@ def build_tools(client: LearnWorldsClient, executor: CallableToolExecutor) -> li
         )
 
     async def list_learnworlds_certificates(
-        user: str | None = None, since: str | None = None, until: str | None = None
+        user: str | None = None,
+        course_id: str | None = None,
+        since: str | None = None,
+        until: str | None = None,
     ) -> str:
+        # LearnWorlds refuses a certificate listing without a user or a course.
+        if not user and not course_id:
+            return "Error: give user or course_id: LearnWorlds lists certificates per user or per course."
         return await _listing(
             "/certificates",
             "list the certificates",
             "certificates",
-            params={"user_id": user},
+            params={"user_id": user, "course_id": course_id},
             date_keys=_CERTIFICATE_DATES,
             since=since,
             until=until,
@@ -577,8 +583,12 @@ def build_tools(client: LearnWorldsClient, executor: CallableToolExecutor) -> li
         (
             "list_learnworlds_certificates",
             list_learnworlds_certificates,
-            "List the certificates issued, optionally for one user, with the issue dates.",
-            {"user": {"type": "string", "description": "Only this user's certificates (id or email)."}, **window},
+            "List the certificates issued to a user or in a course, with the issue dates (give one of them).",
+            {
+                "user": {"type": "string", "description": "This user's certificates (id or email)."},
+                **course_arg,
+                **window,
+            },
             [],
         ),
         (

@@ -5365,7 +5365,8 @@ PROVIDER_CATALOG = {
         "logo": "/logos/learnworlds.svg",
         "category": "integration",
         "integration_category": "business_operations",
-        "integration_types": ["learning_management"],
+        # Training and people development: the HR & People type (no LMS type yet).
+        "integration_types": ["hr"],
         # OAuth2 client credentials (or an access token): the secret is the stored secret.
         "auth_type": "api_key",
         "supported_auth_types": ["api_key"],

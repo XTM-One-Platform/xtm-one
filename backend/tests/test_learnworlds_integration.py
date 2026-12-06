@@ -226,7 +226,15 @@ async def test_an_error_envelope_on_a_200_is_a_failure(lw_api):
 async def test_an_empty_listing_404_reads_as_no_rows(lw_api):
     lw_api({})
     _, executor = _tools_for()
-    assert "0 row(s) kept" in await _call(executor, "list_learnworlds_certificates")
+    assert "0 row(s) kept" in await _call(executor, "list_learnworlds_certificates", course_id="opencti-101")
+
+
+async def test_certificates_need_a_user_or_a_course(lw_api):
+    api = lw_api({})
+    _, executor = _tools_for()
+    answer = await _call(executor, "list_learnworlds_certificates")
+    assert answer.startswith("Error: give user or course_id")
+    assert api.requests == []
 
 
 # --- summary ---------------------------------------------------------------------
