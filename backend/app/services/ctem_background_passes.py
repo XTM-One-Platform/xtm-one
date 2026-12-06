@@ -276,8 +276,9 @@ async def _scanner_sync(deadline: float) -> None:
 
     #3976: the daily cryptographic inventory reads of Wiz and CrowdStrike start on the same tick.
     #3927 slice 3: so does the daily Entra ID Protection read of risky accounts.
+    #3927 slice 5: and the daily SecurityScorecard read of tracked suppliers' ratings.
     """
-    from app.services import ctem_crypto_sync, ctem_identity_risk, ctem_scanner_findings
+    from app.services import ctem_crypto_sync, ctem_identity_risk, ctem_scanner_findings, ctem_supplier_ratings
 
     if await _paused():
         return
@@ -289,6 +290,8 @@ async def _scanner_sync(deadline: float) -> None:
         logger.info("CTEM crypto sync started: %s", crypto)
     if await ctem_identity_risk.scheduled_pass(deadline):
         logger.info("CTEM Entra ID Protection sync started")
+    if await ctem_supplier_ratings.scheduled_pass(deadline):
+        logger.info("CTEM SecurityScorecard sync started")
 
 
 async def _okta_risk(deadline: float) -> None:

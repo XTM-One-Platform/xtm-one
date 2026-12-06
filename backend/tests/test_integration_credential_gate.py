@@ -287,6 +287,10 @@ PRIVATE_RESOLVERS: dict[str, set[str]] = {
         # sources drawer keeps on (entra:sync), for its owner (integration.user_id); the token only
         # reads the risky users and leaked-credentials detections (read_entra).
         "services/ctem_identity_risk.py",
+        # CTEM SecurityScorecard sync (#3927 S5): each connected SecurityScorecard integration the
+        # signal sources drawer keeps on (securityscorecard:sync), for its owner (integration.user_id);
+        # the token only reads the portfolios and their companies' ratings (read_securityscorecard).
+        "services/ctem_supplier_ratings.py",
         # CTEM Wiz findings pass (#3925 S3b): the first connected Wiz integration not
         # taken off the source, for its owner (integration.user_id); the token only
         # reads the open and resolved vulnerability findings (read-only GraphQL).

@@ -22212,6 +22212,7 @@
   "The CrowdStrike Spotlight sync reads a vulnerability on one of your devices": "CrowdStrike Spotlight の同期がデバイスの脆弱性を読み取る",
   "The SentinelOne sync reads an application vulnerability on one of your devices": "SentinelOne の同期がデバイスのアプリケーションの脆弱性を読み取る",
   "The Entra ID Protection sync reads a high-risk, compromised or leaked account": "Entra ID Protection の同期が高リスク、侵害済み、または漏洩したアカウントを読み取る",
+  "The SecurityScorecard sync reads a poor or sharply dropping rating of a tracked organization": "SecurityScorecard の同期が、追跡中の組織の低い評価または急低下した評価を読み取る",
   "The Cloudflare crypto sync reads the TLS settings and certificates of your zones": "Cloudflare の暗号同期がゾーンの TLS 設定と証明書を読み取る",
   "Open the notifier in {platform}": "{platform} で通知先を開く",
   "Open the triggers in {platform}": "{platform} でトリガーを開く",
