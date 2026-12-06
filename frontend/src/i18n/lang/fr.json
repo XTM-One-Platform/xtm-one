@@ -20913,6 +20913,7 @@
   "On the fixed version or later": "Version corrigée ou ultérieure",
   "Cannot be compared": "Non comparable",
   "SBOM": "SBOM",
+  "CBOM": "CBOM",
   "Entered by hand": "Saisi à la main",
   "{added} added, {updated} updated, {removed} removed": "{added} ajoutés, {updated} mis à jour, {removed} supprimés",
   "View history": "Voir l'historique",
@@ -21205,6 +21206,7 @@
   "The two records are kept apart": "Les deux enregistrements sont gardés séparés",
   "The records were not split": "Les enregistrements n'ont pas été séparés",
   "No open case on this asset.": "Aucun cas ouvert sur cet actif.",
+  "Cryptography": "Cryptographie",
   "Primary assets it supports": "Actifs primaires qu'il soutient",
   "No primary asset names this asset.": "Aucun actif primaire ne cite cet actif.",
   "SBOM file": "Fichier SBOM",
@@ -23446,5 +23448,14 @@
   "The user principal name of a user, the display name of a service principal, app registration or group": "Le nom d’utilisateur principal d’un utilisateur, le nom d’affichage d’un principal de service, d’une inscription d’application ou d’un groupe",
   "Identity: user account, service account, non-human identity (a managed identity or an app registration) or group": "Identité : compte utilisateur, compte de service, identité non humaine (une identité managée ou une inscription d’application) ou groupe",
   "Very high for a tenant administration role such as Global Administrator, high for any other directory role or a role-assignable group": "Très élevée pour un rôle d’administration du tenant comme Administrateur général, élevée pour tout autre rôle d’annuaire ou un groupe attribuable à un rôle",
-  "The identity type, the directory roles, the user principal name or app ID, guest, and privileged when a role is held": "Le type d’identité, les rôles d’annuaire, le nom d’utilisateur principal ou l’ID d’application, invité, et privilégié quand un rôle est détenu"
+  "The identity type, the directory roles, the user principal name or app ID, guest, and privileged when a role is held": "Le type d’identité, les rôles d’annuaire, le nom d’utilisateur principal ou l’ID d’application, invité, et privilégié quand un rôle est détenu",
+  "No cryptographic component known on this asset yet.": "Aucun composant cryptographique connu sur cet actif pour l’instant.",
+  "Quantum-vulnerable": "Vulnérable au quantique",
+  "Quantum-safe": "Résistant au quantique",
+  "Algorithm": "Algorithme",
+  "Certificate": "Certificat",
+  "Protocol": "Protocole",
+  "Component": "Composant",
+  "Quantum": "Quantique",
+  "{count, plural, one {# component a quantum computer would break} other {# components a quantum computer would break}}": "{count, plural, one {# composant qu’un ordinateur quantique casserait} other {# composants qu’un ordinateur quantique casserait}}"
 }
