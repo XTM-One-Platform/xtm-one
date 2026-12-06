@@ -476,7 +476,9 @@ export type ImportSourceKey =
   | "azure"
   | "gcp"
   | "runzero"
-  | "tenable";
+  | "tenable"
+  | "qualys"
+  | "rapid7";
 
 export interface ImportSourcesResponse {
   sections: {

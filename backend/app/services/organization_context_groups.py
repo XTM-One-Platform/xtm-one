@@ -207,13 +207,13 @@ async def read_groups(db: Any, user_id: str, source: str, filters: dict[str, Any
             if not token:
                 return GroupRead(error=f"{source}: {reason}")
             return await gcp.read_groups(token, filters, limit=limit)
-        if source == "tenable":
+        if source in ("tenable", "qualys", "rapid7"):
             from app.services import organization_context_scanners as scanners
 
             token, reason = await scanners.credential(db, user_id, source)
             if not token:
                 return GroupRead(error=f"{source}: {reason}")
-            return await scanners.read_groups(token, filters, limit=limit)
+            return await scanners.read_groups(token, filters, limit=limit, source=source)
         from app.services import organization_context_endpoints as endpoints
 
         token, reason = await endpoints.credential(db, user_id, source)

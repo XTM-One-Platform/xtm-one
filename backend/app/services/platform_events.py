@@ -595,6 +595,15 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
         ),
         "filter_keys": (*_CTEM_CASE_KEYS, "from_version", "to_version"),
     },
+    "ctem_case.deadline_at_risk": {
+        "description": (
+            "An open post-quantum readiness case covers a compliance requirement whose deadline is at risk "
+            "(within a year) or passed while its endpoints still owe it (#3975): file one decision on the case. "
+            "Raised by the case sweep once per case, requirement and status. Payload: case_id, vertical, state, "
+            "trigger_path, requirement, requirement_status, deadline. Heard only by readers of the case."
+        ),
+        "filter_keys": (*_CTEM_CASE_KEYS, "requirement", "requirement_status"),
+    },
     "ctem_case.validation_started": {
         "description": (
             "A CTEM validation or re-test simulation was launched in OpenAEV (manage_openaev_scenario launch, "
@@ -741,6 +750,7 @@ VIEWER_CHECKED_EVENTS: frozenset[str] = frozenset(
         "ctem_case.sla_breached",
         "ctem_case.stalled",
         "ctem_case.retargeted",
+        "ctem_case.deadline_at_risk",
         "ctem_case.validation_started",
         "ctem_case.validation_finished",
         "ctem_case.retest_requested",

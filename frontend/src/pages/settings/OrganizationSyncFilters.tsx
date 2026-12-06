@@ -135,6 +135,8 @@ const SCANNER_FILTER_HELP = {
 const SOURCE_FILTER_HELP: Partial<Record<ImportSourceKey, Partial<Record<FilterKey, { helper: string; info: string }>>>> = {
   wiz: WIZ_FILTER_HELP,
   tenable: SCANNER_FILTER_HELP,
+  qualys: SCANNER_FILTER_HELP,
+  rapid7: SCANNER_FILTER_HELP,
 };
 
 /** The filters read from the source as a list of values (a picker, never free text). */
