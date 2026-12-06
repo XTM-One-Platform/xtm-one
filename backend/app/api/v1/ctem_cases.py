@@ -977,13 +977,36 @@ async def _inventory_of(case: Any, rendered: dict[str, Any], events: list[Any]) 
         await case_assets.resolve_named_rows(
             db, getattr(case, "organization_id", None), [*assets, *(affected.get("assets") or [])]
         )
+        crypto = await _crypto_of(db, case, assets, rendered)
         return {
+            # The cryptographic components the inventories stored on a post-quantum case's assets (#3976).
+            "crypto": crypto,
             "assets": assets,
             # The versions the case's product runs on the assets (#1252), never a typed software version.
             # With what a conclusive check read on the hosts (#2980), as the agent read serves it.
             "running_versions": _with_history(version_match.with_validated_versions(running, case.validations), events),
             "affected_assets": affected,
         }
+
+
+#: The remediation kind of a post-quantum readiness case (ctem_pqc_readiness.ReadinessGroup.evidence).
+CRYPTO_CASE_KIND = "migrate_cryptography"
+
+
+async def _crypto_of(
+    db: AsyncSession, case: Any, assets: list[dict[str, Any]], rendered: dict[str, Any]
+) -> dict[str, Any] | None:
+    """The stored crypto components of a post-quantum case's visible assets, else ``None`` (#3976 slice 5b).
+
+    Read on the assets the viewer's visible issues name and the hosts their evidence named,
+    never on a restricted row; an unreadable store answers ``None`` and the case still reads.
+    """
+    if getattr(case, "remediation_kind", None) != CRYPTO_CASE_KIND:
+        return None
+    from app.services import ctem_crypto_store as crypto_store
+
+    names = [a.get("name") for a in assets] + list(rendered.get("assets_not_in_inventory") or [])
+    return await crypto_store.components_for_case(db, getattr(case, "organization_id", None), names)
 
 
 async def _settings_of(case: Any) -> dict[str, Any]:
