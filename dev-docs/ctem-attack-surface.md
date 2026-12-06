@@ -190,6 +190,40 @@ on a passing rescan validation. The pass counts it in `counts.pqc_readiness`
 (`groups`, `with_debt`, `unchanged`, `ready`, `endpoints`, `closed`). The drift
 rules above are unchanged.
 
+### Cryptographic inventories (CBOM, #3976)
+
+The discovery tools an organization already runs state more cryptography than
+the outside view: `services/ctem_crypto_inventory.py` (pure) turns each into
+`CryptoComponent` rows on the asset the source names (kind `algorithm`,
+`certificate`, `protocol` or `key`, name, key size, protocol, certificate,
+location) with a quantum verdict: `yes` for a public-key scheme Shor's algorithm
+breaks (RSA, DSA, Diffie-Hellman, elliptic curves), `no` for a post-quantum or
+hybrid scheme (ML-KEM, ML-DSA, SLH-DSA and their predecessors) and for symmetric
+ciphers and hashes, `unknown` otherwise. A CycloneDX `nistQuantumSecurityLevel`
+wins over the name; a protocol below TLS 1.3 is `yes` (it cannot negotiate a
+hybrid group), TLS 1.3 alone is `unknown`.
+
+Parsers, each tested on a document shaped like the source's output:
+
+| Source | Input | Components |
+| --- | --- | --- |
+| CycloneDX 1.6 CBOM | `cryptographic-asset` components | algorithms, keys, certificates (key and signature by `bom-ref`), TLS protocols and their cipher suites |
+| Tenable | export findings of plugins 10863, 56984, 21643, 70657 | certificate key and signature, TLS versions, cipher suites per version, SSH key exchange and host key algorithms |
+| Cloudflare | zone settings and certificate packs | minimum TLS version, TLS 1.3 at the edge (hybrid key exchange), edge certificate signature |
+
+The roll-up (`rollup(..., components=)`) joins each host's components to its
+readiness group: the vulnerable ones are listed in `pqc_readiness.components`
+(with `components_total`, `components_vulnerable`, `component_sources`), their
+hosts join `hostnames`, and they enter the fingerprint and the severity (a key
+exchange or a protocol is `classical_kex`, `high`; anything else is
+`cert_debt`, `medium`). A group with no component keeps its evidence and
+fingerprint byte for byte. The ranking of the cases is unchanged. A new
+vulnerable component on a business-critical asset (criticality `high` or
+`very_high`, or supporting a primary asset) is a drift (`new_vulnerable`,
+`drift_evidence`, detail `cbom_drift`). The readers of Wiz, CrowdStrike and
+Cloudflare, the storage on the asset and the drift signal land in the next
+slices of #3976.
+
 ## 2quater. Read completeness and the pass summary (#1498)
 
 A host missing from the baseline is only new when the previous pass could have

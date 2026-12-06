@@ -46,6 +46,30 @@ def test_the_first_build_has_no_previous_one():
         version="1.0.0", git_sha="", first_seen_at=datetime.now(UTC), previous_version=None, previous_git_sha=None
     )
     assert data["git_sha"] is None and data["previous_version"] is None and data["previous_git_sha"] is None
+    # #3970: the builds the range covers and the ones still seen are always lists.
+    assert data["covered_builds"] == [] and data["still_seen_builds"] == []
+
+
+def test_a_previous_build_seen_past_the_settle_limit_reads_as_mixed_versions():
+    """#3970: an older build still answering long after the newest booted is mixed-version serving, not a drain."""
+    from datetime import timedelta
+
+    new = datetime(2026, 12, 5, 21, 42, tzinfo=UTC)
+    old = pb.ReleaseWindow("1.0.0 (aaaaaaa)", "1.0.0", "aaaaaaa1", new - timedelta(days=1), new, new)
+    newest = pb.ReleaseWindow("1.1.0 (bbbbbbb)", "1.1.0", "bbbbbbb2", new, new, None)
+    late = pb.ReleaseWindow(
+        old.label,
+        old.version,
+        old.git_sha,
+        old.first_seen_at,
+        new + pb.RELEASE_SETTLE_LIMIT + timedelta(minutes=1),
+        new,
+    )
+    found = pb.rollout([late, newest], ("1.1.0", "bbbbbbb2"), now=late.last_seen_at + timedelta(seconds=30))
+    assert found.state == pb.ROLLOUT_DRAINING and found.words().startswith("mixed versions: 1.1.0 (bbbbbbb)")
+    early = pb.ReleaseWindow(old.label, old.version, old.git_sha, old.first_seen_at, new + timedelta(minutes=2), new)
+    drain = pb.rollout([early, newest], ("1.1.0", "bbbbbbb2"), now=new + timedelta(minutes=3))
+    assert "may still be draining" in drain.words()
 
 
 def test_the_event_id_is_stable_per_build_and_fits_a_watch():

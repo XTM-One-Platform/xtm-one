@@ -601,6 +601,14 @@ async def test_provider_connectivity(
             f"{snyk_base_url(extra.get('base_url', ''))}/rest/orgs?version={REST_VERSION}&limit=10",
             build_snyk_headers(token or "", json_api=True),
         )
+    elif provider == "runzero":
+        from app.integrations.providers.runzero import build_runzero_headers, runzero_base_url
+
+        # The organization the token belongs to: proves the token and the console URL.
+        checks["runzero"] = (
+            f"{runzero_base_url(extra.get('base_url', ''))}/api/v1.0/org",
+            build_runzero_headers(token or ""),
+        )
     elif provider == "prisma_cloud":
         # Log in with the access key, then list the cloud account names: proves
         # the key, its role and the stack's API URL (a JWT, so no static check).
