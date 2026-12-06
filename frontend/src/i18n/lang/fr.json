@@ -23462,5 +23462,12 @@
   "Quantum": "Quantique",
   "{count, plural, one {# component a quantum computer would break} other {# components a quantum computer would break}}": "{count, plural, one {# composant qu’un ordinateur quantique casserait} other {# composants qu’un ordinateur quantique casserait}}",
   "The operating system, the SentinelOne site and group, and inactive when the agent stopped reporting": "Le système d’exploitation, le site et le groupe SentinelOne, et inactif quand l’agent ne remonte plus",
-  "The installed applications of each agent with their versions": "Les applications installées de chaque agent avec leurs versions"
+  "The installed applications of each agent with their versions": "Les applications installées de chaque agent avec leurs versions",
+  "The Prisma Cloud asset type: virtual machine, Kubernetes cluster, serverless function, load balancer, bucket, database, registry, IAM principal, key or network resource": "Le type d’actif Prisma Cloud : machine virtuelle, cluster Kubernetes, fonction serverless, répartiteur de charge, bucket, base de données, registre, principal IAM, clé ou ressource réseau",
+  "The asset type, cloud, region and cloud account, and a failed policy when the resource fails one": "Le type d’actif, le cloud, la région et le compte cloud, et une politique en échec quand la ressource en échoue une",
+  "The AWS ARN or Azure resource ID, the key Wiz and the cloud sources give the same resource": "L’ARN AWS ou l’ID de ressource Azure, la clé que Wiz et les sources cloud donnent à la même ressource",
+  "Only resources on these clouds. Empty: every cloud Prisma Cloud scans.": "Uniquement les ressources de ces clouds. Vide : tous les clouds que Prisma Cloud analyse.",
+  "The cloud Prisma Cloud gives the resource: AWS, Azure, GCP, Alibaba Cloud or OCI.": "Le cloud que Prisma Cloud attribue à la ressource : AWS, Azure, GCP, Alibaba Cloud ou OCI.",
+  "Only resources of these cloud accounts. Press Enter after each one. Empty: every account the access key reaches.": "Uniquement les ressources de ces comptes cloud. Appuyez sur Entrée après chacun. Vide : tous les comptes que la clé d’accès atteint.",
+  "The cloud account ID or name, as the Prisma Cloud console lists its cloud providers.": "L’ID ou le nom du compte cloud, tel que la console Prisma Cloud liste ses fournisseurs cloud."
 }
