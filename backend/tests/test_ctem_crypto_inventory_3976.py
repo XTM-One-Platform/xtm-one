@@ -244,13 +244,37 @@ def test_wiz_certificate_and_keys() -> None:
     assert found.quantum_vulnerable == inv.QV_YES
     rsa_key = {"id": "g2", "name": "k", "type": "ENCRYPTION_KEY", "properties": {"keySpec": "RSA_4096"}}
     (key,) = inv.from_wiz(rsa_key)
-    assert (key.kind, key.key_size, key.quantum_vulnerable, key.asset_ref) == (inv.KEY, 4096, inv.QV_YES, "k")
+    # #3991 review: no cloud id, the key Wiz alone writes (wiz:<graph id>), never the entity name.
+    assert (key.kind, key.key_size, key.quantum_vulnerable, key.asset_ref) == (inv.KEY, 4096, inv.QV_YES, "wiz:g2")
     sym = {"id": "g3", "name": "s", "type": "ENCRYPTION_KEY", "properties": {"keySpec": "SYMMETRIC_DEFAULT"}}
     assert inv.from_wiz(sym)[0].quantum_vulnerable == inv.QV_NO
     pqc = {"id": "g4", "name": "p", "type": "ENCRYPTION_KEY", "properties": {"keySpec": "ML_DSA_65"}}
     assert inv.from_wiz(pqc)[0].quantum_vulnerable == inv.QV_NO
     assert inv.from_wiz({"type": "VIRTUAL_MACHINE", "name": "vm"}) == []
     assert inv.from_wiz({"type": "CERTIFICATE", "name": "c", "properties": {}}) == []
+
+
+def test_wiz_asset_ref_keeps_the_cloud_id_case_and_needs_an_id() -> None:
+    """#3991 review: an Azure or GCP resource id keeps its case; an entity with no id at all gives nothing."""
+    azure = "/subscriptions/S1/resourceGroups/Prod-RG/providers/Microsoft.KeyVault/vaults/KV1/keys/Signing"
+    entity = {
+        "id": "g5",
+        "name": "Signing",
+        "type": "ENCRYPTION_KEY",
+        "properties": {"providerUniqueId": azure, "keyType": "RSA-HSM", "keySize": 3072},
+    }
+    (key,) = inv.from_wiz(entity)
+    assert key.asset_ref == azure
+    assert key.key_size == 3072
+    assert inv.CryptoComponent.from_dict(key.as_dict()) == key
+    nameless = {"name": "orphan", "type": "ENCRYPTION_KEY", "properties": {"keySpec": "RSA_2048"}}
+    assert inv.from_wiz(nameless) == []
+
+
+def test_host_refs_are_still_lower_cased() -> None:
+    """keep_case is for cloud ids only: a host name keeps its normal form."""
+    found = inv.component("tenable", "API.Corp.Example.", inv.PROTOCOL, "TLSv1.2")
+    assert found is not None and found.asset_ref == "api.corp.example"
 
 
 def test_crowdstrike_external_asset_services() -> None:

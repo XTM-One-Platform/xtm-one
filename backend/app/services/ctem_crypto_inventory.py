@@ -276,10 +276,16 @@ def component(
     certificate: str = "",
     location: str = "",
     quantum_vulnerable: str | None = None,
+    keep_case: bool = False,
 ) -> CryptoComponent | None:
-    """A component with its quantum vulnerability read from its name, ``None`` without a name or asset."""
+    """A component with its quantum vulnerability read from its name, ``None`` without a name or asset.
+
+    The asset ref is a host name, lower-cased with no trailing dot, unless *keep_case*: a cloud
+    resource id (an ARN, an Azure or GCP resource id) is case-sensitive and kept as written.
+    """
     label = _text(name)
-    ref = _text(asset_ref, 300).lower().rstrip(".")
+    raw_ref = _text(asset_ref, 300)
+    ref = raw_ref if keep_case else raw_ref.lower().rstrip(".")
     if not label or not ref:
         return None
     if quantum_vulnerable is None:
@@ -562,16 +568,27 @@ def _key_spec_size(spec: str) -> int:
 def from_wiz(entity: Any) -> list[CryptoComponent]:
     """The component one Wiz graph entity of a crypto type states (pure).
 
-    The asset is the cloud's own id of the entity (``providerUniqueId``, the key the inventory row
-    carries, ``organization_context_wiz.resource_key``), else its name. A certificate reads its key
-    and signature algorithms; a managed key reads its key spec (``RSA_2048``, ``ECC_NIST_P256``,
-    ``SYMMETRIC_DEFAULT``), a symmetric spec being ``no``.
+    ``CERTIFICATE`` and ``ENCRYPTION_KEY`` are not inventory rows (they are outside
+    ``organization_context_wiz.ENTITY_TAXONOMY``, so no row carries their ``cloud_resource_id``). The
+    asset ref is the entity's own key, as ``organization_context_wiz.resource_key`` writes it: the
+    cloud's id (``providerUniqueId`` or ``externalId``, case kept) else ``wiz:<graph id>``, never its
+    name. The join to an inventory asset is made when the components are stored: the resource the
+    entity is attached to when Wiz states one, else, for a certificate, its domain names
+    (``certificate``) matched against the asset names. An entity with neither an id nor a graph id
+    gives nothing. A certificate reads its key and signature algorithms; a managed key reads its key
+    spec (``RSA_2048``, ``ECC_NIST_P256``, ``SYMMETRIC_DEFAULT``), a symmetric spec being ``no``.
     """
+    from app.services.organization_context_wiz import resource_key
+
     entity = obj(entity)
     entity_type = str(entity.get("type") or "").upper()
     props = obj(entity.get("properties"))
     name = _text(entity.get("name"), 300) or _first(props, "name")
-    ref = _first(props, "providerUniqueId", "externalId") or name
+    if entity_type not in WIZ_CRYPTO_TYPES:
+        return []
+    if not (_first(props, "providerUniqueId", "externalId") or _text(entity.get("id"))):
+        return []
+    ref = resource_key(entity)
     region = _first(props, "region")
     if entity_type in WIZ_CERTIFICATE_TYPES:
         key_algorithm = _first(props, "keyAlgorithm", "publicKeyAlgorithm", "keyType")
@@ -591,6 +608,7 @@ def from_wiz(entity: Any) -> list[CryptoComponent]:
                     certificate=subject,
                     location=region,
                     quantum_vulnerable=quantum_vulnerability(f"{key_algorithm} {signature}"),
+                    keep_case=True,
                 )
             ]
         )
@@ -600,7 +618,13 @@ def from_wiz(entity: Any) -> list[CryptoComponent]:
             return []
         verdict = QV_NO if spec.upper().startswith(("SYMMETRIC", "HMAC", "AES")) else quantum_vulnerability(spec)
         size = _int(_first(props, "keySize")) or _key_spec_size(spec)
-        return unique([component("wiz", ref, KEY, spec, key_size=size, location=region, quantum_vulnerable=verdict)])
+        return unique(
+            [
+                component(
+                    "wiz", ref, KEY, spec, key_size=size, location=region, quantum_vulnerable=verdict, keep_case=True
+                )
+            ]
+        )
     return []
 
 
