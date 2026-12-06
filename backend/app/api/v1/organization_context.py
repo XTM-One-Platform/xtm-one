@@ -2429,6 +2429,7 @@ class ImportRequest(BaseModel):
         "rapid7",
         "kubernetes",
         "entra",
+        "sentinelone",
     ]
     filters: dict[str, Any] = {}
     #: The asset type of the batch, for a source without a type taxonomy (OpenCTI Systems).

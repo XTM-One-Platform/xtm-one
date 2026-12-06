@@ -23446,5 +23446,7 @@
   "The user principal name of a user, the display name of a service principal, app registration or group": "The user principal name of a user, the display name of a service principal, app registration or group",
   "Identity: user account, service account, non-human identity (a managed identity or an app registration) or group": "Identity: user account, service account, non-human identity (a managed identity or an app registration) or group",
   "Very high for a tenant administration role such as Global Administrator, high for any other directory role or a role-assignable group": "Very high for a tenant administration role such as Global Administrator, high for any other directory role or a role-assignable group",
-  "The identity type, the directory roles, the user principal name or app ID, guest, and privileged when a role is held": "The identity type, the directory roles, the user principal name or app ID, guest, and privileged when a role is held"
+  "The identity type, the directory roles, the user principal name or app ID, guest, and privileged when a role is held": "The identity type, the directory roles, the user principal name or app ID, guest, and privileged when a role is held",
+  "The operating system, the SentinelOne site and group, and inactive when the agent stopped reporting": "The operating system, the SentinelOne site and group, and inactive when the agent stopped reporting",
+  "The installed applications of each agent with their versions": "The installed applications of each agent with their versions"
 }
