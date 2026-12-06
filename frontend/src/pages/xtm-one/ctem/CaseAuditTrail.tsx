@@ -338,14 +338,18 @@ export function CaseAuditTrail({
                   // line opens the event dialog, where the note body, the gate story and the
                   // decision record live.
                   <ol className="relative mt-2 before:absolute before:bottom-4 before:left-4 before:top-4 before:w-px before:bg-[var(--border-elevation-subtle)]">
-                    {group.rows.map((row) => (
+                    {group.rows.map((row) => {
+                      // Two lines for an action that gives `actionLines`, as in the table (UX round 5
+                      // on #3981, B2): the deadline and its endpoints stay visible at 1080.
+                      const lines = actionLines?.(row) ?? null;
+                      return (
                       <li key={row.key} data-testid={row.kind === "run" ? "ctem-case-run" : "ctem-audit-event"}>
                         <button
                           type="button"
                           onClick={() => setOpened(row)}
                           aria-haspopup="dialog"
                           aria-label={t_i18n("Open the details of {action}", { action: actionText(row) })}
-                          className="relative grid h-10 w-full grid-cols-[2rem_minmax(0,1fr)_auto] items-center gap-x-3 rounded-sm text-left content-base transition-colors hover:bg-elevation-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                          className={`relative grid ${lines ? "h-14" : "h-10"} w-full grid-cols-[2rem_minmax(0,1fr)_auto] items-center gap-x-3 rounded-sm text-left content-base transition-colors hover:bg-elevation-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus`}
                           data-testid="ctem-audit-timeline-entry"
                         >
                           <span className="z-[1] flex h-8 w-8 items-center justify-center rounded-full border border-elevation-subtle layer-1 bg-elevation-default">
@@ -353,7 +357,14 @@ export function CaseAuditTrail({
                           </span>
                           <span className="flex min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap">
                             {actorCell(row, true)}
-                            <TruncatedText text={actionText(row)} className="text-default-secondary" />
+                            {lines ? (
+                              <span className="flex min-w-0 flex-col" data-testid="ctem-audit-timeline-action-lines">
+                                <TruncatedText text={lines[0]} className="text-default-secondary" />
+                                <TruncatedText text={lines[1]} className="content-compact text-default-secondary" />
+                              </span>
+                            ) : (
+                              <TruncatedText text={actionText(row)} className="text-default-secondary" />
+                            )}
                           </span>
                           <span className="flex shrink-0 items-center gap-2 whitespace-nowrap">
                             {autonomyBadge(row)}
@@ -361,7 +372,8 @@ export function CaseAuditTrail({
                           </span>
                         </button>
                       </li>
-                    ))}
+                      );
+                    })}
                   </ol>
                 )}
               </section>
