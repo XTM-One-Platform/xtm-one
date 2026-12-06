@@ -6,7 +6,10 @@
 * the sweep runs at least one step per call, even when everything before it spent the budget, so its
   cursor moves on every call and over :data:`SWEEP_STEPS` calls every step runs;
 * ``catch_up`` with a deadline already past returns without any read or ask;
-* a sweep stopped before its first step (``stopped_at_step`` 0) is still logged.
+* a sweep stopped before its first step (``stopped_at_step`` 0) is still logged;
+* reopened after #4086: a step forced past the deadline gets a short floor of its own
+  (:data:`FORCED_STEP_SECONDS`), the ``declared`` step stops at its deadline and never waits on a case
+  row another writer holds (``SKIP LOCKED``), and every sweep is logged with ``steps_done``.
 
 dev-docs/ctem-cases.md section 9bis.3 is the contract.
 """
@@ -138,6 +141,67 @@ async def test_catch_up_with_a_past_deadline_returns_without_work(monkeypatch: p
     outcome: dict[str, int] = {}
     assert await routing.catch_up(deadline=time.monotonic() - 1, outcome=outcome) == 0
     assert outcome == {"planned": 0, "left": 0}
+
+
+async def test_a_forced_step_reads_a_short_floor_past_the_deadline_and_an_unforced_one_the_deadline(
+    monkeypatch: pytest.MonkeyPatch, redis: _Redis
+) -> None:
+    from app.services import ctem_case_drift_declared as drift
+
+    seen: list[float | None] = []
+
+    async def declared(*_a: Any, deadline: float | None = None, **_k: Any) -> int:
+        seen.append(deadline)
+        return 0
+
+    ran: list[str] = []
+    _steps(monkeypatch, ran)
+    monkeypatch.setattr(drift, "close_declared_drift_cases", declared)
+    # The cursor names 'declared' as the next step, so it is the forced one.
+    await loop._write_sweep_step(loop.SWEEP_STEPS.index("declared"), "next")
+    past = time.monotonic() - 1
+    started = time.monotonic()
+    counts = await loop.sweep(_Db(), events=loop.PendingEvents(), deadline=past, min_steps=1)  # type: ignore[arg-type]
+    assert counts["steps_done"] == 1
+    assert seen and seen[0] is not None
+    assert started + loop.FORCED_STEP_SECONDS - 1 <= seen[0] <= time.monotonic() + loop.FORCED_STEP_SECONDS
+    assert loop.FORCED_STEP_SECONDS < passes.PASS_GRACE_SECONDS
+    # Within the budget the step reads the sweep's own deadline.
+    seen.clear()
+    await loop._write_sweep_step(loop.SWEEP_STEPS.index("declared"), "next")
+    future = time.monotonic() + 60
+    await loop.sweep(_Db(), events=loop.PendingEvents(), deadline=future, min_steps=1)  # type: ignore[arg-type]
+    assert seen == [future]
+
+
+async def test_a_complete_sweep_counts_every_step(monkeypatch: pytest.MonkeyPatch, redis: _Redis) -> None:
+    ran: list[str] = []
+    _steps(monkeypatch, ran)
+    counts = await loop.sweep(_Db(), events=loop.PendingEvents(), deadline=time.monotonic() + 60)  # type: ignore[arg-type]
+    assert counts["steps_done"] == len(loop.SWEEP_STEPS) and "stopped_at_step" not in counts
+
+
+async def test_a_complete_sweep_with_nothing_to_do_is_still_logged(
+    monkeypatch: pytest.MonkeyPatch, world: dict[str, Any], caplog: Any
+) -> None:
+    from app.services import ctem_cases_store, ctem_decision_groups
+
+    async def idle(*_a: Any, **_k: Any) -> dict[str, int]:
+        return {"opened": 0, "steps_done": len(loop.SWEEP_STEPS)}
+
+    async def nothing(*_a: Any, **_k: Any) -> int:
+        return 0
+
+    monkeypatch.setattr(loop, "sweep", idle)
+    # The passes after a complete sweep, idle too.
+    monkeypatch.setattr(ctem_cases_store, "cancel_orphaned_close_work", nothing)
+    monkeypatch.setattr(ctem_cases_store, "answer_orphaned_evidence_requests", nothing)
+    monkeypatch.setattr(ctem_decision_groups, "consolidate", nothing)
+    monkeypatch.setattr(ctem_decision_groups, "prune_open_groups", nothing)
+    world["recheck_seconds"] = 0.0
+    with caplog.at_level(logging.INFO, logger=passes.logger.name):
+        await passes._case_sweep(time.monotonic() + 5)
+    assert any("CTEM case sweep:" in r.getMessage() and "'steps_done': 11" in r.getMessage() for r in caplog.records)
 
 
 async def test_a_sweep_stopped_before_its_first_step_is_logged(

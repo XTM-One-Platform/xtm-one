@@ -2708,7 +2708,8 @@ async def sweep(
 
     async def _declared() -> None:
         # #4026: a drift case on a host the inventory declares since closes (or proposes its close to its gate).
-        counts["declared"] = await close_declared_drift_cases(db, events=events, now=now)
+        # #4084: bounded by the step's deadline and never waiting on a case row another writer holds.
+        counts["declared"] = await close_declared_drift_cases(db, events=events, now=now, deadline=step_deadline[0])
 
     async def _sla() -> None:
         rows = (
@@ -2763,6 +2764,9 @@ async def sweep(
         # #3975: an open post-quantum readiness case covering a requirement at risk or overdue raises a decision.
         counts["deadline_risks"] = await _sweep_deadline_risks(db, events=events, now=now)
 
+    # #4084: the deadline the step running now reads (the sweep's own, or a forced step's floor).
+    step_deadline: list[float | None] = [deadline]
+
     steps = {
         "opening": _opening,
         "owners": _owners,
@@ -2782,7 +2786,11 @@ async def sweep(
         return counts
     order = await _sweep_order(vertical)
     for position, index in enumerate(order):
-        if position >= min_steps and time.monotonic() >= deadline:
+        at = time.monotonic()
+        # #4084: a step forced past the deadline (min_steps) gets a short floor of its own, so a step that
+        # reads its deadline does some work instead of none, and still ends well inside the pass grace.
+        step_deadline[0] = max(deadline, at + FORCED_STEP_SECONDS) if at >= deadline else deadline
+        if position >= min_steps and at >= deadline:
             await _write_sweep_step(index, "next", vertical)
             counts["stopped_at_step"] = index
             counts["steps_done"] = position
@@ -2799,6 +2807,8 @@ async def sweep(
         await db.commit()
         await publish_pending(events)
     await _clear_sweep_step(vertical)
+    # #4084: a complete sweep says so in its counts, so its log line proves every step ran.
+    counts["steps_done"] = len(order)
     return counts
 
 
@@ -2816,6 +2826,9 @@ SWEEP_STEPS = (
     "stall",
     "deadline risks",
 )
+#: #4084: the time a step forced past the sweep's deadline (``min_steps``) may still spend, for the steps
+#: that read a deadline; well under the pass grace (ctem_background_passes.PASS_GRACE_SECONDS).
+FORCED_STEP_SECONDS = 5.0
 #: #4063: the cursor of a sweep stopped at its deadline (``<vertical>`` field: ``<index>:next`` or ``<index>:running``).
 SWEEP_STEP_KEY = "ctem:cases:sweep-step:{vertical}"
 #: How long a cursor is kept: past it the next sweep starts from the first step.

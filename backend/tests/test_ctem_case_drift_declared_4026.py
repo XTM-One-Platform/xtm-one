@@ -291,3 +291,62 @@ async def test_a_waiting_gate_gets_the_close_proposed_once_and_never_resolves(
                 )
             ).all()
             assert len(notes) == 1 and drift.DECLARED_SINCE in notes[0][0]
+
+
+# ── bounded within the sweep (#4084, reopened after #4086) ────────────────
+
+
+async def test_a_pass_past_its_deadline_reads_no_inventory_and_resolves_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import time
+
+    reads: list[object] = []
+
+    async def index(_db: object, org: object) -> Any:
+        reads.append(org)
+        return _index(_asset(HOST))
+
+    signal = _signal(case_id=uuid.uuid4(), state="case_opened")
+
+    class _Rows:
+        def scalars(self) -> Any:
+            return SimpleNamespace(all=lambda: [signal])
+
+    class _Session:
+        async def execute(self, *_a: Any, **_k: Any) -> Any:
+            return _Rows()
+
+    monkeypatch.setattr(drift, "declared_index", index)
+    session = cast(AsyncSession, _Session())
+    assert await drift.close_declared_drift_cases(session, now=NOW, deadline=time.monotonic() - 1) == 0
+    assert reads == []
+
+
+@pytest.mark.integration
+async def test_a_case_row_another_writer_holds_is_skipped_never_waited_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+
+    _declared_hosts(monkeypatch, _asset(HOST))
+    async with _database() as sessions:
+        async with sessions() as session:
+            org = await _org(session)
+            case, _ = await _drift_case(session, org)
+            await session.commit()
+            case_id = case.id
+        async with sessions() as holder:
+            # Another writer (or a cancelled sweep the server has not ended yet) holds the case row.
+            await loop.locked_case(holder, case_id)
+            async with sessions() as session:
+                resolved = await asyncio.wait_for(drift.close_declared_drift_cases(session, now=NOW), timeout=10)
+                assert resolved == 0
+                await session.commit()
+            await holder.rollback()
+        # Released: the next sweep resolves it.
+        async with sessions() as session:
+            assert await drift.close_declared_drift_cases(session, now=NOW) == 1
+            await session.commit()
+        async with sessions() as session:
+            assert _state(await session.get(CtemCase, case_id)) == "resolved"
