@@ -81,7 +81,8 @@ def findings(
             continue
         judged.add(key)
         if str(record.source or "").lower() in EDR_SOURCES:
-            seen: datetime | None = _aware(record.last_seen_at)
+            # The device's freshest EDR date (another sensor of the device may report), else the record's own.
+            seen: datetime | None = _aware(sensor_seen.get(key, record.last_seen_at))
             present = True
         else:
             present = key in sensor_seen

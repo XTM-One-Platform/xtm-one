@@ -71,6 +71,15 @@ def test_an_edr_record_judges_itself_and_one_device_raises_one_finding() -> None
     assert [(r.source, d) for r, d, _ in found] == [("crowdstrike", "sensor_silent")]
 
 
+def test_a_stale_edr_record_read_first_is_judged_by_the_freshest_sensor_of_its_device() -> None:
+    asset = uuid.uuid4()
+    records = [
+        _record("srv-06", source="crowdstrike", asset_id=asset, days=30),
+        _record("srv-06", source="defender", asset_id=asset, days=1),
+    ]
+    assert coverage.findings(records, {f"asset:{asset}": NOW - timedelta(days=1)}, now=NOW, stale_days=14) == []
+
+
 def test_an_edr_record_with_no_date_is_never_silent() -> None:
     record = _record("srv-03", source="SentinelOne", days=None)
     assert coverage.findings([record], {}, now=NOW, stale_days=14) == []
