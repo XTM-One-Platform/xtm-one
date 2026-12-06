@@ -494,6 +494,8 @@ BUILTIN_SOURCE_CLASSES: dict[str, str] = {
     "tenable": "vm",
     "qualys": "vm",
     "rapid7": "vm",
+    #: The cluster's own view of its nodes and workloads (#3928 S3), ranked with the cloud inventories.
+    "kubernetes": "cspm",
 }
 #: Precedence of a field not listed above: a person first, then the suite, then anything.
 FALLBACK_PRECEDENCE: tuple[str, ...] = (HAND_CLASS, "openaev", "opencrq", "opencti", "*")

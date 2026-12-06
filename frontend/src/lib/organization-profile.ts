@@ -648,6 +648,7 @@ export const IMPORT_SOURCE_NAMES: Record<string, string> = {
   tenable: "Tenable",
   qualys: "Qualys",
   rapid7: "Rapid7 InsightVM",
+  kubernetes: "Kubernetes",
 };
 
 /**
@@ -671,6 +672,7 @@ export const IMPORT_SOURCE_PROVIDER: Record<string, string> = {
   tenable: "tenable",
   qualys: "qualys",
   rapid7: "rapid7",
+  kubernetes: "kubernetes",
 };
 
 /**
@@ -730,6 +732,7 @@ export const IMPORT_SOURCE_CATEGORY: Record<string, ImportSourceCategory> = {
   tenable: "vulnerability",
   qualys: "vulnerability",
   rapid7: "vulnerability",
+  kubernetes: "cloud",
 };
 
 /** The category of a source, "other" for one that declares none. */
