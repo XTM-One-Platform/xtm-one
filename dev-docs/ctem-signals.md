@@ -400,6 +400,11 @@ connected OpenCTI). A source whose provider has no integration here is folded
 into one muted "+N possible" whose tooltip lists them with "Not connected on
 this platform" (`splitSources`, `sourceState`); a path with no source of a
 connected provider lists them muted inline, under its Not connected status.
+A path with more than four sources (nine on New vulnerability on a running
+version with the #3927 scanners) keeps its row at two lines (UX round 1 on
+#3996, B1): line 1 at most three chips of the sources on, in error or
+waiting, line 2 every other source in the one-line compact form (short names
+with their state, cut with an ellipsis, the whole list in its tooltip).
 Connect sends a listener to
 `/integrations/new?provider=`; Connect or Turn on sends a pass and the
 playbook to their card in Settings > Organization (attack surface: outside

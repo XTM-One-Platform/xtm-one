@@ -277,16 +277,27 @@ const CHIP_ORDER: Record<SourceState, number> = {
 };
 
 /**
- * The Sources column, drawn from the 8xl container width (UX round 2 on #2741, B1): the widest seeded path, four
- * chips ("OpenCTI Cases recompute", "GitHub Security advisories", "OpenCTI", "OpenCTI PIR playbook"), on two lines.
+ * The Sources column, drawn from the 8xl container width (UX round 2 on #2741, B1): four chips ("OpenCTI Cases
+ * recompute", "GitHub Security advisories", "OpenCTI", "OpenCTI PIR playbook") hold on two lines.
  */
 const SOURCES_COLUMN_WIDTH = 420;
 
 /**
- * The sources of a path (#2736, Sam 28 Nov 2026): every source as a chip, a provider with no integration here
- * included, never "+N more"; a path has at most five, so they wrap to a second line rather than hide. `compact` (line
- * 2 of a folded row) keeps one line: the short names with their state, cut with an ellipsis, the whole list in the
- * tooltip (UX round 1 on #1356, B2).
+ * The most sources a row draws as wrapping chips: four fit the column on two lines. A path with more (the scanner
+ * sources of #3927 give "New vulnerability on a running version" nine) keeps two lines too (UX round 1 on #3996, B1):
+ * line 1 the chips of the sources that record or need a look (on, error, waiting), at most
+ * `SOURCES_FIRST_LINE_CHIPS`, line 2 every other source in the one-line compact form, never "+N more".
+ */
+const SOURCES_WRAPPED_CHIPS_MAX = 4;
+const SOURCES_FIRST_LINE_CHIPS = 3;
+const FIRST_LINE_STATES: ReadonlySet<SourceState> = new Set(["bound", "error", "waiting"]);
+
+/**
+ * The sources of a path (#2736, Sam 28 Nov 2026): every source named on the row, a provider with no integration here
+ * included, never "+N more". Up to `SOURCES_WRAPPED_CHIPS_MAX` they are chips that wrap to a second line; past it
+ * the row still holds two lines (UX round 1 on #3996, B1): the chips of the sources on, in error or waiting on line
+ * 1, the rest on line 2 in the compact form. `compact` (line 2 of a folded row) keeps one line: the short names with
+ * their state, cut with an ellipsis, the whole list in the tooltip (UX round 1 on #1356, B2).
  */
 function SourceList({
   path,
@@ -316,26 +327,45 @@ function SourceList({
     .map((s, at) => ({ s, at }))
     .sort((a, b) => CHIP_ORDER[stateOf(a.s)] - CHIP_ORDER[stateOf(b.s)] || a.at - b.at)
     .map(({ s }) => s);
-  if (compact) {
-    if (!shown.some((s) => stateOf(s) === "bound")) return <NoSourceOn className={className} />;
-    const label = (s: CtemSignalPathSource) => {
-      const icon = sourceStateIcon(stateOf(s));
-      return `${sourceShortName(s, path.id, providerName, t_i18n)} (${t_i18n(icon.label)})`;
-    };
-    const names = shown.map(label).join(", ");
+  const label = (s: CtemSignalPathSource) => {
+    const icon = sourceStateIcon(stateOf(s));
+    return `${sourceShortName(s, path.id, providerName, t_i18n)} (${t_i18n(icon.label)})`;
+  };
+  const compactLine = (list: readonly CtemSignalPathSource[], testId: string) => {
+    const names = list.map(label).join(", ");
     return (
       <Tip content={names}>
-        <span tabIndex={tabIndex} className="flex min-w-0 flex-1 items-center gap-2 rounded-sm" data-testid="ctem-signal-sources-compact">
+        <span tabIndex={tabIndex} className="flex min-w-0 flex-1 items-center gap-2 rounded-sm" data-testid={testId}>
           <span className="min-w-0 truncate">{names}</span>
         </span>
       </Tip>
     );
+  };
+  const chip = (s: CtemSignalPathSource) => (
+    <SourceChip key={s.key ?? `${s.provider}:${s.kind}:${s.name ?? ""}`} source={s} pathId={path.id} connected={connected} platform={platform} integrations={integrations} profile={profile} />
+  );
+  if (compact) {
+    if (!shown.some((s) => stateOf(s) === "bound")) return <NoSourceOn className={className} />;
+    return compactLine(shown, "ctem-signal-sources-compact");
   }
+  if (shown.length <= SOURCES_WRAPPED_CHIPS_MAX) {
+    return (
+      <span className={cn("flex min-w-0 flex-wrap items-center gap-1", className)} data-testid="ctem-signal-sources-line">
+        {shown.map(chip)}
+      </span>
+    );
+  }
+  // More sources than two lines of chips hold: line 1 the chips that matter, line 2 the rest in the compact form.
+  // A path with none on still opens line 1 with its first sources, so the row never starts with an empty line.
+  const leading = shown.filter((s) => FIRST_LINE_STATES.has(stateOf(s))).slice(0, SOURCES_FIRST_LINE_CHIPS);
+  const first = leading.length > 0 ? leading : shown.slice(0, SOURCES_FIRST_LINE_CHIPS);
+  const rest = shown.filter((s) => !first.includes(s));
   return (
-    <span className={cn("flex min-w-0 flex-wrap items-center gap-1", className)} data-testid="ctem-signal-sources-line">
-      {shown.map((s) => (
-        <SourceChip key={s.key ?? `${s.provider}:${s.kind}:${s.name ?? ""}`} source={s} pathId={path.id} connected={connected} platform={platform} integrations={integrations} profile={profile} />
-      ))}
+    <span className={cn("flex min-w-0 flex-col gap-0.5", className)} data-testid="ctem-signal-sources-split">
+      <span className="flex min-w-0 flex-nowrap items-center gap-1 overflow-hidden" data-testid="ctem-signal-sources-line">
+        {first.map(chip)}
+      </span>
+      <span className="flex min-w-0 items-center content-caption text-default-secondary">{compactLine(rest, "ctem-signal-sources-rest")}</span>
     </span>
   );
 }
@@ -420,7 +450,8 @@ export function SignalSourcesPanel() {
     {
       key: "sources",
       header: "Sources",
-      // Wide enough for the widest path (four chips) on two lines, a vertical scrollbar included; below the 8xl
+      // Wide enough for four chips on two lines, a vertical scrollbar included (a path with more splits its row: UX
+      // round 1 on #3996, B1); below the 8xl
       // container width that would starve the Signal type, so the sources step into its line 2 (UX round 2 on #2741, B1).
       hideBelow: "8xl",
       width: SOURCES_COLUMN_WIDTH,
