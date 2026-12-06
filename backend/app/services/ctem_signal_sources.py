@@ -179,6 +179,9 @@ PATH_SOURCES: dict[str, tuple[Source, ...]] = {
         # #3927 slice 2: on by default for the same reason (a vulnerability on an asset the scanner
         # measured, installed and fixed versions from its own output); a daily sync, nothing to set up.
         Source("tenable", "sync", "The Tenable scanner sync reads a vulnerability on one of your scanned assets"),
+        # #3927 slice 2b: Qualys and Rapid7 InsightVM on the same shared finding model and for the same reason.
+        Source("qualys", "sync", "The Qualys scanner sync reads a vulnerability on one of your scanned hosts"),
+        Source("rapid7", "sync", "The Rapid7 InsightVM sync reads a vulnerability on one of your scanned assets"),
         # #3925: Wiz sources are new after #2436 and mirror no default-on source: off until switched on.
         # One source for both sides of the findings (UX round 1 on #3969, B1, B2): the Automation Rule
         # delivery and the 6-hourly read of ``ctem_wiz_findings`` record the same signal, one switch.
@@ -292,11 +295,11 @@ PATH_SOURCES: dict[str, tuple[Source, ...]] = {
             name="secret",
             default_on=False,
         ),
-        # #3929: new after #2436 and mirrors no default-on source: off until an administrator includes it.
+        # #3927 slice 3: new after #2436 and mirrors no default-on source: off until an administrator includes it.
         Source(
-            "okta",
+            "entra",
             "sync",
-            "The Okta risk read finds an identity Okta rates at risk",
+            "The Entra ID Protection sync reads a high-risk, compromised or leaked account",
             default_on=False,
         ),
     ),

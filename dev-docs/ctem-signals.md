@@ -19,7 +19,7 @@ lenses disagree. Before this change none of that had a place to land.
 
 | # | `trigger_path` | Default lens | Listener today |
 |---|---|---|---|
-| 1 | `new_vulnerability` | world | OpenCTI Vulnerability created or updated; OpenCTI `has` relationship to a Vulnerability (lens inside); Defender Vulnerability Management after a Defender asset sync (lens inside, #3927); Tenable vulnerability export, daily scanner sync (lens inside, #3927) |
+| 1 | `new_vulnerability` | world | OpenCTI Vulnerability created or updated; OpenCTI `has` relationship to a Vulnerability (lens inside); Defender Vulnerability Management after a Defender asset sync (lens inside, #3927); Tenable vulnerability export, Qualys host detections, Rapid7 InsightVM assets: daily scanner sync (lens inside, #3927) |
 | 2 | `relevant_threat` | world | OpenCTI Intrusion Set, Threat Actor, Campaign or Malware created or updated |
 | 3 | `code_flaw` | inside | Aikido `issue.open.created` (and its open-source and SAST variants), `issue.sla.breached` (re-sights the issue's signal), `ci.gate.failed`, `scan.image.finished` with issues; GitHub `dependabot_alert` created, reopened, auto-reopened or reintroduced (#1331) |
 | 4 | `proven_exploitable` | inside | OpenAEV `critical_asset_reached`: a finished simulation's attack path reached a high or very high criticality asset, the simulation as subject (CTEM-13); tool and API |
@@ -28,7 +28,7 @@ lenses disagree. Before this change none of that had a place to land.
 | 7 | `surface_drift` | outside | tool and API |
 | 8 | `mitigation_regression` | inside | OpenAEV scenario score degraded (CTEM-15) |
 | 9 | `control_decay` | inside | tool and API |
-| 10 | `credential_leak` | world | Aikido `leaked_secret` issue; an OpenCTI `user-account` or `email-addr` observable with a domain, the identity as subject (the secret is never stored: a fingerprint) |
+| 10 | `credential_leak` | world | Aikido `leaked_secret` issue; an OpenCTI `user-account` or `email-addr` observable with a domain, the identity as subject (the secret is never stored: a fingerprint); Entra ID Protection high-risk, compromised or leaked accounts: daily sync (lens inside, #3927) |
 | 11 | `third_party_event` | world | an OpenCTI report or incident naming a tracked organization by identity, one signal per organization (the tracked-organizations trigger of the third-party fleet) |
 | 12 | `blind_spot` | inside | tool and API |
 
@@ -232,7 +232,34 @@ with a one-hour backoff after a read that did not complete, on the platform's
 connected integrations; never on copilot. It is the source `tenable:sync` of
 path 1 (kind `sync`, on by default: it mirrors `defender:sync`, a measured
 version on an inventory asset). Read-only: nothing is written to the scanner.
-Qualys and Rapid7 join on the same model.
+Qualys (slice 2b) reads every page of `/api/2.0/fo/asset/host/vm/detection/`
+(New, Active, Re-Opened and Fixed, results shown, `id_min` followed from the
+truncation warning, XML parsed with defusedxml), then the KnowledgeBase CVEs of
+each QID in batches of 200; a potential detection is no measurement and records
+nothing; the check id is `qid-<QID>`. Rapid7 InsightVM (slice 2b) reads every
+cursor page of `POST /vm/v4/integration/assets?includeSame=true` (new and same
+findings open, remediated ones close), then the CVEs of each vulnerability id
+from `/vm/v4/integration/vulnerabilities`; versions come from the finding's
+proof; the check id is `vuln-<id>`. Both are cut past 200 pages (records and
+closes nothing) and are the sources `qualys:sync` and `rapid7:sync`, on by
+default for the same reason as `tenable:sync`.
+
+Entra ID Protection risky accounts (#3927 slice 3, `ctem_identity_risk`): once
+a day, started on the `scanner sync` tick, each connected Entra ID integration
+not taken off the source is read whole: `/identityProtection/riskyUsers`
+(at risk or confirmed compromised) and the open `leakedCredentials` detections
+of `/identityProtection/riskDetections` (next pages followed on Microsoft Graph
+only, cut past 100 pages). An account at high risk, confirmed compromised, or
+whose credentials Microsoft found in a leak is one path 10 signal
+(`credential_leak`, lens `inside`, subject `identity`, the user principal name;
+key `<integration id>:<user id>`): one case per account. An account a whole
+read no longer lists (risk remediated or dismissed in Entra) closes its case
+members; a failed or cut read records and closes nothing and backs off one
+hour. A medium or low risk with no leak is left to Entra's own policies. The
+evidence carries the risk level, state, detail and detection types, never a
+credential. It is the source `entra:sync` of path 10, off by default (#2436:
+new, it mirrors no default-on source); never on copilot. Read-only: confirming
+or dismissing a risk stays the agent tools behind a person's decision.
 
 A runZero asset no other inventory source knows (#3929,
 `ctem_runzero_unknown_assets`): after every asset write of the records
@@ -246,22 +273,6 @@ members. Above 1,000 unknown assets nothing is recorded (an inventory coverage
 gap, logged). It is the source `runzero:sync` of path 7, off by default
 (#2436: new, it mirrors no default-on source); never on copilot. Read-only:
 nothing is written to runZero.
-
-An Okta identity at risk (#3929, `ctem_okta_risk_events`): an hourly
-detached read (background pass `okta risk events`) of each connected Okta
-integration's System Log over the last 24 hours, narrowed to
-`user.risk.detect`, `user.risk.change`,
-`user.account.report_suspicious_activity_by_enduser` and
-`security.session.detect_client_roaming`. The newest event per Okta user is
-a path 10 signal (`credential_leak`, lens `world`, subject `identity`: the
-user's login, key `<okta user id>:risk`) through the shared sync recorder,
-with the user id, risk level, detection names and client context in the
-evidence (no credential value: an Okta event carries none). A newest event
-that lowers the risk to `LOW` or `NONE` closes the identity's case members;
-a read that fails or passes 20 pages records and closes nothing. It is the
-source `okta:sync` of path 10, off by default (#2436: new, it mirrors no
-default-on source), one integration taken off it per #2736; never on
-copilot. Read-only: nothing is written to Okta.
 
 A repository dependency known vulnerable in OpenCTI (#1331, slice 4,
 `ctem_dependency_matches`): after a GitHub or GitLab sync is saved, each
@@ -419,6 +430,13 @@ connected OpenCTI). A source whose provider has no integration here is folded
 into one muted "+N possible" whose tooltip lists them with "Not connected on
 this platform" (`splitSources`, `sourceState`); a path with no source of a
 connected provider lists them muted inline, under its Not connected status.
+A path with more than four sources (nine on New vulnerability on a running
+version with the #3927 scanners) keeps its row at two lines (UX round 1 on
+#3996, B1): line 1 at most three chips of the sources on, in error or
+waiting, line 2 every other source in the one-line compact form (short names
+with their state, cut with an ellipsis). Line 1 never clips a chip (UX round 2
+on #3996, B1): its chips narrow, each name cut with an ellipsis, and the
+line 2 tooltip lists every source of the path with its state.
 Connect sends a listener to
 `/integrations/new?provider=`; Connect or Turn on sends a pass and the
 playbook to their card in Settings > Organization (attack surface: outside
