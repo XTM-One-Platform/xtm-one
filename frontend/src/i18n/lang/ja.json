@@ -22203,6 +22203,8 @@
   "The Defender asset sync reads a vulnerability on one of your devices": "Defender の資産同期がデバイスの脆弱性を読み取る",
   "The runZero asset sync finds an asset that no other inventory source knows": "runZero の資産同期が、他のインベントリソースが把握していない資産を検出する",
   "The Okta risk read finds an identity Okta rates at risk": "Okta のリスク読み取りが、Okta がリスクありと評価した ID を検出する",
+  "The Prisma Cloud alerts read finds an open configuration policy alert on a cloud resource": "Prisma Cloud のアラート読み取りが、クラウドリソース上の未解決の構成ポリシーアラートを検出する",
+  "The Prisma Cloud alerts read finds an open network policy alert on a cloud resource": "Prisma Cloud のアラート読み取りが、クラウドリソース上の未解決のネットワークポリシーアラートを検出する",
   "The Snyk issues read finds an open dependency vulnerability or code issue": "Snyk の問題読み取りが、未解決の依存関係の脆弱性またはコードの問題を検出する",
   "The Tenable scanner sync reads a vulnerability on one of your scanned assets": "Tenable スキャナーの同期がスキャン済み資産の脆弱性を読み取る",
   "The Qualys scanner sync reads a vulnerability on one of your scanned hosts": "Qualys スキャナーの同期がスキャン済みホストの脆弱性を読み取る",
