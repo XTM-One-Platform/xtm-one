@@ -2435,6 +2435,7 @@ class ImportRequest(BaseModel):
         "rapid7",
         "kubernetes",
         "entra",
+        "prisma_cloud",
         "sentinelone",
     ]
     filters: dict[str, Any] = {}
@@ -2522,6 +2523,7 @@ async def list_organization_import_options(
         "rapid7",
         "kubernetes",
         "entra",
+        "prisma_cloud",
         "sentinelone",
     ],
     db: AsyncSession = Depends(get_db),
@@ -2635,6 +2637,7 @@ class OrganizationSyncRequest(BaseModel):
         "rapid7",
         "kubernetes",
         "entra",
+        "prisma_cloud",
         "sentinelone",
         "",
     ] = ""
