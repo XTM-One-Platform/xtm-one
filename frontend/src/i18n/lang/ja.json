@@ -23354,5 +23354,20 @@
   "The Cloud SQL engine with its version": "Cloud SQL のエンジンとそのバージョン",
   "The Google Cloud resources read as assets: Compute Engine instances, Cloud SQL instances, GKE clusters, Cloud Run services, Cloud Functions, load balancer forwarding rules and Cloud Storage buckets.": "アセットとして読み取る Google Cloud リソース: Compute Engine インスタンス、Cloud SQL インスタンス、GKE クラスター、Cloud Run サービス、Cloud Functions、ロードバランサーの転送ルール、Cloud Storage バケット。",
   "A Cloud Asset Inventory query, for example labels.env:prod. Empty: every resource of the integration's scope.": "Cloud Asset Inventory のクエリ (例: labels.env:prod)。空の場合: インテグレーションのスコープ内のすべてのリソース。",
-  "The query syntax of Cloud Asset Inventory search, applied on top of the resource types.": "Cloud Asset Inventory 検索のクエリ構文。リソースタイプに加えて適用されます。"
+  "The query syntax of Cloud Asset Inventory search, applied on top of the resource types.": "Cloud Asset Inventory 検索のクエリ構文。リソースタイプに加えて適用されます。",
+  "Seen by": "検出方法",
+  "Scanner agent": "スキャナーエージェント",
+  "Credentialed scan": "認証スキャン",
+  "Network scan only": "ネットワークスキャンのみ",
+  "Tenable": "Tenable",
+  "Only assets seen this way. Empty: every asset the scanner lists.": "この方法で検出された資産のみ。空欄：スキャナーが一覧にするすべての資産。",
+  "Scanner agent: an agent of the scanner reports the asset. Credentialed scan: a scan logged in to it. Network scan only: found on the network, nothing installed on it.": "スキャナーエージェント：スキャナーのエージェントが資産を報告します。認証スキャン：資産にログインしたスキャン。ネットワークスキャンのみ：ネットワーク上で検出され、何もインストールされていません。",
+  "Off: the software the scanner found on each asset is read.": "オフ：スキャナーが各資産で検出したソフトウェアを読み取ります。",
+  "The installed software the scanner reports on each asset, with its version. On: assets only, faster.": "スキャナーが各資産について報告するインストール済みソフトウェアとそのバージョン。オン：資産のみ、より高速。",
+  "Only assets assessed in this window. Empty: any time.": "この期間に評価された資産のみ。空欄：期間指定なし。",
+  "The last time the scanner assessed the asset, by an agent report or a scan.": "エージェントの報告またはスキャンにより、スキャナーが最後に資産を評価した日時。",
+  "The operating system, or the system type for a router, switch or firewall": "オペレーティングシステム、またはルーター、スイッチ、ファイアウォールの場合はシステムの種類",
+  "How the scanner sees the asset (agent, credentialed scan or network scan only), no agent when it has none, and its Tenable tags": "スキャナーによる資産の検出方法（エージェント、認証スキャン、ネットワークスキャンのみ）、エージェントがない場合はエージェントなし、およびその Tenable タグ",
+  "The EC2 instance ARN or Azure resource ID when Tenable saw the asset in a cloud": "Tenable がクラウドで資産を検出した場合の EC2 インスタンス ARN または Azure リソース ID",
+  "The installed software CPEs with their versions": "インストール済みソフトウェアの CPE とそのバージョン"
 }
