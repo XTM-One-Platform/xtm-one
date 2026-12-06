@@ -1960,10 +1960,13 @@ async def get_canonical_asset(
     asset_id: uuid.UUID,
     software_offset: int = Query(0, ge=0),
     software_limit: int = Query(100, ge=1, le=200),
+    software_q: str = Query("", max_length=200),
     db: AsyncSession = Depends(get_db),
     _user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
     """One canonical asset: each field with the source that set it and every source's value, its records, its software.
+
+    ``software_q`` (#4040): a substring on vendor, product, version or purl narrows the software page and its total.
 
     ``crypto`` (#3976 slice 5): the cryptographic components the discovery sources stored on it
     (Tenable, Wiz, CrowdStrike, Cloudflare, CBOM), matched on its name and its records' host keys.
@@ -1973,7 +1976,14 @@ async def get_canonical_asset(
 
     org = await _built_store(db)
     found = (
-        await get_asset(db, org, asset_id, software_offset=software_offset, software_limit=software_limit)
+        await get_asset(
+            db,
+            org,
+            asset_id,
+            software_offset=software_offset,
+            software_limit=software_limit,
+            software_q=software_q,
+        )
         if org is not None
         else None
     )

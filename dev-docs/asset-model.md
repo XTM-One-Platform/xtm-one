@@ -324,8 +324,10 @@ Read API (any signed-in user, primary organization, every list paginated, `limit
 
 - `GET /api/v1/organization-context/assets?q=&offset=&limit=`: canonical assets by name, each with its sources and
   software count.
-- `GET /api/v1/organization-context/assets/{id}?software_offset=&software_limit=`: one asset, each field with the
-  source that set it and every source's value, the merge explanation, its records and a page of its software.
+- `GET /api/v1/organization-context/assets/{id}?software_offset=&software_limit=&software_q=`: one asset, each field with the
+  source that set it and every source's value, the merge explanation, its records and a page of its software;
+  `software_q` (#4040) keeps the software whose vendor, product, version or purl holds it (case-insensitive) and
+  `software.total` counts the matches.
 - `GET /api/v1/organization-context/assets/by-software?product=&vendor=&version=`: the assets running a software,
   with the version each runs.
 - `POST /api/v1/organization-context/assets/lookup` `{keys: [...]}` (at most 200): the cross-product pivot of

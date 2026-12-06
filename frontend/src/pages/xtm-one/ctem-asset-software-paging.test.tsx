@@ -1,8 +1,9 @@
 // The Software table of an asset page is paged on the server: it opens at 25 rows, and a page size picked in
-// the table reaches the API as the request's limit, with offsets that stay contiguous at every size.
+// the table reaches the API as the request's limit, with offsets that stay contiguous at every size; its search box
+// reaches the API as the software query and opens the result at page 0 (#4040).
 
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 
 import { renderWithProviders } from "@/testing/providers";
@@ -11,6 +12,7 @@ import CtemAssetDetail from "./CtemAssetDetail";
 
 const TOTAL = 342;
 const calls = vi.hoisted(() => [] as { offset: number; limit: number }[]);
+const queries = vi.hoisted(() => [] as string[]);
 const asset = vi.hoisted(() => ({ category: "endpoint" as string, subcategory: "workstation" as string }));
 
 function softwareRow(index: number): AssetSoftware {
@@ -27,9 +29,12 @@ function softwareRow(index: number): AssetSoftware {
 
 vi.mock("@/hooks/api/useOrganizationAssetsApi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/hooks/api/useOrganizationAssetsApi")>()),
-  useCanonicalAsset: (_id: string | undefined, software: { offset: number; limit: number }) => {
-    calls.push(software);
-    const end = Math.min(TOTAL, software.offset + software.limit);
+  useCanonicalAsset: (_id: string | undefined, software: { offset: number; limit: number; q?: string }) => {
+    calls.push({ offset: software.offset, limit: software.limit });
+    queries.push(software.q ?? "");
+    // A query the store matches nowhere answers no row (the server filter, #4040).
+    const total = software.q?.trim() === "zzz-no-such-package" ? 0 : TOTAL;
+    const end = Math.min(total, software.offset + software.limit);
     return {
       isLoading: false,
       isError: false,
@@ -53,7 +58,7 @@ vi.mock("@/hooks/api/useOrganizationAssetsApi", async (importOriginal) => ({
         records: [],
         software: {
           items: Array.from({ length: Math.max(0, end - software.offset) }, (_, i) => softwareRow(software.offset + i)),
-          total: TOTAL,
+          total,
           offset: software.offset,
           limit: software.limit,
         },
@@ -83,6 +88,7 @@ vi.mock("./ctem/InventoryEntryDialog", () => ({ InventoryEntryDialog: () => null
 
 function renderPage() {
   calls.length = 0;
+  queries.length = 0;
   return renderWithProviders(
     <MemoryRouter initialEntries={["/ctem/inventory/assets/asset-1"]}>
       <Routes>
@@ -133,5 +139,27 @@ describe("CtemAssetDetail software paging", () => {
     pickPageSize(50);
     expect(lastCall()).toEqual({ offset: 0, limit: 50 });
     expect(softwareRows()).toHaveLength(50);
+  });
+
+  it("sends the search box to the API and opens the result at page 0", async () => {
+    asset.category = "source_code";
+    asset.subcategory = "code_repository";
+    renderPage();
+    const section = screen.getByTestId("ctem-asset-section-asset-software");
+    fireEvent.click(within(section).getByRole("button", { name: "Next page" }));
+    expect(lastCall()).toEqual({ offset: 25, limit: 25 });
+    fireEvent.change(within(section).getByRole("searchbox"), { target: { value: "apollo" } });
+    await waitFor(() => expect(queries[queries.length - 1]).toBe("apollo"));
+    expect(lastCall()).toEqual({ offset: 0, limit: 25 });
+  });
+
+  it("draws the no-match state when the search matches nothing", async () => {
+    asset.category = "source_code";
+    asset.subcategory = "code_repository";
+    renderPage();
+    const section = screen.getByTestId("ctem-asset-section-asset-software");
+    fireEvent.change(within(section).getByRole("searchbox"), { target: { value: "zzz-no-such-package" } });
+    await waitFor(() => expect(within(section).getByText("No dependency matches the search.")).toBeInTheDocument());
+    expect(within(section).queryByText("No dependency known in this repository yet.")).not.toBeInTheDocument();
   });
 });
