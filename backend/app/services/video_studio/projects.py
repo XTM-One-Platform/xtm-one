@@ -1421,6 +1421,39 @@ async def visible_render_file(db: AsyncSession, file_id: object, user: User) -> 
     return render
 
 
+async def visible_render_asset(db: AsyncSession, file_id: object, user: User) -> VideoRender | None:
+    """The render whose MP4, captions or poster *file_id* is, when *user* can open its video; ``None`` otherwise.
+
+    What a person who can open the video may forward by id (an upload to a third party), as the media route
+    and a deck's video block (``presentations.resolve_video_blocks``) serve them: whoever rendered it.
+    """
+    from sqlalchemy import or_
+
+    uid = safe_uuid(str(file_id or "").strip().removeprefix("file-"))
+    if uid is None:
+        return None
+    render = (
+        (
+            await db.execute(
+                select(VideoRender)
+                .where(
+                    or_(
+                        VideoRender.file_id == uid,
+                        VideoRender.captions_file_id == uid,
+                        VideoRender.poster_file_id == uid,
+                    )
+                )
+                .limit(1)
+            )
+        )
+        .scalars()
+        .first()
+    )
+    if render is None or await load_visible_project(db, render.project_id, user) is None:
+        return None
+    return render
+
+
 async def can_manage_project(db: AsyncSession, project: VideoProject, user: User) -> bool:
     from app.api.v1.helpers import can_manage, get_user_group_ids
 
