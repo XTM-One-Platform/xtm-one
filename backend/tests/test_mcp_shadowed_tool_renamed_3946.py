@@ -86,6 +86,44 @@ def test_the_plain_name_still_runs_the_platform_tool() -> None:
     assert server.calls == []
 
 
+def _server_first() -> tuple[CompositeToolExecutor, _Recorder, _Recorder]:
+    """The assignment order (#3946 reopen): the MCP servers load before the platform tools."""
+    composite = CompositeToolExecutor()
+    builtin, server = _Recorder("builtin"), _Recorder("server")
+    composite.add_tools(
+        [_tool("update_integration", SERVER), _tool("list_organization_proposals", SERVER)],
+        cast(ToolExecutor, server),
+    )
+    composite.add_tools(
+        [_tool("update_integration", "builtin"), _tool("list_organization_proposals", "builtin")],
+        cast(ToolExecutor, builtin),
+    )
+    return composite, builtin, server
+
+
+def test_a_server_tool_loaded_first_is_moved_to_its_suffixed_name_not_dropped() -> None:
+    composite, _, _ = _server_first()
+    names = [d.name for d in composite.all_tools]
+
+    for name in ("update_integration", "list_organization_proposals"):
+        alias = shadowed_server_tool_name(name, SERVER)
+        assert names.count(name) == 1
+        assert composite.get_tool_source(name) == "builtin"
+        assert alias in names
+        assert composite.get_tool_source(alias) == SERVER
+
+
+def test_server_first_calls_reach_the_instance_their_name_says() -> None:
+    composite, builtin, server = _server_first()
+    alias = shadowed_server_tool_name("list_organization_proposals", SERVER)
+
+    asyncio.run(composite.execute_tool(ToolCall(id="c3", name=alias, arguments={})))
+    asyncio.run(composite.execute_tool(ToolCall(id="c4", name="list_organization_proposals", arguments={})))
+
+    assert [c.name for c in server.calls] == ["list_organization_proposals"]
+    assert [c.name for c in builtin.calls] == ["list_organization_proposals"]
+
+
 def test_binding_the_server_again_does_not_duplicate_the_suffixed_tool() -> None:
     composite, _, server = _composite()
     composite.add_tools([_tool("update_integration", SERVER)], cast(ToolExecutor, server))

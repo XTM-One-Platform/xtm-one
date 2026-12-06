@@ -3407,6 +3407,11 @@ class CompositeToolExecutor:
         originals: dict[str, str] = {}
         for defn in definitions:
             is_new = defn.name not in self._executors
+            if not is_new and not _is_mcp_server_tool(defn):
+                # The reverse order (#3946 reopen): a server tool registered
+                # first is moved to its suffixed name, never dropped, so the
+                # instance a call reaches never depends on the loading order.
+                self._move_server_tool_to_alias(defn.name)
             if not is_new and _mcp_shadows_platform_tool(defn, self._definitions):
                 shadowed.setdefault(defn.source, []).append(defn.name)
                 alias = shadowed_server_tool_name(defn.name, defn.source)
@@ -3463,6 +3468,29 @@ class CompositeToolExecutor:
         on_composite = getattr(executor, "on_composite", None)
         if callable(on_composite):
             on_composite(self)
+
+    def _move_server_tool_to_alias(self, name: str) -> None:
+        """Offer the server tool registered as *name* under ``<name>__<server slug>`` (#3946)."""
+        current = next((d for d in self._definitions if d.name == name), None)
+        if current is None or not _is_mcp_server_tool(current):
+            return
+        alias = shadowed_server_tool_name(name, current.source)
+        if alias in self._executors and self.get_tool_source(alias) != current.source:
+            return
+        executor = self._executors[name]
+        _log_shadowed_mcp_tools(current.source, [name])
+        server = current.source[len("mcp:") :]
+        self.add_tools(
+            [
+                replace(
+                    current,
+                    name=alias,
+                    aliases=(),
+                    description=f"[MCP server {server}: its own {name}, not this platform's] " + current.description,
+                )
+            ],
+            RenamedToolExecutor(executor, {alias: name}),
+        )
 
     def remove_tools(self, names: Iterable[str]) -> None:
         """Unregister *names*: their definitions, executors and resolver entries.
