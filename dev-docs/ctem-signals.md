@@ -28,7 +28,7 @@ lenses disagree. Before this change none of that had a place to land.
 | 7 | `surface_drift` | outside | tool and API |
 | 8 | `mitigation_regression` | inside | OpenAEV scenario score degraded (CTEM-15) |
 | 9 | `control_decay` | inside | tool and API |
-| 10 | `credential_leak` | world | Aikido `leaked_secret` issue; an OpenCTI `user-account` or `email-addr` observable with a domain, the identity as subject (the secret is never stored: a fingerprint) |
+| 10 | `credential_leak` | world | Aikido `leaked_secret` issue; an OpenCTI `user-account` or `email-addr` observable with a domain, the identity as subject (the secret is never stored: a fingerprint); Entra ID Protection high-risk, compromised or leaked accounts: daily sync (lens inside, #3927) |
 | 11 | `third_party_event` | world | an OpenCTI report or incident naming a tracked organization by identity, one signal per organization (the tracked-organizations trigger of the third-party fleet) |
 | 12 | `blind_spot` | inside | tool and API |
 
@@ -243,6 +243,23 @@ from `/vm/v4/integration/vulnerabilities`; versions come from the finding's
 proof; the check id is `vuln-<id>`. Both are cut past 200 pages (records and
 closes nothing) and are the sources `qualys:sync` and `rapid7:sync`, on by
 default for the same reason as `tenable:sync`.
+
+Entra ID Protection risky accounts (#3927 slice 3, `ctem_identity_risk`): once
+a day, started on the `scanner sync` tick, each connected Entra ID integration
+not taken off the source is read whole: `/identityProtection/riskyUsers`
+(at risk or confirmed compromised) and the open `leakedCredentials` detections
+of `/identityProtection/riskDetections` (next pages followed on Microsoft Graph
+only, cut past 100 pages). An account at high risk, confirmed compromised, or
+whose credentials Microsoft found in a leak is one path 10 signal
+(`credential_leak`, lens `inside`, subject `identity`, the user principal name;
+key `<integration id>:<user id>`): one case per account. An account a whole
+read no longer lists (risk remediated or dismissed in Entra) closes its case
+members; a failed or cut read records and closes nothing and backs off one
+hour. A medium or low risk with no leak is left to Entra's own policies. The
+evidence carries the risk level, state, detail and detection types, never a
+credential. It is the source `entra:sync` of path 10, off by default (#2436:
+new, it mirrors no default-on source); never on copilot. Read-only: confirming
+or dismissing a risk stays the agent tools behind a person's decision.
 
 A runZero asset no other inventory source knows (#3929,
 `ctem_runzero_unknown_assets`): after every asset write of the records

@@ -22203,6 +22203,7 @@
   "The Tenable scanner sync reads a vulnerability on one of your scanned assets": "La sincronización del escáner Tenable lee una vulnerabilidad en uno de sus activos analizados",
   "The Qualys scanner sync reads a vulnerability on one of your scanned hosts": "La sincronización del escáner Qualys lee una vulnerabilidad en uno de sus hosts analizados",
   "The Rapid7 InsightVM sync reads a vulnerability on one of your scanned assets": "La sincronización de Rapid7 InsightVM lee una vulnerabilidad en uno de sus activos analizados",
+  "The Entra ID Protection sync reads a high-risk, compromised or leaked account": "La sincronización de Entra ID Protection lee una cuenta de alto riesgo, comprometida o filtrada",
   "Open the notifier in {platform}": "Abrir el notificador en {platform}",
   "Open the triggers in {platform}": "Abrir los disparadores en {platform}",
   "Open the playbook in {platform}": "Abrir el playbook en {platform}",
