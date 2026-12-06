@@ -162,7 +162,8 @@ from app.services.builtin_tool_groups import schema_chars
 #: Raised to 504_800 for the nine Training planning board tools (#3906: read and work the board,
 #: admins only, evaluation on, +3,447 after their descriptions were cut, total 504,741 on 5 Dec 2026).
 #: Raised to 504_900 for the runZero inventory source in the organization_context group's
-#: source enum (#3929: total 504,801 on 6 Dec 2026).
+#: source enum (#3929: total 504,801 on 6 Dec 2026), then the ``tenable`` inventory source in the
+#: organization context source enums (#3928 slice 2a: +13, on 6 Dec 2026).
 TOTAL_SCHEMA_CHARS_CEILING = 504_900
 
 #: Ceilings of the groups that carry one of their own (group id -> characters);
