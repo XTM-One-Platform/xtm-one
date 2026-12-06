@@ -179,6 +179,11 @@ PATH_SOURCES: dict[str, tuple[Source, ...]] = {
         # #3927 slice 2: on by default for the same reason (a vulnerability on an asset the scanner
         # measured, installed and fixed versions from its own output); a daily sync, nothing to set up.
         Source("tenable", "sync", "The Tenable scanner sync reads a vulnerability on one of your scanned assets"),
+        # #3976 slice 4b: the daily cryptographic inventory read of Cloudflare (ctem_crypto_sync),
+        # on once the provider is connected like the other syncs; its switch takes an integration off.
+        Source(
+            "cloudflare", "sync", "The Cloudflare crypto sync reads the TLS settings and certificates of your zones"
+        ),
         # #3925: Wiz sources are new after #2436 and mirror no default-on source: off until switched on.
         # One source for both sides of the findings (UX round 1 on #3969, B1, B2): the Automation Rule
         # delivery and the 6-hourly read of ``ctem_wiz_findings`` record the same signal, one switch.

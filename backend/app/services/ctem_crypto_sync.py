@@ -264,8 +264,13 @@ async def read_cloudflare(token: str, *, client: Any = None) -> CryptoRead:
                     f"list the certificate packs of zone {zone.get('name')}",
                     {"status": "all"},
                 )
+                if err and not cloudflare_permission_refused(err):
+                    # A 429, a 5xx past its retries or a malformed envelope is not "no certificates":
+                    # the read stops, stored as a partial read that erases nothing.
+                    result.error = err
+                    return result
                 # A token without SSL and Certificates: Read still states the TLS settings.
-                result.components.extend(cloudflare_components(zone, settings, packs if not err else None))
+                result.components.extend(cloudflare_components(zone, settings, None if err else packs))
             read += len(zones)
             info = body.get("result_info") or {}
             pages = info.get("total_pages")
@@ -293,6 +298,18 @@ READERS: dict[str, Reader] = {"wiz": read_wiz, "crowdstrike": read_crowdstrike, 
 
 
 # ── the pass ────────────────────────────────────────────────────────────
+
+
+#: What Cloudflare answers a token that lacks a permission: HTTP 403, or the envelope codes
+#: 9109 (unauthorized to access requested resource) and 10000 (authentication error).
+_CLOUDFLARE_PERMISSION_CODES = ("9109 ", "10000 ")
+
+
+def cloudflare_permission_refused(error: str) -> bool:
+    """Whether *error* is a missing permission (read on without certificates), not a failed read."""
+    if "HTTP 403" in error:
+        return True
+    return "refused to" in error and any(code in error for code in _CLOUDFLARE_PERMISSION_CODES)
 
 
 async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.UUID) -> dict[str, int]:

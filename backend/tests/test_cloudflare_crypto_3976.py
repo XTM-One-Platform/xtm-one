@@ -120,12 +120,56 @@ async def test_a_token_without_certificate_read_still_gives_the_tls_settings(mon
     answers = {
         "/zones": {"success": True, "result": [ZONE], "result_info": {"page": 1, "total_pages": 1}},
         "/zones/z1/settings": SETTINGS,
-        "/zones/z1/ssl/certificate_packs": "Error: Cloudflare refused (HTTP 403)",
+        "/zones/z1/ssl/certificate_packs": "Error: Cloudflare returned HTTP 403 while trying to list the packs.",
     }
     monkeypatch.setattr(cloudflare, "safe_request", _router(answers, seen))
     read = await ctem_crypto_sync.read_cloudflare(TOKEN, client=object())
     assert read.error == "" and "certificate" not in {c.kind for c in read.components}
     assert "protocol" in {c.kind for c in read.components}
+
+
+async def test_a_permission_code_on_the_packs_still_gives_the_tls_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[tuple[str, dict[str, Any]]] = []
+    answers = {
+        "/zones": {"success": True, "result": [ZONE], "result_info": {"page": 1, "total_pages": 1}},
+        "/zones/z1/settings": SETTINGS,
+        "/zones/z1/ssl/certificate_packs": {"success": False, "errors": [{"code": 9109, "message": "Unauthorized"}]},
+    }
+    monkeypatch.setattr(cloudflare, "safe_request", _router(answers, seen))
+    read = await ctem_crypto_sync.read_cloudflare(TOKEN, client=object())
+    assert read.error == "" and "protocol" in {c.kind for c in read.components}
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        "Error: Cloudflare transient error (503) persisted after 3 attempts while trying to list the packs.",
+        "Error: Cloudflare returned HTTP 429 while trying to list the packs.",
+        "Error: Cloudflare returned a non-JSON response while trying to list the packs.",
+    ],
+)
+async def test_a_failed_certificate_read_is_a_partial_read_not_no_certificates(
+    monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    # Review on #4007 (P2): a failed packs read must not replace the stored certificates with none.
+    seen: list[tuple[str, dict[str, Any]]] = []
+    answers = {
+        "/zones": {"success": True, "result": [ZONE], "result_info": {"page": 1, "total_pages": 1}},
+        "/zones/z1/settings": SETTINGS,
+        "/zones/z1/ssl/certificate_packs": failure,
+    }
+    monkeypatch.setattr(cloudflare, "safe_request", _router(answers, seen))
+    read = await ctem_crypto_sync.read_cloudflare(TOKEN, client=object())
+    assert read.error == failure
+
+
+def test_the_cloudflare_read_has_a_switch_in_the_drawer() -> None:
+    # Review on #4007 (P2): the pass honours ``cloudflare:sync`` exclusions, so the drawer lists it.
+    from app.services import ctem_signal_sources as sources
+
+    row = sources.PATH_SOURCES[ctem_crypto_sync.TRIGGER_PATH]
+    assert ("cloudflare", ctem_crypto_sync.SOURCE_KIND) in {(s.provider, s.kind) for s in row}
+    assert ("cloudflare", "sync") in sources.sync_pairs({"cloudflare"})
 
 
 async def test_unreadable_settings_stop_the_read(monkeypatch: pytest.MonkeyPatch) -> None:
