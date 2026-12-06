@@ -325,3 +325,17 @@ async def test_the_pass_takes_no_slot_while_the_source_is_off(monkeypatch: pytes
     assert await ctem_identity_risk.source_off() is True
     monkeypatch.setattr(sources, "cached_exclusions", lambda: (ORG, {}))
     assert await ctem_identity_risk.source_off() is False
+
+
+@pytest.mark.parametrize("field", ["included", "excluded"])
+def test_the_entra_source_can_be_switched_on_and_off_on_its_path(field: str) -> None:
+    # UX r1 B1 on #4009: ``entra:sync`` was refused with a 422 (the key pattern knew listener, pass and
+    # pir_playbook only), so the off-by-default source could never be switched on.
+    from app.services import organization_context as oc
+
+    on = oc.parse_profile({"signal_sources": {field: {"credential_leak": ["entra:sync"]}}})
+    assert getattr(on.signal_sources, field) == {"credential_leak": ["entra:sync"]}
+    off = oc.parse_profile({"signal_sources": {field: {"credential_leak": []}}})
+    assert getattr(off.signal_sources, field).get("credential_leak", []) == []
+    with pytest.raises(ValueError):
+        oc.parse_profile({"signal_sources": {field: {"credential_leak": ["entra:bogus"]}}})

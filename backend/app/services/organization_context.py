@@ -874,8 +874,10 @@ class EvidenceHealthPass(BaseModel):
     cadence_hours: int = Field(default=24, ge=1, le=24 * 30)
 
 
-#: One source of a trigger path as ``provider:kind`` (``ctem_signal_sources.source_key``).
-_SOURCE_KEY = re.compile(r"^[a-z0-9_-]{1,40}:(listener|pass|pir_playbook)(:[a-z0-9_]{1,40})?$")
+#: One source of a trigger path as ``provider:kind`` (``ctem_signal_sources.source_key``); the kind is
+#: checked against ``ctem_signal_sources.SOURCE_KINDS`` in the validator, so a new kind (``sync``,
+#: ``webhook``, ``cases_reader``) is never refused here (#3929: ``okta:sync`` and ``runzero:sync``).
+_SOURCE_KEY = re.compile(r"^[a-z0-9_-]{1,40}:([a-z_]{1,20})(:[a-z0-9_]{1,40})?$")
 
 
 class SignalSourcesSettings(BaseModel):
@@ -952,7 +954,7 @@ class SignalSourcesSettings(BaseModel):
     @field_validator("excluded", "included")
     @classmethod
     def _clean_excluded(cls, value: dict[str, list[str]]) -> dict[str, list[str]]:
-        from app.services.ctem_signal_sources import PATH_SOURCES
+        from app.services.ctem_signal_sources import PATH_SOURCES, SOURCE_KINDS
 
         out: dict[str, list[str]] = {}
         for path, keys in value.items():
@@ -962,7 +964,8 @@ class SignalSourcesSettings(BaseModel):
             cleaned: list[str] = []
             for key in keys:
                 key = str(key).strip()
-                if not _SOURCE_KEY.match(key) or key not in known:
+                match = _SOURCE_KEY.match(key)
+                if not match or match.group(1) not in SOURCE_KINDS or key not in known:
                     raise ValueError(f"{key!r} is not a source of the trigger path {path!r}")
                 if key not in cleaned:
                     cleaned.append(key)
