@@ -23465,5 +23465,16 @@
   "Quantum": "Cuántica",
   "{count, plural, one {# component a quantum computer would break} other {# components a quantum computer would break}}": "{count, plural, one {# componente que un ordenador cuántico rompería} other {# componentes que un ordenador cuántico rompería}}",
   "The operating system, the SentinelOne site and group, and inactive when the agent stopped reporting": "El sistema operativo, el sitio y el grupo de SentinelOne, e inactivo cuando el agente dejó de informar",
-  "The installed applications of each agent with their versions": "Las aplicaciones instaladas de cada agente con sus versiones"
+  "The installed applications of each agent with their versions": "Las aplicaciones instaladas de cada agente con sus versiones",
+  "Applications": "Aplicaciones",
+  "The login of a user, the name of a group or the label of an application": "El inicio de sesión de un usuario, el nombre de un grupo o la etiqueta de una aplicación",
+  "Identity: user account, group, or non-human identity for an application": "Identidad: cuenta de usuario, grupo o identidad no humana para una aplicación",
+  "Very high for a super, org, user or API access administrator role, high for any other admin role": "Muy alta para un rol de administrador super, de organización, de usuarios o de acceso a la API, alta para cualquier otro rol de administrador",
+  "The identity type, the admin roles, the user status, the group type or sign-on mode, and privileged when a role is held": "El tipo de identidad, los roles de administrador, el estado del usuario, el tipo de grupo o el modo de inicio de sesión, y privilegiado cuando se tiene un rol",
+  "Only these identities. Empty: users, groups and applications.": "Solo estas identidades. Vacío: usuarios, grupos y aplicaciones.",
+  "Users are read when they hold an admin role, unless Users without a role is on.": "Los usuarios se leen cuando tienen un rol de administrador, salvo que Usuarios sin rol esté activado.",
+  "Off: only users who hold an admin role are read.": "Desactivado: solo se leen los usuarios que tienen un rol de administrador.",
+  "On: every user of the Okta org is read. Personal data: keep it off unless your policy allows it.": "Activado: se lee cada usuario de la organización de Okta. Datos personales: déjelo desactivado salvo que su política lo permita.",
+  "Off: suspended and deprovisioned users and inactive applications are left out.": "Desactivado: se excluyen los usuarios suspendidos o desaprovisionados y las aplicaciones inactivas.",
+  "On: they are read too, marked inactive.": "Activado: también se leen, marcados como inactivos."
 }

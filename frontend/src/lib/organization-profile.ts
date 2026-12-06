@@ -650,6 +650,7 @@ export const IMPORT_SOURCE_NAMES: Record<string, string> = {
   rapid7: "Rapid7 InsightVM",
   kubernetes: "Kubernetes",
   entra: "Microsoft Entra ID",
+  okta: "Okta",
   sentinelone: "SentinelOne",
 };
 
@@ -676,6 +677,7 @@ export const IMPORT_SOURCE_PROVIDER: Record<string, string> = {
   rapid7: "rapid7",
   kubernetes: "kubernetes",
   entra: "entra",
+  okta: "okta",
   sentinelone: "sentinelone",
 };
 
@@ -738,6 +740,7 @@ export const IMPORT_SOURCE_CATEGORY: Record<string, ImportSourceCategory> = {
   rapid7: "vulnerability",
   kubernetes: "cloud",
   entra: "identity",
+  okta: "identity",
   sentinelone: "endpoint",
 };
 

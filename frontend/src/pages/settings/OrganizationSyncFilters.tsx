@@ -149,6 +149,16 @@ const KUBERNETES_FILTER_HELP = {
   },
 } as const;
 
+/**
+ * The Okta words of the identity filters (#3929): admin role holders by default.
+ * @i18n-keys
+ */
+const OKTA_FILTER_HELP = {
+  okta_type: { helper: "Only these identities. Empty: users, groups and applications.", info: "Users are read when they hold an admin role, unless Users without a role is on." },
+  include_all_users: { helper: "Off: only users who hold an admin role are read.", info: "On: every user of the Okta org is read. Personal data: keep it off unless your policy allows it." },
+  include_disabled: { helper: "Off: suspended and deprovisioned users and inactive applications are left out.", info: "On: they are read too, marked inactive." },
+} as const;
+
 /** Source -> the filters it words in its own way; any other filter keeps the shared help. */
 const SOURCE_FILTER_HELP: Partial<Record<ImportSourceKey, Partial<Record<FilterKey, { helper: string; info: string }>>>> = {
   wiz: WIZ_FILTER_HELP,
@@ -156,6 +166,7 @@ const SOURCE_FILTER_HELP: Partial<Record<ImportSourceKey, Partial<Record<FilterK
   qualys: SCANNER_FILTER_HELP,
   rapid7: SCANNER_FILTER_HELP,
   kubernetes: KUBERNETES_FILTER_HELP,
+  okta: OKTA_FILTER_HELP,
 };
 
 /** The filters read from the source as a list of values (a picker, never free text). */
@@ -190,6 +201,7 @@ const PICKED: FilterKey[] = [
   "scan_coverage",
   "k8s_type",
   "entra_type",
+  "okta_type",
 ];
 
 /**
