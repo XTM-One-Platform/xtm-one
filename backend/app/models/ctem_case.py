@@ -97,6 +97,8 @@ ISSUE_SOURCES: tuple[str, ...] = ("opencti", "openaev", "signal")
 #: How a resolved case was closed. ``dismissed``: a person answered a gate "reject and close" (#2252).
 #: ``not_relevant``: an agent closed it as out of scope (#2675). ``closed_by_decision``: resolved with
 #: no kind given and no passing validation, the default (#2675): a resolved case never has none.
+#: ``closed_at_source``: the source recompute closed it, every member closed at source (#3979).
+#: ``retired``: every member was retired by a source re-key, nothing left to act on (#3979).
 RESOLUTION_KINDS: tuple[str, ...] = (
     "not_exposed",
     "mitigated",
@@ -105,6 +107,8 @@ RESOLUTION_KINDS: tuple[str, ...] = (
     "dismissed",
     "not_relevant",
     "closed_by_decision",
+    "closed_at_source",
+    "retired",
 )
 #: The kind of a case resolved with none given and no passing validation reference (#2675).
 DEFAULT_RESOLUTION_KIND = "closed_by_decision"
