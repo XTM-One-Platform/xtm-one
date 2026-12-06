@@ -1098,7 +1098,7 @@ def build_organization_context_write_tools(
             name=ORGANIZATION_IMPORT_TOOL,
             description=(
                 "Run the Settings > Organization import of one section from a connected platform (hand rows kept). "
-                "Preview first: new, updated, skipped, source count." + SHARED_CONTEXT_CLAUSE
+                "Preview first: new, updated, skipped, count." + SHARED_CONTEXT_CLAUSE
             ),
             input_schema={
                 "type": "object",
@@ -1108,7 +1108,7 @@ def build_organization_context_write_tools(
                         "enum": ["assets", "asset_groups", "software", "primary_assets", "pirs"],
                     },
                     "source": {"type": "string", "enum": _import_sources},
-                    "filters": {"type": "object", "description": "The dialog's filters for that source."},
+                    "filters": {"type": "object", "description": "The dialog's filters."},
                     "batch_type": {"type": "string"},
                     "apply": _apply,
                 },

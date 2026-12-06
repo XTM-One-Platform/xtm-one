@@ -23475,5 +23475,16 @@
   "Only resources on these clouds. Empty: every cloud Prisma Cloud scans.": "Solo los recursos de estas nubes. Vacío: todas las nubes que analiza Prisma Cloud.",
   "The cloud Prisma Cloud gives the resource: AWS, Azure, GCP, Alibaba Cloud or OCI.": "La nube que Prisma Cloud asigna al recurso: AWS, Azure, GCP, Alibaba Cloud u OCI.",
   "Only resources of these cloud accounts. Press Enter after each one. Empty: every account the access key reaches.": "Solo los recursos de estas cuentas de nube. Pulse Intro después de cada una. Vacío: todas las cuentas a las que llega la clave de acceso.",
-  "The cloud account ID or name, as the Prisma Cloud console lists its cloud providers.": "El ID o el nombre de la cuenta de nube, tal como la consola de Prisma Cloud lista sus proveedores de nube."
+  "The cloud account ID or name, as the Prisma Cloud console lists its cloud providers.": "El ID o el nombre de la cuenta de nube, tal como la consola de Prisma Cloud lista sus proveedores de nube.",
+  "Applications": "Aplicaciones",
+  "The login of a user, the name of a group or the label of an application": "El inicio de sesión de un usuario, el nombre de un grupo o la etiqueta de una aplicación",
+  "Identity: user account, group, or non-human identity for an application": "Identidad: cuenta de usuario, grupo o identidad no humana para una aplicación",
+  "Very high for a super, org, user or API access administrator role, high for any other admin role": "Muy alta para un rol de administrador super, de organización, de usuarios o de acceso a la API, alta para cualquier otro rol de administrador",
+  "The identity type, the admin roles, the user status, the group type or sign-on mode, and privileged when a role is held": "El tipo de identidad, los roles de administrador, el estado del usuario, el tipo de grupo o el modo de inicio de sesión, y privilegiado cuando se tiene un rol",
+  "Only these identities. Empty: users, groups and applications.": "Solo estas identidades. Vacío: usuarios, grupos y aplicaciones.",
+  "Users are read when they hold an admin role, unless Users without a role is on.": "Los usuarios se leen cuando tienen un rol de administrador, salvo que Usuarios sin rol esté activado.",
+  "Off: only users who hold an admin role are read.": "Desactivado: solo se leen los usuarios que tienen un rol de administrador.",
+  "On: every user of the Okta org is read. Personal data: keep it off unless your policy allows it.": "Activado: se lee cada usuario de la organización de Okta. Datos personales: déjelo desactivado salvo que su política lo permita.",
+  "Off: suspended and deprovisioned users and inactive applications are left out.": "Desactivado: se excluyen los usuarios suspendidos o desaprovisionados y las aplicaciones inactivas.",
+  "On: they are read too, marked inactive.": "Activado: también se leen, marcados como inactivos."
 }

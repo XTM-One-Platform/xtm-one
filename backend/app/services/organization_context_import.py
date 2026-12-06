@@ -79,6 +79,7 @@ Source = Literal[
     "rapid7",
     "kubernetes",
     "entra",
+    "okta",
     "prisma_cloud",
 ]
 
@@ -107,6 +108,8 @@ SECTION_SOURCES: dict[str, tuple[str, ...]] = {
         "kubernetes",
         # #3928 S4: the privileged users, service principals, app registrations and groups of the tenant.
         "entra",
+        # #3929: the admin role holders, users, groups and applications of the Okta org.
+        "okta",
         # #3929: the cloud resources Prisma Cloud's CSPM scans (Asset Explorer).
         "prisma_cloud",
         # #3928 S5: SentinelOne agents and their installed applications.
@@ -189,6 +192,8 @@ SOURCE_FILTERS: dict[tuple[str, str], tuple[str, ...]] = {
     ("assets", "kubernetes"): ("k8s_type", "namespaces", "skip_software"),
     # Entra ID identities (#3928 S4): the kinds, every user (not only the privileged ones), disabled accounts.
     ("assets", "entra"): ("entra_type", "include_all_users", "include_disabled"),
+    # Okta identities (#3929): the kinds, every user (not only the admins), suspended accounts.
+    ("assets", "okta"): ("okta_type", "include_all_users", "include_disabled"),
     # Prisma Cloud resources (#3929): the clouds and the cloud accounts.
     ("assets", "prisma_cloud"): ("cloud_platform", "subscription"),
     # SentinelOne (#3928 S5): agents by platform and last activity, their applications as software.
@@ -1212,6 +1217,14 @@ async def source_statuses(db: AsyncSession, *, user_id: uuid.UUID) -> dict[str, 
         logger.warning("Organization import: entra status unreadable: %s", format_exception_message(exc))
         available, reason, code = False, "unreadable", ""
     statuses[entra.ENTRA] = SourceStatus(source=entra.ENTRA, available=available, reason=reason, reason_code=code)
+    from app.services import organization_context_okta as okta
+
+    try:
+        available, reason, code = await okta.connection_status(db, str(user_id))
+    except Exception as exc:
+        logger.warning("Organization import: okta status unreadable: %s", format_exception_message(exc))
+        available, reason, code = False, "unreadable", ""
+    statuses[okta.OKTA] = SourceStatus(source=okta.OKTA, available=available, reason=reason, reason_code=code)
     from app.services import organization_context_prisma as prisma
 
     try:
@@ -1797,6 +1810,25 @@ async def _read_entra(db: AsyncSession, user_id: str, filters: dict[str, Any]) -
     return result
 
 
+async def _read_okta(db: AsyncSession, user_id: str, filters: dict[str, Any]) -> ReadResult:
+    """The identities of an Okta org: admin role holders, users, groups, applications (#3929), read-only."""
+    from app.services import organization_context_okta as okta
+
+    token, reason = await okta.credential(db, user_id)
+    if not token:
+        return ReadResult(error=f"{okta.OKTA}: {reason}")
+    read = await okta.read_assets(token, filters, limit=READ_ALL)
+    result = ReadResult(total=read.total, truncated=read.truncated, error=read.error)
+    if read.error:
+        return result
+    for row in read.rows:
+        try:
+            result.rows.append(AssetEntry.model_validate(row))
+        except ValueError as exc:  # one bad object never stops the others
+            logger.info("Organization import: okta object %s refused: %s", row.get("external_id"), exc)
+    return result
+
+
 async def _read_prisma(db: AsyncSession, user_id: str, filters: dict[str, Any]) -> ReadResult:
     """The cloud resources Prisma Cloud scans (#3929), read-only with the administrator's integration."""
     from app.services import organization_context_prisma as prisma
@@ -1962,6 +1994,8 @@ async def read_source(
             return await _read_kubernetes(db, str(user_id), filters)
         if source == "entra":
             return await _read_entra(db, str(user_id), filters)
+        if source == "okta":
+            return await _read_okta(db, str(user_id), filters)
         if source == "prisma_cloud":
             return await _read_prisma(db, str(user_id), filters)
         if source == "sentinelone":
@@ -2242,6 +2276,12 @@ def _entra_options() -> FilterOptions:
     return FilterOptions(options={key: [_option(v) for v in values] for key, values in FILTER_VALUES.items()})
 
 
+def _okta_options() -> FilterOptions:
+    from app.services.organization_context_okta import FILTER_VALUES
+
+    return FilterOptions(options={key: [_option(v) for v in values] for key, values in FILTER_VALUES.items()})
+
+
 def _prisma_options() -> FilterOptions:
     from app.services.organization_context_prisma import FILTER_VALUES
 
@@ -2293,6 +2333,8 @@ async def filter_options(db: AsyncSession, *, user_id: uuid.UUID, section: str, 
             return _kubernetes_options()
         if source == "entra":
             return _entra_options()
+        if source == "okta":
+            return _okta_options()
         if source == "prisma_cloud":
             return _prisma_options()
         if source == "sentinelone":
