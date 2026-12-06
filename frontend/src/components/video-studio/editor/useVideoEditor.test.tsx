@@ -106,4 +106,25 @@ describe("useVideoEditor's plans", () => {
     await act(() => vi.advanceTimersByTimeAsync(300));
     expect(planned()).toBe(3);
   });
+
+  it("plans again every few seconds while the one stream's pieces or sound are being made (#3507)", async () => {
+    mount();
+    await act(() => vi.advanceTimersByTimeAsync(300));
+    const piece = { scene_id: "s1", from: 0, to: 4, state: "cutting", key: null, url: null, error: null };
+    await act(async () => {
+      answers.shift()?.({ ...PLAN, picture: [piece] } as unknown as VideoPreview);
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(planned()).toBe(1);
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await act(() => vi.advanceTimersByTimeAsync(300));
+    expect(planned()).toBe(2);
+    // Cut: the plan settles back to the token refresh.
+    await act(async () => {
+      answers.shift()?.({ ...PLAN, picture: [{ ...piece, state: "ready", key: "k", url: "/p" }] } as unknown as VideoPreview);
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await act(() => vi.advanceTimersByTimeAsync(60 * 1000));
+    expect(planned()).toBe(2);
+  });
 });

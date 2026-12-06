@@ -221,6 +221,13 @@ async def read_groups(db: Any, user_id: str, source: str, filters: dict[str, Any
             if not token:
                 return GroupRead(error=f"{source}: {reason}")
             return await k8s.read_groups(token, filters, limit=limit)
+        if source == "sentinelone":
+            from app.services import organization_context_sentinelone as s1
+
+            token, reason = await s1.credential(db, user_id)
+            if not token:
+                return GroupRead(error=f"{source}: {reason}")
+            return await s1.read_groups(token, filters, limit=limit)
         from app.services import organization_context_endpoints as endpoints
 
         token, reason = await endpoints.credential(db, user_id, source)
