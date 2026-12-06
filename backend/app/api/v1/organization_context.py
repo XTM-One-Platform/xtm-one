@@ -2421,6 +2421,7 @@ class ImportRequest(BaseModel):
         "gitlab",
         "wiz",
         "aws",
+        "azure",
     ]
     filters: dict[str, Any] = {}
     #: The asset type of the batch, for a source without a type taxonomy (OpenCTI Systems).
@@ -2499,6 +2500,7 @@ async def list_organization_import_options(
         "gitlab",
         "wiz",
         "aws",
+        "azure",
     ],
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(require_admin),
@@ -2603,6 +2605,7 @@ class OrganizationSyncRequest(BaseModel):
         "gitlab",
         "wiz",
         "aws",
+        "azure",
         "",
     ] = ""
     filters: dict[str, Any] = {}

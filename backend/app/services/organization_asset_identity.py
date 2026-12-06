@@ -487,6 +487,7 @@ BUILTIN_SOURCE_CLASSES: dict[str, str] = {
     "gitlab": "scm",
     "wiz": "cspm",
     "aws": "cspm",
+    "azure": "cspm",
 }
 #: Precedence of a field not listed above: a person first, then the suite, then anything.
 FALLBACK_PRECEDENCE: tuple[str, ...] = (HAND_CLASS, "openaev", "opencrq", "opencti", "*")

@@ -110,9 +110,10 @@ def test_an_internet_exposure_issue_is_path_5_and_a_threat_detection_is_nothing(
 
 
 def test_every_wiz_source_is_off_until_switched_on() -> None:
-    rows = [s for row in sources.PATH_SOURCES.values() for s in row if s.provider == "wiz"]
+    every = [s for row in sources.PATH_SOURCES.values() for s in row if s.provider == "wiz"]
+    assert all(not s.default_on for s in every)
+    rows = [s for s in every if s.kind == "listener"]
     assert {s.name for s in rows} == {"vulnerability", "secret", "exposure", "configuration"}
-    assert all(not s.default_on for s in rows)
     assert {r.source for r in listeners.LISTENERS if r.provider == "wiz"} == {s.name for s in rows}
 
 
