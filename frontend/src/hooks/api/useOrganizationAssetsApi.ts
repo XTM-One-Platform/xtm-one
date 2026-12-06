@@ -310,15 +310,19 @@ export type SoftwareAttachInput = { version: string } & ({ softwareId: string } 
 /**
  * Attach a hand-typed software to an asset at a version (`POST /software/{id}/installations`, administrators);
  * a new software is typed first (`POST /software`). Empty version is `unknown`. The asset's software reads again.
+ * `onSoftwareCreated` hears the new software's id as soon as it exists, before the attach: a retry after a failed
+ * attach then attaches that id instead of creating the software again, which the server refuses with 409 (#4058).
  */
-export function useAttachAssetSoftware(assetId: string | undefined) {
+export function useAttachAssetSoftware(assetId: string | undefined, options?: { onSoftwareCreated?: (softwareId: string, names: { vendor: string; product: string }) => void }) {
   const qc = useQueryClient();
   return useMutation<{ software_id: string; version: string; added: boolean }, Error, SoftwareAttachInput>({
     mutationFn: async (input) => {
-      const softwareId =
-        "softwareId" in input
-          ? input.softwareId
-          : (await api.post<{ id: string }>("/organization-context/software", { vendor: input.vendor, product: input.product })).id;
+      let softwareId: string;
+      if ("softwareId" in input) softwareId = input.softwareId;
+      else {
+        softwareId = (await api.post<{ id: string }>("/organization-context/software", { vendor: input.vendor, product: input.product })).id;
+        options?.onSoftwareCreated?.(softwareId, { vendor: input.vendor, product: input.product });
+      }
       return api.post(`/organization-context/software/${softwareId}/installations`, { asset_id: assetId, version: input.version });
     },
     // The Add dialog shows the server reason inline: no second, global toast.
