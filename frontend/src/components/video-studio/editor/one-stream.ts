@@ -289,12 +289,61 @@ class OneStreamPlayer {
 const PUMP_EVERY_MS = 250;
 /** A playhead this far from the video's time is a seek (the timeline, a key), never the video's own progress. */
 const SEEK_GAP_S = 0.25;
+/** Output seconds a new stream must hold under the playhead before it takes over from the one on screen. */
+const HANDOFF_HOLD_S = 1;
+/** A new stream loading beside the one on screen parks its video this far ahead of the playhead, so it buffers there. */
+const HANDOFF_LEAD_S = 1;
+/** The longest a stream that handed over stays on screen under the new one, waiting for its first frame. */
+const RETIRE_AFTER_MS = 1500;
 
 /**
- * The stage's one-stream player: the `<video>` it plays (`attach`), whether it plays the film (`live`: its stream
- * holds the playhead's first second; until then and after a failure the compositor plays it), and whether it waits
- * for data. Playing, the video is the clock and the playhead reads it; a seek moves the video. The transport's speed
- * is the video's `playbackRate`, the only rate ever written.
+ * The one streams the stage holds: `current`, the one that plays the film (or loads, before any played), and
+ * `pending`, a newer stream loading beside it while `current` keeps playing.
+ */
+export interface StreamSlots {
+  current: string | null;
+  pending: string | null;
+}
+
+/**
+ * The slots once the plan's stream is `key` (null: a piece or the sound is being made again, so the compositor plays
+ * the new plan), with the streams to close. A new stream while the current one plays the film loads as `pending`:
+ * the current one stays on screen until the new one holds the playhead ({@link promoteStream}), so a plan whose
+ * pieces were cut again never hands the picture back to the compositor for the time the new stream takes to load.
+ */
+export function nextStreamSlots(
+  slots: StreamSlots,
+  key: string | null,
+  liveKey: string | null,
+): { slots: StreamSlots; close: string[] } {
+  const drop = (...keys: (string | null)[]) => keys.filter((each): each is string => !!each && each !== key);
+  if (!key) return { slots: { current: null, pending: null }, close: drop(slots.current, slots.pending) };
+  if (key === slots.current) return { slots: { current: key, pending: null }, close: drop(slots.pending) };
+  if (key === slots.pending) return { slots, close: [] };
+  if (slots.current && liveKey === slots.current) return { slots: { current: slots.current, pending: key }, close: drop(slots.pending) };
+  return { slots: { current: key, pending: null }, close: drop(slots.current, slots.pending) };
+}
+
+/** The slots once the pending stream holds the playhead: it plays the film, the old one retires. */
+export function promoteStream(slots: StreamSlots): { slots: StreamSlots; retire: string | null } {
+  if (!slots.pending) return { slots, retire: null };
+  return { slots: { current: slots.pending, pending: null }, retire: slots.current };
+}
+
+/** One `<video>` the stage renders for the one stream: its source, its ref, and whether it is on screen. */
+export interface OneStreamVideo {
+  key: string;
+  url: string;
+  attach: (node: HTMLVideoElement | null) => void;
+  shown: boolean;
+}
+
+/**
+ * The stage's one-stream player: the `<video>` elements it plays (`videos`: the stream on screen, a newer one loading
+ * beside it, and for a moment the one it replaced), whether it plays the film (`live`: its stream holds the playhead's
+ * first second; until then and after a failure the compositor plays it), and whether it waits for data. Playing, the
+ * video is the clock and the playhead reads it; a seek moves the video. The transport's speed is the video's
+ * `playbackRate`, the only rate ever written.
  */
 export function useOneStream({
   preview,
@@ -318,43 +367,93 @@ export function useOneStream({
   onEnd: () => void;
   buffered?: Skim;
   onLost?: () => void;
-}): { live: boolean; url: string | null; attach: (node: HTMLVideoElement | null) => void; waiting: boolean } {
+}): { live: boolean; url: string | null; videos: OneStreamVideo[]; waiting: boolean } {
   const supported = useMemo(() => streamSupported(), []);
   const ready = supported ? streamReady(preview) : null;
   const key = ready?.key ?? null;
   const streamRef = useRef(ready);
   streamRef.current = ready;
+  const players = useRef(new Map<string, OneStreamPlayer>());
+  const attachers = useRef(new Map<string, (node: HTMLVideoElement | null) => void>());
+  const [slots, setSlots] = useState<StreamSlots>({ current: null, pending: null });
+  const slotsRef = useRef(slots);
+  const [retiring, setRetiring] = useState<string | null>(null);
   const [lost, setLost] = useState<string | null>(null);
-  const [player, setPlayer] = useState<OneStreamPlayer | null>(null);
-  const [canPlay, setCanPlay] = useState<string | null>(null);
-  const [node, setNode] = useState<HTMLVideoElement | null>(null);
+  const [playable, setPlayable] = useState<ReadonlySet<string>>(new Set());
+  const [nodes, setNodes] = useState<Readonly<Record<string, HTMLVideoElement>>>({});
   const [waiting, setWaiting] = useState(false);
   const lostRef = useRef(onLost);
   lostRef.current = onLost;
   const endRef = useRef(onEnd);
   endRef.current = onEnd;
 
-  // One player per stream: a plan with the same pieces and sound keeps it; another stream starts a new one beside
-  // the compositor, which plays until the new one holds the playhead.
+  const current = slots.current;
+  const live = !!current && players.current.has(current) && playable.has(current) && lost !== current;
+  const liveRef = useRef<string | null>(null);
+  liveRef.current = live ? current : null;
+
+  const lose = useCallback((streamKey: string) => {
+    setLost(streamKey);
+    // A newer stream lost while loading changes nothing on screen: only the stream that plays falls back.
+    if (slotsRef.current.pending !== streamKey) lostRef.current?.();
+  }, []);
+
+  const close = useCallback((streamKey: string) => {
+    players.current.get(streamKey)?.close();
+    players.current.delete(streamKey);
+    attachers.current.delete(streamKey);
+    setPlayable((previous) => {
+      if (!previous.has(streamKey)) return previous;
+      const next = new Set(previous);
+      next.delete(streamKey);
+      return next;
+    });
+  }, []);
+
+  const apply = useCallback((next: StreamSlots) => {
+    slotsRef.current = next;
+    setSlots(next);
+  }, []);
+
+  // One player per stream: a plan with the same pieces and sound keeps it. Another stream loads beside the one on
+  // screen while that one plays the film, and takes over once it holds the playhead; before any stream played, it
+  // replaces the loading one and the compositor plays meanwhile.
   useEffect(() => {
     const stream = streamRef.current;
-    if (!key || !stream || lost === key) {
-      setPlayer(null);
+    if (key && lost === key && slotsRef.current.pending === key) {
+      // A newer stream that failed while loading: the one on screen keeps playing the film.
+      close(key);
+      apply({ current: slotsRef.current.current, pending: null });
       return;
     }
-    const next = new OneStreamPlayer(stream, () => {
-      setLost(key);
-      lostRef.current?.();
-    });
-    setPlayer(next);
-    return () => next.close();
-  }, [key, lost]);
+    const wanted = key && stream && lost !== key ? key : null;
+    const { slots: next, close: closing } = nextStreamSlots(slotsRef.current, wanted, liveRef.current);
+    for (const streamKey of closing) close(streamKey);
+    if (wanted && stream && !players.current.has(wanted)) {
+      players.current.set(wanted, new OneStreamPlayer(stream, () => lose(wanted)));
+    }
+    apply(next);
+  }, [key, lost, close, lose, apply]);
 
-  const live = !!player && !!key && canPlay === key && lost !== key;
+  // Every player is closed with the stage (a remount starts from empty slots).
+  useEffect(() => {
+    const held = players.current;
+    return () => {
+      for (const player of held.values()) player.close();
+      held.clear();
+      slotsRef.current = { current: null, pending: null };
+    };
+  }, []);
+
+  const node = current ? nodes[current] : undefined;
+  const player = current ? players.current.get(current) : undefined;
+  const pending = slots.pending;
+  const pendingNode = pending ? nodes[pending] : undefined;
+  const pendingPlayer = pending ? players.current.get(pending) : undefined;
 
   useEffect(() => {
-    if (node) node.muted = muted;
-  }, [node, muted]);
+    for (const each of Object.values(nodes)) each.muted = muted;
+  }, [nodes, muted]);
   useEffect(() => {
     if (node) node.playbackRate = rate;
   }, [node, rate, player]);
@@ -374,6 +473,40 @@ export function useOneStream({
     }, PUMP_EVERY_MS);
     return () => window.clearInterval(timer);
   }, [node, player, playing, playhead, skim, buffered]);
+
+  // A newer stream loads where the playhead is, its video parked just ahead of it, and takes over once it holds the
+  // playhead: the stream on screen keeps playing until then.
+  useEffect(() => {
+    if (!pending || !pendingNode || !pendingPlayer) return;
+    const timer = window.setInterval(() => {
+      const t = skim?.get() ?? playhead.get();
+      pendingPlayer.pump(t);
+      if (Math.abs(pendingNode.currentTime - (t + HANDOFF_LEAD_S)) > 2 * HANDOFF_LEAD_S) pendingNode.currentTime = t + HANDOFF_LEAD_S;
+      if (!playable.has(pending) || !pendingPlayer.holds(t, t + HANDOFF_HOLD_S)) return;
+      const { slots: next, retire } = promoteStream(slotsRef.current);
+      setRetiring(retire);
+      apply(next);
+    }, PUMP_EVERY_MS);
+    return () => window.clearInterval(timer);
+  }, [pending, pendingNode, pendingPlayer, playable, playhead, skim, apply]);
+
+  // The stream that handed over stays under the new one until the new one shows a frame, then it is closed.
+  useEffect(() => {
+    if (!retiring) return;
+    const done = () => {
+      close(retiring);
+      setRetiring(null);
+    };
+    const timer = window.setTimeout(done, RETIRE_AFTER_MS);
+    if (!node) return () => window.clearTimeout(timer);
+    node.addEventListener("playing", done);
+    node.addEventListener("seeked", done);
+    return () => {
+      window.clearTimeout(timer);
+      node.removeEventListener("playing", done);
+      node.removeEventListener("seeked", done);
+    };
+  }, [retiring, node, close]);
 
   // Paused: the video shows the playhead's frame (or the skimmed one).
   useEffect(() => {
@@ -441,18 +574,38 @@ export function useOneStream({
     };
   }, [node, live, playing, loop, playhead, buffered]);
 
-  const attach = useCallback(
-    (video: HTMLVideoElement | null) => {
-      setNode(video);
-      if (!video) return;
-      video.oncanplay = () => setCanPlay(key);
-      video.onerror = () => {
-        if (key) setLost(key);
-        lostRef.current?.();
+  const attachFor = useCallback(
+    (streamKey: string) => {
+      const known = attachers.current.get(streamKey);
+      if (known) return known;
+      const attach = (video: HTMLVideoElement | null) => {
+        setNodes((previous) => {
+          if (video ? previous[streamKey] === video : !(streamKey in previous)) return previous;
+          const next = { ...previous };
+          if (video) next[streamKey] = video;
+          else delete next[streamKey];
+          return next;
+        });
+        if (!video) return;
+        video.oncanplay = () => setPlayable((previous) => (previous.has(streamKey) ? previous : new Set(previous).add(streamKey)));
+        video.onerror = () => lose(streamKey);
       };
+      attachers.current.set(streamKey, attach);
+      return attach;
     },
-    [key],
+    [lose],
   );
 
-  return { live, url: player?.url ?? null, attach, waiting };
+  // The stream that retires first (under), then the one that plays, then the one loading (never shown).
+  const videos: OneStreamVideo[] = [];
+  for (const [streamKey, shown] of [
+    [retiring, true],
+    [current, live],
+    [pending, false],
+  ] as const) {
+    const url = streamKey ? players.current.get(streamKey)?.url : undefined;
+    if (streamKey && url) videos.push({ key: streamKey, url, attach: attachFor(streamKey), shown });
+  }
+
+  return { live, url: player?.url ?? null, videos, waiting };
 }

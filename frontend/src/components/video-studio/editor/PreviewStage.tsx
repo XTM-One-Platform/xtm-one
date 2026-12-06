@@ -798,18 +798,20 @@ export function PreviewStage({
           className="pointer-events-none origin-top-left border-0 bg-scrim"
           style={{ width, height, transform: `scale(${scale})` }}
         />
-        {oneStream.url && (
-          // The one stream: shown over the compositor once it plays the film, kept loading under it until then.
+        {oneStream.videos.map((video) => (
+          // The one stream: shown over the compositor once it plays the film, kept loading under it until then. A newer
+          // stream (pieces cut again) loads hidden beside the one on screen and takes over once it holds the playhead.
           <video
-            ref={oneStream.attach}
-            src={oneStream.url}
+            key={video.key}
+            ref={video.attach}
+            src={video.url}
             playsInline
             preload="auto"
-            className={cn("pointer-events-none absolute inset-0 h-full w-full bg-scrim object-contain", !streamLive && "invisible")}
-            data-testid="video.editor.oneStream"
-            data-live={streamLive ? "true" : "false"}
+            className={cn("pointer-events-none absolute inset-0 h-full w-full bg-scrim object-contain", !video.shown && "invisible")}
+            data-testid={video.url === oneStream.url ? "video.editor.oneStream" : "video.editor.oneStream.other"}
+            data-live={video.url === oneStream.url && streamLive ? "true" : "false"}
           />
-        )}
+        ))}
         {!loaded && (
           <div className="absolute inset-0 flex items-center justify-center bg-elevation-default">
             <Spinner size="lg" tone="inherit" className="text-accent" label={t_i18n("Loading the preview")} />

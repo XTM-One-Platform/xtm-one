@@ -908,6 +908,9 @@ def _unmatched_evidence_assets(
     known: set[str] = set()
     for asset in profile.assets_exposure:
         known |= {stable_key(asset.name), stable_key(asset.external_id), stable_key(asset.hostname)}
+        # #4027: an address on an inventory record is in the inventory, even if a shared address
+        # never matches an asset by itself (it is not an identity key, only absence is told here).
+        known |= {stable_key(ip) for ip in asset.ip}
     for group in profile.asset_groups:
         known |= {stable_key(group.name), stable_key(group.external_id)}
     for pa in profile.primary_assets:

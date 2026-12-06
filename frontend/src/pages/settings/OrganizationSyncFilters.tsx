@@ -149,6 +149,18 @@ const KUBERNETES_FILTER_HELP = {
   },
 } as const;
 
+/**
+ * The Prisma Cloud words of the cloud filters (#3929): the resources its CSPM scans, by cloud and account.
+ * @i18n-keys
+ */
+const PRISMA_FILTER_HELP = {
+  cloud_platform: { helper: "Only resources on these clouds. Empty: every cloud Prisma Cloud scans.", info: "The cloud Prisma Cloud gives the resource: AWS, Azure, GCP, Alibaba Cloud or OCI." },
+  subscription: {
+    helper: "Only resources of these cloud accounts. Press Enter after each one. Empty: every account the access key reaches.",
+    info: "The cloud account ID or name, as the Prisma Cloud console lists its cloud providers.",
+  },
+} as const;
+
 /** Source -> the filters it words in its own way; any other filter keeps the shared help. */
 const SOURCE_FILTER_HELP: Partial<Record<ImportSourceKey, Partial<Record<FilterKey, { helper: string; info: string }>>>> = {
   wiz: WIZ_FILTER_HELP,
@@ -156,6 +168,7 @@ const SOURCE_FILTER_HELP: Partial<Record<ImportSourceKey, Partial<Record<FilterK
   qualys: SCANNER_FILTER_HELP,
   rapid7: SCANNER_FILTER_HELP,
   kubernetes: KUBERNETES_FILTER_HELP,
+  prisma_cloud: PRISMA_FILTER_HELP,
 };
 
 /** The filters read from the source as a list of values (a picker, never free text). */
