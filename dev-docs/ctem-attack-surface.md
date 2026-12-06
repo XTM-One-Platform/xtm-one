@@ -297,8 +297,18 @@ Falcon Exposure Management external assets (`/fem/queries/external-assets/v1`
 then `/fem/entities/external-assets/v1`). Every connected integration of the
 provider not taken off `<provider>:sync` is read with its owner's token, and
 the components are stored once per pass (complete only when every integration
-was read; nothing stored when none was). The Cloudflare reader lands with the
-Cloudflare provider in the closing slice of #3976.
+was read; nothing stored when none was). Cloudflare rides on the same pass
+with its own provider (`integrations/providers/cloudflare.py`, an API token
+with Zone: Read, Zone Settings: Read and SSL and Certificates: Read): every
+zone the token reads (`/zones`, 50 a page), its settings (`min_tls_version`,
+`tls_1_3`) and its certificate packs, parsed by `from_cloudflare` onto the
+zone name with the location `edge`. Unreadable settings stop the read of that
+integration; a token without the certificate permission (HTTP 403, envelope
+code 9109 or 10000) still gives the TLS settings, and any other failed
+certificate read (429, 5xx past its retries, a malformed answer) stops the read
+as a partial one, so the stored certificates are never replaced by none. The
+switch `cloudflare:sync` is listed on the new-vulnerability path of the signal
+sources drawer, on once Cloudflare is connected like the other syncs.
 
 ## 2quater. Read completeness and the pass summary (#1498)
 
