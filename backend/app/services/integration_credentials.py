@@ -220,9 +220,10 @@ async def run_uses_only_what_the_agent_lends(db: AsyncSession, agent: Any, assig
     (``integration_tools.shadow_invisible_bindings``): lent by the agent
     (:func:`lent_integration_ids`) and still its owner's own row, or in the
     tier every user gets without a grant (``helpers.company_wide_visible_filter``);
-    and never ``per_user``. A
-    binding resolved per person (``integration_template_bindings``) and a
-    ``per_user`` MCP server carry the owner's own account: never lent.
+    and never ``per_user``. Each MCP server likewise: bound by the agent, or in
+    that tier, and never ``per_user``. A binding resolved per person
+    (``integration_template_bindings``) and a ``per_user`` MCP server carry the
+    owner's own account: never lent.
     """
     if getattr(agent, "integration_template_bindings", None):
         return False
@@ -265,19 +266,26 @@ async def run_uses_only_what_the_agent_lends(db: AsyncSession, agent: Any, assig
     )
     if not servers:
         return True
+    from app.api.v1.helpers import company_wide_visible_filter
     from app.models.mcp_server import MCPServer
     from app.services.mcp_user_credentials import per_user_server_clause
 
-    per_user_server = await db.scalar(
+    # Lent: a server the agent binds (every chat with it loads it), or one
+    # every user gets without a grant; another one an assignment adds is not.
+    bound = [uuid.UUID(i) for i in canonical_integration_ids(getattr(agent, "mcp_server_ids", None) or [])]
+    server_reaches_everyone = or_(
+        company_wide_visible_filter(MCPServer), MCPServer.id.in_(bound) if bound else false()
+    )
+    unlent_server = await db.scalar(
         select(MCPServer.id)
         .where(
             MCPServer.id.in_([uuid.UUID(i) for i in servers]),
             MCPServer.enabled.is_(True),
-            per_user_server_clause(),
+            or_(per_user_server_clause(), not_(func.coalesce(server_reaches_everyone, false()))),
         )
         .limit(1)
     )
-    return per_user_server is None
+    return unlent_server is None
 
 
 async def shared_agent_personal_integrations(db: AsyncSession, agent: Any) -> list[dict[str, Any]]:

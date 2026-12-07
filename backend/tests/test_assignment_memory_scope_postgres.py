@@ -980,6 +980,8 @@ async def test_the_engine_stores_no_agent_memory_for_a_run_acting_as_no_one(monk
         ("restricted_company", False),
         ("trigger_integration", False),
         ("assignment_mcp_per_user", False),
+        ("assignment_mcp_private", False),
+        ("assignment_mcp_company", True),
     ],
 )
 async def test_what_an_owners_run_uses_decides_whether_it_reads_only_what_the_agent_lends(case: str, lends: bool):
@@ -987,8 +989,10 @@ async def test_what_an_owners_run_uses_decides_whether_it_reads_only_what_the_ag
     binds, or a company-managed one, reaches every user of the agent; one
     restricted to a group does not, nor the integration an integration-event
     trigger reads that the agent does not lend, nor an MCP server of the
-    assignment that carries each person's own account. An assignment that
-    binds nothing uses none of the agent's bindings."""
+    assignment that carries each person's own account, nor the owner's own
+    server the assignment adds and the agent does not bind (a company-managed
+    one does reach them). An assignment that binds nothing uses none of the
+    agent's bindings."""
     from app.models.integration import Integration
     from app.models.mcp_server import MCPServer
     from app.services.integration_credentials import run_uses_only_what_the_agent_lends
@@ -1009,7 +1013,9 @@ async def test_what_an_owners_run_uses_decides_whether_it_reads_only_what_the_ag
             per_user_server = MCPServer(
                 name="per-user", user_id=w["users"]["owner"], auth_mode="oauth", credential_mode="per_user"
             )
-            s.add_all([company, per_user_server])
+            private_server = MCPServer(name="owner-other", user_id=w["users"]["owner"])
+            company_server = MCPServer(name="company", user_id=w["users"]["admin"], is_company_managed=True)
+            s.add_all([company, per_user_server, private_server, company_server])
             await s.commit()
             agent = SimpleNamespace(
                 user_id=w["users"]["owner"],
@@ -1034,6 +1040,11 @@ async def test_what_an_owners_run_uses_decides_whether_it_reads_only_what_the_ag
                 assignment.trigger_config = {"provider": "github", "integration_id": w["integrations"]["admin"]}
             elif case == "assignment_mcp_per_user":
                 assignment.tool_sources = [str(per_user_server.id)]
+            elif case == "assignment_mcp_private":
+                # The owner's own server, shared credential, the agent does not bind.
+                assignment.tool_sources = [w["servers"]["owner"], str(private_server.id)]
+            elif case == "assignment_mcp_company":
+                assignment.tool_sources = [w["servers"]["owner"], str(company_server.id)]
 
             assert await run_uses_only_what_the_agent_lends(s, agent, assignment) is lends
 
