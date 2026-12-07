@@ -11,6 +11,7 @@ The migration gives version 1 to the skills written before, once.
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import uuid
 from contextlib import asynccontextmanager
@@ -38,6 +39,7 @@ from app.models.user import User
 from app.services.autonomous import _refresh_stale_skills
 from app.services.builtin_tools import build_agent_builder_tool
 from app.services.skill_package_manager import SkillPackageVersion, build_skill_package_zip
+from app.services.skill_versioning import version_skill_if_changed
 from app.tools.base import ToolCall
 from tests.scratch_database import ALL_TABLES, scratch_database
 
@@ -225,6 +227,34 @@ async def test_the_agent_import_the_catalog_install_and_the_builder_write_versio
             for skill_id in (imported_skill_id, installed_skill_id, built_id):
                 versions = await _assert_head_holds_skill(session, skill_id)
                 assert [v.version_number for v in versions] == [1]
+
+
+async def test_two_writers_of_the_same_content_write_one_version():
+    async with _database("skillver_race") as db:
+        async with db.sessions() as session:
+            user = await _user(session)
+            # The skill already holds the new body; its newest version does not.
+            skill = AgentSkill(user_id=user.id, name="raced", content="# new", tags=[], enabled=True)
+            session.add(skill)
+            await session.flush()
+            session.add(SkillVersion(skill_id=skill.id, version_number=1, content="# old"))
+            await session.commit()
+            skill_id = skill.id
+
+        async with db.sessions() as first, db.sessions() as second:
+            a = (await first.execute(select(AgentSkill).where(AgentSkill.id == skill_id))).scalar_one()
+            b = (await second.execute(select(AgentSkill).where(AgentSkill.id == skill_id))).scalar_one()
+            assert await version_skill_if_changed(first, a, author_id=None) is not None
+            # The second writer waits on the first's lock, then finds its version.
+            waiting = asyncio.create_task(version_skill_if_changed(second, b, author_id=None))
+            await asyncio.sleep(0.3)
+            assert not waiting.done()
+            await first.commit()
+            assert await waiting is None
+            await second.commit()
+
+        async with db.sessions() as session:
+            assert [v.version_number for v in await _assert_head_holds_skill(session, skill_id)] == [1, 2]
 
 
 class _Upload:

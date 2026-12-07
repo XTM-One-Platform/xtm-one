@@ -75,6 +75,7 @@ _GUARD_FINGERPRINT_INPUT = dict(
         pytest.param({"entry_file_ids": ["f9"]}, id="file_ids"),
         pytest.param({"kb_state": [["kb1", 5, "text-embedding-3-small"]]}, id="kb_revision"),
         pytest.param({"kb_state": [["kb1", 4, "text-embedding-3-large"]]}, id="kb_embedding_model"),
+        pytest.param({"skill_versions": {"s1": 2}}, id="skill_version"),
         # An answer stored under the old, lower cap is not one produced under the floor.
         pytest.param({"floored_max_iterations": 15}, id="cap_raised_by_the_floor"),
         # An answer produced under the guard or behind the gate is never reused without it.
@@ -84,6 +85,11 @@ _GUARD_FINGERPRINT_INPUT = dict(
 )
 def test_a_full_loop_input_that_changes_the_answer_changes_the_fingerprint(override):
     assert _fp(**override) != _fp()
+
+
+def test_a_skill_version_change_changes_the_fingerprint_and_no_skill_keeps_it():
+    assert _fp(skill_versions={"s1": 1}) != _fp(skill_versions={"s1": 2})
+    assert _fp(skill_versions={}) == _fp(skill_versions=None) == _fp()
 
 
 def test_an_answer_produced_behind_the_gate_is_never_reused_without_it():
@@ -125,6 +131,8 @@ def test_the_fingerprint_does_not_depend_on_input_order(first, second):
     [
         # llm_only consults no knowledge base, so a KB change must not invalidate reuse.
         pytest.param({"kb_state": [["kb", 99, "other"]]}, id="kb_state"),
+        # llm_only loads no skill.
+        pytest.param({"skill_versions": {"s1": 2}}, id="skill_versions"),
         # llm_only runs no loop, so the cap cannot change its answer.
         pytest.param({"floored_max_iterations": 15}, id="floored_cap"),
         # llm_only runs no guard check and no approval gate.

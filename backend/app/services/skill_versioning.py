@@ -243,6 +243,13 @@ async def create_skill_version(
     )
 
 
+async def _lock_skill(db: AsyncSession, skill_id: uuid.UUID) -> None:
+    """Hold the parent skill's row until the transaction ends, so versions are written one writer at a time."""
+    await db.execute(
+        select(AgentSkill.id).where(AgentSkill.id == skill_id).with_for_update()
+    )
+
+
 async def _insert_version(
     db: AsyncSession,
     skill: AgentSkill,
@@ -260,9 +267,7 @@ async def _insert_version(
     ``uq_skill_versions_skill_ver``. Retention runs after the flush, so the
     new row is the head it keeps.
     """
-    await db.execute(
-        select(AgentSkill.id).where(AgentSkill.id == skill.id).with_for_update()
-    )
+    await _lock_skill(db, skill.id)
     version = SkillVersion(
         skill_id=skill.id,
         version_number=await _next_version_number(db, skill.id),
@@ -309,6 +314,9 @@ async def version_skill_if_changed(
     """
     if skill.content is None:
         return None
+    # Locked before the head is read: two writers of the same content then
+    # see each other's version, and only the first writes one.
+    await _lock_skill(db, skill.id)
     head = await _head_version(db, skill.id)
     if head is not None and _versioned_fields(head) == _versioned_fields(skill):
         return None

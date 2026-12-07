@@ -10724,7 +10724,7 @@ def build_agent_builder_tool(
         from app.models.agent_skill import AgentSkill
         from app.services.skill_edits import SKILL_UPDATE_MODES, SkillEditError, new_skill_content
         from app.services.skill_source import fetch_skill_content, parse_skill_frontmatter
-        from app.services.skill_versioning import create_skill_version
+        from app.services.skill_versioning import version_skill_if_changed
 
         try:
             uid = uuid.UUID(user_id)
@@ -10780,8 +10780,6 @@ def build_agent_builder_tool(
                 return "Built-in skills cannot be modified."
 
             previous_content = getattr(skill, "content", None)
-            previous_description = getattr(skill, "description", None)
-            previous_compatibility = getattr(skill, "compatibility", None)
             detail = ""
             new_content: str | None = None
             if partial or (content or "").strip():
@@ -10885,16 +10883,11 @@ def build_agent_builder_tool(
                     return f"Nothing changed on skill **{skill.name}**:{access_note}"
                 return "No fields to update. Provide at least one field."
             try:
-                if getattr(skill, "content", None) is not None and (
-                    skill.content != previous_content
-                    or getattr(skill, "description", None) != previous_description
-                    or getattr(skill, "compatibility", None) != previous_compatibility
-                ):
-                    # A version per change, as the REST path writes: a
-                    # bad write is rolled back from the skill's history.
-                    await create_skill_version(
-                        _db, skill=skill, author_id=uid, commit_message=f"update_skill ({mode})"
-                    )
+                # A version per change, as every writer writes: a bad write
+                # is rolled back from the skill's history.
+                await version_skill_if_changed(
+                    _db, skill, author_id=uid, commit_message=f"update_skill ({mode})"
+                )
                 await _db.commit()
             except Exception:
                 logger.exception(
