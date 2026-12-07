@@ -57,8 +57,9 @@ logger = logging.getLogger(__name__)
 
 #: The ``render_cache`` kind the pieces are kept under.
 KIND = "preview-pictures"
-#: Changes when how a piece is cut or encoded changes: every stored one is cut again.
-VERSION = 1
+#: Changes when how a piece is cut or encoded changes: every stored one is cut again. 2: cut from the start of the
+#: scene preview's MP4, never from the scene's start in its window (#3507: the short scenes' pieces came out empty).
+VERSION = 2
 #: The piece's frame rate and height: the draft preview's, played in the editor, never shipped.
 FPS = 30
 HEIGHT = 720
@@ -147,11 +148,19 @@ def piece_spans(document: dict[str, Any]) -> list[Span]:
     return spans
 
 
-def window_offset(window_document: dict[str, Any], target: int) -> float:
-    """Where the scene at *target* starts in the planned document of its preview window (``render.scene_window``):
-    its piece is cut from there, so the transition into it, planned over the end of the scene before, is in it."""
-    scenes = window_document["scenes"]
-    return max(0.0, float(scenes[target].get("start") or 0.0))
+def window_offset(window_document: dict[str, Any], target: int, fps: float = FPS) -> float:
+    """Where the scene at *target* starts in the MP4 of its preview window (``render.scene_window``): its piece is
+    cut from there, so the transition into it, planned over the end of the scene before, is in it.
+
+    A scene preview's MP4 starts at the scene's first frame (``render.window_times``: from the start of its transition
+    in, the frame at or before it), never at the window's start: the offset is what is left of the scene's start past
+    that frame, under one frame. Cut from the scene's start in the window instead, a scene shorter than the one
+    before it was cut past the end of its MP4 into a piece with no frame (#3507)."""
+    import math
+
+    start = max(0.0, float(window_document["scenes"][target].get("start") or 0.0))
+    rate = max(float(fps), 1.0)
+    return max(0.0, round(start - math.floor(start * rate) / rate, 6))
 
 
 def encode_args(source: str, out_path: str, *, offset: float, duration: float) -> list[str]:
@@ -195,6 +204,32 @@ def encode_args(source: str, out_path: str, *, offset: float, duration: float) -
     ]
 
 
+def has_frames(path: str | os.PathLike[str]) -> bool:
+    """Whether the fragmented MP4 at *path* carries a frame: a ``moof`` and an ``mdat`` box at its top level. A piece
+    without one is never kept nor said ready: the editor would append nothing and lose the one stream (#3507)."""
+    seen: set[bytes] = set()
+    with open(path, "rb") as handle:
+        while True:
+            header = handle.read(8)
+            if len(header) < 8:
+                break
+            size, kind = int.from_bytes(header[:4], "big"), header[4:8]
+            seen.add(kind)
+            if size == 1:
+                large = handle.read(8)
+                if len(large) < 8:
+                    break
+                size = int.from_bytes(large, "big") - 16
+            elif size == 0:
+                break
+            else:
+                size -= 8
+            if size < 0:
+                break
+            handle.seek(size, os.SEEK_CUR)
+    return {b"moof", b"mdat"} <= seen
+
+
 def _local(digest: str) -> Path:
     return _DIR / f"{digest}{_SUFFIX}"
 
@@ -232,6 +267,8 @@ async def cut(piece: Piece, source: str, offset: float) -> Path:
             try:
                 partial = workdir / f"piece{_SUFFIX}"
                 await encoder.ffmpeg(encode_args(source, str(partial), offset=offset, duration=piece.duration))
+                if not has_frames(partial):
+                    raise RuntimeError("its piece came out with no frame: cut past the end of its scene preview")
                 await render_cache.put_file(KIND, digest, str(partial), suffix=_SUFFIX)
                 _DIR.mkdir(parents=True, exist_ok=True)
                 shutil.move(str(partial), target)
@@ -383,9 +420,31 @@ def _start_cut(piece: Piece, render_id: str, context: Any, scene_id: str) -> Non
     _CUTTING[digest] = asyncio.create_task(_run())
 
 
+async def _preview_in_flight(db: Any, project_id: object, scene_id: str) -> bool:
+    """Whether a preview of *scene_id* is already pending or running for the video, asked from any worker."""
+    from sqlalchemy import select
+
+    from app.models.video_studio import JOB_PENDING, JOB_RUNNING, VideoRender
+
+    found = await db.execute(
+        select(VideoRender.id)
+        .where(
+            VideoRender.project_id == project_id,
+            VideoRender.scene_id == scene_id,
+            VideoRender.status.in_((JOB_PENDING, JOB_RUNNING)),
+        )
+        .limit(1)
+    )
+    return found.first() is not None
+
+
 def _queue_preview(kept_digest: str, project_id: object, user_id: object, scene_id: str) -> None:
     """Queue a draft preview of *scene_id* in the preview lane, in the background, on a session of its own: the piece
-    is cut from it on a later plan. Once per kept-preview digest on this worker."""
+    is cut from it on a later plan. Once per kept-preview digest on this worker.
+
+    Never while a preview of that scene is already in flight (#3507): a start replaces the scene's preview in
+    progress, so every worker queueing its own once cancelled the one before it and the piece stayed ``previewing``
+    for good. The in-flight one is left to finish and the digest is queued again on a later plan."""
     if kept_digest in _QUEUED or kept_digest in _PREVIEWING:
         return
     _QUEUED[kept_digest] = None
@@ -404,6 +463,9 @@ def _queue_preview(kept_digest: str, project_id: object, user_id: object, scene_
                     project = await db.get(VideoProject, project_id)
                     user = await db.get(User, user_id)
                     if project is None or user is None:
+                        return
+                    if await _preview_in_flight(db, project_id, scene_id):
+                        _QUEUED.pop(kept_digest, None)
                         return
                     started = await projects.start_scene_render(db, project, user, scene=scene_id)
                     await db.commit()

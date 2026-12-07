@@ -287,6 +287,10 @@ PRIVATE_RESOLVERS: dict[str, set[str]] = {
         # sources drawer keeps on (entra:sync), for its owner (integration.user_id); the token only
         # reads the risky users and leaked-credentials detections (read_entra).
         "services/ctem_identity_risk.py",
+        # CTEM SecurityScorecard sync (#3927 S5): each connected SecurityScorecard integration the
+        # signal sources drawer keeps on (securityscorecard:sync), for its owner (integration.user_id);
+        # the token only reads the portfolios and their companies' ratings (read_securityscorecard).
+        "services/ctem_supplier_ratings.py",
         # CTEM Wiz findings pass (#3925 S3b): the first connected Wiz integration not
         # taken off the source, for its owner (integration.user_id); the token only
         # reads the open and resolved vulnerability findings (read-only GraphQL).
@@ -299,6 +303,10 @@ PRIVATE_RESOLVERS: dict[str, set[str]] = {
         # drawer keeps on (snyk:sync), for its owner (integration.user_id); the token only
         # reads the orgs, projects and open issues (read-only REST).
         "services/ctem_snyk_issues.py",
+        # CTEM Prisma Cloud alerts pass (#3929): each connected Prisma Cloud integration the signal
+        # sources drawer keeps on (prisma_cloud:sync), for its owner (integration.user_id); the
+        # token only logs in and reads the open policy alerts and Code Security secrets (read-only).
+        "services/ctem_prisma_alerts.py",
         # CTEM-26 reachability assertions (#1164): the OpenAEV integration a verified
         # delivery came through, for its owner (integration.user_id); the token only
         # reads the delivered scenario's assertion flag (stamp_reachability_assertion).
@@ -328,6 +336,22 @@ PRIVATE_RESOLVERS: dict[str, set[str]] = {
         # administrator who runs the sync (organization_context_microsoft._integration), a token minted
         # for that administrator; it only lists users, service principals, apps, groups and roles (read_directory).
         "services/organization_context_entra.py",
+        # The Okta inventory source (#3929): the Okta integration visible to the administrator who runs
+        # the sync (organization_context_microsoft._integration), a token minted for that administrator;
+        # it only lists admin role holders, users, groups and applications (read_directory).
+        "services/organization_context_okta.py",
+        # The Prisma Cloud inventory source (#3929): the Prisma Cloud integration visible to the
+        # administrator who runs the sync (organization_context_microsoft._integration), a token minted
+        # for that administrator; it only logs in and reads the Asset Explorer (read_assets).
+        "services/organization_context_prisma.py",
+        # The Snyk inventory source (#3929): the Snyk integration visible to the administrator who
+        # runs the sync (organization_context_microsoft._integration), a token minted for that
+        # administrator; it only lists orgs and projects and reads project SBOMs (read_assets).
+        "services/organization_context_snyk.py",
+        # The SentinelOne inventory source (#3928 S5): the SentinelOne integration visible to the
+        # administrator who runs the sync (organization_context_microsoft._integration), a token minted
+        # for that administrator; it only lists agents, installed applications, sites and groups.
+        "services/organization_context_sentinelone.py",
         # The data context of a post-quantum case (#3879): the Purview integrations visible
         # to the caller (integration_visible_filter), a token minted for that caller, read only.
         "services/ctem_data_context_loop.py",

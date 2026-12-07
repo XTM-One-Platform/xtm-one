@@ -70,6 +70,14 @@ was read from, so one read tells a fleet orchestrator everything the seeded
   per-user) it does not lend and that are not already shared with every group
   and person it is shared with: those people run without them (#2719).
   Lending is the owner's choice, never a safe fix.
+* ``case_deliveries_dropped``: an enabled automation of a member whose re-raised
+  case events were dropped at its queue limit in the last burst (#4021,
+  :mod:`app.services.ctem_case_drop_catch_up`); evidence ``assignment_id:dropped``,
+  the summary names the cases still waiting for their catch-up.
+* ``ctem_pass_cancelled``: a fleet with a case automation (a ``platform_event``
+  trigger on ``ctem_case.*``) while a CTEM background pass was cancelled past its
+  budget within the hour (#4049, :func:`app.services.ctem_background_passes.cancelled_passes`);
+  evidence ``pass name:count``, the summary says what the cancellation left.
 
 Reads only, on the caller's session and under the caller's visibility (the
 runs of ``run_visible_filter``, the work items and entries the caller may
@@ -139,6 +147,8 @@ FINDING_FIX: dict[str, str] = {
     "handover_not_allowed": FIX_OWNER,
     "cost_spike": FIX_OWNER,
     "shared_agent_without_lending": FIX_OWNER,
+    "case_deliveries_dropped": FIX_OWNER,
+    "ctem_pass_cancelled": FIX_OWNER,
 }
 
 #: The recommendation each kind carries, one line.
@@ -193,6 +203,14 @@ FINDING_ADVICE: dict[str, str] = {
     "shared_agent_without_lending": (
         "Its owner withholds these integrations, so the people it is shared with run without them: the owner "
         "lends them again (update_agent integration_lending='true') or switches the binding to per-user."
+    ),
+    "case_deliveries_dropped": (
+        "The automation's queue was full and case openings were dropped; the platform asks those cases again "
+        "within minutes. If bursts repeat, raise its max_concurrent_runs or batch size."
+    ),
+    "ctem_pass_cancelled": (
+        "A CTEM background pass ran past its budget and was cancelled; the case sweep runs again on the next "
+        "cycle, any other pass at its next due run. If it repeats, read the platform log for the pass's backlog."
     ),
 }
 
@@ -524,7 +542,58 @@ async def _assignment_findings(
                 silent,
             )
         )
+    out += await _dropped_delivery_findings([r[0] for r in rows])
+    if any(_hears_case_events(trigger, config) for _aid, trigger, config, *_rest in rows):
+        out += await _cancelled_pass_findings()
     return out
+
+
+def _hears_case_events(trigger: object, config: object) -> bool:
+    """#4049: an automation the CTEM case passes feed (a ``platform_event`` trigger on a ``ctem_case.*`` event)."""
+    from app.services.platform_events import TRIGGER_TYPE, event_names
+
+    if trigger != TRIGGER_TYPE or not isinstance(config, dict):
+        return False
+    return any(name.startswith("ctem_case.") for name in event_names(config))
+
+
+async def _cancelled_pass_findings() -> list[FleetFinding]:
+    """#4049, #4076: the CTEM passes cancelled past their budget in the rolling hour, each with its count and last time."""
+    from app.services.ctem_background_passes import cancel_note, cancelled_passes
+
+    cancelled = await cancelled_passes()
+    if not cancelled:
+        return []
+    parts = [
+        f"'{name}' x{c['count']}{_last_at_text(c.get('last_at'))} ({cancel_note(name)})"
+        for name, c in sorted(cancelled.items())
+    ]
+    summary = f"{len(cancelled)} CTEM pass(es) cancelled past their budget in the last hour: " + "; ".join(parts)
+    return [_finding("ctem_pass_cancelled", summary, [f"{name}:{c['count']}" for name, c in sorted(cancelled.items())])]
+
+
+def _last_at_text(last_at: object) -> str:
+    """#4076: ', last at HH:MMZ' for a cancellation's epoch seconds, so a reader sees when they stopped."""
+    try:
+        moment = datetime.fromtimestamp(int(str(last_at)), tz=UTC)
+    except (TypeError, ValueError, OverflowError, OSError):
+        return ""
+    return f", last at {moment:%H:%M}Z"
+
+
+async def _dropped_delivery_findings(assignment_ids: Sequence[uuid.UUID]) -> list[FleetFinding]:
+    """#4021: the automations whose re-raised case events were dropped at their queue limit this burst."""
+    from app.services.ctem_case_drop_catch_up import dropped_bursts
+
+    bursts = await dropped_bursts(assignment_ids)
+    if not bursts:
+        return []
+    dropped = sum(b["count"] for b in bursts.values())
+    waiting = sum(b["waiting"] or 0 for b in bursts.values())
+    summary = f"{dropped} case delivery(ies) dropped at the queue limit of {len(bursts)} automation(s)"
+    if waiting:
+        summary += f", {waiting} case(s) still waiting for their catch-up"
+    return [_finding("case_deliveries_dropped", summary, [f"{aid}:{b['count']}" for aid, b in sorted(bursts.items())])]
 
 
 async def _work_item_findings(

@@ -197,6 +197,10 @@ const MAPPING_NOTES = {
   runzeroName: "The first name runZero found, else the first IP address",
   runzeroTaxonomy: "The runZero asset type: server, desktop, laptop, virtual machine, network device, printer, camera or OT device",
   runzeroTags: "The runZero type, the site and the asset's runZero tags",
+  runzeroSoftware: "The software runZero fingerprinted on each asset, with its version and CPE",
+  prismaTaxonomy: "The Prisma Cloud asset type: virtual machine, Kubernetes cluster, serverless function, load balancer, bucket, database, registry, IAM principal, key or network resource",
+  prismaTags: "The asset type, cloud, region and cloud account, and a failed policy when the resource fails one",
+  prismaKey: "The AWS ARN or Azure resource ID, the key Wiz and the cloud sources give the same resource",
   gcpTaxonomy: "The Google Cloud asset type: Compute Engine instance, Cloud SQL instance, GKE cluster, Cloud Run service, Cloud Function, forwarding rule or bucket",
   gcpExposure: "Internet-facing when the instance has an external IP or the forwarding rule is external; unknown for the other resources",
   gcpTags: "The asset type, location, project and the resource's Google Cloud labels",
@@ -219,6 +223,17 @@ const MAPPING_NOTES = {
   entraTaxonomy: "Identity: user account, service account, non-human identity (a managed identity or an app registration) or group",
   entraCriticality: "Very high for a tenant administration role such as Global Administrator, high for any other directory role or a role-assignable group",
   entraTags: "The identity type, the directory roles, the user principal name or app ID, guest, and privileged when a role is held",
+  oktaName: "The login of a user, the name of a group or the label of an application",
+  oktaTaxonomy: "Identity: user account, group, or non-human identity for an application",
+  oktaCriticality: "Very high for a super, org, user or API access administrator role, high for any other admin role",
+  oktaTags: "The identity type, the admin roles, the user status, the group type or sign-on mode, and privileged when a role is held",
+  sentineloneTags: "The operating system, the SentinelOne site and group, and inactive when the agent stopped reporting",
+  sentineloneSoftware: "The installed applications of each agent with their versions",
+  snykTaxonomy: "Code repository for a project imported from a code host, Container image for a registry or container scan",
+  snykTags: "The Snyk org, the project origin and type, the default branch, and inactive when every project is deactivated",
+  snykKey: "The Snyk target: the manifests of one repository or image fold into one asset",
+  snykUrl: "The repository on GitHub, GitLab or Bitbucket, so it merges with the code host's row",
+  snykSbom: "The project SBOM (CycloneDX) of each manifest: name, version, PURL",
 } as const;
 
 /** One profile field: the source attribute(s) it reads, and the fallback when the source gives none. */
@@ -326,6 +341,23 @@ const MAPPINGS: Record<string, { fields: ProfileField[]; rows: MappingRow[] }> =
       { to: "last_seen", from: ["last_seen"] },
     ],
   },
+  // #3928 S5: the third EDR with Defender and CrowdStrike, its applications as software.
+  "assets:sentinelone": {
+    fields: [...DEVICE_FIELDS, "software"],
+    rows: [
+      { to: "name", from: ["computerName"] },
+      { to: "type", from: ["osName", "machineType"], note: "osTaxonomy" },
+      { to: "tags", from: ["osType", "siteName", "groupName", "isActive"], note: "sentineloneTags" },
+      { to: "external_id", from: ["id"] },
+      { to: "hostname", from: ["computerName"] },
+      { to: "fqdn", from: ["computerName", "domain"], note: "hostDomain" },
+      { to: "serial", from: ["serialNumber"] },
+      { to: "os_family", from: ["osType"] },
+      { to: "os_version", from: ["osRevision"] },
+      { to: "last_seen", from: ["lastActiveDate"] },
+      { to: "software", from: ["installed-applications"], note: "sentineloneSoftware" },
+    ],
+  },
   "assets:servicenow": {
     fields: DEVICE_FIELDS,
     rows: [
@@ -404,7 +436,7 @@ const MAPPINGS: Record<string, { fields: ProfileField[]; rows: MappingRow[] }> =
     ],
   },
   "assets:runzero": {
-    fields: DEVICE_FIELDS,
+    fields: [...DEVICE_FIELDS, "software"],
     rows: [
       { to: "name", from: ["names", "addresses"], note: "runzeroName" },
       { to: "type", from: ["type"], note: "runzeroTaxonomy" },
@@ -415,6 +447,7 @@ const MAPPINGS: Record<string, { fields: ProfileField[]; rows: MappingRow[] }> =
       { to: "os_family", from: ["os"] },
       { to: "os_version", from: ["os_version"] },
       { to: "last_seen", from: ["last_seen"] },
+      { to: "software", from: ["software_vendor", "software_product", "software_version"], note: "runzeroSoftware" },
     ],
   },
   "assets:gcp": {
@@ -544,6 +577,41 @@ const MAPPINGS: Record<string, { fields: ProfileField[]; rows: MappingRow[] }> =
       { to: "external_id", from: ["id"] },
     ],
   },
+  // #3929: the identities of the Okta org; the admin roles drive the criticality.
+  "assets:okta": {
+    fields: ASSET_FIELDS,
+    rows: [
+      { to: "name", from: ["profile.login", "profile.name", "label"], note: "oktaName" },
+      { to: "type", from: ["user", "group", "app"], note: "oktaTaxonomy" },
+      { to: "criticality", from: ["roles.type"], note: "oktaCriticality" },
+      { to: "tags", from: ["roles", "status", "type", "signOnMode"], note: "oktaTags" },
+      { to: "external_id", from: ["id"] },
+    ],
+  },
+  // #3929: the cloud resources Prisma Cloud's CSPM scans (Asset Explorer).
+  "assets:prisma_cloud": {
+    fields: [...ASSET_FIELDS, "resource_id"],
+    rows: [
+      { to: "name", from: ["name", "id"] },
+      { to: "type", from: ["assetType"], note: "prismaTaxonomy" },
+      { to: "tags", from: ["assetType", "cloudType", "regionName", "accountName", "overallPassed"], note: "prismaTags" },
+      { to: "external_id", from: ["rrn"] },
+      { to: "resource_id", from: ["id"], note: "prismaKey" },
+    ],
+  },
+  // #3929: the repositories and container images Snyk monitors, their project SBOMs as software.
+  "assets:snyk": {
+    fields: [...ASSET_FIELDS, "resource_id", "url", "software"],
+    rows: [
+      { to: "name", from: ["attributes.name"] },
+      { to: "type", from: ["attributes.origin", "attributes.type"], note: "snykTaxonomy" },
+      { to: "tags", from: ["org.slug", "attributes.origin", "attributes.type", "attributes.target_reference", "attributes.status"], note: "snykTags" },
+      { to: "external_id", from: ["relationships.target.data.id"], note: "snykKey" },
+      { to: "resource_id", from: ["relationships.target.data.id"], note: "snykKey" },
+      { to: "url", from: ["attributes.origin", "attributes.name"], note: "snykUrl" },
+      { to: "software", from: ["projects/{id}/sbom"], note: "snykSbom" },
+    ],
+  },
   "asset_groups:kubernetes": {
     fields: ["name", "external_id"],
     rows: [
@@ -574,6 +642,13 @@ const MAPPINGS: Record<string, { fields: ProfileField[]; rows: MappingRow[] }> =
       { to: "external_id", from: ["id"] },
     ],
   },
+  "asset_groups:sentinelone": {
+    fields: ["name", "external_id"],
+    rows: [
+      { to: "name", from: ["site.name", "group.name"] },
+      { to: "external_id", from: ["site.id", "group.id"] },
+    ],
+  },
   "asset_groups:servicenow": {
     fields: ["name", "external_id"],
     rows: [
@@ -600,6 +675,22 @@ const MAPPINGS: Record<string, { fields: ProfileField[]; rows: MappingRow[] }> =
     rows: [
       { to: "name", from: ["Account"] },
       { to: "external_id", from: ["Account"] },
+    ],
+  },
+  // #3929: each Prisma Cloud account as a group, the resources it scans as members.
+  "asset_groups:prisma_cloud": {
+    fields: ["name", "external_id"],
+    rows: [
+      { to: "name", from: ["accountName", "cloudType"] },
+      { to: "external_id", from: ["accountId"] },
+    ],
+  },
+  // #3929: each runZero site as a group, the assets the export places in it as members.
+  "asset_groups:runzero": {
+    fields: ["name", "external_id"],
+    rows: [
+      { to: "name", from: ["site_name"] },
+      { to: "external_id", from: ["site_id"] },
     ],
   },
   "asset_groups:wiz": {

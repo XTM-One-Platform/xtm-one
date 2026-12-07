@@ -2833,6 +2833,12 @@ class Settings(BaseSettings):
     # search of every agent and Google (above) is not seeded; Google stays the
     # fallback while only its key is set. Neither: no built-in web search.
     builtin_brave_search_api_key: str = ""
+    # Integrations declared by the deployment (#3943, services/declared_integrations.py):
+    # a JSON list of {provider, name, config, secrets, ...}, or the path of a
+    # mounted JSON file holding it (the file wins). Applied at every startup,
+    # keyed on (provider, name); empty: nothing declared.
+    xtm_integrations: str = ""
+    xtm_integrations_file: str = ""
     # Optional built-in embedding endpoint seed (XTM One / dev mode only).
     # When URL + model are set, startup seeds/updates a company-managed
     # provider of type "tei" (generic /embed endpoint provider). If the

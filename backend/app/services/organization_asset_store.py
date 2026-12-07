@@ -37,7 +37,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import String, cast, func, or_, select
+from sqlalchemy import String, and_, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.organization_asset import (
@@ -424,6 +424,71 @@ class SbomImportError(ValueError):
     """An SBOM import the store refuses on an unknown asset (the API answers 404)."""
 
 
+#: The crypto inventory source of a CycloneDX CBOM imported on an asset (#4073).
+CBOM_SOURCE = "cbom"
+#: The identifier kinds a CBOM's components are stored on, in order: the one a case and a scan name first.
+_CBOM_REF_KINDS: tuple[str, ...] = ("fqdn", "hostname", "ip", "cloud_resource_id")
+
+
+def cbom_asset_ref(name: object, identifiers: Sequence[Mapping[str, Any]]) -> str:
+    """The host key a CBOM imported on an asset is stored on (pure).
+
+    Its records' first FQDN, else host name, address or cloud id, else its name: the
+    asset page matches every one of them, a case matches the host it names.
+    """
+    from app.services.ctem_attack_surface import host_key
+
+    for kind in _CBOM_REF_KINDS:
+        for ids in identifiers:
+            value = ids.get(kind) if isinstance(ids, Mapping) else None
+            for item in value if isinstance(value, list) else [value]:
+                key = host_key(item) if item else ""
+                if key:
+                    return key
+    return host_key(name) if name else ""
+
+
+async def _import_cbom(db: AsyncSession, organization_id: uuid.UUID, asset_id: uuid.UUID, doc: Any) -> int:
+    """Store the ``cryptographic-asset`` components of a CycloneDX document on the asset (#4073).
+
+    They join the crypto inventory as source ``cbom`` on the asset's host key, replacing
+    the CBOM components stored on that key before (the last CBOM of an asset wins); the
+    other assets' CBOMs are kept. A document with none writes nothing. Answers the count stored.
+    """
+    from app.services import ctem_crypto_inventory as crypto
+    from app.services.ctem_crypto_store import store_inventory
+
+    if not crypto.from_cyclonedx(doc, asset_ref="-"):
+        return 0
+    name = (
+        await db.execute(
+            select(OrganizationAsset.name).where(
+                OrganizationAsset.organization_id == organization_id, OrganizationAsset.id == asset_id
+            )
+        )
+    ).scalar_one_or_none()
+    identifiers = (
+        (
+            await db.execute(
+                select(OrganizationAssetSource.identifiers)
+                .where(
+                    OrganizationAssetSource.organization_id == organization_id,
+                    OrganizationAssetSource.asset_id == asset_id,
+                )
+                .order_by(OrganizationAssetSource.source, OrganizationAssetSource.external_id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    ref = cbom_asset_ref(name, [i for i in identifiers if isinstance(i, Mapping)])
+    if not ref:
+        return 0
+    items = crypto.from_cyclonedx(doc, asset_ref=ref, source=CBOM_SOURCE)
+    counts = await store_inventory(db, organization_id, CBOM_SOURCE, items, complete=False)
+    return counts["components"]
+
+
 def sbom_components(sbom: Any) -> list[dict[str, Any]]:
     """The rows an SBOM gives an asset: one per vendor, product and version, bundling component kept.
 
@@ -469,7 +534,22 @@ def sbom_document_key(doc: Any, file_name: str) -> str:
 #: Software documents an endpoint source writes on its own device records (#1251): ``format`` is the
 #: source, so the software ranks by that source's class (``mdm``, ``edr``), not as an SBOM.
 ENDPOINT_SOFTWARE_FORMATS: frozenset[str] = frozenset(
-    {"intune", "defender", "tanium", "github", "gitlab", "wiz", "aws", "azure", "gcp", "tenable", "kubernetes"}
+    {
+        "intune",
+        "defender",
+        "tanium",
+        "github",
+        "gitlab",
+        "wiz",
+        "aws",
+        "azure",
+        "gcp",
+        "tenable",
+        "kubernetes",
+        "sentinelone",
+        "runzero",
+        "snyk",
+    }
 )
 
 
@@ -622,7 +702,8 @@ async def import_sbom(
         raise SbomImportError("Asset not found")
     sbom = sbom_parser.parse_bytes(data)
     components = sbom_components(sbom)
-    document_key = sbom_document_key(json.loads(data), file_name)
+    doc = json.loads(data)
+    document_key = sbom_document_key(doc, file_name)
     source, external_id = str(anchor[0]), str(anchor[1])
     row = (
         await db.execute(
@@ -649,12 +730,14 @@ async def import_sbom(
     row.author_user_id = author_user_id
     row.imported_at = datetime.now(UTC)
     await db.flush()
+    crypto = await _import_cbom(db, organization_id, asset_id, doc) if sbom.format == "cyclonedx" else 0
     await rebuild_from_profile(db, organization_id)
     return {
         "id": str(row.id),
         "format": sbom.format,
         "document": document_key,
         "components": len(components),
+        "crypto_components": crypto,
         "unknown_versions": sum(1 for c in components if c["version"] == identity.UNKNOWN_VERSION),
         "bundled": sum(1 for c in components if c["bundled_in"]),
         "replaced": replaced,
@@ -1074,8 +1157,13 @@ async def get_asset(
     *,
     software_offset: int = 0,
     software_limit: int = 100,
+    software_q: str = "",
 ) -> dict[str, Any] | None:
-    """One asset with its fields and their origins, its source records and a page of its software."""
+    """One asset with its fields and their origins, its source records and a page of its software.
+
+    ``software_q`` (#4040): a case-insensitive substring on vendor, product, version or purl narrows the
+    software page, and ``software.total`` counts the matches.
+    """
     asset = (
         await db.execute(
             select(OrganizationAsset).where(
@@ -1098,6 +1186,22 @@ async def get_asset(
     )
     limit, offset = _limit(software_limit), max(0, int(software_offset or 0))
     soft_where = OrganizationAssetSoftware.asset_id == asset.id
+    needle = (software_q or "").strip().lower()
+    if needle:
+        soft_where = and_(
+            soft_where,
+            or_(
+                *(
+                    func.lower(func.coalesce(column, "")).contains(needle, autoescape=True)
+                    for column in (
+                        OrganizationAssetSoftware.vendor,
+                        OrganizationAssetSoftware.product,
+                        OrganizationAssetSoftware.version,
+                        OrganizationAssetSoftware.purl,
+                    )
+                )
+            ),
+        )
     soft_total = (
         await db.execute(select(func.count()).select_from(OrganizationAssetSoftware).where(soft_where))
     ).scalar() or 0

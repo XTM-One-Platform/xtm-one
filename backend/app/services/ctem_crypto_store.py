@@ -204,3 +204,112 @@ async def load_components(db: AsyncSession, organization_id: uuid.UUID) -> dict[
         if items:
             out.setdefault(key, []).extend(items)
     return out
+
+
+#: Components the asset page lists at most (the quantum-vulnerable first).
+ASSET_CAP = 200
+#: The asset identifier kinds a source names an asset by in its crypto inventory.
+ASSET_REF_KINDS: tuple[str, ...] = ("fqdn", "hostname", "ip", "cloud_resource_id")
+
+
+def asset_refs(name: object, records: Iterable[Any]) -> list[str]:
+    """The host keys an asset answers to: its name and its records' FQDN, host name, address and cloud id (pure)."""
+    from app.services.ctem_attack_surface import host_key
+
+    values: list[object] = [name]
+    for record in records:
+        identifiers = getattr(record, "identifiers", None)
+        if identifiers is None and isinstance(record, dict):
+            identifiers = record.get("identifiers")
+        if not isinstance(identifiers, dict):
+            continue
+        for kind in ASSET_REF_KINDS:
+            value = identifiers.get(kind)
+            values.extend(value if isinstance(value, list) else [value])
+    return sorted({key for key in (host_key(v) for v in values if v) if key})
+
+
+def _order(item: dict[str, Any]) -> tuple[int, str, str]:
+    rank = {inventory.QV_YES: 0, inventory.QV_UNKNOWN: 1, inventory.QV_NO: 2}
+    return rank.get(str(item.get("quantum_vulnerable")), 1), str(item.get("kind")), str(item.get("name")).lower()
+
+
+def asset_view(rows: Iterable[tuple[str, list[dict[str, Any]] | None, datetime | None]]) -> dict[str, Any]:
+    """The stored components of one asset, every source merged, as the asset page lists them (pure).
+
+    *rows*: ``(source, components, read_at)``. Repeats across sources stay apart (each source is shown);
+    the quantum-vulnerable components come first, then by kind and name, cut at :data:`ASSET_CAP`.
+    """
+    items: list[dict[str, Any]] = []
+    for source, data, read_at in rows:
+        for raw in data or []:
+            found = CryptoComponent.from_dict(raw) if isinstance(raw, dict) else None
+            if found is None:
+                continue
+            items.append(
+                {
+                    **found.as_dict(),
+                    "source": found.source or source,
+                    "read_at": read_at.isoformat() if read_at else None,
+                }
+            )
+    items.sort(key=_order)
+    counts = inventory.counts([c for c in (CryptoComponent.from_dict(i) for i in items) if c])
+    return {"items": items[:ASSET_CAP], "total": len(items), "counts": counts}
+
+
+async def components_for_asset(
+    db: AsyncSession, organization_id: uuid.UUID, name: object, records: Iterable[Any]
+) -> dict[str, Any]:
+    """The stored crypto components of one inventory asset, matched on its host keys (#3976 slice 5)."""
+    return await _view_for_refs(db, organization_id, asset_refs(name, records))
+
+
+#: Host keys a case read matches at most (its assets and the hosts its evidence named).
+CASE_REF_CAP = 500
+
+
+def case_refs(names: Iterable[object]) -> list[str]:
+    """The host keys of a case's asset names, each once, cut at :data:`CASE_REF_CAP` (pure)."""
+    from app.services.ctem_attack_surface import host_key
+
+    return sorted({key for key in (host_key(n) for n in names if n) if key})[:CASE_REF_CAP]
+
+
+async def components_for_case(
+    db: AsyncSession, organization_id: uuid.UUID | None, names: Iterable[object]
+) -> dict[str, Any] | None:
+    """The stored crypto components of a post-quantum case's assets (#3976 slice 5b).
+
+    *names*: the case's asset names and the hosts its evidence named. The components are
+    matched on their host keys, every source merged, the quantum-vulnerable first, as the
+    asset page lists them; each component names its asset. An unreadable store answers
+    ``None``, so the case still reads.
+    """
+    if organization_id is None:
+        return asset_view([])
+    try:
+        return await _view_for_refs(db, organization_id, case_refs(names))
+    except Exception:
+        logger.info("CTEM crypto: case components unreadable", exc_info=True)
+        return None
+
+
+async def _view_for_refs(db: AsyncSession, organization_id: uuid.UUID, refs: list[str]) -> dict[str, Any]:
+    from sqlalchemy import func
+
+    from app.models.ctem_crypto_inventory import CtemCryptoInventory
+
+    if not refs:
+        return asset_view([])
+    rows = (
+        await db.execute(
+            select(CtemCryptoInventory.source, CtemCryptoInventory.components, CtemCryptoInventory.read_at)
+            .where(
+                CtemCryptoInventory.organization_id == organization_id,
+                func.lower(CtemCryptoInventory.asset_ref).in_(refs),
+            )
+            .order_by(CtemCryptoInventory.source)
+        )
+    ).all()
+    return asset_view((s, c, r) for s, c, r in rows)

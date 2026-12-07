@@ -25,7 +25,7 @@ block, not a contract field.
 
 `services/ctem_evidence_health.py`, called by the autonomous tick after the
 attack surface pass, at most once per cadence window (Redis slot
-`ctem:evidence-health:pass`, kept only by a pass that committed).
+`ctem:evidence-health:pass`, kept only by a pass that reached its end).
 
 1. Read: the risk scenarios (`riskScenarios.getRiskScenariosOverview`, 50 at
    most), then for each `riskScenarios.getEvidenceHealth` with the re-test
@@ -44,11 +44,21 @@ attack surface pass, at most once per cadence window (Redis slot
    recorded by `system` through `record_signal`; a new one goes through the
    scope gate (`evaluate_after_record`). An asset or a sync seen in several
    scenarios is recorded once.
-4. Commit by batch: the scheduled pass commits every `COMMIT_BATCH` (25) new
-   signals and raises their case events at once, and hands the event loop back
-   between signals. A pass cut by a restart keeps the batches it committed; the
-   next pass finds them by dedupe key and goes on from there.
-5. First measurements (#3202): a `never_measured` signal joins its group's
+4. Commit by batch: the scheduled pass commits every `COMMIT_BATCH` (25)
+   recorded gaps, created or refreshed (#4056), raises their case events at
+   once, and hands the event loop back between signals.
+5. Deadline and cursor (#4056): the background passes give each pass a budget
+   (`ctem_background_passes.PASS_BUDGET_SECONDS`, then a grace before a
+   cancel). The evidence health pass stops between two scenarios or two gaps at
+   that deadline and keeps a cursor in Redis (`ctem:evidence-health:cursor`:
+   scenario index, gap offset, the gaps handled, the counts so far), moved at
+   every committed batch so a cancellation keeps it too. A cut pass gives the
+   cadence slot back and keeps a partial outcome (`complete: false`, `resumed`,
+   the counts reached); the next cycle goes on from the cursor. The slot is kept
+   only once a pass reaches its last scenario. A cursor for another
+   organization, re-test delay or scenario list is dropped. Without a deadline
+   (the purge resync, `run_ctem_pass`) the pass reads every scenario.
+6. First measurements (#3202): a `never_measured` signal joins its group's
    first-measurement case instead of opening one per asset (dev-docs/ctem-signals.md,
    path 9). The pass collects, by supporting asset id only, the assets it read in
    a state other than `never_measured` (`measured_assets`) and closes their

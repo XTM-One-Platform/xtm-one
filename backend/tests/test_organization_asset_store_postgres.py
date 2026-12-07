@@ -101,6 +101,30 @@ async def test_the_first_read_builds_one_asset_per_real_thing_with_its_records_a
     assert versions == {"curl": "unknown", "nginx": "1.27.1"}
 
 
+async def test_the_software_search_narrows_the_page_and_its_total_on_vendor_product_and_version() -> None:
+    # #4040: the asset page's search box filters its Software (or Dependencies) table on the server.
+    async with _database() as sessions, sessions() as session:
+        org = await _org(session, "A", primary=True)
+        await _save(session, org, 1, [LAPTOP_INTUNE, LAPTOP_OPENAEV, SERVER])
+        await store.ensure_built(session)
+        await session.commit()
+        page = await store.list_assets(session, org)
+        laptop = uuid.UUID(next(a for a in page.items if a["sources"] == ["intune", "openaev"])["id"])
+        by_product = await store.get_asset(session, org, laptop, software_q="CUR")
+        by_vendor = await store.get_asset(session, org, laptop, software_q="f5")
+        by_version = await store.get_asset(session, org, laptop, software_q="1.27")
+        nothing = await store.get_asset(session, org, laptop, software_q="zzz-no-such-package")
+        blank = await store.get_asset(session, org, laptop, software_q="  ")
+    assert by_product is not None and by_vendor is not None and by_version is not None
+    assert nothing is not None and blank is not None
+    assert [s["product"].casefold() for s in by_product["software"]["items"]] == ["curl"]
+    assert by_product["software"]["total"] == 1
+    assert [s["product"].casefold() for s in by_vendor["software"]["items"]] == ["nginx"]
+    assert [s["version"] for s in by_version["software"]["items"]] == ["1.27.1"]
+    assert nothing["software"] == {"items": [], "total": 0, "offset": 0, "limit": 100}
+    assert blank["software"]["total"] == 2
+
+
 async def test_assets_of_a_software_answer_each_asset_with_the_version_it_runs() -> None:
     async with _database() as sessions, sessions() as session:
         org = await _org(session, "A", primary=True)

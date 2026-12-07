@@ -1042,6 +1042,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         raise rules.CaseRuleError(
                             "the owner must be able to see this case's issues in the source products"
                         )
+                # A reassignment by the agent raises ctem_case.owner_changed after the commit (#4053).
+                owner_events = case_loop.PendingEvents()
                 await store.update_case(
                     db,
                     case,
@@ -1054,6 +1056,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     reason=reason or None,
                     evidence=evidence or None,
                     note=note or None,
+                    events=owner_events,
                 )
                 if exploitation is not None:
                     case_loop.record_exploitation(db, case, exploitation, actor=agent_id)
@@ -1110,6 +1113,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     )
                 await db.commit()
                 committed = True
+                await case_loop.publish_pending(owner_events)
                 # A compact answer (#2092): what this call wrote, never the whole case re-read
                 # (300k characters and a view build on a 700-issue case); get_ctem_case reads it.
                 written: list[dict[str, Any]] = []

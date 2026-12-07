@@ -1906,6 +1906,8 @@ class AssetSbomImportResponse(BaseModel):
     #: What the document describes; importing the same document again replaces it.
     document: str
     components: int
+    #: The CycloneDX ``cryptographic-asset`` components stored in the asset's crypto inventory (#4073).
+    crypto_components: int = 0
     unknown_versions: int
     bundled: int
     #: True: the same document was imported before on this asset and is replaced.
@@ -1921,6 +1923,8 @@ async def import_asset_sbom(
 ) -> AssetSbomImportResponse:
     """Import a CycloneDX or SPDX JSON SBOM on an asset: its components join the asset's software (source ``sbom``).
 
+    A CycloneDX 1.6 CBOM's ``cryptographic-asset`` components (algorithms, keys, certificates,
+    protocols) join the asset's crypto inventory instead (source ``cbom``, #4073), on its host key.
     Administrators, audited. The same document again replaces its components;
     another document adds to them. 404: unknown asset; 422: a file refused
     (not JSON, not CycloneDX or SPDX, over 10,000 components or 20 MB).
@@ -1948,8 +1952,11 @@ async def import_asset_sbom(
         entity_type="organization_context",
         entity_id=asset_id,
         entity_name="asset_sbom",
-        summary=f"SBOM {result['document']} imported on an asset: {result['components']} component(s)",
-        details={k: result[k] for k in ("format", "document", "components", "replaced")},
+        summary=(
+            f"SBOM {result['document']} imported on an asset: {result['components']} component(s), "
+            f"{result['crypto_components']} cryptographic component(s)"
+        ),
+        details={k: result[k] for k in ("format", "document", "components", "crypto_components", "replaced")},
     )
     await db.commit()
     return AssetSbomImportResponse(**result)
@@ -1960,20 +1967,36 @@ async def get_canonical_asset(
     asset_id: uuid.UUID,
     software_offset: int = Query(0, ge=0),
     software_limit: int = Query(100, ge=1, le=200),
+    software_q: str = Query("", max_length=200),
     db: AsyncSession = Depends(get_db),
     _user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
-    """One canonical asset: each field with the source that set it and every source's value, its records, its software."""
+    """One canonical asset: each field with the source that set it and every source's value, its records, its software.
+
+    ``software_q`` (#4040): a substring on vendor, product, version or purl narrows the software page and its total.
+
+    ``crypto`` (#3976 slice 5): the cryptographic components the discovery sources stored on it
+    (Tenable, Wiz, CrowdStrike, Cloudflare, CBOM), matched on its name and its records' host keys.
+    """
+    from app.services.ctem_crypto_store import components_for_asset
     from app.services.organization_asset_store import get_asset
 
     org = await _built_store(db)
     found = (
-        await get_asset(db, org, asset_id, software_offset=software_offset, software_limit=software_limit)
+        await get_asset(
+            db,
+            org,
+            asset_id,
+            software_offset=software_offset,
+            software_limit=software_limit,
+            software_q=software_q,
+        )
         if org is not None
         else None
     )
-    if found is None:
+    if found is None or org is None:
         raise HTTPException(status_code=404, detail="Asset not found")
+    found["crypto"] = await components_for_asset(db, org, found.get("name"), found.get("records") or [])
     return found
 
 
@@ -2429,6 +2452,10 @@ class ImportRequest(BaseModel):
         "rapid7",
         "kubernetes",
         "entra",
+        "okta",
+        "prisma_cloud",
+        "sentinelone",
+        "snyk",
     ]
     filters: dict[str, Any] = {}
     #: The asset type of the batch, for a source without a type taxonomy (OpenCTI Systems).
@@ -2515,6 +2542,10 @@ async def list_organization_import_options(
         "rapid7",
         "kubernetes",
         "entra",
+        "okta",
+        "prisma_cloud",
+        "sentinelone",
+        "snyk",
     ],
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(require_admin),
@@ -2627,6 +2658,10 @@ class OrganizationSyncRequest(BaseModel):
         "rapid7",
         "kubernetes",
         "entra",
+        "okta",
+        "prisma_cloud",
+        "sentinelone",
+        "snyk",
         "",
     ] = ""
     filters: dict[str, Any] = {}

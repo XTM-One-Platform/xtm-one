@@ -377,7 +377,13 @@ def _signal_type_filter(values: list[str] | None) -> list[str]:
 
 
 async def _apply_update(
-    db: AsyncSession, case: Any, rows: list[Any], body: CaseUpdate, user: User, vertical: str
+    db: AsyncSession,
+    case: Any,
+    rows: list[Any],
+    body: CaseUpdate,
+    user: User,
+    vertical: str,
+    events: case_loop.PendingEvents | None = None,
 ) -> None:
     """One case change as the caller (the owner check, then the state rules); raises CaseRuleError."""
     if body.owner_user_id and body.owner_user_id != case.owner_user_id:
@@ -395,6 +401,7 @@ async def _apply_update(
         evidence=body.evidence,
         accepted_until=body.accepted_until,
         note=body.note,
+        events=events,
     )
 
 
@@ -416,6 +423,8 @@ async def bulk_update_ctem_cases(
     change = CaseUpdate(**body.model_dump(exclude={"case_ids"}))
     updated: list[str] = []
     failed: list[dict[str, str]] = []
+    # ctem_case.owner_changed of each case given an owner, raised after the one commit (#4053).
+    pending = case_loop.PendingEvents()
     for case_id in dict.fromkeys(body.case_ids):
         shown = await visible_case(db, case_id, str(user.id), vertical, for_update=True)
         if shown is None or demo_hidden_from(shown[0][0], user):
@@ -426,7 +435,7 @@ async def bulk_update_ctem_cases(
             failed.append({"id": str(case_id), "reason": ctem_access.VIEW_ONLY_MESSAGE})
             continue
         try:
-            await _apply_update(db, case, rows, change, user, vertical)
+            await _apply_update(db, case, rows, change, user, vertical, pending)
         except rules.CaseRuleError as exc:
             failed.append({"id": str(case_id), "reason": str(exc)})
             continue
@@ -434,6 +443,7 @@ async def bulk_update_ctem_cases(
     # A refused change wrote nothing (the rules run before any write), so one
     # commit carries exactly the cases in ``updated``.
     await db.commit()
+    await case_loop.publish_pending(pending)
     return {"updated": updated, "failed": failed}
 
 
@@ -977,13 +987,38 @@ async def _inventory_of(case: Any, rendered: dict[str, Any], events: list[Any]) 
         await case_assets.resolve_named_rows(
             db, getattr(case, "organization_id", None), [*assets, *(affected.get("assets") or [])]
         )
+        # An affected asset the inventory holds opens it, even when it does not run the case's product (#4039).
+        case_assets.mark_inventory_rows(affected.get("assets"))
+        crypto = await _crypto_of(db, case, assets, rendered)
         return {
+            # The cryptographic components the inventories stored on a post-quantum case's assets (#3976).
+            "crypto": crypto,
             "assets": assets,
             # The versions the case's product runs on the assets (#1252), never a typed software version.
             # With what a conclusive check read on the hosts (#2980), as the agent read serves it.
             "running_versions": _with_history(version_match.with_validated_versions(running, case.validations), events),
             "affected_assets": affected,
         }
+
+
+#: The remediation kind of a post-quantum readiness case (ctem_pqc_readiness.ReadinessGroup.evidence).
+CRYPTO_CASE_KIND = "migrate_cryptography"
+
+
+async def _crypto_of(
+    db: AsyncSession, case: Any, assets: list[dict[str, Any]], rendered: dict[str, Any]
+) -> dict[str, Any] | None:
+    """The stored crypto components of a post-quantum case's visible assets, else ``None`` (#3976 slice 5b).
+
+    Read on the assets the viewer's visible issues name and the hosts their evidence named,
+    never on a restricted row; an unreadable store answers ``None`` and the case still reads.
+    """
+    if getattr(case, "remediation_kind", None) != CRYPTO_CASE_KIND:
+        return None
+    from app.services import ctem_crypto_store as crypto_store
+
+    names = [a.get("name") for a in assets] + list(rendered.get("assets_not_in_inventory") or [])
+    return await crypto_store.components_for_case(db, getattr(case, "organization_id", None), names)
 
 
 async def _settings_of(case: Any) -> dict[str, Any]:
@@ -1095,11 +1130,14 @@ async def update_ctem_case(
         raise HTTPException(status_code=404, detail="Case not found")
     (case, rows, _), _ = shown
     await require_acts_on(db, user, rows, vertical)
+    # Start or a reassignment raises ctem_case.owner_changed after the commit (#4053).
+    pending = case_loop.PendingEvents()
     try:
-        await _apply_update(db, case, rows, body, user, vertical)
+        await _apply_update(db, case, rows, body, user, vertical, pending)
     except rules.CaseRuleError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     await db.commit()
+    await case_loop.publish_pending(pending)
     refreshed = await visible_case(db, case_id, str(user.id), vertical)
     if refreshed is None:  # deleted by a concurrent writer between the commit and the read
         raise HTTPException(status_code=404, detail="Case not found")

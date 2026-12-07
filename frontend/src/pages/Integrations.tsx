@@ -147,6 +147,7 @@ function useIntegrationColumns({
           badges={[
             i.is_company_managed && <CompanyManagedBadge key="company" size="default" />,
             i.is_builtin && <Badge key="builtin" variant="outline" className="content-compact border-accent/30 text-accent">{t_i18n("Built-in")}</Badge>,
+            i.declared_source === "declared" && <Badge key="declared" variant="outline" className="content-compact border-accent/30 text-accent" title={t_i18n("Managed by the deployment configuration: change it there.")}>{t_i18n("Managed by the deployment")}</Badge>,
             i.is_custom && <Badge key="custom" variant="outline" className="content-compact border-feedback-alert-primary/40 text-feedback-warning-primary">{t_i18n("Custom")}</Badge>,
             isEntityShared(i, userId) && <SharedBadge key="shared" size="default" ownerName={i.owner_name} />,
             i.credential_mode === "per_user" && i.uses_own_credential && <OwnAccountBadge key="own" integration={i} />,

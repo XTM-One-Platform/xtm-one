@@ -202,6 +202,13 @@ PATH_SOURCES: dict[str, tuple[Source, ...]] = {
             name="vulnerability",
             default_on=False,
         ),
+        # #3929: new after #2436 and mirrors no default-on source: off until an administrator includes it.
+        Source(
+            "prisma_cloud",
+            "sync",
+            "The Prisma Cloud alerts read finds an open workload vulnerability alert on a cloud resource",
+            default_on=False,
+        ),
     ),
     "relevant_threat": (
         Source("opencti", "listener", "An intrusion set, threat actor, campaign or malware is created or updated"),
@@ -238,6 +245,13 @@ PATH_SOURCES: dict[str, tuple[Source, ...]] = {
             "The Snyk issues read finds an open dependency vulnerability or code issue",
             default_on=False,
         ),
+        # #3929: new after #2436 and mirrors no default-on source: off until an administrator includes it.
+        Source(
+            "prisma_cloud",
+            "sync",
+            "The Prisma Cloud alerts read finds an open configuration policy alert on a cloud resource",
+            default_on=False,
+        ),
     ),
     "proven_exploitable": (
         Source("openaev", "listener", "A finished simulation reached a high or very high criticality asset"),
@@ -257,6 +271,13 @@ PATH_SOURCES: dict[str, tuple[Source, ...]] = {
             "listener",
             "A Wiz automation rule reports a cloud resource exposed to the internet",
             name="exposure",
+            default_on=False,
+        ),
+        # #3929: new after #2436 and mirrors no default-on source: off until an administrator includes it.
+        Source(
+            "prisma_cloud",
+            "sync",
+            "The Prisma Cloud alerts read finds an open network policy alert on a cloud resource",
             default_on=False,
         ),
         *(
@@ -319,6 +340,13 @@ PATH_SOURCES: dict[str, tuple[Source, ...]] = {
             "The Okta risk read finds an identity Okta rates at risk",
             default_on=False,
         ),
+        # #3929: new after #2436 and mirrors no default-on source: off until an administrator includes it.
+        Source(
+            "prisma_cloud",
+            "sync",
+            "The Prisma Cloud Code Security read finds an open secret in one of your repositories",
+            default_on=False,
+        ),
         # #3927 slice 3: new after #2436 and mirrors no default-on source: off until an administrator includes it.
         Source(
             "entra",
@@ -329,6 +357,13 @@ PATH_SOURCES: dict[str, tuple[Source, ...]] = {
     ),
     "third_party_event": (
         Source("opencti", "listener", "A report or incident names one of your tracked organizations"),
+        # #3927 slice 5: new after #2436 and mirrors no default-on source: off until an administrator includes it.
+        Source(
+            "securityscorecard",
+            "sync",
+            "The SecurityScorecard sync reads a poor or sharply dropping rating of a tracked organization",
+            default_on=False,
+        ),
     ),
     "blind_spot": (
         *(

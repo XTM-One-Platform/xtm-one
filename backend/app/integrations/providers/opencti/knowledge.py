@@ -1074,17 +1074,32 @@ query DraftWorkspaces($first: Int, $filters: FilterGroup, $search: String) {
 """
 
 
-#: Objects and relationships of a draft the marking check reads (#3883).
-_DRAFT_CHECK_LIMIT = 500
-_DRAFT_MARKINGS_QUERY = (
-    "query DraftMarkings($id: String!, $first: Int) {"
-    " draftWorkspaceEntities(draftId: $id, first: $first) { pageInfo { hasNextPage } edges { node {"
+#: The marking check reads a draft page by page (#3883, #4066): entities,
+#: relationships and container members each follow ``endCursor`` until
+#: ``hasNextPage`` is false, one root field per document (the #3918 armor rule),
+#: within an overall bound per part and a deadline for the whole read.
+_DRAFT_CHECK_PAGE = 500
+_DRAFT_CHECK_MAX_OBJECTS = 20_000
+_DRAFT_CHECK_DEADLINE_S = 150.0
+_DRAFT_PAGE_INFO = "pageInfo { hasNextPage endCursor globalCount }"
+_DRAFT_MARKINGS_ENTITIES_QUERY = (
+    "query DraftMarkingsEntities($id: String!, $first: Int, $after: ID) {"
+    " draftWorkspaceEntities(draftId: $id, first: $first, after: $after) { " + _DRAFT_PAGE_INFO + " edges { node {"
     " id objectMarking { " + _OBJECT_MARKING_FIELDS + " }"
-    " ... on Container { objects(first: 500) { edges { node { ... on BasicObject { id } } } } } } } }"
-    " draftWorkspaceRelationships(draftId: $id, first: $first) { pageInfo { hasNextPage } edges { node {"
+    " ... on Container { objects(first: $first) { " + _DRAFT_PAGE_INFO + ""
+    " edges { node { ... on BasicObject { id } } } } } } } } }"
+)
+_DRAFT_MARKINGS_RELATIONSHIPS_QUERY = (
+    "query DraftMarkingsRelationships($id: String!, $first: Int, $after: ID) {"
+    " draftWorkspaceRelationships(draftId: $id, first: $first, after: $after) { " + _DRAFT_PAGE_INFO + " edges { node {"
     " id ... on StixCoreRelationship { relationship_type fromId toId objectMarking { "
     + _OBJECT_MARKING_FIELDS
     + " } } } } } }"
+)
+_DRAFT_MARKINGS_MEMBERS_QUERY = (
+    "query DraftMarkingsMembers($id: String!, $first: Int, $after: ID) {"
+    " container(id: $id) { objects(first: $first, after: $after) { " + _DRAFT_PAGE_INFO + ""
+    " edges { node { ... on BasicObject { id } } } } } }"
 )
 
 
@@ -6487,34 +6502,125 @@ def register_knowledge(
         if not did:
             return "Error: `draft_id` is required."
         dh = {**headers, _DRAFT_HEADER: did}
-        async with _client(dh, timeout=60) as client:
-            data, err = await _graphql(
-                client, base_url, dh, _DRAFT_MARKINGS_QUERY, {"id": did, "first": _DRAFT_CHECK_LIMIT}
-            )
-        if err:
-            return f"Error: could not read draft `{did}`: {err}"
+        deadline = time.monotonic() + _DRAFT_CHECK_DEADLINE_S
         marked: dict[str, list[dict[str, Any]]] = {}
         references: list[tuple[str, str, str]] = []
-        cut = False
-        for root in ("draftWorkspaceEntities", "draftWorkspaceRelationships"):
-            conn = (data or {}).get(root) or {}
-            cut = cut or bool((conn.get("pageInfo") or {}).get("hasNextPage"))
-            for edge in conn.get("edges") or []:
-                node = (edge or {}).get("node") or {}
-                oid = str(node.get("id") or "")
-                if not oid:
-                    continue
-                marked[oid] = [m for m in node.get("objectMarking") or [] if isinstance(m, dict) and m.get("id")]
-                for member in ((node.get("objects") or {}).get("edges")) or []:
-                    if mid := str(((member or {}).get("node") or {}).get("id") or ""):
-                        references.append((oid, mid, "member"))
-                src, dst = str(node.get("fromId") or ""), str(node.get("toId") or "")
-                for end in (src, dst):
-                    if end:
-                        references.append((oid, end, "end"))
-                if src and dst and node.get("relationship_type") in CITING_RELATIONSHIPS:
-                    references.append((src, dst, str(node["relationship_type"])))
-        if not marked:
+        # #4066: what the read could not reach, each part named with its reason.
+        cut_parts: list[str] = []
+        cut_reasons: dict[str, str] = {}
+        first_error: str | None = None
+        read_any = False
+
+        def _take(node: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+            oid = str(node.get("id") or "")
+            if not oid:
+                return "", {}
+            marked[oid] = [m for m in node.get("objectMarking") or [] if isinstance(m, dict) and m.get("id")]
+            members = node.get("objects") or {}
+            for member in members.get("edges") or []:
+                if mid := str(((member or {}).get("node") or {}).get("id") or ""):
+                    references.append((oid, mid, "member"))
+            src, dst = str(node.get("fromId") or ""), str(node.get("toId") or "")
+            for end in (src, dst):
+                if end:
+                    references.append((oid, end, "end"))
+            if src and dst and node.get("relationship_type") in CITING_RELATIONSHIPS:
+                references.append((src, dst, str(node["relationship_type"])))
+            return oid, members
+
+        async def _pages(
+            client: Any,
+            query: str,
+            root: str,
+            part: str,
+            variables: dict[str, Any],
+            after: str | None,
+            read_start: int = 0,
+            total_start: int | None = None,
+        ) -> list[dict[str, Any]]:
+            """Every node of one connection from *after*, page by page; a cut is recorded.
+
+            *read_start* is the number of nodes of the connection already read
+            before *after*, *total_start* its count when known (#4069): a cut label
+            names the real offset and count left.
+            """
+            nonlocal first_error, read_any
+            nodes: list[dict[str, Any]] = []
+            read = read_start
+            total: int | None = total_start
+            while True:
+                if read >= _DRAFT_CHECK_MAX_OBJECTS:
+                    reason = f"bound of {_DRAFT_CHECK_MAX_OBJECTS} reached"
+                elif time.monotonic() > deadline:
+                    reason = f"deadline of {int(_DRAFT_CHECK_DEADLINE_S)} s reached"
+                else:
+                    reason = ""
+                    page_vars = {**variables, "first": _DRAFT_CHECK_PAGE, "after": after}
+                    data, err = await _graphql(client, base_url, dh, query, page_vars)
+                    if err:
+                        # One retry of the same cursor: a transient error costs no page.
+                        data, err = await _graphql(client, base_url, dh, query, page_vars)
+                    if err:
+                        first_error = first_error or err
+                        reason = f"page not read: {err}"
+                if reason:
+                    left = f", {total - read} object(s) left" if total is not None and total > read else ""
+                    label = f"{part} after object {read}{left}" + (f" (cursor {after})" if after else "")
+                    cut_parts.append(label)
+                    cut_reasons[label] = reason
+                    return nodes
+                conn = (data or {}).get(root) or {}
+                if root == "container":
+                    conn = conn.get("objects") or {}
+                read_any = True
+                edges = conn.get("edges") or []
+                nodes.extend((edge or {}).get("node") or {} for edge in edges)
+                read += len(edges)
+                info = conn.get("pageInfo") or {}
+                if isinstance(info.get("globalCount"), int):
+                    total = info["globalCount"]
+                after = info.get("endCursor")
+                if not info.get("hasNextPage") or not edges or not after:
+                    if info.get("hasNextPage") and (not edges or not after):
+                        label = f"{part} after object {read}"
+                        cut_parts.append(label)
+                        cut_reasons[label] = "no cursor to the next page"
+                    return nodes
+
+        async with _client(dh, timeout=60) as client:
+            entities = await _pages(
+                client, _DRAFT_MARKINGS_ENTITIES_QUERY, "draftWorkspaceEntities", "entities", {"id": did}, None
+            )
+            relationships = await _pages(
+                client,
+                _DRAFT_MARKINGS_RELATIONSHIPS_QUERY,
+                "draftWorkspaceRelationships",
+                "relationships",
+                {"id": did},
+                None,
+            )
+            for node in [*entities, *relationships]:
+                oid, members = _take(node)
+                info = members.get("pageInfo") or {}
+                if oid and info.get("hasNextPage"):
+                    # #4066: the members of a large container are read to their end.
+                    rest = await _pages(
+                        client,
+                        _DRAFT_MARKINGS_MEMBERS_QUERY,
+                        "container",
+                        f"members of {oid}",
+                        {"id": oid},
+                        info.get("endCursor"),
+                        len(members.get("edges") or []),
+                        info["globalCount"] if isinstance(info.get("globalCount"), int) else None,
+                    )
+                    for member in rest:
+                        if mid := str(member.get("id") or ""):
+                            references.append((oid, mid, "member"))
+        if not read_any and first_error:
+            return f"Error: could not read draft `{did}`: {first_error}"
+        cut = bool(cut_parts)
+        if not marked and not cut:
             return f"Draft `{did}` holds no object to check. Markings checked: no downgrade."
         known: dict[str, list[dict[str, Any]] | None] = dict(marked)
         reasons: dict[str, str] = {}
@@ -6548,10 +6654,14 @@ def register_knowledge(
                 f"{_unread_by_reason(unread, reasons)}"
             )
         if cut:
-            lines.append(f"Only the first {_DRAFT_CHECK_LIMIT} entities and relationships were read: not a full check.")
+            # #4066: each part of the draft not read is named with its reason.
+            lines.append(f"Parts of the draft not read, by reason: {_unread_by_reason(cut_parts, cut_reasons)}")
         if partial:
             # #3914: a check that did not compare every reference is never a pass.
-            not_read = f"{len(unread)} reference(s) not read" if unread else "the draft was not read whole"
+            gaps = [f"{len(unread)} reference(s) not read"] if unread else []
+            if cut:
+                gaps.append(f"{len(cut_parts)} part(s) of the draft not read")
+            not_read = ", ".join(gaps)
             lines.append(
                 f"Partial check: {not_read}; not a pass. Run the check again; if it stays partial, "
                 "name the unread references and their reasons to the person who validates the draft."
@@ -6877,9 +6987,10 @@ def register_knowledge(
             ) -> str:
                 # No draft active yet for this turn.
                 if not headers.get("opencti-draft-id"):
-                    lost = getattr(headers, "inherited_lost_draft", None)
+                    lost = getattr(headers, "lost_draft", None)
                     if autonomous and lost:
-                        # An earlier step of this run lost its draft: another
+                        # An earlier step of this run lost its draft, or the
+                        # draft a resume restored was rejected (#4036): another
                         # one is never opened in its place without being asked.
                         return (
                             f"Error: not sent - the OpenCTI draft {lost} this run was "

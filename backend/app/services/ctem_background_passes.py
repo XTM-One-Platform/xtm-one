@@ -18,7 +18,12 @@ profile cadences) and its intake-paused rule (#2528), opens its own session and
 is given a deadline (:data:`PASS_BUDGET_SECONDS`): the batch passes stop at it
 row by row and commit what they did; a pass still running past the deadline and
 :data:`PASS_GRACE_SECONDS` is cancelled (its open transaction rolls back) and the
-next pass runs. The rest waits for the next cycle.
+next pass runs. What it did not reach waits for its next due run: the next cycle
+for a pass without a slot, the next cadence window for one that keeps a slot,
+except the case sweep, which gives its slot back when it does not complete
+(#4049) so the next cycle runs it again. A cancellation is counted per pass over
+a rolling hour (:func:`cancelled_passes`, #4076) and answered by
+``get_fleet_health`` as the ``ctem_pass_cancelled`` finding.
 
 dev-docs/ctem-cases.md section 9bis.3 is the contract.
 """
@@ -49,6 +54,20 @@ LOCK_KEY = "ctem:background-passes:lock"
 LOCK_SECONDS = 900
 #: A cycle longer than this is logged once, naming its slowest pass.
 CYCLE_WARNING_SECONDS = 120.0
+#: #4049: the passes that give their cadence slot back when they do not complete (the next cycle runs them again).
+#: #4056: the evidence health pass too, resumed from its cursor.
+SLOT_RELEASING_PASSES = frozenset({"case sweep", "evidence health"})
+#: #4076: the per-pass cancellations of the rolling hour, a sorted set (score: the cancellation's epoch seconds).
+#: A new prefix: the #4049 hashes under ``ctem:pass-cancelled:`` are never read and expire within the hour.
+CANCELLED_KEY_PREFIX = "ctem:pass-cancelled-at:"
+#: The rolling window a cancellation is counted in, and the record's expiry after its last cancellation.
+CANCELLED_WINDOW_SECONDS = 3600
+
+
+def _now() -> float:
+    """The wall clock the cancellation window reads (a seam for the tests' fake clock)."""
+    return time.time()
+
 
 _UNLOCK_SCRIPT = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end"
 
@@ -136,8 +155,32 @@ async def _paced_opening(_deadline: float) -> None:
         logger.info("CTEM paced case opening: %s", paced)
 
 
+async def _drop_catch_up(_deadline: float) -> None:
+    """#4021: the owners whose ``ctem_case.opened`` was dropped at the queue limit, asked again within minutes."""
+    from app.services import ctem_case_drop_catch_up
+
+    if await _paused():
+        return
+    await ctem_case_drop_catch_up.run_due()
+
+
+#: #4084: the share of the time left after the catch-up the parked-signal recheck may spend; the rest is the sweep's.
+RECHECK_BUDGET_SHARE = 0.5
+
+
+def recheck_deadline(deadline: float, *, now: float | None = None) -> float:
+    """#4084: the parked-signal recheck's own deadline, a share of the time left before *deadline*."""
+    at = time.monotonic() if now is None else now
+    return min(deadline, at + max(0.0, deadline - at) * RECHECK_BUDGET_SHARE)
+
+
 async def _case_sweep(deadline: float) -> None:
-    """#857: open the waiting cases, escalate SLA breaches; #1505 profile recheck first; #1390, #2451 after."""
+    """#857: open the waiting cases, escalate SLA breaches; #1505 profile recheck first; #1390, #2451 after.
+
+    #4084: the recheck spends at most :data:`RECHECK_BUDGET_SHARE` of the time left, the catch-up stops at
+    the deadline, and the sweep always runs at least one step (``min_steps=1``), so its cursor moves on
+    every call however large the parked backlog is.
+    """
     from app.core.database import async_session
     from app.services import ctem_case_loop, ctem_cases_store, ctem_decision_groups, ctem_scope_gate_store
     from app.services.coordination_retention import effective_coordination_retention
@@ -146,39 +189,89 @@ async def _case_sweep(deadline: float) -> None:
     # #2528: no recheck and no case sweep while a purge of every signal runs.
     if await _paused() or not await ctem_case_loop.sweep_due():
         return
-    async with async_session() as db:
-        # #2726: only the unmatched signals seen within their retention window.
-        unmatched_days = (await effective_coordination_retention()).get("ctem_signal_unmatched_days", 0)
-        rechecked = await ctem_scope_gate_store.recheck_parked(db, seen_within_days=unmatched_days, deadline=deadline)
-        await db.commit()
-        if rechecked:
-            logger.info("CTEM unmatched signals re-checked after a profile change: %s", rechecked)
-        pending = ctem_case_loop.PendingEvents()
-        counts = await ctem_case_loop.sweep(db, events=pending, deadline=deadline)
-        await db.commit()
-        await ctem_case_loop.publish_pending(pending)
-        counts["caught_up"] = await catch_up()
-        # #3560: the work a close before #3337/#3563 left open on a closed case ends, once.
-        counts["orphans_closed"] = await ctem_cases_store.cancel_orphaned_close_work(db)
-        # #3589: the evidence requests a close after #3337 left open with no item to select the case.
-        counts["evidence_requests_closed"] = await ctem_cases_store.answer_orphaned_evidence_requests(db)
-        counts["decisions_grouped"] = await ctem_decision_groups.consolidate(db)
-        # #2816: group cards left with deleted cases by an earlier delete heal here.
-        counts["groups_pruned"] = await ctem_decision_groups.prune_open_groups(db)
-        await db.commit()
-        if any(counts.values()):
+    try:
+        # #4049: the catch-up first, in its own session: a recheck and sweep that spend the budget
+        # on a large backlog never leave the cases the queue room left behind unasked for a cadence.
+        caught_up = await catch_up(deadline=deadline)
+        async with async_session() as db:
+            if time.monotonic() < deadline:
+                # #2726: only the unmatched signals seen within their retention window.
+                unmatched_days = (await effective_coordination_retention()).get("ctem_signal_unmatched_days", 0)
+                # #4084: the recheck has its share of the budget only, never the sweep's.
+                rechecked = await ctem_scope_gate_store.recheck_parked(
+                    db, seen_within_days=unmatched_days, deadline=recheck_deadline(deadline)
+                )
+                await db.commit()
+                if rechecked:
+                    logger.info("CTEM unmatched signals re-checked after a profile change: %s", rechecked)
+            pending = ctem_case_loop.PendingEvents()
+            # #4063: each step of the sweep commits as it ends and the sweep stops at the deadline,
+            # its next step kept in a cursor the next sweep resumes from.
+            # #4084: at least one step per call, whatever the steps before it spent.
+            counts = await ctem_case_loop.sweep(db, events=pending, deadline=deadline, min_steps=1)
+            await db.commit()
+            await ctem_case_loop.publish_pending(pending)
+            counts["caught_up"] = caught_up
+            stopped = "stopped_at_step" in counts
+            if not stopped and time.monotonic() < deadline:
+                # #3560: the work a close before #3337/#3563 left open on a closed case ends, once.
+                counts["orphans_closed"] = await ctem_cases_store.cancel_orphaned_close_work(db)
+                await db.commit()
+                # #3589: the evidence requests a close after #3337 left open with no item to select the case.
+                counts["evidence_requests_closed"] = await ctem_cases_store.answer_orphaned_evidence_requests(db)
+                await db.commit()
+            if not stopped and time.monotonic() < deadline:
+                counts["decisions_grouped"] = await ctem_decision_groups.consolidate(db)
+                await db.commit()
+                # #2816: group cards left with deleted cases by an earlier delete heal here.
+                counts["groups_pruned"] = await ctem_decision_groups.prune_open_groups(db)
+                await db.commit()
+            # #4084: every sweep is logged, a stopped one (its ``stopped_at_step`` may be 0, falsy) and a
+            # complete one with nothing to do (``steps_done`` names how many steps ran), so a quiet log
+            # never hides a sweep that does not run.
             logger.info("CTEM case sweep: %s", counts)
+        if stopped:
+            # #4063: a sweep stopped at its deadline kept what it did; the next cycle resumes it
+            # from its cursor instead of waiting a cadence.
+            await ctem_case_loop.release_sweep_slot()
+    except BaseException:
+        # #4049: only a completed sweep spends the slot; a cancelled or failed one gives it back,
+        # so the next cycle (LOOP_SECONDS later) runs it again instead of one cadence later.
+        await ctem_case_loop.release_sweep_slot()
+        raise
 
 
-async def _cases_refresh(_deadline: float) -> None:
-    """dev-docs/ctem-cases.md s.4.3: the source recompute on its own interval."""
+#: #4063: the detached scheduled recompute; one at a time per process.
+_REFRESH_TASKS: set[asyncio.Task[None]] = set()
+#: #4063: the budget of the detached recompute: it stops before the next identity past it, its rest resumed next cycle.
+REFRESH_BUDGET_SECONDS = 240.0
+
+
+async def _run_cases_refresh(deadline: float) -> None:
     from app.core.database import async_session
     from app.services import ctem_cases_refresh
 
-    async with async_session() as db:
-        counts = await ctem_cases_refresh.scheduled_pass(db)
-        if counts and counts.get("applied"):
+    try:
+        async with async_session() as db:
+            counts = await ctem_cases_refresh.scheduled_pass(db, deadline=deadline)
+        if counts and (counts.get("applied") or counts.get("deferred")):
             logger.info("CTEM cases scheduled recompute: %s", counts)
+    except Exception as e:
+        logger.warning("CTEM cases scheduled recompute failed: %s", format_exception_message(e))
+
+
+async def _cases_refresh(_deadline: float) -> None:
+    """dev-docs/ctem-cases.md s.4.3: the source recompute on its own interval.
+
+    #4063: one recompute of a large case set takes longer than the pass budget, and a cancelled
+    recompute wrote nothing: it runs detached (as the scanner sync does), under its own budget
+    :data:`REFRESH_BUDGET_SECONDS` read before each identity, and this pass only starts it.
+    """
+    if any(not task.done() for task in _REFRESH_TASKS):
+        return
+    task = asyncio.create_task(_run_cases_refresh(time.monotonic() + REFRESH_BUDGET_SECONDS), name="ctem-cases-refresh")
+    _REFRESH_TASKS.add(task)
+    task.add_done_callback(_REFRESH_TASKS.discard)
 
 
 async def _attack_surface(_deadline: float) -> None:
@@ -208,15 +301,15 @@ async def _wiz_findings(deadline: float) -> None:
             logger.info("CTEM Wiz findings pass: %s", counts)
 
 
-async def _evidence_health(_deadline: float) -> None:
-    """CTEM-28: evidence decay and blind spots from OpenCRQ, opt-in, its own cadence."""
+async def _evidence_health(deadline: float) -> None:
+    """CTEM-28: evidence decay and blind spots from OpenCRQ, opt-in; #4056: stopped at the deadline, resumed next cycle."""
     from app.core.database import async_session
     from app.services import ctem_evidence_health
 
     if await _paused():
         return
     async with async_session() as db:
-        counts = await ctem_evidence_health.scheduled_pass(db)
+        counts = await ctem_evidence_health.scheduled_pass(db, deadline=deadline)
         if counts:
             logger.info("CTEM evidence health pass: %s", counts)
 
@@ -267,8 +360,9 @@ async def _scanner_sync(deadline: float) -> None:
 
     #3976: the daily cryptographic inventory reads of Wiz and CrowdStrike start on the same tick.
     #3927 slice 3: so does the daily Entra ID Protection read of risky accounts.
+    #3927 slice 5: and the daily SecurityScorecard read of tracked suppliers' ratings.
     """
-    from app.services import ctem_crypto_sync, ctem_identity_risk, ctem_scanner_findings
+    from app.services import ctem_crypto_sync, ctem_identity_risk, ctem_scanner_findings, ctem_supplier_ratings
 
     if await _paused():
         return
@@ -280,6 +374,8 @@ async def _scanner_sync(deadline: float) -> None:
         logger.info("CTEM crypto sync started: %s", crypto)
     if await ctem_identity_risk.scheduled_pass(deadline):
         logger.info("CTEM Entra ID Protection sync started")
+    if await ctem_supplier_ratings.scheduled_pass(deadline):
+        logger.info("CTEM SecurityScorecard sync started")
 
 
 async def _okta_risk(deadline: float) -> None:
@@ -302,6 +398,16 @@ async def _snyk_issues(deadline: float) -> None:
         logger.info("CTEM Snyk issues sync started")
 
 
+async def _prisma_alerts(deadline: float) -> None:
+    """#3929: the 6-hourly Prisma Cloud open alerts read, started detached, off until included."""
+    from app.services import ctem_prisma_alerts
+
+    if await _paused():
+        return
+    if await ctem_prisma_alerts.scheduled_pass(deadline):
+        logger.info("CTEM Prisma Cloud alerts sync started")
+
+
 #: The passes, in the order the tick ran them before #2774 (#2821: the refused-signal replay first).
 PASSES: tuple[tuple[str, Pass], ...] = (
     ("refused-signal replay", _refused_signal_replay),
@@ -311,6 +417,7 @@ PASSES: tuple[tuple[str, Pass], ...] = (
     ("signal inbox", _signal_inbox),
     ("paced case opening", _paced_opening),
     ("case sweep", _case_sweep),
+    ("dropped case catch-up", _drop_catch_up),
     ("cases recompute", _cases_refresh),
     ("attack surface", _attack_surface),
     ("wiz findings", _wiz_findings),
@@ -320,7 +427,66 @@ PASSES: tuple[tuple[str, Pass], ...] = (
     ("scanner sync", _scanner_sync),
     ("okta risk events", _okta_risk),
     ("snyk issues", _snyk_issues),
+    ("prisma cloud alerts", _prisma_alerts),
 )
+
+
+def cancel_note(name: str) -> str:
+    """#4049: what a cancellation of pass *name* leaves, as the log line and the finding say it."""
+    if name in SLOT_RELEASING_PASSES:
+        return "its slot was given back, the next cycle runs it again"
+    return "what it did not reach waits for its next due run"
+
+
+def _slot(name: str) -> str:
+    return "released" if name in SLOT_RELEASING_PASSES else "kept"
+
+
+async def _record_cancel(name: str) -> None:
+    """#4049, #4076: add one cancellation of pass *name* to its rolling hour. Never raises."""
+    try:
+        from app.core.redis import redis_client
+
+        client: Any = await redis_client()
+        key = f"{CANCELLED_KEY_PREFIX}{name}"
+        now = _now()
+        await client.zadd(key, {f"{now:.6f}:{uuid.uuid4().hex}": now})
+        await client.zremrangebyscore(key, "-inf", now - CANCELLED_WINDOW_SECONDS)
+        await client.expire(key, CANCELLED_WINDOW_SECONDS)
+    except Exception:
+        logger.debug("CTEM pass cancellation of '%s' not counted: Redis unavailable", name, exc_info=True)
+
+
+async def cancelled_passes(names: tuple[str, ...] | None = None) -> dict[str, dict[str, Any]]:
+    """#4049, #4076: each pass cancelled within the rolling hour: ``{name: {count, last_at, slot}}``.
+
+    The count is the cancellations of the last :data:`CANCELLED_WINDOW_SECONDS`, trimmed at each read,
+    ``last_at`` the newest one (epoch seconds, as text). Empty without Redis; a pass whose key cannot be
+    read (a key of another type) is left out, never raised.
+    """
+    names = names if names is not None else tuple(name for name, _ in PASSES)
+    try:
+        from app.core.redis import redis_client
+
+        client: Any = await redis_client()
+    except Exception:
+        return {}
+    out: dict[str, dict[str, Any]] = {}
+    cutoff = _now() - CANCELLED_WINDOW_SECONDS
+    for name in names:
+        key = f"{CANCELLED_KEY_PREFIX}{name}"
+        try:
+            await client.zremrangebyscore(key, "-inf", cutoff)
+            count = int(await client.zcard(key) or 0)
+            if count <= 0:
+                continue
+            newest = await client.zrange(key, -1, -1, withscores=True)
+            last_at = str(int(float(newest[0][1]))) if newest else None
+        except Exception:
+            logger.debug("CTEM pass cancellations of '%s' not read", name, exc_info=True)
+            continue
+        out[name] = {"count": count, "last_at": last_at, "slot": _slot(name)}
+    return out
 
 
 async def run_pass(name: str, call: Pass) -> float:
@@ -331,10 +497,12 @@ async def run_pass(name: str, call: Pass) -> float:
         await asyncio.wait_for(call(deadline), timeout=PASS_BUDGET_SECONDS + PASS_GRACE_SECONDS)
     except TimeoutError:
         logger.warning(
-            "CTEM pass '%s' cancelled past its %ds budget: the rest waits for the next cycle",
+            "CTEM pass '%s' cancelled past its %ds budget: %s",
             name,
             int(PASS_BUDGET_SECONDS + PASS_GRACE_SECONDS),
+            cancel_note(name),
         )
+        await _record_cancel(name)
     except Exception as e:
         logger.error("CTEM pass '%s' error: %s", name, format_exception_message(e), exc_info=True)
     return time.monotonic() - started

@@ -250,7 +250,7 @@ Parsers, each tested on a document shaped like the source's output:
 
 | Source | Input | Components |
 | --- | --- | --- |
-| CycloneDX 1.6 CBOM | `cryptographic-asset` components | algorithms, keys, certificates (key and signature by `bom-ref`), TLS protocols and their cipher suites |
+| CycloneDX 1.6 CBOM | `cryptographic-asset` components of a file imported on an asset (`POST /organization-context/assets/{id}/sbom`, administrators, audited; source `cbom`, stored on the asset's first FQDN, else host name, address, cloud id or name; the last CBOM of an asset replaces the one before; its software components still go to the software store, #4073) | algorithms, keys, certificates (key and signature by `bom-ref`), TLS protocols and their cipher suites |
 | Tenable | export findings of plugins 10863, 56984, 21643, 70657 | certificate key and signature, TLS versions, cipher suites per version, SSH key exchange and host key algorithms |
 | Cloudflare | zone settings and certificate packs | minimum TLS version, TLS 1.3 at the edge (hybrid key exchange), edge certificate signature |
 | Wiz | graph entities `CERTIFICATE` and `ENCRYPTION_KEY`, which are not inventory rows (asset ref: the entity's own key as `organization_context_wiz.resource_key` writes it, the cloud id with its case kept, else `wiz:<graph id>`; joined to an inventory asset at storage by the attached resource, else the certificate's domain names) | certificate key and signature algorithms, managed key spec (a symmetric spec is `no`) |
@@ -285,6 +285,26 @@ evidence `cbom_drift` plus `quantum_vulnerable: true`, at most 20 components).
 The readiness roll-up of every pass reads the stored components back by host
 key (`load_components`) and joins them to the asset's group; an out-of-scope
 host stays out, an unreadable store leaves the TLS reading alone.
+
+**On the asset page** (slice 5): `GET /organization-context/assets/{id}`
+answers `crypto` (`components_for_asset`): the stored components whose asset
+ref is one of the asset's host keys (`asset_refs`: its name and its records'
+FQDN, host name, address and cloud resource id, through `host_key`), every
+source kept apart, the quantum-vulnerable first, then by kind and name, cut at
+200 (`ASSET_CAP`) with `total` and `counts`. The Cryptography section of the
+asset page (`AssetCryptoSection`) lists them with their verdict in words
+(Quantum-vulnerable, Quantum-safe, Not known), the key size beside the name and
+the source. Read only; nothing is recomputed in the page.
+
+**On a post-quantum case** (slice 5b): `GET /ctem/cases/{id}` answers `crypto`
+on a `migrate_cryptography` case (`_crypto_of`, `components_for_case`): the
+stored components whose asset ref is a host key (`case_refs`, at most 500,
+`CASE_REF_CAP`) of the assets the viewer's visible issues name or the hosts
+their evidence named, never a restricted row's; the same view as the asset page,
+each component naming its asset. `null` on any other case or when the store is
+unreadable (the case still reads). The "Cryptographic components" card of the
+case page (`CaseCryptoComponents`) lists them with their asset, verdict, kind
+and source, and renders nothing when there is none.
 
 **Readers**: the daily Tenable scanner sync (`ctem_scanner_findings`) stores
 the components of the same export's certificate, TLS and SSH plugin outputs

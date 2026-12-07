@@ -221,6 +221,27 @@ async def read_groups(db: Any, user_id: str, source: str, filters: dict[str, Any
             if not token:
                 return GroupRead(error=f"{source}: {reason}")
             return await k8s.read_groups(token, filters, limit=limit)
+        if source == "prisma_cloud":
+            from app.services import organization_context_prisma as prisma
+
+            token, reason = await prisma.credential(db, user_id)
+            if not token:
+                return GroupRead(error=f"{source}: {reason}")
+            return await prisma.read_groups(token, filters, limit=limit)
+        if source == "runzero":
+            from app.services import organization_context_runzero as runzero
+
+            token, reason = await runzero.credential(db, user_id)
+            if not token:
+                return GroupRead(error=f"{source}: {reason}")
+            return await runzero.read_groups(token, filters, limit=limit)
+        if source == "sentinelone":
+            from app.services import organization_context_sentinelone as s1
+
+            token, reason = await s1.credential(db, user_id)
+            if not token:
+                return GroupRead(error=f"{source}: {reason}")
+            return await s1.read_groups(token, filters, limit=limit)
         from app.services import organization_context_endpoints as endpoints
 
         token, reason = await endpoints.credential(db, user_id, source)

@@ -96,6 +96,8 @@ const FILTER_HELP = {
   entra_type: { helper: "Only these identities. Empty: users, service principals, app registrations and groups.", info: "Users are read when they hold a directory role, unless Users without a role is on. Managed identities are service principals." },
   include_all_users: { helper: "Off: only users who hold a directory role are read.", info: "On: every user of the tenant is read, guests included. Personal data: keep it off unless your policy allows it." },
   include_disabled: { helper: "Off: disabled accounts are left out.", info: "On: disabled users and service principals are read too, marked inactive." },
+  // Okta identities (#3929); OKTA_FILTER_HELP words the two switches its own way.
+  okta_type: { helper: "Only these identities. Empty: users, groups and applications.", info: "Users are read when they hold an admin role, unless Users without a role is on." },
 } as const;
 
 /**
@@ -149,6 +151,49 @@ const KUBERNETES_FILTER_HELP = {
   },
 } as const;
 
+/**
+ * The Okta words of the identity filters (#3929): admin role holders by default.
+ * @i18n-keys
+ */
+const OKTA_FILTER_HELP = {
+  include_all_users: { helper: "Off: only users who hold an admin role are read.", info: "On: every user of the Okta org is read. Personal data: keep it off unless your policy allows it." },
+  include_disabled: { helper: "Off: suspended and deprovisioned users and inactive applications are left out.", info: "On: they are read too, marked inactive." },
+} as const;
+
+/**
+ * The Prisma Cloud words of the cloud filters (#3929): the resources its CSPM scans, by cloud and account.
+ * @i18n-keys
+ */
+const PRISMA_FILTER_HELP = {
+  cloud_platform: { helper: "Only resources on these clouds. Empty: every cloud Prisma Cloud scans.", info: "The cloud Prisma Cloud gives the resource: AWS, Azure, GCP, Alibaba Cloud or OCI." },
+  subscription: {
+    helper: "Only resources of these cloud accounts. Press Enter after each one. Empty: every account the access key reaches.",
+    info: "The cloud account ID or name, as the Prisma Cloud console lists its cloud providers.",
+  },
+} as const;
+
+/**
+ * The runZero words of a shared filter (#3929): runZero fingerprints software from its scans, no agent installed.
+ * @i18n-keys
+ */
+const RUNZERO_FILTER_HELP = {
+  skip_software: {
+    helper: "Off: the software runZero fingerprinted on each asset is read.",
+    info: "The software runZero identified on each asset from its scans, with its version and CPE when it gives one. On: assets only, faster.",
+  },
+} as const;
+
+/**
+ * The Snyk words of a shared filter (#3929): the SBOM Snyk builds for each monitored project.
+ * @i18n-keys
+ */
+const SNYK_FILTER_HELP = {
+  skip_software: {
+    helper: "Off: the SBOM of each monitored project is read.",
+    info: "The packages Snyk found in each manifest or image, with their versions and PURLs. On: repositories and images only, faster.",
+  },
+} as const;
+
 /** Source -> the filters it words in its own way; any other filter keeps the shared help. */
 const SOURCE_FILTER_HELP: Partial<Record<ImportSourceKey, Partial<Record<FilterKey, { helper: string; info: string }>>>> = {
   wiz: WIZ_FILTER_HELP,
@@ -156,6 +201,10 @@ const SOURCE_FILTER_HELP: Partial<Record<ImportSourceKey, Partial<Record<FilterK
   qualys: SCANNER_FILTER_HELP,
   rapid7: SCANNER_FILTER_HELP,
   kubernetes: KUBERNETES_FILTER_HELP,
+  okta: OKTA_FILTER_HELP,
+  prisma_cloud: PRISMA_FILTER_HELP,
+  runzero: RUNZERO_FILTER_HELP,
+  snyk: SNYK_FILTER_HELP,
 };
 
 /** The filters read from the source as a list of values (a picker, never free text). */
@@ -190,6 +239,7 @@ const PICKED: FilterKey[] = [
   "scan_coverage",
   "k8s_type",
   "entra_type",
+  "okta_type",
 ];
 
 /**

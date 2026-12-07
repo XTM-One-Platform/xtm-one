@@ -4,7 +4,13 @@
 
 One source of the ``assets`` section, read with the administrator's connected ``runzero``
 integration (``base_url||api_token``, the agent tools' own credential):
-``GET /api/v1.0/export/org/assets.json`` with the console's search syntax.
+``GET /api/v1.0/export/org/assets.json`` with the console's search syntax, and unless
+``skip_software`` the software runZero fingerprinted on them (``export/org/software.json``),
+stored on each asset as its software document.
+
+One source of the ``asset_groups`` section too: each runZero site (a network scope with its own
+scan settings) is a group, its members the assets the export places in it, so one connection
+feeds assets, groups and software.
 
 runZero discovers what no agent reports (unmanaged hosts, network gear, printers, cameras,
 OT): each row fills the identity keys of ``organization_asset_identity`` (hostname, FQDN,
@@ -17,7 +23,7 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from app.core.utils import format_exception_message
 from app.services.organization_context_microsoft import (
@@ -31,18 +37,27 @@ from app.services.organization_context_microsoft import (
     os_family,
 )
 
+if TYPE_CHECKING:
+    from app.services.organization_context_groups import GroupRead
+
 logger = logging.getLogger(__name__)
 
 RUNZERO = "runzero"
 LABEL = "runZero"
 REQUIRED_SCOPE = "an Organization API token (read access to the asset inventory)"
 #: The filters of the source, in the order the Sources panel shows them.
-FILTERS: tuple[str, ...] = ("search", "last_seen_days")
-FILTER_VALUES: dict[str, tuple[str, ...]] = {"last_seen_days": ("7", "30", "90")}
+FILTERS: tuple[str, ...] = ("search", "last_seen_days", "skip_software")
+FILTER_VALUES: dict[str, tuple[str, ...]] = {"last_seen_days": ("7", "30", "90"), "skip_software": ("true",)}
 #: The export fields read (the API answers every field without it).
 EXPORT_FIELDS = (
-    "id,names,addresses,macs,type,os,os_vendor,os_version,hw,alive,first_seen,last_seen,site_name,tags,domains"
+    "id,names,addresses,macs,type,os,os_vendor,os_version,hw,alive,first_seen,last_seen,site_id,site_name,tags,domains"
 )
+#: The software export fields read.
+SOFTWARE_FIELDS = "software_asset_id,software_vendor,software_product,software_version,software_cpe23"
+#: Software entries kept per asset at most.
+MAX_SOFTWARE_PER_ASSET = 2000
+#: Assets read at most to build the site groups; a cut read leaves the stored memberships as they are.
+MAX_GROUP_ASSETS = 20000
 
 #: runZero's asset type (lower-cased) -> (category, subcategory) of the OpenAEV taxonomy.
 TYPE_TAXONOMY: dict[str, tuple[str, str]] = {
@@ -145,6 +160,45 @@ def asset_row(asset: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def site_group_row(asset: dict[str, Any]) -> dict[str, Any]:
+    """The runZero site of an asset as an ``asset_groups`` row (source ``runzero``); {} without a site."""
+    site_id = _text(asset.get("site_id"), 100)
+    name = _text(asset.get("site_name"), 200)
+    if not site_id and not name:
+        return {}
+    key = site_id or name.lower()
+    return {
+        "name": name or site_id,
+        "description": "",
+        "source": RUNZERO,
+        "external_id": f"runzero:site:{key}"[:200],
+        "tags": ["runzero:site"],
+    }
+
+
+def software_by_asset(records: list[dict[str, Any]], kept: set[str]) -> dict[str, list[dict[str, Any]]]:
+    """Software export rows per asset id as software entries (``version`` ``unknown`` when none).
+
+    Only the assets in *kept* (the rows the read answered); one entry per vendor, product and version.
+    """
+    out: dict[str, dict[tuple[str, str, str], dict[str, Any]]] = {}
+    for record in records:
+        asset_id = _text(record.get("software_asset_id"), 200)
+        product = _text(record.get("software_product"), 300)
+        if not asset_id or asset_id not in kept or not product:
+            continue
+        found = out.setdefault(asset_id, {})
+        if len(found) >= MAX_SOFTWARE_PER_ASSET:
+            continue
+        vendor = _text(record.get("software_vendor"), 200)
+        version = _text(record.get("software_version"), 100) or "unknown"
+        entry: dict[str, Any] = {"vendor": vendor, "product": product, "version": version}
+        if cpe := _text(record.get("software_cpe23"), 500):
+            entry["cpe"] = cpe
+        found.setdefault((vendor.lower(), product.lower(), version.lower()), entry)
+    return {asset: list(entries.values()) for asset, entries in out.items()}
+
+
 def search_query(filters: dict[str, Any]) -> str:
     """The console search of a read: the administrator's query as typed (empty: every asset)."""
     return _text(filters.get("search"), 500)
@@ -205,65 +259,135 @@ async def connection_status(db: Any, user_id: str) -> tuple[bool, str, str]:
 # ── Reading (I/O) ─────────────────────────────────────────────────────
 
 
-async def read_assets(token: str, filters: dict[str, Any], *, limit: int, client: Any = None) -> EndpointRead:
-    """Every asset of the organization's export (``limit`` at most); a refusal fails the read whole."""
-    from app.integrations.http import parse_compound_token, safe_request
-    from app.integrations.providers.runzero import build_runzero_headers, runzero_base_url
+def _split_token(token: str) -> tuple[str, str]:
+    """The console URL (empty: the cloud console) and the API token of the compound credential."""
+    from app.integrations.http import parse_compound_token
 
-    result = EndpointRead()
     if "||" in (token or ""):
         base_url, api_token = parse_compound_token(token or "", 2, greedy_last=True)
     else:
         base_url, api_token = "", token
-    api_token = (api_token or "").strip()
+    return (base_url or "").strip(), (api_token or "").strip()
+
+
+async def _export(
+    http_client: Any, base_url: str, api_token: str, path: str, params: dict[str, str]
+) -> tuple[Any, str]:
+    """One export call: its JSON body, or the error that stopped it (a refusal names the scope)."""
+    from app.integrations.http import safe_request
+    from app.integrations.providers.runzero import build_runzero_headers, runzero_base_url
+
+    resp, err = await safe_request(
+        http_client,
+        "get",
+        f"{runzero_base_url(base_url)}/api/v1.0/export/org/{path}",
+        LABEL,
+        "read the runZero inventory",
+        headers=build_runzero_headers(api_token),
+        params=params,
+        expected_statuses={401, 403},
+    )
+    if resp is not None and resp.status_code in (401, 403):
+        return None, missing_scope_message(resp.status_code)
+    if err or resp is None:
+        return None, err or f"{RUNZERO}: no answer"
+    return resp.json(), ""
+
+
+async def read_assets(
+    token: str,
+    filters: dict[str, Any],
+    *,
+    limit: int,
+    client: Any = None,
+    raw: list[dict[str, Any]] | None = None,
+) -> EndpointRead:
+    """Every asset of the organization's export (``limit`` at most) and, unless ``skip_software``, its software.
+
+    A refused asset read fails the read whole; a failed software read keeps the assets and marks their
+    software unread, so the stored software stays. *raw*, when given, receives the export row of each kept row.
+    """
+    result = EndpointRead()
+    base_url, api_token = _split_token(token)
     if not api_token:
         result.error = no_token_message()
         return result
-    url = f"{runzero_base_url(base_url or '')}/api/v1.0/export/org/assets.json"
     params = {"fields": EXPORT_FIELDS}
     if query := search_query(filters):
         params["search"] = query
     cutoff = last_seen_cutoff(filters)
+    software_wanted = not bool(filters.get("skip_software"))
     try:
         async with _client(client) as http_client:
-            resp, err = await safe_request(
-                http_client,
-                "get",
-                url,
-                LABEL,
-                "read the runZero inventory",
-                headers=build_runzero_headers(api_token),
-                params=params,
-                expected_statuses={401, 403},
-            )
-        if resp is not None and resp.status_code in (401, 403):
-            result.error = missing_scope_message(resp.status_code)
-            return result
-        if err or resp is None:
-            result.error = err or f"{RUNZERO}: no answer"
-            return result
-        body = resp.json()
+            body, error = await _export(http_client, base_url, api_token, "assets.json", params)
+            if error:
+                result.error = error
+                return result
+            assets = [a for a in body if isinstance(a, dict)] if isinstance(body, list) else []
+            kept = 0
+            for asset in assets:
+                try:
+                    seen = int(asset.get("last_seen") or 0)
+                except (TypeError, ValueError):
+                    seen = 0
+                if cutoff and seen and seen < cutoff:
+                    continue
+                row = asset_row(asset)
+                if not row:
+                    continue
+                kept += 1
+                if len(result.rows) < limit:
+                    result.rows.append(row)
+                    if raw is not None:
+                        raw.append(asset)
+            result.total = kept
+            result.truncated = kept > len(result.rows)
+            if software_wanted and result.rows:
+                ids = {r["external_id"] for r in result.rows}
+                soft, soft_error = await _export(
+                    http_client, base_url, api_token, "software.json", {"fields": SOFTWARE_FIELDS}
+                )
+                if soft_error:
+                    result.software_unread = ids
+                    result.software_error = soft_error
+                else:
+                    records = [s for s in soft if isinstance(s, dict)] if isinstance(soft, list) else []
+                    result.software = software_by_asset(records, ids)
+                    result.software_rows = sum(len(v) for v in result.software.values())
     except Exception as exc:  # reported, never guessed
         logger.warning("runZero inventory read failed: %s", format_exception_message(exc))
-        result.error = f"{RUNZERO}: {type(exc).__name__}"
+        return EndpointRead(error=f"{RUNZERO}: {type(exc).__name__}")
+    return result
+
+
+async def read_groups(token: str, filters: dict[str, Any], *, limit: int, client: Any = None) -> GroupRead:
+    """The runZero sites as asset groups, the assets each one holds as members (#3929)."""
+    from app.services.organization_context_groups import GroupRead, matches_search
+
+    result = GroupRead()
+    assets: list[dict[str, Any]] = []
+    read = await read_assets(token, {"skip_software": "true"}, limit=MAX_GROUP_ASSETS, client=client, raw=assets)
+    if read.error:
+        result.error = read.error
         return result
-    assets = [a for a in body if isinstance(a, dict)] if isinstance(body, list) else []
-    kept = 0
-    for asset in assets:
-        try:
-            seen = int(asset.get("last_seen") or 0)
-        except (TypeError, ValueError):
-            seen = 0
-        if cutoff and seen and seen < cutoff:
+    groups: dict[str, dict[str, Any]] = {}
+    members: dict[str, list[str]] = {}
+    for asset, row in zip(assets, read.rows, strict=False):
+        group = site_group_row(asset)
+        if not group or not matches_search(group["name"], filters):
             continue
-        row = asset_row(asset)
-        if not row:
-            continue
-        kept += 1
-        if len(result.rows) < limit:
-            result.rows.append(row)
-    result.total = kept
-    result.truncated = kept > len(result.rows)
+        groups.setdefault(group["external_id"], group)
+        members.setdefault(group["external_id"], []).append(row["external_id"])
+    rows = sorted(groups.values(), key=lambda g: g["name"].casefold())
+    result.total = len(rows)
+    result.truncated = len(rows) > limit
+    for group in rows[:limit]:
+        result.rows.append(group)
+        if read.truncated:
+            # A cut asset read leaves the stored memberships as they are.
+            result.members_unread.add(group["external_id"])
+        else:
+            result.members[group["external_id"]] = list(dict.fromkeys(members[group["external_id"]]))
     return result
 
 

@@ -1093,6 +1093,9 @@ export interface Integration {
   description: string | null;
   is_company_managed: boolean;
   is_builtin: boolean;
+  /** "declared" when the deployment configuration declares it (read-only here),
+   *  "removed" once it no longer does; null when a person created it. */
+  declared_source?: "declared" | "removed" | null;
   is_custom: boolean;
   shared_group_ids: string[] | null;
   shared_group_permissions: Record<string, string> | null;
@@ -8251,6 +8254,8 @@ export interface Dataset {
   shared_user_ids?: string[] | null;
   shared_user_permissions?: Record<string, string> | null;
   access_restricted?: boolean;
+  /** Whether `POST /datasets/{id}/transfer` accepts it: never a built-in nor one Platform Health built. */
+  can_transfer?: boolean;
   evaluation_count: number;
   entry_count: number;
   /** Built from agent runs: for training only, never linked to an evaluation. */
@@ -8446,6 +8451,8 @@ export interface Evaluation {
   /** The requesting user's right to edit it, share tiers included, computed
    *  server-side. Read it through `canManageEntity()`. */
   can_manage?: boolean;
+  /** Whether `POST /evaluations/{id}/transfer` accepts the reader. */
+  can_transfer?: boolean;
   agent_ids: string[];
   /** Flow subjects (#8257), linked by the Platform Health; never in `agent_ids`. */
   flows?: { id: string; name: string; tags?: Record<string, string> | null; is_baseline?: boolean }[];
@@ -17642,9 +17649,21 @@ export interface DatasetTrajectorySummary {
 
 export interface TrainingJob {
   id: string;
+  user_id: string | null;
+  owner_name: string | null;
   name: string;
   description: string | null;
   status: TrainingJobStatus;
+  /** Three-tier visibility (dev-docs/training.md > Access). */
+  is_company_managed: boolean;
+  shared_group_ids: string[];
+  shared_group_permissions: Record<string, string> | null;
+  shared_user_ids: string[];
+  shared_user_permissions: Record<string, string> | null;
+  access_restricted: boolean;
+  can_manage: boolean;
+  /** Whether `POST /evaluation-training/jobs/{id}/transfer` accepts the reader. */
+  can_transfer: boolean;
   method: TrainingMethod;
   base_model: string;
   adapter: TrainingAdapter;
@@ -17856,4 +17875,20 @@ export interface TrainerComponent {
   running_job_id: string | null;
   auto_update: boolean;
   reported_at: string | null;
+}
+
+/** `POST .../transfer` of an evaluation, a dataset or a training job (`OwnerTransferRequest`). */
+export interface OwnerTransferRequest {
+  user_id: string;
+  /** Keep an edit grant for the former owner. */
+  keep_access: boolean;
+}
+
+/** Its answer (`OwnerTransferResponse`): `transferred` false when that person already owned it. */
+export interface OwnerTransferResult {
+  id: string;
+  owner_id: string | null;
+  owner_name: string | null;
+  transferred: boolean;
+  keep_access: boolean;
 }

@@ -29,7 +29,7 @@ lenses disagree. Before this change none of that had a place to land.
 | 8 | `mitigation_regression` | inside | OpenAEV scenario score degraded (CTEM-15) |
 | 9 | `control_decay` | inside | tool and API |
 | 10 | `credential_leak` | world | Aikido `leaked_secret` issue; an OpenCTI `user-account` or `email-addr` observable with a domain, the identity as subject (the secret is never stored: a fingerprint); Entra ID Protection high-risk, compromised or leaked accounts: daily sync (lens inside, #3927) |
-| 11 | `third_party_event` | world | an OpenCTI report or incident naming a tracked organization by identity, one signal per organization (the tracked-organizations trigger of the third-party fleet) |
+| 11 | `third_party_event` | world | an OpenCTI report or incident naming a tracked organization by identity, one signal per organization (the tracked-organizations trigger of the third-party fleet); a SecurityScorecard rating of a tracked organization at grade D or F or down 7 points or more in 30 days: daily sync, off by default (#3927) |
 | 12 | `blind_spot` | inside | inventory devices no EDR sensor reports, or whose sensor went silent: daily inventory evaluation, off by default (#3927); tool and API |
 
 Path and subject kind (#2797): `normalize()` refuses a subject kind the path does not take
@@ -293,6 +293,26 @@ credential. It is the source `entra:sync` of path 10, off by default (#2436:
 new, it mirrors no default-on source); never on copilot. Read-only: confirming
 or dismissing a risk stays the agent tools behind a person's decision.
 
+SecurityScorecard ratings of tracked suppliers (#3927 slice 5,
+`ctem_supplier_ratings`): once a day, started on the `scanner sync` tick, each
+connected SecurityScorecard integration not taken off the source is read whole:
+`/portfolios` and `/portfolios/{id}/companies` (cut past 50 portfolios or 5,000
+companies in one portfolio). A company is matched to a live tracked organization
+by its name, else by its domain (whole, or its label left of the suffix); an
+unmatched company is never recorded. A matched company at score under 70 (grade
+D or F) or whose score dropped 7 points or more over 30 days is one path 11
+signal (`third_party_event`, lens `world`, subject `third_party`, the tracked
+organization's name; key `<integration id>:<domain>`), so the scope gate opens a
+case when a primary asset depends on it and watches it otherwise, as for the
+OpenCTI listener. A company a whole read no longer flags (score recovered, or out
+of every portfolio) closes its case members; a failed or cut read records and
+closes nothing and backs off one hour. The evidence carries the domain, score,
+grade, 30-day change, industry, portfolios, the reasons (`poor_grade`,
+`score_drop`) and the organization's relationship and criticality. It is the
+source `securityscorecard:sync` of path 11, off by default (#2436: new, it
+mirrors no default-on source); never on copilot. Read-only: following or
+unfollowing a vendor stays the agent tools behind a person's decision.
+
 A runZero asset no other inventory source knows (#3929,
 `ctem_runzero_unknown_assets`): after every asset write of the records
 (`apply_record_import`, any source), the runZero source records whose
@@ -336,6 +356,31 @@ its case members; an org whose read fails or passes 20 pages records and
 closes nothing. It is the source `snyk:sync` of path 3, off by default (#2436:
 new, it mirrors no default-on source), one integration taken off it per #2736;
 never on copilot. Read-only: nothing is written to Snyk.
+
+A Prisma Cloud open alert (#3929, `ctem_prisma_alerts`): a detached read every
+6 hours (background pass `prisma cloud alerts`) of each connected Prisma Cloud
+integration: the cloud accounts the key reaches (`GET /cloud/name`), then the
+open alerts of every age (`POST /v2/alert`, time range `to_now` / `EPOCH`) of
+the policy type each included source reads, mirroring the Wiz model of #3925:
+a `network` policy alert is a path 5 signal (`new_exposure`, lens `outside`),
+a `config` policy alert a path 3 signal (`code_flaw`, lens `inside`), a
+`workload_vulnerability` policy alert a path 1 signal (`new_vulnerability`, lens
+`inside`), all on subject `asset` (the resource name; key `<path>|<cloud account id>:<alert id>`)
+through the shared sync recorder, with the policy, severity, resource type,
+cloud, account and region in the evidence, and the resource id, RRN and name in
+`evidence.assets`. An alert a cloud account read whole no longer lists
+(resolved, dismissed or snoozed) closes its case members, a clean account
+included; a read that fails or passes 20 pages records and closes nothing. The
+same read asks the Code Security periodic scan for its open secrets
+(`POST /code/api/v2/code-issues/branch_scan`, category `Secrets`, status
+`Error`, paged by offset while `hasNext`): each one is a path 10 signal
+(`credential_leak`, lens `world`, subject `code`) on its repository (key
+`credential_leak|code:<violation>|<repository>|<file>`, the file path in the
+evidence, the secret never read), one group read whole so a clean scan closes
+what it opened. They are the sources `prisma_cloud:sync` of paths 1, 3, 5 and
+10, off by default (#2436:
+new, they mirror no default-on source), one integration taken off them per
+#2736; never on copilot. Read-only: nothing is written to Prisma Cloud.
 
 A repository dependency known vulnerable in OpenCTI (#1331, slice 4,
 `ctem_dependency_matches`): after a GitHub or GitLab sync is saved, each

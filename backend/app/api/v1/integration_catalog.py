@@ -32,10 +32,14 @@ from app.integrations.providers.aikido.webhooks import EVENT_TYPES as AIKIDO_EVE
 from app.integrations.providers.aikido.webhooks import TRIGGER_EVENTS as AIKIDO_TRIGGER_EVENTS
 from app.integrations.providers.airwallex.webhooks import EVENT_TYPES as AIRWALLEX_EVENT_TYPES
 from app.integrations.providers.airwallex.webhooks import TRIGGER_EVENTS as AIRWALLEX_TRIGGER_EVENTS
+from app.integrations.providers.learnworlds.webhooks import EVENT_TYPES as LEARNWORLDS_EVENT_TYPES
+from app.integrations.providers.learnworlds.webhooks import TRIGGER_EVENTS as LEARNWORLDS_TRIGGER_EVENTS
 from app.integrations.providers.rydoo.webhooks import EVENT_TYPES as RYDOO_EVENT_TYPES
 from app.integrations.providers.rydoo.webhooks import TRIGGER_EVENTS as RYDOO_TRIGGER_EVENTS
 from app.integrations.providers.spendesk.webhooks import EVENT_TYPES as SPENDESK_EVENT_TYPES
 from app.integrations.providers.spendesk.webhooks import TRIGGER_EVENTS as SPENDESK_TRIGGER_EVENTS
+from app.integrations.providers.workramp.webhooks import EVENT_TYPES as WORKRAMP_EVENT_TYPES
+from app.integrations.providers.workramp.webhooks import TRIGGER_EVENTS as WORKRAMP_TRIGGER_EVENTS
 from app.services.dealhub_events import catalog_events as _dealhub_catalog_events
 from app.services.defender_stream import catalog_events as _defender_catalog_events
 from app.services.drata_webhooks import catalog_events as _drata_catalog_events
@@ -208,6 +212,31 @@ _RYDOO_FILTER_KEYS: dict[str, str] = {
     "userId": "The employee who owns the expense",
     "companyId": "The Rydoo company that sent the event",
 }
+#: The filter keys of every WorkRamp webhook event.
+_WORKRAMP_FILTER_KEYS: dict[str, str] = {
+    "eventType": "The WorkRamp event type (assignmentCompleted.guide, contentCompletion.path...)",
+    "user.email": "The email of the learner the event is about",
+    "user.id": "The id of the learner the event is about",
+}
+#: The one description of every WorkRamp webhook event in the trigger picker.
+_WORKRAMP_EVENT_DESCRIPTION = (
+    "Triggers on this WorkRamp webhook event. Create a webhook subscription in WorkRamp for the webhook URL "
+    "shown below, followed by ?token= and the integration's webhook token. Without it, schedule the "
+    "get_workramp_content_summary tool instead."
+)
+#: The filter keys of every LearnWorlds webhook event.
+_LEARNWORLDS_FILTER_KEYS: dict[str, str] = {
+    "type": "The LearnWorlds event type (enrolledFreeCourse, courseCompleted, awardedCertificate...)",
+    "school_id": "The LearnWorlds school that sent the event",
+    "data.user.email": "The email of the user the event is about",
+    "data.course.id": "The course the event is about (enrolment, completion, certificate)",
+}
+#: The one description of every LearnWorlds webhook event in the trigger picker.
+_LEARNWORLDS_EVENT_DESCRIPTION = (
+    "Triggers on this LearnWorlds webhook event. In the school's settings, open Developers > Webhooks, add the "
+    "webhook URL shown below for the event, and paste the school's webhook signature in the integration's "
+    "'Webhook signature' field: a delivery without it is refused."
+)
 #: The label of each Wordsmith event type in the trigger picker.
 _WORDSMITH_EVENT_LABELS: dict[str, str] = {
     "operation.succeeded": "Wordsmith operation succeeded",
@@ -2870,7 +2899,7 @@ PROVIDER_CATALOG = {
     },
     "aws_security": {
         "name": "AWS Security",
-        "description": "AWS-native security operations — Amazon GuardDuty threat-detection findings (list/get/statistics/archive), AWS Security Hub aggregated findings, insights, and workflow triage (NEW/NOTIFIED/RESOLVED/SUPPRESSED), and AWS CloudTrail audit-event lookup for investigations",
+        "description": "AWS-native security operations — Amazon GuardDuty threat-detection findings (list/get/statistics/archive), AWS Security Hub aggregated findings, insights, and workflow triage (NEW/NOTIFIED/RESOLVED/SUPPRESSED), and AWS CloudTrail audit-event lookup for investigations; EC2 response actions: isolate and release an instance, set or remove tags, start and stop an instance, snapshot an EBS volume",
         "logo": "/logos/aws_security.svg",
         "category": "integration",
         "integration_category": "detection_response",
@@ -2952,6 +2981,10 @@ PROVIDER_CATALOG = {
                 {
                     "scope": "cloudtrail:LookupEvents",
                     "description": "Look up management events for audit investigations (90-day window)",
+                },
+                {
+                    "scope": "Optional: ec2:CreateTags, ec2:DeleteTags, ec2:StartInstances, ec2:StopInstances, ec2:CreateSnapshot",
+                    "description": "EC2 resource actions: tag a resource, start or stop an instance, snapshot an EBS volume",
                 },
             ],
             "notes": "GuardDuty and Security Hub are region-scoped — the integration talks to a single AWS Region, so configure one integration per region you monitor. CloudTrail LookupEvents covers the last 90 days of management events and is rate-limited by AWS to 2 requests per second. Archiving GuardDuty findings requires the GuardDuty administrator account (member accounts cannot archive). Credentials are stored encrypted; rotate the IAM access key periodically and prefer read-only policies unless the agent should triage findings.",
@@ -5277,6 +5310,66 @@ PROVIDER_CATALOG = {
             ],
         },
     },
+    "workramp": {
+        "name": "WorkRamp",
+        "description": (
+            "WorkRamp (Learn:Up by Confirm) learning platform, employee learning and Customer Academies: "
+            "content catalog with folders, created, edited and assigned dates, guides, paths, resources, "
+            "SCORM, challenges, events and libraries (published or not), users and groups, assignments "
+            "and completions per content, per user and per period, certifications, academy trainings, "
+            "enrolments, contacts and registrations, a per-folder content summary; every write asks a "
+            "person, plus webhook triggers"
+        ),
+        "logo": "/logos/workramp.svg",
+        "category": "integration",
+        "integration_category": "business_operations",
+        "integration_types": ["learning_management"],
+        "available_events": [
+            {
+                "event": WORKRAMP_TRIGGER_EVENTS[event],
+                "label": label,
+                "description": _WORKRAMP_EVENT_DESCRIPTION,
+                "mechanism": "webhook",
+                "filter_keys": _WORKRAMP_FILTER_KEYS,
+            }
+            for event, label in WORKRAMP_EVENT_TYPES.items()
+        ],
+        # A bearer API token: the token is the stored secret.
+        "auth_type": "api_key",
+        "supported_auth_types": ["api_key"],
+        "fields": ["api_key"],
+        "extra_fields": {
+            "region": "Region",
+            "academy_id": "Academy ID (optional, for the Customer Academy tools)",
+            "webhook_token": "Webhook token (a long random secret you choose; needed for webhook triggers, see the setup guide)",
+        },
+        "extra_field_options": {
+            "region": [
+                {"value": "us", "label": "US: app.workramp.com"},
+                {"value": "eu", "label": "EU: app.eu.workramp.com"},
+            ],
+        },
+        "setup_guide": {
+            "title": "WorkRamp API token",
+            "url": "https://developers.workramp.com/reference/getting-started",
+            "steps": [
+                "Sign in to the WorkRamp admin console as an admin of the enterprise.",
+                "Generate an API token for the enterprise in the admin console. API access comes with an enterprise account: when the console offers no API token, ask WorkRamp support to provision it.",
+                "Paste the token in the 'API key' field. Set 'Region' to the host the admin console runs on (EU for app.eu.workramp.com): a token is refused on the other region's host.",
+                "Optional, for the Customer Academy tools: open the academy in the admin console and copy its id from the URL into 'Academy ID'.",
+                "Click 'Test Connection': it reads the users, then the academy's trainings when an academy id is set, and names the part that fails.",
+                "Optional, for webhook triggers: set 'Webhook token' to a long random secret, then create a webhook subscription in WorkRamp for the webhook URL shown below, followed by ?token= and that webhook token. A delivery without the token, or with no token configured, is refused.",
+                "Every write tool (create or update a user, add one to a group, assign or unassign content, invite academy contacts) asks a person on each call; bind read-only to withhold them.",
+            ],
+            "permissions": [
+                {
+                    "scope": "Enterprise API token",
+                    "description": "Every read and write of the enterprise and its Customer Academies",
+                },
+            ],
+            "notes": "WorkRamp allows 3,000 API calls an hour (bursts to 13,000); the client paces under it. The public API does not publish or unpublish content: that stays in the WorkRamp admin console.",
+        },
+    },
     "spendesk": {
         "name": "Spendesk",
         "description": (
@@ -5346,6 +5439,66 @@ PROVIDER_CATALOG = {
                 {
                     "scope": "the :write scopes",
                     "description": "Optional: every write tool, each asks a person before it runs",
+                },
+            ],
+        },
+    },
+    "learnworlds": {
+        "name": "LearnWorlds",
+        "description": (
+            "LearnWorlds online school (LMS): courses with their sections, bundles, subscription plans, users "
+            "and tags, enrolments per user and per course, progress and completion, certificates, payments and "
+            "course analytics, plus a per-course summary (status, dates, enrolments, completions, sales); user, "
+            "tag and enrolment writes are gated like every integration write, and webhook triggers"
+        ),
+        "logo": "/logos/learnworlds.svg",
+        "category": "integration",
+        "integration_category": "business_operations",
+        # Training and people development: the HR & People type (no LMS type yet).
+        "integration_types": ["hr"],
+        # Each assignment gets its own URL; the receiver checks the school's
+        # signature header on it as on the integration URL.
+        "supports_assignment_webhooks": True,
+        "available_events": [
+            {
+                "event": LEARNWORLDS_TRIGGER_EVENTS[event],
+                "label": label,
+                "description": _LEARNWORLDS_EVENT_DESCRIPTION,
+                "mechanism": "webhook",
+                "filter_keys": _LEARNWORLDS_FILTER_KEYS,
+            }
+            for event, label in LEARNWORLDS_EVENT_TYPES.items()
+        ],
+        # OAuth2 client credentials (or an access token): the secret is the stored secret.
+        "auth_type": "api_key",
+        "supported_auth_types": ["api_key"],
+        "fields": ["api_key"],
+        "extra_fields": {
+            "school_url": "School URL (https://your-school.learnworlds.com or the school's own domain)",
+            "client_id": "API client ID (Lw-Client)",
+            "credential_type": "Secret type",
+            "webhook_signature_secret": "Webhook signature (Settings > Developers > Webhooks; needed for webhook triggers)",
+        },
+        "extra_field_options": {
+            "credential_type": [
+                {"value": "client_credentials", "label": "Client secret (an access token is minted and renewed)"},
+                {"value": "access_token", "label": "Access token generated in the school"},
+            ],
+        },
+        "setup_guide": {
+            "title": "LearnWorlds API credential",
+            "url": "https://www.learnworlds.dev/docs/api",
+            "steps": [
+                "In the LearnWorlds school, as an admin, open Settings > Developers > API (Learning Center plan or above) and click 'Request API keys'.",
+                "Copy the school's API URL host into 'School URL', the client ID into 'API client ID (Lw-Client)'.",
+                "Paste the client secret in the 'API key' field and keep the secret type 'Client secret', or generate an access token there, paste it in 'API key' and pick 'Access token generated in the school'.",
+                "Click 'Test Connection': it signs in and counts the school's courses, and names the failing part (school URL, client ID, secret or plan).",
+                "Optional, for webhook triggers: in the school, open Settings > Developers > Webhooks, copy the webhook signature into 'Webhook signature', then add a webhook for each event with the webhook URL shown below. A delivery without that signature, or with no signature configured, is refused.",
+            ],
+            "permissions": [
+                {
+                    "scope": "School API (Learning Center plan or above)",
+                    "description": "The API client reads and writes the whole school; bind the integration read-only to keep agents to the read tools",
                 },
             ],
         },
@@ -8763,8 +8916,10 @@ PROVIDER_CATALOG = {
     "kubernetes": {
         "name": "Kubernetes",
         "description": (
-            "Kubernetes, read-only - a cluster's services with their type, cluster IP, "
-            "ports, node ports and external IPs, its namespaces and its nodes' addresses"
+            "Kubernetes - a cluster's services with their type, cluster IP, ports, node ports "
+            "and external IPs, its namespaces, its nodes' addresses and its deployments with "
+            "their images; writes: scale or restart a deployment, cordon or uncordon a node, "
+            "delete a pod"
         ),
         "logo": "/logos/kubernetes.svg",
         "category": "integration",
@@ -8781,23 +8936,28 @@ PROVIDER_CATALOG = {
         },
         "extra_field_required_when": {"base_url": {}},
         "setup_guide": {
-            "title": "Kubernetes Read-only Service Account Setup",
+            "title": "Kubernetes Service Account Setup",
             "url": "https://kubernetes.io/docs/reference/access-authn-authz/service-accounts-admin/",
             "steps": [
                 "Create a service account, e.g. 'kubectl create serviceaccount copilot-reader -n kube-system'.",
-                "Create a ClusterRole with get and list on services, namespaces and nodes only, and bind it to the service account with a ClusterRoleBinding.",
+                "Create a ClusterRole with get and list on services, namespaces, nodes and deployments (apps); add patch on deployments, deployments/scale and nodes and delete on pods only for the response actions the agents should hold. Bind it to the service account with a ClusterRoleBinding.",
                 "Create a token for it, e.g. 'kubectl create token copilot-reader -n kube-system --duration=8760h' (or a long-lived Secret of type kubernetes.io/service-account-token).",
                 "Paste the token in the 'API Key' field, the API server URL in 'base_url' and, for a private CA, the cluster CA certificate (PEM) in 'ca_cert'.",
                 "Click 'Test Connection' (lists one namespace).",
             ],
             "permissions": [
                 {
-                    "scope": "get, list on services, namespaces, nodes (ClusterRole)",
-                    "description": "List services with their ports and node ports, namespaces, and the nodes' addresses. Nothing is written.",
+                    "scope": "get, list on services, namespaces, nodes, deployments (ClusterRole)",
+                    "description": "List services with their ports and node ports, namespaces, the nodes' addresses and the deployments with their images.",
+                },
+                {
+                    "scope": "Optional: patch on deployments, deployments/scale, nodes; delete on pods",
+                    "description": "Scale and restart deployments, cordon and uncordon nodes, delete a pod. Without them the write tools answer the API server's refusal.",
                 },
             ],
             "notes": (
-                "Every tool is a read. The token is stored encrypted here and only sent to the "
+                "The reads need only get and list; each write is declared as one, so a read-only "
+                "binding withholds it and deleting a pod asks a person every time. The token is stored encrypted here and only sent to the "
                 "configured API server, whose certificate is verified against the pasted CA or "
                 "the public roots, never skipped."
             ),
@@ -9394,7 +9554,7 @@ PROVIDER_CATALOG = {
     },
     "gcp_cloud": {
         "name": "Google Cloud",
-        "description": "Google Cloud resources (Cloud Asset Inventory), read-only - the projects of an organization, folder or project, resources by asset type and query with their labels, IAM policies by query. Also the source of Google Cloud native resources in the organization inventory",
+        "description": "Google Cloud resources (Cloud Asset Inventory) - the projects of an organization, folder or project, resources by asset type and query with their labels, IAM policies by query; writes (Compute Engine): start and stop an instance, set or remove its labels, snapshot a disk. Also the source of Google Cloud native resources in the organization inventory",
         "logo": "/logos/google.svg",
         "category": "integration",
         "integration_category": "exposure_management",
@@ -9426,9 +9586,13 @@ PROVIDER_CATALOG = {
                     "scope": "OAuth scope: https://www.googleapis.com/auth/cloud-platform",
                     "description": "Granted through the service-account JWT-bearer flow",
                 },
+                {
+                    "scope": "Optional: compute.instances.start, .stop, .setLabels, compute.disks.createSnapshot",
+                    "description": "The Compute Engine write tools (Compute Instance Admin or a custom role), only where agents should act",
+                },
             ],
             "notes": (
-                "The integration only reads: it holds no write tool. XTM One signs a short-lived JWT "
+                "Each write tool is declared as one, so a read-only binding withholds it. XTM One signs a short-lived JWT "
                 "with the key and redeems it for an access token, cached until shortly before it expires."
             ),
         },
@@ -11188,8 +11352,12 @@ _SHAPED_DUMMIES: dict[str, str] = {
     "airwallex": "production||__dummy__||||__dummy__",
     # Rydoo's token is client_id||client_secret.
     "rydoo": "__dummy__||__dummy__",
+    # WorkRamp's token is base_url||academy_id||api_token.
+    "workramp": "https://app.workramp.com||__dummy__||__dummy__",
     # Spendesk's token is environment||client_id||client_secret.
     "spendesk": "production||__dummy__||__dummy__",
+    # LearnWorlds' token is school_url||client_id||credential_type||secret.
+    "learnworlds": "https://dummy.example.com||__dummy__||client_credentials||__dummy__",
     # Kubernetes' token is base_url||ca_segment||token (no CA: an empty segment).
     "kubernetes": "https://dummy.example.com||||__dummy__",
     # Censys' token is organization_id||personal_access_token (the id optional).

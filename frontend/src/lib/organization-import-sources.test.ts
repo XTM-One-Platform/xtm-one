@@ -109,6 +109,13 @@ describe("Intune and Defender as import sources (#1251)", () => {
     expect(IMPORT_SOURCE_CATEGORY.entra).toBe("identity");
     expect(filterValueLabel(t, "entra_type", "service_principal")).toBe("Service principals");
     expect(filterValueLabel(t, "include_disabled", "true")).toBe("Included");
+    expect(IMPORT_SOURCE_NAMES.okta).toBe("Okta");
+    expect(importSourcesOfProvider("okta")).toEqual(["okta"]);
+    expect(IMPORT_SOURCE_CATEGORY.okta).toBe("identity");
+    expect(filterValueLabel(t, "okta_type", "application")).toBe("Applications");
+    expect(IMPORT_SOURCE_NAMES.sentinelone).toBe("SentinelOne");
+    expect(importSourcesOfProvider("sentinelone")).toEqual(["sentinelone"]);
+    expect(IMPORT_SOURCE_CATEGORY.sentinelone).toBe("endpoint");
     expect(filterValueLabel(t, "scan_coverage", "unauthenticated")).toBe("Network scan only");
     expect(filterValueLabel(t, "scan_coverage", "agent")).toBe("Scanner agent");
   });

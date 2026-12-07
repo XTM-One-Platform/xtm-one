@@ -216,6 +216,12 @@ from app.services.evaluation.metric_package import (
     validate_field_scoring_overrides,
 )
 from app.services.evaluation.metrics import log_result_metrics
+from app.services.evaluation.ownership import (
+    OwnerTransferRequest,
+    OwnerTransferResponse,
+    transfer_evaluation_module_entity,
+    transfer_response,
+)
 from app.services.evaluation.resume_secret import (
     RESUME_SECRET_KEY,
     resume_secret,
@@ -662,6 +668,9 @@ async def _build_evaluation_response(
         "enabled": evaluation.enabled,
         "is_company_managed": evaluation.is_company_managed,
         "can_manage": caller_can_manage,
+        # The transfer route takes whoever manages it (administrators, as the
+        # whole module); a built-in is left to the administrators once seeded.
+        "can_transfer": caller_can_manage,
         "shared_group_ids": evaluation.shared_group_ids,
         "shared_group_permissions": evaluation.shared_group_permissions,
         "shared_user_ids": evaluation.shared_user_ids,
@@ -3366,6 +3375,51 @@ async def copy_evaluation(
     response = await _build_evaluation_response(db, copy, caller_can_manage=can_manage(user, copy))
     response["warnings"] = _unavailable_model_warnings(response)
     return response
+
+
+@router.post("/{evaluation_id}/transfer", response_model=OwnerTransferResponse)
+async def transfer_evaluation(
+    evaluation_id: str,
+    body: OwnerTransferRequest,
+    request: Request,
+    user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    _ai_gate: None = Depends(require_ai_enabled),
+):
+    """Give an evaluation to another active administrator (``services/evaluation/ownership.py``).
+
+    Its runs act as its owner, so the new owner must see every agent and flow
+    it evaluates (422, ``hidden_subjects``); the models it lists stay, and the
+    ones the new owner's providers do not serve come back in
+    ``unavailable_model_ids``, as after a copy.
+    """
+    user_group_ids = await get_user_group_ids(db, user.id)
+    evaluation = await _get_user_evaluation(db, user.id, evaluation_id, user_group_ids, is_admin=user.is_admin)
+    # Lock the row for the owner change, read afresh.
+    await db.refresh(evaluation, with_for_update=True)
+    transferred = await transfer_evaluation_module_entity(
+        db,
+        actor=user,
+        entity=evaluation,
+        entity_type="evaluation",
+        new_owner_id=body.user_id,
+        keep_access=body.keep_access,
+        request=request,
+    )
+    if transferred and evaluation.user_id is not None:
+        # Checked once the new owner is known to be an active administrator; a
+        # refusal raises before the commit, so nothing of the transfer is kept.
+        links = (
+            await db.execute(select(EvaluationAgent).where(EvaluationAgent.evaluation_id == evaluation.id))
+        ).scalars().all()
+        await _refuse_hidden_subjects(
+            db,
+            evaluation.user_id,
+            agent_ids=[link.agent_id for link in links if link.agent_id is not None],
+            flow_ids=[link.flow_id for link in links if link.flow_id is not None],
+        )
+    await db.commit()
+    return await transfer_response(db, evaluation, transferred=transferred, keep_access=body.keep_access)
 
 
 @router.get("/{evaluation_id}/export")

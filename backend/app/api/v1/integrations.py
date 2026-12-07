@@ -158,6 +158,8 @@ from app.models.integration import Integration
 from app.models.oauth_default import OAuthDefault
 from app.models.user import User
 from app.services.audit import log_audit
+from app.services.capabilities import require_capability
+from app.services.declared_integrations import declared_refusal
 from app.services.email import is_email_configured
 from app.services.hitl_whitelist import platform_approval_by_provider
 from app.services.integration_bundle_manager import (
@@ -1309,6 +1311,7 @@ async def validate_integration_bundle(
 
 @router.post(
     "/admin/import",
+    dependencies=[Depends(require_capability("integrations.create"))],
     response_model=IntegrationBundleImportResponse,
 )
 async def import_integration_bundle(
@@ -1988,7 +1991,10 @@ def _validate_a2a_federation_config(
 
 
 @router.post(
-    "", response_model=IntegrationResponse, status_code=status.HTTP_201_CREATED
+    "",
+    dependencies=[Depends(require_capability("integrations.create"))],
+    response_model=IntegrationResponse,
+    status_code=status.HTTP_201_CREATED,
 )
 async def create_integration(
     body: CreateIntegrationRequest,
@@ -2730,6 +2736,11 @@ async def update_integration(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Built-in integrations cannot be edited.",
         )
+    if declared_refusal(integration, "edited"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=declared_refusal(integration, "edited"),
+        )
 
     await require_vault_writer(db, user, api_key=body.api_key, client_secret=body.client_secret)
     # Resolved with the owner's visibility at use time: both must see it.
@@ -3450,6 +3461,11 @@ async def delete_integration(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Built-in integrations cannot be deleted.",
         )
+    if declared_refusal(integration, "deleted"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=declared_refusal(integration, "deleted"),
+        )
 
     catalog = PROVIDER_CATALOG.get(integration.provider, {})
     # Provider lifecycle seam: let the provider tear down what on_connect set
@@ -4116,6 +4132,30 @@ async def _test_integration(
             ok, message = False, f"{integration.name} connection failed"
         return {"status": "ok" if ok else "error", "message": message}
 
+    # WorkRamp: a bearer API token in api_key_enc, the region (US or EU host)
+    # and the academy id in extra_config. Validate by reading one page of
+    # users, then the academy's trainings when an academy id is set.
+    if integration.provider == "workramp":
+        from app.integrations.providers.workramp import (
+            token_from_config as workramp_token_from_config,
+        )
+        from app.integrations.providers.workramp import (
+            validate_connection as workramp_validate,
+        )
+
+        workramp_extra: dict[str, object] = {}
+        if integration.extra_config_enc:
+            with suppress(Exception):
+                decrypted = decrypt_json(integration.extra_config_enc)
+                workramp_extra = decrypted if isinstance(decrypted, dict) else {}
+        workramp_secret = (await reveal_field(integration, "api_key_enc")) or ""
+        try:
+            ok, message = await workramp_validate(workramp_token_from_config(workramp_secret, workramp_extra))
+        except Exception:
+            logger.debug("WorkRamp connectivity check failed", exc_info=True)
+            ok, message = False, f"{integration.name} connection failed"
+        return {"status": "ok" if ok else "error", "message": message}
+
     # Spendesk mints a bearer from a Public API client (client credentials):
     # the secret is in api_key_enc, the environment and client id in
     # extra_config. Validate by listing the organisation's entities.
@@ -4137,6 +4177,32 @@ async def _test_integration(
             ok, message = await spendesk_validate(spendesk_token_from_config(spendesk_secret, spendesk_extra))
         except Exception:
             logger.debug("Spendesk connectivity check failed", exc_info=True)
+            ok, message = False, f"{integration.name} connection failed"
+        return {"status": "ok" if ok else "error", "message": message}
+
+    # LearnWorlds signs in on the school's own host (client credentials or an
+    # access token): the secret is in api_key_enc, the school URL, client id
+    # and credential type in extra_config. Validate by counting the courses.
+    if integration.provider == "learnworlds":
+        from app.integrations.providers.learnworlds import (
+            token_from_config as learnworlds_token_from_config,
+        )
+        from app.integrations.providers.learnworlds import (
+            validate_connection as learnworlds_validate,
+        )
+
+        learnworlds_extra: dict[str, object] = {}
+        if integration.extra_config_enc:
+            with suppress(Exception):
+                decrypted = decrypt_json(integration.extra_config_enc)
+                learnworlds_extra = decrypted if isinstance(decrypted, dict) else {}
+        learnworlds_secret = (await reveal_field(integration, "api_key_enc")) or ""
+        try:
+            ok, message = await learnworlds_validate(
+                learnworlds_token_from_config(learnworlds_secret, learnworlds_extra)
+            )
+        except Exception:
+            logger.debug("LearnWorlds connectivity check failed", exc_info=True)
             ok, message = False, f"{integration.name} connection failed"
         return {"status": "ok" if ok else "error", "message": message}
 
@@ -5060,6 +5126,7 @@ def _to_response(
         description=r.description,
         is_company_managed=r.is_company_managed,
         is_builtin=r.is_builtin,
+        declared_source=getattr(r, "declared_source", None),
         is_custom=r.provider.startswith("custom:"),
         shared_group_ids=r.shared_group_ids,
         shared_group_permissions=r.shared_group_permissions,

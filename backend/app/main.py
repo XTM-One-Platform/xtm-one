@@ -148,6 +148,7 @@ from app.api.v1 import (
     reports,
     resource_exposure,
     roi,
+    roles,
     runners,
     scim,
     search,
@@ -1745,6 +1746,14 @@ async def _bootstrap_platform_data() -> None:
             logger.info(
                 "Admin user pre-provisioned for seeding: %s", settings.admin_email
             )
+
+    # Integrations the deployment declares (XTM_INTEGRATIONS, #3943): owned by
+    # the admin resolved above, applied before anything reads them (the CTEM
+    # passes, the agents). Not behind the AI gate: an integration feeds the
+    # deterministic passes too. Never raises.
+    from app.services.declared_integrations import sync_declared_integrations
+
+    await sync_declared_integrations()
 
     # Runner event types are NOT behind the AI gate: they are what lets
     # `On event` / `Wait for event` bind at all, and UPGRADING promises
@@ -4799,6 +4808,7 @@ application.include_router(
 application.include_router(intents.router, prefix="/api/v1", tags=["intents"])
 application.include_router(users.router, prefix="/api/v1/users", tags=["users"])
 application.include_router(groups.router, prefix="/api/v1/groups", tags=["groups"])
+application.include_router(roles.router, prefix="/api/v1/roles", tags=["roles"])
 # SCIM 2.0 provisioning: the identity provider's surface (a SCIM token, nothing
 # else) and the administrator's tokens (api/v1/scim.py, dev-docs/scim.md).
 application.include_router(scim.scim_router, prefix="/api/v1/scim/v2", tags=["scim"])

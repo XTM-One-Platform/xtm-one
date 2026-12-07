@@ -72,6 +72,8 @@ export const FILTER_LABELS = {
   entra_type: "Identity type",
   include_all_users: "Users without a role",
   include_disabled: "Disabled accounts",
+  // Okta identities (#3929).
+  okta_type: "Identity type",
 } as const;
 export type FilterKey = keyof typeof FILTER_LABELS;
 
@@ -200,6 +202,13 @@ const ENTRA_TYPE_LABELS = {
   group: "Groups",
 } as const;
 
+/** The Okta identities a sync may read (#3929). @i18n-keys */
+const OKTA_TYPE_LABELS = {
+  user: "Users",
+  group: "Groups",
+  application: "Applications",
+} as const;
+
 /** The filters whose values are ids of the source (labels, markings, authors, groups, tags, PIRs, tenant): counted, never printed. */
 const ID_FILTERS: ReadonlySet<string> = new Set(["labels", "markings", "created_by", "creator", "asset_groups", "tags", "pir_ids", "tenant_id"]);
 
@@ -240,6 +249,7 @@ export function filterValueLabel(t: Translate, key: string, value: string): stri
   if (key === "gcp_type" && value in GCP_TYPE_LABELS) return t(GCP_TYPE_LABELS[value as keyof typeof GCP_TYPE_LABELS]);
   if (key === "k8s_type" && value in K8S_TYPE_LABELS) return t(K8S_TYPE_LABELS[value as keyof typeof K8S_TYPE_LABELS]);
   if (key === "entra_type" && value in ENTRA_TYPE_LABELS) return t(ENTRA_TYPE_LABELS[value as keyof typeof ENTRA_TYPE_LABELS]);
+  if (key === "okta_type" && value in OKTA_TYPE_LABELS) return t(OKTA_TYPE_LABELS[value as keyof typeof OKTA_TYPE_LABELS]);
   if (key === "scan_coverage" && value in SCAN_COVERAGE_LABELS) return t(SCAN_COVERAGE_LABELS[value as keyof typeof SCAN_COVERAGE_LABELS]);
   if (key === "last_seen_days" && /^\d+$/.test(value)) return t("{count, plural, one {Within # day} other {Within # days}}", { count: Number(value) });
   if (key in SWITCH_VALUE_LABELS) return t(SWITCH_VALUE_LABELS[key as keyof typeof SWITCH_VALUE_LABELS]);

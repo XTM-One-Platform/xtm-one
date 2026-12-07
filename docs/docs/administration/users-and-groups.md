@@ -38,6 +38,29 @@ The bootstrap administrator, the account set by `ADMIN_EMAIL` in the deployment,
 
 When the platform has no account yet, the first account registered becomes an administrator.
 
+### Roles and capabilities
+
+What a user may create is decided by roles, carried by groups. A role is a named set of capabilities:
+
+| Capability | Allows |
+|---|---|
+| `agents.create` | create an agent, from scratch, a template, a copy, an import or the catalog |
+| `fleets.create` | create a fleet and add members to it |
+| `automations.create` | create assignments, flows, triggers and webhooks |
+| `integrations.create` | create integrations, MCP servers and custom tools |
+| `knowledge.create` | create knowledge bases |
+| `sharing.groups` | share an object with a group or with people |
+| `chat.use` | chat with the agents shared with them |
+| `api.keys` | create personal API keys |
+
+A user holds the union of the capabilities of the roles of their groups. A user in no group that carries a role gets the platform default role. An administrator holds every capability whatever their groups.
+
+Two roles are built in and cannot be deleted: `Administrator` (every capability) and `Default` (every capability: what a user could do before roles existed). `Default` is the platform default role at the upgrade, so nothing changes until an administrator narrows a role, gives a narrower role to a group, or sets another default role. Groups filled by single sign-on (group mapping, auto join) hand out their roles at sign-in.
+
+The checks run on the server on every creation path: the web interface, the REST API, the agent builder tools in chat, MCP and A2A, imports, copies and catalog additions. A refusal names the missing capability and is recorded in the audit log. Existing objects are untouched: their owners keep and run them; a role narrows new creations and new shares only.
+
+An administrator manages roles with the `/api/v1/roles` API: list (`GET`), create (`POST`), edit (`PUT /{id}`), delete (`DELETE /{id}`), set the groups carrying a role (`PUT /{id}/groups`) and set the platform default role (`PUT /default`). Each change is recorded in the audit log.
+
 ## Disable, enable or delete an account
 
 `Disable` stops the person from signing in and keeps everything they own. While the account is disabled, the assignments and flows it owns are paused, shared ones included; the company-managed ones it created keep running. What was shared with the person stays shared, so `Enable` gives them back the access they had.

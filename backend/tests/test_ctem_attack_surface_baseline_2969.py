@@ -30,7 +30,7 @@ def test_a_silent_undeclared_host_of_the_baseline_raises_its_drift() -> None:
     assert found is not None
     assert (found.trigger_path, found.dedupe_key) == ("surface_drift", KEY)
     # Worded as a normal pass words it (#2815); where it came from is machine evidence only.
-    assert found.reason == "a host neither declared nor seen by an earlier pass"
+    assert found.reason == surface.REARM_NEW_HOST_REASON
     assert found.evidence["origin"] == surface.REARM_ORIGIN
     assert "purge" not in found.reason and "reset" not in found.reason
 

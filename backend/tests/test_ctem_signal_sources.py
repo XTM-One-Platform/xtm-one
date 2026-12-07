@@ -240,15 +240,17 @@ def test_the_agent_tool_reads_the_same_status_and_errors_as_the_page() -> None:
     report = signal_sources_report(bound, "third_party_event")
     (path,) = report["paths"]
     assert path["path"] == "third_party_event" and path["status"] == "error" and path["sources_in_error"] == 1
-    (source,) = path["sources"]
+    # #3927 slice 5: the path also lists securityscorecard:sync; this test is about the OpenCTI listener.
+    source = next(s for s in path["sources"] if s["key"] == "opencti:listener")
     assert source["state"] == "error" and source["errors"][0]["reason_code"] == "objects_not_removed"
 
     quiet = sources.BoundSources()
     quiet.not_set_up.add(("opencti", "listener"))
     quiet.not_configured.add(("opencti", "listener"))
     (path,) = signal_sources_report(quiet, "third_party_event")["paths"]
-    assert path["sources_in_error"] == 0 and path["sources"][0]["state"] == "not_configured"
-    assert "errors" not in path["sources"][0]
+    quiet_source = next(s for s in path["sources"] if s["key"] == "opencti:listener")
+    assert path["sources_in_error"] == 0 and quiet_source["state"] == "not_configured"
+    assert "errors" not in quiet_source
 
 
 def test_the_code_paths_name_the_fleet_capability_that_feeds_them() -> None:

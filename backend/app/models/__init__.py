@@ -127,6 +127,7 @@ import app.models.quota
 import app.models.relay
 import app.models.report
 import app.models.roi
+import app.models.role
 import app.models.runner
 import app.models.sandbox_copy
 import app.models.sandbox_workspace
