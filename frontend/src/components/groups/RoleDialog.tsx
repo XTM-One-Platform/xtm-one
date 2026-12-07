@@ -99,6 +99,7 @@ export function RoleDialog({ role, open, onOpenChange }: { role: Role | null; op
           >
             <Input
               id="role-name"
+              aria-label={t_i18n("Name")}
               aria-required
               autoFocus
               value={form.name}

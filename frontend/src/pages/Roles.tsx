@@ -7,7 +7,7 @@
  * Administrators only (`GET /roles`); the server enforces every capability.
  */
 import { useState } from "react";
-import { Plus } from "lucide-react";
+import { Icon } from "@filigran/design-system";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm-dialog";
@@ -15,7 +15,7 @@ import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
 import { useToast } from "@/components/ui/toast";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { NavFamilyHeader } from "@/components/layout/NavFamilyHeader";
-import { RoleDialog } from "@/components/roles/RoleDialog";
+import { RoleDialog } from "@/components/groups/RoleDialog";
 import { useGroups } from "@/hooks/api/useGroupApi";
 import { useDeleteRole, useRoles, useSetDefaultRole } from "@/hooks/api/useRoleApi";
 import { useFormatter } from "@/i18n";
@@ -140,7 +140,7 @@ export default function Roles() {
         )}
         actions={
           <Button className="gap-1.5" onClick={() => openDialog(null)}>
-            <Plus className="h-4 w-4" /> {t_i18n("New role")}
+            <Icon name="plus" size={16} aria-hidden /> {t_i18n("New role")}
           </Button>
         }
       />
@@ -151,7 +151,19 @@ export default function Roles() {
         rowKey={(r) => r.id}
         onRowClick={(r) => openDialog(r)}
         defaultSort={DEFAULT_SORT}
+        searchFields={(r) => [r.name, r.description, groupsText(r)]}
         searchPlaceholder={t_i18n("Search roles")}
+        filters={[
+          {
+            key: "kind",
+            label: "Kind",
+            options: [
+              { value: "builtin", label: t_i18n("Built-in") },
+              { value: "custom", label: t_i18n("Custom") },
+            ],
+            values: (r) => [r.builtin_key ? "builtin" : "custom"],
+          },
+        ]}
         exportName="roles"
         isLoading={isLoading}
         isError={isError}
