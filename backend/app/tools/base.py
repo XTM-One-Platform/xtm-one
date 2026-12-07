@@ -841,6 +841,10 @@ _FALLBACK_STATEMENT_RE = re.compile(r"returned http \d{3} while trying to [^\n]*
 # An OpenCTI GraphQL error quotes the server's messages after this lead-in; a
 # platform hint may trail them as " — <auth phrase>: ..." (``_permission_hint``).
 _GRAPHQL_ERROR_LEAD_RE = re.compile(r"^graphql (?:upload )?error in '[^'\n]*':\s*")
+# A short "<Section>: " label a provider puts before that GraphQL error
+# ("Data completeness: GraphQL error in '...': ...", #4134): the label is not
+# the statement, the GraphQL error after it is.
+_LABELLED_GRAPHQL_ERROR_RE = re.compile(r"^[\w .()/-]{1,40}:\s*(?=graphql (?:upload )?error in ')", re.IGNORECASE)
 _HINT_SEPARATOR = " \u2014 "
 # A provider's own GraphQL lead-in ("Error: GitHub GraphQL error: ...",
 # "Error: Tanium GraphQL error: [...]") says only that the query failed; the
@@ -962,7 +966,8 @@ def is_auth_failure_result(content: str) -> bool:
     like a failure statement opening the line: its first paragraph must state
     the failure itself, or be one short line carrying the 401 status.  A
     provider's GraphQL error counts only when a server message it quotes
-    states the failure.  A result that merely contains the words is data.
+    states the failure, also behind a short ``"<Section>: "`` label (#4134).
+    A result that merely contains the words is data.
     Used for the ``is_error`` stamp (via :func:`is_error_shaped_result`) and
     by the agent loop to choose the auth cooldown for a failed call; any
     other caller that classifies rendered tool messages as a whole should use
@@ -985,7 +990,13 @@ def is_auth_failure_result(content: str) -> bool:
         return len(message) <= _AUTH_MESSAGE_MAX_CHARS and bool(
             _HTTP_401_RE.search(message.lower())
         )
-    return _states_auth_failure(stripped) or _auth_json_message(stripped)
+    if _states_auth_failure(stripped) or _auth_json_message(stripped):
+        return True
+    labelled = _LABELLED_GRAPHQL_ERROR_RE.match(stripped)
+    if labelled:
+        # Read the GraphQL error after the label as if it opened the result.
+        return _states_auth_failure(stripped[labelled.end() :])
+    return False
 
 
 def is_error_shaped_result(content: str) -> bool:

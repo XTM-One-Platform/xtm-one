@@ -394,6 +394,10 @@ and `asset_groups` into row writes (`apply_profile_lists`). Row API, administrat
   optional): the record; 409 on a stale `If-Match`, 422 when a hand write changes a field a sync owns (#1367).
 - `DELETE /api/v1/organization-context/assets/records/{id}` (`If-Match` optional): 204.
 - `POST /api/v1/organization-context/assets/bulk-delete` `{ids}` (at most 1,000): `{removed}`.
+- `POST /api/v1/organization-context/assets/bulk-update` `{ids, patch}` (at most 1,000, #4129): the same fields set
+  on every record in one write (one lock, one cluster refresh): `{written, refused: [{id, reason}], records}`; a
+  record whose sync owns a field of the patch is refused alone, the others are written. `owner` is a local field
+  (`DEFAULT_LOCAL_FIELDS`): the owner a person sets on a synced record is the asset's owner.
 - `POST /api/v1/organization-context/assets/records/batch` `{rows}` (at most 10,000, matched on
   `(source, external_id)`): `{created, updated, removed, unchanged}`; a row equal to its record is not written.
 - `POST`, `PATCH /{id}`, `DELETE /{id}` on `/api/v1/organization-context/asset-groups`: the same for groups; a
@@ -568,6 +572,15 @@ at the end of every rebuild:
 code repository) and names its `software_version_id`; one store, no copy. A synced software nothing installs any
 more is removed with its versions; a manual one stays. A store built before this change is linked by the next
 read (`ensure_built` finds an installation without a version and rebuilds once).
+
+**The upgrade rebuild never runs in a read (#4138).** When `ensure_built` finds a store an older release built
+(`needs_upgrade_rebuild`: an installation with no version, a mixed ecosystem record, an unfolded publisher), it
+schedules `schedule_upgrade_rebuild` and answers at once: the read serves what the store holds. The background
+task runs once per organization and process, in its own session, takes the organization lock with
+`pg_try_advisory_xact_lock` (held: another writer is at work, the next read retries), reads the probes again
+under the lock, rebuilds with a statement timeout of its own and commits, so a read never waits on the lock
+behind a whole-organization rebuild and a read that never commits can no longer roll it back.
+`rebuild_if_needed` runs the same rebuild in the caller's transaction (tests, maintenance).
 
 Reads (any signed-in user):
 

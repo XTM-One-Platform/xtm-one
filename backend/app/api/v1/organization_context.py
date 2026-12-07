@@ -1389,6 +1389,13 @@ class AssetRecordBulkDeleteRequest(BaseModel):
     ids: list[uuid.UUID] = Field(min_length=1, max_length=1000)
 
 
+class AssetRecordBulkUpdateRequest(BaseModel):
+    """The same fields set on several records in one write (#4129)."""
+
+    ids: list[uuid.UUID] = Field(min_length=1, max_length=1000)
+    patch: dict[str, Any] = Field(min_length=1)
+
+
 class AssetGroupRequest(BaseModel):
     model_config = {"extra": "allow"}
 
@@ -1545,6 +1552,41 @@ async def delete_asset_record(
     await _audit_rows(db, admin, "delete", record_id, "asset", f"Asset {name} deleted", {})
     await db.commit()
     return Response(status_code=204)
+
+
+@router.post("/assets/bulk-update")
+async def bulk_update_asset_records(
+    body: AssetRecordBulkUpdateRequest,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Set the same fields on up to 1,000 asset records in one write (administrators, audited, #4129).
+
+    One lock and one cluster refresh for the whole selection; a record that refuses the change (a field its sync
+    sends) is answered in ``refused`` with its reason, the others are written.
+    """
+    from app.services import organization_asset_records as records
+
+    org = await _write_org(db)
+    try:
+        written, refused = await records.update_records(
+            db, org, body.ids, body.patch, origin="form", actor=_actor(admin)
+        )
+    except records.RecordError as exc:
+        await db.rollback()
+        raise _record_http_error(exc) from None
+    if written:
+        await _audit_rows(
+            db,
+            admin,
+            "update",
+            None,
+            "assets",
+            f"{len(written)} assets changed: " + ", ".join(sorted(body.patch)),
+            {"ids": [str(r.id) for r in written]},
+        )
+    await db.commit()
+    return {"written": len(written), "refused": refused, "records": [records.record_out(r) for r in written]}
 
 
 @router.post("/assets/bulk-delete")

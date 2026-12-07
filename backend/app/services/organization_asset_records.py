@@ -282,6 +282,23 @@ async def _lock(db: AsyncSession, organization_id: uuid.UUID) -> None:
     )
 
 
+async def lock_organization(db: AsyncSession, organization_id: uuid.UUID) -> None:
+    """Take the organization's write lock for the transaction of *db*, waiting for it."""
+    await _lock(db, organization_id)
+
+
+async def try_lock_organization(db: AsyncSession, organization_id: uuid.UUID) -> bool:
+    """Take the organization's write lock for the transaction of *db* if it is free; never wait (#4138)."""
+    return bool(
+        (
+            await db.execute(
+                text("SELECT pg_try_advisory_xact_lock(hashtext(:k))"),
+                {"k": f"organization_assets:{organization_id}"},
+            )
+        ).scalar()
+    )
+
+
 async def is_imported(db: AsyncSession, organization_id: uuid.UUID) -> bool:
     return (
         await db.execute(
@@ -939,6 +956,76 @@ async def update_record(
     _log(db, organization_id, "record", record.id, "update", origin=origin, actor=actor, before=old, after=new)
     await refresh_clusters(db, organization_id, [record.id])
     return record
+
+
+async def update_records(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    record_ids: Sequence[uuid.UUID],
+    changes: Mapping[str, Any],
+    *,
+    origin: str,
+    actor: str,
+) -> tuple[list[OrganizationAssetRecord], list[dict[str, str]]]:
+    """Set the same *changes* on several records in one write (#4129): one lock, one cluster refresh.
+
+    The bulk form of :func:`update_record`: a record that refuses the change (a field its sync sends, an unknown
+    group, a bad value) is reported with its reason and the others are written. An id of another organization is
+    reported as not found. Answers the records written (changed or already holding the value) and the refusals.
+    """
+    if len(record_ids) > MAX_BATCH:
+        raise RecordError(f"at most {MAX_BATCH} records per call")
+    await ensure_records(db, organization_id)
+    await _lock(db, organization_id)
+    wanted = list(dict.fromkeys(record_ids))
+    found: dict[uuid.UUID, OrganizationAssetRecord] = {}
+    for start in range(0, len(wanted), IN_CHUNK):
+        chunk = wanted[start : start + IN_CHUNK]
+        rows = await db.execute(
+            select(OrganizationAssetRecord).where(
+                OrganizationAssetRecord.organization_id == organization_id,
+                OrganizationAssetRecord.id.in_(chunk),
+            )
+        )
+        found.update({r.id: r for r in rows.scalars().all()})
+    patch = {k: v for k, v in changes.items() if k not in ("source", "external_id", "id")}
+    written: list[OrganizationAssetRecord] = []
+    changed: list[OrganizationAssetRecord] = []
+    refused: list[dict[str, str]] = []
+    diffs: list[tuple[uuid.UUID, dict[str, Any], dict[str, Any]]] = []
+    for record_id in wanted:
+        record = found.get(record_id)
+        if record is None:
+            refused.append({"id": str(record_id), "reason": "asset record not found"})
+            continue
+        before = record_row(record)
+        try:
+            value = validate_asset({**before, **patch})
+            if _is_hand(origin):
+                locked = _synced_change(record, value)
+                if locked:
+                    raise RecordError(
+                        f"'{record.name}' is kept in sync from {record.source}; {', '.join(locked)} cannot be changed by hand"
+                    )
+                await _check_group(db, organization_id, value)
+        except RecordError as exc:
+            refused.append({"id": str(record_id), "reason": str(exc)})
+            continue
+        written.append(record)
+        if value == before:
+            continue
+        _apply(record, value, actor)
+        changed.append(record)
+        old, new = _diff(before, value)
+        diffs.append((record.id, old, new))
+    if changed:
+        await db.flush()
+        await _write_identifiers(db, organization_id, changed)
+        await _write_memberships(db, organization_id, changed)
+        for record_id, old, new in diffs:
+            _log(db, organization_id, "record", record_id, "update", origin=origin, actor=actor, before=old, after=new)
+        await refresh_clusters(db, organization_id, [r.id for r in changed])
+    return written, refused
 
 
 def _apply(record: OrganizationAssetRecord, value: Mapping[str, Any], actor: str) -> None:

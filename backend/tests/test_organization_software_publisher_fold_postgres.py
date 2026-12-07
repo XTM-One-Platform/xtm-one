@@ -118,7 +118,7 @@ async def test_twins_stored_before_the_fold_merge_once_into_the_record_of_the_kn
         )
         await session.commit()
         assert await sw.has_unfolded_publisher_record(session, org)
-        await store.ensure_built(session, org)
+        assert await store.rebuild_if_needed(session, org)
         await session.commit()
         left = (
             (
@@ -134,3 +134,80 @@ async def test_twins_stored_before_the_fold_merge_once_into_the_record_of_the_kn
     assert [(s.id, s.vendor_key) for s in left] == [(kept.id, "google")]
     assert not probe_after
     assert detail is not None and detail["asset_count"] == 6
+
+
+async def _stale_store(session: AsyncSession) -> uuid.UUID:
+    """An organization whose store an older release built: one record keyed by a raw publisher."""
+    org = await _setup(session, ROWS)
+    kept = (
+        await session.execute(select(OrganizationSoftware).where(OrganizationSoftware.product_key == "google chrome"))
+    ).scalar_one()
+    kept.vendor_key = "google llc"
+    await session.commit()
+    return org
+
+
+async def test_a_read_of_a_stale_store_never_rebuilds_in_its_own_transaction(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#4138: a read schedules the upgrade rebuild and answers at once; it never deletes the assets itself."""
+    scheduled: list[uuid.UUID] = []
+    monkeypatch.setattr(store, "schedule_upgrade_rebuild", scheduled.append)
+    async with _database() as sessions:
+        async with sessions() as session:
+            org = await _stale_store(session)
+            asset_ids = set((await session.execute(select(store.OrganizationAsset.id))).scalars())
+        async with sessions() as session:
+            assert await store.ensure_built(session, org) == org
+            page = await store.list_assets(session, org)
+            running = await query.find_assets_running(session, org, product="Google Chrome", limit=50)
+            same_ids = set((await session.execute(select(store.OrganizationAsset.id))).scalars())
+            assert session.in_transaction()
+            await session.rollback()
+    assert scheduled == [org]
+    assert page.total == len(asset_ids) and same_ids == asset_ids
+    assert running["total"] == 6
+
+
+async def test_a_read_answers_while_another_writer_holds_the_organization_lock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#4138: a rebuild running under the organization lock no longer makes a read wait for the lock."""
+    from sqlalchemy import text
+
+    from app.services import organization_asset_records as records
+
+    monkeypatch.setattr(store, "schedule_upgrade_rebuild", lambda org: None)
+    async with _database() as sessions:
+        async with sessions() as session:
+            org = await _stale_store(session)
+        async with sessions() as holder, sessions() as reader:
+            await records.lock_organization(holder, org)
+            await reader.execute(text("SET LOCAL statement_timeout = '2s'"))
+            assert await store.ensure_built(reader, org) == org
+            asset = (await store.list_assets(reader, org)).items[0]
+            detail = await store.get_asset(reader, org, uuid.UUID(asset["id"]))
+            # The background rebuild does not wait either: the lock is held, it leaves it to the holder.
+            assert not await store.rebuild_if_needed(reader, org, wait=False)
+            await holder.rollback()
+    assert detail is not None
+
+
+async def test_the_background_rebuild_commits_once_and_clears_every_probe(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#4138: the scheduled rebuild runs in its own committed session; the next read finds nothing to do."""
+    import app.core.database as database
+
+    async with _database() as sessions:
+        async with sessions() as session:
+            org = await _stale_store(session)
+        monkeypatch.setattr(database, "async_session", sessions)
+        task = store.schedule_upgrade_rebuild(org)
+        assert task is not None and store.schedule_upgrade_rebuild(org) is task
+        await task
+        async with sessions() as session:
+            assert not await store.needs_upgrade_rebuild(session, org)
+            assert not await store.rebuild_if_needed(session, org)
+            keys = (
+                await session.execute(
+                    select(OrganizationSoftware.vendor_key).where(OrganizationSoftware.product_key == "google chrome")
+                )
+            ).scalars()
+            assert list(keys) == ["google"]
