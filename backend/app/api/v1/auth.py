@@ -21,7 +21,7 @@ from app.api.deps import (
 )
 from app.api.v1.helpers import get_user_group_ids
 from app.core.config import settings
-from app.core.database import get_db
+from app.core.database import async_session, get_db
 from app.core.feature_flags import is_feature_enabled, resolve_enabled_feature_flags
 from app.core.rate_limit import enforce_rate_limit
 from app.core.security import (
@@ -835,11 +835,13 @@ async def register_with_invitation(
     return RegisterWithInvitationResponse(access_token=token, redirect_url=redirect_url)
 
 
-async def _dispatch_password_reset(user_id: uuid.UUID, email: str) -> None:
+async def _dispatch_password_reset(user_id: uuid.UUID, email: str, *, sso_only: bool = False) -> None:
     """Create a reset token and email the link (runs in the background).
 
     Done off the request path so the ``forgot-password`` response time does not
-    depend on whether the account exists (no timing-based enumeration).
+    depend on whether the account exists (no timing-based enumeration), nor on
+    how it signs in: whether an ``sso_only`` account's password is its identity
+    provider's (``password_is_idp_managed``) is decided here too.
 
     Refuses to mint a Redis token when SMTP is unconfigured AND we're not
     running in debug mode: in that combination the link can never be
@@ -853,6 +855,16 @@ async def _dispatch_password_reset(user_id: uuid.UUID, email: str) -> None:
     """
     from app.services.email import is_email_configured, password_reset_email
     from app.services.email import send_email as _send_email
+
+    if sso_only:
+        try:
+            async with async_session() as db:
+                user = await db.get(User, user_id)
+                if user is None or await password_is_idp_managed(db, user):
+                    return
+        except Exception as exc:
+            logger.warning("Password reset not sent: cannot read the license: %s", format_exception_message(exc))
+            return
 
     if not is_email_configured() and not settings.debug:
         logger.warning(
@@ -917,9 +929,9 @@ async def forgot_password(
         select(User).where(func.lower(User.email) == body.email.strip().lower())
     )
     user = result.scalar_one_or_none()
-    # SSO-only users cannot reset password — auth is managed by their IdP.
-    if user is not None and user.is_active and not await password_is_idp_managed(db, user):
-        background.add_task(_dispatch_password_reset, user.id, user.email)
+    if user is not None and user.is_active:
+        sso_only = bool(user.sso_provider) and not user.hashed_password
+        background.add_task(_dispatch_password_reset, user.id, user.email, sso_only=sso_only)
 
     return {
         "status": "ok",

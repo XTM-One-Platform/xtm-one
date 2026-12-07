@@ -222,3 +222,64 @@ async def test_a_licence_that_cannot_be_read_costs_the_sso_checks_only(monkeypat
 
     monkeypatch.setattr("app.api.v1.platform.is_agentic_ai_licensed", _fails)
     assert await security_audit._load_sso_row(_Savepoints(_row())) is security_audit.UNREADABLE_ROW  # type: ignore[arg-type]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("provider", "password", "sso_only"), [("oidc", None, True), ("oidc", "hash", False), (None, "hash", False)])
+async def test_forgot_password_answers_alike_however_the_account_signs_in(monkeypatch, provider, password, sso_only):
+    """The licence is read in the background task, never on the request path."""
+
+    async def _unread(_db):
+        raise AssertionError("the request path read the licence")
+
+    async def _no_rate_limit(*_a, **_kw):
+        return None
+
+    monkeypatch.setattr("app.api.v1.platform.is_agentic_ai_licensed", _unread)
+    monkeypatch.setattr(auth, "enforce_rate_limit", _no_rate_limit)
+    user = SimpleNamespace(id="u1", email="a@example.com", is_active=True, sso_provider=provider, hashed_password=password)
+    tasks: list[tuple] = []
+    background = SimpleNamespace(add_task=lambda *args, **kwargs: tasks.append((args, kwargs)))
+
+    answer = await auth.forgot_password(
+        body=auth.ForgotPasswordRequest(email="a@example.com"),
+        request=SimpleNamespace(client=SimpleNamespace(host="127.0.0.1"), headers={}),
+        background=background,
+        db=_Db(user),
+    )
+
+    assert answer["status"] == "ok"
+    assert tasks == [((auth._dispatch_password_reset, "u1", "a@example.com"), {"sso_only": sso_only})]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("licensed", "sent"), [(True, False), (False, True)])
+async def test_the_reset_task_sends_no_link_to_an_identity_provider_account(monkeypatch, licensed, sent):
+    _licence(monkeypatch, licensed)
+    user = SimpleNamespace(sso_provider="oidc", hashed_password=None)
+
+    class _Session:
+        async def __aenter__(self):
+            return SimpleNamespace(get=self._get)
+
+        async def __aexit__(self, *_exc):
+            return False
+
+        @staticmethod
+        async def _get(_model, _id):
+            return user
+
+    minted: list[str] = []
+
+    async def _create(**kwargs):
+        minted.append(kwargs["email"])
+        return "token", None
+
+    monkeypatch.setattr(auth, "async_session", _Session)
+    monkeypatch.setattr(auth.token_store, "create_password_reset", _create)
+    monkeypatch.setattr("app.services.email.is_email_configured", lambda: False)
+    monkeypatch.setattr(auth.settings, "debug", True)
+
+    await auth._dispatch_password_reset("u1", "a@example.com", sso_only=True)  # type: ignore[arg-type]
+
+    assert (minted == ["a@example.com"]) is sent
