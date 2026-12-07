@@ -734,11 +734,12 @@ function readAhead(source, first) {
     if (source.active || !video.paused) return;
     if (!source.seeked || Math.abs(video.currentTime - first) > 0.02) { video.currentTime = first; source.seeked = true; }
   };
-  // A take whose first seconds came with its metadata (the head of the file) is still primed: skipped, it was never
-  // seeked and decoded no frame either.
+  // A take that already holds its first seconds (the head of the file came with its metadata) is primed only while
+  // the transport stands: playing, a seek sent to it right before its scene dropped its readyState and the load
+  // gate held the clock at the boundary (#3507, E2E player-plays boundaryHolds, waits false, after #4109).
   source.want = (turn) => {
     if (source.active) return false;
-    if (buffers(video, first, first + PRIME_S)) { source.prime(); return false; }
+    if (buffers(video, first, first + PRIME_S)) { if (!S.playing) source.prime(); return false; }
     if (!turn) return false;
     if (video.preload !== 'auto') video.preload = 'auto';
     source.prime();
