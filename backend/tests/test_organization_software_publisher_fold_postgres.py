@@ -81,7 +81,9 @@ async def test_one_product_two_vendors_is_one_software_and_every_read_counts_it_
     assert chrome["asset_count"] == running["total"] == 6
     assert {v["version"]: v["asset_count"] for v in chrome["versions"]} == {"131.0": 4, "159.0": 2}
     assert found["items"][0]["name"] == "Google Chrome"
-    assert [i["name"] for i in found["items"][1:3]] == ["@types/chrome", "com.android.chrome"]
+    # Same tier (contains) and one asset each: the tie falls to name_key, whose order is the
+    # database collation's ('@' is ignored by a linguistic collation), so only membership is asserted.
+    assert {i["name"] for i in found["items"][1:3]} == {"@types/chrome", "com.android.chrome"}
     # Two publishers sharing a product name stay two software, answered as candidates.
     assert agents is not None and agents["ambiguous"] is True
     assert sorted(c["name"] for c in agents["candidates"]) == ["Acme Corp Agent", "Globex Agent"]
