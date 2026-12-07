@@ -52,7 +52,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import ColumnElement, and_, or_, select
+from sqlalchemy import ColumnElement, and_, false, func, not_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import safe_uuid
@@ -204,29 +204,80 @@ def lent_integration_ids(agent: Any) -> set[str]:
     return bound - withheld_integration_ids(agent)
 
 
-async def agent_lends_everything_it_binds(db: AsyncSession, agent: Any) -> bool:
-    """Whether every integration *agent* binds reaches the people it is shared
-    with as its owner's work uses it: its owner withholds none
-    (:func:`withheld_integration_ids`), it binds none per user
-    (``integration_template_bindings`` resolve each person's own account) and
-    none of the integrations it binds is ``per_user``. Only then may its
-    owner's assignment runs write the memory every user of the agent reads:
-    otherwise they read what its users cannot reach, and keep the owner's own
-    lane (``assignment_engine.trigger_assignment``)."""
-    if withheld_integration_ids(agent) or getattr(agent, "integration_template_bindings", None):
+async def run_uses_only_what_the_agent_lends(db: AsyncSession, agent: Any, assignment: Any = None) -> bool:
+    """Whether a run of *agent* acting as its owner reads only what every
+    person the agent is shared with reaches through it. Only then may the
+    owner's runs write the memory every user of the agent reads: otherwise
+    they read what its users cannot reach, and keep the owner's own lane
+    (``assignment_engine.trigger_assignment``, ``assignment_engine.run_memory_lane``).
+
+    Judged on what the run uses (``assignment_engine.resolve_run_integration_bindings``
+    and its MCP servers): the integration bindings of *assignment*, else the
+    agent's; the integration its integration-event trigger reads
+    (``trigger_integration_access.trigger_integration_id``); its MCP servers
+    (the assignment's ``tool_sources``, else the agent's). Each integration
+    must reach them by the rule run-time lending follows
+    (``integration_tools.shadow_invisible_bindings``): lent by the agent
+    (:func:`lent_integration_ids`) and still its owner's own row, or in the
+    tier every user gets without a grant (``helpers.company_wide_visible_filter``);
+    and never ``per_user``. A
+    binding resolved per person (``integration_template_bindings``) and a
+    ``per_user`` MCP server carry the owner's own account: never lent.
+    """
+    if getattr(agent, "integration_template_bindings", None):
         return False
-    bound = canonical_integration_ids(flatten_binding_ids(getattr(agent, "integration_bindings", None)))
-    if not bound:
+    bindings = getattr(assignment, "integration_bindings", None) if assignment is not None else None
+    if bindings is None:
+        bindings = getattr(agent, "integration_bindings", None)
+    used = canonical_integration_ids(flatten_binding_ids(bindings))
+    if assignment is not None and getattr(assignment, "trigger_type", None) == "integration_event":
+        from app.services.trigger_integration_access import trigger_integration_id
+
+        used |= canonical_integration_ids([trigger_integration_id(getattr(assignment, "trigger_config", None), agent)])
+    if used:
+        lent = [uuid.UUID(i) for i in lent_integration_ids(agent)]
+        owner = normalize_acting_user_id(getattr(agent, "user_id", None))
+        from app.api.v1.helpers import company_wide_visible_filter
+
+        reaches_everyone = or_(
+            # The tier every user gets without a grant.
+            company_wide_visible_filter(Integration),
+            and_(Integration.id.in_(lent), Integration.user_id == owner) if owner is not None and lent else false(),
+        )
+        unlent = await db.scalar(
+            select(Integration.id)
+            .where(
+                Integration.id.in_([uuid.UUID(i) for i in used]),
+                # A NULL (an ownerless row) counts as not reaching them.
+                or_(
+                    Integration.credential_mode == PER_USER_CREDENTIAL_MODE,
+                    not_(func.coalesce(reaches_everyone, false())),
+                ),
+            )
+            .limit(1)
+        )
+        if unlent is not None:
+            return False
+    servers = canonical_integration_ids(
+        (getattr(assignment, "tool_sources", None) if assignment is not None else None)
+        or getattr(agent, "mcp_server_ids", None)
+        or []
+    )
+    if not servers:
         return True
-    per_user = await db.scalar(
-        select(Integration.id)
+    from app.models.mcp_server import MCPServer
+    from app.services.mcp_user_credentials import per_user_server_clause
+
+    per_user_server = await db.scalar(
+        select(MCPServer.id)
         .where(
-            Integration.id.in_([uuid.UUID(i) for i in bound]),
-            Integration.credential_mode == PER_USER_CREDENTIAL_MODE,
+            MCPServer.id.in_([uuid.UUID(i) for i in servers]),
+            MCPServer.enabled.is_(True),
+            per_user_server_clause(),
         )
         .limit(1)
     )
-    return per_user is None
+    return per_user_server is None
 
 
 async def shared_agent_personal_integrations(db: AsyncSession, agent: Any) -> list[dict[str, Any]]:

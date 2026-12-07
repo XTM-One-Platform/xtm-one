@@ -1992,6 +1992,11 @@ async def run_agent_chat(
     reasoning_effort_override: str | None = None,
     guardrails_override: str | None = None,
     memory_overrides: dict[str, bool] | None = None,
+    # This turn, and every consult or transfer it hands on, reads and writes
+    # no memory: a consult or transfer of an assignment run on the agent-level
+    # lane (``assignment_engine``), which acts as the run's person and would
+    # otherwise bring that person's own memory into what the pool keeps.
+    without_memory: bool = False,
     # Flow-run coordination scope: a key namespace for the shared-state
     # tools (isolates a run's/flow's state), and extra work-item peers (the
     # agents wired to the same Work items node become assignable teammates).
@@ -3207,7 +3212,7 @@ async def run_agent_chat(
         _mo = memory_overrides if isinstance(memory_overrides, dict) else {}
 
         def _mem_flag(key: str, own: bool) -> bool:
-            return bool(_mo.get(key, own)) and not _evaluation_chain
+            return bool(_mo.get(key, own)) and not _evaluation_chain and not without_memory
 
         _mem_short_term = _mem_flag("short_term", agent.memory_short_term_enabled)
         _mem_medium_term = _mem_flag("medium_term", agent.memory_medium_term_enabled)
@@ -6423,6 +6428,7 @@ async def run_agent_chat(
                                 # Parent request already metered — do not
                                 # double-count the nested consult (OBS-3).
                                 meter_quota=False,
+                                without_memory=without_memory,
                                 evaluation_chain=_evaluation_chain,
                                 # The consulted turn follows the evaluation's
                                 # prompt guard setting.
@@ -9246,6 +9252,7 @@ async def run_agent_chat(
                         # Parent request already metered — do not
                         # double-count the nested transfer (OBS-3).
                         meter_quota=False,
+                        without_memory=without_memory,
                         evaluation_chain=_evaluation_chain,
                         # The transferred turn follows the evaluation's
                         # prompt guard setting.

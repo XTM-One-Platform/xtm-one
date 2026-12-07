@@ -798,11 +798,17 @@ async def _create_run(db, item, *, now: datetime, extra_context: dict | None = N
     restarts carries its prompt and re-queue count there. The caller
     commits.
     """
+    from app.services.assignment_engine import PRIVATE_MEMORY_LANE_CONTEXT, work_item_carries_private_work
     from app.services.audit import log_system_audit
     from app.services.orchestration_engine import create_execution
 
     due = _DueItem(item.id, item.owner_agent_id, item.user_id, item.action_mode, item.due_at, item.title, item.payload)
     requeued = bool(extra_context and extra_context.get(OWNER_PROMPT_KEY))
+    # An item private work scheduled keeps its run, and what that run
+    # starts, in a person's lane.
+    private_lane = (
+        {PRIVATE_MEMORY_LANE_CONTEXT: True} if await work_item_carries_private_work(db, due.id) else {}
+    )
     run = AssignmentRun(
         assignment_id=None,
         agent_id=due.owner_agent_id,
@@ -819,6 +825,7 @@ async def _create_run(db, item, *, now: datetime, extra_context: dict | None = N
             "mode": due.action_mode,
             "title": due.title[:300],
             "due_at": due.due_at.isoformat() if due.due_at else None,
+            **private_lane,
             **(extra_context or {}),
         },
         messages=[

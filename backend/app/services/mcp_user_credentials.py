@@ -26,7 +26,7 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from sqlalchemy import delete, select
+from sqlalchemy import ColumnElement, and_, delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import safe_uuid
@@ -46,6 +46,11 @@ MCPTokenHolder = MCPServer | MCPServerUserCredential
 def is_per_user(server: Any) -> bool:
     """Whether *server* is an OAuth server whose people each connect their own account."""
     return getattr(server, "auth_mode", None) == "oauth" and getattr(server, "credential_mode", SHARED) == PER_USER
+
+
+def per_user_server_clause() -> ColumnElement[bool]:
+    """:func:`is_per_user` as a SQL condition on ``MCPServer``."""
+    return and_(MCPServer.auth_mode == "oauth", MCPServer.credential_mode == PER_USER)
 
 
 def server_of(holder: MCPTokenHolder) -> MCPServer:

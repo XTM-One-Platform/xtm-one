@@ -296,6 +296,7 @@ def _ci_row(status: str) -> SimpleNamespace:
         conversation_id=None,
         origin_run_id=None,
         origin_flow_run_id=None,
+        carries_private_work=False,
     )
 
 

@@ -1296,16 +1296,16 @@ async def run_memory_lane(
 ) -> str | None:
     """The agent-memory lane *run* reads and writes when it executes: its lane
     (``_run_memory_lane``), narrowed to the owner's own when the run acts as
-    the owner of an agent that lends less than it binds
-    (``integration_credentials.agent_lends_everything_it_binds``). Judged
-    again at execution, whatever path created the run (a queued delivery, a
-    delayed run whose agent changed since), so it only ever narrows."""
+    the owner and uses what the agent does not lend to the people it is
+    shared with (``integration_credentials.run_uses_only_what_the_agent_lends``).
+    Judged again at execution, whatever path created the run (a queued
+    delivery, a delayed run whose agent changed since), so it only ever narrows."""
     lane = _run_memory_lane(run, agent, assignment)
     if lane is not None or run.user_id is None or str(run.user_id) != str(agent.user_id):
         return lane
-    from app.services.integration_credentials import agent_lends_everything_it_binds
+    from app.services.integration_credentials import run_uses_only_what_the_agent_lends
 
-    return None if await agent_lends_everything_it_binds(db, agent) else str(run.user_id)
+    return None if await run_uses_only_what_the_agent_lends(db, agent, assignment) else str(run.user_id)
 
 
 async def _memory_lane_is_private(db: AsyncSession, run: AssignmentRun) -> bool:
@@ -1361,7 +1361,7 @@ async def work_item_carries_private_work(db: AsyncSession, work_item_id: str | _
     item = await db.get(WorkItem, wid) if wid else None
     if item is None:
         return False
-    if getattr(item, "carries_private_work", False):
+    if item.carries_private_work:
         return True
     return await carried_work_is_private(
         db, run_id=item.origin_run_id, conversation_id=item.conversation_id, flow_run_id=item.origin_flow_run_id
@@ -1370,12 +1370,31 @@ async def work_item_carries_private_work(db: AsyncSession, work_item_id: str | _
 
 async def event_private_lane_context(db: AsyncSession, payload: Mapping[str, Any]) -> dict[str, bool]:
     """The mark a platform event's run or flow run takes when the event is
-    about a work item private work wrote (``work_item_carries_private_work``):
-    its ``work_item_id``, or any of its ``work_item_ids``."""
+    about private work: a run that reads a person's lane (its ``run_id`` or
+    ``parent_run_id``, ``carried_work_is_private``), a background task started
+    from a conversation or such a run (its ``task_id``), or a work item
+    private work wrote (its ``work_item_id``, or any of its ``work_item_ids``,
+    ``work_item_carries_private_work``)."""
+    private = {PRIVATE_MEMORY_LANE_CONTEXT: True}
+    for run_id in (payload.get("run_id"), payload.get("parent_run_id")):
+        if run_id and await carried_work_is_private(db, run_id=run_id):
+            return private
+    task_id = safe_uuid(payload.get("task_id"))
+    if task_id is not None:
+        from app.models.sub_agent_task import SubAgentTask
+
+        task = await db.get(SubAgentTask, task_id)
+        metadata = task.metadata_json if task is not None and isinstance(task.metadata_json, dict) else {}
+        if task is not None and await carried_work_is_private(
+            db,
+            run_id=metadata.get("parent_run_id") or metadata.get("assignment_run_id"),
+            conversation_id=task.conversation_id,
+        ):
+            return private
     ids = [payload.get("work_item_id"), *(payload.get("work_item_ids") or [])]
     for item_id in ids:
         if item_id and await work_item_carries_private_work(db, item_id):
-            return {PRIVATE_MEMORY_LANE_CONTEXT: True}
+            return private
     return {}
 
 
@@ -6932,9 +6951,11 @@ async def execute_assignment_run(
                     build_memory_store_tool,
                 )
 
+                # Searches the run's lane: on the agent-level lane, the pool
+                # alone, never its person's own entries.
                 mem_search_defs, mem_search_exec = build_memory_search_tool(
                     str(agent.id),
-                    str(run.user_id) if run.user_id else "",
+                    _run_lane or "",
                 )
                 composite.add_tools(mem_search_defs, mem_search_exec)
                 mem_store_defs, mem_store_exec = build_memory_store_tool(
@@ -7824,6 +7845,9 @@ async def execute_assignment_run(
                                                 # metered — do not double-count
                                                 # the nested consult (OBS-3).
                                                 meter_quota=False,
+                                                # On the agent-level lane, no
+                                                # person's memory reaches it.
+                                                without_memory=_run_lane is None,
                                                 # An emergency stop on the
                                                 # parent reaches the consulted
                                                 # agent's loop too.
@@ -8051,6 +8075,9 @@ async def execute_assignment_run(
                                             # metered — do not double-count
                                             # the nested transfer (OBS-3).
                                             meter_quota=False,
+                                            # On the agent-level lane, no
+                                            # person's memory reaches it.
+                                            without_memory=_run_lane is None,
                                             cancel_event=cancel_event,
                                         )
                                         _elapsed = int(
@@ -11262,17 +11289,18 @@ async def trigger_assignment(
         carries_private_lane = carries_private_lane or (
             continues_run is not None and await _memory_lane_is_private(db, continues_run)
         )
-        from app.services.integration_credentials import agent_lends_everything_it_binds
+        from app.services.integration_credentials import run_uses_only_what_the_agent_lends
 
         identity = _execution_identity(assignment, triggered_by_user_id, agent)
         if (
             not carries_private_lane
             and identity is not None
             and str(identity) == str(agent.user_id)
-            and not await agent_lends_everything_it_binds(db, agent)
+            and not await run_uses_only_what_the_agent_lends(db, agent, assignment)
         ):
-            # The owner's run reads what the agent's users cannot reach (a
-            # withheld or per-user integration): it keeps the owner's lane.
+            # The owner's run reads what the agent's users cannot reach (an
+            # integration or MCP account it does not lend them): it keeps the
+            # owner's lane.
             carries_private_lane = True
         if (
             assignment_memory_scope(

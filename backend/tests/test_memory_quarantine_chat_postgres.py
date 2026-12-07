@@ -106,11 +106,18 @@ _LLM = (SimpleNamespace(provider_name="fake"), "fake-model")
 
 
 async def _system_prompt(
-    monkeypatch, *, memory: bool, context: dict | None = None, file_context=None, agent_fields: dict | None = None
+    monkeypatch,
+    *,
+    memory: bool,
+    context: dict | None = None,
+    file_context=None,
+    agent_fields: dict | None = None,
+    turn_kwargs: dict | None = None,
 ) -> str:
     """The system prompt of one turn, memory on or off, from a channel *context* / with files if given.
 
-    *agent_fields* overrides columns of the agent the turn runs.
+    *agent_fields* overrides columns of the agent the turn runs; *turn_kwargs*
+    goes to ``run_agent_chat``.
     """
     from app.services.agent_chat import run_agent_chat
 
@@ -160,6 +167,7 @@ async def _system_prompt(
                 file_context=file_context,
                 meter_quota=False,
                 prebuilt_llm=_LLM,
+                **(turn_kwargs or {}),
             )
     prompts = [text for text in measured if isinstance(text, str) and text.startswith(_PERSONA)]
     assert len(prompts) == 1
@@ -217,3 +225,15 @@ async def test_a_chat_turn_without_memory_carries_no_block_and_no_header(monkeyp
     assert MEMORY_HEADER not in prompt
     assert "<<MEMORY-" not in prompt
     assert _memory_blocks(prompt) == []
+
+
+@pytest.mark.asyncio
+async def test_a_turn_without_memory_reads_none_of_its_persons_memory(monkeypatch):
+    """A consult or transfer of an assignment run on the agent-level lane acts
+    as the run's person (``without_memory``): with every tier on, none of
+    that person's memory reaches its prompt."""
+    prompt = await _system_prompt(monkeypatch, memory=True, turn_kwargs={"without_memory": True})
+
+    assert _memory_blocks(prompt) == []
+    for remembered in ("Prefers answers in French.", "filed OPS-12", "Best regards, Sam"):
+        assert remembered not in prompt

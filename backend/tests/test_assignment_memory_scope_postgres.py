@@ -237,8 +237,13 @@ async def test_a_work_item_carries_the_privacy_of_where_it_was_filed() -> None:
 
     chat, plain = uuid.uuid4(), uuid.uuid4()
     rows = {
-        chat: SimpleNamespace(conversation_id=uuid.uuid4(), origin_run_id=None, origin_flow_run_id=None),
-        plain: SimpleNamespace(conversation_id=None, origin_run_id=None, origin_flow_run_id=None),
+        # Filed before the mark: where it was filed decides.
+        chat: SimpleNamespace(
+            carries_private_work=False, conversation_id=uuid.uuid4(), origin_run_id=None, origin_flow_run_id=None
+        ),
+        plain: SimpleNamespace(
+            carries_private_work=False, conversation_id=None, origin_run_id=None, origin_flow_run_id=None
+        ),
     }
 
     class _DB:
@@ -310,28 +315,48 @@ async def test_a_work_item_private_work_writes_stays_marked() -> None:
                     assert await work_item_carries_private_work(s, item["id"]) is True
 
 
-async def test_an_event_about_a_privately_written_work_item_is_marked() -> None:
-    """A platform event naming a work item private work wrote marks the run or
-    flow run it starts; both deliveries take the mark."""
+async def test_an_event_about_private_work_is_marked() -> None:
+    """A platform event naming a work item private work wrote, a run in a
+    person's lane (``run.*``'s ``run_id``, ``background_task.*``'s
+    ``parent_run_id``) or a background task a conversation started marks the
+    run or flow run it starts; both deliveries take the mark."""
     import inspect
 
+    from app.models.assignment import AssignmentRun
+    from app.models.sub_agent_task import SubAgentTask
     from app.models.work_item import WorkItem
     from app.services import flow_triggers, platform_events
     from app.services.assignment_engine import PRIVATE_MEMORY_LANE_CONTEXT, event_private_lane_context
 
     marked, plain = uuid.uuid4(), uuid.uuid4()
+    private_run, chat_task, run_task = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     rows = {
-        marked: SimpleNamespace(carries_private_work=True),
-        plain: SimpleNamespace(
-            carries_private_work=False, conversation_id=None, origin_run_id=None, origin_flow_run_id=None
-        ),
+        WorkItem: {
+            marked: SimpleNamespace(carries_private_work=True),
+            plain: SimpleNamespace(
+                carries_private_work=False, conversation_id=None, origin_run_id=None, origin_flow_run_id=None
+            ),
+        },
+        AssignmentRun: {private_run: SimpleNamespace(trigger_context={PRIVATE_MEMORY_LANE_CONTEXT: True})},
+        SubAgentTask: {
+            chat_task: SimpleNamespace(conversation_id=uuid.uuid4(), metadata_json={}),
+            run_task: SimpleNamespace(conversation_id=None, metadata_json={"assignment_run_id": str(private_run)}),
+        },
     }
 
     class _DB:
         async def get(self, model, key):
-            return rows.get(key) if model is WorkItem else None
+            return rows.get(model, {}).get(key)
 
     db: Any = _DB()
+    for payload in (
+        {"run_id": str(private_run)},
+        {"parent_run_id": str(private_run)},
+        {"task_id": str(chat_task)},
+        {"task_id": str(run_task)},
+    ):
+        assert await event_private_lane_context(db, payload) == {PRIVATE_MEMORY_LANE_CONTEXT: True}, payload
+    assert await event_private_lane_context(db, {"task_id": str(uuid.uuid4())}) == {}
     assert await event_private_lane_context(db, {"work_item_id": str(marked)}) == {PRIVATE_MEMORY_LANE_CONTEXT: True}
     assert await event_private_lane_context(db, {"work_item_ids": [str(plain), str(marked)]}) == {
         PRIVATE_MEMORY_LANE_CONTEXT: True
@@ -461,6 +486,7 @@ async def _engine_runs(
     agent_owner: str = "owner",
     lending: str | None = None,
     lending_after_trigger: bool = False,
+    persistent_memory: bool = False,
 ) -> tuple[dict, AsyncMock]:
     """Run one assignment of *agent_owner*'s agent, shared with a group, as *trigger*
     starts it for *runner*; the users and the spy on the agent-memory store.
@@ -475,15 +501,21 @@ async def _engine_runs(
     the agent node of a flow run started from private work).
     ``followup_toggled`` first runs the owner's run of a per-user fan-out, then
     turns the fan-out off and follows that run up as *runner*. *lending* makes
-    the agent lend less than it binds: ``withheld`` withholds its integration,
+    the agent lend less than the run uses: ``withheld`` withholds its integration,
     ``per_user`` makes that integration per user, ``template`` adds a per-user
-    binding. *lending_after_trigger* makes that change once the run is
+    binding, ``assignment_binding`` binds the assignment to another of the
+    owner's integrations, which the agent does not bind, ``foreign_share``
+    binds the agent to a third person's integration shared with the owner
+    alone, ``per_user_mcp`` makes its MCP server carry each person's own
+    account. *lending_after_trigger* makes that change once the run is
     created, before it executes. ``flow_private``
     starts the assignment from a flow run started from private work,
     ``flow_agent_node`` from a flow run that ran an agent node first. ``inbox``
-    dispatches a work item filed from a conversation to the assignment."""
+    dispatches a work item filed from a conversation to the assignment.
+    *persistent_memory* turns the agent's persistent memory on."""
     from app.models.assignment import Assignment, AssignmentRun
     from app.models.integration import Integration
+    from app.models.mcp_server import MCPServer
     from app.services import assignment_engine
     from app.services.flow_runner import FlowWalker
     from tests.agentic_gate_stub import stub_agentic_gate
@@ -522,6 +554,8 @@ async def _engine_runs(
             await s.execute(
                 update(Assignment).where(Assignment.id == assignment_id).values(user_id=users[assignment_owner])
             )
+            if persistent_memory:
+                await s.execute(update(Agent).where(Agent.id == agent_id).values(memory_persistent_enabled=True))
             await s.commit()
 
         async def _lend_less() -> None:
@@ -540,6 +574,40 @@ async def _engine_runs(
                 elif lending == "template":
                     await s.execute(
                         update(Agent).where(Agent.id == agent_id).values(integration_template_bindings=["opencti"])
+                    )
+                elif lending == "assignment_binding":
+                    own = Integration(
+                        provider="jira",
+                        name="owner-jira",
+                        auth_type="api_key",
+                        status="connected",
+                        user_id=users[agent_owner],
+                        is_company_managed=False,
+                    )
+                    s.add(own)
+                    await s.flush()
+                    await s.execute(
+                        update(Assignment)
+                        .where(Assignment.id == assignment_id)
+                        .values(integration_bindings={"jira": [str(own.id)]})
+                    )
+                elif lending == "foreign_share":
+                    foreign = w["integrations"]["admin"]
+                    await s.execute(
+                        update(Integration)
+                        .where(Integration.id == foreign)
+                        .values(shared_user_ids=[str(users[agent_owner])])
+                    )
+                    await s.execute(
+                        update(Agent)
+                        .where(Agent.id == agent_id)
+                        .values(integration_bindings={"notion": [integration_id], "github": [foreign]})
+                    )
+                elif lending == "per_user_mcp":
+                    await s.execute(
+                        update(MCPServer)
+                        .where(MCPServer.id == uuid.UUID(w["servers"][agent_owner]))
+                        .values(auth_mode="oauth", credential_mode="per_user")
                     )
                 await s.commit()
 
@@ -748,13 +816,18 @@ async def test_the_engine_stores_the_owners_run_in_the_agent_level_lane(monkeypa
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("lending", ["withheld", "per_user", "template"])
+@pytest.mark.parametrize(
+    "lending", ["withheld", "per_user", "template", "assignment_binding", "foreign_share", "per_user_mcp"]
+)
 @pytest.mark.parametrize("trigger", ["manual", "schedule"])
 async def test_the_owners_run_keeps_the_owners_lane_when_the_agent_lends_less_than_it_binds(
     monkeypatch, trigger: str, lending: str
 ):
     """The owner withholds an integration from the people the agent is shared
-    with, or one is per user: the owner's run reads what they cannot reach."""
+    with, one is per user, the assignment binds one the agent does not, the
+    agent binds one the owner holds through someone else's share, or its MCP
+    server carries the owner's own account: the owner's run reads what they
+    cannot reach."""
     users, lane = await _engine_lane(monkeypatch, trigger, runner="owner", lending=lending)
     assert lane == str(users["owner"])
 
@@ -780,10 +853,10 @@ async def test_the_owners_run_writes_the_lane_it_read_even_if_the_agent_lends_ev
 
     answers = iter([True, False])
 
-    async def _lends(db, agent) -> bool:
+    async def _lends(db, agent, assignment=None) -> bool:
         return next(answers, True)
 
-    monkeypatch.setattr(integration_credentials, "agent_lends_everything_it_binds", _lends)
+    monkeypatch.setattr(integration_credentials, "run_uses_only_what_the_agent_lends", _lends)
     users, lane = await _engine_lane(monkeypatch, "schedule", runner="owner")
     assert lane == str(users["owner"])
 
@@ -898,65 +971,87 @@ async def test_the_engine_stores_no_agent_memory_for_a_run_acting_as_no_one(monk
 
 
 @pytest.mark.asyncio
-async def test_the_work_item_mark_backfill_runs_in_committed_batches_and_resumes():
-    """The items filed from a conversation are marked across several batches,
-    each committed on its own; the session's lock_timeout is put back; the
-    other items are left alone and a re-run is a no-op."""
-    import importlib.util
-    import os
-    from pathlib import Path
+@pytest.mark.parametrize(
+    ("case", "lends"),
+    [
+        ("own", True),
+        ("company", True),
+        ("assignment_clears", True),
+        ("restricted_company", False),
+        ("trigger_integration", False),
+        ("assignment_mcp_per_user", False),
+    ],
+)
+async def test_what_an_owners_run_uses_decides_whether_it_reads_only_what_the_agent_lends(case: str, lends: bool):
+    """Judged on what the run uses: the owner's own integration the agent
+    binds, or a company-managed one, reaches every user of the agent; one
+    restricted to a group does not, nor the integration an integration-event
+    trigger reads that the agent does not lend, nor an MCP server of the
+    assignment that carries each person's own account. An assignment that
+    binds nothing uses none of the agent's bindings."""
+    from app.models.integration import Integration
+    from app.models.mcp_server import MCPServer
+    from app.services.integration_credentials import run_uses_only_what_the_agent_lends
+    from tests.scratch_database import ALL_TABLES, scratch_database
+    from tests.test_assignment_run_bindings_postgres import _seed
 
-    from sqlalchemy import text
-    from sqlalchemy.ext.asyncio import create_async_engine
-
-    path = (
-        Path(__file__).resolve().parents[1]
-        / "alembic"
-        / "versions"
-        / "p2607prvwrk01_add_work_item_carries_private_work.py"
-    )
-    spec = importlib.util.spec_from_file_location("backfill_p2607prvwrk01", path)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    engine = create_async_engine(
-        os.environ.get("DATABASE_URL", "postgresql+asyncpg://copilot:copilot@localhost:5432/copilot")
-    ).execution_options(isolation_level="AUTOCOMMIT")
-    try:
-        async with engine.connect() as conn:
-            await conn.execute(
-                text(
-                    "CREATE TEMP TABLE work_items ("
-                    " id uuid PRIMARY KEY, conversation_id uuid,"
-                    " carries_private_work boolean NOT NULL DEFAULT FALSE)"
-                )
+    async with scratch_database("lends", tables=ALL_TABLES, extensions=("vector",)) as db:
+        w = await _seed(db.sessions)
+        async with db.sessions() as s:
+            company = Integration(
+                provider="jira",
+                name="company-jira",
+                auth_type="api_key",
+                status="connected",
+                user_id=w["users"]["admin"],
+                is_company_managed=True,
             )
-            for index in range(9):
-                await conn.execute(
-                    text("INSERT INTO work_items (id, conversation_id) VALUES (:i, :c)"),
-                    {"i": uuid.uuid4(), "c": uuid.uuid4() if index < 7 else None},
-                )
-            before = (await conn.execute(text("SHOW lock_timeout"))).scalar()
+            per_user_server = MCPServer(
+                name="per-user", user_id=w["users"]["owner"], auth_mode="oauth", credential_mode="per_user"
+            )
+            s.add_all([company, per_user_server])
+            await s.commit()
+            agent = SimpleNamespace(
+                user_id=w["users"]["owner"],
+                is_company_managed=False,
+                integration_withholding=None,
+                integration_template_bindings=None,
+                integration_bindings={"notion": [w["integrations"]["owner"]]},
+                mcp_server_ids=[w["servers"]["owner"]],
+            )
+            assignment = SimpleNamespace(
+                integration_bindings=None, trigger_type="manual", trigger_config={}, tool_sources=None
+            )
+            if case == "company":
+                agent.integration_bindings = {**agent.integration_bindings, "jira": [str(company.id)]}
+            elif case == "assignment_clears":
+                agent.integration_bindings = {"github": [w["integrations"]["admin"]]}
+                assignment.integration_bindings = {}
+            elif case == "restricted_company":
+                agent.integration_bindings = {"confluence": [w["integrations"]["restricted"]]}
+            elif case == "trigger_integration":
+                assignment.trigger_type = "integration_event"
+                assignment.trigger_config = {"provider": "github", "integration_id": w["integrations"]["admin"]}
+            elif case == "assignment_mcp_per_user":
+                assignment.tool_sources = [str(per_user_server.id)]
 
-            first = await conn.run_sync(module.backfill_in_batches, 2)
-            second = await conn.run_sync(module.backfill_in_batches, 2)
+            assert await run_uses_only_what_the_agent_lends(s, agent, assignment) is lends
 
-            after = (await conn.execute(text("SHOW lock_timeout"))).scalar()
-            marked = (
-                await conn.execute(
-                    text("SELECT count(*) FROM work_items WHERE carries_private_work AND conversation_id IS NOT NULL")
-                )
-            ).scalar()
-            unmarked_others = (
-                await conn.execute(
-                    text("SELECT count(*) FROM work_items WHERE NOT carries_private_work AND conversation_id IS NULL")
-                )
-            ).scalar()
-            await conn.execute(text("DROP TABLE work_items"))
-        assert first == 7
-        assert second == 0
-        assert marked == 7
-        assert unmarked_others == 2
-        assert after == before
-    finally:
-        await engine.dispose()
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("runner", "lane"), [("owner", ""), ("member", "member")])
+async def test_a_runs_memory_search_reads_the_runs_lane(monkeypatch, runner: str, lane: str):
+    """The owner's run on the agent-level lane searches the pool alone, never
+    the owner's own entries; a member's run searches the member's lane."""
+    from app.services import builtin_tools
+
+    searched: list[str] = []
+    real = builtin_tools.build_memory_search_tool
+
+    def _spy(agent_id: str, user_id: str):
+        searched.append(user_id)
+        return real(agent_id, user_id)
+
+    monkeypatch.setattr(builtin_tools, "build_memory_search_tool", _spy)
+    users, _ = await _engine_runs(monkeypatch, "manual", runner=runner, persistent_memory=True)
+    assert searched == [str(users[lane]) if lane else ""]

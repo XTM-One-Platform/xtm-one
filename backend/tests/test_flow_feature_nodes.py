@@ -72,6 +72,9 @@ class _Db:
             return _Rows(self.answers.pop(0))
         return _Rows(self.value)
 
+    async def get(self, _model, _key):
+        return None
+
     async def commit(self):
         self.commits += 1
 

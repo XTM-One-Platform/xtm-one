@@ -330,9 +330,11 @@ async def _trigger(monkeypatch, trigger_context: dict | None) -> dict | None:
         max_iterations=None,
         user_id=uuid.uuid4(),
         run_as_user_id=None,
+        run_as_all_users=False,
         is_company_managed=True,
     )
-    agent = SimpleNamespace(enabled=True, name="Enricher", max_iterations=None)
+    # The run acts as the agent's owner: no person's lane to mark.
+    agent = SimpleNamespace(enabled=True, name="Enricher", max_iterations=None, user_id=assignment.user_id)
     db = _CaptureDB()
     await assignment_engine.trigger_assignment(
         assignment, agent, payload={"input": "x"}, db=db, trigger_context=trigger_context

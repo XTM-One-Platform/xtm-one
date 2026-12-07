@@ -144,7 +144,9 @@ async def _seed(sessions, *, builtin_tool_ids=None):
         return user, agent, conversation
 
 
-async def _schedule(user, agent, conversation, *, minutes_ago: int = 1, mode: str = "exact") -> str:
+async def _schedule(
+    user, agent, conversation, *, minutes_ago: int = 1, mode: str = "exact", from_chat: bool = True
+) -> str:
     due = swi.parse_due_at(
         (datetime.now(UTC) + timedelta(hours=2)).isoformat(), tz_name=PARIS
     )
@@ -166,7 +168,7 @@ async def _schedule(user, agent, conversation, *, minutes_ago: int = 1, mode: st
         title="Post the EMT reminder",
         due=due,
         action=action,
-        conversation_id=str(conversation.id),
+        conversation_id=str(conversation.id) if from_chat else None,
     )
     await _make_due(item["id"], minutes_ago=minutes_ago)
     return item["id"]
@@ -258,6 +260,22 @@ async def test_a_due_item_is_dispatched_to_one_assignment_less_run(allowed):
         )
         assert [i["id"] for i in offered] == [str(ordinary.id)]
         assert await _tick(scratch.sessions) == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("from_chat", [True, False])
+async def test_the_run_of_an_item_scheduled_from_a_chat_keeps_a_persons_lane(allowed, from_chat: bool):
+    """Scheduled in a conversation, which reads its person's memory, the
+    item's run is marked: the run, and the runs it starts, keep a person's
+    lane even when that person owns the agent."""
+    async with scratch_database("swi", tables=ALL_TABLES, extensions=("vector",)) as scratch:
+        user, agent, conversation = await _seed(scratch.sessions)
+        item_id = await _schedule(user, agent, conversation, from_chat=from_chat)
+
+        assert await _tick(scratch.sessions) == 1
+
+        run = await _run(scratch.sessions, (await _item(scratch.sessions, item_id)).run_id)
+        assert bool((run.trigger_context or {}).get("private_memory_lane")) is from_chat
 
 
 @pytest.mark.asyncio
