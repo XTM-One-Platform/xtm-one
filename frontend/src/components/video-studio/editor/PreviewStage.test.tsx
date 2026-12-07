@@ -9,7 +9,7 @@ import { renderWithProviders } from "@/testing/providers";
 import type { VideoPreview, VideoPreviewMusic, VideoPreviewSoundtrack } from "@/types";
 
 import { PICTURE_HOLD_MAX_MS, PreviewStage, STAND_MAX_MS, Transport, type TransportState } from "./PreviewStage";
-import { BED_RETRY_EVERY_MS, BED_RETRY_MS, bedBackoff, bedSource } from "./video-editor-model";
+import { BED_RETRY_EVERY_MS, BED_RETRY_MS, bedBackoff, bedSource, DEFAULT_START_LATENCY_S } from "./video-editor-model";
 import { createPlayhead, createSkim } from "./playhead";
 
 // The frame loads no page here: the test hands it a compositor.
@@ -238,12 +238,13 @@ describe("PreviewStage across the editor's plans", () => {
       step(500);
       expect(playhead.get()).toBeCloseTo(0.5, 5);
       expect(played.mock.contexts).not.toContain(music);
-      // The bed is ready: it joins where the playhead is, and the chip goes.
+      // The bed is ready: it joins where the playhead is, put ahead by the start latency so it sounds there once
+      // started (`soundStartAt`, nothing measured yet), and the chip goes.
       Object.defineProperty(music, "readyState", { configurable: true, value: 4 });
       fireEvent.canPlay(music);
       step(250);
       expect(played.mock.contexts).toContain(music);
-      expect(music.currentTime).toBeCloseTo(0.75, 5);
+      expect(music.currentTime).toBeCloseTo(0.75 + DEFAULT_START_LATENCY_S, 5);
       // The chip follows at the next gate step (it is said, never waited for).
       step(250);
       expect(screen.queryByTestId("video.editor.musicLoading")).toBeNull();
