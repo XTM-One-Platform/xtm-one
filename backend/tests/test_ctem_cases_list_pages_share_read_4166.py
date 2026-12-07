@@ -42,8 +42,19 @@ def many(api, monkeypatch):  # noqa: F811
         api.reads["view"] += 1
         return await real_viewer(*args, **kwargs)
 
+    real_shared = api_module._shared_list_read
+    api.entered = 0
+
+    async def _shared(filters):
+        # Counted before the shared lookup, which runs in the same step: a page counted here is in
+        # flight on the read, whatever the runner's speed (#4167 queue run: a fixed number of loop
+        # steps let the second page arrive after the first read ended on a slower runner).
+        api.entered += 1
+        return await real_shared(filters)
+
     monkeypatch.setattr(store, "list_cases", _list)
     monkeypatch.setattr(view_of, "viewer_view", _viewer)
+    monkeypatch.setattr(api_module, "_shared_list_read", _shared)
     api.gate = gate
     return api
 
@@ -52,8 +63,11 @@ async def _pages(seen, params: list[dict]) -> list[httpx.Response]:
     async with seen.client as client:
         calls = [asyncio.create_task(client.get("/api/v1/ctem-cases", params=p)) for p in params]
         # Every page is in flight before the store answers: they overlap as the browser's do.
-        for _ in range(20):
-            await asyncio.sleep(0)
+        # Waited on the pages themselves, never on a count of loop steps: the request's own
+        # database awaits run in threads a step count does not bound.
+        async with asyncio.timeout(30):
+            while seen.entered < len(params):
+                await asyncio.sleep(0.01)
         seen.gate.set()
         return list(await asyncio.gather(*calls))
 
