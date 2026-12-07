@@ -496,6 +496,7 @@ _EXEMPT_PLATFORM_ADMINISTRATION = {
     "create_asset_record",
     "upsert_asset_records",
     "update_asset_record",
+    "bulk_update_asset_records",
     "delete_asset_record",
     "bulk_delete_asset_records",
     "create_asset_group",
