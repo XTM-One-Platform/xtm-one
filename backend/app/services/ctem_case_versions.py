@@ -111,8 +111,15 @@ PUBLISHER_SUFFIXES: frozenset[str] = frozenset(
 
 
 def publisher_key(value: str | None) -> str:
-    """A publisher folded without its company form and commas: ``Google, LLC`` reads ``google`` (#1736)."""
-    words = _key(str(value or "").replace(",", " ")).split()
+    """A publisher folded without its company form and commas: ``Google, LLC`` reads ``google`` (#1736).
+
+    A package signing certificate subject (``CN=Microsoft Corporation, O=Microsoft Corporation, ...``,
+    what Intune reports for a Store app) folds to the publisher it names (#4148): ``microsoft``.
+    """
+    from app.services.software_names import certificate_vendor
+
+    named = certificate_vendor(value)
+    words = _key(str(value if named is None else named).replace(",", " ")).split()
     while len(words) > 1 and words[-1] in PUBLISHER_SUFFIXES:
         words.pop()
     return " ".join(words)
