@@ -156,6 +156,14 @@ export function soundRestart(buffered: TimeRanges, t: number, soundAt: number, s
 }
 
 /**
+ * Whether a rejected `play()` was the browser refusing it (`NotAllowedError`: no user activation left, an autoplay
+ * policy), not a play cut short by a pause or a new source (`AbortError`), which the transport already says.
+ */
+export function playRefused(error: unknown): boolean {
+  return error instanceof DOMException && error.name === "NotAllowedError";
+}
+
+/**
  * How late the piece appended at `from` (to `to`) landed: the start of the buffered range that holds its middle,
  * minus `from` (0 when it starts where it plays, or when that range began before it: it joined the piece before).
  * The player re-appends a late piece earlier by that much, so the joins have no hole (#3507).
@@ -658,7 +666,12 @@ export function useOneStream({
     if (playhead.get() >= total - 0.05) playhead.set(0);
     node.currentTime = playhead.get();
     let expected = playhead.get();
-    void node.play().catch(() => undefined);
+    // A play the browser refuses (no user activation left when the stream takes over) leaves the transport paused:
+    // a player that shows Pause over a frozen picture says nothing is wrong (#3507 replay dd9000a0).
+    const refused = (error: unknown) => {
+      if (playRefused(error)) endRef.current();
+    };
+    void node.play().catch(refused);
     let frame = 0;
     const tick = () => {
       const asked = playhead.get();
@@ -677,7 +690,7 @@ export function useOneStream({
         node.currentTime = 0;
         playhead.set(0);
         expected = 0;
-        void node.play().catch(() => undefined);
+        void node.play().catch(refused);
       } else {
         playhead.set(total);
         endRef.current();

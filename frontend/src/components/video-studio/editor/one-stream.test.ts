@@ -2,7 +2,18 @@ import { describe, expect, it } from "vitest";
 
 import type { VideoPreviewPicturePiece, VideoPreviewSoundtrack } from "@/types";
 
-import { evictionCut, nextStreamSlots, pieceShift, piecesAhead, promoteStream, rangesHold, soundRestart, streamProblem, streamReady } from "./one-stream";
+import {
+  evictionCut,
+  nextStreamSlots,
+  pieceShift,
+  piecesAhead,
+  playRefused,
+  promoteStream,
+  rangesHold,
+  soundRestart,
+  streamProblem,
+  streamReady,
+} from "./one-stream";
 
 const piece = (scene: string, from: number, to: number, over: Partial<VideoPreviewPicturePiece> = {}): VideoPreviewPicturePiece => ({
   scene_id: scene,
@@ -20,6 +31,14 @@ const ranges = (spans: [number, number][]): TimeRanges => ({
   length: spans.length,
   start: (i: number) => spans[i][0],
   end: (i: number) => spans[i][1],
+});
+
+describe("playRefused", () => {
+  it("reads the browser's refusal of a play as a stop, a play cut short as nothing (#3507: Pause over a frozen picture)", () => {
+    expect(playRefused(new DOMException("no activation", "NotAllowedError"))).toBe(true);
+    expect(playRefused(new DOMException("paused", "AbortError"))).toBe(false);
+    expect(playRefused(new Error("other"))).toBe(false);
+  });
 });
 
 describe("nextStreamSlots", () => {
