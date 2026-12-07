@@ -115,3 +115,51 @@ async def test_a_non_exposed_member_of_another_fleet_is_not_granted() -> None:
         loaded = await _peers(session, source, person)
 
     assert loaded == {orchestrator.id}
+
+
+@pytest.mark.asyncio
+async def test_a_sandbox_copy_holds_what_its_source_holds() -> None:
+    """A Platform Health copy has no owner: its handover to its source owner's
+    personal agent is judged by that source, so the copy offers the same peer."""
+    from datetime import UTC, datetime, timedelta
+
+    from app.models.agent import Agent
+    from app.models.sandbox_copy import SOURCE_AGENT, SandboxCopy
+
+    async with _temp_database() as sessions, sessions() as session:
+        person = await _make_user(session, email="p5@example.com")
+        holder = await _make_user(session, email="b5-owner@example.com")
+        source = await _private_agent(session, holder, name="Agent A5", shared_with=[person])
+        peer = await _private_agent(session, holder, name="Agent B5")
+        copy = Agent(
+            id=uuid.uuid4(),
+            name="Sandbox of Agent A5",
+            user_id=None,
+            is_sandbox=True,
+            handover_agent_ids=[str(peer.id)],
+            handover_types={str(peer.id): "consult"},
+        )
+        session.add(copy)
+        await session.flush()
+        session.add(
+            SandboxCopy(
+                id=uuid.uuid4(),
+                source_type=SOURCE_AGENT,
+                source_id=source.id,
+                copy_agent_id=copy.id,
+                expires_at=datetime.now(UTC) + timedelta(days=1),
+            )
+        )
+        await session.commit()
+
+        held = await configured_handover_reach(session, copy.id, copy.handover_agent_ids)
+        loaded = await _peers(session, copy, person)
+
+        # Without the copy row the copy is judged as an agent with no owner.
+        await session.execute(SandboxCopy.__table__.delete())
+        await session.commit()
+        orphan = await configured_handover_reach(session, copy.id, copy.handover_agent_ids)
+
+    assert held == {peer.id}
+    assert loaded == {peer.id}
+    assert orphan == set()

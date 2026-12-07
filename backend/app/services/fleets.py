@@ -1799,18 +1799,47 @@ def handover_holder_reach_clause(source: Any, target: Any) -> Any:
     administrators only, so its owner's reach takes nothing from it: it holds
     while the target is company-managed too, the rule
     ``validate_company_managed_bindings`` applies when the handover is
-    written. Nothing is rewritten when the target's sharing changes: a target
-    shared back is reached again.
+    written. A Platform Health sandbox copy (no owner, never company-managed)
+    holds what the agent it was copied from holds, so it offers the peers
+    its source offers. Nothing is rewritten when the target's sharing
+    changes: a target shared back is reached again.
     """
+    from sqlalchemy import and_, exists, or_
+    from sqlalchemy.orm import aliased
+
+    from app.models.sandbox_copy import SOURCE_AGENT, SandboxCopy
+
+    origin = aliased(Agent)
+    copied_from_holder = exists(
+        select(origin.id)
+        .join(
+            SandboxCopy,
+            and_(
+                SandboxCopy.copy_agent_id == source.id,
+                SandboxCopy.source_type == SOURCE_AGENT,
+                SandboxCopy.source_id == origin.id,
+            ),
+        )
+        .where(_holder_reaches(origin, target))
+        .correlate_except(origin, SandboxCopy)
+    )
+    return or_(
+        and_(source.is_sandbox.isnot(True), _holder_reaches(source, target)),
+        and_(source.is_sandbox.is_(True), copied_from_holder),
+    )
+
+
+def _holder_reaches(holder: Any, target: Any) -> Any:
+    """:func:`handover_holder_reach_clause` for an agent that is not a sandbox copy."""
     from sqlalchemy import and_, or_
 
     from app.api.v1.helpers import visible_to_user_column_clause
 
     return or_(
-        and_(source.is_company_managed.is_(True), target.is_company_managed.is_(True)),
+        and_(holder.is_company_managed.is_(True), target.is_company_managed.is_(True)),
         and_(
-            source.is_company_managed.isnot(True),
-            visible_to_user_column_clause(target, source.user_id),
+            holder.is_company_managed.isnot(True),
+            visible_to_user_column_clause(target, holder.user_id),
         ),
     )
 
