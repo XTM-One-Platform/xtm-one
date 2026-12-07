@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { ChatMarkdown } from "@/components/chat/ChatMarkdown";
 import { RunCard } from "@/components/ui/run-card";
 import { useMe, useUpdateProfile } from "@/hooks/api/useAuthApi";
+import { useCapability } from "@/hooks/useAuth";
 import { useConversations } from "@/hooks/api/useChatApi";
 import { useIntegrations } from "@/hooks/api/useIntegrationApi";
 import { useDashboardStats } from "@/hooks/api/useMiscApi";
@@ -384,6 +385,8 @@ export default function Dashboard() {
   const { data: user } = useMe();
   const { data: conversations } = useConversations(10);
   const navigate = useNavigate();
+  // No agent create action for a reader whose roles lack agents.create (#4093).
+  const mayCreateAgents = useCapability("agents.create");
 
   // Determine connected integration logos (exclude bot/channel providers)
   const connectedLogos = useMemo(() => {
@@ -638,9 +641,11 @@ export default function Dashboard() {
               <Bot className="h-4 w-4 text-accent" /> {t_i18n("Agents")}
             </h2>
             <div className="flex items-center gap-2">
-              <Button variant="ghost" size="sm" className="h-7 content-compact gap-1.5" onClick={() => navigate("/agents/new")}>
-                <Plus className="h-3 w-3" /> {t_i18n("New")}
-              </Button>
+              {mayCreateAgents && (
+                <Button variant="ghost" size="sm" className="h-7 content-compact gap-1.5" onClick={() => navigate("/agents/new")}>
+                  <Plus className="h-3 w-3" /> {t_i18n("New")}
+                </Button>
+              )}
               <Button variant="ghost" size="sm" className="h-7 content-compact gap-1" onClick={() => navigate("/agents")}>
                 <ArrowUpRight className="h-3 w-3" /> {t_i18n("All")}
               </Button>
@@ -667,10 +672,14 @@ export default function Dashboard() {
                 <Bot className="h-10 w-10 text-default-disabled" />
               </div>
               <p className="content-base text-default-secondary">{t_i18n("No agents yet")}</p>
-              <p className="content-compact text-default-secondary mt-1 mb-3">{t_i18n("Create your first agent to start automating.")}</p>
-              <Button size="sm" className="gap-1.5 bg-accent text-negative-primary hover:bg-accent/90" onClick={() => navigate("/agents/new")}>
-                <Plus className="h-3.5 w-3.5" /> {t_i18n("Create Agent")}
-              </Button>
+              {mayCreateAgents && (
+                <>
+                  <p className="content-compact text-default-secondary mt-1 mb-3">{t_i18n("Create your first agent to start automating.")}</p>
+                  <Button size="sm" className="gap-1.5 bg-accent text-negative-primary hover:bg-accent/90" onClick={() => navigate("/agents/new")}>
+                    <Plus className="h-3.5 w-3.5" /> {t_i18n("Create Agent")}
+                  </Button>
+                </>
+              )}
             </div>
           )}
         </CardContent>

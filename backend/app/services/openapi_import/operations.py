@@ -65,6 +65,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urljoin, urlparse
 
+from app.core.http_headers import HEADER_NAME_RE
 from app.services.declarative_http_executor import same_origin, validate_execution_spec
 from app.services.openapi_import.bundle import document_base_uri
 from app.services.openapi_import.document import SpecDocument
@@ -224,7 +225,6 @@ _CAMEL_1 = re.compile(r"([A-Z]+)([A-Z][a-z])")
 _CAMEL_2 = re.compile(r"([a-z0-9])([A-Z])")
 _PLACEHOLDER_RE = re.compile(r"\{([^{}/]+)\}")
 _VERSION_WORD_RE = re.compile(r"^v?\d+$")
-_HEADER_NAME_RE = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$")
 
 
 class _UnsupportedOperationError(Exception):
@@ -798,12 +798,12 @@ class _ToolBuilder:
         if location == "header":
             if name.lower() in _IGNORED_HEADER_PARAMS:
                 return
-            if not _HEADER_NAME_RE.match(name) or name.lower() in _UNMAPPABLE_HEADERS:
+            if not HEADER_NAME_RE.fullmatch(name) or name.lower() in _UNMAPPABLE_HEADERS:
                 if required:
                     raise _UnsupportedOperationError(f"the required header '{name}' cannot be set by a tool")
                 self.warnings.append(f"Header parameter '{name}' is not supported and was left out.")
                 return
-        if location == "cookie" and not _HEADER_NAME_RE.match(name):
+        if location == "cookie" and not HEADER_NAME_RE.fullmatch(name):
             if required:
                 raise _UnsupportedOperationError(f"the required cookie '{name}' has an invalid name")
             return

@@ -330,13 +330,13 @@ def _sweep(monkeypatch: pytest.MonkeyPatch, route: owner_of.Route, calls: list[A
     async def owners(_db: Any, _org: Any) -> dict[str, str]:
         return {}
 
-    async def changed(_db: Any) -> None:
-        return None
+    async def no_marks(_db: Any, _open: Any) -> dict[Any, str]:
+        return {}
 
     monkeypatch.setattr(owner_of, "route_case", routed)
     monkeypatch.setattr(owner_of, "case_asset_names", no_running)
     monkeypatch.setattr(owner_of, "primary_asset_owners", owners)
-    monkeypatch.setattr(owner_of, "_owners_changed_at", changed)
+    monkeypatch.setattr(owner_of, "_fallback_marks", no_marks)
     _no_decider(monkeypatch, (SAM, "fallback: CTEM decider (administrator)"))
 
     from app.services import platform_events
@@ -382,9 +382,11 @@ async def test_a_case_with_nobody_to_route_to_keeps_its_owner_and_says_so(monkey
     kept = SimpleNamespace(id=uuid.uuid4(), organization_id=uuid.uuid4(), owner_user_id=SAM)
     unowned = SimpleNamespace(id=uuid.uuid4(), organization_id=uuid.uuid4(), owner_user_id=None)
     db = Session([kept, unowned], [], [])
-    assert await owner_of.route_open_cases(cast("Any", db), now=datetime.now(UTC)) == 1
+    # #3892: the same owner is no change, so nothing is recorded; both cases carry their routing mark.
+    assert await owner_of.route_open_cases(cast("Any", db), now=datetime.now(UTC)) == 0
     assert kept.owner_user_id == SAM and unowned.owner_user_id is None
-    assert [(e.to_value, e.reason) for e in db.added] == [(str(SAM), "fallback: kept, no owner found")]
+    assert db.added == []
+    assert kept.owner_routed == unowned.owner_routed == f"{owner_of.ROUTED}:unread"
 
 
 @pytest.mark.asyncio
@@ -487,5 +489,80 @@ async def test_the_repair_sets_the_team_and_a_kept_owner_keeps_its_team(monkeypa
     team = uuid.uuid4()
     kept = SimpleNamespace(id=uuid.uuid4(), organization_id=uuid.uuid4(), owner_user_id=SAM, owner_group_id=team)
     db = Session([kept], [])
+    assert await owner_of.route_open_cases(cast("Any", db), now=datetime.now(UTC)) == 0
+    assert kept.owner_group_id == team and db.added == []
+
+
+# --- #3892: no owner event when nothing changed -----------------------------------------
+
+DECIDER = "fallback: CTEM decider (administrator)"
+
+
+@pytest.mark.asyncio
+async def test_a_fallback_case_routed_to_the_same_owner_writes_no_event(monkeypatch: pytest.MonkeyPatch) -> None:
+    from datetime import UTC, datetime
+
+    _sweep(monkeypatch, owner_of.Route(SAM, DECIDER), [])
+    case = SimpleNamespace(id=uuid.uuid4(), organization_id=uuid.uuid4(), owner_user_id=SAM, owner_group_id=None)
+    db = Session([case], [])
+    assert await owner_of.route_open_cases(cast("Any", db), now=datetime.now(UTC)) == 0
+    assert db.added == [] and case.owner_user_id == SAM
+    assert case.owner_routed.startswith(f"{owner_of.ROUTED}:")
+
+
+@pytest.mark.asyncio
+async def test_an_owner_text_set_to_an_account_writes_one_real_owner_event(monkeypatch: pytest.MonkeyPatch) -> None:
+    from datetime import UTC, datetime
+
+    from app.models.ctem_case import CtemCaseEvent
+
+    _sweep(monkeypatch, owner_of.Route(IT, "asset group: All endpoints (1 of 1 affected assets)"), [])
+    case = SimpleNamespace(id=uuid.uuid4(), organization_id=uuid.uuid4(), owner_user_id=SAM, owner_group_id=None)
+    db = Session([case], [])
     assert await owner_of.route_open_cases(cast("Any", db), now=datetime.now(UTC)) == 1
-    assert kept.owner_group_id == team
+    events = [r for r in db.added if isinstance(r, CtemCaseEvent)]
+    assert [(e.from_value, e.to_value) for e in events] == [(str(SAM), str(IT))]
+    # An owner from an asset group settles the case for this routing version.
+    assert case.owner_routed == owner_of.ROUTED
+
+
+def test_the_routing_mark_settles_an_owner_and_fingerprints_a_fallback() -> None:
+    owned = owner_of.Route(IT, "primary asset: billing")
+    assert owner_of.routed_mark(owned, "abc") == owner_of.ROUTED
+    assert owner_of.routed_mark(owner_of.Route(SAM, DECIDER), "abc") == f"{owner_of.ROUTED}:abc"
+    assert owner_of.routed_mark(owner_of.Route(SAM, owner_of.FROM_KEPT), "abc") == f"{owner_of.ROUTED}:abc"
+
+
+def test_the_fingerprint_moves_only_with_an_owner_text(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("CTEM_CASE_DEFAULT_OWNER", raising=False)
+    base = owner_of.fingerprint_of([("All endpoints", ""), ("DNS", "it@example.com")], {"billing": "risk@example.com"})
+    # A sync that rewrites the same owners (order, spacing, case, an empty owner) keeps it.
+    same = owner_of.fingerprint_of(
+        [("dns", " IT@example.com "), ("All endpoints", None), ("Servers", "")], {"Billing": "risk@example.com"}
+    )
+    assert same == base
+    # An owner text set, changed or the default owner changed moves it.
+    assert (
+        owner_of.fingerprint_of(
+            [("All endpoints", "cloud@example.com"), ("DNS", "it@example.com")], {"billing": "risk@example.com"}
+        )
+        != base
+    )
+    assert owner_of.fingerprint_of([("DNS", "it@example.com")], {"billing": "cloud@example.com"}) != base
+    monkeypatch.setenv("CTEM_CASE_DEFAULT_OWNER", "default@example.com")
+    assert owner_of.fingerprint_of([("DNS", "it@example.com")], {"billing": "risk@example.com"}) != base
+
+
+@pytest.mark.asyncio
+async def test_the_owner_fingerprint_reads_the_groups_and_the_profile(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("CTEM_CASE_DEFAULT_OWNER", raising=False)
+
+    async def owners(_db: Any, _org: Any) -> dict[str, str]:
+        return {"billing": "risk@example.com"}
+
+    monkeypatch.setattr(owner_of, "primary_asset_owners", owners)
+    db = Session([("DNS", "it@example.com")])
+    assert await owner_of.owner_fingerprint(cast("Any", db), uuid.uuid4()) == owner_of.fingerprint_of(
+        [("DNS", "it@example.com")], {"billing": "risk@example.com"}
+    )
+    assert await owner_of.owner_fingerprint(cast("Any", Session(fail=True)), uuid.uuid4()) is None

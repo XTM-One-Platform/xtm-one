@@ -155,6 +155,26 @@ def test_the_import_endpoint_is_for_administrators_only() -> None:
     assert require_admin in [d.call for d in route.dependant.dependencies]
 
 
+def test_a_cbom_cryptographic_asset_is_no_software() -> None:
+    doc = {
+        "bomFormat": "CycloneDX",
+        "specVersion": "1.6",
+        "components": [
+            {"type": "library", "name": "openssl", "version": "3.0.2"},
+            {"type": "cryptographic-asset", "name": "RSA-2048", "cryptoProperties": {"assetType": "algorithm"}},
+        ],
+    }
+    assert [c.product for c in sp.parse(doc).components] == ["openssl"]
+
+
+def test_the_cbom_asset_ref_is_the_first_fqdn_else_another_host_key_else_the_name() -> None:
+    records = [{"hostname": ["WEB-02"]}, {"fqdn": ["Web-02.Corp.Example."], "ip": ["203.0.113.7"]}]
+    assert store.cbom_asset_ref("web-02", records) == "web-02.corp.example"
+    assert store.cbom_asset_ref("web-02", [{"hostname": ["WEB-02"]}]) == "web-02"
+    assert store.cbom_asset_ref("Payments API", [{"serial": ["SN-1"]}]) == store.cbom_asset_ref("payments api", [])
+    assert store.cbom_asset_ref("", []) == ""
+
+
 def test_spdx_supplier_forms() -> None:
     assert sp.spdx_supplier("Organization: F5, Inc.") == "F5, Inc."
     assert sp.spdx_supplier("Person: Jane") == "Jane"

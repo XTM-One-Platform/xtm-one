@@ -75,6 +75,59 @@ def test_the_record_plan_keeps_the_members_and_counts_them_as_a_write() -> None:
     assert plan.has_writes
 
 
+async def test_an_assets_read_carries_the_group_members_too(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#4028: the assets sync writes the memberships of the records it creates, whatever the sync order."""
+    _patch(monkeypatch)
+    paths: list[str] = []
+
+    async def fake_search(_base: str, _headers: Any, path: str, *_a: Any, **_k: Any) -> imp.ReadResult:
+        paths.append(path)
+        if path == "/api/asset_groups/search":
+            return imp.ReadResult(rows=list(GROUPS), total=len(GROUPS))
+        if path == "/api/endpoints/search":
+            return imp.ReadResult(rows=[{"asset_id": "a1", "asset_name": "host-1"}], total=1)
+        return imp.ReadResult(rows=[], total=0)
+
+    monkeypatch.setattr(imp, "_openaev_search", fake_search)
+    read = await imp._read_openaev(None, "u", "assets", {"platform": ["Linux"]}, "")  # type: ignore[arg-type]
+    assert read.error is None
+    assert [r.external_id for r in read.rows] == ["a1"]
+    assert read.members == {"g1": ["a1", "a2", "a3"], "g2": []}
+    assert read.members_source == "openaev"
+    assert "/api/asset_groups/search" in paths
+
+
+async def test_a_failed_member_read_never_fails_the_assets_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#4028: the assets rows still sync; the stored memberships stay as they are."""
+    _patch(monkeypatch, failing="g2")
+
+    async def fake_search(_base: str, _headers: Any, path: str, *_a: Any, **_k: Any) -> imp.ReadResult:
+        if path == "/api/asset_groups/search":
+            return imp.ReadResult(rows=list(GROUPS), total=len(GROUPS))
+        return imp.ReadResult(rows=[{"asset_id": "a1", "asset_name": "host-1"}], total=1)
+
+    monkeypatch.setattr(imp, "_openaev_search", fake_search)
+    read = await imp._read_openaev(None, "u", "assets", {"platform": ["Linux"]}, "")  # type: ignore[arg-type]
+    assert read.error is None
+    assert [r.external_id for r in read.rows] == ["a1"]
+    assert read.members == {}
+
+
+def test_an_assets_plan_keeps_the_members_for_the_apply_step() -> None:
+    read = imp.ReadResult(rows=[], total=0, members={"g1": ["a1"]}, members_source="openaev")
+    plan = imp.plan_record_import(
+        "assets",
+        "openaev",
+        read,
+        validate=dict,
+        stored={},
+        names={},
+        source_rows=[],
+        organization_id=uuid.uuid4(),
+    )
+    assert plan.members == {"g1": ["a1"]} and plan.has_writes
+
+
 def test_a_read_error_carries_no_members_into_the_plan() -> None:
     read = imp.ReadResult(error="boom", members={"g1": ["a1"]}, members_source="openaev")
     plan = imp.plan_record_import(

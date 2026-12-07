@@ -282,6 +282,105 @@ def test_the_traces_are_read_but_never_written() -> None:
     assert json.dumps([stored, unparseable], sort_keys=True) == before
 
 
+# --- STIX_BUNDLE: the content from the extracted bundle, the form from the answer ---
+
+_STIX_BUNDLE: dict[str, Any] = {
+    "type": "bundle",
+    "id": "bundle--00000000-0000-4000-8000-000000000000",
+    "objects": [
+        {
+            "type": "identity",
+            "spec_version": "2.1",
+            "id": "identity--00000000-0000-4000-8000-000000000001",
+            "created": "2026-01-01T00:00:00.000Z",
+            "modified": "2026-01-01T00:00:00.000Z",
+            "name": "ACME",
+            "identity_class": "organization",
+        },
+        {
+            "type": "malware",
+            "spec_version": "2.1",
+            "id": "malware--00000000-0000-4000-8000-000000000002",
+            "created": "2026-01-01T00:00:00.000Z",
+            "modified": "2026-01-01T00:00:00.000Z",
+            "name": "QuietDrop",
+            "is_family": True,
+        },
+    ],
+}
+_STIX_REFERENCE = json.dumps(_STIX_BUNDLE)
+_FENCED_BUNDLE = "Here is the bundle:\n```json\n" + json.dumps(_STIX_BUNDLE, indent=2) + "\n```\n"
+_FIND_BUNDLE: dict[str, Any] = {
+    "source": {"kind": "agent_output"},
+    "operations": [{"op": "find_json"}, {"op": "parse_json"}],
+    "output_kind": "object",
+}
+_STIX_FORM_KEYS = ("stix.envelope_validity", "stix.semantic_validity")
+
+
+def _score_stix(extractor: dict[str, Any] | None, agent_output: str):
+    return quality_with_extraction(
+        extractor=extractor,
+        family="STIX_BUNDLE",
+        reference=_STIX_REFERENCE,
+        agent_output=agent_output,
+        execution_details={"traces": []},
+        output_schema=None,
+        config=build_quality_config(family="STIX_BUNDLE", evaluation=None, dataset_refs=[]),
+        agent_id="agent-1",
+    )
+
+
+def test_a_fenced_stix_bundle_scores_its_content_and_keeps_the_form_penalty() -> None:
+    """The extractor digs the bundle out of the fence: Entity F1 reads the bundle, while
+    Readable Bundle and Valid STIX 2.1 still read the answer as written, and score 0."""
+    without = _score_stix(None, _FENCED_BUNDLE).metric_results
+    scored = _score_stix(_FIND_BUNDLE, _FENCED_BUNDLE)
+    results = scored.metric_results
+
+    assert without["stix.entity_prf"]["value"] == 0.0
+    assert results["stix.entity_prf"]["value"] == 100.0
+    for key in _STIX_FORM_KEYS:
+        assert results[key]["value"] == 0.0, key
+        assert results[key] == without[key], key
+    assert "Find JSON in text" in results["stix.envelope_validity"]["detail"]["hint"]
+    assert scored.extracted is not None
+    assert scored.extracted.output_kind == "object"
+
+
+def test_a_bare_stix_bundle_scores_the_same_form_with_or_without_the_extractor() -> None:
+    """Nothing to dig out: the form metrics are those of the unextracted answer, so the
+    extractor costs a well-formed answer nothing."""
+    bare = json.dumps(_STIX_BUNDLE)
+    without = _score_stix(None, bare).metric_results
+    results = _score_stix(_FIND_BUNDLE, bare).metric_results
+
+    assert results["stix.envelope_validity"]["value"] == 100.0
+    for key in _STIX_FORM_KEYS:
+        assert results[key] == without[key], key
+    assert results["stix.entity_prf"]["value"] == without["stix.entity_prf"]["value"]
+
+
+def test_a_stix_answer_with_no_bundle_to_find_is_the_extraction_failure_it_was() -> None:
+    results = _score_stix(_FIND_BUNDLE, "I could not read the report.").metric_results
+
+    assert results[EXTRACTION_FAILED_KEY]["error"]["reason"]
+    assert results["stix.envelope_validity"]["value"] == 0.0
+
+
+def test_a_json_family_extractor_still_scores_every_metric_on_what_it_extracted() -> None:
+    """The form metrics read the source text for the STIX family only."""
+    from app.services.evaluation.metric_package.registry import SOURCE_TEXT_QUALITY_KEYS
+
+    assert set(SOURCE_TEXT_QUALITY_KEYS) == {"STIX_BUNDLE"}
+    results = _score(
+        extractor=HARVESTER_CHAIN,
+        agent_output=adverse.harvester_merged(),
+        family="CLASSIFICATION",
+    )
+    assert EXTRACTION_FAILED_KEY not in results
+
+
 # --- A later incompatible family fails, never scores --------------------------
 
 

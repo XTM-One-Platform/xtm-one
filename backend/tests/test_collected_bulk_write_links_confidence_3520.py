@@ -41,12 +41,12 @@ class _Graph:
             rule_id = f"rule-{len(self.indicators)}"
             return {"indicatorAdd": {"id": rule_id, "name": variables["input"]["name"]}}, None
         if "SourceConfidence" in query:
-            answer: dict[str, Any] = {}
-            for alias, ident in variables.items():
+            edges: list[dict[str, Any]] = []
+            for ident in variables["filters"]["filters"][0]["values"]:
                 self.reads.append(ident)
-                value = self.stored.get(ident)
-                answer[f"s{alias[2:]}"] = None if value is None else {"id": ident, "confidence": value}
-            return answer, None
+                if (value := self.stored.get(ident)) is not None:
+                    edges.append({"node": {"id": ident, "confidence": value}})
+            return {"stixCoreObjects": {"edges": edges, "pageInfo": {"hasNextPage": False}}}, None
         if "LinkRule" in query:
             self.links.append(variables["input"])
             return {"stixCoreRelationshipAdd": {"id": f"rel-{len(self.links)}"}}, None

@@ -134,8 +134,13 @@ def build_deep_investigation_tool(
     conversation_id: str | None = None,
     on_event: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
     investigations_out: list | None = None,
+    quota_user_id: str | None = None,
 ) -> tuple[list[ToolDefinition], CallableToolExecutor]:
-    """Build the ``deep_investigation`` tool."""
+    """Build the ``deep_investigation`` tool.
+
+    ``quota_user_id`` is the account each investigation is charged to (the
+    owner of a shared agent, ``quota.quota_payer``); unset, ``user_id`` pays.
+    """
 
     # Subjects this BUILDER ran, for the refusal message only. The cap itself
     # counts `investigations_out`, because that is the only thing shared
@@ -210,6 +215,7 @@ def build_deep_investigation_tool(
                 on_event=on_event,
                 source_pack_slugs=list(source_packs) if source_packs else None,
                 result_out=results,
+                quota_user_id=quota_user_id,
             )
             if results:
                 run_id = str(results[0].investigation.id)

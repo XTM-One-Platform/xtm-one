@@ -1917,6 +1917,9 @@ async def run_agent_chat(
     # Forwarded verbatim to ``run_agent_loop``: only the web chat
     # turns pass one, so their tool work survives a process that dies.
     on_checkpoint: Callable[[list[ChatMessage]], None] | None = None,
+    # Handed the turn's own scope dict once it is made: a caller that
+    # checkpoints the turn keeps its write contexts with each snapshot (#4036).
+    on_scope: Callable[[dict[str, str]], None] | None = None,
     on_iteration_activity: OnIterationActivityCallback | None = None,
     transfer_chain: list[str] | None = None,
     # Tool calls a human just approved. Exempted from the gate by id so
@@ -2191,6 +2194,8 @@ async def run_agent_chat(
     # the context the runs this turn delegates to inherit (the OpenCTI draft the
     # turn works in, #2688), and every delegation path forwards this dict.
     scope_headers = dict(scope_headers) if scope_headers else {}
+    if on_scope is not None:
+        on_scope(scope_headers)
     # The run's ledger (``run_ledger``): an early exit, before any model
     # call, reports this empty one; the turn's ``finally`` replaces it with the
     # calls its trace recorded, on every exit including a raise.
@@ -2306,9 +2311,15 @@ async def run_agent_chat(
     # for observability.  A refunded run returns from the skip_llm branch
     # before any trace is opened, so the two can never disagree.
     _quota_out: dict = quota_out if quota_out is not None else {}
+    # The owner of a shared agent pays for its turns, not the person who
+    # uses it (#4093, ``quota.quota_payer``); every charge and credit of this
+    # turn below names the same payer.
+    from app.services.quota import quota_payer
+
+    _quota_user_id = quota_payer(agent, user_id)
     _quota_refusal, _quota_metered = await enforce_agentic_quota_ex(
         db,
-        user_id,
+        _quota_user_id,
         evaluation_mode=evaluation_mode,
         meter_quota=meter_quota,
         agent_id=str(agent.id),
@@ -2607,7 +2618,7 @@ async def run_agent_chat(
                 from app.services.quota import refund_agentic_usage
 
                 await refund_agentic_usage(
-                    safe_uuid(user_id), db=db, agent_id=agent.id
+                    safe_uuid(_quota_user_id), db=db, agent_id=agent.id
                 )
             except Exception:
                 logger.warning(
@@ -2743,7 +2754,7 @@ async def run_agent_chat(
                     # spends a slot of the agent's failure pool. A turn with no
                     # account (``None``) gets its platform-wide charge back.
                     await refund_agentic_usage_for_provider_outage(
-                        safe_uuid(user_id),
+                        safe_uuid(_quota_user_id),
                         agent.id,
                         db=db,
                         reason="LLM resolution failure",
@@ -3033,11 +3044,11 @@ async def run_agent_chat(
 
         if free or (exc is not None and is_provider_unavailable_error(exc)):
             await refund_agentic_usage_for_provider_outage(
-                safe_uuid(user_id), agent.id, db=db, reason=reason
+                safe_uuid(_quota_user_id), agent.id, db=db, reason=reason
             )
             return
         await refund_agentic_usage_for_failure(
-            safe_uuid(user_id), agent.id, db=db, reason=reason
+            safe_uuid(_quota_user_id), agent.id, db=db, reason=reason
         )
 
     all_kb_ids = list(dict.fromkeys((agent.knowledge_base_ids or []) + user_kb_ids))
@@ -3215,6 +3226,7 @@ async def run_agent_chat(
         from app.services.langfuse_tracing import (
             build_trace_input,
             end_span,
+            keep_tool_schemas,
             set_current_trace_ctx,
             start_memory_span,
             trace_llm_call,
@@ -3257,6 +3269,10 @@ async def run_agent_chat(
             },
             parent_trace_ctx=parent_trace_ctx,
         )
+        if evaluation_mode:
+            # The turn an evaluation scores can be read back as a training
+            # trajectory, which renders the tools as the model was given them.
+            keep_tool_schemas(trace_ctx)
         _trace_unrecorded = trace_ctx is None
         _turn_stages.mark("setup")
         _turn_stages_mod.attach(trace_ctx, _turn_stages)
@@ -5158,6 +5174,7 @@ async def run_agent_chat(
                 conversation_id=investigations_conversation_id or conversation_id,
                 on_event=on_event,
                 investigations_out=investigations_out,
+                quota_user_id=str(_quota_user_id) if _quota_user_id else None,
             )
             composite.add_tools(di_defs, di_exec)
 

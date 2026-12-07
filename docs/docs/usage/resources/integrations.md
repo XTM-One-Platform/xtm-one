@@ -14,8 +14,6 @@ Each card is status-heavy by design, so the list already works as a health dashb
 
 If you have permission, `New Integration` starts a new connection. Credentials are always encrypted in the database.
 
-A personal integration is seen by its owner and the people it is shared with, administrators included: being an administrator does not open someone else's integration. An agent that uses an integration you cannot see shows it by its provider only, marked `Not shared with you`. Company-managed integrations are seen by everyone and edited by administrators.
-
 ## The detail page
 
 Opening an integration shows a header with the connection status and the actions that make sense for it — a setup guide for provider prerequisites, `Test connection` to validate the live connection, `Authorize` or `Re-authorize` to resolve OAuth state, and delete. The detail page itself is organized into `Overview`, `Configuration`, and `Activity` tabs.
@@ -824,7 +822,7 @@ An assignment with an integration-event trigger listens to the integration its t
 - for an assignment, the user its runs act as: its `Run as` user, else its owner (the agent's owner);
 - for a flow, the flow's owner.
 
-Seeing the integration means the usual rule: it is theirs, it is shared with them or one of their groups, or it is company-managed and not restricted to an audience. Admins also see every company-managed integration, and a colleague's personal integration only when it is shared with them. A company-managed assignment with neither an owner nor a `Run as` user keeps the connected-account rule above, as before.
+Seeing the integration means the usual rule: it is theirs, it is shared with them or one of their groups, or it is company-managed and not restricted to an audience. Admins see every integration. A company-managed assignment with neither an owner nor a `Run as` user keeps the connected-account rule above, as before.
 
 When that user cannot see it, the events are still delivered, as they always were, and never silently: the worker log names the assignment (or the flow and its trigger node) once an hour, and the security audit (`GET /api/v1/security-audit`, `Settings` > `Security`) lists it as a warning. Share the integration with that user, or pick one they can see.
 

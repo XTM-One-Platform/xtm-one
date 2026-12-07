@@ -21,6 +21,26 @@ NEW_SOURCES = {
     ("credential_leak", "github", "secret_scanning"),
     ("new_exposure", "openaev", "finding_created"),
     ("surface_drift", "openaev", "asset_created"),
+    # #3925: Wiz Automation Rule deliveries.
+    ("new_vulnerability", "wiz", "vulnerability"),
+    ("credential_leak", "wiz", "secret"),
+    ("new_exposure", "wiz", "exposure"),
+    ("code_flaw", "wiz", "configuration"),
+}
+#: Default-off sources that are not listener deliveries, so they have no listener row (#3929: runZero sync,
+#: Okta risk read, Snyk issues read; #3927 slice 3: Entra ID Protection sync; #3927 slice 4b: EDR sensor coverage;
+#: #3927 slice 5: SecurityScorecard ratings).
+NEW_NON_LISTENER_SOURCES = {
+    ("surface_drift", "runzero", "sync"),
+    ("credential_leak", "okta", "sync"),
+    ("code_flaw", "snyk", "sync"),
+    ("code_flaw", "prisma_cloud", "sync"),
+    ("new_exposure", "prisma_cloud", "sync"),
+    ("new_vulnerability", "prisma_cloud", "sync"),
+    ("credential_leak", "prisma_cloud", "sync"),
+    ("credential_leak", "entra", "sync"),
+    ("blind_spot", "xtm_one", "pass"),
+    ("third_party_event", "securityscorecard", "sync"),
 }
 
 
@@ -40,9 +60,19 @@ def _profile(
 
 def test_every_new_source_is_named_off_by_default_and_has_its_listener_row() -> None:
     declared = {
-        (path, s.provider, s.name) for path, row in sources.PATH_SOURCES.items() for s in row if not s.default_on
+        (path, s.provider, s.name)
+        for path, row in sources.PATH_SOURCES.items()
+        for s in row
+        if not s.default_on and s.kind == "listener"
     }
     assert declared == NEW_SOURCES
+    others = {
+        (path, s.provider, s.kind)
+        for path, row in sources.PATH_SOURCES.items()
+        for s in row
+        if not s.default_on and s.kind != "listener"
+    }
+    assert others == NEW_NON_LISTENER_SOURCES
     rows = {(r.trigger_path, r.provider, r.source) for r in listeners.LISTENERS if r.source}
     assert rows == NEW_SOURCES
 

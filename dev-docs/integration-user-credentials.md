@@ -543,8 +543,7 @@ modules and pinned by the credential-gate tripwire.
 2. The run-time exception (above): agreed by the maintainers?
 3. Should the owner be able to require `per_user` (members cannot be lent the
    owner's account even by an admin)? Today an admin may consent on the
-   owner's behalf on a company-managed integration only
-   (`may_consent_to_share`).
+   owner's behalf (`may_consent_to_share`).
 4. GitHub: webhook routing and the GitHub App installation records
    (`webhooks.py`, `_installer_integrations`) read the integration row's
    token. In `per_user` mode they keep using the holder's - events act as the

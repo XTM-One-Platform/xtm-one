@@ -44,6 +44,12 @@ const BOUNDARY_S = 0.5;
 
 let projectId = '';
 
+// Quarantined from the merge queue (#3988): a single `pictureWaits` hold of the multi-element compositor on a loaded
+// runner (one 250 ms sample, `stallEvents` picture -1, waits true) ejected backend-only entries (merge_group runs
+// 47577177607, 47589114434, 47589394141). The nightly and main runs keep measuring it with the same PLAYER-METRICS;
+// the #3507 slice that re-gates this spec on the one-stream player (#3762) removes the quarantine.
+test.skip(process.env.GITHUB_EVENT_NAME === 'merge_group', 'quarantined from the merge queue until #3988');
+
 test.beforeAll(async () => {
   projectId = await withAdmin(async (apiCtx, headers) => {
     const upload = await ok(
@@ -197,12 +203,24 @@ async function throttle(page: Page): Promise<void> {
   });
 }
 
+interface ClockSource {
+  scene: number;
+  active: boolean;
+  covered: boolean;
+  paused: boolean;
+  seeking: boolean;
+  ready: number;
+  off: number | null;
+}
+
 interface Sample {
   /** The page's own clock (performance.now, ms) at the read: the samples are spaced by it, never by the test's clock
    * after the round trip, whose jitter alone read as a stall. */
   wall: number;
   picture: number | null;
   pictureWaits: boolean;
+  /** What the compositor's clock weighed at the read (`clockSources`, diagnosis only, #3507): recorded on each stall. */
+  sources: ClockSource[];
   /** The narration of the scene under the picture: its element's time and state; null when none is on the page. */
   voice: { time: number; paused: boolean } | null;
   line: number;
@@ -217,9 +235,13 @@ interface Sample {
 async function sample(page: Page, lines: Line[]): Promise<Sample> {
   const read = await page.evaluate((spans) => {
     const frame = document.querySelector<HTMLIFrameElement>('iframe[src*="/video-studio/preview-page"]');
-    const xtm = (frame?.contentWindow as unknown as { __xtm?: { clock?: () => number | null; pictureWaits?: () => boolean } } | null)
-      ?.__xtm;
+    const xtm = (
+      frame?.contentWindow as unknown as {
+        __xtm?: { clock?: () => number | null; pictureWaits?: () => boolean; clockSources?: () => ClockSource[] };
+      } | null
+    )?.__xtm;
     const picture = xtm?.clock?.() ?? null;
+    const sources = xtm?.clockSources?.() ?? [];
     const line = picture === null ? -1 : spans.findIndex((s) => picture >= s.start && picture < s.start + s.seconds);
     // The one soundtrack, once it plays, is both the voice and the bed: read on the film's clock.
     const track = document.querySelector<HTMLAudioElement>('[data-testid="video.editor.soundtrack"]');
@@ -231,6 +253,7 @@ async function sample(page: Page, lines: Line[]): Promise<Sample> {
         wall: performance.now(),
         picture,
         pictureWaits: xtm?.pictureWaits?.() ?? false,
+        sources,
         voice: span ? { time: track.currentTime - span.start, paused: track.paused } : null,
         line,
         bed: track.currentTime,
@@ -247,6 +270,7 @@ async function sample(page: Page, lines: Line[]): Promise<Sample> {
       wall: performance.now(),
       picture,
       pictureWaits: xtm?.pictureWaits?.() ?? false,
+      sources,
       voice: voice ? { time: voice.currentTime, paused: voice.paused } : null,
       line,
       bed: bed.currentTime,
@@ -286,7 +310,7 @@ interface Metrics {
   maxVoiceSpikeS: number;
   maxBedSpikeS: number;
   /** Each stall: picture time, whether the page said the picture waits, and the page ms it lasted. */
-  stallEvents: { picture: number; waits: boolean; ms: number }[];
+  stallEvents: { picture: number; waits: boolean; ms: number; clock: (number | null)[]; sources: ClockSource[] }[];
   /** Samples whose picture clock read nothing after the start (no stall by themselves: the next known read decides). */
   unknownSamples: number;
   played: number;
@@ -352,7 +376,15 @@ function measure(name: string, from: number, pressed: number, samples: Sample[],
       m.stalledMs += s.wall - prev.wall;
       if (!stalled) {
         m.stalls += 1;
-        m.stallEvents.push({ picture: Math.round(picture * 100) / 100, waits: s.pictureWaits, ms: 0 });
+        // Which video the clock read across the stall (#3507 waits-false holds): the picture of the sample before it
+        // and of this one, with every scene video the clock weighed at this read.
+        m.stallEvents.push({
+          picture: Math.round(picture * 100) / 100,
+          waits: s.pictureWaits,
+          ms: 0,
+          clock: [prev.picture, s.picture],
+          sources: s.sources,
+        });
         const near = lines.find((l) => Math.abs(picture - l.start) <= BOUNDARY_S && l.start > from);
         if (near) m.boundaryHolds.push(near.start);
       }

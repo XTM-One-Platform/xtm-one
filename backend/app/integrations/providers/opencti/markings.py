@@ -79,12 +79,21 @@ def marking_label(node: dict[str, Any]) -> str:
     return str(node.get("definition") or node.get("id") or "unknown")
 
 
+#: Definition types whose markings are ordered, exclusive classification levels
+#: (#3913). A statement (a copyright or licence text) or any free-form type has
+#: no order and an object may carry several: it is never a level to floor to.
+ORDERED_MARKING_TYPES = frozenset({"TLP", "PAP"})
+
+
 def strictest_by_type(nodes: Iterable[dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    """The strictest marking of each definition type among *nodes* (highest ``x_opencti_order``)."""
+    """The strictest marking of each ordered definition type among *nodes* (highest ``x_opencti_order``).
+
+    Only :data:`ORDERED_MARKING_TYPES` are kept: a statement is not a level (#3913).
+    """
     best: dict[str, dict[str, Any]] = {}
     for node in nodes:
         kind = marking_type(node)
-        if kind and (kind not in best or marking_order(node) > marking_order(best[kind])):
+        if kind in ORDERED_MARKING_TYPES and (kind not in best or marking_order(node) > marking_order(best[kind])):
             best[kind] = node
     return best
 
@@ -94,11 +103,12 @@ def marking_floor(
 ) -> list[tuple[dict[str, Any], str]]:
     """The source markings an object must take so it is never marked lower than its sources (#3816).
 
-    Per definition type (TLP, PAP, statement...), the strictest marking of
+    Per ordered definition type (TLP, PAP), the strictest marking of
     *sources* (source id -> its markings) is returned with the id of the
     source that carries it, when *current* holds no marking of that type at
     the same order or above. A marking is never lowered: a type *current*
-    already holds at least as strictly is left out.
+    already holds at least as strictly is left out. Statements and other
+    unordered types are never copied (#3913).
     """
     held = strictest_by_type(current)
     raises: dict[str, tuple[dict[str, Any], str]] = {}
@@ -111,6 +121,28 @@ def marking_floor(
                 continue
             raises[kind] = (node, source_id)
     return list(raises.values())
+
+
+def statements_not_carried(
+    marked: dict[str, list[dict[str, Any]]],
+    references: list[tuple[str, str, str]],
+) -> list[tuple[str, str, dict[str, Any]]]:
+    """Unordered markings (statements) of a referenced object its referrer does not carry (#3913).
+
+    Informative only, never a downgrade: each entry is ``(object id,
+    referenced id, the marking)``, once per object and marking.
+    """
+    seen: dict[tuple[str, str], tuple[str, str, dict[str, Any]]] = {}
+    for obj, ref, _how in references:
+        if obj == ref or obj not in marked or ref not in marked:
+            continue
+        held = {str(m.get("id")) for m in marked[obj]}
+        for node in marked[ref]:
+            mid = str(node.get("id"))
+            if marking_type(node) in ORDERED_MARKING_TYPES or mid in held:
+                continue
+            seen.setdefault((obj, mid), (obj, ref, node))
+    return list(seen.values())
 
 
 def stricter_than(
@@ -129,6 +161,36 @@ def stricter_than(
             over.append((node, floor))
     return over
 
+
+#: Relationship types whose source cites its target, so the source must carry
+#: at least the target's markings (#3883).
+CITING_RELATIONSHIPS = frozenset({"derived-from", "related-to", "based-on", "indicates"})
+
+
+def draft_marking_downgrades(
+    marked: dict[str, list[dict[str, Any]]],
+    references: list[tuple[str, str, str]],
+) -> list[tuple[str, dict[str, Any] | None, str, dict[str, Any]]]:
+    """Every object marked lower than an object it references, per marking type (#3883).
+
+    *marked* maps an object id to its markings; *references* lists
+    ``(object id, referenced id, how)`` pairs (a relationship and its ends, a
+    container and its members, a citing relationship's source and target).
+    Each entry is ``(object id, its marking of that type or None, referenced
+    id, the stricter marking)``, the strictest per object and type. A pair
+    whose markings are unknown on either side is left out.
+    """
+    worst: dict[tuple[str, str], tuple[str, dict[str, Any] | None, str, dict[str, Any]]] = {}
+    for obj, ref, _how in references:
+        if obj == ref or obj not in marked or ref not in marked:
+            continue
+        for node, source in marking_floor(marked[obj], {ref: marked[ref]}):
+            kind = marking_type(node)
+            held = strictest_by_type(marked[obj]).get(kind)
+            known = worst.get((obj, kind))
+            if known is None or marking_order(node) > marking_order(known[3]):
+                worst[(obj, kind)] = (obj, held, source, node)
+    return list(worst.values())
 
 
 async def fetch_markings(

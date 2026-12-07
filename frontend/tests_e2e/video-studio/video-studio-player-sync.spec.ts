@@ -142,9 +142,17 @@ interface Sample {
  * Picture, voice and bed read in ONE synchronous task of the page: the media clocks do not move inside a task, so
  * the three are compared at the same instant. Separate evaluate calls read each a round trip later, and on a
  * loaded runner that skew alone passed MAX_DRIFT_S (xtm-one merge_group run 47063538987).
+ *
+ * The read runs in an animation frame, after the player's own frame: `PreviewStage` reads the picture's clock and
+ * moves each sound to it (`followStep`, a seek past SOUND_RESEEK_S 0.08 s) in a requestAnimationFrame callback it
+ * registered in the frame before, so it runs ahead of this one. Read from a plain task, a sample could land between
+ * the picture's step past a cut and the player's next frame, before the sound was moved: 0.106 to 0.108 s in
+ * merge_group run 47601232574, the sounds back under 0.06 s at the samples around it. Read in the frame, the sample
+ * sees what the player left on screen and in the speakers for that frame.
  */
 async function sample(page: Page): Promise<Sample> {
-  const read = await page.evaluate(() => {
+  const read = await page.evaluate(async () => {
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
     const frame = document.querySelector<HTMLIFrameElement>('iframe[src*="/video-studio/preview-page"]');
     const xtm = (frame?.contentWindow as unknown as { __xtm?: { clock?: () => number | null; pictureWaits?: () => boolean } } | null)
       ?.__xtm;
@@ -218,8 +226,12 @@ test('the editor preview keeps picture and sound together on a throttled connect
   for (const s of active) {
     expect(s.voicePaused, `the voice paused at ${s.picture}`).toBe(false);
     expect(s.bedPaused, `the bed paused at ${s.picture}`).toBe(false);
-    expect(Math.abs(s.voice - (s.picture as number)), `voice at ${s.picture} (${s.voiceState})`).toBeLessThan(MAX_DRIFT_S);
-    expect(Math.abs(s.bed - (s.picture as number)), `bed at ${s.picture}`).toBeLessThan(MAX_DRIFT_S);
+  }
+  for (const s of active) {
+    expect(Math.abs(s.voice - (s.picture as number)), `voice ${s.voice} at ${s.picture} (${s.voiceState})`).toBeLessThan(
+      MAX_DRIFT_S,
+    );
+    expect(Math.abs(s.bed - (s.picture as number)), `bed ${s.bed} at ${s.picture}`).toBeLessThan(MAX_DRIFT_S);
   }
 
   // The cut at 2 s between two scenes of one take: the clock went through it without a stall.

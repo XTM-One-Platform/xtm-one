@@ -378,6 +378,27 @@ def within_active_hours(schedule: dict[str, Any] | None, now: datetime) -> bool:
     return inside if schedule.get("mode", "inside") == "inside" else not inside
 
 
+def shows_presence(mode: str, setting: bool | None) -> bool:
+    """Whether the account shows itself available on its platform (#3877).
+
+    *setting* is the account's own choice; unset, an AI user shows its presence
+    and a delegate does not, so a person's own presence is never overridden
+    without their consent.
+    """
+    if setting is not None:
+        return bool(setting)
+    return mode == "ai_user"
+
+
+def presence_wanted(settings: AccountSettings, now: datetime) -> bool:
+    """Whether the account should show available at *now*: enabled, presence on, inside its active hours."""
+    return (
+        settings.enabled
+        and shows_presence(settings.mode, settings.show_presence)
+        and within_active_hours(settings.active_hours, now)
+    )
+
+
 # ---------------------------------------------------------------------------
 # Presets: the two modes' starting points
 # ---------------------------------------------------------------------------
@@ -507,6 +528,8 @@ class AccountSettings:
     instructions: str = ""
     rules: list[dict[str, Any]] = field(default_factory=list)
     has_agent: bool = True
+    #: Show the account available on its platform; ``None``: the mode's default (``shows_presence``).
+    show_presence: bool | None = None
 
     @classmethod
     def of(cls, account: Any) -> AccountSettings:
@@ -524,6 +547,7 @@ class AccountSettings:
             instructions=(getattr(account, "instructions", None) or "").strip(),
             rules=list(getattr(account, "rules", None) or []),
             has_agent=getattr(account, "agent_id", None) is not None,
+            show_presence=getattr(account, "show_presence", None),
         )
 
 

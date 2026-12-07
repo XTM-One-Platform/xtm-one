@@ -59,8 +59,7 @@ export default function IntegrationDetail() {
   const { toast } = useToast();
   const { t_i18n } = useFormatter();
 
-  // The admin scope: an admin opens every company-managed integration, and a
-  // colleague's personal one only when it is shared with them, like anyone.
+  // The admin scope: an admin opens a colleague's integration from Objects or an agent.
   const { data: integrations, isLoading } = useIntegrations({ scope: "all" });
   const { data: catalog } = useProviderCatalog("integration");
   const { data: authConfig } = useAuthConfig();
@@ -124,7 +123,9 @@ export default function IntegrationDetail() {
   // already scoped to XTM One mode.
   const isRegistrationOnly = !!integration?.is_registration_only;
   const hasManageRights = canManageEntity(integration, user?.id, isAdmin);
-  const canManage = !isRegistrationOnly && !integration?.is_builtin && hasManageRights;
+  // Declared by the deployment configuration: changed there, never here.
+  const isDeclared = integration?.declared_source === "declared";
+  const canManage = !isRegistrationOnly && !integration?.is_builtin && !isDeclared && hasManageRights;
   const isShared = isEntityShared(integration, user?.id);
   const canAuthorize = !!integration && canAuthorizeIntegration(integration, user?.id, isAdmin);
 
@@ -259,6 +260,11 @@ export default function IntegrationDetail() {
             </Badge>
             {integration.is_company_managed && <CompanyManagedBadge size="default" />}
             {integration.is_builtin && <Badge variant="outline" className="content-caption border-accent/30 text-accent">{t_i18n("Built-in")}</Badge>}
+            {isDeclared && (
+              <Badge variant="outline" className="content-caption border-accent/30 text-accent" title={t_i18n("Managed by the deployment configuration: change it there.")}>
+                {t_i18n("Managed by the deployment")}
+              </Badge>
+            )}
             {integration.is_custom && <Badge variant="outline" className="content-caption border-feedback-alert-primary/40 text-feedback-warning-primary">{t_i18n("Custom")}</Badge>}
             {isShared && <SharedBadge size="default" ownerName={integration.owner_name} />}
             {((integration.is_company_managed && !isAdmin) || (isShared && !hasManageRights)) && <ReadOnlyBadge />}

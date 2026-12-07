@@ -2241,6 +2241,45 @@ def build_tools(
             return result
         return f"{result} Follow it with get_defender_machine_action; cancel while pending: cancel_defender_machine_action."
 
+    async def tag_defender_machine(machine_id: str, tag: str, action: str = "Add") -> str:
+        """Add or remove one machine tag (#3927); the answer reads the tags back.
+
+        POST /machines/{id}/tags {"Value", "Action": Add | Remove} answers the
+        machine, so its machineTags are the read-back. Reversible: the other
+        action undoes it. Needs Machine.ReadWrite.All.
+        """
+        mid = (machine_id or "").strip()
+        value = (tag or "").strip()
+        verb = (action or "").strip().capitalize()
+        if not mid:
+            return "Error: machine_id is required."
+        if not value or len(value) > 200:
+            return "Error: tag is required (1 to 200 characters)."
+        if verb not in ("Add", "Remove"):
+            return "Error: action must be Add or Remove."
+        access_token = await _mde_token()
+        if not access_token:
+            return _auth_error(_MDE_SCOPE)
+        async with egress_client(timeout=30) as client:
+            resp, err = await safe_request(
+                client,
+                "post",
+                f"{_MDE_BASE}/machines/{_url_encode(mid, safe='')}/tags",
+                _PROVIDER,
+                f"{verb.lower()} tag on machine {mid}",
+                headers=_headers(access_token),
+                json={"Value": value, "Action": verb},
+            )
+            if err or resp is None:
+                return err or "Error: no response."
+        tags = [str(t) for t in (resp.json().get("machineTags") or [])]
+        done = "added to" if verb == "Add" else "removed from"
+        undo = "Remove" if verb == "Add" else "Add"
+        return (
+            f"Tag '{value}' {done} machine {mid}. Tags now: {', '.join(tags) or 'none'}. "
+            f"Undo: tag_defender_machine with action {undo}."
+        )
+
     async def run_defender_live_response_script(machine_id: str, script_name: str, comment: str, args: str = "") -> str:
         """Run a Live Response library script on a device (approval-gated).
 
@@ -3044,6 +3083,7 @@ def build_tools(
     executor.register("isolate_defender_machine", isolate_defender_machine)
     executor.register("unisolate_defender_machine", unisolate_defender_machine)
     executor.register("offboard_defender_machine", offboard_defender_machine)
+    executor.register("tag_defender_machine", tag_defender_machine)
     executor.register("run_defender_antivirus_scan", run_defender_antivirus_scan)
     executor.register(
         "collect_defender_investigation_package",
@@ -3858,6 +3898,25 @@ def build_tools(
             source=src,
             priority=2,
             always_ask=True,
+        ),
+        ToolDefinition(
+            name="tag_defender_machine",
+            description=(
+                "Add or remove one tag on a Defender for Endpoint device (a write; the "
+                "answer lists the device's tags after it). Tags drive device groups and "
+                "filters. Undo with the other action. Needs Machine.ReadWrite.All."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "machine_id": {"type": "string"},
+                    "tag": {"type": "string", "description": "The tag value (1 to 200 characters)"},
+                    "action": {"type": "string", "enum": ["Add", "Remove"], "default": "Add"},
+                },
+                "required": ["machine_id", "tag"],
+            },
+            source=src,
+            priority=2,
         ),
         ToolDefinition(
             name="run_defender_antivirus_scan",

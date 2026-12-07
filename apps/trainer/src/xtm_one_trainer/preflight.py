@@ -15,8 +15,13 @@
 
 Prints one JSON object on stdout (``ok``, ``version``, the reasons when not
 ok, and what was found) and exits 0 when ok, 1 otherwise. It checks that the
-training stack imports, that PyTorch sees at least one CUDA device, and that
-the driver supports the CUDA version the image was built against.
+training stack imports, that PyTorch sees at least one CUDA device, that the
+driver is of the CUDA major version the image was built against, and that a
+CUDA operation runs on the GPU.
+
+A driver of the same major version but an older minor one is accepted: CUDA's
+minor version compatibility runs a 13.5 build on a 13.0 driver. The operation
+that has to run is what proves it on this driver, not the version numbers.
 """
 
 from __future__ import annotations
@@ -35,6 +40,33 @@ def _version_tuple(value: str | None) -> tuple[int, ...] | None:
         return tuple(int(part) for part in value.split(".")[:2])
     except ValueError:
         return None
+
+
+def cuda_version_problem(cuda_build: str | None, cuda_driver: str | None) -> str | None:
+    """Why this driver cannot run this CUDA build, or None.
+
+    Only the major version must match or be newer: within one major version
+    CUDA's minor version compatibility applies, and `gpu_operation_problem`
+    checks that it holds on this GPU.
+    """
+    built = _version_tuple(cuda_build)
+    supported = _version_tuple(cuda_driver)
+    if built and supported and supported[0] < built[0]:
+        return f"the driver supports CUDA {cuda_driver}, the image needs CUDA {built[0]}: update the NVIDIA driver"
+    return None
+
+
+def gpu_operation_problem(torch: Any) -> str | None:
+    """Why a small bf16 matrix product fails on the first GPU, or None."""
+    try:
+        a = torch.ones((64, 64), device="cuda", dtype=torch.bfloat16)
+        total = float((a @ a).float().sum().item())
+        torch.cuda.synchronize()
+    except Exception as exc:
+        return f"a CUDA operation fails on the GPU: {exc}"
+    if total != 64.0 * 64 * 64:
+        return f"a CUDA operation gives a wrong result on the GPU ({total})"
+    return None
 
 
 def run_preflight() -> dict[str, Any]:
@@ -56,19 +88,19 @@ def run_preflight() -> dict[str, Any]:
         report["bf16_supported"] = bool(torch.cuda.is_available() and torch.cuda.is_bf16_supported())
         if not torch.cuda.is_available():
             problems.append("PyTorch sees no CUDA device: start the container with GPU access (--gpus all)")
+        else:
+            operation = gpu_operation_problem(torch)
+            if operation:
+                problems.append(operation)
     except Exception as exc:
         problems.append(f"the training stack does not import: {exc}")
     facts = driver_facts()
     report["driver"] = facts
     if not facts.get("nvml"):
         problems.append("NVML is not reachable: no NVIDIA driver is visible in the container")
-    built = _version_tuple(report.get("cuda_build"))
-    supported = _version_tuple(facts.get("cuda_driver_version"))
-    if built and supported and supported < built:
-        problems.append(
-            f"the driver supports CUDA {facts.get('cuda_driver_version')}, "
-            f"the image needs {report.get('cuda_build')}: update the NVIDIA driver"
-        )
+    version = cuda_version_problem(report.get("cuda_build"), facts.get("cuda_driver_version"))
+    if version:
+        problems.append(version)
     report["ok"] = not problems
     report["problems"] = problems
     return report

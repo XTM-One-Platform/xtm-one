@@ -321,8 +321,14 @@ async def run_deep_investigation_turn(
     continues_investigation_id: uuid.UUID | None = None,
     pack_options: dict[str, dict[str, str]] | None = None,
     subject_type: str | None = None,
+    quota_user_id: uuid.UUID | str | None = None,
 ) -> str:
     """Run one Deep Investigation turn and return the assistant text.
+
+    ``quota_user_id``, when given, is the account charged for the turn (the
+    owner of a shared agent, see ``quota.quota_payer``); ``user_id`` stays the
+    person the run acts for (its record, its sources). Unset, the acting
+    person pays, as before.
 
     ``result_out``, when given, receives the ``InvestigationResult`` — for a
     caller that needs the run's id and not only its prose, such as the
@@ -384,6 +390,9 @@ async def run_deep_investigation_turn(
     # which is what lets the failure path below still point at the record.
     # Later frames without an id must not clobber it.
     run_id: str | None = None
+    # The account charged: the payer when the caller resolved one, the acting
+    # person otherwise.
+    payer = quota_user_id if quota_user_id is not None else user_id
 
     async def _capture(frame: dict[str, Any]) -> None:
         nonlocal run_id
@@ -397,8 +406,8 @@ async def run_deep_investigation_turn(
         a refund that fails must not replace the turn's answer."""
         try:
             await refund_agentic_execution(SOURCE_DEEP_INVESTIGATION)
-            if usage and user_id:
-                await refund_agentic_usage(uuid.UUID(str(user_id)), db=db)
+            if usage and payer:
+                await refund_agentic_usage(uuid.UUID(str(payer)), db=db)
         except Exception as exc:
             logger.warning(
                 "deep investigation refund failed: %s", format_exception_message(exc)
@@ -406,9 +415,9 @@ async def run_deep_investigation_turn(
 
     charged = False
     try:
-        if user_id:
-            await check_agentic_quota(db, user_id)
-            await increment_agentic_usage(user_id, db=db)
+        if payer:
+            await check_agentic_quota(db, payer)
+            await increment_agentic_usage(payer, db=db)
             charged = True
         assistant_text, _result = await run_deep_investigation_chat(
             db,

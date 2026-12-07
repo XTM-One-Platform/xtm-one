@@ -3,9 +3,8 @@ copy leaves out the work-item owner agents its copier cannot see.
 
 An assignment's ``trigger_config.integration_id`` names the integration the
 event poller reads events from, with that integration's credentials. A save
-that sets or changes it must name one the writer can see (three-tier; an
-admin also sees every company-managed integration, ``access_restricted``
-included, and a personal one only on the same terms as anyone); the id already stored is never re-judged, so an unrelated edit
+that sets or changes it must name one the writer can see (three-tier, admins
+see all); the id already stored is never re-judged, so an unrelated edit
 always saves. Import, duplicate and template instantiation never refuse: they
 leave the integration out of the copied trigger and say so where the path can.
 The agent tools take ``agent_tool_admin_bypass``, REST the admin role.
@@ -87,10 +86,7 @@ class _LookupDB:
 
 class _BypassAwareDB(_LookupDB):
     """Answers ``allowed`` to every lookup, plus ``admin_only`` to a lookup
-    that takes the administrator tier: for an integration, every
-    company-managed row with no ``access_restricted`` narrowing (the three
-    tiers stay; ``admin_only`` stands for a restricted company-managed
-    integration); for any other model, no per-user clause at all."""
+    that takes the admin bypass (no per-user clause)."""
 
     def __init__(self, allowed=(), admin_only=()):
         super().__init__(allowed)
@@ -101,11 +97,9 @@ class _BypassAwareDB(_LookupDB):
             return _Result([])
         self.lookups += 1
         sql = str(stmt.compile(dialect=postgresql.dialect()))
-        if ".user_id" not in sql or (
-            "is_company_managed IS true" in sql and "access_restricted" not in sql
-        ):
-            return _Result(self._allowed + self._admin_only)
-        return _Result(self._allowed)
+        if ".user_id" in sql:
+            return _Result(self._allowed)
+        return _Result(self._allowed + self._admin_only)
 
 
 class _Scalar:
@@ -267,11 +261,9 @@ async def test_the_trigger_rule_takes_the_admin_bypass_its_caller_passes():
     assert exc.value.detail == rule.TRIGGER_INTEGRATION_REFUSED_DETAIL
 
 
-async def test_worked_on_main_a_rest_admin_names_any_company_managed_integration_in_strict_mode(
-    monkeypatch,
-):
+async def test_worked_on_main_a_rest_admin_names_any_integration_in_strict_mode(monkeypatch):
     """Strict admin access is about agent tools: a REST admin write keeps the
-    administrator tier whatever it says."""
+    admin bypass whatever it says."""
     monkeypatch.setattr(settings, "agent_tools_strict_admin_access", True)
     hidden = str(uuid.uuid4())
 
@@ -566,9 +558,7 @@ async def test_strict_admin_access_holds_an_admins_builder_writes_to_their_tiers
     assert updated_db.commits == 0
 
 
-async def test_worked_on_main_an_admins_builder_names_any_company_managed_integration_by_default(
-    monkeypatch,
-):
+async def test_worked_on_main_an_admins_builder_names_any_integration_by_default(monkeypatch):
     monkeypatch.setattr(settings, "agent_tools_strict_admin_access", False)
     hidden = str(uuid.uuid4())
     created_db = _BypassAwareDB(admin_only=[hidden])

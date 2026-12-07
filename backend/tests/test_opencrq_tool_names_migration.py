@@ -119,6 +119,9 @@ REVIEWED_ELSEWHERE = {
     ("users", "ga_builtin_tool_ids"): "built-in tool ids",
     ("users", "ga_custom_tool_ids"): "ids",
     ("users", "approve_all_tools"): "a flag",
+    ("dataset_trajectories", "tools"): "a recorded agent run kept as training data: the tools it was offered at the time, history",
+    ("dataset_trajectories", "tool_names"): "a recorded agent run kept as training data: the tools it called at the time, history",
+    ("dataset_trajectories", "tool_calls"): "a count",
 }
 
 

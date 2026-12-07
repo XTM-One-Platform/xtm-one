@@ -470,7 +470,21 @@ export type ImportSourceKey =
   | "crowdstrike"
   | "servicenow"
   | "github"
-  | "gitlab";
+  | "gitlab"
+  | "wiz"
+  | "aws"
+  | "azure"
+  | "gcp"
+  | "runzero"
+  | "tenable"
+  | "qualys"
+  | "rapid7"
+  | "kubernetes"
+  | "entra"
+  | "okta"
+  | "sentinelone"
+  | "prisma_cloud"
+  | "snyk";
 
 export interface ImportSourcesResponse {
   sections: {
@@ -559,16 +573,7 @@ export interface ImportPreviewResponse {
   version: number | null;
 }
 
-/** The preview: nothing is written. */
-export function usePreviewOrganizationImport() {
-  return useMutation<ImportPreviewResponse, Error, ImportRequestBody>({
-    mutationFn: (body) => api.post("/organization-context/import/preview", body),
-    // The dialog says every failure inline.
-    meta: { suppressGlobalErrorToast: true },
-  });
-}
-
-/** The import: the source is read again and the next profile version saved. */
+/** The import (no preview step, #3923): the source is read whole and the next profile version saved. */
 export function useApplyOrganizationImport() {
   const qc = useQueryClient();
   return useMutation<ImportPreviewResponse, Error, ImportRequestBody>({
@@ -685,36 +690,6 @@ export function useCreateOrganizationSync() {
   return useMutation<OrganizationSync, Error, OrganizationSyncBody>({
     mutationFn: (body) => api.post("/organization-context/syncs", body),
     onSuccess: () => qc.invalidateQueries({ queryKey: SYNCS }),
-    meta: { suppressGlobalErrorToast: true },
-  });
-}
-
-/** What a sync's next run would do (#1982): rows that enter, are updated, leave (and are removed) or stay. */
-export interface SyncChangePreview {
-  direction: SyncDirection;
-  counts: { enter: number; update: number; leave: number; kept: number };
-  /** Inbound: rows the platform would add; outbound: platform rows the run would create (a sample). */
-  enter: string[];
-  update: string[];
-  /** Rows this sync wrote that the next run removes (outbound: the platform rows it deletes). */
-  leave: string[];
-  /** Inbound: rows that left the filters but stay, another writer wrote them. */
-  kept: string[];
-  error: string | null;
-}
-
-/** The first run of a new outbound sync, before it is saved (#1982 S4): nothing is written. */
-export function usePreviewNewOutboundSync() {
-  return useMutation<SyncChangePreview, Error, { section: ImportSectionKey; source: ImportSourceKey; filters: Record<string, string | string[]> }>({
-    mutationFn: (body) => api.post("/organization-context/syncs/outbound-preview", body),
-    meta: { suppressGlobalErrorToast: true },
-  });
-}
-
-/** What saving new filters on a saved sync would do on its next run (#1982 S2 endpoint, S4 Edit dialog): nothing is written. */
-export function usePreviewOrganizationSyncChange() {
-  return useMutation<SyncChangePreview, Error, { id: string; body: { filters: Record<string, string | string[]>; batch_type: string; remove_gone: boolean } }>({
-    mutationFn: ({ id, body }) => api.post(`/organization-context/syncs/${id}/preview`, body),
     meta: { suppressGlobalErrorToast: true },
   });
 }

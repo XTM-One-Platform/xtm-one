@@ -415,6 +415,13 @@ def test_require_ai_enabled_asks_only_the_ai_question():
 # would make the mode unexitable.
 _EXEMPT_PLATFORM_ADMINISTRATION = {
     "update_platform_settings_endpoint",
+    # Roles and capabilities (users-and-groups.md): who may create what; access control,
+    # reaching no model, and an administrator must be able to change it with AI off.
+    "create_role",
+    "update_role",
+    "delete_role",
+    "set_role_groups",
+    "set_default_role",
     # Settings > Agents and automations > Platform Health (#8254): enable, scope and budget caps; stored
     # configuration reaching no model, and switching it off must stay possible.
     "put_health_settings",
@@ -453,19 +460,14 @@ _EXEMPT_PLATFORM_ADMINISTRATION = {
     # The draft of that profile from OpenCTI, OpenAEV and OpenCRQ (#8987): the
     # platforms' data mapped to fields, no model involved, nothing saved.
     "draft_organization_context",
-    # The import of one profile section from one platform (#11780): a preview of
-    # the platform's rows mapped to fields, then the save; no model involved.
-    "preview_organization_import",
+    # The import of one profile section from one platform (#11780): the platform's
+    # rows mapped to fields and saved, no preview step (#3923); no model involved.
     "apply_organization_import",
     # The scheduled syncs of that import (#11913): an administrator saving,
     # changing, deleting or running a stored schedule; no model involved.
     "create_organization_sync",
     "update_organization_sync",
     "delete_organization_sync",
-    # The Edit dialog's preview of a filter change (#1982 S2): the next run planned, nothing written.
-    "preview_organization_sync_change",
-    # The "Add a sync" stepper's preview of a new outbound sync (#1982 S4): its first run planned, nothing written.
-    "preview_new_outbound_sync",
     "run_organization_sync",
     # The Intelligence policy (#2435): an administrator editing a stored PIR's policy
     # (question, owner, cadence, minimum score, enabled) or re-reading the PIRs from
@@ -977,6 +979,12 @@ _EXEMPT_READ_IN_POST = {
     # model, nothing written. A POST only because up to 200 groups of result
     # ids do not fit a query string (the single review is a GET).
     "get_bundle_reviews",
+    # The preview of a training dataset built from agent traces (#3908): the
+    # chosen runs' results, scores and LLM traces, read to count what a build
+    # would keep and why each other result is left out - no model, nothing
+    # written. A POST only because the run ids and the evaluations kept apart
+    # travel in the body; building the dataset stays gated.
+    "preview_trajectories",
     # The Video Studio media token: a short-lived signature over
     # files the caller can already read, so the player can stream them.
     "media_token",
@@ -1091,6 +1099,10 @@ _EXEMPT_OWN_DATA_HOUSEKEEPING = {
     # auto-update switch, and asking a runner which trainer it holds. Creating,
     # starting, duplicating a job and installing the trainer stay gated.
     "update_job",
+    # Training planning board (#3906): recording that a completed job was
+    # delivered, with its note. Bookkeeping on a finished job: no model call,
+    # no GPU work, and the plan's other edits ride update_job above.
+    "deliver_job",
     "delete_job",
     "update_trainer_settings",
     "inspect_trainer",

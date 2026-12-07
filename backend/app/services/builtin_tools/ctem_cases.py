@@ -35,6 +35,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CASE_STATES, CLOSED_STATES
 from app.services import ctem_remediation_decision as _rd
+from app.services.ctem_fixed_version import fixes_of_product
 from app.services.decision_ask import MAX_EFFECT_CHARS as _MAX_EFFECT_CHARS
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
@@ -720,6 +721,10 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
 
         # The list's asset-count rule on the single read (#1704), on every event of the case.
         version_history.with_asset_count(rendered, events)
+        from app.services import ctem_ticketing
+
+        # Jira ticket links stored on the API gateway are served on the Jira site (#3924).
+        await ctem_ticketing.person_ticket_links(db, [rendered])
         # The detection gaps from the whole history (#2393), never the newest page alone.
         rendered["detection_gaps"] = view_of.detection_gaps_of(events)
         from app.services import ctem_case_assets as case_assets
@@ -1037,6 +1042,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         raise rules.CaseRuleError(
                             "the owner must be able to see this case's issues in the source products"
                         )
+                # A reassignment by the agent raises ctem_case.owner_changed after the commit (#4053).
+                owner_events = case_loop.PendingEvents()
                 await store.update_case(
                     db,
                     case,
@@ -1049,6 +1056,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     reason=reason or None,
                     evidence=evidence or None,
                     note=note or None,
+                    events=owner_events,
                 )
                 if exploitation is not None:
                     case_loop.record_exploitation(db, case, exploitation, actor=agent_id)
@@ -1074,7 +1082,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 if applied_change is not None:
                     case_loop.record_applied_change(db, case, applied_change, actor=agent_id)
                 if evidence_request is not None:
-                    case_loop.record_evidence_request(db, case, evidence_request, actor=agent_id)
+                    # The request parks the case on the person asked, its last answer resumes scoping.
+                    case_loop.record_evidence_request(db, case, evidence_request, actor=agent_id, history=before)
                 if treatment_plan is not None:
                     history = (await store.events_of(db, [case.id])).get(case.id, [])
                     case_loop.record_treatment_plan(
@@ -1104,6 +1113,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     )
                 await db.commit()
                 committed = True
+                await case_loop.publish_pending(owner_events)
                 # A compact answer (#2092): what this call wrote, never the whole case re-read
                 # (300k characters and a view build on a 700-issue case); get_ctem_case reads it.
                 written: list[dict[str, Any]] = []
@@ -1344,7 +1354,11 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 seen_case = case.id
                 # An option citing a version the case does not carry needs its source (partner 0ae1fa2e),
                 # on a case whose fix is a version only (#2898).
-                fixed = [case.fixed_version or "", *(case.fixed_versions or {}).values()]
+                # A product fixed on several release lines holds a list (#3954): each line's fix counts.
+                fixed = [
+                    case.fixed_version or "",
+                    *(v for value in (case.fixed_versions or {}).values() for v in fixes_of_product(value)),
+                ]
                 unbacked = (
                     decision_rules.unverified_versions(options, fixed)
                     if decision_rules.checks_versions(case.remediation_kind)

@@ -1039,6 +1039,7 @@ async def draw(
                 render=render_id,
             ),
             video_id,
+            own=True,
         )
         if render_id is not None and span is None
         else None

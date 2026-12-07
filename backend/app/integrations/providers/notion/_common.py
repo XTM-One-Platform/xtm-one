@@ -18,9 +18,10 @@ import dataclasses
 import functools
 import json
 import logging
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 from urllib.parse import urlparse
 
@@ -1321,6 +1322,14 @@ class NotionContext:
         # spends the once-per-run bump - so a later call that ADDRESSES the
         # id reports it from here, whatever the read cached before.
         self._sustained_counts: dict[str, int] = {}
+        # UTC time the pre-check computed for the next live probe of a
+        # suppressed resource (last real 404 + recheck window), named in the
+        # synthetic error so the caller knows when a direct read is retried.
+        self._stale_next_probe: dict[str, datetime] = {}
+        # Resource IDs a listing (search_notion, list_notion_databases) just
+        # returned: live proof the object exists and is shared, so the
+        # cross-run pre-check never suppresses them again this run.
+        self._listed_alive: set[str] = set()
 
     @staticmethod
     def _resource_key_from_url(url: str) -> tuple[str, str] | None:
@@ -1536,6 +1545,8 @@ class NotionContext:
         if not self._integration_id:
             return False
         _, resource_id = key
+        if resource_id in self._listed_alive:
+            return False
         task = self._stale_check_tasks.get(resource_id)
         if task is None:
             task = asyncio.ensure_future(self._check_stale_counter(resource_id))
@@ -1582,7 +1593,13 @@ class NotionContext:
                 # the recheck window; once the window is reached, let this
                 # run probe the API to detect recovery instead of
                 # suppressing forever.
-                return _STALE_REF_REDIS_TTL_SECS - remaining < _STALE_REF_RECHECK_SECS
+                age = _STALE_REF_REDIS_TTL_SECS - remaining
+                if age >= _STALE_REF_RECHECK_SECS:
+                    return False
+                self._stale_next_probe[resource_id] = datetime.now(UTC) + timedelta(
+                    seconds=_STALE_REF_RECHECK_SECS - age
+                )
+                return True
         except Exception as exc:
             # Best-effort: a Redis failure must never surface to the caller —
             # the stale pre-check is observability/optimisation, not
@@ -1666,6 +1683,49 @@ class NotionContext:
         self._stale_counter_present.discard(resource_id)
         asyncio.ensure_future(self._clear_stale_ref(resource_id))
 
+    async def note_resources_listed(self, resource_ids: Iterable[str]) -> None:
+        """A listing (search, list databases) returned these ids: they exist and are shared.
+
+        A listing answer is live proof, so the cached verdicts are withdrawn
+        for each id whatever this run read before: the in-run missing cache
+        entries (every resource type), the memoised pre-check, and the
+        cross-run counter, deleted unconditionally in ONE Redis command for
+        all the ids (a counter armed in earlier runs is never read by this
+        run before the listing, so ``_stale_counter_present`` cannot gate
+        it). Best-effort and bounded: a Redis error is logged and swallowed;
+        the ids stay exempt from suppression for the rest of the run anyway.
+        """
+        ids: list[str] = []
+        for raw in resource_ids:
+            resource_id = str(raw or "").strip().replace("-", "").lower()
+            if resource_id and resource_id not in self._listed_alive:
+                ids.append(resource_id)
+        if not ids or not self._integration_id:
+            return
+        alive = set(ids)
+        self._listed_alive.update(alive)
+        for key in [k for k in self._missing_resources if k[1] in alive]:
+            del self._missing_resources[key]
+        for resource_id in ids:
+            self._stale_check_tasks.pop(resource_id, None)
+            self._stale_counts.pop(resource_id, None)
+            self._sustained_counts.pop(resource_id, None)
+            self._stale_next_probe.pop(resource_id, None)
+            self._stale_counter_present.discard(resource_id)
+            confirm_reference_alive(provider="notion", integration_id=self._integration_id, key=resource_id)
+        redis_keys = [f"{_STALE_REF_REDIS_KEY_PREFIX}{self._integration_id}:{resource_id}" for resource_id in ids]
+        try:
+            from app.core.redis import redis_client  # lazy import — keeps the test surface small
+
+            r = await redis_client()
+            await asyncio.wait_for(r.delete(*redis_keys), timeout=_STALE_REF_BUMP_TIMEOUT_SECS)
+        except Exception as exc:
+            logger.debug(
+                "Notion stale-ref counter clear after a listing failed for %d id(s): %s",
+                len(redis_keys),
+                format_exception_message(exc),
+            )
+
     async def _suppress_if_cross_run_stale(
         self, method: str, url: str, *, report: bool = True
     ) -> str | None:
@@ -1745,10 +1805,16 @@ class NotionContext:
         session.  The message also offers a live fallback (search) since
         the search endpoint is never suppressed.
         """
-        resource_type, _ = key
+        resource_type, resource_id = key
         raw_id = [p for p in urlparse(url).path.split("/") if p][2]
         readable_type = _READABLE_RESOURCE_TYPES.get(resource_type, "resource")
         recheck_hours = max(1, _STALE_REF_RECHECK_SECS // 3600)
+        next_probe = self._stale_next_probe.get(resource_id)
+        probe_when = (
+            f"the next live probe is allowed at {next_probe.strftime('%Y-%m-%dT%H:%M:%SZ')} (UTC)"
+            if next_probe is not None
+            else f"a live probe runs within {recheck_hours} hour(s)"
+        )
         return (
             f"Error: this call was suppressed WITHOUT contacting the Notion "
             f"API — a cached verdict, not a live check. Notion {readable_type} "
@@ -1760,10 +1826,10 @@ class NotionContext:
             "list_notion_databases to locate the resource by name — search "
             "is never suppressed and returns current data. "
             "If the resource has been restored or re-shared, suppression "
-            f"clears automatically (a live probe runs within {recheck_hours} "
-            "hour(s), and any successful access resets the counter "
-            "immediately); an admin can also clear it by running the "
-            "integration's connectivity test."
+            f"clears automatically ({probe_when}; a search_notion hit on it, "
+            "or any successful access, resets the counter immediately); an "
+            "admin can also clear it by running the integration's "
+            "connectivity test."
         )
 
     def client(self) -> AutoRefreshClient:

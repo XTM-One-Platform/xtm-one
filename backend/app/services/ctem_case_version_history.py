@@ -13,10 +13,25 @@ sources) with the state the case last recorded and, on a change, writes one
   (``baseline`` for the first record of a case);
 - ``reason``: one line per changed device (at most ``MAX_REASON_LINES``), with
   its before, after and why (upgraded, downgraded, version became unknown,
-  no longer reported by the inventory, newly reported, status changed);
-- ``evidence``: JSON ``{"devices": {...}, "changes": [...]}``, the snapshot the
-  next recompute compares with. Never served in the history (it can be large):
+  no longer reported by the inventory, newly reported, status changed, left or
+  entered the case's scope: #3940);
+- ``evidence``: JSON ``{"devices": {...}, "changes": [...], "elsewhere": [...]}``, the
+  snapshot the next recompute compares with (``elsewhere``: the assets running the product
+  outside the case's repository scope, #3940). Never served in the history (it can be large):
   ``ctem_cases_view`` hides it and serves ``changes`` through :func:`history_of`.
+
+A scoped package case (#3891) counts only its repositories' assets: an asset the inventory
+still reports outside that scope (``devices_elsewhere`` of the answer) is written as having
+left the case's scope, never as gone from the inventory, and is not counted among the devices
+that changed below the fix (#3940). A snapshot recorded before the case had a scope holds those
+assets as devices: the next record names them the same way.
+
+Events written before scope tracking (#3971) are never rewritten. ``evidence.elsewhere`` is written
+on every event since, an empty list included, so its absence marks an event of the old writer:
+:func:`history_of` serves such an event of a scoped case with ``legacy_wording`` and
+:data:`LEGACY_NOTE` when it names a device gone from the inventory, since that exit may have been a
+scope exit. When the latest event is such an event and the assets outside the scope do not move,
+:func:`record` writes one scope baseline event, so a later re-entry reads as entering the scope.
 
 The latest snapshot also gives the Cases list its asset count when the issues
 name no asset (:func:`inventory_asset_count`), so a case never shows a silent 0.
@@ -41,6 +56,17 @@ MAX_REASON_LINES = 20
 MAX_CHANGES = 200
 #: The most history entries a case read serves.
 MAX_HISTORY = 10
+#: The most out-of-scope asset ids one event keeps in its evidence (#3940).
+MAX_ELSEWHERE = 1000
+
+#: Why a device left the counted set while the inventory still reports it (#3940).
+LEFT_SCOPE = "left this case's scope (still running the product elsewhere)"
+#: Why a device joined the counted set from outside the case's scope (#3940).
+ENTERED_SCOPE = "entered this case's scope"
+#: Why a device left the counted set and the inventory no longer reports it.
+GONE = "no longer reported by the inventory"
+#: The note a history entry written before scope tracking carries (#3971).
+LEGACY_NOTE = "written before scope tracking: an exit may be a scope exit"
 
 Device = Mapping[str, Any]
 
@@ -49,14 +75,18 @@ def _versions(device: Device | None) -> list[str]:
     return [str(v) for v in (device or {}).get("versions") or ()]
 
 
-def _why(before: Device | None, after: Device | None) -> str:
-    """Why one device changed, in a few words (pure)."""
+def _why(before: Device | None, after: Device | None, *, elsewhere: bool = False, was_elsewhere: bool = False) -> str:
+    """Why one device changed, in a few words (pure).
+
+    *elsewhere*: the inventory still reports the device, outside the case's scope (#3940).
+    *was_elsewhere*: the previous record had it outside the case's scope.
+    """
     from app.services import ctem_fixed_version as fixed_versions
 
     if before is None:
-        return "newly reported by the inventory"
+        return ENTERED_SCOPE if was_elsewhere else "newly reported by the inventory"
     if after is None:
-        return "no longer reported by the inventory"
+        return LEFT_SCOPE if elsewhere else GONE
     old, new = _versions(before), _versions(after)
     if old != new:
         if new and all(v == "unknown" for v in new):
@@ -83,15 +113,27 @@ def _state(device: Device | None) -> dict[str, Any] | None:
     }
 
 
-def diff(before: Mapping[str, Device] | None, after: Mapping[str, Device]) -> list[dict[str, Any]]:
-    """The devices whose state moved between two snapshots, sorted by asset id (pure)."""
+def diff(
+    before: Mapping[str, Device] | None,
+    after: Mapping[str, Device],
+    *,
+    elsewhere: Iterable[str] = (),
+    was_elsewhere: Iterable[str] = (),
+) -> list[dict[str, Any]]:
+    """The devices whose state moved between two snapshots, sorted by asset id (pure).
+
+    *elsewhere* / *was_elsewhere*: the asset ids running the product outside the case's scope
+    now / at the previous record (#3940).
+    """
     before = before or {}
+    outside, was_outside = {str(a) for a in elsewhere}, {str(a) for a in was_elsewhere}
     changes: list[dict[str, Any]] = []
     for asset in sorted(set(before) | set(after)):
         old, new = _state(before.get(asset)), _state(after.get(asset))
         if old == new:
             continue
-        changes.append({"asset_id": asset, "before": old, "after": new, "reason": _why(old, new)})
+        reason = _why(old, new, elsewhere=asset in outside, was_elsewhere=asset in was_outside)
+        changes.append({"asset_id": asset, "before": old, "after": new, "reason": reason})
     return changes
 
 
@@ -109,31 +151,67 @@ def _line(change: Mapping[str, Any]) -> str:
     return f"{change['asset_id']}: {show(change['before'])} -> {show(change['after'])}, {change['reason']}"
 
 
-def event_fields(before: Mapping[str, Device] | None, after: Mapping[str, Device]) -> dict[str, str] | None:
+def event_fields(
+    before: Mapping[str, Device] | None,
+    after: Mapping[str, Device],
+    *,
+    elsewhere: Iterable[str] = (),
+    was_elsewhere: Iterable[str] = (),
+    scope_baseline: bool = False,
+) -> dict[str, str] | None:
     """The ``to_value``, ``reason`` and ``evidence`` of the event to write, ``None`` when nothing changed (pure).
 
     *before* ``None`` means the case has no record yet: a ``baseline`` event is written.
+    *elsewhere* / *was_elsewhere*: see :func:`diff`. A device that only left or entered the
+    case's scope is named on its own line and counted apart from the devices that changed, and
+    the below-the-fix count before is read on the devices still in scope (#3940).
+    *scope_baseline*: the previous event recorded no ``elsewhere`` (#3971); with no device change
+    and assets outside the scope, a scope baseline event is written instead of ``None``.
     """
-    changes = diff(before, after)
-    if before is not None and not changes:
+    outside = sorted({str(a) for a in elsewhere})
+    changes = diff(before, after, elsewhere=outside, was_elsewhere=was_elsewhere)
+    if before is not None and not changes and not (scope_baseline and outside):
         return None
     if before is None:
         summary = f"baseline: {len(after)} device(s), {_below(after)} below the fix"
+    elif not changes:
+        summary = f"scope baseline: {len(outside)} device(s) run the product outside this case's scope"
     else:
-        summary = f"{len(changes)} device(s) changed: {_below(before)} below the fix -> {_below(after)}"
+        summary = _summary(before, after, changes)
     lines = [_line(c) for c in changes[:MAX_REASON_LINES]]
     if len(changes) > MAX_REASON_LINES:
         lines.append(f"... and {len(changes) - MAX_REASON_LINES} more")
-    evidence = {
+    evidence: dict[str, Any] = {
         "devices": {k: _state(v) for k, v in sorted(after.items())},
         "changes": changes[:MAX_CHANGES],
         "more_changes": max(0, len(changes) - MAX_CHANGES),
+        # Always written, empty included: its absence marks an event written before scope tracking (#3971).
+        "elsewhere": outside[:MAX_ELSEWHERE],
     }
     return {
         "to_value": summary[:300],
         "reason": "\n".join(lines) if before is not None else "",
         "evidence": json.dumps(evidence, ensure_ascii=False, sort_keys=True),
     }
+
+
+def _summary(before: Mapping[str, Device], after: Mapping[str, Device], changes: list[dict[str, Any]]) -> str:
+    """The one-line summary of a change event: scope moves counted apart (#3940)."""
+    left = {c["asset_id"] for c in changes if c.get("reason") == LEFT_SCOPE}
+    entered = {c["asset_id"] for c in changes if c.get("reason") == ENTERED_SCOPE}
+    moved = len(changes) - len(left) - len(entered)
+    # Like for like, on the devices counted both times: a scope move is neither a fix nor a regression.
+    was = {k: v for k, v in before.items() if k not in left}
+    now = {k: v for k, v in after.items() if k not in entered}
+    counts = f"{_below(was)} below the fix -> {_below(now)}"
+    parts = [f"{moved} device(s) changed: {counts}"] if moved else []
+    if left:
+        parts.append(f"{len(left)} device(s) left this case's scope, still running the product elsewhere")
+    if entered:
+        parts.append(f"{len(entered)} device(s) entered this case's scope")
+    if not moved:
+        parts.append(counts)
+    return "; ".join(parts)
 
 
 def _evidence(event: Any) -> dict[str, Any] | None:
@@ -160,26 +238,49 @@ def snapshot_of(event: Any | None) -> dict[str, Any] | None:
     return devices if isinstance(devices, dict) else None
 
 
+def elsewhere_of(event: Any | None) -> list[str]:
+    """The out-of-scope asset ids a ``versions`` event recorded, ``[]`` when none (pure, #3940)."""
+    data = _evidence(event) if event is not None else None
+    raw = (data or {}).get("elsewhere")
+    return [str(a) for a in raw] if isinstance(raw, list) else []
+
+
+def _legacy_wording(data: Mapping[str, Any], changes: list[Any]) -> bool:
+    """Whether an event written before scope tracking names a device gone from the inventory (#3971)."""
+    if "elsewhere" in data:
+        return False
+    return any(isinstance(c, Mapping) and c.get("reason") == GONE for c in changes)
+
+
 def history_of(events: Iterable[Any], limit: int = MAX_HISTORY) -> list[dict[str, Any]]:
-    """The newest ``versions`` events first: ``{at, summary, changes, more_changes}`` (pure)."""
+    """The newest ``versions`` events first: ``{at, summary, changes, more_changes}`` (pure).
+
+    On a scoped case (an event recorded assets outside its scope), an entry written before scope
+    tracking that names a device gone from the inventory also carries ``legacy_wording`` and
+    ``note`` (:data:`LEGACY_NOTE`): that exit may have been a scope exit (#3971). Stored events
+    are never rewritten.
+    """
     found = sorted(
         (e for e in events if getattr(e, "kind", None) == KIND and getattr(e, "at", None) is not None),
         key=lambda e: e.at,
         reverse=True,
     )
+    scoped = any(elsewhere_of(e) for e in found)
     out: list[dict[str, Any]] = []
     for event in found[: max(0, limit)]:
         data = _evidence(event) or {}
         raw = data.get("changes")
         changes: list[Any] = raw if isinstance(raw, list) else []
-        out.append(
-            {
-                "at": event.at.isoformat() if isinstance(event.at, datetime) else event.at,
-                "summary": event.to_value,
-                "changes": changes[:MAX_REASON_LINES],
-                "more_changes": max(0, len(changes) - MAX_REASON_LINES) + int(data.get("more_changes") or 0),
-            }
-        )
+        entry: dict[str, Any] = {
+            "at": event.at.isoformat() if isinstance(event.at, datetime) else event.at,
+            "summary": event.to_value,
+            "changes": changes[:MAX_REASON_LINES],
+            "more_changes": max(0, len(changes) - MAX_REASON_LINES) + int(data.get("more_changes") or 0),
+        }
+        if scoped and data and _legacy_wording(data, changes):
+            entry["legacy_wording"] = True
+            entry["note"] = LEGACY_NOTE
+        out.append(entry)
     return out
 
 
@@ -275,7 +376,14 @@ async def record(db: Any, case: Any, answer: Mapping[str, Any] | None, events: I
     before = snapshot_of(previous) if previous is not None else None
     if previous is not None and before is None:
         before = {}
-    fields = event_fields(before, answer["devices"])
+    raw = answer.get("devices_elsewhere")
+    elsewhere = [str(a) for a in raw] if isinstance(raw, list) else []
+    # The latest event predates scope tracking (#3971): record where the product runs outside the
+    # scope now, so a later re-entry reads as entering the scope, never as newly reported.
+    legacy = previous is not None and "elsewhere" not in (_evidence(previous) or {})
+    fields = event_fields(
+        before, answer["devices"], elsewhere=elsewhere, was_elsewhere=elsewhere_of(previous), scope_baseline=legacy
+    )
     if fields is None:
         return False
     from app.models.ctem_case import CtemCaseEvent

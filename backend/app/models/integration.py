@@ -12,9 +12,7 @@ Supports multiple integrations of the same provider per user, each with
 a unique name (e.g. "M365", "Gmail").
 
 Company-managed integrations (is_company_managed=True) are shared with all
-users but only admin-editable. A personal integration is reached by its owner and
-the people it is shared with, administrators included: the admin role opens no
-one else's (``admin_reaches_personal_rows``). A company-managed (or group / user shared) OAuth
+users but only admin-editable. A company-managed (or group / user shared) OAuth
 integration shares the account it is connected with, unless its owner opted
 out (``oauth_share_acknowledged``) - then each person authorizes their
 own account on it (``credential_mode = "per_user"``).
@@ -24,7 +22,6 @@ All secrets are Fernet-encrypted before storage.
 
 import uuid
 from datetime import UTC, datetime
-from typing import ClassVar
 
 from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, text
 from sqlalchemy.dialects.postgresql import JSON, UUID
@@ -81,12 +78,6 @@ class Integration(Base):
         ),
     )
 
-    #: An administrator sees and edits a personal integration only as any other
-    #: user would (theirs, or shared with them), never by role: its credentials
-    #: are its owner's. Every company-managed one stays theirs to see and edit.
-    #: Read by ``helpers.admin_reaches_personal_rows``.
-    admin_reaches_personal_rows: ClassVar[bool] = False
-
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
     )
@@ -117,6 +108,13 @@ class Integration(Base):
 
     # Built-in integrations are seeded by the platform and cannot be edited or deleted.
     is_builtin: Mapped[bool] = mapped_column(Boolean, default=False)
+
+    # Declared by the deployment configuration (XTM_INTEGRATIONS, #3943):
+    # ``declared`` while the source lists it, ``removed`` once the source no
+    # longer does (kept, never deleted, so nothing an agent binds disappears);
+    # NULL for an integration created by a person, which the loader never
+    # touches. A declared row is read-only on the page and through the API.
+    declared_source: Mapped[str | None] = mapped_column(String(20), nullable=True)
 
     # Group sharing: list of Group UUIDs this entity is shared with.
     # Members of these groups can see (but not edit) the entity.

@@ -59,6 +59,7 @@ from app.models.prompt import Prompt
 from app.models.relay import RelayGroup
 from app.models.runner import Runner
 from app.models.template_container import TemplateContainer
+from app.models.training import TrainingJob
 from app.models.user import User
 from app.models.variable import Variable
 from app.models.video_studio import VideoProject
@@ -96,6 +97,7 @@ type CompanyManagedEntity = (
     | BrowserProfile
     | CustomDashboard
     | DashboardWidgetPack
+    | TrainingJob
 )
 type VisibilityQueryable = CompanyManagedEntity | _EvaluationModel
 
@@ -833,6 +835,22 @@ SHARE_PERMISSIONS_ALL = (
 )
 
 
+async def _refuse_new_share_without_capability(db: AsyncSession) -> None:
+    """403 when the person this request or run acts for lacks ``sharing.groups`` (#4093).
+
+    Only a NEWLY added grant is checked: a stored grant survives any edit, so
+    narrowing a role never breaks the next rename of an already shared object.
+    """
+    from app.services.capabilities import share_refusal
+
+    refusal = await share_refusal(db)
+    if refusal is not None:
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "capability_missing", "capability": "sharing.groups", "message": refusal},
+        )
+
+
 async def normalize_user_grants(
     db: AsyncSession,
     shared_user_ids: list[str] | None,
@@ -939,6 +957,8 @@ async def normalize_user_grants(
     canonical = [cid for cid in canonical if cid in known]
     if not canonical:
         return None, None
+    if any(cid not in grandfathered for cid in canonical):
+        await _refuse_new_share_without_capability(db)
 
     permissions: dict[str, str] = {}
     for raw_key, level in (shared_user_permissions or {}).items():
@@ -1025,6 +1045,8 @@ async def normalize_group_grants(
     canonical = [cid for cid in canonical if cid in known]
     if not canonical:
         return None, None
+    if any(cid not in stored for cid in canonical):
+        await _refuse_new_share_without_capability(db)
 
     permissions: dict[str, str] = {}
     for raw_key, level in (shared_group_permissions or {}).items():
@@ -1501,10 +1523,8 @@ def can_manage_as(
     The one manage rule, for code paths that carry ``user_id`` + ``is_admin``
     rather than a ``User`` row (the tool builders, which run as the acting
     user): a company-managed entity is managed by admins only; a personal one
-    by its creator, an admin, or a ``config`` / ``config_with_chats`` grantee -
-    an admin only where the model lets the role reach personal rows
-    (:func:`admin_reaches_personal_rows`: not an integration, which an admin
-    edits like anyone else). An agent of the Platform Health fleet is managed by nobody, admins included
+    by its creator, an admin, or a ``config`` / ``config_with_chats`` grantee.
+    An agent of the Platform Health fleet is managed by nobody, admins included
     (``services.health.read_only``): the seed rewrites it on every boot.
     """
     from app.services.health.read_only import is_health_agent
@@ -1513,9 +1533,7 @@ def can_manage_as(
         return False
     if entity.is_company_managed:
         return is_admin
-    if user_id is not None and entity.user_id == user_id:
-        return True
-    if is_admin and admin_reaches_personal_rows(entity):
+    if is_admin or (user_id is not None and entity.user_id == user_id):
         return True
     perm = get_effective_permission(entity, user_id, user_group_ids)
     return perm is not None and perm in SHARE_PERMISSIONS_CONFIG
@@ -1529,8 +1547,7 @@ def can_manage(
     """Return True if the user may edit/delete the entity.
 
     Company-managed entities can only be managed by admins.
-    Personal entities can be managed by the creator, an admin (not of a
-    personal integration: :func:`admin_reaches_personal_rows`), or anyone
+    Personal entities can be managed by the creator, an admin, or anyone
     holding a ``config`` / ``config_with_chats`` grant — whether that grant
     names them directly or reaches them through a group. ``read_only``
     grantees can see but NOT edit.
@@ -2335,6 +2352,9 @@ def writable_agent_error(
     an A2A integration IS the opt-in. Callers must pass this only after
     confirming the change is confined to those fields — see
     ``agents._is_integration_binding_change``, which is that confirmation.
+
+    The one other caller is the one-off run of ``run_agent_once`` (#3884): a
+    run changes no field of the agent at all, so gate 1 has nothing to protect.
     """
     from app.core.config import settings
     from app.services.health.read_only import HEALTH_READ_ONLY_REFUSAL, is_health_agent
@@ -3138,10 +3158,7 @@ async def get_user_integration(
 ) -> Integration:
     """Load an Integration visible to the user, or raise 404.
 
-    *is_admin* opens every company-managed integration, ``access_restricted``
-    ones included, and no one else's personal integration: an admin reads
-    those as any user does, theirs or shared with them
-    (:func:`admin_reaches_personal_rows`). *lock* holds
+    When *is_admin* is ``True``, visibility checks are bypassed. *lock* holds
     the row ``FOR UPDATE`` until the caller's commit and reads it afresh, for
     a write validated against what it stores.
     """
@@ -3168,8 +3185,8 @@ async def integration_visible_filter(db: AsyncSession, user_id: Any):
 
     Loads the user's groups and role, so a company-managed integration narrowed
     with ``access_restricted`` stays visible to its grantees and admins only;
-    an admin sees no one else's personal integration unless it is shared with
-    them, as :func:`user_visible_filter` has it. With no (or an unparseable) user id: :func:`caller_visible_filter`
+    an admin sees every integration, as :func:`user_visible_filter`
+    has it. With no (or an unparseable) user id: :func:`caller_visible_filter`
     for a caller with no account - an anonymous caller holds no grant.
     """
     uid = user_id if isinstance(user_id, uuid.UUID) else safe_uuid(user_id)
@@ -3535,10 +3552,7 @@ def user_visible_filter[T: VisibilityQueryable](
     When *is_admin* is ``True``, all entities are visible (no filtering).
     Admins deliberately bypass ``access_restricted`` too: it scopes an entity
     to an audience, it is not a way to keep platform administrators out of
-    data they can already reach through the admin surfaces. A model that keeps
-    personal rows from the role (:func:`admin_reaches_personal_rows`, an
-    integration) gives an admin the three tiers plus every company-managed
-    row instead.
+    data they can already reach through the admin surfaces.
 
     When *user_group_ids* is provided (non-empty), also includes entities
     shared with any of those groups via ``shared_group_ids``.
@@ -3561,16 +3575,14 @@ def user_visible_filter[T: VisibilityQueryable](
     checking which of the two it is.
     """
     internal = hidden_rows_excluded(model_cls)
-    if is_admin and admin_reaches_personal_rows(model_cls):
+    if is_admin:
         from sqlalchemy import true as sa_true
 
         return internal if internal is not None else sa_true()
 
     conditions = [
         model_cls.user_id == user_id,
-        # An admin who does not reach personal rows still has every
-        # company-managed one, ``access_restricted`` included.
-        model_cls.is_company_managed.is_(True) if is_admin else _company_managed_visible(model_cls),
+        _company_managed_visible(model_cls),
         _shared_user_ids_contains(model_cls, user_id),
     ]
     if user_group_ids:
@@ -3593,19 +3605,15 @@ def visible_to_user_column_clause(model_cls: type[VisibilityQueryable], user_id_
     row not narrowed by ``access_restricted``, a per-person grant, a grant to
     one of the person's groups - correlated to *user_id_column* instead of bound
     to one id. A model declaring a ``visibility_parent`` is not supported.
-    The administrator tier covers company-managed rows only on a model that
-    keeps personal rows from the role (:func:`admin_reaches_personal_rows`).
     """
     from sqlalchemy import exists
 
-    admin_reach = [] if admin_reaches_personal_rows(model_cls) else [model_cls.is_company_managed.is_(True)]
     return or_(
         and_(
             # Correlated explicitly, as the group tier is: nested under another
             # subquery, auto-correlation would add the table of
             # *user_id_column* to this FROM and match any administrator.
             exists().where(User.id == user_id_column, User.role == "admin").correlate_except(User),
-            *admin_reach,
             *([hidden] if (hidden := hidden_rows_excluded(model_cls)) is not None else []),
         ),
         shared_with_user_column_clause(model_cls, user_id_column),
@@ -3642,29 +3650,6 @@ def shared_with_user_column_clause(model_cls: type[VisibilityQueryable], user_id
     if (hidden := hidden_rows_excluded(model_cls)) is not None:
         return and_(hidden, visible)
     return visible
-
-
-def admin_reaches_personal_rows(model_or_entity: Any) -> bool:
-    """Whether the admin role alone opens and edits another person's personal
-    rows of this model (an entity or its class). True unless the model sets
-    ``admin_reaches_personal_rows = False``: an integration, whose
-    credentials are its owner's, is reached by an admin only as by any other
-    user (own, shared with them, company-managed). :func:`user_visible_filter`
-    and :func:`can_manage_as` read it, so every list, detail route and write
-    gate follows."""
-    model_cls = model_or_entity if isinstance(model_or_entity, type) else type(model_or_entity)
-    return getattr(model_cls, "admin_reaches_personal_rows", True) is not False
-
-
-def integration_account_holder(user: Any, integration: Any) -> bool:
-    """Whether *user* holds the provider account behind *integration*: an admin
-    for a company-managed one, its owner otherwise. A provider console's
-    account writes (keys, spend limits, models on the server) are the holder's;
-    a ``config`` grantee manages the integration without holding its account,
-    and the admin role holds no personal account."""
-    if integration.is_company_managed:
-        return bool(user.is_admin)
-    return bool(integration.user_id == user.id)
 
 
 def visibility_parent(model_cls: Any) -> tuple[Any, Any] | None:
@@ -3737,10 +3722,8 @@ def user_visible_query[T: VisibilityQueryable](
 #: ``visible`` (the default) is the library set: own, shared with the caller
 #: and company-managed rows, for every caller, admins included - what
 #: the library pages and the pickers list. ``all`` is every row the caller may
-#: open by id: the whole platform for an admin (minus the personal rows of a
-#: model that keeps them from the role, :func:`admin_reaches_personal_rows`),
-#: the same library set for anyone else, so asking for it never widens a
-#: non-admin's reach. The detail pages
+#: open by id: the whole platform for an admin, the same library set for anyone
+#: else, so asking for it never widens a non-admin's reach. The detail pages
 #: read ``all`` to show what an entity links to (an agent's integrations and
 #: runs, the agents using a knowledge base), so an admin sees there every row
 #: the detail routes already open for them.

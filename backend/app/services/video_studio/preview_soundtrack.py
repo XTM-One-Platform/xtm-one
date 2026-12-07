@@ -28,7 +28,14 @@ store (``render_cache`` kind :data:`KIND`) under the digest of everything it is 
 and an unchanged revision is never mixed twice. Until it is made (or when it cannot be) the editor plays the separate
 elements as before: :func:`state` says which.
 
-A clip's own sound is not in it: the compositor page plays it from the clip's video element, as before.
+Two kinds of soundtrack are made from the same code (slice 3c-3):
+
+* the soundtrack the compositor player plays beside the clips' video elements: no clip sound (the page plays it from
+  each clip's element), a plain MP4 with its index first;
+* the STREAM the one-stream player appends to a ``SourceBuffer`` beside the picture pieces (``preview_picture``):
+  every clip's own sound in the mix as the render mixes it (:class:`ClipLine`, levelled by its measured loudness,
+  down under the narration), written fragmented (:data:`STREAM_MOVFLAGS`, a fragment a second), since that player
+  mutes no element of its own. :attr:`Inputs.stream` says which, and is in the digest.
 """
 
 from __future__ import annotations
@@ -58,6 +65,8 @@ KIND = "preview-soundtracks"
 VERSION = 1
 #: The preview's bitrate: speech and a bed, played in the editor, never shipped.
 BITRATE = "128k"
+#: How the stream is written for Media Source Extensions: an empty moov first, then a fragment about every second.
+STREAM_MOVFLAGS = ("-movflags", "+empty_moov+default_base_moof", "-frag_duration", "1000000")
 
 READY = "ready"
 MAKING = "making"
@@ -84,6 +93,31 @@ class Line:
     pieces: tuple[tuple[float, float, float], ...] | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class ClipLine:
+    """One clip scene whose own sound plays (``timeline.ClipSound``), in the stream only: the stored file it is read
+    from, where it plays and how, as the render lays it (``encoder.ClipTrack``)."""
+
+    scene_id: str
+    file_id: str
+    start: float
+    trim_start: float
+    duration: float
+    speed: float = 1.0
+    volume: float = 1.0
+    fade_in: float = 0.15
+    fade_out: float = 0.3
+
+    def key(self) -> list[Any]:
+        return [
+            self.scene_id,
+            self.file_id,
+            *map(
+                _r3, (self.start, self.trim_start, self.duration, self.speed, self.volume, self.fade_in, self.fade_out)
+            ),
+        ]
+
+
 @dataclass(frozen=True)
 class Inputs:
     """Everything a soundtrack is mixed from: its digest is the cache key."""
@@ -98,9 +132,14 @@ class Inputs:
     music_volume: float = 0.5
     duck_db: float = 0.0
     duck_windows: tuple[tuple[float, float], ...] = field(default=())
+    #: The stream of the one-stream player (fragmented, the clips' own sound in it), else the compositor's soundtrack.
+    stream: bool = False
+    #: The clips whose own sound plays (stream only), and where someone speaks: they go down there, as in the render.
+    clips: tuple[ClipLine, ...] = field(default=())
+    voice_windows: tuple[tuple[float, float], ...] = field(default=())
 
     def digest(self) -> str:
-        raw = {
+        raw: dict[str, Any] = {
             "v": VERSION,
             "duration": round(self.duration, 3),
             "lines": [
@@ -113,11 +152,16 @@ class Inputs:
             "duck": round(self.duck_db, 2),
             "windows": [[_r3(a), _r3(b)] for a, b in self.duck_windows],
         }
+        if self.stream:
+            # Only the stream adds keys: every soundtrack made before it keeps its digest, never mixed again.
+            raw["stream"] = 1
+            raw["clips"] = [clip.key() for clip in sorted(self.clips, key=lambda clip: (clip.start, clip.scene_id))]
+            raw["spoken"] = [[_r3(a), _r3(b)] for a, b in self.voice_windows] if self.clips else []
         return hashlib.sha256(json.dumps(raw, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
 
     @property
     def empty(self) -> bool:
-        return not self.lines and self.bed is None
+        return not self.lines and self.bed is None and not (self.stream and self.clips)
 
 
 def _r3(x: float) -> float:
@@ -139,6 +183,11 @@ def state(digest: str) -> str:
 
 def failure(digest: str) -> str | None:
     return _FAILED.get(digest)
+
+
+def making(digest: str) -> bool:
+    """Whether this worker is making the soundtrack under *digest* now."""
+    return digest in _MAKING
 
 
 def warm(inputs: Inputs) -> str:
@@ -197,14 +246,16 @@ async def soundtrack(inputs: Inputs) -> Path:
             try:
                 voice = await _voice_stem(inputs, workdir)
                 music = await _music(inputs, workdir)
+                clips = await _clips(inputs, workdir) if inputs.stream else []
                 partial = workdir / "soundtrack.m4a"
                 await encoder.mix_audio(
                     out_path=str(partial),
                     duration=inputs.duration,
                     voice=encoder.VoiceTrack(voice, inputs.voice_volume) if voice else None,
-                    clips=[],
+                    clips=clips,
                     music=music,
                     bitrate=BITRATE,
+                    container=STREAM_MOVFLAGS if inputs.stream else (),
                 )
                 await render_cache.put_file(KIND, digest, str(partial), suffix=".m4a")
                 _DIR.mkdir(parents=True, exist_ok=True)
@@ -262,6 +313,38 @@ def lay_pieces(take_path: str, pieces: tuple[tuple[float, float, float], ...] | 
     finally:
         writer.close()
     return out_path
+
+
+async def _clips(inputs: Inputs, workdir: Path) -> list[Any]:
+    """The clips' own sound as the render mixes it: each clip's file, its seconds played measured and brought toward
+    the voice (``encoder.clip_gain``), down where someone speaks. A clip whose file is gone is left out."""
+    from app.services.video_studio import assets, encoder
+
+    tracks = []
+    for clip in inputs.clips:
+        path = str(workdir / f"clip-{clip.scene_id}.mp4")
+        if await assets.download_file(clip.file_id, path) is None:
+            logger.info("The preview stream leaves out the sound of scene %s: its clip file is gone.", clip.scene_id)
+            continue
+        try:
+            loudness = await encoder.measure_loudness(path, start=clip.trim_start, seconds=clip.duration * clip.speed)
+        except encoder.EncoderError:
+            loudness = None  # unmeasured: mixed at its own level, as the render does
+        tracks.append(
+            encoder.ClipTrack(
+                path,
+                clip.start,
+                clip.trim_start,
+                clip.duration,
+                clip.speed,
+                clip.volume,
+                gain_db=encoder.clip_gain(loudness),
+                fade_in=clip.fade_in,
+                fade_out=clip.fade_out,
+                windows=tuple(inputs.voice_windows),
+            )
+        )
+    return tracks
 
 
 async def _music(inputs: Inputs, workdir: Path) -> Any:

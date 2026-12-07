@@ -469,15 +469,11 @@ async def test_worked_on_main_a_duplicated_agent_keeps_the_token_it_carries(_sla
     assert not context["missing_integration_bindings"]
 
 
-def test_worked_on_main_admins_keep_the_tooling_of_a_company_managed_integration():
-    """Test, tool test, elements, webhooks, operations and binding stay open to
-    admins on a company-managed integration; a personal one's token is its
-    owner's, which an admin uses on the terms any grantee does."""
-    require_oauth_credentials_usable(make_integration(is_company_managed=True), COLLEAGUE_ID, is_admin=True)
+def test_worked_on_main_admins_keep_the_integration_tooling():
+    """Test, tool test, elements, webhooks, operations and binding stay open to admins."""
+    require_oauth_credentials_usable(make_integration(), COLLEAGUE_ID, is_admin=True)
     with pytest.raises(HTTPException):
-        require_oauth_credentials_usable(make_integration(is_company_managed=True), COLLEAGUE_ID)
-    with pytest.raises(HTTPException):
-        require_oauth_credentials_usable(make_integration(), COLLEAGUE_ID, is_admin=True)
+        require_oauth_credentials_usable(make_integration(), COLLEAGUE_ID)
 
 
 @pytest.mark.parametrize(

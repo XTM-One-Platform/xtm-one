@@ -485,6 +485,27 @@ BUILTIN_SOURCE_CLASSES: dict[str, str] = {
     "servicenow": "cmdb",
     "github": "scm",
     "gitlab": "scm",
+    "wiz": "cspm",
+    "aws": "cspm",
+    "azure": "cspm",
+    #: Asset discovery (#3929): an agentless inventory of the network, ranked as a CMDB.
+    "runzero": "cmdb",
+    "gcp": "cspm",
+    "tenable": "vm",
+    "qualys": "vm",
+    "rapid7": "vm",
+    #: The cluster's own view of its nodes and workloads (#3928 S3), ranked with the cloud inventories.
+    "kubernetes": "cspm",
+    #: The identity provider's directory (#3928 S4): users, service principals, apps and groups.
+    "entra": "idp",
+    #: The Okta org's directory (#3929), ranked with the other identity provider.
+    "okta": "idp",
+    #: The cloud resources a CSPM scans (#3929), ranked as the other cloud posture sources.
+    "prisma_cloud": "cspm",
+    #: The third EDR of the trio with Defender and CrowdStrike (#3928 S5).
+    "sentinelone": "edr",
+    #: The repositories and images Snyk monitors (#3929), ranked with the code hosts.
+    "snyk": "scm",
 }
 #: Precedence of a field not listed above: a person first, then the suite, then anything.
 FALLBACK_PRECEDENCE: tuple[str, ...] = (HAND_CLASS, "openaev", "opencrq", "opencti", "*")

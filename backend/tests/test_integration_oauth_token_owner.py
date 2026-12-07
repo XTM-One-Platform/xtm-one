@@ -153,23 +153,13 @@ def _admin() -> SimpleNamespace:
     )
 
 
-def _configured_by(admin: SimpleNamespace) -> dict:
-    """A ``config`` share with *admin*: the role transfers an owner only on an
-    integration the admin reaches, never a colleague's unshared one."""
-    return {
-        "shared_user_ids": [str(admin.id)],
-        "shared_user_permissions": {str(admin.id): "config"},
-    }
-
-
 def test_transferring_a_connected_oauth_integration_says_whose_account_it_uses(monkeypatch):
     previous, new_owner = uuid.uuid4(), uuid.uuid4()
     db = _TransferDb({previous: "Alice", new_owner: "Bob"})
-    admin = _admin()
-    integration = _connected_oauth(previous, **_configured_by(admin))
+    integration = _connected_oauth(previous)
     db.integrations[str(integration.id)] = integration
 
-    with _build_client(db, admin, monkeypatch) as client:
+    with _build_client(db, _admin(), monkeypatch) as client:
         resp = client.put(
             f"/api/v1/integrations/{integration.id}",
             json={"id": str(integration.id), "user_id": str(new_owner)},
@@ -191,11 +181,10 @@ def test_transferring_a_connected_oauth_integration_says_whose_account_it_uses(m
 def test_transferring_an_api_key_integration_flags_nothing(monkeypatch):
     previous, new_owner = uuid.uuid4(), uuid.uuid4()
     db = _TransferDb({previous: "Alice", new_owner: "Bob"})
-    admin = _admin()
-    integration = _make_integration(user_id=previous, api_key_enc="k", **_configured_by(admin))
+    integration = _make_integration(user_id=previous, api_key_enc="k")
     db.integrations[str(integration.id)] = integration
 
-    with _build_client(db, admin, monkeypatch) as client:
+    with _build_client(db, _admin(), monkeypatch) as client:
         resp = client.put(
             f"/api/v1/integrations/{integration.id}",
             json={"id": str(integration.id), "user_id": str(new_owner)},
@@ -210,11 +199,10 @@ def test_transferring_an_api_key_integration_flags_nothing(monkeypatch):
 def test_an_edit_without_a_transfer_leaves_the_record_alone(monkeypatch):
     previous, owner = uuid.uuid4(), uuid.uuid4()
     db = _TransferDb({previous: "Alice", owner: "Bob"})
-    admin = _admin()
-    integration = _connected_oauth(owner, oauth_token_owner_id=previous, **_configured_by(admin))
+    integration = _connected_oauth(owner, oauth_token_owner_id=previous)
     db.integrations[str(integration.id)] = integration
 
-    with _build_client(db, admin, monkeypatch) as client:
+    with _build_client(db, _admin(), monkeypatch) as client:
         resp = client.put(
             f"/api/v1/integrations/{integration.id}",
             json={"id": str(integration.id), "name": "Renamed"},
@@ -223,24 +211,6 @@ def test_an_edit_without_a_transfer_leaves_the_record_alone(monkeypatch):
     assert resp.status_code == 200, resp.text
     assert db.integrations[str(integration.id)].oauth_token_owner_id == previous
     assert resp.json()["oauth_connected_by_other"] is True
-
-
-def test_an_admin_transfers_no_colleague_s_unshared_personal_integration(monkeypatch):
-    previous, new_owner = uuid.uuid4(), uuid.uuid4()
-    db = _TransferDb({previous: "Alice", new_owner: "Bob"})
-    integration = _connected_oauth(previous)
-    db.integrations[str(integration.id)] = integration
-
-    with _build_client(db, _admin(), monkeypatch) as client:
-        resp = client.put(
-            f"/api/v1/integrations/{integration.id}",
-            json={"id": str(integration.id), "user_id": str(new_owner)},
-        )
-
-    assert resp.status_code in (403, 404), resp.text
-    stored = db.integrations[str(integration.id)]
-    assert stored.user_id == previous
-    assert stored.oauth_token_owner_id is None
 
 
 # ---------------------------------------------------------------------------

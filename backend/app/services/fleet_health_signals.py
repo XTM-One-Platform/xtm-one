@@ -44,6 +44,9 @@ was read from, so one read tells a fleet orchestrator everything the seeded
 * ``answered_decision_unapplied``: an open, unclaimed item a person answered
   :data:`UNAPPLIED_AFTER` ago or more that nothing applied, its owner having no
   enabled automation taking it (:mod:`app.services.work_item_answer_consumers`, #3127).
+* ``ask_inbox_unclaimed``: an open, unclaimed item a person's Re-check, It's solved
+  or Do it sent to its owner's inbox :data:`UNAPPLIED_AFTER` ago or more, nothing
+  having moved on it since: no inbox took it (#4111).
 * ``decision_card_not_readable``: an open item waiting for a person whose ask
   is missing, incomplete or holds ids and timestamps
   (:func:`app.services.work_item_ask_backfill.card_unreadable`, #776).
@@ -70,6 +73,14 @@ was read from, so one read tells a fleet orchestrator everything the seeded
   per-user) it does not lend and that are not already shared with every group
   and person it is shared with: those people run without them (#2719).
   Lending is the owner's choice, never a safe fix.
+* ``case_deliveries_dropped``: an enabled automation of a member whose re-raised
+  case events were dropped at its queue limit in the last burst (#4021,
+  :mod:`app.services.ctem_case_drop_catch_up`); evidence ``assignment_id:dropped``,
+  the summary names the cases still waiting for their catch-up.
+* ``ctem_pass_cancelled``: a fleet with a case automation (a ``platform_event``
+  trigger on ``ctem_case.*``) while a CTEM background pass was cancelled past its
+  budget within the hour (#4049, :func:`app.services.ctem_background_passes.cancelled_passes`);
+  evidence ``pass name:count``, the summary says what the cancellation left.
 
 Reads only, on the caller's session and under the caller's visibility (the
 runs of ``run_visible_filter``, the work items and entries the caller may
@@ -128,6 +139,7 @@ FINDING_FIX: dict[str, str] = {
     "decision_past_due": FIX_REMIND,
     "not_picked_up": FIX_OWNER,
     "answered_decision_unapplied": FIX_OWNER,
+    "ask_inbox_unclaimed": FIX_OWNER,
     "blocked_without_blocker": FIX_OWNER,
     "decision_card_not_readable": FIX_OWNER,
     "decision_unseen": FIX_REMIND,
@@ -139,6 +151,8 @@ FINDING_FIX: dict[str, str] = {
     "handover_not_allowed": FIX_OWNER,
     "cost_spike": FIX_OWNER,
     "shared_agent_without_lending": FIX_OWNER,
+    "case_deliveries_dropped": FIX_OWNER,
+    "ctem_pass_cancelled": FIX_OWNER,
 }
 
 #: The recommendation each kind carries, one line.
@@ -160,6 +174,10 @@ FINDING_ADVICE: dict[str, str] = {
     "answered_decision_unapplied": (
         "A person answered and nothing applied it: enable the owner's fleet or its Gate answered listener "
         "(the answer is applied once, at the enable), or hand the item to an agent whose inbox takes it."
+    ),
+    "ask_inbox_unclaimed": (
+        "A person's ask reopened the item for its owner's inbox and no inbox took it: enable the inbox, widen "
+        "its correlation prefix or priority to take the item, or send the ask again once it does."
     ),
     "blocked_without_blocker": (
         "Give it an owner and a blocker the platform releases (blocked_on, blocked_on_refs), or park it for a "
@@ -193,6 +211,14 @@ FINDING_ADVICE: dict[str, str] = {
     "shared_agent_without_lending": (
         "Its owner withholds these integrations, so the people it is shared with run without them: the owner "
         "lends them again (update_agent integration_lending='true') or switches the binding to per-user."
+    ),
+    "case_deliveries_dropped": (
+        "The automation's queue was full and case openings were dropped; the platform asks those cases again "
+        "within minutes. If bursts repeat, raise its max_concurrent_runs or batch size."
+    ),
+    "ctem_pass_cancelled": (
+        "A CTEM background pass ran past its budget and was cancelled; the case sweep runs again on the next "
+        "cycle, any other pass at its next due run. If it repeats, read the platform log for the pass's backlog."
     ),
 }
 
@@ -524,7 +550,58 @@ async def _assignment_findings(
                 silent,
             )
         )
+    out += await _dropped_delivery_findings([r[0] for r in rows])
+    if any(_hears_case_events(trigger, config) for _aid, trigger, config, *_rest in rows):
+        out += await _cancelled_pass_findings()
     return out
+
+
+def _hears_case_events(trigger: object, config: object) -> bool:
+    """#4049: an automation the CTEM case passes feed (a ``platform_event`` trigger on a ``ctem_case.*`` event)."""
+    from app.services.platform_events import TRIGGER_TYPE, event_names
+
+    if trigger != TRIGGER_TYPE or not isinstance(config, dict):
+        return False
+    return any(name.startswith("ctem_case.") for name in event_names(config))
+
+
+async def _cancelled_pass_findings() -> list[FleetFinding]:
+    """#4049, #4076: the CTEM passes cancelled past their budget in the rolling hour, each with its count and last time."""
+    from app.services.ctem_background_passes import cancel_note, cancelled_passes
+
+    cancelled = await cancelled_passes()
+    if not cancelled:
+        return []
+    parts = [
+        f"'{name}' x{c['count']}{_last_at_text(c.get('last_at'))} ({cancel_note(name)})"
+        for name, c in sorted(cancelled.items())
+    ]
+    summary = f"{len(cancelled)} CTEM pass(es) cancelled past their budget in the last hour: " + "; ".join(parts)
+    return [_finding("ctem_pass_cancelled", summary, [f"{name}:{c['count']}" for name, c in sorted(cancelled.items())])]
+
+
+def _last_at_text(last_at: object) -> str:
+    """#4076: ', last at HH:MMZ' for a cancellation's epoch seconds, so a reader sees when they stopped."""
+    try:
+        moment = datetime.fromtimestamp(int(str(last_at)), tz=UTC)
+    except (TypeError, ValueError, OverflowError, OSError):
+        return ""
+    return f", last at {moment:%H:%M}Z"
+
+
+async def _dropped_delivery_findings(assignment_ids: Sequence[uuid.UUID]) -> list[FleetFinding]:
+    """#4021: the automations whose re-raised case events were dropped at their queue limit this burst."""
+    from app.services.ctem_case_drop_catch_up import dropped_bursts
+
+    bursts = await dropped_bursts(assignment_ids)
+    if not bursts:
+        return []
+    dropped = sum(b["count"] for b in bursts.values())
+    waiting = sum(b["waiting"] or 0 for b in bursts.values())
+    summary = f"{dropped} case delivery(ies) dropped at the queue limit of {len(bursts)} automation(s)"
+    if waiting:
+        summary += f", {waiting} case(s) still waiting for their catch-up"
+    return [_finding("case_deliveries_dropped", summary, [f"{aid}:{b['count']}" for aid, b in sorted(bursts.items())])]
 
 
 async def _work_item_findings(
@@ -605,6 +682,16 @@ async def _work_item_findings(
                 f"{len(unapplied)} answered decision(s) open for {int(UNAPPLIED_AFTER.total_seconds() // 60)} "
                 "minutes or more that nothing applied: their owner has no enabled automation taking them",
                 unapplied,
+            )
+        )
+    asked = await _asked_unclaimed(db, scope, now)
+    if asked:
+        out.append(
+            _finding(
+                "ask_inbox_unclaimed",
+                f"{len(asked)} item(s) a person sent to their owner's inbox "
+                f"{int(UNAPPLIED_AFTER.total_seconds() // 60)} minutes ago or more that no inbox took",
+                asked,
             )
         )
     blocked = (
@@ -797,6 +884,47 @@ async def _answered_unapplied(db: AsyncSession, scope: Any, now: datetime) -> li
         )
     ).all()
     return [wid for wid, payload, last in rows if unapplied_answer(payload, last_activity_at=last)]
+
+
+def ask_left_unclaimed(payload: Any, *, last_activity_at: datetime | None, now: datetime) -> bool:
+    """Whether an ask sent through the inbox (``payload._ask.via`` "inbox") waits since
+    :data:`UNAPPLIED_AFTER` or more with nothing moved on the item since (#4111)."""
+    sent = (payload or {}).get("_ask") if isinstance(payload, dict) else None
+    if not isinstance(sent, dict) or sent.get("via") != "inbox":
+        return False
+    try:
+        at = datetime.fromisoformat(str(sent.get("at")))
+    except ValueError:
+        return False
+    if at.tzinfo is None:
+        at = at.replace(tzinfo=UTC)
+    if now - at < UNAPPLIED_AFTER:
+        return False
+    if last_activity_at is None:
+        return True
+    last = last_activity_at if last_activity_at.tzinfo else last_activity_at.replace(tzinfo=UTC)
+    return last <= at + timedelta(seconds=1)
+
+
+async def _asked_unclaimed(db: AsyncSession, scope: Any, now: datetime) -> list[uuid.UUID]:
+    """Open, unclaimed items an ask sent to their owner's inbox that no inbox took (#4111)."""
+    from app.models.work_item import WorkItem
+
+    rows = (
+        await db.execute(
+            select(WorkItem.id, WorkItem.payload, WorkItem.last_activity_at)
+            .where(
+                scope,
+                WorkItem.status == "open",
+                WorkItem.claimed_by_agent_id.is_(None),
+                WorkItem.action_mode.is_(None),
+                WorkItem.last_activity_at < now - UNAPPLIED_AFTER,
+            )
+            .order_by(WorkItem.created_at.desc())
+            .limit(NOT_PICKED_UP_SCAN)
+        )
+    ).all()
+    return [wid for wid, payload, last in rows if ask_left_unclaimed(payload, last_activity_at=last, now=now)]
 
 
 async def _work_item_listeners(db: AsyncSession, owners: set[uuid.UUID]) -> dict[uuid.UUID, list[Any]]:

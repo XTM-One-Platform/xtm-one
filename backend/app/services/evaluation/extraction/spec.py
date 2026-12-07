@@ -100,13 +100,19 @@ PATH_OPERATIONS: Final[frozenset[str]] = frozenset({SELECT_PATH, COLLECT_KEYS})
 
 # --- v1 output-kind / family support matrix ----------------------------------
 #
-# Exactly two pairs are supported. PROSE and STIX_BUNDLE are unsupported in
-# v1, not forbidden: a STIX extractor would need a canonical bundle form, and a
-# prose one a target shape nobody has asked for. The refusal says "not supported
-# in this version" to read as the scope decision it is.
+# Three families take an extractor. PROSE is unsupported, not forbidden: it has a
+# target shape nobody has asked for. The refusal says "not supported in this
+# version" to read as the scope decision it is.
+#
+# STIX_BUNDLE takes an ``object``: the bundle, as the agent's answer holds it once
+# a fence or a sentence around it is stripped (``find_json``). Its canonical form is
+# the object's sorted-key JSON, which the bundle metrics read as they read any
+# bundle. What the extractor does not touch is the answer's form: the metrics in
+# ``SOURCE_TEXT_QUALITY_KEYS`` still read the text it was handed.
 _FAMILY_OUTPUT_KINDS: Final[dict[str, frozenset[str]]] = {
     "CLASSIFICATION": frozenset({LABEL_SET}),
     "STRUCTURED_JSON": frozenset({OBJECT, ARRAY}),
+    "STIX_BUNDLE": frozenset({OBJECT}),
 }
 
 

@@ -35,7 +35,7 @@ from collections.abc import Awaitable, Callable, Collection
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Any
+from typing import Any, NamedTuple
 from urllib.parse import urlsplit
 
 from app.core.security import secret_key_is_guessable
@@ -49,6 +49,7 @@ from app.core.shutdown_finalizers import (
 )
 from app.core.utils import format_exception_message, safe_uuid
 from app.services.channel_notices import notice, notice_language
+from app.services.markdown_guards import fence_blocks, pipe_tables
 
 logger = logging.getLogger(__name__)
 
@@ -496,9 +497,17 @@ def chunk_message(text: str, max_chars: int = 4096) -> list[str]:
     """Split *text* into chunks of at most *max_chars*, preserving Markdown.
 
     The chunker is **code-fence aware**: it never leaves a code block unclosed.
-    When forced to split inside a fenced block, it closes the fence at the end
-    of the current chunk and reopens it (with the same language tag) at the
-    start of the next chunk.
+    When forced to split inside a fenced block (backticks or tildes), it closes
+    the fence at the end of the current chunk and reopens it (with the same
+    language tag) at the start of the next chunk. A split never tears a fence
+    line, and one right after an opening line goes before the block.
+
+    It is also **table aware**: a split inside a pipe table falls between two
+    rows, and the next chunk repeats the header (and delimiter) rows, within
+    *max_chars*. A table whose first row does not fit after the text above it
+    starts the next chunk. A row too long to share a chunk with the header goes
+    without it, split like any other line if need be, and no further row joins
+    it: the header resumes with the next one.
 
     Break preference (best to worst):
     1. Paragraph break (blank line)
@@ -512,57 +521,217 @@ def chunk_message(text: str, max_chars: int = 4096) -> list[str]:
 
     chunks: list[str] = []
     remaining = text
-    open_fence: str | None = None  # e.g. "```python" if inside a code block
+    fences = _find_fences(text)
+    tables = _find_tables(text, fences)
+    prefix_len = 0  # length of what was reopened in front of the original text
 
     while remaining:
+        # Offset in *text* where this chunk's own content starts
+        pos = len(text) - (len(remaining) - prefix_len)
+        row_end = None if prefix_len else _headerless_row_end(tables, pos)
+        if row_end is not None and row_end - pos <= max_chars:
+            if row := remaining[: row_end - pos].rstrip():
+                chunks.append(row)
+            remaining = remaining[row_end - pos :].lstrip("\n")
+            prefix = _table_header_at(tables, len(text) - len(remaining), max_chars)
+            prefix_len = len(prefix)
+            remaining = prefix + remaining
+            continue
+
         if len(remaining) <= max_chars:
             chunks.append(remaining)
             break
 
-        # Find the best split point within max_chars
-        window = remaining[:max_chars]
-
-        # Track code fence state within the window
-        fence_lang = open_fence  # carry over from previous chunk
-        in_fence = open_fence is not None
-        lines = window.split("\n")
-        for line in lines:
-            stripped = line.strip()
-            if stripped.startswith("```"):
-                if in_fence:
-                    in_fence = False
-                    fence_lang = None
-                else:
-                    in_fence = True
-                    fence_lang = stripped  # e.g. "```python" or "```"
-
-        # Reserve room for a possible fence-close ("\n```") so the emitted
-        # chunk never overflows max_chars on hard-capped channels (Telegram /
-        # Discord reject over-length messages outright).
-        reserve = len("\n```") if (in_fence and fence_lang is not None) else 0
-        split_limit = max(1, max_chars - reserve)
-
-        # Try break points in preference order
-        split_at = _find_split_point(window, split_limit)
-
+        split_at, fence = _split_chunk(remaining, max_chars, fences, tables, pos, prefix_len)
         chunk = remaining[:split_at].rstrip()
         remaining = remaining[split_at:].lstrip("\n")
+        prefix = ""
 
-        # If we're inside a code fence, close it
-        if in_fence and fence_lang is not None:
-            chunk += "\n```"
-            open_fence = fence_lang  # reopen in next chunk
-        else:
-            open_fence = None
+        # Close the code block the chunk ends in, and reopen it in the next one
+        if fence is not None:
+            chunk += f"\n{fence.marker}"
+            if len(text) - len(remaining) >= fence.close_start:
+                # Only the closing line is left of the block: it is written already
+                remaining = text[fence.end :].lstrip("\n")
+            elif len(fence.opener) + len(fence.marker) + 2 < max_chars:
+                prefix = f"{fence.opener}\n"
 
-        # If we need to reopen a fence from the previous chunk
-        if open_fence and remaining:
-            remaining = f"{open_fence}\n{remaining}"
+        if not prefix:
+            prefix = _table_header_at(tables, len(text) - len(remaining), max_chars)
+        prefix_len = len(prefix)
+        if remaining:
+            remaining = prefix + remaining
 
         if chunk:
             chunks.append(chunk)
 
     return chunks if chunks else [text]
+
+
+class _Fence(NamedTuple):
+    """A fenced code block of a message, as character offsets in it.
+
+    *body_start* follows the opening line; *close_start* and *end* bound the
+    closing line, both past the message for a block left open.
+    """
+
+    start: int
+    body_start: int
+    close_start: int
+    end: int
+    opener: str
+    marker: str
+
+
+def _line_offsets(lines: list[str]) -> list[int]:
+    """The offset of each of *lines* in the text they were split from."""
+    offsets: list[int] = []
+    offset = 0
+    for line in lines:
+        offsets.append(offset)
+        offset += len(line) + 1
+    return offsets
+
+
+def _find_fences(text: str) -> list[_Fence]:
+    """The fenced code blocks of *text*, at any indentation (lists nest them)."""
+    lines = text.split("\n")
+    offsets = _line_offsets(lines)
+    past = len(text) + 1
+    return [
+        _Fence(
+            start=offsets[opening],
+            body_start=offsets[opening] + len(lines[opening]) + 1,
+            close_start=past if closing is None else offsets[closing],
+            end=past if closing is None else offsets[closing] + len(lines[closing]),
+            opener=lines[opening].strip(),
+            marker=marker,
+        )
+        for opening, closing, marker in fence_blocks(lines, max_indent=None)
+    ]
+
+
+def _split_chunk(
+    remaining: str,
+    max_chars: int,
+    fences: list[_Fence],
+    tables: list[_Table],
+    pos: int,
+    prefix_len: int,
+) -> tuple[int, _Fence | None]:
+    """Where the next chunk of *remaining* ends, and the code block it ends in.
+
+    The block is judged from the chunk that is emitted, never from what follows
+    the split in the window. Room for its closing line is kept within
+    *max_chars*. The split is always past the *prefix_len* reopened characters.
+    """
+    window = remaining[:max_chars]
+
+    def _block_at(split_at: int) -> _Fence | None:
+        cut = pos + split_at - prefix_len
+        return next((f for f in fences if f.start < cut < f.end), None)
+
+    limit = max_chars
+    while True:
+        split_at = _find_split_point(window, limit)
+        split_at = _table_split_point(tables, split_at, pos, prefix_len, limit)
+        if split_at <= prefix_len:
+            split_at = limit
+        fence = _block_at(split_at)
+        if fence is not None and pos + split_at - prefix_len <= fence.body_start:
+            if fence.start > pos:
+                # No line of the block is in the chunk: the block starts the next one
+                return prefix_len + fence.start - pos, None
+            split_at = limit
+            fence = _block_at(split_at)
+            if fence is not None and pos + split_at - prefix_len <= fence.body_start:
+                # The opening line alone fills the chunk: there is nothing to close
+                return split_at, None
+        if fence is None:
+            return split_at, None
+        # Never inside the closing line
+        split_at = min(split_at, prefix_len + fence.close_start - pos)
+        room = max_chars - len(fence.marker) - 1
+        if split_at <= room:
+            return split_at, fence
+        if room <= prefix_len:
+            return split_at, None
+        limit = room
+
+
+class _Table(NamedTuple):
+    """A pipe table of a message, as character offsets in it."""
+
+    start: int
+    end: int
+    header: str
+    rows: list[tuple[int, int]]
+
+
+def _find_tables(text: str, fences: list[_Fence]) -> list[_Table]:
+    """The pipe tables of *text* outside fenced code."""
+    lines = text.split("\n")
+    offsets = _line_offsets(lines)
+    in_code = [any(f.start <= offset <= f.end for f in fences) for offset in offsets]
+    tables: list[_Table] = []
+    for header, first_row, end in pipe_tables(lines, in_code):
+        tables.append(
+            _Table(
+                start=offsets[header],
+                end=offsets[end - 1] + len(lines[end - 1]),
+                header="\n".join(lines[header:first_row]),
+                rows=[(offsets[i], offsets[i] + len(lines[i])) for i in range(first_row, end)],
+            )
+        )
+    return tables
+
+
+def _table_split_point(
+    tables: list[_Table], split_at: int, pos: int, prefix_len: int, limit: int
+) -> int:
+    """Move a split that falls inside a table to a row boundary.
+
+    *split_at* indexes the pending chunk, whose first *prefix_len* characters are
+    reopened context and whose own content starts at offset *pos* of the message.
+    Inside a table the split goes after the last row that fits in *limit*, or
+    before the table when none does and text precedes it.
+    """
+    cut = pos + max(split_at - prefix_len, 0)
+    table = next((t for t in tables if t.start < cut < t.end), None)
+    if table is not None:
+        fitting = [end for _, end in table.rows if pos < end and prefix_len + end - pos <= limit]
+        if fitting:
+            return prefix_len + fitting[-1] - pos
+        if table.start > pos:
+            return prefix_len + table.start - pos
+    return split_at
+
+
+def _table_header_at(tables: list[_Table], pos: int, max_chars: int) -> str:
+    """The header to repeat before a chunk that starts at offset *pos* of the message.
+
+    Empty unless a table row starts there and fits in *max_chars* under its
+    header, with room for the close of a code fence further down the window.
+    """
+    for table in tables:
+        for start, end in table.rows:
+            if start == pos:
+                prefix = f"{table.header}\n"
+                return prefix if len(prefix) + end - start + len("\n```") <= max_chars else ""
+    return ""
+
+
+def _headerless_row_end(tables: list[_Table], pos: int) -> int | None:
+    """Where the table row open at *pos* ends, when more rows follow it.
+
+    For a chunk that starts at *pos* without the table header: a second row in
+    it would be read as the body of a table headed by the first one.
+    """
+    for table in tables:
+        for start, end in table.rows[:-1]:
+            if start <= pos < end:
+                return end
+    return None
 
 
 def _find_split_point(text: str, max_chars: int) -> int:

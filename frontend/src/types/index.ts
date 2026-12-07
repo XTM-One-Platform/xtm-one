@@ -79,6 +79,9 @@ export interface User {
    *  every signal and case and answers their gates, `view` reads them only; null = own
    *  signals only. Read it through `ctemMayDecide()`. */
   ctem_access?: "admin" | "decide" | "view" | null;
+  /** What the person may create (#4093): their groups' roles, else the platform default role.
+   *  Read it through `hasCapability()` / `useCapability()`; the server enforces it. */
+  capabilities?: string[];
   // CTEM command center (XTM One home) per-user preferences.
   ctem_vertical: CtemVertical;
   ctem_splash_seen: boolean;
@@ -1093,6 +1096,9 @@ export interface Integration {
   description: string | null;
   is_company_managed: boolean;
   is_builtin: boolean;
+  /** "declared" when the deployment configuration declares it (read-only here),
+   *  "removed" once it no longer does; null when a person created it. */
+  declared_source?: "declared" | "removed" | null;
   is_custom: boolean;
   shared_group_ids: string[] | null;
   shared_group_permissions: Record<string, string> | null;
@@ -2235,10 +2241,6 @@ export interface Agent {
   /** What it lends the requesting viewer in a chat ({id, provider}, never the
    *  name): sent by GET /agents/{id}; the chat picker lists it. */
   lent_integrations?: { id: string; provider: string }[] | null;
-  /** The integrations it binds that exist and the requesting viewer cannot
-   *  see ({id, provider}, never the name), sent by GET /agents/{id}: the
-   *  overview lists them by provider. An id naming no integration is not one. */
-  hidden_integration_bindings?: { id: string; provider: string }[] | null;
   /** The owner's personal integrations this shared agent binds that not
    *  every one of its groups and people gets otherwise, sent by GET /agents/{id} to a viewer
    *  who may edit it (an editor cannot read the owner's rows). */
@@ -7830,6 +7832,24 @@ export type GroupCtemAccess = "view" | "decide";
 
 export type GroupDetail = Group;
 
+/** A role (#4093): capabilities the members of its groups get. `GET /roles`, administrators only. */
+export interface Role {
+  id: string;
+  name: string;
+  description: string | null;
+  capabilities: string[];
+  /** `administrator` or `default` for the built-in roles, else null. */
+  builtin_key: string | null;
+  /** The role of every person in no group with a role. */
+  platform_default: boolean;
+  group_ids: string[];
+}
+
+export interface RolesList {
+  roles: Role[];
+  capabilities: { name: string; description: string }[];
+}
+
 // Departments: the org units LLM analytics roll usage up to
 export type DepartmentSource = "directory" | "groups";
 
@@ -8255,8 +8275,12 @@ export interface Dataset {
   shared_user_ids?: string[] | null;
   shared_user_permissions?: Record<string, string> | null;
   access_restricted?: boolean;
+  /** Whether `POST /datasets/{id}/transfer` accepts it: never a built-in nor one Platform Health built. */
+  can_transfer?: boolean;
   evaluation_count: number;
   entry_count: number;
+  /** Built from agent runs: for training only, never linked to an evaluation. */
+  for_training?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -8319,6 +8343,8 @@ export interface LinkedDataset {
   /** The dataset's output family; `null` while it has none, which blocks a launch (`needs_family`). */
   family: EvaluationFamily | null;
   needs_family: boolean;
+  /** Built from agent runs and linked before linking refused it: the evaluation does not launch until it is unlinked. */
+  for_training?: boolean;
   /** Set when the dataset's family and the evaluation's are both declared and differ:
    *  left by a later family change, reported, never fixed. */
   family_conflict: string | null;
@@ -8446,6 +8472,8 @@ export interface Evaluation {
   /** The requesting user's right to edit it, share tiers included, computed
    *  server-side. Read it through `canManageEntity()`. */
   can_manage?: boolean;
+  /** Whether `POST /evaluations/{id}/transfer` accepts the reader. */
+  can_transfer?: boolean;
   agent_ids: string[];
   /** Flow subjects (#8257), linked by the Platform Health; never in `agent_ids`. */
   flows?: { id: string; name: string; tags?: Record<string, string> | null; is_baseline?: boolean }[];
@@ -8574,8 +8602,8 @@ export interface AnswerSheetEntry {
 /**
  * A subject an evaluation defines itself (#2508). A `bare_model` runs once per
  * model of the evaluation: each entry's prompt and files, its own system prompt
- * when set, no persona, tool, knowledge base or memory. Its system prompt and
- * temperature are fixed at creation.
+ * when set, no persona, tool, knowledge base or memory. Its system prompt,
+ * temperature and output format are fixed at creation.
  */
 export interface EvaluationExternalSubject {
   id: string;
@@ -8585,6 +8613,12 @@ export interface EvaluationExternalSubject {
   system_prompt: string | null;
   /** `null`: the vendors' default, 1.0. */
   temperature: number | null;
+  /**
+   * `json`: JSON asked of the provider (its JSON mode, where it has one) and the
+   * answer delivered as an agent declared as a JSON producer delivers it.
+   * `null`: text, the answer as the model wrote it.
+   */
+  output_format?: "json" | null;
   tags?: Record<string, string> | null;
   is_baseline?: boolean;
 }
@@ -16647,6 +16681,20 @@ export interface VideoPreviewSoundtrack {
   error: string | null;
 }
 
+/** One piece of the preview's one picture stream (`preview_picture.Range`): a scene's span of the film. */
+export interface VideoPreviewPicturePiece {
+  scene_id: string;
+  /** Output seconds where the piece plays in the film. */
+  from: number;
+  to: number;
+  state: "ready" | "cutting" | "previewing" | "failed";
+  /** What the piece is cut from: the player keeps it while it is the same. */
+  key: string | null;
+  /** Set once the piece is cut; answers byte ranges. */
+  url: string | null;
+  error: string | null;
+}
+
 /** One thing the audience would see go wrong: text covering text, past the frame, shrunk, read too fast. */
 export interface VideoQualityFinding {
   /** The scene's index in the spec as written; null for a scene the template adds. */
@@ -16831,6 +16879,10 @@ export interface VideoPreview {
   music: VideoPreviewMusic | null;
   /** The narrations and the bed mixed as one track (#3507): the editor plays it alone once `ready`. */
   soundtrack?: VideoPreviewSoundtrack | null;
+  /** The same mix with every clip's own sound in it, fragmented (#3507): the one-stream player's sound. */
+  sound_stream?: VideoPreviewSoundtrack | null;
+  /** The film's picture, one silent fragmented MP4 piece per scene (#3507): the one-stream player's picture. */
+  picture?: VideoPreviewPicturePiece[];
   /** Ids of the scenes the template adds (its intro / outro). */
   template_scenes: string[];
   notes: string[];
@@ -17476,6 +17528,8 @@ interface HealthTriggerSettings {
 export type TrainingMethod = "sft" | "dpo";
 export type TrainingAdapter = "lora" | "qlora";
 export type TrainingJobStatus = "draft" | "queued" | "running" | "completed" | "failed" | "cancelled";
+/** What a job's rows are: one answer each, or whole agent runs with their tool calls. */
+export type TrainingRowsKind = "single_turn" | "trajectory";
 
 /** One GPU as the trainer (NVML) or the runner (nvidia-smi) reported it. */
 export interface TrainingGpu {
@@ -17505,16 +17559,140 @@ interface TrainingProgress {
   eval_loss?: number;
 }
 
+/** How the trained model moved against its base, entry by entry (`held_out.verdict`). */
+export type HeldOutVerdict = "much_better" | "better" | "similar" | "worse" | "chaotic";
+
+interface HeldOutComparison {
+  verdict: HeldOutVerdict;
+  /** Mean of fine-tuned minus base score, in points (0-100). */
+  mean_delta: number;
+  entries: number;
+  improved: number;
+  regressed: number;
+  swings_up: number;
+  swings_down: number;
+}
+
+interface HeldOutRun {
+  id: string;
+  status: string;
+  score: number | null;
+}
+
+/** The scoring of the held-out entries in an evaluation, after training (#3873). */
+export interface HeldOutScoring {
+  status: "waiting" | "unanswered" | "scoring" | "scored" | "failed";
+  error: string | null;
+  evaluation_id: string;
+  evaluation_name: string | null;
+  entries: number;
+  answered: { fine_tuned: number; base: number };
+  cut: { fine_tuned: number; base: number };
+  runs?: { fine_tuned: HeldOutRun; base: HeldOutRun };
+  comparison?: HeldOutComparison | null;
+}
+
+/** An evaluation that scores a dataset, offered to score a job's held-out entries. */
+export interface TrainingEvaluationOption {
+  id: string;
+  name: string;
+  family: string | null;
+}
+
+/** Which evaluation results become trajectories (`POST /evaluation-training/trajectories/preview`). */
+export interface TrajectorySelectionRequest {
+  run_ids: string[];
+  /** 0-100, on `metric_key`. */
+  min_score: number;
+  /** The quality metric the minimum is set on; null: the judge's score. */
+  metric_key: string | null;
+  /** Never train on an entry one of these evaluations scores on. */
+  excluded_evaluation_ids: string[];
+}
+
+export interface CreateTrajectoryDatasetRequest extends TrajectorySelectionRequest {
+  name: string;
+  description?: string | null;
+}
+
+/** One evaluation result of the chosen runs: the trajectory it gives, or why it gives none. */
+export interface TrajectoryCandidate {
+  result_id: string;
+  run_id: string;
+  evaluation_id: string;
+  agent_name: string | null;
+  model: string | null;
+  entry_description: string | null;
+  prompt_excerpt: string;
+  score: number | null;
+  /** Null: kept. Else the reason, a key of `TRAJECTORY_SKIP_LABEL` (`lib/evaluation-training.ts`). */
+  skipped: string | null;
+  /** The four below only when the result's trace gave a trajectory. */
+  assistant_turns?: number;
+  tool_calls?: number;
+  tool_names?: string[];
+  characters?: number;
+}
+
+export interface TrajectoryPreview {
+  family: string | null;
+  /** The quality metrics the runs logged, a minimum may be set on. */
+  metric_keys: string[];
+  /** Whether a run carries the judge's score. */
+  judge_scored: boolean;
+  results: number;
+  kept: number;
+  /** Results left out, counted by reason. */
+  skipped: Record<string, number>;
+  tool_names: string[];
+  longest_characters: number;
+  /** Kept first, then the rest, best scored first; cut at 500 (`truncated`). */
+  trajectories: TrajectoryCandidate[];
+  truncated: boolean;
+}
+
+export interface TrajectoryDatasetCreated {
+  dataset_id: string;
+  name: string;
+  trajectories: number;
+  skipped: Record<string, number>;
+}
+
+/** How many of a dataset's entries hold an agent run (`GET /evaluation-training/datasets/{id}/trajectories`). */
+export interface DatasetTrajectorySummary {
+  entries: number;
+  trajectories: number;
+  assistant_turns: number;
+  tool_calls: number;
+  tool_names: string[];
+  longest_characters: number;
+}
+
 export interface TrainingJob {
   id: string;
+  user_id: string | null;
+  owner_name: string | null;
   name: string;
   description: string | null;
   status: TrainingJobStatus;
+  /** Three-tier visibility (dev-docs/training.md > Access). */
+  is_company_managed: boolean;
+  shared_group_ids: string[];
+  shared_group_permissions: Record<string, string> | null;
+  shared_user_ids: string[];
+  shared_user_permissions: Record<string, string> | null;
+  access_restricted: boolean;
+  can_manage: boolean;
+  /** Whether `POST /evaluation-training/jobs/{id}/transfer` accepts the reader. */
+  can_transfer: boolean;
   method: TrainingMethod;
   base_model: string;
   adapter: TrainingAdapter;
   lr_scheduler_type: string;
   lora_target_modules: string[] | "all-linear";
+  /** Fused MoE expert weights the LoRA trains, by name; null: none. */
+  lora_target_parameters: string[] | null;
+  trust_remote_code: boolean;
   hyperparameters: Record<string, number>;
   system_prompt: string | null;
   dataset_id: string | null;
@@ -17528,6 +17706,12 @@ export interface TrainingJob {
   train_rows: number;
   eval_rows: number;
   eval_entry_ids: string[];
+  /** `trajectory` as soon as one row is a whole agent run (frozen with the split). */
+  rows_kind: TrainingRowsKind;
+  /** How many of the job's rows are agent runs. */
+  trajectory_rows: number;
+  /** Null: the held-out entries are not scored after training. */
+  held_out_scoring: HeldOutScoring | null;
   runner_id: string | null;
   runner_name: string | null;
   runner_online: boolean;
@@ -17536,9 +17720,25 @@ export interface TrainingJob {
   progress: TrainingProgress;
   latest_gpus: TrainingGpu[];
   log_tail: string[];
-  artifact: { kind?: string; path?: string; size_bytes?: number; base_model?: string } | null;
+  artifact: {
+    kind?: string;
+    path?: string;
+    size_bytes?: number;
+    base_model?: string;
+    lora_target_modules?: string[] | "all-linear";
+    lora_target_parameters?: string[] | null;
+    /** LoRA on fused MoE expert weights: served in vLLM's mixed 3D MoE LoRA format. */
+    moe_lora_3d?: boolean;
+  } | null;
   error: string | null;
   exit_code: number | null;
+  /** The plan (dev-docs/training.md > Planning board). */
+  objective: string | null;
+  priority: TrainingPriority;
+  planned_start_at: string | null;
+  acceptance_verdict: TrainingAcceptanceVerdict | null;
+  delivered_at: string | null;
+  delivery_note: string | null;
   cancel_requested_at: string | null;
   started_at: string | null;
   finished_at: string | null;
@@ -17555,6 +17755,8 @@ export interface CreateTrainingJobRequest {
   adapter?: TrainingAdapter;
   lr_scheduler_type?: string;
   lora_target_modules?: string[] | "all-linear" | null;
+  lora_target_parameters?: string[] | null;
+  trust_remote_code?: boolean;
   hyperparameters?: Record<string, number>;
   system_prompt?: string | null;
   dataset_id: string;
@@ -17563,6 +17765,80 @@ export interface CreateTrainingJobRequest {
   source_run_id?: string | null;
   dpo_max_score?: number | null;
   runner_id?: string | null;
+  /** An evaluation of the dataset that scores the held-out entries after training. */
+  evaluation_id?: string | null;
+  objective?: string | null;
+  priority?: TrainingPriority;
+  /** ISO 8601 with its offset; null: as soon as the runner is free. */
+  planned_start_at?: string | null;
+  acceptance_verdict?: TrainingAcceptanceVerdict | null;
+}
+
+/** The Training planning board (dev-docs/training.md > Planning board). */
+export type TrainingPriority = "low" | "normal" | "high" | "urgent";
+export type TrainingAcceptanceVerdict = "much_better" | "better" | "similar";
+export type TrainingPlanStage = "planned" | "queued" | "training" | "scoring" | "review" | "delivered" | "failed";
+export type TrainingNextActionKind =
+  | "choose_runner"
+  | "wait_planned_start"
+  | "wait_runner"
+  | "start"
+  | "monitor"
+  | "wait_scoring"
+  | "deliver"
+  | "review"
+  | "diagnose"
+  | "none";
+
+/** One job of the board: self-contained, as `get_training_job` serves it to an agent. */
+export interface TrainingPlanItem {
+  id: string;
+  name: string;
+  description: string | null;
+  stage: TrainingPlanStage;
+  status: TrainingJobStatus;
+  objective: string | null;
+  priority: TrainingPriority;
+  planned_start_at: string | null;
+  acceptance_verdict: TrainingAcceptanceVerdict | null;
+  training: { method: TrainingMethod; base_model: string; adapter: TrainingAdapter; hyperparameters: Record<string, number> };
+  data: {
+    dataset_id: string | null;
+    dataset_name: string | null;
+    dataset_version: number | null;
+    family: string | null;
+    train_rows: number;
+    eval_rows: number;
+  };
+  runner: {
+    id: string;
+    name: string | null;
+    online: boolean;
+    gpus: { index?: number; name?: string; memory_total_mb?: number }[];
+    trainer_version: string | null;
+    trainer_state: string | null;
+    busy_with: { job_id: string; name: string; status: TrainingJobStatus } | null;
+  } | null;
+  evaluation: { id: string; name: string | null } | null;
+  progress: { percentage?: number; step?: number; total_steps?: number; loss?: number; eval_loss?: number; remaining_s?: number };
+  phase: string | null;
+  scoring: { status: string; verdict?: string | null; mean_delta?: number | null; error?: string | null } | null;
+  accepted: boolean | null;
+  error: string | null;
+  delivered_at: string | null;
+  delivery_note: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  created_at: string | null;
+  next_action: { kind: TrainingNextActionKind; reason: string; tool?: string };
+  path: string;
+}
+
+export interface TrainingPlan {
+  stages: TrainingPlanStage[];
+  priorities: TrainingPriority[];
+  acceptance_verdicts: TrainingAcceptanceVerdict[];
+  items: TrainingPlanItem[];
 }
 
 /** One trainer log (train / eval / summary) or GPU sample of a job. */
@@ -17620,4 +17896,20 @@ export interface TrainerComponent {
   running_job_id: string | null;
   auto_update: boolean;
   reported_at: string | null;
+}
+
+/** `POST .../transfer` of an evaluation, a dataset or a training job (`OwnerTransferRequest`). */
+export interface OwnerTransferRequest {
+  user_id: string;
+  /** Keep an edit grant for the former owner. */
+  keep_access: boolean;
+}
+
+/** Its answer (`OwnerTransferResponse`): `transferred` false when that person already owned it. */
+export interface OwnerTransferResult {
+  id: string;
+  owner_id: string | null;
+  owner_name: string | null;
+  transferred: boolean;
+  keep_access: boolean;
 }

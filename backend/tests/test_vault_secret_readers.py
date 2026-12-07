@@ -59,6 +59,11 @@ STORED_READS: dict[str, str] = {
         "copies an OAuth default's client secret onto an integration (REST and agent builder create and "
         "update) as written: a reference stays a reference, which the integration's readers resolve"
     ),
+    "services/declared_integrations.py:_write": (
+        "compares a declared row's stored credentials and extra config with the deployment's declaration, as "
+        "written, to tell whether to rewrite them; never uses them (a stored reference differs, so the declared "
+        "value is written over it)"
+    ),
     "api/v1/security_audit.py:_refused_webhook_configs": (
         "only tells a stored LinkedIn client secret is readable or a reference; a reference is then read "
         "through the gate's own reveal_webhook_client_secret (_unreadable_vault_client_secrets)"
@@ -155,6 +160,8 @@ OTHER_COLUMN_READS: dict[str, str] = {
     "api/v1/webhooks.py:receive_signal_source_webhook": _PENDING_EXTRA_CONFIG,
     "integrations/providers/openapi.py:decrypt_extra": _PENDING_EXTRA_CONFIG,
     "services/builtin_tools/agent_builder.py:build_agent_builder_tool._update_integration": _PENDING_EXTRA_CONFIG,
+    # Reads the Jira integration's stored site_url / cloud_id (#3924); the access token is read apart.
+    "services/ctem_ticketing.py:_jira_extra": _PENDING_EXTRA_CONFIG,
     "services/integration_notification_auth.py:load_slack_signing_secrets": _PENDING_EXTRA_CONFIG,
     "services/integration_user_credentials.py:account_extra": _PENDING_EXTRA_CONFIG,
     "services/integration_user_credentials.py:configuration_extra": _PENDING_EXTRA_CONFIG,

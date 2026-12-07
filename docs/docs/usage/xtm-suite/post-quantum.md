@@ -37,7 +37,25 @@ RSA and elliptic-curve cryptography are not broken today. The point is the lead 
 6. **Software, firmware and suppliers.** Components that cannot move yet are recorded on the case with the vendor they wait for; a vendor that must act first becomes a supplier event, which OpenCTI keeps watching.
 7. **Contain and monitor.** For what stays exposed, OpenCRQ gives the "harvest now, decrypt later" loss. The loop keeps running: every migration case is retested.
 
+The outside lens does not wait for the assistant: from its first reading of your TLS endpoints, the attack surface pass opens one **post-quantum readiness** case per asset group (the group of the declared asset, otherwise the owned domain the host sits under). The case lists the endpoints with a classical-only key exchange, those accepting a protocol below TLS 1.2, the certificates below RSA 3072 or on an ECDSA P-256 authority, and the endpoints whose key exchange the provider did not state, with that reason. It is high when an endpoint has a classical-only key exchange or accepts TLS below 1.2, medium when only certificates need work; a group whose endpoints are all hybrid gets no case. An OpenAEV TLS and post-quantum readiness result on an endpoint wins over the passive reading. The next pass updates the same case instead of opening a second one, and changes nothing when the set of endpoints is the same.
+
 Follow the result in `CTEM` > `Signals` (see [CTEM signals](../ctem-signals.md)) and `CTEM` > `Cases`.
+
+## Prioritize with your data classification
+
+Harvest now, decrypt later hurts most where data stays sensitive the longest. When Microsoft Purview is connected to XTM One, a migrate cryptography case can take its inputs from the labels you already maintain, instead of numbers typed by hand.
+
+1. **Connect Microsoft Purview** in `Settings` > `Integrations` (see [integrations](../resources/integrations.md)). Sensitivity labels and retention labels are read from Microsoft Graph; the data stores come from the Purview Data Map when a governance account is set. XTM One only reads: nothing is created, labelled or changed in Purview.
+2. **Suggest from the case.** On a migrate cryptography case, `Suggest from data labels` maps each labelled data store to the inventory assets that expose it (cloud resource id, host name or FQDN, then name), and the assets to their asset groups. For each group it suggests:
+    - the **classification**: the most sensitive label of the data behind the group;
+    - the **sensitivity lifetime**: the longest retention label of that data; a sensitivity label without a retention period uses the default of its level (General 2 years, Internal 5, Confidential 10, Highly Confidential 25, Secret 30); Public data gets no lifetime;
+    - the **decryption horizon**: 8 years unless you change it.
+
+    Each suggestion lists its evidence: the store, the labels and how it was matched. A store that matches no asset is listed as not mapped, never attached to a guess.
+3. **Confirm.** The case owner reviews the values per group, edits them if needed, and confirms. Only then does XTM One write the sensitivity lifetime and the decryption horizon to the case's OpenCRQ harvest now, decrypt later scenario (the longest lifetime and the shortest horizon of the confirmed groups), run the scenario again in OpenCRQ and record the expected loss of that run. When the run fails or takes longer than a minute, the inputs stay confirmed and the case stays unpriced until it is confirmed again.
+4. **Order the work.** `CTEM` > `Cases` orders migrate cryptography cases by that expected loss, so the systems holding long-lived secrets come first.
+
+Without Microsoft Purview nothing changes: the OpenCRQ scenario keeps the values entered by hand. Another data-security platform plugs in through the same data-context interface.
 
 ## What each finding means
 
@@ -53,6 +71,6 @@ Follow the result in `CTEM` > `Signals` (see [CTEM signals](../ctem-signals.md))
 
 ## Closing a migration case
 
-A migrate cryptography case closes only on a passing retest: a new OpenAEV run or a new reading of the endpoint that shows post-quantum key exchange negotiated or the certificate replaced. A ticket marked done, a change request or a statement is not proof. When no retest can run, the case stays open; only a person with the right to close without a retest can close it that way.
+A migrate cryptography case closes only on a passing retest: a new OpenAEV run or a new reading of the endpoint that shows post-quantum key exchange negotiated or the certificate replaced. A post-quantum readiness case closes when an attack surface pass reads every endpoint of its group hybrid. A ticket marked done, a change request or a statement is not proof. When no retest can run, the case stays open; only a person with the right to close without a retest can close it that way.
 
 A FIPS-validated deployment whose validated module does not include ML-KEM keeps classical key exchange until a validated module does: it is recorded as an accepted risk with an owner and an expiry, never as fixed.

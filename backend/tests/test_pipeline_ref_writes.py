@@ -68,19 +68,13 @@ async def test_worked_on_main_own_stored_and_dangling_pins_save():
     )
 
 
-async def test_an_admin_pins_every_company_managed_integration_and_no_unshared_personal_one():
+async def test_admins_pin_any_integration():
     db, _own, colleagues = _db()
-    restricted = make_integration(
-        auth_type="api_key", user_id=COLLEAGUE_ID, is_company_managed=True, access_restricted=True
-    )
-    db = FakeSession({Integration: [colleagues, restricted]})
     assert (
-        await pipeline_refs_refusal(db, OWNER_ID, is_admin=True, refs=[_ref(str(restricted.id))], stored=[])
+        await pipeline_refs_refusal(
+            db, OWNER_ID, is_admin=True, refs=[_ref(str(colleagues.id))], stored=[]
+        )
         is None
-    )
-    assert (
-        await pipeline_refs_refusal(db, OWNER_ID, is_admin=True, refs=[_ref(str(colleagues.id))], stored=[])
-        == PIPELINE_REF_NOT_VISIBLE_DETAIL
     )
 
 

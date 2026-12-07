@@ -14,7 +14,7 @@
  */
 import { useEffect, useState, type ReactNode } from "react";
 import { Spinner } from "@filigran/design-system";
-import { Building2, Link2, Lock, Share2, UsersRound } from "lucide-react";
+import { Building2, Link2, Lock, Share2, ShieldCheck, UsersRound } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { CopyIconButton } from "@/components/ui/copy-icon-button";
@@ -47,6 +47,26 @@ function storedGroupIds(entity: ShareableEntity): string[] | null {
   return entity.shared_group_ids.length > 0 ? entity.shared_group_ids : null;
 }
 
+/** The words of a work that opens for administrators only: lists, not access. @i18n-keys */
+const ADMIN_ONLY_COPY = {
+  company: "In every administrator's lists.",
+  audience: "Every administrator, and no one else. Sharing only decides whose lists show it.",
+} as const;
+
+/** `PrincipalSharingCard`'s restriction wording there. @i18n-keys */
+const ADMIN_ONLY_RESTRICTION = {
+  title: "Restrict access",
+  restricted: "Only in the lists of its owner and of the people and groups below. Any administrator can still open it.",
+  open: "In every administrator's lists. Turn on to keep it in the lists of the people and groups below only.",
+  empty: "No one is listed yet, so it shows in its owner's lists only.",
+} as const;
+
+/** `PrincipalSharingCard`'s sharing wording there. @i18n-keys */
+const ADMIN_ONLY_SHARING = {
+  shared: "In the lists of the people and groups below.",
+  private: "In your lists only. Turn on to add it to the lists of specific people or groups.",
+} as const;
+
 export function EntityShareDialog({
   entity,
   open,
@@ -62,6 +82,7 @@ export function EntityShareDialog({
   save,
   saving,
   testId,
+  adminOnly = false,
   children,
 }: {
   entity: ShareableEntity;
@@ -82,6 +103,12 @@ export function EntityShareDialog({
   save: (payload: SharingPayload) => Promise<unknown>;
   saving: boolean;
   testId: string;
+  /**
+   * The work opens for administrators only (the Evaluation module): every
+   * administrator opens the link whatever the sharing, which only decides
+   * whose lists show it, so the switches and the link say lists, not access.
+   */
+  adminOnly?: boolean;
   /** Sections of the work's own, after the address (a video's public link). */
   children?: ReactNode;
 }) {
@@ -120,7 +147,13 @@ export function EntityShareDialog({
     userPermissions: entity.shared_user_permissions,
   });
   const { kind: audienceKind, text: audience } = sharingAudience(draft, t_i18n);
-  const AudienceIcon = audienceKind === "company" ? Building2 : audienceKind === "shared" ? UsersRound : Lock;
+  const AudienceIcon = adminOnly
+    ? ShieldCheck
+    : audienceKind === "company"
+      ? Building2
+      : audienceKind === "shared"
+        ? UsersRound
+        : Lock;
 
   const onSave = async () => {
     try {
@@ -159,6 +192,8 @@ export function EntityShareDialog({
             onPermissionsChange={setGroupPermissions}
             userSharing={userGrants.props}
             entityType={entityType}
+            restrictionCopy={adminOnly ? ADMIN_ONLY_RESTRICTION : undefined}
+            sharingCopy={adminOnly ? ADMIN_ONLY_SHARING : undefined}
             isCompanyManaged={companyManaged}
             disabled={saving}
             permissionLabels={permissionLabels}
@@ -172,7 +207,9 @@ export function EntityShareDialog({
                 <div className="min-w-0">
                   <p className="content-base font-medium">{companyLabel}</p>
                   <p className="content-compact text-default-secondary">
-                    {t_i18n("Visible to everyone in the company. Only admins can edit.")}
+                    {adminOnly
+                      ? t_i18n(ADMIN_ONLY_COPY.company)
+                      : t_i18n("Visible to everyone in the company. Only admins can edit.")}
                   </p>
                 </div>
               </div>
@@ -189,8 +226,8 @@ export function EntityShareDialog({
             <p className="flex items-start gap-2 content-compact">
               <AudienceIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent" aria-hidden />
               <span className="min-w-0">
-                {audience}
-                {dirty && <span className="ml-1.5 text-feedback-warning-primary">{t_i18n("Applies when you save.")}</span>}
+                {adminOnly ? t_i18n(ADMIN_ONLY_COPY.audience) : audience}
+                {dirty && !adminOnly && <span className="ml-1.5 text-feedback-warning-primary">{t_i18n("Applies when you save.")}</span>}
               </span>
             </p>
             <div className="flex items-start gap-2 rounded-sm border border-elevation-subtle bg-elevation-default px-3 py-2">

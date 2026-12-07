@@ -218,6 +218,7 @@ from app.services.assignment_pause import (
     pause_assignment,
 )
 from app.services.audit import log_audit
+from app.services.capabilities import require_capability
 from app.services.company_managed_writes import coordination_access_payload
 from app.services.element_scope import normalize_scope_enforcement
 from app.services.fleets import (
@@ -524,7 +525,12 @@ async def _refuse_missing_agent_provider(
         raise HTTPException(status_code=422, detail=problem)
 
 
-@router.post("", response_model=AgentResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    dependencies=[Depends(require_capability("agents.create"))],
+    response_model=AgentResponse,
+    status_code=status.HTTP_201_CREATED,
+)
 async def create_agent(
     body: CreateAgentRequest,
     request: Request,
@@ -1360,17 +1366,12 @@ async def get_agent(
     )
     from app.services.integration_credentials import (
         agent_orphaned_integrations,
-        hidden_bound_integrations,
         lent_integrations_for,
         shared_agent_personal_integrations,
     )
 
     # What the agent lends this viewer in a chat: the chat picker lists it.
     response.lent_integrations = await lent_integrations_for(db, agent, user.id)
-    # The bindings this viewer cannot open: the overview shows their provider.
-    response.hidden_integration_bindings = await hidden_bound_integrations(
-        db, agent, user.id, group_ids=user_group_ids, is_admin=user.is_admin
-    )
     if manageable:
         # The settings banner's state for an editor who cannot read the
         # owner's personal rows (#8824).
@@ -3609,6 +3610,7 @@ async def transfer_agent(
 
 @router.post(
     "/{agent_id}/duplicate",
+    dependencies=[Depends(require_capability("agents.create"))],
     response_model=DuplicateAgentResponse,
     status_code=status.HTTP_201_CREATED,
 )
@@ -4417,6 +4419,7 @@ async def suggest_import_fixes(
 
 @router.post(
     "/import-file",
+    dependencies=[Depends(require_capability("agents.create"))],
     response_model=ImportAgentFileResponse,
     status_code=status.HTTP_201_CREATED,
 )
@@ -4506,7 +4509,10 @@ async def import_agent_file(
 
 
 @router.post(
-    "/import", response_model=AgentResponse, status_code=status.HTTP_201_CREATED
+    "/import",
+    dependencies=[Depends(require_capability("agents.create"))],
+    response_model=AgentResponse,
+    status_code=status.HTTP_201_CREATED,
 )
 async def import_agent(
     body: ImportAgentRequest,
@@ -4547,6 +4553,7 @@ async def import_agent(
 
 @router.post(
     "/import/confirm",
+    dependencies=[Depends(require_capability("agents.create"))],
     response_model=ImportAgentFileResponse,
     status_code=status.HTTP_201_CREATED,
 )

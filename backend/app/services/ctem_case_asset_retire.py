@@ -351,12 +351,16 @@ def _reason(retirement: Retirement, subject: str) -> str:
     return f"{retirement.evidence}: {subject} ({retirement.detail()})"[:300]
 
 
-async def close_retired_asset_cases(db: AsyncSession, *, events: Any = None, now: datetime | None = None) -> int:
+async def close_retired_asset_cases(
+    db: AsyncSession, *, events: Any = None, now: datetime | None = None, deadline: float | None = None
+) -> int:
     """Resolve the open cases whose every open member is a signal on an archived or removed asset.
 
     Heals the closes of the earlier activity-status rule first (:func:`reopen_misretired_cases`).
     Answers how many cases were resolved. The caller commits and publishes *events*
-    (a ``ctem_case_loop.PendingEvents``).
+    (a ``ctem_case_loop.PendingEvents``). With *deadline* (a ``time.monotonic()`` value, #4094) the
+    pass stops before the next inventory read or case past it; what it did not reach waits for the
+    next sweep.
     """
     from app.services import ctem_case_loop as loop
     from app.services import ctem_cases as rules
@@ -384,6 +388,8 @@ async def close_retired_asset_cases(db: AsyncSession, *, events: Any = None, now
         by_org.setdefault(signal.organization_id, []).append(signal)
     retired_signal: dict[str, tuple[Retirement, str]] = {}
     for organization_id, rows in by_org.items():
+        if loop._past_deadline(deadline):
+            break
         retired = await _retired(db, organization_id, list(dict.fromkeys(subject_key(s.subject_ref) for s in rows)))
         for signal in rows:
             hit = retired.get(subject_key(signal.subject_ref))
@@ -394,6 +400,9 @@ async def close_retired_asset_cases(db: AsyncSession, *, events: Any = None, now
     case_ids = list(dict.fromkeys(s.case_id for s in signals if str(s.id) in retired_signal and s.case_id))
     resolved = 0
     for case_id in case_ids:
+        if loop._past_deadline(deadline):
+            logger.info("CTEM retired close: the sweep reached its deadline; the cases left wait for the next sweep")
+            break
         members = list(
             (
                 await db.execute(

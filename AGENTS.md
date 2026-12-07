@@ -35,7 +35,9 @@ Entities (contracts in `entities.md`): Agent, Assignment and Assignment Run, Flo
 
 ## Visibility (three tiers)
 
-Own (`user_id`) + shared (`shared_group_ids` / `shared_user_ids`; tiers `read_only`, `config`, `config_with_chats`) + company-managed (`is_company_managed`, read-only for non-admins). Admins see and edit everything; only library lists and pickers stay three-tier for them (`?scope=all` on detail pages). Integrations excepted: an admin reaches another person's personal integration only through a share, like anyone (`admin_reaches_personal_rows()`). Who may edit is `helpers.can_manage()`, served as `can_manage`, read through `canManageEntity()`.
+Own (`user_id`) + shared (`shared_group_ids` / `shared_user_ids`; tiers `read_only`, `config`, `config_with_chats`) + company-managed (`is_company_managed`, read-only for non-admins). Admins see and edit everything; only library lists and pickers stay three-tier for them (`?scope=all` on detail pages). Who may edit is `helpers.can_manage()`, served as `can_manage`, read through `canManageEntity()`.
+
+**Governance**: changing who can see, edit or administer what (roles, admin reach, sharing tiers, ownership, visibility filters) is never a bug fix: the issue proposes options and asks Samuel Hassine for the decision before any code (`dev-docs/ADRs/administrator-oversight.md`).
 
 ## Architecture invariants (DO NOT violate)
 

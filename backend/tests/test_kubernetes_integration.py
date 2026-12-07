@@ -1,4 +1,4 @@
-"""The read-only Kubernetes integration provider.
+"""The Kubernetes integration provider.
 
 Covers the catalog entry and registration, the ``base_url||ca_segment||token``
 credential (the CA rides base64url-encoded), that every tool is a read, the
@@ -89,12 +89,27 @@ def test_catalog_entry_and_registration():
 
 def test_dummy_token_builds_every_tool():
     names = [t.name for t in build_tools(build_dummy_token("kubernetes"), _SafeIntegrationExecutor())]
-    assert names == ["list_kubernetes_services", "list_kubernetes_namespaces", "list_kubernetes_nodes"]
+    assert names == [
+        "list_kubernetes_services",
+        "list_kubernetes_namespaces",
+        "list_kubernetes_nodes",
+        "list_kubernetes_deployments",
+        "scale_kubernetes_deployment",
+        "restart_kubernetes_deployment",
+        "cordon_kubernetes_node",
+        "delete_kubernetes_pod",
+    ]
 
 
-def test_every_tool_is_a_read():
+def test_reads_are_reads_and_writes_are_declared() -> None:
     _, tools = _build()
-    assert {integration_tool_access(t.name) for t in tools} == {"read"}
+    by_name = {t.name: t for t in tools}
+    for name, tool in by_name.items():
+        if name.startswith("list_"):
+            assert integration_tool_access(name) == "read" and tool.read_only and not tool.writes
+        else:
+            assert integration_tool_access(name) == "write" and tool.writes and not tool.read_only
+    assert by_name["delete_kubernetes_pod"].always_ask
 
 
 @pytest.mark.parametrize("token", ["", "||||saTok", f"{_API}||||", "ftp://x||||saTok", "https://a:b@x.com||||saTok"])

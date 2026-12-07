@@ -1421,6 +1421,39 @@ async def visible_render_file(db: AsyncSession, file_id: object, user: User) -> 
     return render
 
 
+async def visible_render_asset(db: AsyncSession, file_id: object, user: User) -> VideoRender | None:
+    """The render whose MP4, captions or poster *file_id* is, when *user* can open its video; ``None`` otherwise.
+
+    What a person who can open the video may forward by id (an upload to a third party), as the media route
+    and a deck's video block (``presentations.resolve_video_blocks``) serve them: whoever rendered it.
+    """
+    from sqlalchemy import or_
+
+    uid = safe_uuid(str(file_id or "").strip().removeprefix("file-"))
+    if uid is None:
+        return None
+    render = (
+        (
+            await db.execute(
+                select(VideoRender)
+                .where(
+                    or_(
+                        VideoRender.file_id == uid,
+                        VideoRender.captions_file_id == uid,
+                        VideoRender.poster_file_id == uid,
+                    )
+                )
+                .limit(1)
+            )
+        )
+        .scalars()
+        .first()
+    )
+    if render is None or await load_visible_project(db, render.project_id, user) is None:
+        return None
+    return render
+
+
 async def can_manage_project(db: AsyncSession, project: VideoProject, user: User) -> bool:
     from app.api.v1.helpers import can_manage, get_user_group_ids
 
@@ -1855,6 +1888,18 @@ async def render_left_unresumed(db: AsyncSession, project: VideoProject, *, qual
     return found[0] if found else None
 
 
+def relaunch_stage(render: VideoRender) -> str:
+    """What a render brought back by a relaunch reads while queued: ``Queued again first: resumed from Mixing the
+    sound, frames kept`` for one failed past its frames (#3856), else the segments it kept and where it stood."""
+    from app.services.video_studio import jobs
+
+    failure = render.failure if isinstance(render.failure, dict) else {}
+    if failure.get(jobs.RESUMABLE_FAILURE_KEY):
+        stage = str(failure.get("stage") or "the stage it failed in")
+        return f"Queued again first: resumed from {stage}, frames kept"[:200]
+    return f"Queued again first: resumes from the segments it kept at {render.progress or 0}%"
+
+
 def _reused(render: VideoRender, owed_to: uuid.UUID | None) -> StartedRender:
     """*render* answered to a start that would have made its twin; owed to the asking chat if nobody is told of it."""
     if owed_to is not None and render.owed_conversation_id is None:
@@ -2135,7 +2180,9 @@ async def start_render(
     relaunched = render is not None
     if render is not None:
         render.status, render.error, render.finished_at, render.progress_at = JOB_PENDING, None, None, None
-        render.stage = f"Queued again first: resumes from the segments it kept at {render.progress or 0}%"
+        render.stage = relaunch_stage(render)
+        # Running again: the failure it ended with is spent, its stage says where it resumes from (#3856).
+        render.failure = None
         render.gate_override, render.preflight, render.superseded_by_id = override, preflight, None
         # Drawn as the person who asks again, like any render they start.
         render.user_id = user.id

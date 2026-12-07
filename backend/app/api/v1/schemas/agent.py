@@ -402,11 +402,6 @@ class AgentResponse(BaseModel):
     #: name): its owner's connected personal integrations it binds and does
     #: not withhold, that the viewer cannot see. ``None`` on list responses.
     lent_integrations: list[dict] | None = None
-    #: The integrations it binds that exist and the requesting viewer cannot
-    #: see ({id, provider}, never the name): the overview lists them by
-    #: provider. An id naming no integration is not one. ``None`` on list
-    #: responses.
-    hidden_integration_bindings: list[dict] | None = None
     #: The owner's personal integrations this shared agent binds that not every
     #: one of its groups and people gets otherwise ({id, name, provider}), for a
     #: viewer who may edit it: an editor cannot read the owner's rows.

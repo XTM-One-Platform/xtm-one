@@ -3,16 +3,16 @@
 // upgrade case, "Version source: none yet" otherwise, never a software inventory ask.
 
 import { describe, expect, it } from "vitest";
-import { screen, within } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 import { renderWithProviders } from "@/testing/providers";
 import type { CtemCaseAffectedAssets } from "@/hooks/api/useCtemCasesApi";
-import { affectedAssetCaps, CaseAffectedAssets } from "./CaseAffectedAssets";
+import { affectedAssetCaps, CaseAffectedAssets, SHOW_FIXED_PARAM, shownAssets } from "./CaseAffectedAssets";
 
-function draw(data: CtemCaseAffectedAssets | undefined, paired = false) {
+function draw(data: CtemCaseAffectedAssets | undefined, paired = false, url = "/") {
   return renderWithProviders(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[url]}>
       <CaseAffectedAssets data={data} paired={paired} />
     </MemoryRouter>,
   );
@@ -66,6 +66,29 @@ describe("CaseAffectedAssets (#1176 slice 3b)", () => {
     expect(within(db).queryByRole("link")).toBeNull();
   });
 
+  it("opens an inventory asset that does not run the case's product and says the product is not seen there (#4039)", () => {
+    draw({
+      version_source: "inventory",
+      asset_count: 3,
+      more_assets: 0,
+      assets: [
+        { name: "laptop-01", issue_count: 1, open_issue_count: 1, kev: false, max_cvss: null, in_inventory: true, product_read: true, asset_id: "a1", versions: ["26.10.0"], status: "below_fixed" },
+        { name: "OpenCTI-Platform/opencti", issue_count: 1, open_issue_count: 1, kev: false, max_cvss: null, in_inventory: true, product_read: false, asset_id: "a2" },
+        { name: "ghost-01", issue_count: 1, open_issue_count: 1, kev: false, max_cvss: null, in_inventory: false, product_read: false },
+      ],
+    });
+    const rows = screen.getAllByTestId("ctem-case-affected-asset-row");
+    const row = (name: string) => rows.find((r) => within(r).queryByText(name))!;
+    expect(within(row("laptop-01")).getByText("26.10.0")).toBeInTheDocument();
+    const repo = row("OpenCTI-Platform/opencti");
+    expect(within(repo).getByRole("link").getAttribute("href")).toBe("/ctem/inventory/assets/a2");
+    expect(within(repo).getByText("Product not seen on this asset")).toBeInTheDocument();
+    expect(within(repo).queryByText("Not in the inventory")).toBeNull();
+    const ghost = row("ghost-01");
+    expect(within(ghost).getByText("Not in the inventory")).toBeInTheDocument();
+    expect(within(ghost).queryByRole("link")).toBeNull();
+  });
+
   it("keeps the routed inventory row to one tab stop, the source marks included (UX r1 B1 on #1361)", () => {
     draw(FROM_INVENTORY);
     const rows = screen.getAllByTestId("ctem-case-affected-asset-row");
@@ -107,6 +130,86 @@ describe("CaseAffectedAssets (#1176 slice 3b)", () => {
       expect(within(view.container).getByText("18.20.4-lts.windows-x64-msi")).toBeInTheDocument();
       view.unmount();
     }
+  });
+
+  // A patch case (#3885): the exposed assets by default, the fixed ones behind a switch, the version's reading named.
+  const PATCH_CASE: CtemCaseAffectedAssets = {
+    version_source: "inventory",
+    asset_count: 3,
+    more_assets: 0,
+    exposed_count: 2,
+    fixed_count: 1,
+    joined_count: 1,
+    assets: [
+      {
+        ...FROM_INVENTORY.assets[0],
+        version_reading: { sources: ["intune"], synced_at: "2026-12-04T10:00:00Z" },
+      },
+      {
+        name: "lapt-02",
+        issue_count: 0,
+        open_issue_count: 0,
+        kev: false,
+        max_cvss: null,
+        in_inventory: true,
+        asset_id: "a2",
+        versions: ["8.0.0"],
+        sources: ["defender"],
+        status: "below_fixed",
+        joined_from: "inventory",
+        version_reading: { sources: ["defender"], synced_at: "2026-12-03T10:00:00Z" },
+      },
+      {
+        name: "web-02",
+        issue_count: 1,
+        open_issue_count: 1,
+        kev: false,
+        max_cvss: 7.5,
+        in_inventory: true,
+        asset_id: "a3",
+        versions: ["9.1.0"],
+        sources: ["intune"],
+        status: "fixed",
+        version_reading: { sources: ["intune"], synced_at: "2026-12-05T08:00:00Z" },
+      },
+    ],
+  };
+
+  it("lists only the exposed assets of a patch case, the fixed ones behind a switch (#3885)", () => {
+    draw(PATCH_CASE);
+    let names = screen.getAllByTestId("ctem-case-affected-asset-row").map((r) => r.textContent ?? "");
+    expect(names).toHaveLength(2);
+    expect(names.some((n) => n.includes("web-02"))).toBe(false);
+    expect(names.some((n) => n.includes("lapt-02"))).toBe(true);
+    fireEvent.click(screen.getByTestId("ctem-case-affected-assets-show-fixed"));
+    names = screen.getAllByTestId("ctem-case-affected-asset-row").map((r) => r.textContent ?? "");
+    expect(names).toHaveLength(3);
+    expect(names.some((n) => n.includes("web-02"))).toBe(true);
+  });
+
+  it("keeps the switch in the URL, so a reload or a shared link lists the fixed assets (UX r1 B1 on #3902)", () => {
+    expect(SHOW_FIXED_PARAM).toBe("a_fixed");
+    draw(PATCH_CASE, false, `/?${SHOW_FIXED_PARAM}=1`);
+    const names = screen.getAllByTestId("ctem-case-affected-asset-row").map((r) => r.textContent ?? "");
+    expect(names).toHaveLength(3);
+    expect(names.some((n) => n.includes("web-02"))).toBe(true);
+    expect(screen.getByTestId("ctem-case-affected-assets-show-fixed").getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("names the newest reading of each version: its source and sync date (#3885 point 4)", () => {
+    draw(PATCH_CASE);
+    const synced = screen.getAllByTestId("ctem-case-affected-asset-synced");
+    expect(synced).toHaveLength(2);
+    const labels = synced.map((s) => s.getAttribute("aria-label") ?? "");
+    expect(labels.some((l) => l.startsWith("Version source: Microsoft Intune, synced "))).toBe(true);
+  });
+
+  it("keeps every asset and no switch on a case that does not count fixed assets", () => {
+    draw({ ...FROM_INVENTORY, assets: [{ ...FROM_INVENTORY.assets[0], status: "fixed" }, FROM_INVENTORY.assets[1]] });
+    expect(screen.getAllByTestId("ctem-case-affected-asset-row")).toHaveLength(2);
+    expect(screen.queryByTestId("ctem-case-affected-assets-show-fixed")).toBeNull();
+    expect(shownAssets(PATCH_CASE.assets, false).map((a) => a.name)).toEqual(["web-01", "lapt-02"]);
+    expect(shownAssets(PATCH_CASE.assets, true)).toHaveLength(3);
   });
 
   it("draws nothing when no visible issue names an asset", () => {
