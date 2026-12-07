@@ -117,6 +117,17 @@ async def _an_inbox_takes(db: Any, item: Any, owner: Any) -> bool:
     return False
 
 
+async def inbox_takes_item(db: Any, item: Any) -> bool:
+    """Whether an enabled inbox draining *item*'s owner's queue takes it once open (#4111).
+
+    The ask's choice between the inbox and a run: an owner's inbox whose
+    correlation prefix or priority floor leaves the item out would leave it
+    open and unclaimed in no queue.
+    """
+    owner = getattr(item, "owner_agent_id", None)
+    return owner is not None and await _an_inbox_takes(db, item, owner)
+
+
 async def has_answer_consumer(db: Any, item: Any, *, previous_status: str | None = "blocked") -> bool:
     """Whether an enabled automation of *item*'s owner agent takes its answered reopen.
 
