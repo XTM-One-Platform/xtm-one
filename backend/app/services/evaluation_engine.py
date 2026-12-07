@@ -81,6 +81,7 @@ from app.services.evaluation.aggregation import (
 from app.services.evaluation.constants import (
     BARE_MODEL_DEFAULT_TEMPERATURE,
     BARE_MODEL_EXECUTION_MODE,
+    BARE_MODEL_OUTPUT_FORMAT_JSON,
     IMPORTED_ANSWERS_NOT_RUN,
 )
 from app.services.evaluation.extraction import record_extracted_prediction
@@ -2315,7 +2316,16 @@ async def _execute_bare_model(
     subject's, else the vendors' default. Returns what
     :func:`_execute_agent_llm_only` returns; the answer is the model's text, as
     a chat application shows it.
+
+    A subject declared JSON (``output_format``) asks the provider for a JSON
+    answer, through its JSON mode where it has one (``build_native_json_mode``),
+    and its answer is delivered as an LLM Only agent declared as a JSON producer
+    delivers it (``deliver_json_answer``): a bare model is then compared with the
+    others on the bundle or object it wrote, not on a fence around it. The trace
+    keeps the text as the model wrote it.
     """
+    from app.services.structured_output import build_native_json_mode, deliver_json_answer
+
     llm, _ = await _get_llm_provider_and_model(db, model_id, user_id=user_id)
     messages: list[ChatMessage] = []
     if subject.system_prompt and subject.system_prompt.strip():
@@ -2326,7 +2336,9 @@ async def _execute_bare_model(
         if subject.temperature is not None
         else BARE_MODEL_DEFAULT_TEMPERATURE
     )
-    return await _single_model_call(
+    answers_json = subject.output_format == BARE_MODEL_OUTPUT_FORMAT_JSON
+    json_mode = build_native_json_mode(llm) if answers_json else None
+    output, trace_ids, ttft_ms, local_traces = await _single_model_call(
         db,
         llm,
         model_id,
@@ -2335,12 +2347,25 @@ async def _execute_bare_model(
         trace_name="evaluation-bare-model",
         trace_user_id=str(subject.id),
         trace_input={"subject": subject.name, "message": input_prompt},
-        trace_metadata={"execution_mode": BARE_MODEL_EXECUTION_MODE},
+        trace_metadata={
+            "execution_mode": BARE_MODEL_EXECUTION_MODE,
+            **(
+                {"output_format": BARE_MODEL_OUTPUT_FORMAT_JSON, "provider_json_mode": json_mode is not None}
+                if answers_json
+                else {}
+            ),
+        },
         agent_id=None,
         agent_name=subject.name,
         agent_slug=None,
         label="Bare-model evaluation",
+        structured_output=json_mode,
     )
+    if answers_json:
+        output = deliver_json_answer(
+            output, BARE_MODEL_OUTPUT_FORMAT_JSON, None, log_context=f"bare model {subject.id}"
+        )
+    return output, trace_ids, ttft_ms, local_traces
 
 
 async def _single_model_call(
@@ -2358,6 +2383,7 @@ async def _single_model_call(
     agent_name: str | None,
     agent_slug: str | None,
     label: str,
+    structured_output: dict | None = None,
 ) -> tuple[str, list[str], int | None, list[dict]]:
     """One streamed call to *model_id*, as LLM Only and a bare model make it.
 
@@ -2369,6 +2395,10 @@ async def _single_model_call(
     so a long one is generated once. One cut there raises
     :class:`AnswerStillCutError`, which the entry's classification reads as the
     agent's failure (``answer_cut``).
+
+    ``structured_output`` is the provider-native output request (a bare model
+    declared JSON, ``build_native_json_mode``), sent with the streamed call and
+    its non-streaming fallback alike; ``None`` sends none.
     """
     from app.services.langfuse_tracing import (
         end_trace as _lf_end,
@@ -2437,6 +2467,9 @@ async def _single_model_call(
     # Current while the model answers, like the judge trace.
     _trace_token = set_current_trace_ctx(trace_ctx) if trace_ctx else None
     stream_stop = StreamStopReason(llm)
+    # Only a provider that takes it on a streamed call is handed it
+    # (``build_native_json_mode`` already checks).
+    output_request: dict[str, Any] = {"structured_output": structured_output} if structured_output else {}
     try:
         async for chunk in llm.chat_stream(
             messages=messages,
@@ -2444,6 +2477,7 @@ async def _single_model_call(
             temperature=temperature,
             max_tokens=answer_budget,
             usage_sink=stream_usage,
+            **output_request,
         ):
             if ttft_ms is None:
                 ttft_ms = _ms(t0, time.perf_counter())
@@ -2462,6 +2496,7 @@ async def _single_model_call(
                 model=model_id,
                 temperature=temperature,
                 max_tokens=answer_budget,
+                **output_request,
             )
         except BaseException as exc:
             if usages:
@@ -3717,9 +3752,12 @@ async def execute_evaluation_run(
         # not reused.
         from app.services.output_format import effective_output_contract
 
+        # A bare model declared JSON delivers its answer by the same rule, with no schema.
         run_output_format, run_output_schema = (
             effective_output_contract(agent.output_format, agent.output_schema, None)
             if agent is not None
+            else (BARE_MODEL_OUTPUT_FORMAT_JSON, None)
+            if external is not None and external.output_format == BARE_MODEL_OUTPUT_FORMAT_JSON
             else (None, None)
         )
         # Deterministic quality comes from the metric_package seam. The

@@ -430,6 +430,27 @@ async def test_provider_connectivity(
             return {"status": "error", "message": f"{name} connection failed"}
         return {"status": "ok", "message": f"{name} is connected (API key verified)"}
 
+    # OVHcloud AI Endpoints: the model listing answers without a key but
+    # refuses a key it does not accept (401 / 403), so reading it with the key
+    # checks the key and spends nothing (``ovhcloud_ai_endpoints.check_key``).
+    if provider == "ovhcloud_ai_endpoints":
+        from app.integrations.providers import ovhcloud_ai_endpoints
+
+        api_key = (token or "").strip()
+        if not api_key:
+            return {"status": "error", "message": "Missing API key"}
+        try:
+            await ovhcloud_ai_endpoints.check_key(api_key)
+        except ovhcloud_ai_endpoints.OVHcloudAIEndpointsError as exc:
+            if exc.kind == "auth":
+                return {"status": "error", "message": "The API key was refused - it may be invalid, revoked or expired"}
+            return {"status": "error", "message": f"{name}: {exc.public_message}"}
+        except Exception:
+            # The endpoint never raises; the reason goes to the log only.
+            logger.warning("OVHcloud AI Endpoints connectivity check failed", exc_info=True)
+            return {"status": "error", "message": f"{name} connection failed"}
+        return {"status": "ok", "message": f"{name} is connected (API key verified)"}
+
     # CrowdSec uses two independent x-api-key credentials: the CTI API key
     # (api_key_enc -> ``token``) and an optional Service API key
     # (extra_config.service_api_key). Validate whichever is configured - the
@@ -564,6 +585,52 @@ async def test_provider_connectivity(
             f"{base_url}/web/api/v2.1/sites?limit=1",
             {"Authorization": f"ApiToken {token}"},
         )
+    elif provider == "okta":
+        from app.integrations.providers.okta import build_okta_headers, okta_org_url
+
+        org_url = okta_org_url(extra.get("base_url", ""))
+        if not org_url:
+            return {"status": "error", "message": "Missing base_url (the Okta org URL) in extra config"}
+        # The token's own user: proves the org URL and the SSWS token.
+        checks["okta"] = (f"{org_url}/api/v1/users/me", build_okta_headers(token or ""))
+    elif provider == "snyk":
+        from app.integrations.providers.snyk import REST_VERSION, build_snyk_headers, snyk_base_url
+
+        # The orgs the token reaches: proves the token and the regional host.
+        checks["snyk"] = (
+            f"{snyk_base_url(extra.get('base_url', ''))}/rest/orgs?version={REST_VERSION}&limit=10",
+            build_snyk_headers(token or "", json_api=True),
+        )
+    elif provider == "runzero":
+        from app.integrations.providers.runzero import build_runzero_headers, runzero_base_url
+
+        # The organization the token belongs to: proves the token and the console URL.
+        checks["runzero"] = (
+            f"{runzero_base_url(extra.get('base_url', ''))}/api/v1.0/org",
+            build_runzero_headers(token or ""),
+        )
+    elif provider == "prisma_cloud":
+        # Log in with the access key, then list the cloud account names: proves
+        # the key, its role and the stack's API URL (a JWT, so no static check).
+        from app.integrations.providers.prisma_cloud import validate_connection as prisma_validate
+
+        ok, message = await prisma_validate(
+            str(extra.get("api_url") or ""), str(extra.get("access_key_id") or ""), token or ""
+        )
+        return {"status": "ok" if ok else "error", "message": message}
+    elif provider == "zscaler":
+        # A ZIdentity token, then the ZIA activation status and, with a ZPA
+        # customer ID, one page of segment groups (a bearer, so no static check).
+        from app.integrations.providers.zscaler import validate_connection as zscaler_validate
+
+        ok, message = await zscaler_validate(
+            str(extra.get("vanity_domain") or ""),
+            str(extra.get("cloud") or ""),
+            str(extra.get("customer_id") or ""),
+            str(extra.get("client_id") or ""),
+            token or "",
+        )
+        return {"status": "ok" if ok else "error", "message": message}
     elif provider == "harfanglab":
         base_url = extra.get("base_url", "").strip().rstrip("/")
         if not base_url:
@@ -1595,6 +1662,37 @@ async def test_provider_connectivity(
         checks["abuseipdb"] = (
             f"{ABUSEIPDB_API}/check?ipAddress=8.8.8.8&maxAgeInDays=30",
             build_abuseipdb_headers(api_key),
+        )
+    elif provider == "censys":
+        from app.integrations.providers.censys import (
+            CENSYS_API,
+            build_censys_headers,
+            parse_censys_token,
+        )
+
+        # Censys Platform API v3: the personal access token as a bearer; the
+        # caller's credits are a free authenticated read (no credit spent).
+        _censys_org, censys_secret = parse_censys_token(token or "")
+        if not censys_secret:
+            return {"status": "error", "message": "Missing API key"}
+        checks["censys"] = (
+            f"{CENSYS_API}/v3/accounts/users/credits",
+            build_censys_headers(censys_secret),
+        )
+    elif provider == "cloudflare":
+        from app.integrations.providers.cloudflare import (
+            CLOUDFLARE_API,
+            build_cloudflare_headers,
+        )
+
+        # Cloudflare API v4: the API token as a bearer; /user/tokens/verify is the
+        # documented check of a token, whatever its permissions.
+        cloudflare_token = (token or "").strip()
+        if not cloudflare_token:
+            return {"status": "error", "message": "Missing API key"}
+        checks["cloudflare"] = (
+            f"{CLOUDFLARE_API}/user/tokens/verify",
+            build_cloudflare_headers(cloudflare_token),
         )
     elif provider == "urlscan":
         from app.integrations.providers.urlscan import (

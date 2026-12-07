@@ -19,6 +19,7 @@ import { clearAllTokens, stopImpersonation as apiStopImpersonation } from "@/lib
 import { withBasePath } from "@/lib/base-path";
 import { browserDraftStorage, clearAllWizardDrafts } from "@/pages/new-agent-wizard/draft-storage";
 import { useMe } from "./api/useAuthApi";
+import { hasCapability, type Capability } from "@/lib/capabilities";
 import type { User } from "@/types";
 
 interface AuthState {
@@ -35,6 +36,15 @@ interface AuthState {
   logout: () => void;
   /** Stop the current impersonation session and restore the admin token. */
   stopImpersonation: () => void;
+}
+
+/**
+ * Whether the signed-in person may do `capability` (#4093): the UI hides what they lack,
+ * the server refuses it whatever the UI shows. False until `/auth/me` answered.
+ */
+export function useCapability(capability: Capability): boolean {
+  const { data: user, isSuccess } = useMe();
+  return isSuccess && hasCapability(user, capability);
 }
 
 /** Sign out: forget the session and what it cached, then open the sign-in page. */

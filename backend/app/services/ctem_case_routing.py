@@ -616,12 +616,28 @@ async def queue_headroom(db: AsyncSession) -> dict[str, int]:
     return room
 
 
-async def catch_up(*, only: set[str] | None = None, now: datetime | None = None) -> int:
+async def catch_up(
+    *,
+    only: set[str] | None = None,
+    now: datetime | None = None,
+    outcome: dict[str, int] | None = None,
+    deadline: float | None = None,
+) -> int:
     """Hand every open case its owner never ran to that owner: one ``ctem_case.opened`` each. Never raises.
 
     Runs in its own session after the caller's commit (the enabled
     automation must be visible to the dispatcher). Answers how many were raised.
+    *outcome*, when given, receives ``planned`` (the cases the pass found to ask)
+    and ``left`` (those left to a later pass for their owner's queue headroom,
+    no ask spent): the short catch-up of #4021 re-arms on it.
+
+    *deadline* (a ``time.monotonic()`` value, #4084): already past, nothing is read or asked; past it
+    after the plan's reads, nothing is asked: the next pass plans again.
     """
+    if outcome is not None:
+        outcome.update(planned=0, left=0)
+    if deadline is not None and time.monotonic() >= deadline:
+        return 0
     from app.core.database import async_session
     from app.services import ctem_case_loop as loop
     from app.services.platform_events import publish
@@ -630,7 +646,9 @@ async def catch_up(*, only: set[str] | None = None, now: datetime | None = None)
     try:
         async with async_session() as db:
             planned = await plan_catch_up_asks(db, only=only, now=now)
-            if not planned:
+            if outcome is not None:
+                outcome["planned"] = len(planned)
+            if not planned or (deadline is not None and time.monotonic() >= deadline):
                 return 0
             try:
                 room = await queue_headroom(db)
@@ -644,6 +662,8 @@ async def catch_up(*, only: set[str] | None = None, now: datetime | None = None)
                         continue
                     room[owner] -= 1
                 kept.append((case, owner, attempt))
+            if outcome is not None:
+                outcome["left"] = len(planned) - len(kept)
             if len(kept) < len(planned):
                 logger.info(
                     "CTEM case catch-up: %d case(s) left to the next pass, their owner's queue is near its limit",
@@ -678,14 +698,83 @@ async def catch_up(*, only: set[str] | None = None, now: datetime | None = None)
         return 0
 
 
-async def catch_up_after_change(fleet: Any) -> int:
+async def owners_before(db: AsyncSession, fleet: Any | None = None) -> list[CaseFleet] | None:
+    """The routing before a fleet change, for :func:`raise_fleet_switches` (#4053); None when nothing can switch.
+
+    Read before the change is written. *fleet* declaring no case ownership cannot move a case
+    (its enable, pause or reset changes no routing): None, no read. Never raises.
+    """
+    if fleet is not None and parse_declaration(getattr(fleet, "case_ownership", None)) is None:
+        return None
+    try:
+        return await case_fleets(db)
+    except Exception:
+        logger.warning("CTEM case owners before the fleet change unreadable; no owner_changed event", exc_info=True)
+        return None
+
+
+async def raise_fleet_switches(before: list[CaseFleet] | None, *, now: datetime | None = None) -> int:
+    """Raise ``ctem_case.owner_changed`` (``owner_kind`` fleet) for each open case whose fleet changed (#4053).
+
+    *before* is :func:`owners_before`, read before the change; the routing after it is read
+    now, after the caller's commit. A case whose owning fleet is the same raises nothing.
+    The event is stamped with the new owner, so the fleet taking the case hears it. Bounded
+    by :data:`SCAN_MAX` open cases; how many were raised. Never raises.
+    """
+    if before is None:
+        return 0
+    from app.core.database import async_session
+    from app.services import ctem_case_loop as loop
+
+    now = now or datetime.now(UTC)
+    try:
+        async with async_session() as db:
+            after = await case_fleets(db)
+            # A path no declaration names routes like any unlisted path (None stands for it).
+            named = {p for f in (*before, *after) if f.paths for p in f.paths}
+            if all(owner_of(p, before) == owner_of(p, after) for p in (None, *named)):
+                return 0
+            cases = (
+                (
+                    await db.execute(
+                        select(CtemCase)
+                        .where(CtemCase.state.in_(OPEN_STATES), CtemCase.demo.is_(False))
+                        .order_by(CtemCase.severity.asc().nulls_last(), CtemCase.sla_due_at.asc().nulls_last())
+                        .limit(SCAN_MAX)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            events = loop.PendingEvents()
+            for case in cases:
+                old, new = owner_of(case.trigger_path, before), owner_of(case.trigger_path, after)
+                loop.queue_owner_changed(
+                    events,
+                    case,
+                    from_owner=old,
+                    to_owner=new,
+                    owner_kind=loop.OWNER_KIND_FLEET,
+                    at=now,
+                    owner_fleet=new,
+                )
+        return await loop.publish_pending(events)
+    except Exception:
+        logger.warning("CTEM case owner_changed events of a fleet change not raised", exc_info=True)
+        return 0
+
+
+async def catch_up_after_change(fleet: Any, *, before: list[CaseFleet] | None = None) -> int:
     """The catch-up after *fleet*'s case automations or declaration changed; 0 for a fleet declaring none.
 
     Every owner is caught up, not only *fleet*: the paths a paused fleet gives
     back are taken by the next owner at once, and an enabled fleet takes its own.
+    *before* (:func:`owners_before`, read before the change) first raises
+    ``ctem_case.owner_changed`` for each open case whose fleet switched (#4053).
     """
     if parse_declaration(getattr(fleet, "case_ownership", None)) is None:
         return 0
+    await raise_fleet_switches(before)
     return await catch_up()
 
 

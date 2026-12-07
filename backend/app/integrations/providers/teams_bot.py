@@ -81,7 +81,7 @@ from app.services.agent_posts import record_teams_channel_post
 from app.services.teams_format import (
     ensure_full_width_card as _ensure_full_width_card,
 )
-from app.services.teams_format import markdown_to_teams_html, markdown_to_teams_text
+from app.services.teams_format import markdown_to_teams_html, teams_bot_text_fields
 from app.tools.base import CallableToolExecutor, FileContext, SendGuard, ToolDefinition, ToolResult, WriteCoalescing
 
 logger = logging.getLogger(__name__)
@@ -442,7 +442,7 @@ def _card_is_interactive(card: Any) -> bool:
 def _card_must_stay_card(card: Any) -> bool:
     """Return ``True`` when the card must be delivered as a native card.
 
-    Two independent reasons force native rendering:
+    Three independent reasons force native rendering:
 
     1. **Interactive elements** (inputs, submit buttons, expandable
        sub-cards) — Markdown cannot express them.
@@ -451,7 +451,10 @@ def _card_must_stay_card(card: Any) -> bool:
        Markdown would silently drop its main content (the chart/table is
        simply skipped by :func:`_card_to_markdown`).
 
-    Cards failing both checks are pure text/image/fact cards that can be
+    3. **An image on a trusted media host** (a GIF) — a bot's text message is
+       not sure to draw a Markdown image, while a card is.
+
+    Cards failing every check are pure text/image/fact cards that can be
     downgraded to full-width Markdown on chat surfaces.
     """
     if not isinstance(card, dict):
@@ -459,9 +462,13 @@ def _card_must_stay_card(card: Any) -> bool:
     if _card_is_interactive(card):
         return True
 
+    from app.channels.base import is_trusted_media_url, trusted_media_hosts
+
     def _walk(node: Any) -> bool:
         if isinstance(node, dict):
             ntype = node.get("type", "")
+            if ntype == "Image" and is_trusted_media_url(str(node.get("url") or ""), trusted_media_hosts()):
+                return True
             if isinstance(ntype, str) and (
                 ntype.startswith(_NATIVE_ONLY_ELEMENT_PREFIXES)
                 or ntype in _NATIVE_ONLY_ELEMENT_TYPES
@@ -1259,10 +1266,9 @@ def build_tools(
 
         service_url = await _get_service_url(tenant_id)
 
-        # Bot Framework renders the ``text`` field as Markdown by default, but
-        # not headings or tables. Normalize agent Markdown so headings downgrade
-        # to bold and GFM tables become record lines. ``content_type="html"``
-        # keeps the explicit HTML path (Bot Framework ``textFormat="xml"``).
+        # ``teams_bot_text_fields`` picks the Markdown mode of the message.
+        # ``content_type="html"`` keeps the explicit HTML path (Bot Framework
+        # ``textFormat="xml"``).
         activity: dict[str, Any] = {"type": "message", "text": message}
         if content_type == "html":
             # ``content_type`` / ``message`` are agent-controlled tool input, so
@@ -1272,8 +1278,7 @@ def build_tools(
             activity["text"] = markdown_to_teams_html(message, assume_html=True)
             activity["textFormat"] = "xml"
         else:
-            activity["text"] = markdown_to_teams_text(message)
-            activity["textFormat"] = "markdown"
+            activity.update(teams_bot_text_fields(message))
 
         if reply_to_id:
             if invalid := _validate_thread_conversation_ids(channel_id, reply_to_id):
@@ -1524,11 +1529,7 @@ def build_tools(
                 "" if _card_must_stay_card(card) else _card_to_markdown(card)
             )
             if chat_markdown:
-                activity: dict[str, Any] = {
-                    "type": "message",
-                    "text": markdown_to_teams_text(chat_markdown),
-                    "textFormat": "markdown",
-                }
+                activity: dict[str, Any] = {"type": "message", **teams_bot_text_fields(chat_markdown)}
             else:
                 activity = _build_card_activity(card, fallback_text)
             activity["from"] = {"id": client_id}
@@ -1575,8 +1576,7 @@ def build_tools(
             service_url = await _get_service_url(tenant_id)
             activity: dict[str, Any] = {
                 "type": "message",
-                "text": markdown_to_teams_text(message),
-                "textFormat": "markdown",
+                **teams_bot_text_fields(message),
                 "from": {"id": client_id},
             }
             activity_id, err = await _create_personal_conversation(
@@ -1625,8 +1625,7 @@ def build_tools(
             activity["text"] = markdown_to_teams_html(message, assume_html=True)
             activity["textFormat"] = "xml"
         else:
-            activity["text"] = markdown_to_teams_text(message)
-            activity["textFormat"] = "markdown"
+            activity.update(teams_bot_text_fields(message))
         async with egress_client(timeout=30) as client:
             activity_id, err = await _post_conversation_activity(
                 client,
@@ -1995,8 +1994,7 @@ def build_tools(
             activity["text"] = markdown_to_teams_html(message, assume_html=True)
             activity["textFormat"] = "xml"
         else:
-            activity["text"] = markdown_to_teams_text(message)
-            activity["textFormat"] = "markdown"
+            activity.update(teams_bot_text_fields(message))
         async with egress_client(timeout=30) as client:
             edited_id, err = await _put_conversation_activity(
                 client,
@@ -2058,8 +2056,7 @@ def build_tools(
             activity["text"] = markdown_to_teams_html(message, assume_html=True)
             activity["textFormat"] = "xml"
         else:
-            activity["text"] = markdown_to_teams_text(message)
-            activity["textFormat"] = "markdown"
+            activity.update(teams_bot_text_fields(message))
         async with egress_client(timeout=30) as client:
             edited_id, err = await _put_conversation_activity(
                 client,

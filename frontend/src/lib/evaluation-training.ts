@@ -22,7 +22,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * gradient norm, every preference metric TRL logs (DPO rewards, margins,
  * accuracies, log-probabilities) and GPU utilisation, temperature and power.
  */
-import type { TrainingJobStatus, TrainingMetricRow } from "@/types";
+import type { HeldOutVerdict, TrainingJobStatus, TrainingMetricRow, TrainingRowsKind } from "@/types";
 
 /** TensorBoard's smoothing weight, as LLaMA-Factory's loss plot uses. */
 const DEFAULT_SMOOTHING = 0.6;
@@ -184,3 +184,145 @@ export const TRAINING_STATUS_LABEL = {
   failed: "Failed",
   cancelled: "Cancelled",
 } as const;
+
+/**
+ * How the trained model moved against its base on the held-out entries
+ * (`held_out.verdict` in the backend): the face, its tone and its words.
+ */
+export const HELD_OUT_VERDICT_FACE: Record<HeldOutVerdict, string> = {
+  much_better: "🤩",
+  better: "🙂",
+  similar: "😐",
+  worse: "🙁",
+  chaotic: "😵‍💫",
+};
+
+export const HELD_OUT_VERDICT_TONE: Record<HeldOutVerdict, string> = {
+  much_better: "text-feedback-success-primary",
+  better: "text-feedback-success-primary",
+  similar: "text-default-secondary",
+  worse: "text-feedback-error-primary",
+  chaotic: "text-feedback-warning-primary",
+};
+
+/** English ids of the verdicts, translated where drawn. @i18n-keys */
+export const HELD_OUT_VERDICT_LABEL = {
+  much_better: "Much better",
+  better: "Better",
+  similar: "About the same",
+  worse: "Worse",
+  chaotic: "Chaotic",
+} as const;
+
+/** What each verdict means, under its face. @i18n-keys */
+export const HELD_OUT_VERDICT_HINT = {
+  much_better: "Training lifted the score by 10 points or more.",
+  better: "Training lifted the score.",
+  similar: "Training barely moved the score.",
+  worse: "The trained model scores below its base.",
+  chaotic: "Many entries gained a lot while many others lost a lot: the mean hides it.",
+} as const;
+
+/** A score difference in points, signed: "+12.5", "−3", "0". */
+export function formatScoreDelta(delta: number | null | undefined): string {
+  if (delta == null || !Number.isFinite(delta)) return "—";
+  const rounded = Math.round(delta * 10) / 10;
+  if (rounded === 0) return "0";
+  return `${rounded > 0 ? "+" : "−"}${Math.abs(rounded)}`;
+}
+
+/** A run score (0-100), rounded to one decimal. */
+export function formatScore(score: number | null | undefined): string {
+  return score == null || !Number.isFinite(score) ? "—" : `${Math.round(score * 10) / 10}`;
+}
+
+/** English ids of what a job's rows are, translated where drawn. @i18n-keys */
+const TRAINING_ROWS_KIND_LABEL = {
+  single_turn: "Single-turn",
+  trajectory: "Agent trajectories",
+} as const;
+
+/** What a job's rows are, as an untranslated catalog key (a kind this build does not know reads as single-turn). */
+export function trainingRowsKindLabel(kind: TrainingRowsKind | null | undefined): string {
+  return kind === "trajectory" ? TRAINING_ROWS_KIND_LABEL.trajectory : TRAINING_ROWS_KIND_LABEL.single_turn;
+}
+
+/**
+ * Why an evaluation result gives no trajectory: the reasons of
+ * `backend/app/services/evaluation/training/trajectories.py`, in its order
+ * (`evaluation-training.test.ts` keeps the two lists equal). @i18n-keys
+ */
+const TRAJECTORY_SKIP_LABEL = {
+  below_min_score: "Below the minimum score",
+  not_scored: "Not scored",
+  evaluation_entry: "Entry of an evaluation kept apart",
+  execution_anomaly: "The run failed on this entry",
+  no_prompt: "No input prompt",
+  has_files: "Entry with files",
+  no_trace: "No trace of this run",
+  no_model_call: "No model call in the trace",
+  no_tool_schemas: "Tools not recorded",
+  no_final_answer: "No final answer",
+  answer_in_several_calls: "Answer written in several calls",
+  answer_not_scored: "The scored answer is not the model's",
+  unpaired_tool_calls: "Tool calls without their results",
+  unsupported_content: "Content a text row cannot hold",
+  too_large: "Too large",
+  better_for_same_prompt: "Another run answers this prompt better",
+  over_limit: "Over the entry limit",
+} as const;
+
+/** What each reason means and what to do about it, under its label. @i18n-keys */
+const TRAJECTORY_SKIP_HINT = {
+  below_min_score: "The result scores under the minimum set above.",
+  not_scored: "The result carries no score on the chosen metric.",
+  evaluation_entry: "An evaluation kept apart scores on this entry, or on the same prompt in another dataset.",
+  execution_anomaly: "The run reported an execution anomaly on this entry: its answer is not one to learn from.",
+  no_prompt: "The entry has no text prompt.",
+  has_files: "The trainer reads text: an entry that hands files to the agent cannot be replayed from its row.",
+  no_trace: "The answer was reused from an earlier run, or its trace is no longer kept.",
+  no_model_call: "The trace holds no finished call of the agent's model.",
+  no_tool_schemas: "The run was made before tool schemas were kept in the trace: run the evaluation again.",
+  no_final_answer: "The run stopped on tool calls it never answered.",
+  answer_in_several_calls: "The answer was continued or asked again: no single call holds the whole conversation.",
+  answer_not_scored: "The evaluation scored another text than the model's last answer, a callback's for instance.",
+  unpaired_tool_calls: "A tool call has no result, or a result has no call: the chat template could not render the run.",
+  unsupported_content: "A message holds an image or tool arguments that are not JSON.",
+  too_large: "The conversation is too long to be stored as one training row.",
+  better_for_same_prompt: "One trajectory per prompt: the best scored run is the one kept.",
+  over_limit: "The build already holds its maximum number of entries.",
+} as const;
+
+export type TrajectorySkipReason = keyof typeof TRAJECTORY_SKIP_LABEL;
+
+/** The reasons this build names, in the backend's order. */
+export const TRAJECTORY_SKIP_REASONS = Object.keys(TRAJECTORY_SKIP_LABEL) as TrajectorySkipReason[];
+
+function knownSkipReason(reason: string): reason is TrajectorySkipReason {
+  return Object.prototype.hasOwnProperty.call(TRAJECTORY_SKIP_LABEL, reason);
+}
+
+/** The label of a skip reason (an untranslated catalog key), or `null` for one this build does not know. */
+export function trajectorySkipLabel(reason: string): string | null {
+  return knownSkipReason(reason) ? TRAJECTORY_SKIP_LABEL[reason] : null;
+}
+
+/** What a skip reason means (an untranslated catalog key), or `null` for one this build does not know. */
+export function trajectorySkipHint(reason: string): string | null {
+  return knownSkipReason(reason) ? TRAJECTORY_SKIP_HINT[reason] : null;
+}
+
+/**
+ * A run whose agent traces can become trajectories: a finished run of an
+ * agent. A flow, a bare model, imported answers and a placebo arm hold none
+ * (the API refuses them).
+ */
+export function givesTrajectories(run: {
+  status: string;
+  agent_id: string | null;
+  flow_id?: string | null;
+  arm?: string | null;
+}): boolean {
+  const finished = run.status !== "pending" && run.status !== "running";
+  return finished && !!run.agent_id && !run.flow_id && (run.arm ?? "real") === "real";
+}

@@ -4,7 +4,8 @@ Teams highlights and notifies a mention only when the message carries both an
 ``<at id="N">name</at>`` tag in its HTML body and the matching entry of its
 Graph ``mentions`` array. The message tools take ``mentions`` as data (a type,
 an id, a display name), read the names left out from Graph, and hand the names
-to :func:`app.services.teams_format.build_graph_chat_body`, which writes the
+to :func:`app.services.teams_format.build_graph_chat_body` (through
+:func:`._cards.build_chat_message`), which writes the
 ``<at>`` tags once the body is converted and sanitized.
 
 A channel or team mention names the channel or the team the message is posted
@@ -24,9 +25,9 @@ from urllib.parse import quote
 
 from app.core.utils import is_valid_uuid
 from app.integrations.http import AutoRefreshClient
-from app.services.teams_format import MentionPlacementError, build_graph_chat_body
+from app.services.teams_format import MentionPlacementError
 
-from ._cards import attach_card
+from ._cards import build_chat_message
 from ._common import _BASE_URL, _PROVIDER, MicrosoftContext
 from ._teams import _channel_url, _team_url
 
@@ -327,8 +328,8 @@ async def build_message(
     Returns ``(payload, mentions, error)``; on an error nothing is to be sent.
     """
     if not requests:
-        payload: dict[str, Any] = {"body": build_graph_chat_body(message, content_type)}
-        if card is not None and (err := attach_card(payload, card)):
+        payload, err = build_chat_message(message, content_type, card=card)
+        if err:
             return None, [], err
         return payload, [], None
     resolver = _Resolver(ctx, client, team_id, channel_id, chat_id)
@@ -339,14 +340,14 @@ async def build_message(
             return None, [], err
         mentions.append(mention)
     try:
-        body = build_graph_chat_body(
-            message, content_type, mention_texts=[mention.display_name for mention in mentions]
+        payload, err = build_chat_message(
+            message, content_type, mention_texts=[mention.display_name for mention in mentions], card=card
         )
     except MentionPlacementError as exc:
         return None, [], f"Error: {exc}. Nothing was posted."
-    payload = {"body": body, "mentions": [mention.graph_entry(i) for i, mention in enumerate(mentions)]}
-    if card is not None and (err := attach_card(payload, card)):
+    if err:
         return None, [], err
+    payload["mentions"] = [mention.graph_entry(i) for i, mention in enumerate(mentions)]
     return payload, mentions, None
 
 

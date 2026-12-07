@@ -8,6 +8,7 @@
  * adopts one made in Settings, then picks the models it offers (OpenRouter,
  * `services/openrouter_llm_provider.py`; Abliteration, on its Project API key,
  * `services/abliteration_llm_provider.py`; MeraGPT, `services/meragpt_llm_provider.py`;
+ * OVHcloud AI Endpoints, `services/ovhcloud_ai_endpoints_llm_provider.py`;
  * LM Studio, reached on the integration's route, `services/lmstudio_llm_provider.py`).
  * Settings reads this table to
  * send an admin adding such a provider to the integration rather than ask for
@@ -46,6 +47,7 @@ const INTEGRATION_FED_LLM_PROVIDERS: Readonly<Record<string, FeedingIntegration>
   // Abliteration's Admin API key does not run inference: the provider runs on the Project API key.
   abliteration: { integrationProvider: "abliteration", tab: "models", ready: hasProjectKey },
   meragpt: { integrationProvider: "meragpt", tab: "models", ready: (i) => i.has_api_key },
+  ovhcloud_ai_endpoints: { integrationProvider: "ovhcloud_ai_endpoints", tab: "models", ready: (i) => i.has_api_key },
   // LM Studio needs its server URL (reached directly or through a relay group), its token optional.
   lmstudio: { integrationProvider: "lmstudio", tab: "models", ready: hasServerUrl, onlyFromIntegration: true },
 };
@@ -58,7 +60,7 @@ export function addableByHand(llmProvider: string): boolean {
 /**
  * The integrations that could feed a new `llmProvider` config: of the
  * integration provider that feeds it, company-managed and ready to feed
- * (an API key for OpenRouter and MeraGPT, a Project API key for
+ * (an API key for OpenRouter, MeraGPT and OVHcloud AI Endpoints, a Project API key for
  * Abliteration, a server URL for LM Studio), and not feeding a
  * config yet (an integration feeds one at most). Empty for an LLM provider no
  * integration feeds.

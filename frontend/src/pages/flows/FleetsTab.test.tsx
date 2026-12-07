@@ -13,7 +13,11 @@ vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
   api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn() },
 }));
-vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: { id: "me" }, isAdmin: false }) }));
+vi.mock("@/hooks/useAuth", () => ({
+  useAuth: () => ({ user: { id: "me" }, isAdmin: false }),
+  // The person holds fleets.create (#4093): the create actions show.
+  useCapability: () => true,
+}));
 vi.mock("@/hooks/api/useAgentApi", () => ({ useAgents: () => ({ data: [] }) }));
 vi.mock("@/hooks/useToolAgents", () => ({
   useToolAgents: () => ({

@@ -295,6 +295,23 @@ describe("EvaluationDatasetLinkPicker", () => {
     expect(api.get).toHaveBeenCalledWith("/datasets?family=CLASSIFICATION");
   });
 
+  it("never offers a dataset built from agent runs, which is for training only", async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.get).mockResolvedValue([
+      ...DATASETS,
+      { id: "d-4", name: "Triage runs", entry_count: 5, is_read_only: false, needs_family: false, for_training: true },
+    ]);
+    renderWithProviders(
+      <Stacked>
+        <EvaluationDatasetLinkPicker family="CLASSIFICATION" linkedIds={[]} onLink={vi.fn()} />
+      </Stacked>,
+    );
+
+    await user.click(screen.getByRole("combobox", { name: "Search datasets to link..." }));
+    expect(await screen.findByRole("option", { name: /Phishing/ })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: /Triage runs/ })).not.toBeInTheDocument();
+  });
+
   it("lists the server's answer in its order, and the keyboard picks: opened on the first row, the arrows move", async () => {
     const user = userEvent.setup();
     const { onLink, field } = renderPicker();

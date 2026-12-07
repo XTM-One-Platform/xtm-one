@@ -337,6 +337,35 @@ async def quota_store_out() -> bool:
     return await quota_store_outage() is not None
 
 
+def quota_payer(agent: Any, acting_user_id: Any) -> Any:
+    """Who pays the agentic quota of a run of *agent* acted for *acting_user_id*.
+
+    The owner pays (#4093): a run of an agent owned by A and shared with B,
+    started by B, is charged to A, whatever the path (chat turn, assignment
+    run, delegated task, channel turn, extension, A2A). B's counters do not
+    move, and A's group budgets are the ones that hold. A company-managed
+    agent keeps the rule it had: the acting person pays (its row's owner is
+    only the administrator who created it). A run with no account behind it
+    (``None``, ``"anonymous"``, a platform key) keeps the platform-wide
+    tiers alone. The value keeps the type it was given (UUID or text).
+    """
+    if acting_user_id is None or agent is None:
+        return acting_user_id
+    if getattr(agent, "is_company_managed", False):
+        return acting_user_id
+    owner = getattr(agent, "user_id", None)
+    if owner is None:
+        return acting_user_id
+    try:
+        acting = uuid.UUID(str(acting_user_id))
+    except (TypeError, ValueError):
+        # Not an account (an anonymous sender, a platform key): unchanged.
+        return acting_user_id
+    if acting == owner:
+        return acting_user_id
+    return owner if isinstance(acting_user_id, uuid.UUID) else str(owner)
+
+
 def agent_failure_pool_size() -> int:
     """Refunded failures allowed per (user, agent, quota period).
 

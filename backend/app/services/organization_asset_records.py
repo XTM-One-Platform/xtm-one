@@ -773,6 +773,32 @@ async def primary_asset_link_counts(db: AsyncSession, organization_id: uuid.UUID
     return out
 
 
+async def primary_asset_link_coverage(db: AsyncSession, organization_id: uuid.UUID) -> dict[str, dict[str, Any]]:
+    """Per primary asset key, the records and groups linked to it and the links by source (#3880).
+
+    What an agent reads beside each ``primary_assets`` row: the links rules and
+    OpenCRQ wrote count with a person's, a removal (``removed``) left out.
+    ``{key: {"records": n, "groups": n, "by_source": {source: n}}}``, one grouped
+    query; a primary asset with no link is absent (the reader writes it as 0).
+    """
+    link = OrganizationPrimaryAssetLink
+    rows = (
+        await db.execute(
+            select(link.primary_asset_key, link.source, func.count(link.record_id), func.count(link.group_id))
+            .where(link.organization_id == organization_id, link.removed.is_(False))
+            .group_by(link.primary_asset_key, link.source)
+        )
+    ).all()
+    out: dict[str, dict[str, Any]] = {}
+    for primary_asset_key, source, records_count, groups_count in rows:
+        entry = out.setdefault(str(primary_asset_key), {"records": 0, "groups": 0, "by_source": {}})
+        entry["records"] += int(records_count)
+        entry["groups"] += int(groups_count)
+        name = str(source or "manual")
+        entry["by_source"][name] = entry["by_source"].get(name, 0) + int(records_count) + int(groups_count)
+    return out
+
+
 # ── Writes ────────────────────────────────────────────────────────────
 
 
@@ -913,6 +939,76 @@ async def update_record(
     _log(db, organization_id, "record", record.id, "update", origin=origin, actor=actor, before=old, after=new)
     await refresh_clusters(db, organization_id, [record.id])
     return record
+
+
+async def update_records(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    record_ids: Sequence[uuid.UUID],
+    changes: Mapping[str, Any],
+    *,
+    origin: str,
+    actor: str,
+) -> tuple[list[OrganizationAssetRecord], list[dict[str, str]]]:
+    """Set the same *changes* on several records in one write (#4129): one lock, one cluster refresh.
+
+    The bulk form of :func:`update_record`: a record that refuses the change (a field its sync sends, an unknown
+    group, a bad value) is reported with its reason and the others are written. An id of another organization is
+    reported as not found. Answers the records written (changed or already holding the value) and the refusals.
+    """
+    if len(record_ids) > MAX_BATCH:
+        raise RecordError(f"at most {MAX_BATCH} records per call")
+    await ensure_records(db, organization_id)
+    await _lock(db, organization_id)
+    wanted = list(dict.fromkeys(record_ids))
+    found: dict[uuid.UUID, OrganizationAssetRecord] = {}
+    for start in range(0, len(wanted), IN_CHUNK):
+        chunk = wanted[start : start + IN_CHUNK]
+        rows = await db.execute(
+            select(OrganizationAssetRecord).where(
+                OrganizationAssetRecord.organization_id == organization_id,
+                OrganizationAssetRecord.id.in_(chunk),
+            )
+        )
+        found.update({r.id: r for r in rows.scalars().all()})
+    patch = {k: v for k, v in changes.items() if k not in ("source", "external_id", "id")}
+    written: list[OrganizationAssetRecord] = []
+    changed: list[OrganizationAssetRecord] = []
+    refused: list[dict[str, str]] = []
+    diffs: list[tuple[uuid.UUID, dict[str, Any], dict[str, Any]]] = []
+    for record_id in wanted:
+        record = found.get(record_id)
+        if record is None:
+            refused.append({"id": str(record_id), "reason": "asset record not found"})
+            continue
+        before = record_row(record)
+        try:
+            value = validate_asset({**before, **patch})
+            if _is_hand(origin):
+                locked = _synced_change(record, value)
+                if locked:
+                    raise RecordError(
+                        f"'{record.name}' is kept in sync from {record.source}; {', '.join(locked)} cannot be changed by hand"
+                    )
+                await _check_group(db, organization_id, value)
+        except RecordError as exc:
+            refused.append({"id": str(record_id), "reason": str(exc)})
+            continue
+        written.append(record)
+        if value == before:
+            continue
+        _apply(record, value, actor)
+        changed.append(record)
+        old, new = _diff(before, value)
+        diffs.append((record.id, old, new))
+    if changed:
+        await db.flush()
+        await _write_identifiers(db, organization_id, changed)
+        await _write_memberships(db, organization_id, changed)
+        for record_id, old, new in diffs:
+            _log(db, organization_id, "record", record_id, "update", origin=origin, actor=actor, before=old, after=new)
+        await refresh_clusters(db, organization_id, [r.id for r in changed])
+    return written, refused
 
 
 def _apply(record: OrganizationAssetRecord, value: Mapping[str, Any], actor: str) -> None:
@@ -1919,10 +2015,24 @@ async def asset_rows(
 
 
 async def profile_lists(
-    db: AsyncSession, organization_id: uuid.UUID, *, cap: int = 5000
+    db: AsyncSession, organization_id: uuid.UUID, *, cap: int | None = 5000
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], bool]:
-    """``(assets_exposure, asset_groups, truncated)`` built from the tables, for the readers of one release."""
-    page = await asset_rows(db, organization_id, limit=cap + 1)
+    """``(assets_exposure, asset_groups, truncated)`` built from the tables, for the readers of one release.
+
+    ``cap=None`` reads every record by keyset pages of :data:`MAX_BATCH` (an outbound sync, #3923).
+    """
+    if cap is None:
+        page: list[OrganizationAssetRecord] = []
+        after: tuple[str, uuid.UUID] | None = None
+        while True:
+            batch = await asset_rows(db, organization_id, limit=MAX_BATCH, after=after)
+            page.extend(batch)
+            if len(batch) < MAX_BATCH:
+                break
+            after = (batch[-1].name_key, batch[-1].id)
+        cap = len(page)
+    else:
+        page = await asset_rows(db, organization_id, limit=cap + 1)
     groups = list(
         (
             await db.execute(

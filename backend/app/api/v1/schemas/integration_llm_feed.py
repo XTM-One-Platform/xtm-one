@@ -3,7 +3,8 @@
 """Schemas of the routes through which an integration feeds a platform LLM provider.
 
 Shared by the consoles whose integration holds what a provider runs on and
-whose model ids are the provider's own names (Abliteration, MeraGPT): the
+whose model ids are the provider's own names (Abliteration, MeraGPT, OVHcloud
+AI Endpoints): the
 routes are ``api/v1/integration_llm_feed.py``. OpenRouter and LM Studio keep
 request models of their own, which validate their providers' id formats.
 """

@@ -150,7 +150,7 @@ async def track[T](name: str, settings: dict[str, Any], work: Awaitable[T]) -> T
     try:
         result = await work
     except asyncio.CancelledError:
-        await _end(FAILED, error="cancelled past its budget; the rest waits for the next cycle")
+        await _end(FAILED, error="cancelled past its budget; what it did not reach waits for its next due run")
         raise
     except Exception as exc:
         await _end(FAILED, error=f"{type(exc).__name__}: {exc}"[:300])

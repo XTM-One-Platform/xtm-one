@@ -26,6 +26,8 @@ export const CASE_EVENT_LABEL: Readonly<Record<string, string>> = {
   sla_breached: "Escalated: SLA breached",
   // The case sweep found the case waiting on nobody: no gate, no reminder, no activity (#1736).
   stalled: "Stalled: waiting on nobody",
+  // A post-quantum compliance deadline the case covers is at risk or passed (#3975).
+  deadline_risk: "Compliance deadline at risk",
   // How the CVE would be exploited, read from OpenCRQ by triage (CTEM-24-UI, #936).
   exploitation: "Recorded how it would be exploited",
   // The attack-path reach of the affected asset, read from OpenCRQ by triage (CTEM-23-UI, #1289).
@@ -48,6 +50,8 @@ export const CASE_EVENT_LABEL: Readonly<Record<string, string>> = {
   scenario: "Recorded the validation scenario",
   // A fix applied through a bound integration under ctem.production_change (#2061).
   applied_change: "Applied a change through an integration",
+  // The data context of a post-quantum case: suggested from data labels, or confirmed by the owner (#3879).
+  data_context: "Recorded the data context",
   // A fact scoping could not read, asked instead of a close (#2798).
   evidence_request: "Asked for evidence",
 };

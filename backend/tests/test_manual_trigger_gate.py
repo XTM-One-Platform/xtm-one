@@ -442,6 +442,9 @@ _ROLE_GATES = {
     # are for an administrator only, as their REST routes (#2830): _admin
     # re-reads the acting person's role at the call.
     ("services/builtin_tools/ctem_admin.py", "_admin"): 1,
+    # The organization proposal review of Settings > Organization over /mcp/xtm is for an
+    # administrator only, as its REST routes (#3946): _admin re-reads the role at the call.
+    ("services/builtin_tools/organization_proposal_review.py", "_admin"): 1,
     # The CTEM repairs are for an administrator only, as their REST routes (#1778):
     # _admin re-reads the acting person's role at the call.
     ("services/builtin_tools/ctem_repair.py", "_admin"): 1,
@@ -492,6 +495,9 @@ _ROLE_GATES = {
     # active administrator (the TARGET's role, the REST rule) (#250).
     ("services/builtin_tools/user_admin.py", "_admin"): 1,
     ("services/builtin_tools/user_admin.py", "deactivation_refusal"): 2,
+    # Moving and preempting a render in the render lane is administrators only: the acting person's
+    # role, read at the call (render_priority.is_admin) (#3858).
+    ("services/builtin_tools/video_studio.py", "_prioritize"): 1,
     ("services/builtin_tools/work_items.py", "_run_delegate_to_assignment"): 1,
     # Company-managed creation is admin-only, like the builder's other creates.
     ("services/builtin_tools/workspaces.py", "_create_workspace"): 1,

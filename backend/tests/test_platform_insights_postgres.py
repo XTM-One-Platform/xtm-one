@@ -550,6 +550,89 @@ async def test_a_build_is_released_once_its_rollout_completes_never_at_first_boo
         # B, booting again behind C (a stale pod), is never released: it is not the newest.
         assert await boot("bbbbbbb2", settled + 2 * DRAIN_GRACE) is None
         assert release_event_id("3.0.0", "ccccccc3") != release_event_id("3.0.0", "bbbbbbb2")
+        # #3970: nothing still seen at the release. (covered_builds is read in the next test: bbbbbbb2 is also the
+        # fixture's 1.1.0 commit, recorded long before, so it is an older build, not one the range skipped.)
+        assert released_c["still_seen_builds"] == []
+
+
+async def test_a_build_serving_alone_is_released_while_an_older_build_is_still_seen(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#3970: an older process touching its row every 45 s, or re-recording its build after the newer one booted,
+    never keeps the build that serves unreleased; the next release lists the build it skipped."""
+    from datetime import UTC, datetime, timedelta
+
+    from app.core.config import settings
+    from app.services.platform_builds import DRAIN_GRACE, RELEASE_SETTLE_LIMIT, _upsert_running_build
+
+    async with _platform() as (sessions, _people, _groups), sessions() as session:
+        start = datetime(2026, 12, 5, 21, 0, tzinfo=UTC)
+        tick = timedelta(seconds=45)
+
+        async def boot(version: str, sha: str, at: datetime) -> dict[str, object] | None:
+            monkeypatch.setattr(settings, "app_version", version)
+            monkeypatch.setattr(settings, "git_sha", sha)
+            return await _upsert_running_build(session, now=at)
+
+        a_version, b_version, c_version = "4.0.0-dev.aaaaaaa", "4.0.0-dev.bbbbbbb", "4.0.0-dev.ccccccc"
+        assert await boot(a_version, "aaaaaaa1", start) is None
+        assert (await boot(a_version, "aaaaaaa1", start + DRAIN_GRACE + tick)) is not None
+
+        # B boots; a process of A keeps touching its row every 45 s for 15 minutes while B serves.
+        t_b = start + timedelta(hours=1)
+        assert await boot(b_version, "bbbbbbb2", t_b) is None
+        # A row of A without its commit (same version) recorded after B's first boot: an older build, not a newer.
+        assert await boot(a_version, "", t_b + tick) is None
+        released_b = None
+        moment = t_b
+        while moment < t_b + timedelta(minutes=15) and released_b is None:
+            moment += tick
+            assert await boot(a_version, "aaaaaaa1", moment) is None  # A is never released twice
+            released_b = await boot(b_version, "bbbbbbb2", moment)
+            if moment - t_b < RELEASE_SETTLE_LIMIT:
+                assert released_b is None, "held while within the settle limit and A is still seen"
+        assert released_b is not None and released_b["git_sha"] == "bbbbbbb2"
+        assert moment - t_b >= RELEASE_SETTLE_LIMIT and moment - t_b < RELEASE_SETTLE_LIMIT + 2 * tick
+        assert released_b["previous_git_sha"] == "aaaaaaa1" and released_b["covered_builds"] == []
+        assert [build["version"] for build in released_b["still_seen_builds"]] == [a_version]
+        assert released_b["still_seen_builds"][0]["git_sha"] == "aaaaaaa1"
+        assert await boot(b_version, "bbbbbbb2", moment + tick) is None  # once per build
+
+        # D boots and is superseded by C within minutes: C's release lists D as covered.
+        t_d = moment + timedelta(hours=1)
+        assert await boot("4.0.0-dev.ddddddd", "ddddddd4", t_d) is None
+        t_c = t_d + timedelta(minutes=3)
+        assert await boot("4.0.0-dev.ddddddd", "ddddddd4", t_c - tick) is None
+        assert await boot(c_version, "ccccccc3", t_c) is None
+        released_c = await boot(c_version, "ccccccc3", t_c + DRAIN_GRACE + tick)
+        assert released_c is not None and released_c["previous_git_sha"] == "bbbbbbb2"
+        assert [build["git_sha"] for build in released_c["covered_builds"]] == ["ddddddd4"]
+        assert released_c["covered_builds"][0]["first_seen_at"] == t_d.isoformat()
+
+
+async def test_a_newer_build_booted_after_the_running_one_still_holds_its_release(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#3970 keeps #2214: a build first recorded after the running one is newer, and the running one is never
+    released past the settle limit while it is."""
+    from datetime import UTC, datetime, timedelta
+
+    from app.core.config import settings
+    from app.services.platform_builds import RELEASE_SETTLE_LIMIT, _upsert_running_build
+
+    async with _platform() as (sessions, _people, _groups), sessions() as session:
+        start = datetime(2026, 12, 6, 1, 0, tzinfo=UTC)
+
+        async def boot(version: str, sha: str, at: datetime) -> dict[str, object] | None:
+            monkeypatch.setattr(settings, "app_version", version)
+            monkeypatch.setattr(settings, "git_sha", sha)
+            return await _upsert_running_build(session, now=at)
+
+        assert await boot("5.0.0-dev.eeeeeee", "eeeeeee5", start) is None
+        assert await boot("5.0.0-dev.fffffff", "fffffff6", start + timedelta(minutes=1)) is None
+        late = start + RELEASE_SETTLE_LIMIT + timedelta(minutes=5)
+        assert await boot("5.0.0-dev.eeeeeee", "eeeeeee5", late) is None
+        assert await boot("5.0.0-dev.fffffff", "fffffff6", late) is not None
 
 
 async def test_an_audit_log_read_is_audited_once_per_window(monkeypatch):

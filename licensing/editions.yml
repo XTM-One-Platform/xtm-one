@@ -737,6 +737,7 @@ ce:
   - backend/app/integrations/providers/aikido  # a connector
   - backend/app/integrations/providers/airwallex  # a connector
   - backend/app/integrations/providers/spendesk  # a connector
+  - backend/app/integrations/providers/learnworlds  # a connector
   - backend/app/integrations/providers/ashby  # a connector
   - backend/app/integrations/providers/quotapath  # a connector
   - backend/app/integrations/providers/crowdsec  # a connector
@@ -761,6 +762,7 @@ ce:
   - backend/app/integrations/providers/splunk  # a connector
   - backend/app/integrations/providers/virustotal  # a connector
   - backend/app/integrations/providers/wordsmith  # a connector
+  - backend/app/integrations/providers/workramp  # a connector
   - backend/app/services/vault
   - backend/app/static
   - frontend/src/assets
@@ -780,6 +782,7 @@ ce:
   - frontend/src/pages/integration-detail/abliteration
   - frontend/src/pages/integration-detail/lmstudio
   - frontend/src/pages/integration-detail/meragpt
+  - frontend/src/pages/integration-detail/ovhcloud-ai-endpoints
   - frontend/src/pages/integration-detail/opencrq
   - frontend/src/pages/integration-detail/openrouter
   - frontend/src/pages/integration-detail/platform-provider

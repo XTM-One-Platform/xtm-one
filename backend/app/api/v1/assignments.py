@@ -152,6 +152,7 @@ from app.services.assignment_pause import (
     switch_off_reason,
 )
 from app.services.audit import log_audit
+from app.services.capabilities import require_capability
 from app.services.chat_approval_resume import record_approval_decision, record_refused_decision
 from app.services.element_scope import normalize_scope_enforcement
 from app.services.organization_context_categories import checked_for_api as _checked_org_categories
@@ -673,7 +674,12 @@ async def list_assignments(
     ]
 
 
-@router.post("", response_model=AssignmentResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    dependencies=[Depends(require_capability("automations.create"))],
+    response_model=AssignmentResponse,
+    status_code=status.HTTP_201_CREATED,
+)
 async def create_assignment(
     body: CreateAssignmentRequest,
     request: Request,
@@ -4785,7 +4791,15 @@ async def _assert_channel_override_additions(
 # Providers that support per-assignment webhook URLs (dedicated URL per assignment).
 # These providers allow configuring as many webhooks as needed on their side,
 # so each Copilot assignment can have its own dedicated endpoint.
-_PROVIDERS_WITH_ASSIGNMENT_WEBHOOKS: set[str] = {"opencti", "perk", "github", "hubspot", "aikido", "airwallex"}
+_PROVIDERS_WITH_ASSIGNMENT_WEBHOOKS: set[str] = {
+    "opencti",
+    "perk",
+    "github",
+    "hubspot",
+    "aikido",
+    "airwallex",
+    "learnworlds",
+}
 
 
 async def _owner_paused(db: AsyncSession, assignment: Assignment, user: User) -> bool:

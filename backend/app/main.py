@@ -129,6 +129,7 @@ from app.api.v1 import (
     openrouter,
     organization_context,
     organizations,
+    ovhcloud_ai_endpoints,
     panic,
     platform,
     platform_access_notices,
@@ -147,6 +148,7 @@ from app.api.v1 import (
     reports,
     resource_exposure,
     roi,
+    roles,
     runners,
     scim,
     search,
@@ -1745,6 +1747,14 @@ async def _bootstrap_platform_data() -> None:
                 "Admin user pre-provisioned for seeding: %s", settings.admin_email
             )
 
+    # Integrations the deployment declares (XTM_INTEGRATIONS, #3943): owned by
+    # the admin resolved above, applied before anything reads them (the CTEM
+    # passes, the agents). Not behind the AI gate: an integration feeds the
+    # deterministic passes too. Never raises.
+    from app.services.declared_integrations import sync_declared_integrations
+
+    await sync_declared_integrations()
+
     # Runner event types are NOT behind the AI gate: they are what lets
     # `On event` / `Wait for event` bind at all, and UPGRADING promises
     # deterministic flows keep working with AI disabled (FR-014).
@@ -2211,6 +2221,13 @@ async def _do_all_startup_work() -> None:
         logger.warning(
             "Custom tool sandbox startup check failed; continuing.", exc_info=True
         )
+
+    try:
+        from app.services._sandbox_selector import log_pooled_egress_at_startup
+
+        log_pooled_egress_at_startup()
+    except Exception:
+        logger.warning("Pooled sandbox egress notice failed; continuing.", exc_info=True)
 
     # Start the assignment scheduler
     _scheduler_task = asyncio.create_task(_autonomous_loop())
@@ -2951,7 +2968,7 @@ OPENAPI_TAGS: list[dict[str, str]] = [
     },
     {
         "name": "mcp-endpoint",
-        "description": "Expose Copilot agents as MCP tools via Streamable HTTP "
+        "description": "Expose XTM One agents as MCP tools via Streamable HTTP "
         "(JSON-RPC 2.0). Two modes: user-scoped and global.",
     },
     {
@@ -4439,6 +4456,10 @@ application.include_router(
 application.include_router(
     openrouter.router, prefix="/api/v1/integrations", tags=["integrations"]
 )
+# The OVHcloud AI Endpoints console: /api/v1/integrations/{id}/ovhcloud-ai-endpoints/...
+application.include_router(
+    ovhcloud_ai_endpoints.router, prefix="/api/v1/integrations", tags=["integrations"]
+)
 # The Supabase database access probe: /api/v1/integrations/{id}/supabase/probe
 application.include_router(
     supabase_console.router, prefix="/api/v1/integrations", tags=["integrations"]
@@ -4787,6 +4808,7 @@ application.include_router(
 application.include_router(intents.router, prefix="/api/v1", tags=["intents"])
 application.include_router(users.router, prefix="/api/v1/users", tags=["users"])
 application.include_router(groups.router, prefix="/api/v1/groups", tags=["groups"])
+application.include_router(roles.router, prefix="/api/v1/roles", tags=["roles"])
 # SCIM 2.0 provisioning: the identity provider's surface (a SCIM token, nothing
 # else) and the administrator's tokens (api/v1/scim.py, dev-docs/scim.md).
 application.include_router(scim.scim_router, prefix="/api/v1/scim/v2", tags=["scim"])
@@ -5184,7 +5206,7 @@ async def health_ready():
 #
 # The index.html is patched once at import time so link-preview crawlers
 # (which don't execute JS) see the correct title, description, and OG tags
-# for the configured platform mode (XTM One vs Filigran Copilot).
+# for the configured platform mode (XTM One vs Filigran XTM One).
 # ---------------------------------------------------------------------------
 
 # ---------------------------------------------------------------------------

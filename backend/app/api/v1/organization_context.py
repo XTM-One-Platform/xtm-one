@@ -1389,6 +1389,13 @@ class AssetRecordBulkDeleteRequest(BaseModel):
     ids: list[uuid.UUID] = Field(min_length=1, max_length=1000)
 
 
+class AssetRecordBulkUpdateRequest(BaseModel):
+    """The same fields set on several records in one write (#4129)."""
+
+    ids: list[uuid.UUID] = Field(min_length=1, max_length=1000)
+    patch: dict[str, Any] = Field(min_length=1)
+
+
 class AssetGroupRequest(BaseModel):
     model_config = {"extra": "allow"}
 
@@ -1545,6 +1552,41 @@ async def delete_asset_record(
     await _audit_rows(db, admin, "delete", record_id, "asset", f"Asset {name} deleted", {})
     await db.commit()
     return Response(status_code=204)
+
+
+@router.post("/assets/bulk-update")
+async def bulk_update_asset_records(
+    body: AssetRecordBulkUpdateRequest,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Set the same fields on up to 1,000 asset records in one write (administrators, audited, #4129).
+
+    One lock and one cluster refresh for the whole selection; a record that refuses the change (a field its sync
+    sends) is answered in ``refused`` with its reason, the others are written.
+    """
+    from app.services import organization_asset_records as records
+
+    org = await _write_org(db)
+    try:
+        written, refused = await records.update_records(
+            db, org, body.ids, body.patch, origin="form", actor=_actor(admin)
+        )
+    except records.RecordError as exc:
+        await db.rollback()
+        raise _record_http_error(exc) from None
+    if written:
+        await _audit_rows(
+            db,
+            admin,
+            "update",
+            None,
+            "assets",
+            f"{len(written)} assets changed: " + ", ".join(sorted(body.patch)),
+            {"ids": [str(r.id) for r in written]},
+        )
+    await db.commit()
+    return {"written": len(written), "refused": refused, "records": [records.record_out(r) for r in written]}
 
 
 @router.post("/assets/bulk-delete")
@@ -1906,6 +1948,8 @@ class AssetSbomImportResponse(BaseModel):
     #: What the document describes; importing the same document again replaces it.
     document: str
     components: int
+    #: The CycloneDX ``cryptographic-asset`` components stored in the asset's crypto inventory (#4073).
+    crypto_components: int = 0
     unknown_versions: int
     bundled: int
     #: True: the same document was imported before on this asset and is replaced.
@@ -1921,6 +1965,8 @@ async def import_asset_sbom(
 ) -> AssetSbomImportResponse:
     """Import a CycloneDX or SPDX JSON SBOM on an asset: its components join the asset's software (source ``sbom``).
 
+    A CycloneDX 1.6 CBOM's ``cryptographic-asset`` components (algorithms, keys, certificates,
+    protocols) join the asset's crypto inventory instead (source ``cbom``, #4073), on its host key.
     Administrators, audited. The same document again replaces its components;
     another document adds to them. 404: unknown asset; 422: a file refused
     (not JSON, not CycloneDX or SPDX, over 10,000 components or 20 MB).
@@ -1948,8 +1994,11 @@ async def import_asset_sbom(
         entity_type="organization_context",
         entity_id=asset_id,
         entity_name="asset_sbom",
-        summary=f"SBOM {result['document']} imported on an asset: {result['components']} component(s)",
-        details={k: result[k] for k in ("format", "document", "components", "replaced")},
+        summary=(
+            f"SBOM {result['document']} imported on an asset: {result['components']} component(s), "
+            f"{result['crypto_components']} cryptographic component(s)"
+        ),
+        details={k: result[k] for k in ("format", "document", "components", "crypto_components", "replaced")},
     )
     await db.commit()
     return AssetSbomImportResponse(**result)
@@ -1960,20 +2009,36 @@ async def get_canonical_asset(
     asset_id: uuid.UUID,
     software_offset: int = Query(0, ge=0),
     software_limit: int = Query(100, ge=1, le=200),
+    software_q: str = Query("", max_length=200),
     db: AsyncSession = Depends(get_db),
     _user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
-    """One canonical asset: each field with the source that set it and every source's value, its records, its software."""
+    """One canonical asset: each field with the source that set it and every source's value, its records, its software.
+
+    ``software_q`` (#4040): a substring on vendor, product, version or purl narrows the software page and its total.
+
+    ``crypto`` (#3976 slice 5): the cryptographic components the discovery sources stored on it
+    (Tenable, Wiz, CrowdStrike, Cloudflare, CBOM), matched on its name and its records' host keys.
+    """
+    from app.services.ctem_crypto_store import components_for_asset
     from app.services.organization_asset_store import get_asset
 
     org = await _built_store(db)
     found = (
-        await get_asset(db, org, asset_id, software_offset=software_offset, software_limit=software_limit)
+        await get_asset(
+            db,
+            org,
+            asset_id,
+            software_offset=software_offset,
+            software_limit=software_limit,
+            software_q=software_q,
+        )
         if org is not None
         else None
     )
-    if found is None:
+    if found is None or org is None:
         raise HTTPException(status_code=404, detail="Asset not found")
+    found["crypto"] = await components_for_asset(db, org, found.get("name"), found.get("records") or [])
     return found
 
 
@@ -2409,12 +2474,35 @@ class ImportSourcesResponse(BaseModel):
 class ImportRequest(BaseModel):
     section: Literal["assets", "asset_groups", "software", "primary_assets", "pirs"]
     source: Literal[
-        "openaev", "opencti", "opencrq", "intune", "defender", "tanium", "crowdstrike", "servicenow", "github", "gitlab"
+        "openaev",
+        "opencti",
+        "opencrq",
+        "intune",
+        "defender",
+        "tanium",
+        "crowdstrike",
+        "servicenow",
+        "github",
+        "gitlab",
+        "wiz",
+        "aws",
+        "azure",
+        "runzero",
+        "gcp",
+        "tenable",
+        "qualys",
+        "rapid7",
+        "kubernetes",
+        "entra",
+        "okta",
+        "prisma_cloud",
+        "sentinelone",
+        "snyk",
     ]
     filters: dict[str, Any] = {}
     #: The asset type of the batch, for a source without a type taxonomy (OpenCTI Systems).
     batch_type: str = ""
-    #: With apply: the version the preview was computed on; another save since is 409.
+    #: Optional: the profile version the dialog opened on; another save since is 409.
     based_on_version: int | None = None
     #: Remove the rows this source wrote before that it no longer returns (default: kept).
     remove_gone: bool = False
@@ -2476,7 +2564,30 @@ class ImportFilterOptionsResponse(BaseModel):
 async def list_organization_import_options(
     section: Literal["assets", "asset_groups", "software", "primary_assets", "pirs"],
     source: Literal[
-        "openaev", "opencti", "opencrq", "intune", "defender", "tanium", "crowdstrike", "servicenow", "github", "gitlab"
+        "openaev",
+        "opencti",
+        "opencrq",
+        "intune",
+        "defender",
+        "tanium",
+        "crowdstrike",
+        "servicenow",
+        "github",
+        "gitlab",
+        "wiz",
+        "aws",
+        "azure",
+        "runzero",
+        "gcp",
+        "tenable",
+        "qualys",
+        "rapid7",
+        "kubernetes",
+        "entra",
+        "okta",
+        "prisma_cloud",
+        "sentinelone",
+        "snyk",
     ],
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(require_admin),
@@ -2491,33 +2602,6 @@ async def list_organization_import_options(
     )
 
 
-@router.post("/import/preview", response_model=ImportPreviewResponse)
-async def preview_organization_import(
-    body: ImportRequest,
-    db: AsyncSession = Depends(get_db),
-    admin: User = Depends(require_admin),
-) -> ImportPreviewResponse:
-    """What importing one section from one platform would do, before anything is written (#11780).
-
-    No model call: the source's own count of matching entities, then new,
-    updated, unchanged and skipped rows, and a sample.
-    """
-    from app.services import organization_context_import as imp
-
-    plan, version = await imp.preview_import(
-        db,
-        user_id=admin.id,
-        section=body.section,
-        source=body.source,
-        filters=body.filters,
-        batch_type=body.batch_type,
-        remove_gone=body.remove_gone,
-    )
-    # The plan of assets and groups reads the records; their first touch imports the profile rows (#1543).
-    await db.commit()
-    return ImportPreviewResponse(based_on_version=version, plan=plan.as_dict())
-
-
 @router.post("/import/apply", response_model=ImportPreviewResponse)
 async def apply_organization_import(
     body: ImportRequest,
@@ -2526,9 +2610,9 @@ async def apply_organization_import(
 ) -> ImportPreviewResponse:
     """Import one section from one platform and save the next profile version (#11780).
 
-    The source is read again: what is saved is what the preview counted
-    unless the platform changed in between. A platform that cannot be read is
-    422 with its reason, nothing saved; another save since the preview is 409.
+    The source is read whole, page by page, whatever its size (#3923: no preview
+    step, no run cap). A platform that cannot be read is 422 with its reason,
+    nothing saved; another save since *based_on_version* (when given) is 409.
     """
     from app.services import organization_context_import as imp
 
@@ -2546,7 +2630,7 @@ async def apply_organization_import(
     if plan.error:
         raise HTTPException(status_code=422, detail=plan.error)
     if body.based_on_version is not None and body.based_on_version != version:
-        raise HTTPException(status_code=409, detail="The profile changed since the preview. Preview again.")
+        raise HTTPException(status_code=409, detail="The profile changed while importing. Import again.")
     response = ImportPreviewResponse(based_on_version=version, plan=plan.as_dict())
     if plan.on_records:
         # Assets and asset groups (#1543): row writes on the records, no profile version, no 5,000 cap.
@@ -2606,6 +2690,20 @@ class OrganizationSyncRequest(BaseModel):
         "servicenow",
         "github",
         "gitlab",
+        "wiz",
+        "aws",
+        "azure",
+        "runzero",
+        "gcp",
+        "tenable",
+        "qualys",
+        "rapid7",
+        "kubernetes",
+        "entra",
+        "okta",
+        "prisma_cloud",
+        "sentinelone",
+        "snyk",
         "",
     ] = ""
     filters: dict[str, Any] = {}
@@ -2823,101 +2921,6 @@ async def update_organization_sync(
     )
     await db.commit()
     return await _sync_response(db, row)
-
-
-class SyncChangeRequest(BaseModel):
-    """The settings of a sync as the Edit dialog would save them (#1982 S2)."""
-
-    filters: dict[str, Any] = {}
-    batch_type: str = ""
-    remove_gone: bool = True
-    #: Omitted: the stored list is kept.
-    excluded_external_ids: list[str] | None = None
-
-
-class SyncChangePreviewResponse(BaseModel):
-    direction: str
-    #: enter, update, leave, kept -> how many rows.
-    counts: dict[str, int]
-    #: Inbound: rows the platform would add; outbound: platform rows the run would create.
-    enter: list[str]
-    update: list[str]
-    #: Rows this sync wrote that the next run removes (outbound: the platform rows it deletes).
-    leave: list[str]
-    #: Inbound: rows that left the filters but stay, another writer wrote them.
-    kept: list[str]
-    error: str | None = None
-
-
-@router.post("/syncs/{sync_id}/preview", response_model=SyncChangePreviewResponse)
-async def preview_organization_sync_change(
-    sync_id: uuid.UUID,
-    body: SyncChangeRequest,
-    db: AsyncSession = Depends(get_db),
-    admin: User = Depends(require_admin),
-) -> SyncChangePreviewResponse:
-    """What the next run of a sync would do with new filters, before they are saved (#1982 S2).
-
-    Reads with this administrator's token, the one saving makes the runs read with; nothing is
-    written to the platform or to the sync. No model call.
-    """
-    from app.services import organization_context_sync as osync
-
-    row = await _sync_or_404(db, sync_id)
-    if row.section == osync.ALL_SECTIONS:
-        raise HTTPException(status_code=422, detail="Sync all has no filters: preview a section sync.")
-    excluded = (
-        body.excluded_external_ids if body.excluded_external_ids is not None else list(row.excluded_external_ids or [])
-    )
-    change = await osync.preview_change(
-        db,
-        row,
-        user_id=admin.id,
-        filters=body.filters,
-        batch_type=body.batch_type,
-        remove_gone=body.remove_gone,
-        excluded_ids=excluded,
-    )
-    # The plan of assets and groups reads the records; their first touch imports the profile rows (#1543).
-    await db.commit()
-    return SyncChangePreviewResponse(**change)
-
-
-class OutboundPreviewRequest(BaseModel):
-    """A new outbound sync as the Add a sync dialog would save it (#1982 S4)."""
-
-    section: Literal["assets", "asset_groups", "software", "primary_assets", "pirs"]
-    source: Literal["openaev", "opencti", "opencrq"]
-    filters: dict[str, Any] = {}
-
-
-@router.post("/syncs/outbound-preview", response_model=SyncChangePreviewResponse)
-async def preview_new_outbound_sync(
-    body: OutboundPreviewRequest,
-    db: AsyncSession = Depends(get_db),
-    admin: User = Depends(require_admin),
-) -> SyncChangePreviewResponse:
-    """What the first run of a new outbound sync would write, before it is saved (#1982 S4).
-
-    The same plan as the preview of an existing sync, with no platform row created yet; read with
-    this administrator's token. Nothing is written to the platform or saved. No model call.
-    """
-    from types import SimpleNamespace
-
-    from app.services import organization_context_outbound as outbound
-    from app.services import organization_context_sync as osync
-
-    if not outbound.supports(body.section, body.source, "outbound"):
-        raise HTTPException(status_code=422, detail=outbound.directions(body.section, body.source)[1])
-    # A sync not saved yet: the planner reads only these attributes of a stored one.
-    proposed: Any = SimpleNamespace(
-        id=None, section=body.section, source=body.source, direction="outbound", filters={}, outbound_ids={}
-    )
-    change = await osync.preview_change(
-        db, proposed, user_id=admin.id, filters=body.filters, batch_type="", remove_gone=True, excluded_ids=None
-    )
-    await db.commit()
-    return SyncChangePreviewResponse(**change)
 
 
 @router.delete("/syncs/{sync_id}", status_code=204)

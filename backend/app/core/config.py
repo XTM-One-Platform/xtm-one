@@ -387,7 +387,7 @@ class Settings(BaseSettings):
 
     # --- Platform mode ---
     # "xtm_one"     = XTM One (default, open, EE-gated via registered platforms)
-    # "copilot"     = Filigran Copilot (enterprise license required)
+    # "copilot"     = Filigran XTM One (enterprise license required)
     # "dev"         = Copilot behavior + XTM One seed (dev/testing)
     # "ai_disabled" = platform shell: nothing seeded, no AI schedulers, no
     #                 provider traffic. A default only — the resolved answer
@@ -2349,7 +2349,7 @@ class Settings(BaseSettings):
     smtp_username: str = ""
     smtp_password: str = ""
     smtp_from: str = ""  # falls back to smtp_username when empty
-    smtp_from_name: str = "Filigran Copilot"
+    smtp_from_name: str = "Filigran XTM One"
     # Two distinct transport modes — don't conflate them:
     #   smtp_use_tls  → implicit TLS/SSL, encrypted from the first byte (port 465).
     #   smtp_starttls → connect in plaintext, then upgrade via STARTTLS (port 587).
@@ -2833,6 +2833,12 @@ class Settings(BaseSettings):
     # search of every agent and Google (above) is not seeded; Google stays the
     # fallback while only its key is set. Neither: no built-in web search.
     builtin_brave_search_api_key: str = ""
+    # Integrations declared by the deployment (#3943, services/declared_integrations.py):
+    # a JSON list of {provider, name, config, secrets, ...}, or the path of a
+    # mounted JSON file holding it (the file wins). Applied at every startup,
+    # keyed on (provider, name); empty: nothing declared.
+    xtm_integrations: str = ""
+    xtm_integrations_file: str = ""
     # Optional built-in embedding endpoint seed (XTM One / dev mode only).
     # When URL + model are set, startup seeds/updates a company-managed
     # provider of type "tei" (generic /embed endpoint provider). If the
@@ -3014,10 +3020,14 @@ class Settings(BaseSettings):
     # The trainer image runners install and run jobs in. A runner pulls
     # ``<trainer_image>:<version>`` (or ``@<digest>`` when one is set), checks
     # the digest, the version label and a GPU preflight, and keeps the version
-    # it replaces for rollback. The version defaults to this platform's
-    # APP_VERSION: the trainer ships with the release, as the runner does.
+    # it replaces for rollback. The version is TRAINER_VERSION when set, else
+    # the one the release baked into the image, else this platform's
+    # APP_VERSION.
     trainer_image: str = "docker.io/xtmone/trainer"
     trainer_version: str = ""
+    # Baked into the image by the release (dev-docs/training.md > Trainer
+    # package), not an operator setting: TRAINER_VERSION overrides it.
+    trainer_release_version: str = ""
     trainer_image_digest: str = ""
     # A job never starts on a trainer below this version (empty = the expected
     # version itself: a runner must be up to date to start a job).
@@ -3192,7 +3202,8 @@ class Settings(BaseSettings):
     # OpenSandbox container (formatted as ``NetworkRule.target`` values, e.g.
     # ``"api.example.com,10.0.0.1,*.internal.corp"``).  Empty by default —
     # all egress is denied unless explicitly listed here.  Applied to both
-    # custom-tool sandboxes (JS + Python) and the code-interpreter sandbox.
+    # custom-tool sandboxes (JS + Python) and the code-interpreter sandbox,
+    # never to a pooled one: its egress is the cluster policy on the Pool (#3781).
     opensandbox_network_allow: str = ""
     # Outbound internet for the OpenSandbox code interpreter (one-shot runs and
     # the session kernel) and nothing else: on, its container is created under
@@ -3201,9 +3212,9 @@ class Settings(BaseSettings):
     # link-local and CGNAT ranges (``_sandbox_selector.OPEN_EGRESS_DENY``), and
     # its import hook gives back the HTTP stack (socket, http, urllib, requests,
     # httpx, aiohttp); the escape primitives stay blocked. The local code
-    # interpreter shares the backend's network and is never opened. The
-    # deployment's network policy of the code interpreter's Pool stays the
-    # packet-level floor. Off (the default): every egress denied, as before.
+    # interpreter shares the backend's network and is never opened. On a
+    # pooled key only the import hook changes: the Pool's cluster policy is
+    # its network (#3781). Off (the default): every egress denied, as before.
     code_interpreter_open_egress: bool = False
     # Read-only npm and PyPI mirror proxy of the command and service containers
     # (sandbox_run_command, sandbox_start_service): its host joins their egress

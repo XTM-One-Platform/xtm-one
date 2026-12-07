@@ -31,7 +31,8 @@ import { IN_APP_LINK_CLASS } from "@/components/ui/in-app-link";
 import { workItemPath } from "@/lib/task-routes";
 import { useOpenCaseDecision } from "./CaseDecisionDialog";
 import { CASE_EVENT_LABEL } from "./case-events";
-import { GATE_LABEL, GATE_OUTCOME_LABEL, GATE_REASON_LABEL, isGateOutcome, isUserId, latestGate } from "./case-gates";
+import { PQC_DEADLINE_RISK_LABELS, pqcDeadlineRiskOf, pqcDeadlineRiskText } from "./pqc-compliance";
+import { GATE_LABEL, GATE_OUTCOME_LABEL, GATE_REASON_LABEL, freeTextAnswer, isGateOutcome, isUserId, latestGate } from "./case-gates";
 import { CASE_FACT_ICON, CaseFactChip, CaseIcon, actorIcon } from "./case-icons";
 import { CASE_STATE_LABEL, CaseStateChip } from "./cases-shared";
 
@@ -124,12 +125,14 @@ function meaningOf(text: string | null | undefined): "approved" | "rejected" | "
 /** The chip of a record: an answer by the meaning of its option key, else its label, else "answered". */
 export function gateChipOf(record: Pick<CtemCaseGateRecord, "status" | "option">): GateChip {
   if (record.status !== "answered") return record.status;
+  // A free-text answer has no option, so no meaning to read from a key (#4126).
+  if (freeTextAnswer(record.option?.key)) return "answered";
   return meaningOf(record.option?.key) ?? meaningOf(record.option?.label) ?? "answered";
 }
 
 /** The catalog id of an option: its own label, else the known CTEM key, else null (drawn "Option {option}"). */
 export function gateOptionLabel(option: CtemCaseGateRecord["option"]): string | null {
-  if (!option) return null;
+  if (!option || freeTextAnswer(option.key)) return null;
   return option.label || OPTION_LABEL[option.key.toLowerCase()] || null;
 }
 
@@ -231,6 +234,9 @@ const WAIT_UNIT_LABEL = {
   second: "{count, plural, one {# second} other {# seconds}}",
 } as const;
 
+/** The statuses whose meaning the steps do not say themselves: they keep the explaining sentences (#4126). */
+const EXPLAINED_STATUS: ReadonlySet<CtemCaseGateStatus> = new Set(["waiting", "expired", "cancelled"]);
+
 /** What happens next when no later event is recorded yet, by chip; null when the Then step says it. @i18n-keys */
 const GATE_CHIP_NEXT = {
   waiting: "Answer the decision to let the case go on.",
@@ -281,9 +287,12 @@ export function GateDecisionRecord({
   title,
   byLabel,
   applying = null,
+  optionLabel: givenOptionLabel = null,
   testId = "ctem-gate-record",
 }: {
   record: CtemCaseGateRecord;
+  /** The chosen option's label when the section knows it better than the record (the case note's options). */
+  optionLabel?: string | null;
   /**
    * Answered on this page and not yet applied by the loop (#2746): its phase. No wait, deadline or waiting
    * sentence; the chip reads "Being applied" (applying, timeout) or "Not applied" (failed run).
@@ -315,12 +324,18 @@ export function GateDecisionRecord({
       : null;
   const surface = record.surface ? t_i18n(GATE_SURFACE_LABEL[record.surface] ?? "XTM One") : null;
   const askedOf = recipient(record.asked_of);
-  const optionLabel = gateOptionLabel(record.option);
+  const optionLabel = gateOptionLabel(record.option) ?? givenOptionLabel;
+  // Answered in the person's own words: quoted, never shown as an option (#4126).
+  const freeText = answered ? freeTextAnswer(record.option?.key) : null;
+  const comment = freeText ?? record.comment;
+  const freeTextComment = !!freeText && !!record.comment && record.comment !== freeText ? record.comment : null;
   // The header time is the time of the status itself: answered, passed, or the deadline an expired gate ran out at.
   // A waiting gate shows its asked time and wait in the Asked step alone; a cancelled gate has no known time of its own.
   const statusAt = answered ? record.answered_at : passed ? record.passed_at : status === "expired" ? record.deadline : null;
   const next = record.next;
   const nextGate = next?.kind === "gate" && next.from ? next.from : null;
+  // A compliance deadline at risk names its requirement, status and deadline, as the History does (UX round 4 on #3981, B1).
+  const nextRisk = next ? pqcDeadlineRiskOf(next) : null;
   const nextState = next?.kind === "state" && next.to && next.to in CASE_STATE_LABEL ? (next.to as CtemCaseState) : null;
   const waiting = status === "waiting";
   const stillWaits = waiting && !applying;
@@ -418,7 +433,14 @@ export function GateDecisionRecord({
               <CaseFactChip icon={CASE_FACT_ICON.person}>{decidedBy}</CaseFactChip>
             </Field>
           )}
-          {answered && record.option && (
+          {answered && freeText && (
+            <Field label={t_i18n("Option chosen")} icon={CASE_FACT_ICON.comment} testId={`${testId}-option`}>
+              <ToneBadge tone="neutral" className="max-w-full" data-testid={`${testId}-free-text`}>
+                <span className="min-w-0 truncate">{t_i18n("Answered in free text")}</span>
+              </ToneBadge>
+            </Field>
+          )}
+          {answered && record.option && !freeText && (
             <Field label={t_i18n("Option chosen")} icon={GATE_CHIP_ICON[chip]} testId={`${testId}-option`}>
               <ToneBadge tone={GATE_CHIP_TONE[chip]} className="max-w-full">
                 <span className="min-w-0 truncate">{optionLabel ? t_text(optionLabel) : t_i18n("Option {option}", { option: record.option.key })}</span>
@@ -440,9 +462,14 @@ export function GateDecisionRecord({
               <CaseFactChip icon={CASE_FACT_ICON.channel}>{surface}</CaseFactChip>
             </Field>
           )}
-          {answered && record.comment && (
-            <Field label={t_i18n("Comment")} icon={CASE_FACT_ICON.comment} testId={`${testId}-comment`} wide>
-              <blockquote className="whitespace-pre-line border-l-2 border-elevation-subtle pl-2 italic">{record.comment}</blockquote>
+          {answered && comment && (
+            <Field label={freeText ? t_i18n("Answer given") : t_i18n("Comment")} icon={CASE_FACT_ICON.comment} testId={`${testId}-comment`} wide>
+              <blockquote className="whitespace-pre-line border-l-2 border-elevation-subtle pl-2 italic">{comment}</blockquote>
+            </Field>
+          )}
+          {answered && freeTextComment && (
+            <Field label={t_i18n("Comment")} icon={CASE_FACT_ICON.comment} testId={`${testId}-extra-comment`} wide>
+              <blockquote className="whitespace-pre-line border-l-2 border-elevation-subtle pl-2 italic">{freeTextComment}</blockquote>
             </Field>
           )}
           {decisionLink}
@@ -455,8 +482,16 @@ export function GateDecisionRecord({
             <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
               {nextGate ? (
                 <span className="min-w-0">{t_i18n(GATE_LABEL[nextGate] ?? "Gate")}</span>
+              ) : nextRisk ? (
+                // A past compliance deadline is overdue, never "at risk" (UX round 5 on #3981, B1).
+                <span className="min-w-0">{t_i18n(PQC_DEADLINE_RISK_LABELS[nextRisk.status])}</span>
               ) : (
                 <span className="min-w-0">{t_i18n((next.kind && CASE_EVENT_LABEL[next.kind]) || "Case updated")}</span>
+              )}
+              {nextRisk && (
+                <span className="min-w-0 text-default-secondary" data-testid={`${testId}-next-risk`}>
+                  {pqcDeadlineRiskText(nextRisk, t_i18n, (iso) => intl.formatDate(iso, { dateStyle: "medium", timeZone: "UTC" }))}
+                </span>
               )}
               {nextState && <CaseStateChip state={nextState} />}
               {next.kind === "state" && next.to && !nextState && <span>{t_i18n("Case updated")}</span>}
@@ -474,7 +509,8 @@ export function GateDecisionRecord({
       )}
       {/* Two columns only for two facts: one fact alone spans the body (UX round 1 on #1708, B2). */}
       {/* Being applied, the waiting sentences are no longer true (#2746): the notice under the record says what happens. */}
-      {!(applying && waiting) && (
+      {/* The sentences only where the steps above do not already say it (#4126): a decided or passed gate reads from its steps. */}
+      {!(applying && waiting) && EXPLAINED_STATUS.has(status) && (
       <dl className={nextSentence ? "grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2" : "grid grid-cols-1 gap-y-2"} data-testid={`${testId}-explain`}>
         <Field label={t_i18n("What it means")} icon={CASE_FACT_ICON.meaning} testId={`${testId}-meaning`}>
           {t_i18n(GATE_CHIP_MEANING[chip])}

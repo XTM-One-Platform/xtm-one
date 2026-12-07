@@ -663,6 +663,14 @@ class PrioritizationPolicy(BaseModel):
     analyst_review_label: str = Field(default="", max_length=100)
     #: CTEM-29: the scope criticality of an identity of an owned domain (a leaked credential, path 10).
     identity_criticality: Literal["low", "medium", "high", "critical"] = "high"
+    #: #4125: the vulnerability severity a code flaw or a new vulnerability needs to open a case (the
+    #: source's severity, else the one its CVSS gives), whatever the asset's criticality: below it the
+    #: signal goes to the watchlist, unless it is in CISA KEV (``kev_always_in``) or its EPSS reaches
+    #: ``epss_min``. Empty: no floor.
+    vulnerability_severity_min: Literal["", "low", "medium", "high", "critical"] = "high"
+    #: #4125: a flaw in a development or test dependency goes to the watchlist (``watchlist``) unless it is
+    #: in CISA KEV or critical; ``case`` weighs it as any other dependency.
+    dev_dependency: Literal["watchlist", "case"] = "watchlist"
 
     @model_validator(mode="before")
     @classmethod
@@ -688,6 +696,8 @@ RECOMMENDED_POLICY: dict[str, Any] = {
     "kev_always_in": True,
     "internet_exposure_required": False,
     "min_primary_asset_criticality": "",
+    "vulnerability_severity_min": "high",
+    "dev_dependency": "watchlist",
 }
 
 
@@ -819,8 +829,8 @@ class AttackSurfacePass(BaseModel):
 
     Off by default. When on, a scheduled pass reads the outside view of
     ``owned_domains`` and ``address_ranges`` from ``integration`` and
-    ``integrations`` (connected attack-surface providers: Shodan, Google Threat
-    Intelligence ASM), merges them per host and records the differences as
+    ``integrations`` (connected attack-surface providers: Shodan, Censys, Google
+    Threat Intelligence ASM), merges them per host and records the differences as
     signals on paths 5, 6 and 7.
     """
 
@@ -874,8 +884,10 @@ class EvidenceHealthPass(BaseModel):
     cadence_hours: int = Field(default=24, ge=1, le=24 * 30)
 
 
-#: One source of a trigger path as ``provider:kind`` (``ctem_signal_sources.source_key``).
-_SOURCE_KEY = re.compile(r"^[a-z0-9_-]{1,40}:(listener|pass|pir_playbook)(:[a-z0-9_]{1,40})?$")
+#: One source of a trigger path as ``provider:kind`` (``ctem_signal_sources.source_key``); the kind is
+#: checked against ``ctem_signal_sources.SOURCE_KINDS`` in the validator, so a new kind (``sync``,
+#: ``webhook``, ``cases_reader``) is never refused here (#3929: ``okta:sync`` and ``runzero:sync``).
+_SOURCE_KEY = re.compile(r"^[a-z0-9_-]{1,40}:([a-z_]{1,20})(:[a-z0-9_]{1,40})?$")
 
 
 class SignalSourcesSettings(BaseModel):
@@ -952,7 +964,7 @@ class SignalSourcesSettings(BaseModel):
     @field_validator("excluded", "included")
     @classmethod
     def _clean_excluded(cls, value: dict[str, list[str]]) -> dict[str, list[str]]:
-        from app.services.ctem_signal_sources import PATH_SOURCES
+        from app.services.ctem_signal_sources import PATH_SOURCES, SOURCE_KINDS
 
         out: dict[str, list[str]] = {}
         for path, keys in value.items():
@@ -962,7 +974,8 @@ class SignalSourcesSettings(BaseModel):
             cleaned: list[str] = []
             for key in keys:
                 key = str(key).strip()
-                if not _SOURCE_KEY.match(key) or key not in known:
+                match = _SOURCE_KEY.match(key)
+                if not match or match.group(1) not in SOURCE_KINDS or key not in known:
                     raise ValueError(f"{key!r} is not a source of the trigger path {path!r}")
                 if key not in cleaned:
                     cleaned.append(key)
@@ -1434,6 +1447,8 @@ POLICY_SETTABLE_PATHS: tuple[str, ...] = (
     "prioritization_policy.pir_min_score_threat",
     "prioritization_policy.relevance_min_score_threat",
     "prioritization_policy.identity_criticality",
+    "prioritization_policy.vulnerability_severity_min",
+    "prioritization_policy.dev_dependency",
 )
 
 #: The settable paths beyond the contract fields whose provenance a save keeps too (#1773): what an
@@ -1568,13 +1583,16 @@ async def agent_list_counts(db: AsyncSession, organization_id: uuid.UUID | None)
     return counts or None
 
 
-async def hydrated_profile(db: AsyncSession, row: OrganizationContextVersion | None) -> OrganizationProfile:
+async def hydrated_profile(
+    db: AsyncSession, row: OrganizationContextVersion | None, *, whole: bool = False
+) -> OrganizationProfile:
     """The profile of *row* with ``assets_exposure`` and ``asset_groups`` read from the asset records (#1543).
 
     The records are the source of truth once imported: a row API, agent or
     import write lands there and never in a profile version. Before the import
     the stored lists are the truth and are answered as they are. The lists are
-    capped at 5,000 assets (``profile_lists``), the bound the readers had.
+    capped at 5,000 assets (``profile_lists``), the bound the readers had, unless
+    *whole* asks for every record (an outbound sync pushes any estate size, #3923).
     """
     from app.services import organization_asset_records as records
     from app.services.organization_pirs import overlay_profile
@@ -1583,7 +1601,9 @@ async def hydrated_profile(db: AsyncSession, row: OrganizationContextVersion | N
     if row is None or row.organization_id is None or not await records.is_imported(db, row.organization_id):
         # The PIR fields come from the Intelligence policy once PIRs are stored (#2435).
         return await overlay_profile(db, profile) if row is not None else profile
-    asset_rows, group_rows, _truncated = await records.profile_lists(db, row.organization_id, cap=PROFILE_ASSET_CAP)
+    asset_rows, group_rows, _truncated = await records.profile_lists(
+        db, row.organization_id, cap=None if whole else PROFILE_ASSET_CAP
+    )
     assets: list[AssetEntry] = []
     for value in asset_rows:
         try:

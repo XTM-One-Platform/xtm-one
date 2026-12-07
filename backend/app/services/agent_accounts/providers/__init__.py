@@ -114,6 +114,9 @@ class ProviderCapabilities:
     #: The account is still polled while push hears it, at most every
     #: ``listening.FALLBACK_POLL_SECONDS``: a lost push costs minutes, never a message.
     poll_fallback: bool = False
+    #: The account can be shown available on the platform (``set_presence``):
+    #: a Teams account with no client signed in reads Offline otherwise (#3877).
+    presence: bool = False
 
 
 #: Where an account's signature comes from: ``own`` - the provider
@@ -343,6 +346,9 @@ class AccountProvider(ABC):
     #: The line of the account's brief that says how a reply mentions someone
     #: (``conversation.account_brief``); empty when the platform has no mentions.
     reply_mention_hint: ClassVar[str] = ""
+    #: The permission the account's sign-in needs to show it available
+    #: (``capabilities.presence``), named in the sync report when refused.
+    presence_permission: ClassVar[str] = ""
 
     def required_config_keys(self, config: dict[str, str]) -> tuple[str, ...]:
         """The keys of ``session_config_keys`` the session cannot work without, given *config*.
@@ -370,6 +376,16 @@ class AccountProvider(ABC):
     @abstractmethod
     async def identify(self, session: ProviderSession) -> AccountIdentity:
         """Who the token belongs to."""
+
+    # -- presence -----------------------------------------------------------
+
+    async def set_presence(self, session: ProviderSession) -> None:
+        """Show the account available until the next refresh; raise :class:`ProviderError` when refused."""
+        return None
+
+    async def clear_presence(self, session: ProviderSession) -> None:
+        """Stop showing the account available (what ``set_presence`` set, nothing else)."""
+        return None
 
     # -- listening ----------------------------------------------------------
 

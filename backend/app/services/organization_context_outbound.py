@@ -423,7 +423,7 @@ async def _run_asset_group_outbound(
         if isinstance(data, dict):
             groups[group_id] = data
     current = await org_context.current_version(db)
-    profile = await org_context.hydrated_profile(db, current)
+    profile = await org_context.hydrated_profile(db, current, whole=True)
     plan = plan_asset_group_outbound(profile, groups, ids, getattr(sync, "filters", None) or {})
     if not apply:
         return plan, ids
@@ -491,11 +491,9 @@ async def _run_ai_target_outbound(
     read = await _openaev_search(base_url, headers, "/api/ai_targets/search", None)
     if read.error:
         return OutboundPlan(platform="openaev", error=read.error), ids
-    if read.truncated:
-        return OutboundPlan(platform="openaev", error="OpenAEV: too many AI targets to compare; nothing written"), ids
     current = await org_context.current_version(db)
     plan = plan_ai_target_outbound(
-        await org_context.hydrated_profile(db, current), read.rows, ids, getattr(sync, "filters", None) or {}
+        await org_context.hydrated_profile(db, current, whole=True), read.rows, ids, getattr(sync, "filters", None) or {}
     )
     if not apply:
         return plan, ids

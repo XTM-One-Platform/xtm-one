@@ -158,4 +158,6 @@ def _record(path: str) -> dict[str, object]:
 
 def test_a_threat_case_counts_no_name_only_hop_as_its_asset() -> None:
     assert pa.decision_assets(_record("relevant_threat")) == ["LAPTOP-2"]
-    assert pa.decision_assets(_record("new_vulnerability")) == ["LAPTOP-1", "LAPTOP-2"]
+    # #3949: a vulnerability case keeps a name-only hop out of its assets too.
+    assert pa.decision_assets(_record("new_vulnerability")) == ["LAPTOP-2"]
+    assert pa.decision_assets(_record("control_decay")) == ["LAPTOP-1", "LAPTOP-2"]

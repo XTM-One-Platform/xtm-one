@@ -264,7 +264,7 @@ async def test_merge_open_duplicates_merges_a_seeded_pair_into_the_oldest(monkey
 
 async def _sweep_with_lock(monkeypatch: pytest.MonkeyPatch, taken: bool) -> tuple[list[str], dict[str, int]]:
     """Run the sweep on PostgreSQL with the writer lock *taken* or busy; the passes it ran."""
-    from app.services import ctem_case_asset_retire, ctem_case_owner, ctem_case_stall
+    from app.services import ctem_case_asset_retire, ctem_case_drift_declared, ctem_case_owner, ctem_case_stall
     from app.services import ctem_case_opening as case_opening
 
     ran: list[str] = []
@@ -297,8 +297,10 @@ async def _sweep_with_lock(monkeypatch: pytest.MonkeyPatch, taken: bool) -> tupl
     monkeypatch.setattr(loop, "merge_first_measurement_cases", zero)
     monkeypatch.setattr(loop, "announce_unannounced", zero)
     monkeypatch.setattr(loop, "backfill_product_labels", zero)
+    monkeypatch.setattr(loop, "sweep_evidence_waits", zero)
     monkeypatch.setattr(ctem_case_owner, "backfill_owners", zero)
     monkeypatch.setattr(ctem_case_asset_retire, "close_retired_asset_cases", zero)
+    monkeypatch.setattr(ctem_case_drift_declared, "close_declared_drift_cases", zero)
     monkeypatch.setattr(ctem_case_stall, "sweep_stalled", zero)
 
     class _Session(_PgSession):

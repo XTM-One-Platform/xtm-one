@@ -34,6 +34,7 @@ a file on the disk after :data:`KEPT_ON_DISK_SECONDS`.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import logging
@@ -41,7 +42,9 @@ import shutil
 import tempfile
 import time
 import uuid
+from collections.abc import Callable, Coroutine
 from pathlib import Path
+from typing import Any
 
 from app.core.utils import format_exception_message
 
@@ -52,6 +55,11 @@ PREFIX = "video-studio/render-cache"
 ROOT = Path(tempfile.gettempdir()) / "xtm-render-cache"
 #: A file on this worker's disk nothing used for this long goes with the working directories' sweep.
 KEPT_ON_DISK_SECONDS = 24 * 3600
+#: What is being made for this cache in this process, by ``<kind>/<digest>``: a waiter that gives up leaves it
+#: running to its end, so what it makes is kept once instead of made again by every check that asks.
+_MAKING: dict[str, asyncio.Task[Any]] = {}
+#: At most this many made at once in a process; past it a waiter gets nothing and the next check asks again.
+MAX_MAKING = 4
 
 
 def object_name(kind: str, digest: str, suffix: str = "") -> str:
@@ -121,7 +129,7 @@ async def get_json(kind: str, digest: str) -> object | None:
         if local.is_file():
             local.touch()
             return json.loads(local.read_text(encoding="utf-8"))
-        data = await file_storage.download(object_name(kind, digest, ".json"))
+        data = await file_storage.download(object_name(kind, digest, ".json"), missing_ok=True)
         value = json.loads(data.decode("utf-8"))
         local.parent.mkdir(parents=True, exist_ok=True)
         local.write_bytes(data)
@@ -145,6 +153,40 @@ async def put_json(kind: str, digest: str, value: object) -> None:
         await file_storage.upload_to(body, object_name(kind, digest, ".json"), "application/json")
     except Exception as exc:
         logger.info("Render cache %s/%s not kept: %s", kind, digest[:12], format_exception_message(exc))
+
+
+def _made(key: str, task: asyncio.Task[Any]) -> None:
+    if _MAKING.get(key) is task:
+        del _MAKING[key]
+    if not task.cancelled():
+        task.exception()  # retrieved here: a waiter that gave up never reads it
+
+
+async def made_once[T](
+    kind: str, digest: str, make: Callable[[], Coroutine[Any, Any, T]], *, timeout: float
+) -> T | None:
+    """What *make* answers for *kind* / *digest*, waited for *timeout* seconds; ``None`` past it.
+
+    *make* runs once per key in this process, whoever asks, and runs to its end when the waiter gives up, so it keeps
+    what it made (``put_json``, ``put_file``) for the next check instead of being cancelled before it does. Past
+    :data:`MAX_MAKING` keys being made, nothing starts and ``None`` is answered. An error of *make* is raised.
+    """
+    key = f"{kind}/{digest}"
+    loop = asyncio.get_running_loop()
+    for stale in [k for k, t in _MAKING.items() if t.get_loop() is not loop]:  # left by a loop that ended
+        del _MAKING[stale]
+    task = _MAKING.get(key)
+    if task is None:
+        if len(_MAKING) >= MAX_MAKING:
+            logger.info("Render cache %s/%s not made: %d already being made", kind, digest[:12], len(_MAKING))
+            return None
+        task = loop.create_task(make(), name=f"render-cache:{key}")
+        _MAKING[key] = task
+        task.add_done_callback(lambda done: _made(key, done))
+    try:
+        return await asyncio.wait_for(asyncio.shield(task), timeout=timeout)
+    except TimeoutError:
+        return None
 
 
 def sweep_disk(*, now: float | None = None) -> int:

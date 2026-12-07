@@ -35,6 +35,7 @@ from app.integrations.http import (
     ensure_fresh_token,
     safe_request,
 )
+from app.integrations.providers.opencti.draft_scope import REVOKED_DRAFT_ATTR as _REVOKED_DRAFT_ATTR
 
 logger = logging.getLogger(__name__)
 
@@ -1085,11 +1086,6 @@ def _is_dead_draft(errors: list[Any]) -> bool:
         return True
     return "draft" in text and any(marker in text for marker in _DEAD_DRAFT_MARKERS)
 
-
-#: Attribute set on the shared :class:`RefreshableHeaders` when a draft was
-#: rejected. An attribute, not a key: every key of that dict is sent as an HTTP
-#: header.
-_REVOKED_DRAFT_ATTR = "revoked_opencti_draft"
 
 _MUTATION_RE = re.compile(r"^\s*mutation\b")
 

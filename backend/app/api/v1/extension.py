@@ -47,6 +47,7 @@ from app.services.quota import (
     QuotaExceededError,
     check_agentic_quota,
     increment_agentic_usage,
+    quota_payer,
     refund_agentic_usage_for_failure,
     refund_agentic_usage_for_provider_outage,
     seconds_until_period_reset,
@@ -102,9 +103,11 @@ async def execute_extension_task(
         )
 
     # ── Quota check + increment (after resolution to avoid charging for 404s)
+    # A shared agent's task is charged to its owner (#4093).
+    payer = quota_payer(agent, user.id)
     try:
-        await check_agentic_quota(db, user.id)
-        await increment_agentic_usage(user.id, db=db, agent_id=agent.id)
+        await check_agentic_quota(db, payer)
+        await increment_agentic_usage(payer, db=db, agent_id=agent.id)
     except QuotaExceededError as exc:
         raise HTTPException(
             status_code=429,
@@ -143,11 +146,11 @@ async def execute_extension_task(
         # helper raises, so the 500 below is what the caller sees either way.
         if is_provider_unavailable_error(e):
             await refund_agentic_usage_for_provider_outage(
-                user.id, agent.id, db=db, reason="extension task"
+                payer, agent.id, db=db, reason="extension task"
             )
         else:
             await refund_agentic_usage_for_failure(
-                user.id, agent.id, db=db, reason="extension task"
+                payer, agent.id, db=db, reason="extension task"
             )
         raise HTTPException(
             status_code=500,

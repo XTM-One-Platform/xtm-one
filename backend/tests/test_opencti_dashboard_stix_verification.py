@@ -78,15 +78,13 @@ def _raw_dashboard_json(*stix_ids: str) -> str:
 
 
 def _patch_verify(monkeypatch):
-    """Patch ``_graphql`` so each aliased ``stixCoreObject`` lookup resolves
-    unless the STIX ID is ``_FAKE_ID`` (which comes back missing)."""
+    """Patch ``_graphql`` so the ``stixCoreObjects`` list read by ids answers
+    every STIX ID but ``_FAKE_ID`` (which comes back missing) (#3918)."""
 
     async def _fake_graphql(client, base_url, headers, query, variables):
-        data = {
-            alias: (None if sid == _FAKE_ID else {"id": "x", "standard_id": sid})
-            for alias, sid in variables.items()
-        }
-        return data, None
+        ids = variables["filters"]["filters"][0]["values"]
+        edges = [{"node": {"id": "x", "standard_id": sid}} for sid in ids if sid != _FAKE_ID]
+        return {"stixCoreObjects": {"edges": edges, "pageInfo": {"hasNextPage": False}}}, None
 
     monkeypatch.setattr(opencti_knowledge, "_graphql", _fake_graphql)
 

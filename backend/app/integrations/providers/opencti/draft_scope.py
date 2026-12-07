@@ -11,6 +11,14 @@ outside the draft, reading "not found" for every entity that exists only there.
 run's scope dict, so a delegation forwarding that scope carries the draft the
 run is in at that moment. Only the draft header is mirrored: the bearer token
 and the other request headers never reach the scope.
+
+A draft OpenCTI rejects leaves the scope as ``RUN_CONTEXT_LOST``: a later build
+of the same run (the next node of a flow) refuses its changes instead of opening
+another draft on its own, until a draft is created or selected.
+
+A scope restored by a resume (``RUN_CONTEXT_RESTORED``, #4036) starts the build
+in the draft the lost attempt was in; when OpenCTI rejects that draft, the run
+is refused like an inherited lost draft, never moved to a new one on its own.
 """
 
 from __future__ import annotations
@@ -18,10 +26,17 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from app.integrations.base import RUN_CONTEXT_LOST, RUN_CONTEXT_RESTORED, register_run_scope_key
 from app.integrations.http import RefreshableHeaders
 
 #: The request header OpenCTI reads the draft context from.
 DRAFT_HEADER = "opencti-draft-id"
+# The draft a run works in is kept with its checkpoint and restored when it resumes (#4036).
+register_run_scope_key(DRAFT_HEADER)
+
+#: Attribute set on the shared headers when a draft was rejected. An attribute,
+#: not a key: every key of that dict is sent as an HTTP header.
+REVOKED_DRAFT_ATTR = "revoked_opencti_draft"
 
 
 class DraftScopedHeaders(RefreshableHeaders):
@@ -39,15 +54,45 @@ class DraftScopedHeaders(RefreshableHeaders):
     ) -> None:
         super().__init__(*args, **kwargs)
         self.run_scope = run_scope
+        #: The draft an earlier build of this run lost, none chosen since.
+        self.inherited_lost_draft = (run_scope or {}).get(RUN_CONTEXT_LOST)
+        if self.inherited_lost_draft:
+            setattr(self, REVOKED_DRAFT_ATTR, self.inherited_lost_draft)
+        #: The draft a resumed run was restored into (#4036), none when the scope was not restored.
+        self.restored_draft = (
+            (run_scope or {}).get(DRAFT_HEADER) if (run_scope or {}).get(RUN_CONTEXT_RESTORED) else None
+        )
+
+    @property
+    def lost_draft(self) -> str | None:
+        """The draft this run lost and that is never replaced on its own.
+
+        Inherited from an earlier build (``RUN_CONTEXT_LOST``), or the draft a
+        resume restored, dropped since (rejected by OpenCTI) with no other
+        draft chosen by this attempt.
+        """
+        if self.inherited_lost_draft:
+            return self.inherited_lost_draft
+        if self.restored_draft and not super().get(DRAFT_HEADER):
+            return self.restored_draft
+        return None
 
     def _mirror(self) -> None:
+        draft = super().get(DRAFT_HEADER)
+        if draft and getattr(self, "restored_draft", None) and draft != self.restored_draft:
+            # This attempt chose a draft of its own: the restored one is no longer its context.
+            self.restored_draft = None
+            if self.run_scope is not None:
+                self.run_scope.pop(RUN_CONTEXT_RESTORED, None)
         if self.run_scope is None:
             return
-        draft = super().get(DRAFT_HEADER)
         if draft:
             self.run_scope[DRAFT_HEADER] = draft
-        else:
-            self.run_scope.pop(DRAFT_HEADER, None)
+            self.run_scope.pop(RUN_CONTEXT_LOST, None)
+            return
+        previous = self.run_scope.pop(DRAFT_HEADER, None)
+        if previous and getattr(self, REVOKED_DRAFT_ATTR, None) == previous:
+            self.run_scope[RUN_CONTEXT_LOST] = previous
 
     def __setitem__(self, key: str, value: str) -> None:
         super().__setitem__(key, value)

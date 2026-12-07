@@ -46,7 +46,7 @@ import { useAllAssignmentRuns } from "@/hooks/api/useAssignmentApi";
 import { useMe, useUpdateProfile } from "@/hooks/api/useAuthApi";
 import { useIntegrations } from "@/hooks/api/useIntegrationApi";
 import { useXtmHubRegistrationStatus } from "@/hooks/api/useXtmHubApi";
-import { useAuth } from "@/hooks/useAuth";
+import { useAuth, useCapability } from "@/hooks/useAuth";
 import {
   usePlatformName, useAgenticSource, useXTMLicense, useAgenticAIEnabled, usePlatformConfig,
 } from "@/hooks/usePlatformConfig";
@@ -447,6 +447,8 @@ export default function CtemCommandCenter({
   // the platform or the group, no model): the backend status of the briefing
   // fills in what the config cannot say (no model).
   const aiLockReason = useAiLockReason(briefingResp?.status);
+  // No "Create agent" recommendation for a reader whose roles lack agents.create (#4093).
+  const mayCreateAgents = useCapability("agents.create");
 
   // Refresh on landing (#12183): the briefing is generated when this vertical
   // has none (pending) or when it is past the daily window (stale), once per
@@ -927,7 +929,7 @@ export default function CtemCommandCenter({
       id: "improve-detection", source: "module", stage: "discovery", icon: Radar, tone: "text-accent",
       title: t_i18n("Close your detection coverage gap"),
       reason: t_i18n("Only {pct}% of ATT&CK techniques have detection content", { pct: cov }),
-      ...(aiLockReason
+      ...(aiLockReason || !mayCreateAgents
         ? { cta: "Review", onAction: () => navigate("/ctem/discovery") }
         : { cta: "Create agent", onAction: () => navigate("/agents/new") }),
       priority: 80,

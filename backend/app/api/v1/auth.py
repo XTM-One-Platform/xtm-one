@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -35,6 +35,7 @@ from app.core.utils import format_exception_message
 from app.models.user import User
 from app.services import ctem_access, token_store
 from app.services.audit import log_audit
+from app.services.capabilities import capabilities_of, clean_capabilities
 from app.services.group_ai_access import disabling_group_names
 from app.services.group_managers import managed_groups
 from app.services.platform_access_notices import registered_destination
@@ -219,6 +220,10 @@ class UserResponse(BaseModel):
     # it is `ai_enabled` on `/platform/config`.
     ai_disabled_by_group: bool = False
     ai_disabled_group: str | None = None
+    # The person's capabilities (`services/capabilities.py`, #4093): the union of
+    # their groups' roles, else the platform default role; every one for an
+    # administrator. The UI hides what is missing; the server enforces it.
+    capabilities: list[str] = Field(default_factory=list)
     # The person's CTEM level (`services/ctem_access.py`): `admin`, `decide`
     # (read and act on system signals and cases, answer their gates), `view`
     # (read only), or null (the signals they record and the cases they see).
@@ -1132,6 +1137,7 @@ async def me(
         ai_disabled_by_group=bool(ai_groups),
         ai_disabled_group=ai_groups[0] if ai_groups else None,
         ctem_access=await ctem_access.level(db, user),
+        capabilities=clean_capabilities(await capabilities_of(db, user)),
         # Coalesce: pre-existing rows may carry NULL if the column was added
         # nullable by a model-reflection step before the backfill migration, and
         # use getattr so a User-like object without these newer attributes (older

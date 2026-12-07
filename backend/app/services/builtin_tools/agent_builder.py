@@ -41,6 +41,7 @@ from app.api.v1.helpers import (
     writable_knowledge_base_error,
 )
 from app.core.feature_flags import FeatureFlag, is_feature_enabled
+from app.core.http_headers import headers_problem
 from app.core.lone_surrogates import lone_surrogate_error
 from app.core.security_options import security_option
 from app.core.utils import (
@@ -656,6 +657,7 @@ async def _load_writable_agent_for_builder(
     *,
     action: str = "modify",
     assignment_write: bool = False,
+    allow_builtin: bool = False,
 ) -> tuple[Agent | None, str | None]:
     """Load an agent and verify the caller can mutate it.
 
@@ -677,6 +679,11 @@ async def _load_writable_agent_for_builder(
     first and takes the admin bypass only when that misses and
     :func:`agent_tool_admin_bypass` allows it (``AGENT_TOOLS_STRICT_ADMIN_ACCESS``
     off), so the one-time warning names a write that needed it.
+
+    *allow_builtin* is forwarded to :func:`writable_agent_error` (gate 1
+    dropped, gates 2 and 3 and the Platform Health refusal kept). Only a
+    caller that changes no field of the agent passes it: the one-off run of
+    ``run_agent_once`` (#3884).
     """
     from app.api.v1.helpers import get_user_group_ids, user_visible_filter
     from app.models.agent import Agent as _Agent
@@ -711,7 +718,7 @@ async def _load_writable_agent_for_builder(
         # existence of private agents owned by other users.
         return None, f"Agent `{agent_uuid}` not found."
 
-    err = writable_agent_error(agent_row, user, group_ids, action=action)
+    err = writable_agent_error(agent_row, user, group_ids, action=action, allow_builtin=allow_builtin)
     if err is not None:
         return None, err
     if bypassed:
@@ -4312,8 +4319,11 @@ def build_agent_builder_tool(
             if not isinstance(prompt, str) or not prompt.strip():
                 return "prompt is required: what the agent should do in this run."
             async with _builder_session() as _db:
+                # A run changes no field of the agent, so gate 1 (built-ins
+                # read-only) does not apply; a built-in stays administrator-only
+                # through gate 2 (#3884).
                 agent, perm_err = await _load_writable_agent_for_builder(
-                    _db, uid, agent_uuid, action="run"
+                    _db, uid, agent_uuid, action="run", allow_builtin=True
                 )
                 if perm_err is not None or agent is None:
                     return perm_err or f"Agent `{agent_id}` not found or you don't have access."
@@ -11454,6 +11464,8 @@ def build_agent_builder_tool(
         headers_dict, headers_err = _parse_json_object_arg(headers, "headers")
         if headers_err:
             return headers_err
+        if header_problem := headers_problem(headers_dict):
+            return f"MCP server not created - {header_problem}"
         if problem := secret_fields_problem({"env": env_dict, "headers": headers_dict}):
             return f"MCP server not created - {problem}."
 
@@ -11557,6 +11569,8 @@ def build_agent_builder_tool(
         headers_dict, headers_err = _parse_json_object_arg(headers, "headers")
         if headers_err:
             return headers_err
+        if header_problem := headers_problem(headers_dict):
+            return f"MCP server not updated - {header_problem}"
         if problem := secret_fields_problem(
             {"env": env_dict, "headers": headers_dict},
             {"client_id": client_id, "client_secret": client_secret},
@@ -11743,8 +11757,33 @@ def build_agent_builder_tool(
                 )
                 await _db.rollback()
                 return f"Failed to update MCP server `{server_id}`. Please try again."
+            # A save rediscovers the server's tools (#3946), as the page's
+            # refresh does: a tool the server added is offered on the next turn.
+            discovery = await _rediscover_mcp_server_tools(_db, srv, uid) if getattr(srv, "enabled", False) else ""
             # Never echo credentials — only report which fields changed.
-            return f"MCP server **{srv.name}** updated: {', '.join(updated)}."
+            return f"MCP server **{srv.name}** updated: {', '.join(updated)}.{discovery}"
+
+    async def _rediscover_mcp_server_tools(_db: Any, srv: Any, uid: uuid.UUID) -> str:
+        """Connect to *srv*, persist its tool list, and say how many it serves (#3946)."""
+        from datetime import UTC, datetime
+
+        from app.api.v1.helpers import build_mcp_runtime
+        from app.services.mcp_user_credentials import credential_for_runtime
+        from app.tools.mcp_client import MCPManager
+
+        try:
+            runtime = await build_mcp_runtime(srv, await credential_for_runtime(_db, srv, uid))
+            result = await MCPManager().test_connection(runtime)
+        except Exception:
+            logger.warning("Tool rediscovery failed for MCP server %s", srv.id, exc_info=True)
+            return " Its tools were not rediscovered: the connection failed."
+        tools = result.get("tools") or []
+        if result.get("status") not in ("ok", "auth_required") or not tools:
+            return " Its tools were not rediscovered: the server did not list any."
+        srv.discovered_tools = tools
+        srv.tools_discovered_at = datetime.now(UTC)
+        await _db.commit()
+        return f" Tools rediscovered: {len(tools)}."
 
     async def _delete_mcp_server(server_id: str) -> str:
         from sqlalchemy import select
@@ -13290,6 +13329,10 @@ def build_agent_builder_tool(
                 return perm_err or f"Integration `{integration_id}` not found."
             if getattr(integ, "is_builtin", False):
                 return "Built-in integrations cannot be edited."
+            from app.services.declared_integrations import declared_refusal
+
+            if declared := declared_refusal(integ, "edited"):
+                return declared
             # The REST update's rule: only an admin changes company-managed
             # status, refused before anything is written.
             cm_change = (
@@ -13702,6 +13745,10 @@ def build_agent_builder_tool(
                 return perm_err or f"Integration `{integration_id}` not found."
             if getattr(integ, "is_builtin", False):
                 return "Built-in integrations cannot be deleted."
+            from app.services.declared_integrations import declared_refusal
+
+            if declared := declared_refusal(integ, "deleted"):
+                return declared
             i_name = integ.name
             iid = str(integ.id)
             # Purge stale references from all agents' integration_bindings
@@ -17159,6 +17206,9 @@ def build_agent_builder_tool(
     definitions.extend(sync_source_defs)
 
     # A Platform Health run reads the platform here, never changes it (#8255).
+    # Roles (#4093): a creating tool is refused to an acting person without its capability.
+    from app.services.capabilities import guard_tool_capabilities
     from app.services.health.sandbox.guards import guard_agent_builder
 
+    guard_tool_capabilities(executor, user_id)
     return guard_agent_builder(definitions, executor), executor

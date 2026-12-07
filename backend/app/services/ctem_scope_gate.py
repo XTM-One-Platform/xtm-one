@@ -373,6 +373,54 @@ def signal_scores(facts: SignalFacts) -> dict[str, Any]:
     return out
 
 
+#: #4125: the paths whose signal is a vulnerability of a product or a dependency, weighed on its own
+#: severity, dependency scope and scores before the asset's criticality can open a case.
+VULNERABILITY_PATHS: frozenset[str] = frozenset({"code_flaw", "new_vulnerability"})
+#: #4125: the dependency scopes of a package the product does not ship (Dependabot ``development``).
+DEV_DEPENDENCY_SCOPES: frozenset[str] = frozenset({"development", "dev", "test"})
+#: #4125: a source's severity word on the scope scale (GitHub advisories write ``moderate``).
+SEVERITY_WORDS: dict[str, str] = {
+    "low": "low",
+    "medium": "medium",
+    "moderate": "medium",
+    "high": "high",
+    "critical": "critical",
+}
+
+
+def cvss_severity(cvss: float | None) -> str:
+    """#4125: the CVSS v3 qualitative severity of a base score (``""`` for none or 0)."""
+    if cvss is None or cvss <= 0:
+        return ""
+    return "critical" if cvss >= 9 else "high" if cvss >= 7 else "medium" if cvss >= 4 else "low"
+
+
+def flaw_severity(evidence: dict[str, Any], cvss: float | None) -> tuple[str, str]:
+    """#4125: the severity of a flaw and where it was read: the source's word, else its CVSS (pure).
+
+    ``("", "")`` when neither says it.
+    """
+    word = SEVERITY_WORDS.get(str(evidence.get("severity") or "").strip().lower(), "")
+    if word:
+        return word, "source"
+    from_cvss = cvss_severity(cvss)
+    return (from_cvss, "cvss") if from_cvss else ("", "")
+
+
+def dependency_scope(evidence: dict[str, Any]) -> str:
+    """#4125: the dependency scope the source names (``development``, ``runtime``), lower case, else ``""``."""
+    return str(evidence.get("scope") or evidence.get("dependency_scope") or "").strip().lower()
+
+
+def score_cve_ids(facts: SignalFacts) -> list[str]:
+    """#4125: the CVEs whose scores the gate weighs: :func:`signal_cve_ids`, plus the advisory CVE a
+    listener records as ``cve_id`` (Dependabot, repository advisories), which names no software."""
+    found = signal_cve_ids(facts.subject_ref, facts.subject_label, facts.evidence)
+    evidence = facts.evidence if isinstance(facts.evidence, dict) else {}
+    extra = _CVE.findall(" ".join(_evidence_list(evidence, "cve_id", "cve_ids")))
+    return list(dict.fromkeys([*found, *(c.upper() for c in extra)]))
+
+
 def scores_in_evidence(evidence: dict[str, Any]) -> bool:
     """#2631: whether *evidence* carries both a CVSS and an EPSS (the store then reads nothing)."""
     return _score(evidence, CVSS_EVIDENCE_KEYS) is not None and _score(evidence, EPSS_EVIDENCE_KEYS) is not None
@@ -621,7 +669,28 @@ def version_unverified_reach(facts: SignalFacts, resolution: Resolution) -> bool
     """
     if facts.trigger_path not in VERSION_PATHS:
         return False
-    return name_only_reach(resolution) or name_only_reach(resolution, typed_products=False)
+    return (
+        name_only_reach(resolution) or name_only_reach(resolution, typed_products=False) or name_only_links(resolution)
+    )
+
+
+def name_only_links(resolution: Resolution) -> bool:
+    """Whether every inventory link of *resolution* is a name-only hop (#3949).
+
+    A typed software row resolved elsewhere (``Node.js`` from the CVE's CPEs) says the product is
+    present, it never verifies the assets the hops reached: when each hop matched a software name
+    alone (``Python`` inside ``python-hyper brotlicffi``) and none is ``version_verified``, nobody
+    proved an affected version runs. An asset, group or primary asset the evidence names, or a
+    repository or shipped product the software resolved to, keeps today's path.
+    """
+    hops = resolution.primary_assets
+    if not hops or resolution.scope == EVIDENCE_ASSETS_SCOPE:
+        return False
+    if resolution.named_primary_assets or resolution.groups or resolution.domains or resolution.repositories:
+        return False
+    if any(a.name not in resolution.product_assets for a in resolution.assets):
+        return False
+    return all(name_only_hop(hop) for hop in hops)
 
 
 def _cpe_vendor_product(ref: str) -> tuple[str, str] | None:
@@ -740,7 +809,9 @@ def evidence_branch_fixes(evidence: dict[str, Any]) -> list[str]:
     for holder in (evidence, fix if isinstance(fix, dict) else {}):
         many = holder.get("fixed_versions")
         values = many.values() if isinstance(many, dict) else many if isinstance(many, (list, tuple)) else ()
-        for value in (holder.get("fixed_version"), *values):
+        # A product fixed on several release lines holds a list of fixes (#3954): each counts.
+        flat = [v for value in values for v in (value if isinstance(value, (list, tuple)) else [value])]
+        for value in (holder.get("fixed_version"), *flat):
             text = str(value or "").strip()[:100]
             if text and text not in found:
                 found.append(text)
@@ -885,6 +956,9 @@ def _unmatched_evidence_assets(
     known: set[str] = set()
     for asset in profile.assets_exposure:
         known |= {stable_key(asset.name), stable_key(asset.external_id), stable_key(asset.hostname)}
+        # #4027: an address on an inventory record is in the inventory, even if a shared address
+        # never matches an asset by itself (it is not an identity key, only absence is told here).
+        known |= {stable_key(ip) for ip in asset.ip}
     for group in profile.asset_groups:
         known |= {stable_key(group.name), stable_key(group.external_id)}
     for pa in profile.primary_assets:
@@ -1126,6 +1200,69 @@ def _excluded(profile: OrganizationProfile, resolution: Resolution) -> dict[str,
         if value in pool:
             return {"kind": rule.kind, "value": rule.value, "reason": rule.reason}
     return None
+
+
+def _vulnerability_checks(
+    policy: Any, facts: SignalFacts, scores: dict[str, Any], checks: list[dict[str, Any]]
+) -> tuple[str, str, dict[str, str | int | float]] | None:
+    """#4125: the vulnerability side of the policy on a code flaw or a new vulnerability (pure).
+
+    Appends each check to *checks* (value, threshold, passed) and answers the first that stops the
+    signal as ``(reason, reason_code, params)``, else ``None``. Weighed on the flaw itself, never on the
+    asset: an inferred primary asset of any criticality no longer lifts a low flaw into a case.
+    KEV (``kev_always_in``) passes both checks; a critical flaw passes the dependency scope check; an
+    EPSS at or above ``epss_min`` passes the severity floor.
+    """
+    kev = bool(scores.get("kev")) and policy.kev_always_in
+    severity, severity_source = flaw_severity(facts.evidence, scores.get("cvss"))
+    scope = dependency_scope(facts.evidence)
+    if scope in DEV_DEPENDENCY_SCOPES and policy.dev_dependency == "watchlist":
+        passed = kev or severity == "critical"
+        checks.append(
+            {
+                "rule": "dev_dependency",
+                "value": scope,
+                "threshold": "runtime",
+                "passed": passed,
+                **({"note": "known exploited" if kev else "critical"} if passed else {}),
+            }
+        )
+        if not passed:
+            return (
+                f"{scope} dependency: not shipped, watched unless known exploited or critical",
+                "dev_dependency",
+                {"scope": scope},
+            )
+    floor = policy.vulnerability_severity_min
+    if not floor:
+        return None
+    epss, epss_min = scores.get("epss"), policy.epss_min
+    lifted = epss is not None and epss_min is not None and epss >= epss_min
+    # A flaw whose severity is read nowhere (no source word, no CVSS) is not held by the floor: the
+    # check records "no severity read" and the score minimums (#2631) still apply to it.
+    unknown_passes = not severity
+    passed = kev or lifted or unknown_passes or (bool(severity) and _rank(severity) >= _rank(floor))
+    check: dict[str, Any] = {
+        "rule": "vulnerability_severity_min",
+        "value": severity or None,
+        "threshold": floor,
+        "passed": passed,
+        "source": severity_source or None,
+    }
+    if kev:
+        check["note"] = "known exploited"
+    elif not severity and not lifted:
+        check["note"] = "no severity read"
+    elif lifted and not (severity and _rank(severity) >= _rank(floor)):
+        check["note"] = f"EPSS {epss} at or above {epss_min}"
+    checks.append(check)
+    if passed:
+        return None
+    return (
+        f"severity {severity} below the policy floor {floor}",
+        "below_severity_floor",
+        {"severity": severity, "minimum": floor},
+    )
 
 
 def severity_of(criticality: str, confidence: str) -> str:
@@ -1390,7 +1527,12 @@ def decide(
     # from the vulnerability in OpenCTI (#2631), then from OpenCRQ (#2966); a score read nowhere
     # follows ``missing_score``.
     scores = signal_scores(facts)
-    if record["inputs"]["cves"] or facts.subject_kind == "vulnerability":
+    vulnerability_path = facts.trigger_path in VULNERABILITY_PATHS
+    # #4125: a dependency alert names its advisory CVE as ``cve_id`` only; its scores are weighed too.
+    score_cves = score_cve_ids(facts) if vulnerability_path else []
+    if score_cves:
+        record["inputs"]["score_cves"] = score_cves
+    if record["inputs"]["cves"] or facts.subject_kind == "vulnerability" or score_cves:
         record["reconcile"]["score_lookup"] = facts.score_lookup or (
             LOOKUP_NOT_NEEDED if scores_in_evidence(facts.evidence) else LOOKUP_NOT_READ
         )
@@ -1441,6 +1583,17 @@ def decide(
                         code="score_below_policy",
                         params={"score": score, "value": value, "minimum": minimum},
                     )
+    # A test that proved the exposure skips the flaw checks; KEV alone does not (``kev_always_in`` decides it).
+    tested = (
+        facts.trigger_path in PROVING_PATHS
+        or _verdict(facts.evidence) in PROVING_VERDICTS
+        or any(r.verdict in PROVING_VERDICTS for r in related)
+    )
+    if vulnerability_path and not tested:
+        stopped = _vulnerability_checks(policy, facts, scores, checks)
+        if stopped:
+            reason, code, params = stopped
+            return done("watchlist", reason, code=code, params=params)
     if policy.internet_exposure_required:
         facing = any(a.internet_facing == "yes" for a in resolution.assets) or facts.lens == "outside"
         checks.append({"rule": "internet_exposure_required", "value": facing, "passed": facing})

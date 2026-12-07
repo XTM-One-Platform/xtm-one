@@ -122,6 +122,10 @@ logger = logging.getLogger(__name__)
 #: one), so this is bounded by the delegation ceiling rather than by the
 #: calling agent's reasoning budget.
 _POLL_INTERVAL_SECONDS = 2.0
+# How long the read at the end of a grace period may take. The grace bounds
+# the wait for the partner, not this one status read, which is what tells
+# whether the work finished inside it.
+_LAST_READ_SECONDS = 2.0
 
 #: Connecting is not the partner working; the ceiling is far too long for it.
 _CONNECT_TIMEOUT_SECONDS = 10.0
@@ -995,14 +999,26 @@ async def _poll_to_outcome(
     the submission once showed, and stays the timeout it looks like.
     """
     answered = False
+    # The ceiling is a hard bound; the grace is not. A read is never started
+    # past the ceiling, but the read that lands at the end of a grace is the
+    # one that sees work finishing in its last second, so it is made.
+    ceiling = deadline
+    graced = False
+    last_read = False
     # Where a callback will report the outcome, the attempt ends at the grace
     # period rather than the ceiling — long enough that short work still
     # answers in the calling agent's own turn, and no longer (FR-001).
     if grace is not None:
         deadline = min(deadline, asyncio.get_running_loop().time() + grace)
+        graced = deadline < ceiling
     while True:
+        # The read after the sleep that reached the end of the grace. Without
+        # it the loop slept to the deadline and gave up unread, so the grace
+        # was in effect only as long as the last read before it: work that
+        # finished in that gap was handed back for a turn it fitted in.
+        read_by = min(ceiling, asyncio.get_running_loop().time() + _LAST_READ_SECONDS) if last_read else deadline
         try:
-            answer = await _within(deadline, lambda: wire.fetch(client, task_id))
+            answer = await _within(read_by, lambda: wire.fetch(client, task_id))
         except TimeoutError:
             # The clock, not the partner: ``_within`` raises this when the
             # deadline is reached, so a submission is evidence enough.
@@ -1025,7 +1041,11 @@ async def _poll_to_outcome(
             )
         if state in TERMINAL_STATES or state is A2AState.INPUT_REQUIRED:
             return payload
+        if last_read:
+            raise PartnerStillRunningError(task_id)
         remaining = deadline - asyncio.get_running_loop().time()
+        if graced and remaining <= _POLL_INTERVAL_SECONDS:
+            last_read = True
         await asyncio.sleep(min(_POLL_INTERVAL_SECONDS, max(remaining, 0.01)))
 
 

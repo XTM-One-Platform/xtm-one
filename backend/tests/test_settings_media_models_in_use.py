@@ -111,12 +111,18 @@ def test_a_provider_that_cannot_be_built_never_fails_the_read(_resolvers):
     # An unreadable vault key raises a RuntimeError; a 500 here takes the whole Settings page down.
     _resolvers["image"] = RuntimeError("The secret could not be read from its vault")
     _resolvers["speech"] = RuntimeError("The secret could not be read from its vault")
-    assert _ask() == {"image": None, "speech": None, "fallback": None}
+    assert _ask() == {
+        "image": None, "speech": None, "fallback": None, "image_fallback": None, "speech_fallback": None,
+        "chat": None, "embedding": None, "states": {},
+    }
 
 
 def test_while_ai_is_off_no_provider_is_asked(_resolvers):
     _resolvers["ai"] = False
-    assert _ask() == {"image": None, "speech": None, "fallback": None}
+    assert _ask() == {
+        "image": None, "speech": None, "fallback": None, "image_fallback": None, "speech_fallback": None,
+        "chat": None, "embedding": None, "states": {},
+    }
     assert _resolvers["asked"] == []
 
 

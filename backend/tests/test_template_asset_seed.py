@@ -808,7 +808,7 @@ _PRODUCT_ROLES = frozenset({"product_logo", "icon", "diagram", "screenshot"})
 
 @pytest.mark.usefixtures("video_studio_enabled")
 def test_the_templates_of_every_platform_ship_the_product_material_and_nothing_copilot_only():
-    """The Filigran library stays on Filigran Copilot; the XTM One templates
+    """The Filigran library stays on Filigran XTM One; the XTM One templates
     get their product families. A template that ships outside
     Copilot holds its own marks and those families alone: no customer, partner
     or integration logo, no team photo, badge, illustration or Filigran

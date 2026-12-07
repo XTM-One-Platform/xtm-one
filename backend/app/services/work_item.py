@@ -85,6 +85,7 @@ from app.services.company_managed_writes import (
     refuse_restricted_write,
     restricted_governors,
 )
+from app.services.fleet_health_cards import lost_blockers_result, supersede_past_due_cards, supersession_result
 from app.services.ownership_scope import ownership_clause
 from app.services.work_item_a2a_refs import delegating_agents, names_a2a_task, refuse_unknown_a2a_tasks
 from app.services.work_item_blocked_refs import all_satisfied as all_refs_satisfied
@@ -3005,6 +3006,11 @@ async def update_work_item(
                 run_person_chosen=bool(getattr(writer, "run_person_chosen", False)),
             )
         previous_status = item.status
+        # What the item waited on before this write: a fleet health card about it
+        # is superseded when that changes (#3820).
+        blocked_on_before = list(getattr(item, "blocked_on", None) or [])
+        refs_before = list(getattr(item, "blocked_on_refs", None) or [])
+        due_before = getattr(item, "due_at", None)
         if title is not None:
             item.title = title.strip()[:2000] or item.title
         if description is not None:
@@ -3206,10 +3212,22 @@ async def update_work_item(
         relay_holder = getattr(item, "claimed_by_run_id", None) if note else None
         relay_title = item.title
         finished = item.status in WORK_ITEM_TERMINAL_STATUSES and previous_status not in WORK_ITEM_TERMINAL_STATUSES
+        cards_result = supersession_result(
+            item,
+            previous_status=previous_status,
+            blocked_on_before=blocked_on_before,
+            refs_before=refs_before,
+            blockers_written=blockers is not None or refs is not None,
+            due_before=due_before,
+            now=now,
+        )
         await db.commit()
         item_id = str(item.id)
 
     await _publish(events)
+    if cards_result is not None:
+        # A fleet health past_due card about this item no longer describes it (#3820).
+        await supersede_past_due_cards(item_id, cards_result)
     if finished:
         # Its waiters are released by this write, not at the next tick (#11711).
         await release_dependants_of(item_id)
@@ -4194,6 +4212,8 @@ async def complete_work_item(
         if cited_file_ids:
             item.attachment_file_ids = _with_cited_attachment_ids(item, cited_file_ids)
         previous_status = item.status
+        # Only an item with a due date can have a fleet health past_due card (#3820).
+        had_due = getattr(item, "due_at", None) is not None
         item.status = status
         _clear_person_wait_if_finished(item)
         if result is not None:
@@ -4216,6 +4236,9 @@ async def complete_work_item(
         await db.commit()
     await _publish(events)
     if previous_status not in WORK_ITEM_TERMINAL_STATUSES:
+        if had_due:
+            # A fleet health past_due card about a finished item asks nothing any more (#3820).
+            await supersede_past_due_cards(wid, f"Superseded: the item is {status}.")
         # Its waiters are released by this write, not at the next tick (#11711).
         await release_dependants_of(wid)
     if finished_note is not None:
@@ -5684,6 +5707,40 @@ class WorkItemAskRefusedError(ValueError):
     """The ask cannot be sent: no agent, agent disabled, item finished, or a send already pending."""
 
 
+#: It's solved on an item waiting for a decision with options (#4111): the card is the answer.
+ASK_DECISION_REFUSAL = "this work item waits for a decision: pick an option on its card"
+#: Do it on such an item whose ask recommends no option: nothing to take for the person.
+ASK_NO_RECOMMENDATION_REFUSAL = "this work item waits for a decision with no recommended option: pick one on its card"
+
+
+def decision_options(item: Any) -> list[dict[str, Any]]:
+    """The options of the decision *item* waits for (``needs_human`` and an ask with options), else ``[]``."""
+    if not getattr(item, "needs_human", None):
+        return []
+    ask = getattr(item, "ask", None) or {}
+    options = ask.get("options") if isinstance(ask, dict) else None
+    return [o for o in options or [] if isinstance(o, dict) and o.get("key")]
+
+
+def ask_answer_option(item: Any, action: str) -> str | None:
+    """The option an ask answers on an item waiting for a decision with options (#4111), else ``None``.
+
+    A decision's owner hears its answer, never an ask: It's solved does not
+    say which option holds, so it is refused (the person picks on the card);
+    Do it takes the ask's recommended option, refused when it recommends
+    none. Re-check, or an item with no decision, is an ask as before.
+    """
+    options = decision_options(item)
+    if not options or action == "recheck":
+        return None
+    if action == "solved":
+        raise WorkItemAskRefusedError(ASK_DECISION_REFUSAL)
+    recommended = str(((getattr(item, "ask", None) or {}).get("recommendation")) or "").strip()
+    if not recommended or not any(str(o["key"]).casefold() == recommended.casefold() for o in options):
+        raise WorkItemAskRefusedError(ASK_NO_RECOMMENDATION_REFUSAL)
+    return recommended
+
+
 def ask_run_prompt(action: str, work_item_id: str, asked_by: str | None, text: str | None) -> str:
     """The fixed platform text a run started by an ask reads: the item by id, its content as data."""
     who = asked_by or "A person"
@@ -5715,6 +5772,56 @@ def ask_pending(item: Any, now: datetime) -> bool:
     return last is None or last <= at + timedelta(seconds=1)
 
 
+async def _record_ask(
+    db: Any,
+    item: Any,
+    *,
+    action: str,
+    via: str,
+    words: str | None,
+    asked_by: str | None,
+    agent: Any,
+    now: datetime,
+) -> tuple[str, str, str]:
+    """Write an ask on the locked *item* and commit: the stamped note, ``payload._ask``,
+    and through an inbox the item back to ``open``, unclaimed. Returns its previous
+    status, the note and its title."""
+    who = f" by {asked_by}" if asked_by else ""
+    said = f": {words}" if words else ""
+    note = stamped_note(f"{_ASK_NOTES[action]}{who}{said} (sent to {agent.name})", now)
+    item.description = f"{note}\n\n{item.description}" if item.description else note
+    payload = dict(item.payload or {})
+    payload["_ask"] = {
+        "action": action,
+        "at": now.isoformat(),
+        "by": asked_by,
+        "text": words,
+        "agent_id": str(agent.id),
+        "via": via,
+    }
+    previous_status = item.status
+    if via == "inbox":
+        payload.pop("_dispatch_attempts", None)
+        item.status = "open"
+        item.claimed_by_agent_id = None
+        item.claimed_by_run_id = None
+        item.claimed_at = None
+        # The agent re-asks or re-blocks when the wait still holds.
+        item.blocked_on = None
+        item.blocked_on_refs = None
+        item.needs_human = None
+        # The person's ask is the wake: a pickup deferral (a run's own, the
+        # unchanged-red or green hand-off defer) would keep the inbox from
+        # taking it until then, with a note saying it was sent (#1862).
+        item.not_before = None
+        payload.pop(RED_DEFERRED_UNTIL_KEY, None)
+    item.payload = payload
+    item.last_activity_at = now
+    item_title = item.title
+    await db.commit()
+    return previous_status, note, item_title
+
+
 async def ask_work_item(
     work_item_id: str,
     *,
@@ -5733,9 +5840,14 @@ async def ask_work_item(
     nudged), else a run of the agent as the person on fixed platform text
     naming the item (:func:`ask_run_prompt`). An item a live run holds keeps
     its claim: the note is relayed to that run as a steer (``via`` "holder"),
-    nothing is unclaimed and no run is started. Returns ``{"item", "agent",
-    "via"}``, ``None`` when the item is not found or not writable. Raises
-    :class:`WorkItemAskRefusedError` with the reason in words.
+    nothing is unclaimed and no run is started. The inbox is chosen only when
+    one of the owner's inboxes takes this item (its correlation prefix and
+    priority, the dispatch's own rule), else a run (#4111). On an item waiting
+    for a decision with options, Do it answers the recommended option through
+    :func:`answer_work_item` (``via`` "answer", the decision listener hears it)
+    and It's solved is refused (:func:`ask_answer_option`). Returns ``{"item",
+    "agent", "via"}``, ``None`` when the item is not found or not writable.
+    Raises :class:`WorkItemAskRefusedError` with the reason in words.
     """
     from app.core.database import async_session
     from app.models.agent import Agent
@@ -5780,44 +5892,32 @@ async def ask_work_item(
                 via = "holder"
             else:
                 holder_run_id = None
-        if via == "run" and item.owner_agent_id == agent.id:
-            inboxes = await load_assignment_inboxes(db)
-            if any(inbox.owner_agent_id == str(agent.id) for inbox in inboxes):
-                via = "inbox"
-        who = f" by {asked_by}" if asked_by else ""
-        said = f": {words}" if words else ""
-        note = stamped_note(f"{_ASK_NOTES[action]}{who}{said} (sent to {agent.name})", now)
-        item.description = f"{note}\n\n{item.description}" if item.description else note
-        payload = dict(item.payload or {})
-        payload["_ask"] = {
-            "action": action,
-            "at": now.isoformat(),
-            "by": asked_by,
-            "text": words,
-            "agent_id": str(agent.id),
-            "via": via,
-        }
-        previous_status = item.status
-        if via == "inbox":
-            payload.pop("_dispatch_attempts", None)
-            item.status = "open"
-            item.claimed_by_agent_id = None
-            item.claimed_by_run_id = None
-            item.claimed_at = None
-            # The agent re-asks or re-blocks when the wait still holds.
-            item.blocked_on = None
-            item.blocked_on_refs = None
-            item.needs_human = None
-            # The person's ask is the wake: a pickup deferral (a run's own, the
-            # unchanged-red or green hand-off defer) would keep the inbox from
-            # taking it until then, with a note saying it was sent (#1862).
-            item.not_before = None
-            payload.pop(RED_DEFERRED_UNTIL_KEY, None)
-        item.payload = payload
-        item.last_activity_at = now
         agent_ref = {"id": str(agent.id), "name": agent.name}
-        item_title = item.title
-        await db.commit()
+        # A decision with options is answered, never asked (#4111): its owner's
+        # decision listener hears an answer, not an ask.
+        answer_option = ask_answer_option(item, action) if via != "holder" else None
+        if answer_option is not None:
+            await db.rollback()
+        elif via == "run" and item.owner_agent_id == agent.id:
+            from app.services.work_item_answer_consumers import inbox_takes_item
+
+            # Only an inbox whose prefix and priority take THIS item (#4111): an
+            # owner's inbox that filters it out would leave it open in no queue.
+            if await inbox_takes_item(db, item):
+                via = "inbox"
+        if answer_option is None:
+            previous_status, note, item_title = await _record_ask(
+                db, item, action=action, via=via, words=words, asked_by=asked_by, agent=agent, now=now
+            )
+    if answer_option is not None:
+        # answer_work_item takes its own lock: the ask's session is closed first.
+        try:
+            view = await answer_work_item(
+                work_item_id, user_id=user_id, option=answer_option, answered_by=asked_by, writer=writer
+            )
+        except (WorkItemNotWaitingError, ValueError) as exc:
+            raise WorkItemAskRefusedError(str(exc)) from exc
+        return None if view is None else {"item": view, "agent": agent_ref, "via": "answer"}
     await publish_transition(wid, previous_status=previous_status, note=note)
     if via == "holder":
         from app.services import work_item_note_steering
@@ -7865,6 +7965,9 @@ async def release_satisfied_dependencies(*, limit: int = _RELEASE_BATCH, blocker
     now = datetime.now(UTC)
     reopened = 0
     unblocked_items: list[tuple[uuid.UUID, str]] = []
+    # Items whose blockers were all cancelled or are gone: a fleet health card
+    # about them asked about a wait that no longer exists (#3820).
+    lost_blockers: list[tuple[uuid.UUID, list[str]]] = []
     async with async_session() as db:
         rows = (
             await db.execute(
@@ -7940,6 +8043,7 @@ async def release_satisfied_dependencies(*, limit: int = _RELEASE_BATCH, blocker
                 # Treated as a release of the dependency (#762): the rest of its
                 # wait (references) still holds it below, else back to its owner.
                 unblocked = True
+                lost_blockers.append((item_id, blockers))
             # A decided UX review among its blockers still waits for its verdict
             # comment, whether the other blockers finished or were cancelled.
             followers = _pending_verdict_comments(str(item_id), blockers, reviews, verdict_items) if unblocked else []
@@ -8003,6 +8107,8 @@ async def release_satisfied_dependencies(*, limit: int = _RELEASE_BATCH, blocker
         await db.commit()
     for item_id, text in unblocked_items:
         await publish_transition(item_id, previous_status="blocked", note=text)
+    for item_id, lost in lost_blockers:
+        await supersede_past_due_cards(item_id, lost_blockers_result(lost))
     return reopened
 
 

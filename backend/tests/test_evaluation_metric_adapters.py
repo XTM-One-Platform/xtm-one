@@ -1428,15 +1428,24 @@ def test_an_empty_free_text_field_on_both_sides_is_correct() -> None:
 
 def test_a_fenced_stix_bundle_says_why_its_not_well_formed_zeros_scored_0() -> None:
     """The hint goes to the zeros the wrapping caused, and only to them: semantic validity
-    fails for its own reason. STIX has no extractor, so the hint does not offer one."""
+    fails for its own reason. An extractor can dig the bundle out, so the hint offers it."""
     outcomes = _stix_outcomes(f"```json\n{json.dumps(_STIX_BUNDLE)}\n```")
     hint = WRAPPED_JSON_HINTS["STIX_BUNDLE"]
-    assert "extractor" not in hint
+    assert "Find JSON in text" in hint
     for key in ("stix.envelope_validity", "stix.entity_prf", "stix.relationship_prf"):
         assert outcomes[key].serialized["detail"]["hint"] == hint, key
     semantic = outcomes["stix.semantic_validity"]
     assert semantic.value == 0.0
     assert "hint" not in semantic.serialized["detail"]
+
+
+@pytest.mark.parametrize("family", ["STRUCTURED_JSON", "STIX_BUNDLE"])
+def test_the_wrapped_json_hint_names_a_bare_models_remedy(family: str) -> None:
+    """A bare model has no agent output format or extractor: the hint names what it has,
+    JSON output chosen when it is added."""
+    hint = WRAPPED_JSON_HINTS[family]
+    assert "agent's output format as JSON" in hint
+    assert "bare model, add it again with JSON output" in hint
 
 
 def test_a_bare_bundle_is_never_said_to_be_wrapped() -> None:

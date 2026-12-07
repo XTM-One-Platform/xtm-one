@@ -47,6 +47,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { useAgent } from "@/hooks/api/useAgentApi";
+import { useCapability } from "@/hooks/useAuth";
 import { useFormatter } from "@/i18n";
 import type { Agent } from "@/types";
 import type { CanvasNode } from "./graph-adapter";
@@ -75,6 +76,8 @@ export function AgentNodeExtras({
       ? node.data.config.agent_id
       : "";
   const { data: agent } = useAgent(agentId);
+  // No "Create an agent" for a reader whose roles lack agents.create (#4093).
+  const mayCreateAgents = useCapability("agents.create");
 
   // The agent this node carried when the drawer opened (this component is keyed
   // by node id, so the ref is per node). A later change to a *different* agent
@@ -153,7 +156,7 @@ export function AgentNodeExtras({
     <div className="space-y-3">
       {/* The "or create" half of the chooser — only while no agent is picked;
           once one is selected it would be noise. */}
-      {!agentId && (
+      {!agentId && mayCreateAgents && (
         <Button
           variant="outline"
           size="sm"

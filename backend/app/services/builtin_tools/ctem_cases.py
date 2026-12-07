@@ -35,6 +35,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CASE_STATES, CLOSED_STATES
 from app.services import ctem_remediation_decision as _rd
+from app.services.ctem_fixed_version import fixes_of_product
 from app.services.decision_ask import MAX_EFFECT_CHARS as _MAX_EFFECT_CHARS
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
@@ -208,6 +209,102 @@ def case_page_url(case_id: object) -> str:
     base = (getattr(settings, "frontend_url", "") or "").rstrip("/")
     # The app route of work_item_ctem_case.case_path, which the frontend serves.
     return f"{base}/ctem/cases/{case_id}" if base and case_id else ""
+
+
+#: Output schema keyword (#3784): ``{"when": {field: value}, "field": "<object key>"}`` on an
+#: array's ``items`` says that, in each item matching *when*, ``<field>.url`` is a CTEM case
+#: page: the platform writes it from the run's own case reads, never takes the model's.
+CASE_LINK_KEYWORD = "x-xtm-case-link"
+
+_CASE_TOOLS = frozenset({"list_ctem_cases", "get_ctem_case"})
+_CASE_ID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.IGNORECASE)
+
+
+def _tool_payload(content: str) -> Any:
+    """The first JSON object of a tool answer, ``None`` when it holds none."""
+    start = content.find("{")
+    if start < 0:
+        return None
+    try:
+        return json.JSONDecoder().raw_decode(content, start)[0]
+    except ValueError:
+        return None
+
+
+def cases_read(messages: list[Any]) -> dict[str, str]:
+    """Case id -> title of every case ``list_ctem_cases`` / ``get_ctem_case`` served in *messages* (#3784)."""
+    found: dict[str, str] = {}
+    for message in messages or []:
+        name = str(getattr(message, "name", None) or "")
+        if getattr(message, "role", None) != "tool" or not any(
+            name == t or name.endswith(f"__{t}") for t in _CASE_TOOLS
+        ):
+            continue
+        payload = _tool_payload(str(getattr(message, "content", "") or ""))
+        if not isinstance(payload, dict):
+            continue
+        listed = payload.get("cases")
+        rows: list[Any] = listed if isinstance(listed, list) else [payload]
+        for row in rows:
+            if isinstance(row, dict) and _CASE_ID_RE.fullmatch(str(row.get("id") or "")):
+                found[str(row["id"]).lower()] = str(row.get("title") or "")
+    return found
+
+
+def _ground_ref(ref: dict[str, Any], cases: dict[str, str]) -> None:
+    """*ref*'s ``url`` set to the page of the case it names (by id in the url, else by title), or removed."""
+    ids = [m.lower() for m in _CASE_ID_RE.findall(str(ref.get("url") or ""))]
+    case_id = next((i for i in ids if i in cases), None)
+    if case_id is None:
+        label = " ".join(str(ref.get("label") or "").split()).casefold()
+        titled = [i for i, title in cases.items() if label and " ".join(title.split()).casefold() == label]
+        case_id = titled[0] if len(titled) == 1 else None
+    url = case_page_url(case_id) if case_id else ""
+    if url:
+        ref["url"] = url
+    else:
+        ref.pop("url", None)
+
+
+def _ground_node(data: Any, schema: Any, cases: dict[str, str], depth: int = 0) -> None:
+    if depth > 32 or not isinstance(schema, dict):
+        return
+    if isinstance(data, dict):
+        for key, sub in (schema.get("properties") or {}).items():
+            if key in data:
+                _ground_node(data[key], sub, cases, depth + 1)
+    elif isinstance(data, list) and isinstance(schema.get("items"), dict):
+        items = schema["items"]
+        rule = items.get(CASE_LINK_KEYWORD)
+        for item in data:
+            if isinstance(rule, dict) and isinstance(item, dict):
+                when = rule.get("when") or {}
+                ref = item.get(str(rule.get("field") or ""))
+                if all(item.get(k) == v for k, v in when.items()) and isinstance(ref, dict):
+                    _ground_ref(ref, cases)
+            _ground_node(item, items, cases, depth + 1)
+
+
+def ground_case_links(text: str | None, schema: dict[str, Any] | None, messages: list[Any]) -> str | None:
+    """*text* (a structured JSON result) with every case link its *schema* marks built, not trusted (#3784).
+
+    Each link :data:`CASE_LINK_KEYWORD` marks is overwritten with :func:`case_page_url` of the case
+    it names among those the run read (*messages*), or removed when it names none: a model that
+    writes a case link by hand doubles the host or leaves code in it. *text* is returned unchanged
+    when the schema marks nothing, it is not JSON, or nothing changed. Never raises.
+    """
+    if not text or not isinstance(schema, dict) or CASE_LINK_KEYWORD not in json.dumps(schema):
+        return text
+    try:
+        payload = json.loads(text)
+        before = json.dumps(payload, sort_keys=True)
+        _ground_node(payload, schema, cases_read(messages))
+        if json.dumps(payload, sort_keys=True) == before:
+            return text
+        return json.dumps(payload, indent=2, ensure_ascii=False)
+    except Exception:
+        logger.warning("Case link grounding failed; the result is kept as written", exc_info=True)
+        return text
 
 
 def _dump(payload: dict[str, Any]) -> str:
@@ -624,6 +721,10 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
 
         # The list's asset-count rule on the single read (#1704), on every event of the case.
         version_history.with_asset_count(rendered, events)
+        from app.services import ctem_ticketing
+
+        # Jira ticket links stored on the API gateway are served on the Jira site (#3924).
+        await ctem_ticketing.person_ticket_links(db, [rendered])
         # The detection gaps from the whole history (#2393), never the newest page alone.
         rendered["detection_gaps"] = view_of.detection_gaps_of(events)
         from app.services import ctem_case_assets as case_assets
@@ -941,6 +1042,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         raise rules.CaseRuleError(
                             "the owner must be able to see this case's issues in the source products"
                         )
+                # A reassignment by the agent raises ctem_case.owner_changed after the commit (#4053).
+                owner_events = case_loop.PendingEvents()
                 await store.update_case(
                     db,
                     case,
@@ -953,6 +1056,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     reason=reason or None,
                     evidence=evidence or None,
                     note=note or None,
+                    events=owner_events,
                 )
                 if exploitation is not None:
                     case_loop.record_exploitation(db, case, exploitation, actor=agent_id)
@@ -978,7 +1082,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 if applied_change is not None:
                     case_loop.record_applied_change(db, case, applied_change, actor=agent_id)
                 if evidence_request is not None:
-                    case_loop.record_evidence_request(db, case, evidence_request, actor=agent_id)
+                    # The request parks the case on the person asked, its last answer resumes scoping.
+                    case_loop.record_evidence_request(db, case, evidence_request, actor=agent_id, history=before)
                 if treatment_plan is not None:
                     history = (await store.events_of(db, [case.id])).get(case.id, [])
                     case_loop.record_treatment_plan(
@@ -1008,6 +1113,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     )
                 await db.commit()
                 committed = True
+                await case_loop.publish_pending(owner_events)
                 # A compact answer (#2092): what this call wrote, never the whole case re-read
                 # (300k characters and a view build on a 700-issue case); get_ctem_case reads it.
                 written: list[dict[str, Any]] = []
@@ -1248,7 +1354,11 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 seen_case = case.id
                 # An option citing a version the case does not carry needs its source (partner 0ae1fa2e),
                 # on a case whose fix is a version only (#2898).
-                fixed = [case.fixed_version or "", *(case.fixed_versions or {}).values()]
+                # A product fixed on several release lines holds a list (#3954): each line's fix counts.
+                fixed = [
+                    case.fixed_version or "",
+                    *(v for value in (case.fixed_versions or {}).values() for v in fixes_of_product(value)),
+                ]
                 unbacked = (
                     decision_rules.unverified_versions(options, fixed)
                     if decision_rules.checks_versions(case.remediation_kind)

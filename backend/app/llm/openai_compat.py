@@ -984,6 +984,10 @@ class OpenAICompatibleProvider(OpenAISpeechMixin, OpenAIVideosMixin, BaseLLMProv
     # fall back to prompt-based SAP enforcement.
     supports_streaming_structured_output: bool = True
 
+    # OpenAI's JSON mode, which compatible servers take as is; a subclass
+    # whose backend only knows ``json_schema`` overrides it.
+    native_json_mode: dict[str, object] | None = {"type": "json_object"}
+
     # Whether a response's Claude ``thinking_blocks`` and Gemini thought
     # signatures are kept and sent back within the tool round
     # (:mod:`app.llm.openai_thinking_blocks`).

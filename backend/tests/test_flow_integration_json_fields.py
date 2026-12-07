@@ -54,6 +54,7 @@ def _walker(monkeypatch, answer, contexts: list | None = None):
     walker.db = _Db(integration)
     walker.user = SimpleNamespace(id=uuid.uuid4())
     walker._renderer = None
+    walker.state = {}
     return walker, {"integration_id": str(integration.id), "operation": "lookup"}
 
 

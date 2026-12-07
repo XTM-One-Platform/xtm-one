@@ -324,8 +324,10 @@ Read API (any signed-in user, primary organization, every list paginated, `limit
 
 - `GET /api/v1/organization-context/assets?q=&offset=&limit=`: canonical assets by name, each with its sources and
   software count.
-- `GET /api/v1/organization-context/assets/{id}?software_offset=&software_limit=`: one asset, each field with the
-  source that set it and every source's value, the merge explanation, its records and a page of its software.
+- `GET /api/v1/organization-context/assets/{id}?software_offset=&software_limit=&software_q=`: one asset, each field with the
+  source that set it and every source's value, the merge explanation, its records and a page of its software;
+  `software_q` (#4040) keeps the software whose vendor, product, version or purl holds it (case-insensitive) and
+  `software.total` counts the matches.
 - `GET /api/v1/organization-context/assets/by-software?product=&vendor=&version=`: the assets running a software,
   with the version each runs.
 - `POST /api/v1/organization-context/assets/lookup` `{keys: [...]}` (at most 200): the cross-product pivot of
@@ -392,6 +394,10 @@ and `asset_groups` into row writes (`apply_profile_lists`). Row API, administrat
   optional): the record; 409 on a stale `If-Match`, 422 when a hand write changes a field a sync owns (#1367).
 - `DELETE /api/v1/organization-context/assets/records/{id}` (`If-Match` optional): 204.
 - `POST /api/v1/organization-context/assets/bulk-delete` `{ids}` (at most 1,000): `{removed}`.
+- `POST /api/v1/organization-context/assets/bulk-update` `{ids, patch}` (at most 1,000, #4129): the same fields set
+  on every record in one write (one lock, one cluster refresh): `{written, refused: [{id, reason}], records}`; a
+  record whose sync owns a field of the patch is refused alone, the others are written. `owner` is a local field
+  (`DEFAULT_LOCAL_FIELDS`): the owner a person sets on a synced record is the asset's owner.
 - `POST /api/v1/organization-context/assets/records/batch` `{rows}` (at most 10,000, matched on
   `(source, external_id)`): `{created, updated, removed, unchanged}`; a row equal to its record is not written.
 - `POST`, `PATCH /{id}`, `DELETE /{id}` on `/api/v1/organization-context/asset-groups`: the same for groups; a
@@ -450,6 +456,9 @@ sets the memberships that source owns to that answer at every import or sync run
 the member source with that id, so it lands on the merged asset whatever source created it; one no record holds
 is counted on the group (`unresolved_members`, "not in the inventory"), never dropped silently.
 `members_synced_at` is the last whole read. A group absent from the answer keeps its memberships.
+An OpenAEV `assets` import or sync reads the same memberships and writes them after its own records, so a
+record it creates joins the groups already in the inventory in the same run, whatever the order of the two
+syncs; a failed member read there keeps the stored memberships and never fails the assets run.
 
 The other group sources (`organization_context_groups`, #1556) answer members in their own asset ids, so
 they bind to the asset records the same source wrote: Microsoft Intune (Entra security groups holding Intune
@@ -533,7 +542,21 @@ CPE, plus `x_opencti_product`) so a later pivot to OpenCTI converts it field for
 kept across the rebuilds of the store (their ids are stable), filled by `organization_software_store.sync_software`
 at the end of every rebuild:
 
-- `organization_software`: one per organization, vendor and product (case-folded keys). Type (`application`,
+- `organization_software`: one per organization, vendor, product (case-folded keys) and `ecosystem`: the purl type
+  of a language package (`npm`, `cargo`, `pypi`...; empty for any other software), so same-name packages of two
+  ecosystems are two software, each with its own versions and asset counts. A record stored before the ecosystem
+  was a key is split by the next rebuild (`ensure_built` probes for one). `get_software` takes `npm:tar` or a purl;
+  an ambiguous bare name answers its candidates. The vendor key is the folded publisher (#4119,
+  `ctem_case_versions.publisher_key`): `Google LLC`, `Google, LLC` and `Google` are one software, and an empty
+  vendor joins the single record of the same product and ecosystem whose vendor is known (two publishers sharing
+  a product name stay two). Twins synced before the fold are merged by the next rebuild (`ensure_built` probes
+  with `has_unfolded_publisher_record`): a hand-typed record is kept first, else the one already keyed by the
+  folded publisher, its id, type and CPE override stay; the merged ids are logged (`twin->kept`), every
+  installation is relinked and nothing is lost, so a second run merges nothing. `get_software` by name reads
+  the shown name and the product together: several records answer as candidates, never one silently.
+  `search_software` ranks exact product or name, then whole word, prefix and contains, then asset count.
+  The CVE matcher still reads one entry per vendor and product,
+  across ecosystems (`matcher_software` merges them). Type (`application`,
   `operating_system`, `library`, `firmware`, `container_image`, `saas`), product-level CPE 2.3 (version `*`) and
   its state (`override`, `reported`, `high`, `medium`, `low`, `unresolved`, the `resolve_cpe` rule: never guessed),
   the administrator's `cpe_override`, product PURL (no `@version`), sources, first and last seen. `origin`
@@ -581,12 +604,23 @@ Writes (administrators, audited `entity_type organization_context`, `entity_name
   version again changes nothing. A synced software is attached by its sources only (422).
 - `DELETE /api/v1/organization-context/software/{id}/installations/{asset_id}?version=`: remove the hand
   attachment (every version when `version` is empty); 404 when the asset holds none.
+- Agents: `upsert_organization_rows` section `software` with rows carrying `asset_id` (and `vendor`, `product`,
+  `version`, or `detach: true`) attach or detach the software by hand on that asset, typing it by hand when
+  no software has that vendor and product (`attach_software_by_name`); preview with `apply` false, one audit
+  entry and one rebuild per call, the same 422 for a synced software. Rows with and without `asset_id` go in
+  separate calls.
 
 UI (slice 2): CTEM > Inventory has a Software tab (`/ctem/inventory/software`, the old `tech-stack` tab redirects
 there) listing every software with its type, asset and version counts, CPE or its state, and sources, filtered on
 type, origin and CPE state; each row opens `/ctem/inventory/software/{id}`: the identity and CPE card, versions with
 asset counts (`unknown` named), the assets it is installed on (server paged), depends on and used by. Each row of
 an asset page's Software section carries `software_id` and opens that page.
+
+An administrator adds software to an asset by hand from its page (Add software, beside Import SBOM; not on a code
+repository): a hand-typed software is picked (the picker searches `origin manual` only, a synced software being
+attached by its sources) or typed new by vendor and product (`POST /software` then the attach), at a version, empty
+for `unknown`. A Software row whose sources include `manual` carries Remove, which detaches that version
+(`DELETE .../installations/{asset_id}?version=`); the software itself stays.
 
 Next slice: the `tech_stack` profile rows migrated to manual software
 and the concept retired, every reader moved to the Software entity, the CVE matcher of the CTEM case source

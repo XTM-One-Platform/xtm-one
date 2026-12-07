@@ -2,7 +2,8 @@
 
 ``test_video_studio_ultra_render_chromium`` runs only in the ``Video Studio ultra render`` workflow; its band is
 checked here on every CI run: a runner twice as fast as the default rate passes, one 1.4 times slower passes, a
-render over 1.5 times the estimate fails, and one under a third of it fails.
+render over 1.5 times the estimate fails, and one under a third of it fails - a third of the estimate at the speed
+the runner drew its composed frames at, so a runner faster than the default rate is never the red.
 """
 
 from __future__ import annotations
@@ -10,7 +11,7 @@ from __future__ import annotations
 import pytest
 
 from app.services.video_studio import render_preflight
-from tests.test_video_studio_ultra_render_chromium import FASTEST_SHARE, RUNNER_VARIATION, time_band
+from tests.test_video_studio_ultra_render_chromium import FASTEST_SHARE, RUNNER_VARIATION, runner_speed, time_band
 
 SAID = 1135.09  # what the pre-flight said for the fixture on 31 Oct 2026, from DEFAULT_PAGE_RATE
 
@@ -42,3 +43,26 @@ def test_the_fast_side_is_the_runner_variation_over_the_correction_floor():
     assert pytest.approx(floor / RUNNER_VARIATION) == FASTEST_SHARE
     band = time_band(300.0)
     assert band == pytest.approx((100.0, 450.0))
+
+
+def test_a_runner_faster_than_the_default_rate_lowers_the_fast_side_alone():
+    # The nightly of 6 Dec 2026: 393 s (frames 270 s) against 1292 s said, 832 s of them drawing the composed frames.
+    speed = runner_speed(832.0, 270.0)
+    assert speed == pytest.approx(832.0 / 270.0)
+    fastest, slowest = time_band(1292.0, speed=speed)
+    assert fastest <= 393.0 <= slowest
+    assert slowest == pytest.approx(1292.0 * RUNNER_VARIATION)
+    # The nightly of 5 Dec 2026 on the same estimate: 627 s, frames 436 s.
+    fastest, slowest = time_band(1292.0, speed=runner_speed(832.0, 436.0))
+    assert fastest <= 627.0 <= slowest
+
+
+def test_a_runner_drawing_at_the_estimate_keeps_the_band_and_a_pessimistic_model_still_fails():
+    # Frames drawn as said or slower: no speed-up, the band of the estimate as said.
+    assert runner_speed(832.0, 832.0) == 1.0
+    assert runner_speed(832.0, 1200.0) == 1.0
+    assert runner_speed(832.0, 0.0) == 1.0
+    assert time_band(SAID, speed=1.0) == time_band(SAID)
+    # Frames drawn as said, the whole render under a third: the rest of the model over-promised, it fails.
+    fastest, _ = time_band(SAID, speed=runner_speed(832.0, 832.0))
+    assert fastest > SAID / 3.1

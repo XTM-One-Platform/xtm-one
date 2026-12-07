@@ -64,6 +64,82 @@ def parse_jira_token(compound: str) -> tuple[str, str]:
     return "", token
 
 
+#: A browse link built on the OAuth API gateway (#3924): ``https://api.atlassian.com/ex/jira/<cloud_id>/browse/<KEY>``.
+#: Atlassian answers it with a login redirect and a 404; a person opens ``<site_url>/browse/<KEY>``.
+_GATEWAY_BROWSE = re.compile(r"^https://api\.atlassian\.com/ex/jira/([^/?#]+)/browse/([A-Za-z][A-Za-z0-9_]*-\d+)/?$")
+
+
+def site_url_of(extra: dict[str, Any] | None) -> str:
+    """The Jira site a person opens (``https://<site>.atlassian.net``) from an integration's ``extra_config``.
+
+    ``site_url`` when the connect stored it (#3924), else the ``url`` of the
+    accessible site whose id is the ``cloud_id`` (stored by every connect since
+    the accessible resources are read), else ``""``: never the API gateway.
+    """
+    extra = extra or {}
+    site = str(extra.get("site_url") or "").strip()
+    if site:
+        return site.rstrip("/")
+    cloud_id = str(extra.get("cloud_id") or "").strip()
+    for entry in extra.get("sites") or []:
+        if isinstance(entry, dict) and cloud_id and str(entry.get("id") or "").strip() == cloud_id:
+            return str(entry.get("url") or "").strip().rstrip("/")
+    return ""
+
+
+def browse_url(site_url: str, key: str) -> str:
+    """The link a person opens for issue *key*: ``<site_url>/browse/<key>``, ``""`` without a site or a key."""
+    site = (site_url or "").strip().rstrip("/")
+    key = (key or "").strip()
+    return f"{site}/browse/{key}" if site and key else ""
+
+
+def person_browse_url(url: str | None, site_url: str) -> str | None:
+    """*url* as a person can open it (#3924).
+
+    A browse link built on the API gateway becomes ``<site_url>/browse/<KEY>``,
+    or ``None`` without a site (the key is shown without a link); any other URL
+    is returned unchanged.
+    """
+    parts = gateway_browse_parts(url)
+    if parts is None:
+        return url
+    return browse_url(site_url, parts[1]) or None
+
+
+def gateway_browse_parts(url: str | None) -> tuple[str, str] | None:
+    """``(cloud_id, key)`` of a browse link wrongly built on the API gateway, else ``None`` (#3924)."""
+    match = _GATEWAY_BROWSE.match((url or "").strip())
+    return (match.group(1), match.group(2)) if match else None
+
+
+async def fetch_site_url(token: str, cloud_id: str) -> str:
+    """Read the site URL of *cloud_id* from the OAuth accessible resources, ``""`` when it cannot be read.
+
+    For an integration connected before the site URL was stored (#3924); the
+    caller caches the answer in the integration's ``extra_config``.
+    """
+    if not (token or "").strip() or not (cloud_id or "").strip():
+        return ""
+    try:
+        async with egress_client(timeout=15) as client:
+            resp = await client.get(
+                f"{_BASE_URL}/oauth/token/accessible-resources",
+                headers={"Authorization": f"Bearer {token.strip()}", "Accept": "application/json"},
+            )
+        if not resp.is_success:
+            logger.warning("Jira accessible resources read failed (HTTP %d)", resp.status_code)
+            return ""
+        resources = resp.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        logger.warning("Jira accessible resources read failed: %s", type(exc).__name__)
+        return ""
+    for entry in resources if isinstance(resources, list) else []:
+        if isinstance(entry, dict) and str(entry.get("id") or "").strip() == cloud_id.strip():
+            return str(entry.get("url") or "").strip().rstrip("/")
+    return ""
+
+
 def api3(base: str) -> str:
     """Jira Platform REST API v3 root."""
     return f"{base}/rest/api/3"

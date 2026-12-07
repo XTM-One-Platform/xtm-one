@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// The filters of a saved sync in its Edit dialog (#1982 S4): the same fields as the add stepper, a change previewed
-// with POST /syncs/{id}/preview before it is saved, and a schedule-only edit saved at once.
+// The filters of a saved sync in its Edit dialog (#1982 S4): the same fields as the add stepper, a change and a
+// schedule-only edit both saved at once (#3923: no preview of the next run).
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
@@ -46,8 +46,6 @@ const sync = (patch: Partial<OrganizationSync> = {}): OrganizationSync => ({
   ...patch,
 });
 
-const CHANGE = { direction: "outbound", counts: { enter: 1, update: 2, leave: 1, kept: 0 }, enter: ["web-01"], update: [], leave: ["old-db"], kept: [], error: null };
-
 beforeEach(() => {
   vi.clearAllMocks();
   get.mockImplementation(async (path: string) => {
@@ -56,38 +54,21 @@ beforeEach(() => {
     return {};
   });
   post.mockImplementation(async (path: string) => {
-    if (path === "/organization-context/syncs/s-1/preview") return CHANGE;
     throw new Error(`unexpected POST ${path}`);
   });
 });
 
 describe("SyncEditDialog, filters (#1982 S4)", () => {
-  it("previews a filter change, lists the rows the next run removes, then saves the new filters", async () => {
+  it("saves a filter change at once, with no preview of the next run (#3923)", async () => {
     const onSave = vi.fn();
     renderWithProviders(<SyncEditDialog sync={sync()} open saving={false} onClose={() => {}} onSave={onSave} />);
     const filters = await screen.findByTestId("org-sync-edit-filters");
     fireEvent.change(within(filters).getByRole("textbox"), { target: { value: "prod" } });
-    fireEvent.click(screen.getByRole("button", { name: "Preview the change" }));
-    await waitFor(() =>
-      expect(post).toHaveBeenCalledWith("/organization-context/syncs/s-1/preview", { filters: { search: "prod" }, batch_type: "", remove_gone: false }),
-    );
-    expect((await screen.findByTestId("org-sync-edit-change.counts")).textContent).toContain("To remove1");
-    expect(screen.getByTestId("org-sync-edit-change.leave").textContent).toContain("old-db");
-    expect(onSave).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Save the change" }));
+    expect(screen.queryByRole("button", { name: "Preview the change" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(post).not.toHaveBeenCalled();
     // #2650: a module sync is saved with who it acts as there, the caller by default.
     expect(onSave).toHaveBeenCalledWith(expect.anything(), true, "outbound", { search: "prod" }, "me");
-  });
-
-  it("asks for a new preview after another edit", async () => {
-    renderWithProviders(<SyncEditDialog sync={sync()} open saving={false} onClose={() => {}} onSave={() => {}} />);
-    const box = within(await screen.findByTestId("org-sync-edit-filters")).getByRole("textbox");
-    fireEvent.change(box, { target: { value: "prod" } });
-    fireEvent.click(screen.getByRole("button", { name: "Preview the change" }));
-    await screen.findByRole("button", { name: "Save the change" });
-    fireEvent.change(box, { target: { value: "production" } });
-    expect(screen.getByRole("button", { name: "Preview the change" })).toBeTruthy();
-    expect(screen.queryByTestId("org-sync-edit-change")).toBeNull();
   });
 
   it("saves a schedule-only edit at once, without a preview or a filter change", async () => {
@@ -122,34 +103,6 @@ describe("SyncEditDialog, filters (#1982 S4)", () => {
     expect(screen.getByText("Only XTM One rows rated at one of these levels. Empty: every level.")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Filters" })).toBeTruthy();
     expect(screen.getByText("Which XTM One rows the runs push to OpenAEV.")).toBeTruthy();
-  });
-
-  it("lists the first rows to remove, then +N more, with no native title (UX r1 B4)", async () => {
-    const leave = Array.from({ length: 12 }, (_, index) => `row-${index}`);
-    post.mockImplementation(async () => ({ ...CHANGE, counts: { ...CHANGE.counts, leave: 12 }, leave }));
-    renderWithProviders(<SyncEditDialog sync={sync()} open saving={false} onClose={() => {}} onSave={() => {}} />);
-    fireEvent.change(within(await screen.findByTestId("org-sync-edit-filters")).getByRole("textbox"), { target: { value: "prod" } });
-    fireEvent.click(screen.getByRole("button", { name: "Preview the change" }));
-    const list = await screen.findByTestId("org-sync-edit-change.leave-rows");
-    expect(list.querySelectorAll("li")).toHaveLength(9);
-    expect(screen.getByTestId("org-sync-edit-change.leave-rows.more").textContent).toBe("+4 more rows");
-    expect(list.querySelector("[title]")).toBeNull();
-  });
-
-  it("shows a read failure's cause with Try again, and a refusal's reason without it (UX r1 B5)", async () => {
-    post.mockImplementationOnce(async () => ({ ...CHANGE, error: "OpenAEV: not connected, or no token for this administrator" }));
-    renderWithProviders(<SyncEditDialog sync={sync()} open saving={false} onClose={() => {}} onSave={() => {}} />);
-    fireEvent.change(within(await screen.findByTestId("org-sync-edit-filters")).getByRole("textbox"), { target: { value: "prod" } });
-    fireEvent.click(screen.getByRole("button", { name: "Preview the change" }));
-    const block = await screen.findByTestId("org-sync-edit-change.error");
-    expect(block.textContent).toContain("Reason: OpenAEV: not connected, or no token for this administrator");
-    post.mockImplementationOnce(async () => {
-      throw Object.assign(new Error("OpenCTI Systems are owned by its connectors."), { status: 422, detail: "OpenCTI Systems are owned by its connectors." });
-    });
-    fireEvent.click(within(block).getByRole("button", { name: "Try again" }));
-    const refused = await screen.findByTestId("org-sync-edit-change.error.refused");
-    expect(refused.textContent).toContain("Reason: OpenCTI Systems are owned by its connectors.");
-    expect(within(refused).queryByRole("button", { name: "Try again" })).toBeNull();
   });
 
   it("draws no filter for Sync all", async () => {

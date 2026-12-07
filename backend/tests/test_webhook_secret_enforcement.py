@@ -890,7 +890,12 @@ def test_every_static_token_header_is_scrubbed_from_stored_payloads():
     payload, readable by anyone who can read the run and replayable against the
     live endpoint once the dedup TTL expires.
     """
-    for header in (*webhooks._STATIC_TOKEN_HEADERS, webhooks._OPENCTI_HEADER):
+    for header in (
+        *webhooks._STATIC_TOKEN_HEADERS,
+        webhooks._OPENCTI_HEADER,
+        webhooks._OPENAEV_HEADER,
+        webhooks.WIZ_TOKEN_HEADER,
+    ):
         assert header.lower() in webhooks._SENSITIVE_WEBHOOK_HEADERS
 
 
@@ -906,6 +911,10 @@ def test_safe_webhook_headers_strips_credential_and_signature_headers():
             "X-Webhook-Token": "raw-webhook-secret",
             "X-Webhook-Secret": "raw-webhook-secret",
             "X-OpenCTI-Token": "raw-webhook-secret",
+            "X-OpenAEV-Token": "raw-webhook-secret",
+            # Wiz Automation Rule deliveries carry the integration's raw
+            # ``webhook_secret`` in this header (compared verbatim).
+            "X-Wiz-Webhook-Token": "raw-webhook-secret",
             "authorization": "Bearer abc",
             "proxy-authorization": "Basic xyz",
             "cookie": "session=1",

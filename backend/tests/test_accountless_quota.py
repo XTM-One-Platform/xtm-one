@@ -982,15 +982,18 @@ def test_the_assignment_failure_handler_hands_a_run_with_no_user_to_the_same_hel
     """The in-process failure handler sits behind a live loop, so it is pinned
     at source level like its neighbours in ``test_agent_failure_quota_pool``:
     it is gated on the charge alone, never on there being a user, and passes
-    the run's identity - ``None`` here - to both helpers, which the tests above
-    drive with ``None``."""
+    the run's charge identity - ``None`` here - to both helpers, which the tests above
+    drive with ``None``. That identity is ``quota_user_id``: the run's own
+    identity, or the owner of the shared agent it runs (``quota_payer``, #4093),
+    and ``None`` for a run with no user."""
     from app.services import assignment_engine
 
     src = inspect.getsource(assignment_engine.execute_assignment_run)
     assert '_charged = bool(_quota_trace_meta.get("quota_actions_consumed"))' in src
+    assert "quota_user_id = quota_payer(agent, effective_user_id)" in src
     gate_at = src.index("if _owns_charge:")
     for helper in ("refund_agentic_usage_for_provider_outage", "refund_agentic_usage_for_failure"):
-        call = re.compile(rf"await {helper}\(\s*effective_user_id,")
+        call = re.compile(rf"await {helper}\(\s*quota_user_id,")
         assert call.search(src, gate_at), f"{helper} must receive the run's own identity"
 
 

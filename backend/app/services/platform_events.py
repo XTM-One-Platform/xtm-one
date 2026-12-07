@@ -278,6 +278,23 @@ _CTEM_SIGNAL_KEYS = (
     "pir_floor_met",
     "facts",
 )
+#: A training job event carries the job's plan fields and routing (``dev-docs/training.md`` >
+#: Planning board): the run reads the whole item with get_training_job, as an administrator.
+_TRAINING_JOB_KEYS = (
+    "job_id",
+    "name",
+    "status",
+    "previous_status",
+    "stage",
+    "priority",
+    "runner_id",
+    "base_model",
+    "method",
+    "evaluation_id",
+    "planned_start_at",
+    "verdict",
+    "accepted",
+)
 _VIDEO_KEYS = (
     "job_kind",
     "job_id",
@@ -476,7 +493,9 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
     "platform.release.deployed": {
         "description": (
             "A new build of the platform was first seen serving (once per build, whatever the number of "
-            "pods): wait for a deployment on it instead of polling the release history. Platform-wide: "
+            "pods): wait for a deployment on it instead of polling the release history. Payload adds "
+            "covered_builds (builds first seen since the previous release and never released) and "
+            "still_seen_builds (older builds still answering at the release). Platform-wide: "
             "heard by every subscriber whatever its scope."
         ),
         "filter_keys": _RELEASE_KEYS,
@@ -544,10 +563,13 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
     },
     "ctem_case.resolved": {
         "description": (
-            "A CTEM case resolved on a passing validation reference (not exposed, or fixed): close the run. "
-            "Payload: case_id, vertical, state, trigger_path. Heard only by readers of the case."
+            "A CTEM case resolved, whatever the way (#3979): a passing validation, the source recompute, a "
+            "retired asset or member, a rollback, a person or an agent; once per close, so a bulk close raises "
+            "one per case. Payload: case_id, vertical, state, trigger_path, resolution_kind (fixed, not_exposed, "
+            "mitigated, accepted_risk, dismissed, not_relevant, closed_by_decision, closed_at_source, retired). "
+            'Filter on it, e.g. {"resolution_kind": "fixed"}. Heard only by readers of the case.'
         ),
-        "filter_keys": _CTEM_CASE_KEYS,
+        "filter_keys": (*_CTEM_CASE_KEYS, "resolution_kind"),
     },
     "ctem_case.sla_breached": {
         "description": (
@@ -565,6 +587,35 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
             "by readers of the case."
         ),
         "filter_keys": _CTEM_CASE_KEYS,
+    },
+    "ctem_case.retargeted": {
+        "description": (
+            "An upgrade CTEM case moved to a higher fixed version and its open decisions filed for the old "
+            "one were flagged stale (#3484, #3882): cancel each with a note naming its replacement and file it "
+            "again for the new version. Raised once per case and new version, only when a decision was "
+            "flagged. Payload: case_id, vertical, state, trigger_path, from_version, to_version, decision_ids. "
+            "Heard only by readers of the case."
+        ),
+        "filter_keys": (*_CTEM_CASE_KEYS, "from_version", "to_version"),
+    },
+    "ctem_case.deadline_at_risk": {
+        "description": (
+            "An open post-quantum readiness case covers a compliance requirement whose deadline is at risk "
+            "(within a year) or passed while its endpoints still owe it (#3975): file one decision on the case. "
+            "Raised by the case sweep once per case, requirement and status. Payload: case_id, vertical, state, "
+            "trigger_path, requirement, requirement_status, deadline. Heard only by readers of the case."
+        ),
+        "filter_keys": (*_CTEM_CASE_KEYS, "requirement", "requirement_status"),
+    },
+    "ctem_case.owner_changed": {
+        "description": (
+            "A CTEM case changed owner (#4053): a person clicked Start, was assigned or "
+            "cleared (owner_kind person, user ids), or the fleet running it switched under fleet case "
+            "ownership (owner_kind fleet, owner tokens). Raised once per change, never for an owner written "
+            "unchanged. Payload: case_id, vertical, state, trigger_path, owner_fleet, from_owner, to_owner, "
+            "owner_kind. Heard only by readers of the case."
+        ),
+        "filter_keys": (*_CTEM_CASE_KEYS, "owner_kind", "from_owner", "to_owner"),
     },
     "ctem_case.validation_started": {
         "description": (
@@ -626,6 +677,48 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
         ),
         "filter_keys": (*_CTEM_SIGNAL_KEYS, "previous_verdict"),
     },
+    "training_job.planned": {
+        "description": (
+            "A training job was planned (created or duplicated as a draft) on the Training planning board "
+            "(services/evaluation/training/plan.py): read it with get_training_job, which carries everything "
+            "needed to deliver it (objective, model, data, runner and GPUs, evaluation, next action). Payload: "
+            "the job fields (job_id, name, status, stage, priority, runner_id, base_model, method, "
+            "evaluation_id, planned_start_at). Heard only by administrators (training jobs are theirs)."
+        ),
+        "filter_keys": _TRAINING_JOB_KEYS,
+    },
+    "training_job.due": {
+        "description": (
+            "A planned training job reached its planned start (raised once per planned start by the "
+            "scheduler sweep): start it with start_training_job when its runner is free, else wait for "
+            "training_job.status_changed on that runner. Payload: the job fields. Heard only by administrators."
+        ),
+        "filter_keys": _TRAINING_JOB_KEYS,
+    },
+    "training_job.status_changed": {
+        "description": (
+            "A training job changed status: queued (sent to its runner), running, completed, failed or "
+            "cancelled; an ending frees its runner for the next planned job (next_training_job). Payload: the "
+            "job fields, status and previous_status. Heard only by administrators."
+        ),
+        "filter_keys": _TRAINING_JOB_KEYS,
+    },
+    "training_job.scored": {
+        "description": (
+            "The evaluation finished scoring a completed job's held-out answers (once per job): the verdict "
+            "(much_better, better, similar, worse, chaotic, or null when the scoring failed) and accepted "
+            "(the verdict meets the job's acceptance verdict): deliver it with deliver_training_job, or plan "
+            "another run. Payload: the job fields, verdict and accepted. Heard only by administrators."
+        ),
+        "filter_keys": _TRAINING_JOB_KEYS,
+    },
+    "training_job.delivered": {
+        "description": (
+            "A completed training job was delivered (its adapter handed over, with a delivery note): the plan "
+            "item is done. Payload: the job fields. Heard only by administrators."
+        ),
+        "filter_keys": _TRAINING_JOB_KEYS,
+    },
     "timer.due": {
         "description": (
             "A timer an agent armed with arm_timer reached its due time (services/platform_timers.py): "
@@ -648,6 +741,15 @@ PLATFORM_WIDE_EVENTS: frozenset[str] = frozenset(
     }
 )
 
+#: The events about a training job (Training planning board).
+TRAINING_JOB_EVENTS: tuple[str, ...] = (
+    "training_job.planned",
+    "training_job.due",
+    "training_job.status_changed",
+    "training_job.scored",
+    "training_job.delivered",
+)
+
 #: The events about an object whose readers only the object's own view decides
 #: (#933): a CTEM case is shared, its visibility is per viewer
 #: (``services/ctem_cases_view``); a CTEM signal is read by administrators and
@@ -660,11 +762,16 @@ VIEWER_CHECKED_EVENTS: frozenset[str] = frozenset(
         "ctem_case.resolved",
         "ctem_case.sla_breached",
         "ctem_case.stalled",
+        "ctem_case.retargeted",
+        "ctem_case.deadline_at_risk",
+        "ctem_case.owner_changed",
         "ctem_case.validation_started",
         "ctem_case.validation_finished",
         "ctem_case.retest_requested",
         "ctem_signal.recorded",
         "ctem_signal.triaged",
+        # A training job is an administrator's object (dev-docs/training.md > Access).
+        *TRAINING_JOB_EVENTS,
     }
 )
 
@@ -1593,6 +1700,10 @@ async def _deliver(name: str, payload: Mapping[str, Any], sub: Subscription, ass
         )
     if result.status == "dropped" and is_re_raised_event(name) and getattr(result, "reason", None) is None:
         await _record_queue_full(sub.assignment_id)
+        # #4021: its source raises it again within minutes, and the burst is surfaced.
+        from app.services.ctem_case_drop_catch_up import record_drop
+
+        await record_drop(sub.assignment_id, name, payload)
         return f"dropped: {QUEUE_FULL_OUTCOME}"
     return f"{result.status} run {result.run_id}"
 
@@ -1792,12 +1903,18 @@ def object_identities(sub: Subscription) -> set[str]:
 async def user_reads_object(user_id: str, payload: Mapping[str, Any]) -> bool:
     """Whether *user_id* reads the object of a viewer-checked event; any failure refuses."""
     kind = payload.get("object_type")
-    if kind not in ("ctem_case", "ctem_signal", "openaev_simulation"):
+    if kind not in ("ctem_case", "ctem_signal", "openaev_simulation", "training_job"):
         return False  # a viewer-checked event of no known object reaches no one
     from app.core.database import async_session
 
     try:
         async with async_session() as db:
+            if kind == "training_job":
+                # Training jobs are administrators' only, as the Training page.
+                from app.models.user import User
+
+                user = await db.get(User, uuid.UUID(str(user_id)))
+                return bool(user is not None and user.is_active and user.is_admin)
             if kind == "openaev_simulation":
                 # A caseless validation window (#3620): no case decides its readers, a CTEM right does.
                 from app.services import ctem_access

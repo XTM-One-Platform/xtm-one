@@ -53,6 +53,8 @@ Signature validation (both endpoints):
   - Perk: Tk-Signature header (HMAC-SHA256)
   - Aikido Security: X-Aikido-Webhook-Signature header (HMAC-SHA256, 30 s replay window)
   - Airwallex: x-signature over x-timestamp + body (HMAC-SHA256, 5 min replay window)
+  - LearnWorlds: Learnworlds-Webhook-Signature header (v1= and the school's
+    pre-shared signature; none configured: refused, every refusal counted)
   - Rydoo: unsigned expense events, refused unless the URL carries the
     integration's webhook_token as ?token= (no token configured: refused)
   - Spendesk: x-spendesk-webhook-signature header (HMAC-SHA256)
@@ -200,6 +202,12 @@ from app.integrations.providers.airwallex.webhooks import TIMESTAMP_HEADER as AI
 from app.integrations.providers.airwallex.webhooks import is_delivery as is_airwallex_delivery
 from app.integrations.providers.airwallex.webhooks import trigger_event as airwallex_trigger_event
 from app.integrations.providers.airwallex.webhooks import verify_signature as verify_airwallex_signature
+from app.integrations.providers.learnworlds.webhooks import SIGNATURE_FIELD as LEARNWORLDS_SIGNATURE_FIELD
+from app.integrations.providers.learnworlds.webhooks import SIGNATURE_HEADER as LEARNWORLDS_SIGNATURE_HEADER
+from app.integrations.providers.learnworlds.webhooks import is_delivery as is_learnworlds_delivery
+from app.integrations.providers.learnworlds.webhooks import refused_deliveries as learnworlds_refused_deliveries
+from app.integrations.providers.learnworlds.webhooks import signature_matches as learnworlds_signature_matches
+from app.integrations.providers.learnworlds.webhooks import trigger_event as learnworlds_trigger_event
 from app.integrations.providers.rydoo.webhooks import TOKEN_FIELD as RYDOO_TOKEN_FIELD
 from app.integrations.providers.rydoo.webhooks import TOKEN_PARAM as RYDOO_TOKEN_PARAM
 from app.integrations.providers.rydoo.webhooks import is_delivery as is_rydoo_delivery
@@ -208,6 +216,14 @@ from app.integrations.providers.rydoo.webhooks import trigger_event as rydoo_tri
 from app.integrations.providers.spendesk.webhooks import SIGNATURE_HEADER as SPENDESK_SIGNATURE_HEADER
 from app.integrations.providers.spendesk.webhooks import event_key as spendesk_event_key
 from app.integrations.providers.spendesk.webhooks import verify_signature as verify_spendesk_signature
+from app.integrations.providers.wiz_webhooks import TOKEN_HEADER as WIZ_TOKEN_HEADER
+from app.integrations.providers.wiz_webhooks import event_key as wiz_event_key
+from app.integrations.providers.wiz_webhooks import is_wiz_delivery
+from app.integrations.providers.workramp.webhooks import TOKEN_FIELD as WORKRAMP_TOKEN_FIELD
+from app.integrations.providers.workramp.webhooks import TOKEN_PARAM as WORKRAMP_TOKEN_PARAM
+from app.integrations.providers.workramp.webhooks import is_delivery as is_workramp_delivery
+from app.integrations.providers.workramp.webhooks import token_matches as workramp_token_matches
+from app.integrations.providers.workramp.webhooks import trigger_event as workramp_trigger_event
 from app.models.agent import Agent
 from app.models.assignment import (
     Assignment,
@@ -2235,12 +2251,29 @@ def _extract_event_key(request: Request, payload: dict) -> str:
     if is_rydoo_delivery(payload):
         return rydoo_trigger_event(payload["eventType"])
 
+    # WorkRamp: ``eventType`` (assignmentCompleted.guide), ``timestamp`` and
+    # ``user``; the trigger key is workramp_ and its snake form
+    # (workramp_assignment_completed_guide).
+    if is_workramp_delivery(payload):
+        return workramp_trigger_event(payload["eventType"])
+
+    # LearnWorlds: ``type`` (enrolledFreeCourse), ``school_id`` and ``data``,
+    # signed with the school's pre-shared header; the trigger key is
+    # learnworlds_ and its snake form (learnworlds_enrolled_free_course).
+    if request.headers.get(LEARNWORLDS_SIGNATURE_HEADER) and is_learnworlds_delivery(payload):
+        return learnworlds_trigger_event(payload["type"])
+
     # Spendesk: ``event.entity`` and ``event.eventType`` name the event
     # (payables + created -> payables_created), signed per delivery.
     if request.headers.get(SPENDESK_SIGNATURE_HEADER):
         spendesk_key = spendesk_event_key(payload)
         if spendesk_key:
             return spendesk_key
+
+    # Wiz Automation Rule (#3925): the token header and a Wiz object; the key is
+    # wiz_<object>_<trigger> (wiz_issue_created, wiz_vulnerability_finding_resolved).
+    if is_wiz_delivery(request.headers, payload):
+        return wiz_event_key(payload)
 
     # Generic / OpenCTI
     return payload.get("type", payload.get("action", "unknown"))
@@ -2275,8 +2308,14 @@ def _generic_webhook_event_key(payload: object, request: Request) -> object:
         return airwallex_trigger_event(payload["name"])
     if is_rydoo_delivery(payload):
         return rydoo_trigger_event(payload["eventType"])
+    if is_workramp_delivery(payload):
+        return workramp_trigger_event(payload["eventType"])
+    if request.headers.get(LEARNWORLDS_SIGNATURE_HEADER) and is_learnworlds_delivery(payload):
+        return learnworlds_trigger_event(payload["type"])
     if request.headers.get(SPENDESK_SIGNATURE_HEADER) and spendesk_event_key(payload):
         return spendesk_event_key(payload)
+    if is_wiz_delivery(request.headers, payload):
+        return wiz_event_key(payload)  # type: ignore[arg-type]
     gh_action = payload.get("action", "") if isinstance(payload, dict) else ""
     gh_event = request.headers.get("X-GitHub-Event", "")
     return f"{gh_event}.{gh_action}" if gh_event else gh_action
@@ -2618,6 +2657,7 @@ def _verify_signature(
     spendesk_sig = request.headers.get(SPENDESK_SIGNATURE_HEADER, "")
     opencti_token = request.headers.get("X-OpenCTI-Token", "")
     openaev_token = request.headers.get(_OPENAEV_HEADER, "")
+    wiz_token = request.headers.get(WIZ_TOKEN_HEADER, "")
 
     # HubSpot signatures (any version present → use the dedicated verifier)
     hs_sig = (
@@ -2674,6 +2714,11 @@ def _verify_signature(
             raise HTTPException(
                 status_code=401, detail="Invalid OpenAEV webhook token"
             )
+    elif wiz_token:
+        # A Wiz Automation Rule webhook sends the integration's webhook_secret
+        # as a custom header the administrator adds (#3925).
+        if not timing_safe_header_eq(wiz_token, secret):
+            raise HTTPException(status_code=401, detail="Invalid Wiz webhook token")
     else:
         generic_sig = request.headers.get("X-Signature", "")
         if generic_sig:
@@ -2887,8 +2932,9 @@ _OPENAEV_HEADER = "X-OpenAEV-Token"
 
 # Request headers that carry credentials or replayable authentication
 # material and therefore must never be persisted in a run's trigger payload:
-# ``X-Webhook-Token`` / ``X-Webhook-Secret`` / ``X-OpenCTI-Token`` are the raw
-# webhook secret itself, ``Authorization`` / ``Cookie`` / API-key headers are
+# ``X-Webhook-Token`` / ``X-Webhook-Secret`` / ``X-OpenCTI-Token`` /
+# ``X-OpenAEV-Token`` / ``X-Wiz-Webhook-Token`` are the raw webhook secret
+# itself, ``Authorization`` / ``Cookie`` / API-key headers are
 # bearer credentials (``Authorization: Bearer <secret>`` is an accepted
 # static-token scheme, so it carries the live secret too), and HMAC signature
 # headers would let anyone who can read the stored run replay the same body
@@ -2898,7 +2944,7 @@ _OPENAEV_HEADER = "X-OpenAEV-Token"
 # LinkedIn, Perk, and HubSpot v1/v2 signatures are body-bound HMACs with no
 # timestamp component, so a persisted value stays replayable indefinitely.
 _SENSITIVE_WEBHOOK_HEADERS: frozenset[str] = frozenset(
-    {header.lower() for header in (*_STATIC_TOKEN_HEADERS, _OPENCTI_HEADER, _OPENAEV_HEADER)}
+    {header.lower() for header in (*_STATIC_TOKEN_HEADERS, _OPENCTI_HEADER, _OPENAEV_HEADER, WIZ_TOKEN_HEADER)}
     | {
         "authorization",
         "proxy-authorization",
@@ -4010,6 +4056,28 @@ def _verify_rydoo_webhook_token(extra_config_enc: str | None, request: Request, 
         raise HTTPException(status_code=401, detail="Missing or invalid Rydoo webhook token")
 
 
+def _verify_workramp_webhook_token(extra_config_enc: str | None, request: Request, *, context: str) -> None:
+    """Refuse (401) a WorkRamp delivery that does not carry the integration's webhook token.
+
+    WorkRamp neither signs its webhook deliveries nor sets a custom header, so
+    the subscription URL carries the integration's ``webhook_token`` as
+    ``?token=`` (``X-Webhook-Token`` is accepted too). No token configured
+    refuses every delivery: the integration URL is never left open.
+    """
+    extra = _read_webhook_config(extra_config_enc, context=context) if extra_config_enc else {}
+    configured = _usable_secret(
+        extra.get(WORKRAMP_TOKEN_FIELD), refusal="Missing or invalid WorkRamp webhook token", context=context
+    )
+    if not configured:
+        logger.warning("WorkRamp webhook delivery refused (%s): no webhook token configured", context)
+        raise HTTPException(status_code=401, detail="Missing or invalid WorkRamp webhook token")
+    presented = str(request.query_params.get(WORKRAMP_TOKEN_PARAM) or "") or request.headers.get(
+        _STATIC_TOKEN_HEADERS[0], ""
+    )
+    if not workramp_token_matches(presented, configured):
+        raise HTTPException(status_code=401, detail="Missing or invalid WorkRamp webhook token")
+
+
 async def _store_notion_verification_token(integration_id: str, token: str) -> bool:
     """Keep a Notion handshake's token on the integration when none is stored; ``True`` when kept."""
     from app.core.security import encrypt_value
@@ -4026,6 +4094,33 @@ async def _store_notion_verification_token(integration_id: str, token: str) -> b
         integration.extra_config_enc = encrypt_value(json.dumps(extra))
         await db.commit()
     return True
+
+
+def _verify_learnworlds_signature(extra_config_enc: str | None, request: Request, *, context: str) -> None:
+    """Refuse (401) a LearnWorlds delivery that does not carry the school's webhook signature.
+
+    LearnWorlds sends ``Learnworlds-Webhook-Signature: v1=<signature>``, the
+    pre-shared value of Settings > Developers > Webhooks, which the admin pastes
+    in the integration's ``webhook_signature_secret``. No signature configured
+    refuses every delivery: the integration URL is never left open. Every
+    refusal is counted (``learnworlds_webhook_refused_total``) by reason.
+    """
+    refusal = "Missing or invalid LearnWorlds webhook signature"
+    extra = _read_webhook_config(extra_config_enc, context=context) if extra_config_enc else {}
+    try:
+        configured = _usable_secret(extra.get(LEARNWORLDS_SIGNATURE_FIELD), refusal=refusal, context=context)
+    except HTTPException:
+        learnworlds_refused_deliveries.labels(reason="unusable_secret").inc()
+        raise
+    if not configured:
+        learnworlds_refused_deliveries.labels(reason="not_configured").inc()
+        logger.warning("LearnWorlds webhook delivery refused (%s): no webhook signature configured", context)
+        raise HTTPException(status_code=401, detail=refusal)
+    presented = request.headers.get(LEARNWORLDS_SIGNATURE_HEADER, "")
+    if not learnworlds_signature_matches(presented, configured):
+        learnworlds_refused_deliveries.labels(reason="missing" if not presented else "mismatch").inc()
+        logger.warning("LearnWorlds webhook delivery refused (%s): missing or invalid signature", context)
+        raise HTTPException(status_code=401, detail=refusal)
 
 
 async def _handle_notion_webhook(
@@ -4210,6 +4305,14 @@ async def receive_integration_webhook(integration_id: str, request: Request) -> 
         # Rydoo expense webhook: unsigned, so the integration's webhook token
         # in the URL gates it before the dedup cache; refused without one.
         _verify_rydoo_webhook_token(integ_pre.extra_config_enc, request, context=f"integration={integration_id}")
+    if integ_pre and integ_pre.provider == "workramp":
+        # WorkRamp webhook: unsigned, so the integration's webhook token in the
+        # URL gates it before the dedup cache; refused without one.
+        _verify_workramp_webhook_token(integ_pre.extra_config_enc, request, context=f"integration={integration_id}")
+    if integ_pre and integ_pre.provider == "learnworlds":
+        # LearnWorlds webhook: the school's pre-shared signature header gates it
+        # before the dedup cache; refused (and counted) without one.
+        _verify_learnworlds_signature(integ_pre.extra_config_enc, request, context=f"integration={integration_id}")
     if integ_pre and integ_pre.extra_config_enc:
         # HubSpot signs every delivery with the app client secret, so the
         # signature must be verified for the configured provider regardless of
@@ -4970,6 +5073,12 @@ async def receive_assignment_webhook(
                 .where(Integration.id == integration_id)
             )
         ).scalar_one_or_none()
+    if integ_pre and integ_pre.provider == "learnworlds":
+        # LearnWorlds: the school's pre-shared signature header gates the
+        # per-assignment URL too, refused (and counted) without one.
+        _verify_learnworlds_signature(
+            integ_pre.extra_config_enc, request, context=f"integration={integration_id} assignment={assignment_id}"
+        )
     if integ_pre and integ_pre.extra_config_enc:
         # HubSpot signs every delivery with the app client secret, so verify
         # for the configured provider regardless of payload shape (a non-list

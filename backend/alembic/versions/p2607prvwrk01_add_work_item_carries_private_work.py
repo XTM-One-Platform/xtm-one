@@ -14,7 +14,7 @@ run resumes and a re-run is a no-op. Fresh installs run ``create_all`` +
 ``stamp head``: the body never executes there and nothing is to backfill.
 
 Revision ID: p2607prvwrk01
-Revises: z3610mcat01
+Revises: r4093roles01
 Create Date: 2026-12-03 09:00:00.000000
 """
 
@@ -29,7 +29,7 @@ revision: str = "p2607prvwrk01"
 # NOT a constant: must always be the base branch's CURRENT head, re-pointed
 # whenever it gains a migration (backend/AGENTS.md > "Database migrations
 # (safety)", rule 1).
-down_revision: str | Sequence[str] | None = "z3610mcat01"
+down_revision: str | Sequence[str] | None = "r4093roles01"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

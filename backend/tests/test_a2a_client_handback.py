@@ -250,6 +250,57 @@ class TestRunningOutOfClockIsNotAPartnerGoingQuiet:
         assert "submitted=True," in window
 
 
+class TestWorkFinishingAtTheEndOfTheGraceIsAnswered:
+    """The grace is a wait for the partner, and its last second counts.
+
+    The loop slept to the end of the grace and gave up without reading, so
+    the grace was in effect only as long as the last read before it: work
+    that finished between that read and the deadline was handed back, and
+    cost the caller a second turn it fitted in. E2E a2a 06-wait-cancel,
+    'work that finishes inside the grace', run 47429483613.
+    """
+
+    class _FinishesAt:
+        """A partner whose task is terminal from ``at`` on, on the poll clock."""
+
+        def __init__(self, clock: PollClock, at: float) -> None:
+            self.clock, self.at, self.reads = clock, at, []
+
+        async def fetch(self, _client, task_id):
+            self.reads.append(self.clock.now)
+            state = "completed" if self.clock.now >= self.at else "working"
+            return delegation._Answer(task={"id": task_id, "status": {"state": state}})
+
+    async def test_work_done_just_before_the_grace_ends_is_read(self, monkeypatch):
+        clock = PollClock()
+        monkeypatch.setattr(delegation, "asyncio", clock)
+        # Reads at 0 and 2; the partner finishes at 2.5, inside a 3 s grace.
+        wire = self._FinishesAt(clock, at=2.5)
+        payload = await delegation._poll_to_outcome(
+            None, wire, task_id="t-quick", deadline=20.0, grace=3.0, submitted=True
+        )
+        assert payload["status"]["state"] == "completed"
+        assert wire.reads == [0.0, 2.0, 3.0]
+
+    async def test_work_still_running_at_the_end_is_handed_back_after_one_read(self, monkeypatch):
+        clock = PollClock()
+        monkeypatch.setattr(delegation, "asyncio", clock)
+        wire = self._FinishesAt(clock, at=10.0)
+        with pytest.raises(delegation.PartnerStillRunningError):
+            await delegation._poll_to_outcome(None, wire, task_id="t-slow", deadline=20.0, grace=3.0, submitted=True)
+        # The grace, then exactly one read at its end: never a read past it.
+        assert wire.reads == [0.0, 2.0, 3.0]
+        assert clock.now == pytest.approx(3.0)
+
+    async def test_without_a_grace_the_ceiling_stays_a_hard_bound(self, monkeypatch):
+        clock = PollClock()
+        monkeypatch.setattr(delegation, "asyncio", clock)
+        wire = self._FinishesAt(clock, at=10.0)
+        with pytest.raises(delegation.PartnerStillRunningError):
+            await delegation._poll_to_outcome(None, wire, task_id="t-slow", deadline=3.0, submitted=True)
+        assert max(wire.reads) < 3.0
+
+
 @pytest.mark.usefixtures("poll_clock")
 class TestCollecting:
     async def test_a_finished_task_returns_its_result(self, monkeypatch):

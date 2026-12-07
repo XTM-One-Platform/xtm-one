@@ -40,6 +40,7 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     String,
@@ -74,7 +75,8 @@ OPEN_STATES: tuple[str, ...] = ("new", "analyzing", "waiting_decision", "remedia
 CLOSED_STATES: tuple[str, ...] = ("mitigated_watching", "resolved", "accepted_risk")
 #: The two statuses of the first case model, kept only to read old history events.
 LEGACY_STATES: dict[str, str] = {"needs_attention": "new", "in_progress": "remediating"}
-#: What the fix is. The last six are the fixes of the paths that carry no CVE (#857).
+#: What the fix is. ``close_exposure`` to ``restore_coverage`` are the fixes of the paths that carry no CVE (#857);
+#: ``migrate_cryptography`` moves an asset off quantum-vulnerable cryptography, closed on a retest (#3824).
 REMEDIATION_KINDS: tuple[str, ...] = (
     "upgrade",
     "patch",
@@ -87,6 +89,7 @@ REMEDIATION_KINDS: tuple[str, ...] = (
     "restore_control",
     "supplier_action",
     "restore_coverage",
+    "migrate_cryptography",
 )
 CASE_PRIORITIES: tuple[str, ...] = ("critical", "high", "medium", "low")
 #: ``signal``: a CTEM signal attached to the case (``external_id`` is its id).
@@ -94,6 +97,8 @@ ISSUE_SOURCES: tuple[str, ...] = ("opencti", "openaev", "signal")
 #: How a resolved case was closed. ``dismissed``: a person answered a gate "reject and close" (#2252).
 #: ``not_relevant``: an agent closed it as out of scope (#2675). ``closed_by_decision``: resolved with
 #: no kind given and no passing validation, the default (#2675): a resolved case never has none.
+#: ``closed_at_source``: the source recompute closed it, every member closed at source (#3979).
+#: ``retired``: every member was retired by a source re-key, nothing left to act on (#3979).
 RESOLUTION_KINDS: tuple[str, ...] = (
     "not_exposed",
     "mitigated",
@@ -102,6 +107,8 @@ RESOLUTION_KINDS: tuple[str, ...] = (
     "dismissed",
     "not_relevant",
     "closed_by_decision",
+    "closed_at_source",
+    "retired",
 )
 #: The kind of a case resolved with none given and no passing validation reference (#2675).
 DEFAULT_RESOLUTION_KIND = "closed_by_decision"
@@ -144,8 +151,10 @@ class CtemCase(Base):
     #: ``None`` when the data names the product but no fixed version.
     fixed_version: Mapped[str | None] = mapped_column(String(100), nullable=True)
     #: ``{platform: version}`` when the remediation names the fix of each platform (#1572), else ``{}``:
-    #: each asset is then compared with the fix of its own platform (``ctem_case_versions``).
-    fixed_versions: Mapped[dict[str, str]] = mapped_column(JSON, nullable=False, default=dict)
+    #: each asset is then compared with the fix of its own platform (``ctem_case_versions``). A CVE case
+    #: holds ``{product: version}`` (#2883), or ``{product: [version, ...]}`` for a product fixed on
+    #: several release lines (#3954); a value stored as a string stays readable as is.
+    fixed_versions: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     #: Every remediation key mapped to this case (several after a manual merge).
     keys: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
     #: ``source:external_id`` of the issues a manual split or a manual case owns.
@@ -160,6 +169,10 @@ class CtemCase(Base):
     owner_group_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("groups.id", ondelete="SET NULL"), nullable=True
     )
+    #: What the owner routing last saw (``ctem_case_owner.routed_mark``): the routing version, and for a case
+    #: routed to a fallback the fingerprint of its organization's owner texts. The sweep routes the case again
+    #: only when the mark no longer matches; ``None`` before the first routing.
+    owner_routed: Mapped[str | None] = mapped_column(String(40), nullable=True)
     due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     accepted_reason: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     accepted_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -168,6 +181,10 @@ class CtemCase(Base):
     trigger_path: Mapped[str] = mapped_column(String(30), nullable=False, default="new_vulnerability")
     #: OpenCRQ risk scenario ids the scope gate found holding the subject.
     risk_scenario_ids: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    #: The expected loss OpenCRQ returned once the owner confirmed the data context (#3879),
+    #: in ``risk_currency``; orders the post-quantum cases. NULL: not priced.
+    risk_expected_loss: Mapped[float | None] = mapped_column(Float, nullable=True)
+    risk_currency: Mapped[str | None] = mapped_column(String(3), nullable=True)
     severity: Mapped[str | None] = mapped_column(String(2), nullable=True)
     sla_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     #: Set once, when the SLA was first found breached (the escalation is raised once).

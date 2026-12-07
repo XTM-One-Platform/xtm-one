@@ -4502,6 +4502,43 @@ def apply_run_usage_accounting(
         )
 
 
+async def _reprompt_run_for_schema(
+    loop_kwargs: dict[str, Any],
+    usage_out: list[tuple[dict[str, Any], str | None]],
+    corrective: str,
+    answer: str,
+) -> str | None:
+    """The one corrective call of a run answer off its output schema (#3811).
+
+    The run's model, with no tools, sees the run's messages, its own answer and
+    the error list, and answers again (the chat turn's ``_reprompt_for_schema``,
+    #2765). The call's usage goes in *usage_out* for the run to count.
+    """
+    from app.llm.base import ChatMessage
+    from app.tools.agent_loop import _resolve_effective_max_tokens
+
+    llm = loop_kwargs["llm"]
+    model = loop_kwargs.get("model")
+    extra: dict[str, Any] = {}
+    if loop_kwargs.get("structured_output"):
+        extra["structured_output"] = loop_kwargs["structured_output"]
+    retry = await llm.chat(
+        messages=[
+            *loop_kwargs["messages"],
+            ChatMessage(role="assistant", content=answer),
+            ChatMessage(role="user", content=corrective),
+        ],
+        tools=None,
+        model=model,
+        temperature=loop_kwargs.get("temperature", 0.7),
+        max_tokens=loop_kwargs.get("max_tokens") or _resolve_effective_max_tokens(llm, model),
+        **extra,
+    )
+    if retry.usage:
+        usage_out.append((retry.usage, retry.model))
+    return retry.content or None
+
+
 # ── Seeded-automation agentic-quota exemption ───────────────────────────────
 # Built-in CTEM agents (the five stage analysts + the exposure briefing analyst)
 # run a per-user WEEKLY schedule that fans out to every active user. Metering
@@ -5486,6 +5523,13 @@ async def execute_assignment_run(
         # from before an assignment always carried its owner) is metered too,
         # against the platform-wide tiers alone.
         effective_user_id = _acting_identity(run.user_id, agent)
+        # The agentic charge of the run goes to the agent's owner when the
+        # agent is shared with the person it acts for (#4093,
+        # ``quota.quota_payer``); every charge, record and credit below names
+        # that payer, the run itself still acts as ``effective_user_id``.
+        from app.services.quota import quota_payer
+
+        quota_user_id = quota_payer(agent, effective_user_id)
         # Every AI call of the run is for that person, those with no user of
         # their own included (memory, compaction, embeddings): their LLM
         # provider exclusions hold. The adapter scopes the binding.
@@ -5557,17 +5601,17 @@ async def execute_assignment_run(
                     outage = await quota_store_outage()
                     if outage is not None:
                         raise outage
-                await check_agentic_quota(db, effective_user_id)
+                await check_agentic_quota(db, quota_user_id)
                 charging = True
                 await increment_agentic_usage(
-                    effective_user_id,
+                    quota_user_id,
                     db=db,
                     agent_id=agent.id,
                 )
                 _quota_trace_meta = {
                     "quota_actions_consumed": 1,
                     "quota_reason": (
-                        "charged" if effective_user_id else "charged_no_account"
+                        "charged" if quota_user_id else "charged_no_account"
                     ),
                 }
                 # Record the charge DURABLY, on the run itself. The failure
@@ -5692,7 +5736,7 @@ async def execute_assignment_run(
             run,
             charge_id=charge_id,
             attempt=attempt,
-            user_id=effective_user_id,
+            user_id=quota_user_id,
             expected=replaceable_charge,
             epoch=charge_epoch,
         ):
@@ -5704,7 +5748,7 @@ async def execute_assignment_run(
                 run_id,
             )
             try:
-                await refund_agentic_usage(effective_user_id, db=db, agent_id=agent.id)
+                await refund_agentic_usage(quota_user_id, db=db, agent_id=agent.id)
             except Exception:
                 logger.warning(
                     "Assignment run %s: could not give back the charge of a "
@@ -6425,7 +6469,7 @@ async def execute_assignment_run(
                     # use the run's charged/owning user so those dispatches
                     # stay metered instead of silently bypassing the check.
                     quota_user_id=(
-                        str(effective_user_id) if effective_user_id else None
+                        str(quota_user_id) if quota_user_id else None
                     ),
                     assignment_run_id=str(run.id),
                 )
@@ -6486,6 +6530,12 @@ async def execute_assignment_run(
             # this one delegates to inherit (the OpenCTI draft the run works in,
             # #2688); its consults, transfers and background tasks forward it.
             _run_scope_headers: dict[str, str] = {}
+            # A resumed run starts in the write context its lost attempt was in
+            # (the OpenCTI draft, #4036), restored before its tools are built.
+            if _run_replay is not None and _run_replay.run_scope:
+                from app.integrations.base import restore_run_scope
+
+                restore_run_scope(_run_scope_headers, _run_replay.run_scope)
             if effective_bindings:
                 try:
                     from app.services.assignment_helpers import resolve_hitl
@@ -6927,7 +6977,7 @@ async def execute_assignment_run(
                     # See the matching comment on the load_custom_tools call
                     # above — company-managed runs still need the combined
                     # quota check charged to the run's owning user.
-                    quota_user_id=str(effective_user_id) if effective_user_id else "",
+                    quota_user_id=str(quota_user_id) if quota_user_id else "",
                     assignment_run_id=str(run.id),
                     image_sink=code_images,
                 )
@@ -6970,6 +7020,7 @@ async def execute_assignment_run(
                     db,
                     effective_user_id,
                     conversation_id=None,
+                    quota_user_id=str(quota_user_id) if quota_user_id else None,
                 )
                 composite.add_tools(di_defs, di_exec)
 
@@ -9019,6 +9070,8 @@ async def execute_assignment_run(
                     user_id=effective_user_id,
                 )
                 loop_kwargs["on_checkpoint"] = _run_checkpoint.offer
+                # Every snapshot keeps the run's write contexts, for its resume (#4036).
+                _run_checkpoint.run_scope = _run_scope_headers
                 # The run's own build and narrowing, replayed by the loop when a
                 # tool of the run changes an integration it is bound to (#1874).
                 if loop_kwargs["executor"] is not None and _rebuild_integration_tools is not None:
@@ -9512,15 +9565,17 @@ async def execute_assignment_run(
             # ── Link output files to the assignment run ──────────────
             await _link_run_output_files(db, run, file_context, trigger_file_ids)
 
-            # ── Structured output validation (SAP) ─────────────────────
-            # ``emit_repaired_json`` re-serializes the repaired
-            # payload as soon as it parses (schema validation errors are
-            # log-only) and returns None on parse failure or root-type
-            # mismatch, in which case ``result_summary`` keeps whatever
-            # ``select_best_result_summary`` selected above.  A payload the
-            # per-run budget cut short is kept as it came, ending
-            # with the budget message: repairing it would re-serialize a
-            # partial payload as a complete one.
+            # ── Structured output contract (SAP, #3811) ────────────────
+            # The same contract as a chat turn: the answer is repaired, a
+            # payload off its schema or rebuilt by a lossy repair (#3376) gets
+            # one corrective re-prompt of the run's model (no tools), and an
+            # answer still off it ends the run partial (schema_violation /
+            # output_invalid) with its errors, never a clean completion. A
+            # payload only a lossy repair produced is not published:
+            # ``result_summary`` keeps what ``select_best_result_summary``
+            # selected above. A payload the per-run budget cut short is kept as
+            # it came, ending with the budget message: repairing it would
+            # re-serialize a partial payload as a complete one.
             from app.tools.agent_loop import answer_cut_by_budget
 
             _repaired_json: str | None = None
@@ -9530,19 +9585,40 @@ async def execute_assignment_run(
                 and loop_result.content
                 and not answer_cut_by_budget(loop_result)
             ):
-                from app.services.structured_output import (
-                    emit_repaired_json_in_thread,
-                )
+                from app.services.structured_output import deliver_run_json_answer
 
-                # In a thread: repairing a large answer is CPU-bound and would
-                # block the worker's event loop (and its health probe).
-                _repaired_json = await emit_repaired_json_in_thread(
+                _reprompt_usage: list[tuple[dict[str, Any], str | None]] = []
+                _schema_reprompt = None
+                if not (cancel_event is not None and cancel_event.is_set()):
+                    _schema_reprompt = functools.partial(_reprompt_run_for_schema, loop_kwargs, _reprompt_usage)
+                # The repair runs in a thread: it is CPU-bound and would block
+                # the worker's event loop (and its health probe).
+                _run_json = await deliver_run_json_answer(
                     loop_result.content,
                     agent.output_schema,
                     log_context=f"assignment {assignment.id}",
+                    reprompt=_schema_reprompt,
                 )
+                if _reprompt_usage:
+                    from app.tools.agent_loop import add_call_usage
+
+                    for _usage, _served in _reprompt_usage:
+                        loop_result.usage = add_call_usage(
+                            loop_result.usage, _usage, run_model=loop_result.model, served_model=_served
+                        )
+                    apply_run_usage_accounting(run, loop_result.usage, wf_trace_ctx)
+                if _run_json.stop_reason and run.stop_reason is None:
+                    run.stop_reason = _run_json.stop_reason
+                if _run_json.error:
+                    run.error = _run_json.error
+                _repaired_json = _run_json.payload
                 if _repaired_json is not None:
                     run.result_summary = _repaired_json
+                    # A case link the schema marks is built from the run's own case
+                    # reads, never taken from the model (#3784).
+                    from app.services.builtin_tools.ctem_cases import ground_case_links
+
+                    run.result_summary = ground_case_links(run.result_summary, agent.output_schema, messages)
 
             # ── Platform URL guard: validate / auto-correct deep links ─
             # Deterministic post-processing on the deliverable
@@ -10139,7 +10215,7 @@ async def execute_assignment_run(
                 _pool_report: dict = {}
                 if _free_credit:
                     _refunded = await refund_agentic_usage_for_provider_outage(
-                        effective_user_id,
+                        quota_user_id,
                         agent.id,
                         db=db,
                         reason=f"assignment run {run_id}",
@@ -10147,7 +10223,7 @@ async def execute_assignment_run(
                     )
                 else:
                     _refunded = await refund_agentic_usage_for_failure(
-                        effective_user_id,
+                        quota_user_id,
                         agent.id,
                         db=db,
                         reason=f"assignment run {run_id}",
@@ -11785,8 +11861,10 @@ async def _drop_delivery_over_quota(
         or getattr(assignment, "user_id", None)
         or getattr(agent, "user_id", None)
     )
+    from app.services.quota import quota_payer
+
     try:
-        await check_agentic_quota(db, user_id)
+        await check_agentic_quota(db, quota_payer(agent, user_id))
         return False
     except QuotaExceededError as qe:
         error = str(qe)

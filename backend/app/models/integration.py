@@ -109,6 +109,13 @@ class Integration(Base):
     # Built-in integrations are seeded by the platform and cannot be edited or deleted.
     is_builtin: Mapped[bool] = mapped_column(Boolean, default=False)
 
+    # Declared by the deployment configuration (XTM_INTEGRATIONS, #3943):
+    # ``declared`` while the source lists it, ``removed`` once the source no
+    # longer does (kept, never deleted, so nothing an agent binds disappears);
+    # NULL for an integration created by a person, which the loader never
+    # touches. A declared row is read-only on the page and through the API.
+    declared_source: Mapped[str | None] = mapped_column(String(20), nullable=True)
+
     # Group sharing: list of Group UUIDs this entity is shared with.
     # Members of these groups can see (but not edit) the entity.
     shared_group_ids: Mapped[list | None] = mapped_column(

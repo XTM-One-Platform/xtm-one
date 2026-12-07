@@ -360,8 +360,11 @@ def test_the_callback_hands_an_implicit_redirect_to_the_frontend():
         resp = client.get("/api/oauth/callback", follow_redirects=False)
         assert resp.status_code in (302, 307)
         assert resp.headers["location"] == f"{settings.frontend_url or settings.base_url}/oauth/implicit"
-        # A query without a code is still refused, as before.
-        assert client.get("/api/oauth/callback?error=access_denied", follow_redirects=False).status_code == 400
+        # A refusal in the query is not an implicit redirect: it goes back to the app.
+        refused = client.get("/api/oauth/callback?error=access_denied", follow_redirects=False)
+        assert refused.headers["location"].endswith("/integrations?error=authorization_denied")
+        # A query with neither a code nor an error is still refused.
+        assert client.get("/api/oauth/callback?foo=bar", follow_redirects=False).status_code == 400
 
 
 def test_the_code_flow_keeps_pkce(api, redis):

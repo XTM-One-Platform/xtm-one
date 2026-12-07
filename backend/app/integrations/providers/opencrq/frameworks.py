@@ -80,6 +80,14 @@ def _fmt_organization(o: dict) -> str:
     def _value(v: object) -> str:
         return "not set" if v is None or v == "" else _one_line(v, 300)
 
+    def _countries() -> str:
+        # An OpenCRQ older than the multi-country scope returns one `country` and no `countries`.
+        countries = o.get("countries")
+        if not isinstance(countries, list):
+            return _named(o.get("country"), o.get("countryId"))
+        named = [_named(c, c.get("id")) for c in countries if isinstance(c, dict)]
+        return ", ".join(named) if named else "not set"
+
     times = (o.get("reactionTimeMin"), o.get("reactionTimeLikely"), o.get("reactionTimeMax"))
     reaction = (
         "not set"
@@ -93,7 +101,7 @@ def _fmt_organization(o: dict) -> str:
         f"Description: {_value(o.get('description'))}",
         f"Legal entity name: {_value(o.get('legalEntityName'))}",
         f"Sector: {_named(o.get('sector'), o.get('sectorId'))}",
-        f"Country: {_named(o.get('country'), o.get('countryId'))}",
+        f"Countries: {_countries()}",
         f"Domain: {_value(o.get('domain'))}",
         f"Revenue band: {_value(o.get('revenueBand'))}",
         f"Employee count: {_value(o.get('employeeCount'))}",
@@ -1006,7 +1014,7 @@ def register(
         ToolDefinition(
             name="get_opencrq_organization",
             description=(
-                "Read one OpenCRQ organization's stored fields: sector, country, "
+                "Read one OpenCRQ organization's stored fields: sector, countries, "
                 "domain, revenue band, employee count, estate mode, reaction "
                 "times, mapped asset count. Read-only; verifies an update."
             ),

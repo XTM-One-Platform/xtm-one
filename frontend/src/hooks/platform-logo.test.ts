@@ -18,7 +18,7 @@ describe("platformLogoUrl", () => {
   it.each([
     ["the bundled logo, dark", bundled, "dark", "/xtp-one.svg"],
     ["the bundled logo, light", bundled, "light", "/xtp-one-light.svg"],
-    ["Copilot's bundled logo, light", { ...bundled, platform_mode: "copilot", platform_logo: "/filigran-copilot.svg", platform_logo_light: "/filigran-copilot-light.svg" }, "light", "/filigran-copilot-light.svg"],
+    ["Copilot's bundled logo, light", { ...bundled, platform_mode: "copilot", platform_logo: "/filigran-xtm-one.svg", platform_logo_light: "/filigran-xtm-one-light.svg" }, "light", "/filigran-xtm-one-light.svg"],
     ["an uploaded logo, dark", { ...bundled, platform_logo: "/api/v1/platform/branding/asset/logo", platform_logo_hash: "abc", platform_logo_light: null }, "dark", "/api/v1/platform/branding/asset/logo?v=abc"],
     ["an uploaded logo, light", { ...bundled, platform_logo: "/api/v1/platform/branding/asset/logo", platform_logo_hash: "abc", platform_logo_light: null }, "light", "/api/v1/platform/branding/asset/logo?v=abc"],
     ["a logo URL, light", { ...bundled, platform_logo: "https://cdn.example.com/logo.png", platform_logo_light: null }, "light", "https://cdn.example.com/logo.png"],

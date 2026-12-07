@@ -393,11 +393,24 @@ def register(
         description: str | None = None,
         primary_asset_ids: list[str] | None = None,
         owner_id: str | None = None,
+        sensitivity_lifetime_years: float | None = None,
+        decryption_horizon_years: float | None = None,
         tenant_id: str = "",
     ) -> str:
         if not risk_scenario_id:
             return "risk_scenario_id is required."
         payload: dict = {"id": risk_scenario_id}
+        # Harvest now, decrypt later inputs (OpenCRQ #500): 0 to 100 years, sent only when given.
+        for label, years in (
+            ("sensitivity_lifetime_years", sensitivity_lifetime_years),
+            ("decryption_horizon_years", decryption_horizon_years),
+        ):
+            if years is not None and not 0 <= float(years) <= 100:
+                return f"{label} must be between 0 and 100 years."
+        if sensitivity_lifetime_years is not None:
+            payload["sensitivityLifetimeYears"] = float(sensitivity_lifetime_years)
+        if decryption_horizon_years is not None:
+            payload["decryptionHorizonYears"] = float(decryption_horizon_years)
         if name:
             payload["name"] = name
         if description is not None:
@@ -1052,6 +1065,14 @@ def register(
                     "primary_asset_ids": {
                         "type": "array",
                         "items": {"type": "string"},
+                    },
+                    "sensitivity_lifetime_years": {
+                        "type": "number",
+                        "description": "Harvest now, decrypt later: years the data stays sensitive (0-100).",
+                    },
+                    "decryption_horizon_years": {
+                        "type": "number",
+                        "description": "Harvest now, decrypt later: years until decryption is feasible (0-100).",
                     },
                     "owner_id": {
                         "type": "string",

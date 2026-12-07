@@ -1154,14 +1154,14 @@ async def a2a_jsonrpc(
         # fail-open like the platform default, because the executor's own
         # metering (which also catches an exhaustion racing this gate) is
         # the layer that actually charges.
-        from app.services.quota import QuotaExceededError, check_agentic_quota
+        from app.services.quota import QuotaExceededError, check_agentic_quota, quota_payer
 
         existing = await task_svc.find_existing_task(
             db, client_id, message_id
         )
         if existing is None:
             try:
-                await check_agentic_quota(db, exposure.run_as_user_id)
+                await check_agentic_quota(db, quota_payer(agent, exposure.run_as_user_id))
             except QuotaExceededError as exc:
                 a2a_metrics.record_refusal("quota_exhausted")
                 await log_audit(
