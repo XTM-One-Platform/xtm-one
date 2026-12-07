@@ -749,6 +749,9 @@ def _needs_scores(profile: Any, facts: gate.SignalFacts) -> list[str]:
         return []
     if gate.scores_in_evidence(facts.evidence):
         return []
+    if facts.trigger_path in gate.VULNERABILITY_PATHS:
+        # #4125: a dependency alert's advisory CVE (``cve_id``) is scored too.
+        return gate.score_cve_ids(facts)
     return gate.signal_cve_ids(facts.subject_ref, facts.subject_label, facts.evidence)
 
 
