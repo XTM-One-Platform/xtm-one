@@ -39,6 +39,12 @@ finalize step writes why in ``relevance_override`` when the score is under the b
 A factor written with ``applicable`` false (a ``sector`` or ``region`` with nothing to
 match, an untargeted vulnerability) leaves the weighted sum, which is taken over the
 applicable factors' weights (#3948): "nothing to match" is not evidence against the threat.
+
+A threat ruled not relevant also gets ``below_bar_settled`` (#4125): true when no unread fact
+can lift it to the bar, that is when it is not known exploited and its score stays under the
+bar even with a confirmed software exposure (the ``software`` factor at 100, the most an unread
+installed version can add). The loop then closes it at scoping instead of filing an evidence
+request that a person would have to answer for nothing.
 """
 
 from __future__ import annotations
@@ -110,6 +116,24 @@ def override_reason(score: int, bar: int) -> str:
     )
 
 
+def settled_below_bar(threat: dict[str, Any], weights: dict[str, int], bar: int) -> bool | None:
+    """Whether no unread fact can lift *threat* to *bar* (#4125), ``None`` when its factors cannot be read.
+
+    A known exploited threat is never settled (a confirmed exposure would make it relevant by the
+    exploitation floor). Otherwise the ceiling is the score with the ``software`` factor at 100 and
+    applicable: an unread installed version can only confirm the software exposure.
+    """
+    factors = threat.get("factors")
+    if not isinstance(factors, list) or weighted_score(factors, weights) is None:
+        return None
+    if threat.get("known_exploited") is True:
+        return False
+    lifted = [f for f in factors if f.get("name") != "software"]
+    lifted.append({"name": "software", "score": 100, "applicable": True})
+    ceiling = weighted_score(lifted, weights)
+    return ceiling is not None and ceiling < bar
+
+
 def _correct_threat(threat: dict[str, Any], weights: dict[str, int], bar: int) -> dict[str, tuple[Any, Any]] | None:
     """The correction of one threat entry (``{score: (old, new), relevant: (old, new)}``), or ``None``."""
     computed = weighted_score(threat.get("factors"), weights)
@@ -133,6 +157,15 @@ def _correct_threat(threat: dict[str, Any], weights: dict[str, int], bar: int) -
         if threat.get("relevance_override") != reason:
             changes["relevance_override"] = (threat.get("relevance_override"), reason)
             threat["relevance_override"] = reason
+    if threat.get("relevant") is False:
+        settled = settled_below_bar(threat, weights, bar)
+        if settled is not None and threat.get("below_bar_settled") is not settled:
+            changes["below_bar_settled"] = (threat.get("below_bar_settled"), settled)
+            threat["below_bar_settled"] = settled
+    elif threat.get("below_bar_settled") is not None:
+        # A relevant threat is never settled below the bar: the flag is cleared, never left stale.
+        changes["below_bar_settled"] = (threat["below_bar_settled"], None)
+        threat["below_bar_settled"] = None
     return changes or None
 
 
