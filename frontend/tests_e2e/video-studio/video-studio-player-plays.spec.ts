@@ -733,10 +733,19 @@ function blinks(
   return out;
 }
 
-/** A boundary a viewer sees or hears jitter at, under the #3507 acceptance of 4 Dec 2026. */
+/**
+ * A boundary a viewer sees or hears jitter at, under the #3507 acceptance of 4 Dec 2026: a seek, a frame shown back or
+ * skipped, a sound jump. Its repeated (late) frames are not judged one boundary at a time: the runner repeats frames as
+ * often mid-scene (#3762, E2E 47803605819: 4.41/s around the cuts against 4.04/s away from them), so they are judged
+ * against the mid-scene rate of the same attempt ({@link MAX_BOUNDARY_REPEAT_RATIO}).
+ */
 function jittery(b: BoundaryJitter): boolean {
-  return b.seeks > 0 || b.backward + b.skipped + b.repeated > 1 || b.audioJumps > 0;
+  return b.seeks > 0 || b.backward + b.skipped > 1 || b.audioJumps > 0;
 }
+
+/** The late frames per second around the scene changes may be at most this many times the mid-scene rate of the same
+ * attempt (Sam, 7 Dec 2026, #3507 acceptance, option A). */
+const MAX_BOUNDARY_REPEAT_RATIO = 1.25;
 
 /** Fast 4G as Chrome DevTools defines it. */
 async function throttle(page: Page): Promise<void> {
@@ -1035,6 +1044,7 @@ for (const network of ['unthrottled', 'fast-4g'] as const) {
         for (const b of boundaries) for (const [part, n] of Object.entries(b[key])) total[part] = (total[part] ?? 0) + n;
         return total;
       };
+      const mid = midScene(probe, lines, from, m.played);
       const jitterSummary = {
         case: m.case,
         boundaries: boundaries.length,
@@ -1050,7 +1060,7 @@ for (const network of ['unthrottled', 'fast-4g'] as const) {
         repeatedPerSecond: boundaries.length
           ? Math.round((sum('repeated') / (boundaries.length * (JITTER_BEFORE_S + JITTER_AFTER_S))) * 100) / 100
           : 0,
-        midScene: midScene(probe, lines, from, m.played),
+        midScene: mid,
         repeatAt: boundaries.flatMap((b) => b.repeatAt.map((r) => `${b.boundary}:${r}`)).slice(0, 60),
         waitsBy: byPart('waitsBy'),
         inFirstFrameS: boundaries.map((b) => b.inFirstFrameS),
@@ -1093,7 +1103,10 @@ for (const network of ['unthrottled', 'fast-4g'] as const) {
       expect.soft(m.maxVoiceDriftS, 'voice drift (s)').toBeLessThan(MAX_DRIFT_S);
       expect.soft(m.maxBedDriftS, 'bed drift (s)').toBeLessThan(MAX_DRIFT_S);
       expect.soft(boundaries.length, 'scene boundaries measured for jitter').toBeGreaterThan(3);
-      expect.soft(shaky, 'scene boundaries with a seek, a picture glitch or a sound jump').toEqual([]);
+      expect.soft(shaky, 'scene boundaries with a seek, a frame shown back or skipped, or a sound jump').toEqual([]);
+      expect
+        .soft(jitterSummary.repeatedPerSecond, `late frames per second at the scene changes, at most ${MAX_BOUNDARY_REPEAT_RATIO}x mid-scene (${mid.perSecond}/s)`)
+        .toBeLessThanOrEqual(Math.round(MAX_BOUNDARY_REPEAT_RATIO * mid.perSecond * 100) / 100);
       expect.soft(seen.length, 'scene boundaries seen on the stage').toBeGreaterThan(3);
       expect.soft(blinked, 'scene boundaries where the stage blinked (dark frame or the wrong scene)').toEqual([]);
       if (network === 'unthrottled') {
