@@ -69,7 +69,7 @@ def test_the_display_name_reads_the_publisher_without_its_company_form() -> None
     assert sw.display_name("F5", "nginx") == "F5 nginx"
 
 
-def _record(vendor_key: str, origin: str = "synced", created: int = 1) -> Any:
+def _record(vendor_key: str, origin: str = "synced", created: int = 1, cpe_override: str = "") -> Any:
     return SimpleNamespace(
         id=uuid.uuid4(),
         vendor_key=vendor_key,
@@ -77,6 +77,7 @@ def _record(vendor_key: str, origin: str = "synced", created: int = 1) -> Any:
         ecosystem="",
         origin=origin,
         created_at=datetime(2026, 11, created, tzinfo=UTC),
+        cpe_override=cpe_override,
     )
 
 
@@ -94,6 +95,23 @@ def test_a_hand_typed_record_is_kept_and_never_merged_away() -> None:
     stored, twins = sw.fold_stored_records(cast(Any, [synced, manual]), alias)
     assert stored == {("google", "google chrome", ""): manual}
     assert twins == [(synced, manual)]
+
+
+def test_a_merged_twin_cpe_override_moves_to_the_kept_record() -> None:
+    cpe = "cpe:2.3:a:google:chrome:*:*:*:*:*:*:*:*"
+    empty, llc = _record("", created=1, cpe_override=cpe), _record("google llc", created=2)
+    alias = sw.fold_software_keys([("", "google chrome", ""), ("google llc", "google chrome", "")])
+    _stored, twins = sw.fold_stored_records(cast(Any, [empty, llc]), alias)
+    assert twins == [(empty, llc)]
+    assert llc.cpe_override == cpe
+
+
+def test_the_kept_record_override_wins_over_a_twin_override() -> None:
+    own, other = "cpe:2.3:a:google:chrome:*:*:*:*:*:*:*:*", "cpe:2.3:a:other:chrome:*:*:*:*:*:*:*:*"
+    empty, llc = _record("", created=1, cpe_override=other), _record("google llc", created=2, cpe_override=own)
+    alias = sw.fold_software_keys([("", "google chrome", ""), ("google llc", "google chrome", "")])
+    sw.fold_stored_records(cast(Any, [empty, llc]), alias)
+    assert llc.cpe_override == own
 
 
 def test_a_second_run_finds_nothing_to_merge() -> None:

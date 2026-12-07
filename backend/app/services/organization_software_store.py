@@ -369,8 +369,9 @@ def fold_stored_records(
     key gathers, a hand-typed one is kept first, then the one already keyed by the folded
     publisher, then one with a vendor, then the oldest: its id, type and CPE override stay. The
     other synced records are answered as ``(twin, kept)``, to delete: their versions go with them
-    and the sync relinks every installation to the kept record. A second hand-typed record is
-    never merged: it stays as it is, outside the answer.
+    and the sync relinks every installation to the kept record. A kept record with no CPE override
+    takes the first one a merged twin carries, so an administrator's override is never lost by
+    the merge. A second hand-typed record is never merged: it stays as it is, outside the answer.
     """
     groups: dict[SoftwareKey, list[OrganizationSoftware]] = {}
     for soft in records:
@@ -391,7 +392,12 @@ def fold_stored_records(
             )
         )
         kept = stored[key] = group[0]
-        twins.extend((twin, kept) for twin in group[1:] if twin.origin != "manual")
+        merged = [twin for twin in group[1:] if twin.origin != "manual"]
+        if not getattr(kept, "cpe_override", None):
+            override = next((t.cpe_override for t in merged if getattr(t, "cpe_override", None)), None)
+            if override:
+                kept.cpe_override = override
+        twins.extend((twin, kept) for twin in merged)
     return stored, twins
 
 
