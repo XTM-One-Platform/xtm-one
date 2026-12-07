@@ -64,7 +64,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Final
 
 from app.services.content_safety import wrap_untrusted
-from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.base import CallableToolExecutor, ToolDefinition, is_auth_failure_result, looks_like_tool_error
 
 from ._common import _client, _edges, _graphql
 
@@ -323,6 +323,20 @@ def _series_line(label: str, series: Any) -> str:
     return f"{label} per day ({sum(values)} in {len(values)} days): {days or 'none'}"
 
 
+def _labelled(label: str, err: str) -> str:
+    """The answer of a read that failed as a whole.
+
+    An error-shaped *err* (``GraphQL error in '...'``, ``Error: ...``) keeps its
+    lead first and takes the section as a suffix: a ``"<Section>: "`` label in
+    front hid an OpenCTI auth failure from the run's auth guard, which counted
+    OpenCTI readable while nothing was read (#4134). Any other text keeps the
+    label in front.
+    """
+    if looks_like_tool_error(err):
+        return f"{err} ({label})"
+    return f"{label}: {err}"
+
+
 def _cut(lines: list[str]) -> list[str]:
     if len(lines) > _LIMIT:
         return [*lines[:_LIMIT], f"(first {_LIMIT} of {len(lines)} shown)"]
@@ -340,7 +354,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
             # An OpenCTI without the queue field: the states still answer.
             data, err = await _gql(_CONNECTORS_QUERY_NO_QUEUE)
         if err:
-            return f"Connectors: {err}"
+            return _labelled("Connectors", err)
         nodes = [n for n in (data.get("connectors") or []) if isinstance(n, dict)]
         if not nodes:
             return "Connectors: none registered on this OpenCTI."
@@ -352,6 +366,9 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         for kind, root in _FEED_ROOTS.items():
             data, err = await _gql(_feed_query(root), {"first": _LIMIT})
             if err:
+                if is_auth_failure_result(err):
+                    # The credential is refused: no feed is readable (#4134).
+                    return _labelled(f"{kind} feeds", err)
                 sections.append(f"{kind} feeds: {err}")
                 continue
             nodes = _edges(data, root)
@@ -364,7 +381,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
     async def list_opencti_playbook_states() -> str:
         data, err = await _gql(_PLAYBOOKS_QUERY, {"first": _LIMIT})
         if err:
-            return f"Playbooks: {err}"
+            return _labelled("Playbooks", err)
         nodes = _edges(data, "playbooks")
         if not nodes:
             return "Playbooks: none on this OpenCTI."
@@ -375,7 +392,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
     async def list_opencti_background_tasks() -> str:
         data, err = await _gql(_BACKGROUND_TASKS_QUERY, {"first": _TASK_LIMIT})
         if err:
-            return f"Background tasks: {err}"
+            return _labelled("Background tasks", err)
         nodes = _edges(data, "backgroundTasks")
         if not nodes:
             return "Background tasks: none on this OpenCTI."
@@ -394,7 +411,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
     async def get_opencti_managers() -> str:
         nodes, err = await _read_managers()
         if err:
-            return f"Managers: {err}"
+            return _labelled("Managers", err)
         if not nodes:
             return "Managers: none reported by this OpenCTI."
         first_down = _stream_down(nodes)
@@ -433,7 +450,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
     async def get_opencti_platform_queues() -> str:
         data, err = await _gql(_QUEUES_QUERY)
         if err:
-            return f"Platform queues: {err}"
+            return _labelled("Platform queues", err)
         metrics = data.get("rabbitMQMetrics") or {}
         totals = (metrics.get("overview") or {}).get("queue_totals") or {}
         return (
@@ -450,7 +467,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
             # An OpenCTI without the consumers field: the collections still answer.
             data, err = await _gql(_STREAMS_QUERY_NO_CONSUMERS, {"first": _LIMIT})
         if err:
-            return f"Streams: {err}"
+            return _labelled("Streams", err)
         nodes = _edges(data, "streamCollections")
         if not nodes:
             return "Streams: no live stream collection on this OpenCTI."
@@ -460,7 +477,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
     async def get_opencti_licence() -> str:
         data, err = await _gql(_LICENCE_QUERY)
         if err:
-            return f"Licence: {err}"
+            return _labelled("Licence", err)
         ee = (data.get("settings") or {}).get("platform_enterprise_edition") or {}
         if not ee:
             return "Licence: no enterprise licence reported by this OpenCTI."
@@ -475,8 +492,12 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         lines: list[str] = []
         for field, label in (("created_at", "Objects created"), ("updated_at", "Objects updated")):
             data, err = await _gql(_SERIES_QUERY, {"field": field, **window})
+            if err and is_auth_failure_result(err):
+                return _labelled("Data health", err)
             lines.append(f"{label}: {err}" if err else _series_line(label, data.get("stixCoreObjectsTimeSeries")))
         data, err = await _gql(_DATA_TOTALS_QUERY)
+        if err and is_auth_failure_result(err):
+            return _labelled("Data health", err)
         if err:
             lines.append(f"Totals: {err}")
         else:
@@ -484,6 +505,8 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
             newest = next(iter(_edges(data, "stixCoreObjects")), {}).get("created_at")
             lines.append(f"Objects in total: {number.get('total', '?')}, newest created {newest or 'never'}")
         data, err = await _gql(_WORKS_QUERY, {"first": _WORK_SAMPLE})
+        if err and is_auth_failure_result(err):
+            return _labelled("Data health", err)
         if err:
             lines.append(f"Works: {err}")
         else:
@@ -496,12 +519,14 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
     async def get_opencti_data_completeness() -> str:
         data, err = await _gql(_COUNT_QUERY, {"filters": None})
         if err:
-            return f"Data completeness: {err}"
+            return _labelled("Data completeness", err)
         total = (data.get("stixCoreObjectsNumber") or {}).get("total")
         lines = [f"Knowledge objects in total: {total if total is not None else '?'}"]
         for key, label in _COMPLETENESS_FIELDS:
             data, err = await _gql(_COUNT_QUERY, {"filters": _nil_filter(key)})
             if err:
+                if is_auth_failure_result(err):
+                    return _labelled("Data completeness", err)
                 lines.append(f"Objects {label}: {err}")
                 continue
             count = (data.get("stixCoreObjectsNumber") or {}).get("total")
@@ -512,7 +537,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
     async def get_opencti_error_rate() -> str:
         data, err = await _gql(_ERROR_RATE_QUERY, {**_window(), "filters": _ERROR_FILTER})
         if err:
-            return f"Error rate: {err}"
+            return _labelled("Error rate", err)
         return "OpenCTI " + _series_line("activity entries in error", data.get("auditsTimeSeries"))
 
     executor.register("list_opencti_connector_states", list_opencti_connector_states)
