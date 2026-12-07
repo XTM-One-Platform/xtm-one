@@ -60,6 +60,8 @@ class CryptoRead:
 
     components: list[Any] = field(default_factory=list)
     error: str = ""
+    #: The read was cut by a cap: its components are stored, but as a partial read that erases nothing.
+    partial: bool = False
 
 
 # ── Wiz ─────────────────────────────────────────────────────────────────
@@ -385,6 +387,7 @@ async def read_openaev(token: str, *, client: Any = None) -> CryptoRead:
 
     async def _pages(path: str, action: str, cap: int) -> list[Any] | None:
         rows: list[Any] = []
+        more = False
         for page in range(_OAEV_MAX_PAGES):
             resp, err = await _api(
                 base_url, headers, "post", path, action, json=_search_body(page=page, size=_OAEV_PAGE), client=client
@@ -395,8 +398,12 @@ async def read_openaev(token: str, *, client: Any = None) -> CryptoRead:
             body = resp.json()
             content = body.get("content") if isinstance(body, dict) else None
             rows.extend(content if isinstance(content, list) else [])
-            if len(rows) >= cap or body.get("last") is not False:
+            more = body.get("last") is False
+            if len(rows) >= cap or not more:
                 break
+        if more or len(rows) > cap:
+            # Rows left unread past the page or row cap: the read is partial, it erases nothing.
+            result.partial = True
         return rows[:cap]
 
     try:
@@ -420,6 +427,8 @@ async def read_openaev(token: str, *, client: Any = None) -> CryptoRead:
             injects.extend(rows)
         finished = [row for row in injects if tls_pqc_inject(row)]
         finished.sort(key=lambda row: str(row["inject_status"]["tracking_end_date"]), reverse=True)
+        if len(finished) > _OAEV_MAX_INJECTS:
+            result.partial = True
         reports: list[Any] = []
         for row in finished[:_OAEV_MAX_INJECTS]:
             resp, err = await _api(
@@ -483,6 +492,7 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
 
     counts = {"read": 0, "failed": 0, "components": 0}
     components: list[Any] = []
+    partial = False
     reader = READERS[provider]
     connected = await platform_connected_ids(db, (provider,))
     taken_off = await excluded_integrations(db, organization_id)
@@ -503,13 +513,14 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
             counts["failed"] += 1
             continue
         counts["read"] += 1
+        partial = partial or read.partial
         components.extend(read.components)
     counts["components"] = len(components)
     if not counts["read"] and counts["failed"]:
         return counts
     try:
         stored = await ctem_crypto_store.store_inventory(
-            db, organization_id, provider, components, complete=counts["failed"] == 0
+            db, organization_id, provider, components, complete=counts["failed"] == 0 and not partial
         )
         await db.commit()
         logger.info("CTEM %s crypto inventory: %s", provider, stored)

@@ -210,6 +210,22 @@ async def test_one_integration_unread_stores_a_partial_read_that_erases_nothing(
     assert stored[0][2] is False
 
 
+async def test_a_read_cut_by_a_cap_stores_a_partial_read_that_erases_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stored: list[Any] = []
+    _wire(monkeypatch, {str(uuid.uuid4())}, {}, stored)
+    components = ctem_crypto_sync.wiz_components([{"entities": [CERT]}])
+
+    async def _reader(_token: str) -> ctem_crypto_sync.CryptoRead:
+        return ctem_crypto_sync.CryptoRead(components=components, partial=True)
+
+    monkeypatch.setitem(ctem_crypto_sync.READERS, "wiz", _reader)
+    counts = await ctem_crypto_sync.sync_provider(_Db(), "wiz", ORG)  # type: ignore[arg-type]
+    assert counts == {"read": 1, "failed": 0, "components": 1}
+    assert stored == [("wiz", components, False)]
+
+
 async def test_every_integration_unread_stores_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     stored: list[Any] = []
     _wire(monkeypatch, {str(uuid.uuid4())}, {}, stored)

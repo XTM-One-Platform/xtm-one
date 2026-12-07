@@ -198,6 +198,66 @@ async def test_read_openaev_before_structured_outputs_stops_the_read(monkeypatch
     assert "structured output" in read.error and read.components == []
 
 
+def _tls_row(n: int) -> dict[str, Any]:
+    return {"inject_id": f"inj-{n}", "inject_injector_contract": ctem_crypto_sync.TLS_PQC_CONTRACT,
+            "inject_status": {"status_name": "SUCCESS", "tracking_end_date": f"2026-12-06T10:{n % 60:02d}:00Z"}}  # fmt: skip
+
+
+@pytest.mark.asyncio
+async def test_read_openaev_under_its_caps_is_complete(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.integrations.providers.openaev import _common
+
+    async def _api(_base: str, _headers: Any, _method: str, path: str, _action: str, **_kwargs: Any) -> Any:
+        if path.endswith("/search"):
+            return _Resp({"content": [_tls_row(1)] if "atomic" in path else [], "last": True}), None
+        trace = {"execution_time": "t", "execution_structured_output": {"action_output": json.dumps(REPORT)}}
+        return _Resp({"status_main_traces": [trace]}), None
+
+    monkeypatch.setattr(_common, "_api", _api)
+    read = await ctem_crypto_sync.read_openaev("https://aev.example||token")
+    assert read.error == "" and read.partial is False
+
+
+@pytest.mark.asyncio
+async def test_read_openaev_past_the_inject_cap_is_partial(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.integrations.providers.openaev import _common
+
+    cap = ctem_crypto_sync._OAEV_MAX_INJECTS
+    rows = [_tls_row(n) for n in range(cap + 1)]
+    traced: list[str] = []
+
+    async def _api(_base: str, _headers: Any, _method: str, path: str, _action: str, **kwargs: Any) -> Any:
+        if path == "/api/atomic-testings/search":
+            return _Resp({"content": rows, "last": True}), None
+        if path.endswith("/search"):
+            return _Resp({"content": [], "last": True}), None
+        traced.append(kwargs["params"]["injectId"])
+        trace = {"execution_time": "t", "execution_structured_output": {"action_output": json.dumps(REPORT)}}
+        return _Resp({"status_main_traces": [trace]}), None
+
+    monkeypatch.setattr(_common, "_api", _api)
+    read = await ctem_crypto_sync.read_openaev("https://aev.example||token")
+    assert read.error == "" and read.partial is True
+    assert len(traced) == cap and read.components
+
+
+@pytest.mark.asyncio
+async def test_read_openaev_with_pages_left_unread_is_partial(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.integrations.providers.openaev import _common
+
+    async def _api(_base: str, _headers: Any, _method: str, path: str, _action: str, **_kwargs: Any) -> Any:
+        if path == "/api/exercises/search":
+            # Every page says more follow: the simulations past the page cap stay unread.
+            return _Resp({"content": [], "last": False}), None
+        if path.endswith("/search"):
+            return _Resp({"content": [], "last": True}), None
+        raise AssertionError("no tls-pqc inject to trace")
+
+    monkeypatch.setattr(_common, "_api", _api)
+    read = await ctem_crypto_sync.read_openaev("https://aev.example||token")
+    assert read.error == "" and read.partial is True and read.components == []
+
+
 @pytest.mark.asyncio
 async def test_read_openaev_without_credentials_reports_it() -> None:
     read = await ctem_crypto_sync.read_openaev("")
