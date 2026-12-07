@@ -283,3 +283,67 @@ async def test_the_reset_task_sends_no_link_to_an_identity_provider_account(monk
     await auth._dispatch_password_reset("u1", "a@example.com", sso_only=True)  # type: ignore[arg-type]
 
     assert (minted == ["a@example.com"]) is sent
+
+
+def _scim_request(raw: str) -> SimpleNamespace:
+    return SimpleNamespace(headers={"authorization": f"Bearer {raw}"}, client=SimpleNamespace(host="127.0.0.1"))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("licensed", [True, False])
+async def test_without_a_licence_scim_refuses_a_valid_token(monkeypatch, licensed):
+    from unittest.mock import AsyncMock
+
+    from app.api.v1 import scim
+    from app.models.scim_token import SCIM_TOKEN_PREFIX, ScimToken
+    from app.services.scim import ScimError
+
+    _licence(monkeypatch, licensed)
+    token = ScimToken(name="Entra", token_hash="h", token_prefix="scim-x")
+
+    class _Stamp:
+        async def __aenter__(self):
+            return SimpleNamespace(execute=AsyncMock(), commit=AsyncMock())
+
+        async def __aexit__(self, *_exc):
+            return False
+
+    monkeypatch.setattr(scim, "enforce_rate_limit", AsyncMock())
+    monkeypatch.setattr("app.core.database.async_session", _Stamp)
+
+    request = _scim_request(SCIM_TOKEN_PREFIX + "raw")
+    if licensed:
+        assert await scim.require_scim_token(request, db=_Db(token)) is token  # type: ignore[arg-type]
+        return
+    with pytest.raises(ScimError) as refused:
+        await scim.require_scim_token(request, db=_Db(token))  # type: ignore[arg-type]
+    assert refused.value.status == 403
+
+
+@pytest.mark.asyncio
+async def test_an_unknown_scim_token_is_refused_before_the_licence_is_read(monkeypatch):
+    """A caller without a valid token learns nothing about the licence."""
+    from app.api.v1 import scim
+    from app.models.scim_token import SCIM_TOKEN_PREFIX
+    from app.services.scim import ScimError
+
+    async def _unread(_db):
+        raise AssertionError("the licence was read for an unknown token")
+
+    monkeypatch.setattr("app.api.v1.platform.is_agentic_ai_licensed", _unread)
+    with pytest.raises(ScimError) as refused:
+        await scim.require_scim_token(_scim_request(SCIM_TOKEN_PREFIX + "nope"), db=_Db(None))  # type: ignore[arg-type]
+    assert refused.value.status == 401
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "gated"),
+    [("POST", "", True), ("GET", "", False), ("GET", "/activity", False), ("DELETE", "/{token_id}", False)],
+)
+def test_a_scim_token_is_generated_only_with_a_licence_and_revoked_without_one(method, path, gated):
+    from app.api.v1 import scim
+
+    routes = [route for route in scim.tokens_router.routes if route.path == path and method in route.methods]
+    assert len(routes) == 1
+    calls = {dependency.call for dependency in routes[0].dependant.dependencies}
+    assert (require_agentic_ai_licensed in calls) is gated

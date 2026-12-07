@@ -59,7 +59,7 @@ Numbering is stable (code cites "invariant 16"); full text in `architecture-inva
 14. **Reasoning** shows under the status bubble and both vanish when the answer streams; answer text shown is never taken back.
 15. The **app version** is injected at build time (`APP_VERSION`), never hardcoded.
 16. **No system prompt inflation**: fix behaviour in code (post-processing, validation, tool-result grounding).
-17. **A license is a quota, not a feature switch**: two editions, one gate `is_agentic_ai_licensed()` (`agentic_gate` for background work); SSO and login history are EE on the same gate.
+17. **A license is a quota, not a feature switch**: two editions, one gate `is_agentic_ai_licensed()` (`agentic_gate` for background work); SSO, SCIM and login history are EE on the same gate.
 18. **No workarounds**: fix the cause with a generic mechanism; no vendor, tool-name or keyword logic in a generic layer (`tests/test_no_workarounds.py`).
 
 ## Working here
@@ -70,7 +70,7 @@ Numbering is stable (code cites "invariant 16"); full text in `architecture-inva
 - A new `.env.sample` variable is documented in `docs/docs/` (CI-enforced); update the user docs and `dev-docs/` a change affects.
 - **The repository is public: never write a vulnerability down in a public place** (issue, PR, review comment, commit, test name, `security` label - retired). Tell the user, then use a private GitHub security advisory (`SECURITY.md`); a hardening with nothing exploitable is a normal, neutrally worded issue/PR.
 - Text files are UTF-8 without BOM, with LF line endings (`.gitattributes`; pinned by `backend/tests/test_repo_text_hygiene.py`). On Windows, write files with `pwsh` 7, never Windows PowerShell 5.1 `Set-Content` / `Out-File` (it reads UTF-8 as cp1252 and adds a BOM).
-- Agentic is EE: before creating a file or a directory, `make edition P=<path>`; on `to classify`, classify it in the same commit: agentic, SSO or login history (`editions.md`, Exceptions), a glob in `licensing/editions.yml`; otherwise `make mark-ce P=<path>` (CE cannot become EE later), and a moved or split CE file stays CE. Never write the header by hand: `make license` (rule 100).
+- Agentic is EE: before creating a file or a directory, `make edition P=<path>`; on `to classify`, classify it in the same commit: agentic, SSO, SCIM or login history (`editions.md`, Exceptions), a glob in `licensing/editions.yml`; otherwise `make mark-ce P=<path>` (CE cannot become EE later), and a moved or split CE file stays CE. Never write the header by hand: `make license` (rule 100).
 - Python is managed by uv (`backend/` and `docs/` are uv projects: `pyproject.toml` + `uv.lock`); add a dependency with `uv add`, never pip. `uv run` syncs `.venv` to the checkout's lock: where `backend/.venv` links to another checkout's venv, use `uv run --no-sync` (`make test` / `make migrate` then skip the sync).
 - Before committing: `make test` (backend unit suite; narrow with `ARGS="tests/test_<name>.py"`), `cd backend && uv run ruff check . && uv run mypy`, `cd frontend && yarn check`. A pull request runs the lint jobs of CI; the merge queue runs the test suites and E2E on what the change reaches (`dev-docs/ci-test-selection.md`); to check them before, when needed, `./scripts/ci-local.sh` runs the full CI suite locally (one run at a time per clone: run it in the background and let it wait, never `CI_LOCAL_NO_LOCK=1` or its steps by hand; `--help` for options).
 - Pull request body: `.github/pull_request_template.md` filled in (its comment says how).

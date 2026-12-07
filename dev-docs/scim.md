@@ -5,7 +5,13 @@ creates, updates, deactivates and deprovisions XTM One accounts and groups on
 `/api/v1/scim/v2`. Code: `backend/app/api/v1/scim.py` (routes, auth, writes),
 `backend/app/services/scim.py` (resource shapes, filters, PATCH parsing; pure),
 `backend/app/models/scim_token.py`. Tests: `tests/test_scim_service.py`,
-`tests/test_scim_postgres.py`.
+`tests/test_scim_postgres.py`, `tests/test_sso_edition.py` (the licence).
+
+Enterprise Edition (`dev-docs/reference/editions.md`, Exceptions), on the one
+gate `is_agentic_ai_licensed()`: `require_scim_token` answers a valid token with
+a SCIM `403` when the platform is unlicensed (an unknown token still gets the
+`401`, before the licence is read), and `POST /tokens` takes
+`require_agentic_ai_licensed`. Listing, activity and revoking stay open.
 
 ## Tokens
 

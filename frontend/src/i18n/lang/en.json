@@ -23797,5 +23797,7 @@
   "Single sign-on requires Enterprise Edition. Without a license no provider is offered and password sign-in stays on.": "Single sign-on requires Enterprise Edition. Without a license no provider is offered and password sign-in stays on.",
   "Single sign-on requires a valid Filigran license. Without one no provider is offered and password sign-in stays on.": "Single sign-on requires a valid Filigran license. Without one no provider is offered and password sign-in stays on.",
   "Login history requires a valid Filigran license.": "Login history requires a valid Filigran license.",
-  "Single sign-on (OIDC, SAML) and login history": "Single sign-on (OIDC, SAML) and login history"
+  "Single sign-on (OIDC, SAML), SCIM provisioning and login history": "Single sign-on (OIDC, SAML), SCIM provisioning and login history",
+  "SCIM provisioning requires Enterprise Edition. Without a license the identity provider's calls are refused and no token can be generated.": "SCIM provisioning requires Enterprise Edition. Without a license the identity provider's calls are refused and no token can be generated.",
+  "SCIM provisioning requires a valid Filigran license. Without one the identity provider's calls are refused and no token can be generated.": "SCIM provisioning requires a valid Filigran license. Without one the identity provider's calls are refused and no token can be generated."
 }

@@ -1,4 +1,15 @@
-# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2025-2026 Filigran SAS
+#
+# This file is part of the XTM One Enterprise Edition ("EE") and is
+# licensed under the XTM One Enterprise Edition License (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://github.com/XTM-One-Platform/xtm-one/blob/main/LICENSE
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 
 """SCIM 2.0 provisioning (RFC 7643 / RFC 7644) for an identity provider such
 as Microsoft Entra, and the administrator's SCIM tokens.
@@ -10,6 +21,10 @@ Two routers, both mounted under ``/api/v1/scim``:
 - ``scim_router`` (``/v2``, a SCIM bearer token, nothing else):
   ``ServiceProviderConfig``, ``ResourceTypes``, ``Schemas``, ``Users`` and
   ``Groups``.
+
+SCIM is Enterprise Edition (``dev-docs/reference/editions.md``): without a
+licence ``/v2`` refuses every valid token with a 403 and no token can be
+generated; listing and revoking tokens stay open.
 
 Every refusal on ``/v2`` is a SCIM error body (``application/scim+json``),
 never FastAPI's ``{"detail": ...}``. Every write is audited, as
@@ -36,7 +51,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import require_admin
+from app.api.deps import licence_required_detail, require_admin, require_agentic_ai_licensed
 from app.api.v1.helpers import parse_path_id
 from app.core.config import settings
 from app.core.database import get_db
@@ -110,6 +125,10 @@ async def require_scim_token(request: Request, db: AsyncSession = Depends(get_db
     ).scalar_one_or_none()
     if token is None:
         raise s.ScimError(401, "Invalid or revoked SCIM token")
+    from app.api.v1.platform import is_agentic_ai_licensed
+
+    if not await is_agentic_ai_licensed(db):
+        raise s.ScimError(403, licence_required_detail())
     await enforce_rate_limit(
         request, "scim", limit=SCIM_RATE_LIMIT_PER_MINUTE, window_seconds=60, bucket=f"scim:{token.id}"
     )
@@ -814,7 +833,11 @@ async def list_scim_activity(
 
 @tokens_router.post("", status_code=status.HTTP_201_CREATED)
 async def create_scim_token(
-    body: ScimTokenCreate, request: Request, admin: User = Depends(require_admin), db: AsyncSession = Depends(get_db)
+    body: ScimTokenCreate,
+    request: Request,
+    admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    _licensed: None = Depends(require_agentic_ai_licensed),
 ) -> dict[str, Any]:
     """Generate a token: its raw value is in this answer and nowhere else."""
     raw = SCIM_TOKEN_PREFIX + secrets.token_urlsafe(32)

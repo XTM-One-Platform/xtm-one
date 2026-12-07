@@ -80,7 +80,7 @@ export function useLicenceMissing(): boolean {
  * Why a licensed feature that is not AI is not offered, or `null` when it is (or
  * while that is unknown). The administrator's AI switch does not bear on these.
  */
-export function useUnlicensedNotice(feature: "sso" | "loginHistory"): string | null {
+export function useUnlicensedNotice(feature: "sso" | "scim" | "loginHistory"): string | null {
   const isXtmOne = useIsXtmOne();
   const missing = useLicenceMissing();
   const { t_i18n } = useFormatter();
@@ -89,6 +89,11 @@ export function useUnlicensedNotice(feature: "sso" | "loginHistory"): string | n
     return isXtmOne
       ? t_i18n("Single sign-on requires Enterprise Edition. Without a license no provider is offered and password sign-in stays on.")
       : t_i18n("Single sign-on requires a valid Filigran license. Without one no provider is offered and password sign-in stays on.");
+  }
+  if (feature === "scim") {
+    return isXtmOne
+      ? t_i18n("SCIM provisioning requires Enterprise Edition. Without a license the identity provider's calls are refused and no token can be generated.")
+      : t_i18n("SCIM provisioning requires a valid Filigran license. Without one the identity provider's calls are refused and no token can be generated.");
   }
   return isXtmOne
     ? t_i18n("Login history requires Enterprise Edition.")

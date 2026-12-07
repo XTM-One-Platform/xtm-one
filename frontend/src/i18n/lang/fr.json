@@ -23797,5 +23797,7 @@
   "Single sign-on requires Enterprise Edition. Without a license no provider is offered and password sign-in stays on.": "L'authentification unique nécessite l'Enterprise Edition. Sans licence, aucun fournisseur n'est proposé et la connexion par mot de passe reste active.",
   "Single sign-on requires a valid Filigran license. Without one no provider is offered and password sign-in stays on.": "L'authentification unique requiert une licence Filigran valide. Sans elle, aucun fournisseur n'est proposé et la connexion par mot de passe reste active.",
   "Login history requires a valid Filigran license.": "L'historique de connexion requiert une licence Filigran valide.",
-  "Single sign-on (OIDC, SAML) and login history": "Authentification unique (OIDC, SAML) et historique de connexion"
+  "Single sign-on (OIDC, SAML), SCIM provisioning and login history": "Authentification unique (OIDC, SAML), provisionnement SCIM et historique de connexion",
+  "SCIM provisioning requires Enterprise Edition. Without a license the identity provider's calls are refused and no token can be generated.": "Le provisionnement SCIM nécessite l'Enterprise Edition. Sans licence, les appels du fournisseur d'identité sont refusés et aucun jeton ne peut être généré.",
+  "SCIM provisioning requires a valid Filigran license. Without one the identity provider's calls are refused and no token can be generated.": "Le provisionnement SCIM requiert une licence Filigran valide. Sans elle, les appels du fournisseur d'identité sont refusés et aucun jeton ne peut être généré."
 }

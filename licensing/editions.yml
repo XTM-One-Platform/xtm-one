@@ -421,6 +421,12 @@ ee:
   - frontend/src/hooks/api/useSsoApi.ts
   - frontend/src/components/auth/SsoSignInButtons.tsx
 
+  # SCIM provisioning: Enterprise Edition by product decision (with SSO). The
+  # model, its migration and the deactivation cascade stay CE.
+  - backend/app/api/v1/scim.py
+  - backend/app/services/scim.py
+  - frontend/src/pages/settings/ScimCards.tsx
+
   # Login history: Enterprise Edition by product decision, though not agentic.
   - backend/app/services/login_history*.py
   - backend/app/api/v1/login_history*.py

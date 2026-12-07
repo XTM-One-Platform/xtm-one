@@ -23797,5 +23797,7 @@
   "Single sign-on requires Enterprise Edition. Without a license no provider is offered and password sign-in stays on.": "シングルサインオンには Enterprise Edition が必要です。ライセンスがない場合、プロバイダーは提示されず、パスワードによるサインインは有効のままになります。",
   "Single sign-on requires a valid Filigran license. Without one no provider is offered and password sign-in stays on.": "シングルサインオンには有効な Filigran ライセンスが必要です。ライセンスがない場合、プロバイダーは提示されず、パスワードでのサインインは有効のままになります。",
   "Login history requires a valid Filigran license.": "ログイン履歴には有効な Filigran ライセンスが必要です。",
-  "Single sign-on (OIDC, SAML) and login history": "シングルサインオン(OIDC、SAML)とログイン履歴"
+  "Single sign-on (OIDC, SAML), SCIM provisioning and login history": "シングルサインオン(OIDC、SAML)、SCIM プロビジョニング、ログイン履歴",
+  "SCIM provisioning requires Enterprise Edition. Without a license the identity provider's calls are refused and no token can be generated.": "SCIM プロビジョニングには Enterprise Edition が必要です。ライセンスがない場合、ID プロバイダーからの呼び出しは拒否され、トークンを生成できません。",
+  "SCIM provisioning requires a valid Filigran license. Without one the identity provider's calls are refused and no token can be generated.": "SCIM プロビジョニングには有効な Filigran ライセンスが必要です。ライセンスがない場合、ID プロバイダーからの呼び出しは拒否され、トークンを生成できません。"
 }
