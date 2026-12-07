@@ -130,7 +130,7 @@ const FAILURE_CAUSE_LABELS: Record<string, string> = {
   answer_cut: "Answer cut at the output limit",
   provider_rate_limited: "Provider rate limited",
   provider_overloaded: "Provider overloaded",
-  provider_auth_rejected: "Provider rejected credentials",
+  provider_auth_rejected: "Provider refused key or credits",
   provider_timeout: "Provider timed out",
   provider_connection_failed: "Provider unreachable",
   all_providers_failed: "All providers failed",
