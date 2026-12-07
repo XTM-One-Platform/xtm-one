@@ -10,6 +10,8 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import { api, notFoundIsOrdinary } from "@/lib/api";
 import { REFETCH_INTERVAL_SLOW, type CtemStageKey } from "@/lib/constants";
 import { isNetworkError, retryQuery } from "@/lib/query-outage-policy";
+import { saveBlobAs } from "@/lib/utils";
+import type { AssetCrypto } from "./useOrganizationAssetsApi";
 
 /**
  * The statuses of a case in lifecycle order (backend models/ctem_case.CASE_STATES, #1503): the
@@ -397,6 +399,75 @@ export interface CtemCaseRisk {
   repriced_at?: string | null;
 }
 
+/** One labelled data store behind an asset group, and why it maps there (#3879, `ctem_data_context.suggest_for_groups`). */
+interface CtemDataContextEvidence {
+  store: string;
+  store_id?: string;
+  qualified_name?: string | null;
+  /** What matched the store to the assets: cloud_resource_id, fqdn, hostname or name. */
+  matched_on: string;
+  assets: string[];
+  labels: { name: string; kind: string }[];
+  lifetime_years: number | null;
+  lifetime_source: "retention" | "default" | null;
+}
+
+/** The suggestion for one asset group: null lifetime when no label carries one (nothing invented). */
+export interface CtemDataContextGroupSuggestion {
+  group_name?: string;
+  classification: string | null;
+  sensitivity_lifetime_years: number | null;
+  decryption_horizon_years: number | null;
+  lifetime_source: "retention" | "default" | null;
+  evidence: CtemDataContextEvidence[];
+}
+
+/** A data store the platform labels that maps to no asset of the inventory: listed, never guessed. */
+interface CtemDataContextNotMapped {
+  store: string;
+  store_id?: string;
+  qualified_name?: string | null;
+  labels: string[];
+}
+
+/** The newest suggestion recorded on the case (`ctem_data_context_loop.suggest`). */
+export interface CtemDataContextSuggestion {
+  provider: string;
+  groups: Record<string, CtemDataContextGroupSuggestion>;
+  not_mapped: CtemDataContextNotMapped[];
+  warning?: string | null;
+  read_at?: string | null;
+  stage?: string;
+  at?: string | null;
+}
+
+/** One confirmed group, as the owner sent it. */
+export interface CtemDataContextConfirmedGroup {
+  group_id: string;
+  sensitivity_lifetime_years: number;
+  decryption_horizon_years: number;
+  classification: string | null;
+}
+
+/** The owner's confirmation, written to the OpenCRQ scenario (`ctem_data_context_loop.confirm`). */
+interface CtemDataContextConfirmation {
+  scenario_id: string;
+  groups: CtemDataContextConfirmedGroup[];
+  inputs: { sensitivity_lifetime_years: number; decryption_horizon_years: number };
+  at?: string | null;
+}
+
+/** The data context of a post-quantum case (#3879): the newest suggestion and confirmation. */
+export interface CtemCaseDataContext {
+  suggestion: CtemDataContextSuggestion | null;
+  confirmation: CtemDataContextConfirmation | null;
+}
+
+/** The answer of `POST /ctem-cases/{id}/data-context/suggest`. */
+export type CtemDataContextSuggestResult =
+  | ({ status: "suggested" | "nothing_mapped" } & CtemDataContextSuggestion)
+  | { status: "no_provider" | "not_applicable" | "error"; reason?: string };
+
 /**
  * The threat package the review step drafted for a case (CTEM-16-UI, #1115):
  * the OpenCTI Grouping and the security coverage requested on it. `restricted`
@@ -493,12 +564,18 @@ export interface CtemCaseAffectedAsset {
   open_issue_count: number;
   kev: boolean;
   max_cvss: number | null;
-  /** Upgrade cases read from the inventory: whether an inventory asset of that name runs the product. */
+  /** Whether the inventory holds an asset of that name (#4039: resolved by name, exactly one match, whatever it runs). */
   in_inventory?: boolean;
+  /** Upgrade and patch cases: whether the inventory reads the case's product on the asset (#4039). Absent on an older API. */
+  product_read?: boolean;
   asset_id?: string;
   versions?: string[];
   sources?: string[];
   status?: "below_fixed" | "fixed" | "not_comparable";
+  /** Patch cases (#3885): the newest inventory reading the versions come from, its sources and sync date. */
+  version_reading?: { sources: string[]; synced_at: string } | null;
+  /** Patch cases (#3885): set when the issues do not name the asset and the inventory runs it below the fix. */
+  joined_from?: "inventory";
 }
 
 /** The assets of a case and where their versions come from: the asset inventory, or none yet. */
@@ -507,6 +584,11 @@ export interface CtemCaseAffectedAssets {
   asset_count: number;
   more_assets: number;
   version_source: "inventory" | "none";
+  /** Patch cases (#3885): assets still below the fix or not read, and assets read on the fix. Absent on an older API. */
+  exposed_count?: number;
+  fixed_count?: number;
+  /** Patch cases (#3885): inventory assets the issues do not name that joined the case. */
+  joined_count?: number;
 }
 
 export interface CtemCaseDetail extends CtemCaseSummary {
@@ -528,6 +610,10 @@ export interface CtemCaseDetail extends CtemCaseSummary {
   treatment_plan?: CtemCaseTreatmentPlan | null;
   /** Null while nothing is priced; absent on an API older than #3068. */
   risk?: CtemCaseRisk | null;
+  /** Post-quantum cases only: null before any suggestion; absent on an API older than #3879. */
+  data_context?: CtemCaseDataContext | null;
+  /** The crypto components stored on a post-quantum case's assets (#3976); null on any other case or when unreadable. */
+  crypto?: AssetCrypto | null;
   /** Null when no package is attached; absent on an API older than #1115. */
   threat_package?: CtemCaseThreatPackage | null;
   /** Null when no scenario is recorded; absent on an API older than #2468. */
@@ -901,6 +987,70 @@ export function useCtemLoopMeasures() {
   });
 }
 
+/** The status of one post-quantum requirement (#3975), the most urgent first. */
+export type PqcComplianceStatus = "overdue" | "at_risk" | "migrating" | "ready" | "no_data";
+
+/** A readiness group counted against a requirement. */
+interface PqcComplianceGroup {
+  group: string;
+  endpoints: number;
+  case_id: string | null;
+  case_state: string | null;
+  open: boolean;
+}
+
+/** One dated requirement of the post-quantum compliance view (`GET /ctem-cases/pqc-compliance`). */
+export interface PqcComplianceRequirement {
+  key: string;
+  authority: string;
+  title: string;
+  deadline: string;
+  covers: string[];
+  reference: string;
+  milestone?: { date: string; label: string };
+  status: PqcComplianceStatus;
+  days_left: number;
+  open_endpoints: number;
+  accepted_endpoints: number;
+  cleared_endpoints: number;
+  groups: PqcComplianceGroup[];
+  case_ids: string[];
+  /** A group's evidence predates the count this requirement reads: read again on its next change. */
+  partial: boolean;
+}
+
+export interface PqcCompliance {
+  as_of: string;
+  at_risk_days: number;
+  requirements: PqcComplianceRequirement[];
+  counts: Record<PqcComplianceStatus, number>;
+  groups: { total: number; open: number; endpoints: number; unknown: number };
+  measured: Record<string, number>;
+}
+
+/** The post-quantum compliance view (#3975): each requirement, its deadline and its status. */
+export function useCtemPqcCompliance() {
+  return useQuery<PqcCompliance>({
+    queryKey: ["ctem-cases", "pqc-compliance"],
+    queryFn: () => api.get("/ctem-cases/pqc-compliance"),
+    retry: ctemCasesRetry,
+    refetchInterval: (query) => ctemCasesPollInterval(query.state.status, query.state.error),
+    throwOnError: false,
+  });
+}
+
+/** The audit export of the post-quantum compliance view (#3975), saved as a JSON file. */
+export function useExportPqcComplianceEvidence() {
+  return useMutation<{ filename: string }, Error, void>({
+    mutationFn: async () => {
+      const { blob, filename } = await api.download("/ctem-cases/pqc-compliance/evidence");
+      const resolved = filename ?? "pqc-compliance-evidence.json";
+      saveBlobAs(blob, resolved);
+      return { filename: resolved };
+    },
+  });
+}
+
 /** How long after its creation a case without a CVSS is read again, waiting for its enrichment (#2630). */
 const CTEM_CASE_ENRICHMENT_WINDOW_MS = 120_000;
 /** The read period inside that window: the enrichment lands seconds after the creation. */
@@ -991,6 +1141,34 @@ export function useUpdateCtemCase(id: string) {
     mutationFn: (body) => api.patch(`/ctem-cases/${id}`, body),
     onSuccess: (data) => {
       qc.setQueryData(["ctem-cases", "case", id], data);
+      void qc.invalidateQueries({ queryKey: ["ctem-cases", "list"] });
+    },
+  });
+}
+
+/**
+ * Read the data-security platforms the caller sees and record the suggestion per asset group (#3879).
+ * Read-only on the platform; nothing reaches OpenCRQ. The card draws every outcome inline.
+ */
+export function useSuggestCtemCaseDataContext(id: string) {
+  const qc = useQueryClient();
+  return useMutation<CtemDataContextSuggestResult, Error, void>({
+    mutationFn: () => api.post(`/ctem-cases/${id}/data-context/suggest`, {}),
+    meta: { suppressGlobalErrorToast: true },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["ctem-cases", "case", id] });
+    },
+  });
+}
+
+/** The owner confirms the data context: only then is it written to the case's OpenCRQ scenario (#3879). */
+export function useConfirmCtemCaseDataContext(id: string) {
+  const qc = useQueryClient();
+  return useMutation<{ status: string }, Error, { groups: CtemDataContextConfirmedGroup[] }>({
+    mutationFn: (body) => api.post(`/ctem-cases/${id}/data-context/confirm`, body),
+    meta: { suppressGlobalErrorToast: true },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["ctem-cases", "case", id] });
       void qc.invalidateQueries({ queryKey: ["ctem-cases", "list"] });
     },
   });

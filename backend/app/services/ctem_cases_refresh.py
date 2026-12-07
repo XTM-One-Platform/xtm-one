@@ -295,20 +295,77 @@ async def pass_due(vertical: str, minutes: int) -> bool:
         return True
 
 
-async def scheduled_pass(db: AsyncSession, *, vertical: str = "cyber") -> dict[str, Any] | None:
-    """The tick's recompute of the shared cases; ``None`` when not due or not XTM One."""
+#: #4063: the identities a scheduled pass stopped at its deadline did not reach, resumed by the next cycle.
+_LEFT_IDENTITIES = "ctem:cases:recompute-pass-left:{vertical}"
+
+
+async def _pass_left(vertical: str) -> list[str] | None:
+    """#4063: the identities a stopped pass left, or None when no pass stopped. Never raises."""
+    try:
+        client = await _redis()
+        raw = await client.get(_LEFT_IDENTITIES.format(vertical=vertical))
+    except Exception:
+        return None
+    if raw is None:
+        return None
+    try:
+        left = json.loads(raw.decode() if isinstance(raw, bytes) else raw)
+    except ValueError:
+        return None
+    return [str(user_id) for user_id in left] if isinstance(left, list) else None
+
+
+async def _keep_pass_left(vertical: str, left: list[str], minutes: int) -> None:
+    """#4063: keep the identities left by a stopped pass (empty: forget them). Never raises."""
+    try:
+        client = await _redis()
+        key = _LEFT_IDENTITIES.format(vertical=vertical)
+        if left:
+            await client.set(key, json.dumps(left), ex=max(1, minutes) * 60)
+        else:
+            await client.delete(key)
+    except Exception:
+        logger.debug("CTEM cases refresh: the identities left by a stopped pass not kept, Redis unavailable")
+
+
+async def scheduled_pass(
+    db: AsyncSession, *, vertical: str = "cyber", deadline: float | None = None
+) -> dict[str, Any] | None:
+    """The tick's recompute of the shared cases; ``None`` when not due or not XTM One.
+
+    *deadline* (a ``time.monotonic()`` value, #4063) is read before every identity: past it the
+    pass stops, keeps the identities it did not reach (counted ``deferred``) and the next cycle
+    recomputes them before the interval slot is taken again, so a large case set never runs the
+    pass into its cancellation.
+    """
     from app.core.config import settings
     from app.services.organizations import get_primary
 
     if settings.is_copilot_like:
         return None
+    if deadline is not None and time.monotonic() >= deadline:
+        return None
     primary = await get_primary(db)
     if primary is None:
         return None
-    if not await pass_due(vertical, await interval_minutes(db)):
+    minutes = await interval_minutes(db)
+    left = await _pass_left(vertical)
+    if left is not None and not await held_after_purge():
+        identities = left
+    elif await pass_due(vertical, minutes):
+        identities = await pass_identities(db, vertical)
+    else:
         return None
     counts: dict[str, Any] = {"identities": 0, "applied": 0, "skipped": 0}
-    for user_id in await pass_identities(db, vertical):
+    for index, user_id in enumerate(identities):
+        if deadline is not None and time.monotonic() >= deadline:
+            counts["deferred"] = len(identities) - index
+            await _keep_pass_left(vertical, identities[index:], minutes)
+            logger.info(
+                "CTEM cases scheduled recompute stopped at its deadline: %d identit(ies) left to the next cycle",
+                len(identities) - index,
+            )
+            return counts
         counts["identities"] += 1
         try:
             answer = await recompute_as(db, organization_id=primary.id, user_id=user_id, vertical=vertical)
@@ -318,6 +375,8 @@ async def scheduled_pass(db: AsyncSession, *, vertical: str = "cyber") -> dict[s
             counts["skipped"] += 1
             continue
         counts["applied" if answer.get("applied") else "skipped"] += 1
+    if left is not None:
+        await _keep_pass_left(vertical, [], minutes)
     return counts
 
 

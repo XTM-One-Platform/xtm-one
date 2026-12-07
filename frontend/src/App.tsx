@@ -169,6 +169,7 @@ const UserDetail = lazyWithRetry(() => import("@/pages/UserDetail"));
 const Groups = lazyWithRetry(() => import("@/pages/Groups"));
 const NewGroup = lazyWithRetry(() => import("@/pages/NewGroup"));
 const GroupDetail = lazyWithRetry(() => import("@/pages/GroupDetail"));
+const Roles = lazyWithRetry(() => import("@/pages/Roles"));
 const AdminObjects = lazyWithRetry(() => import("@/pages/AdminObjects"));
 const AuditLogs = lazyWithRetry(() => import("@/pages/AuditLogs"));
 const AiAdoption = lazyWithRetry(() => import("@/pages/AiAdoption"));
@@ -821,6 +822,7 @@ export default function App() {
         <Route path="/users-and-groups/groups" element={<Page><Groups /></Page>} />
         <Route path="/users-and-groups/groups/new" element={<AdminRoute><Page><NewGroup /></Page></AdminRoute>} />
         <Route path="/users-and-groups/groups/:id/:tab?" element={<AdminRoute><Page><GroupDetail /></Page></AdminRoute>} />
+        <Route path="/users-and-groups/roles" element={<AdminRoute><Page><Roles /></Page></AdminRoute>} />
         <Route path="/objects" element={<AdminRoute><Page><AdminObjects /></Page></AdminRoute>} />
         <Route path="/intents" element={<XtmOneRoute><Page><Intents /></Page></XtmOneRoute>} />
         <Route path="/observability/:tab?" element={<AnalyticsRoute><Page><Analytics /></Page></AnalyticsRoute>} />

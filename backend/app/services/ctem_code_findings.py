@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""GitLab dependency vulnerabilities as CTEM signals (#1331, slice 3).
+"""Vulnerabilities an asset sync reads as CTEM signals: GitLab dependencies (#1331, slice 3), Defender devices (#3927).
 
 The GitLab asset source reads each project's dependency list
 (``organization_context_code``); GitLab lists the vulnerabilities of each
@@ -16,6 +16,14 @@ A vulnerability the project no longer lists (fixed or dismissed in GitLab)
 closes its case members, as Dependabot's ``fixed`` does, but only for a
 project whose dependency list was read whole in this run. Rules only, no
 model call; nothing is written to GitLab.
+
+The Defender asset sync (``organization_context_microsoft``, #3927) reads the
+Defender Vulnerability Management export with the devices: each CVE on a
+device is a path 1 signal (``new_vulnerability``, lens ``inside``, subject the
+CVE) with the device in ``evidence.assets`` and the version Defender measured
+in ``installed_version``; a CVE a device read whole no longer lists closes its
+case members. It is the ``defender:sync`` source of the signal sources dialog:
+an administrator who takes it off the path stops it. Nothing is written to Defender.
 """
 
 from __future__ import annotations
@@ -23,7 +31,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from typing import Any
 
 from sqlalchemy import select
@@ -35,6 +44,22 @@ PROVIDER = "gitlab"
 TRIGGER_PATH = "code_flaw"
 LENS = "inside"
 SUBJECT_KIND = "code"
+
+
+@dataclass(frozen=True)
+class FindingSpec:
+    """How a sync's findings become signals: the provider, path, lens, subject kind and the pure reading of one.
+
+    ``source_kind`` names the signal source (``ctem_signal_sources.PATH_SOURCES``) whose exclusion on the
+    path stops the recording; empty for a source the signal sources dialog does not list (GitLab).
+    """
+
+    provider: str
+    trigger_path: str
+    lens: str
+    subject_kind: str
+    fields: Callable[[Mapping[str, Any]], dict[str, Any] | None]
+    source_kind: str = ""
 
 
 def signal_fields(finding: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -62,12 +87,57 @@ def signal_fields(finding: Mapping[str, Any]) -> dict[str, Any] | None:
     return {"external_id": external_id, "ref": ref, "label": ref, "evidence": evidence}
 
 
+#: The GitLab dependency findings of a GitLab asset sync.
+GITLAB = FindingSpec(PROVIDER, TRIGGER_PATH, LENS, SUBJECT_KIND, signal_fields)
+
+
+def defender_signal_fields(finding: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The path 1 signal of one Defender vulnerability on one device (#3927, pure), ``None`` without its key.
+
+    The subject is the CVE; the evidence names the device (its Defender id, name and identity keys in
+    ``assets``), the software and the version Defender measured (``installed_version``, which the cases
+    read as the running version, so a workstation case reads a verified version, never an inferred one).
+    """
+    external_id = str(finding.get("external_id") or "").strip()
+    cve = str(finding.get("cve_id") or "").strip().upper()
+    if not external_id or not cve:
+        return None
+    product = str(finding.get("product") or "").strip()
+    device = str(finding.get("device_name") or "").strip()
+    evidence: dict[str, Any] = {"event": "defender_device_vulnerability", "cve_id": cve}
+    facts = {
+        "vendor": str(finding.get("vendor") or ""),
+        "installed_version": str(finding.get("version") or ""),
+        "severity": str(finding.get("severity") or ""),
+        "exploitability": str(finding.get("exploitability") or ""),
+        "recommended_update": str(finding.get("recommended_update") or ""),
+        "first_seen": str(finding.get("first_seen") or ""),
+    }
+    evidence.update({k: v for k, v in facts.items() if v and v.lower() != "unknown"})
+    if product:
+        evidence["software"] = [product]
+    assets = [device, str(finding.get("device_id") or ""), *(str(k) for k in finding.get("identity_keys") or [])]
+    evidence["assets"] = list(dict.fromkeys(a for a in assets if a))
+    return {
+        "external_id": external_id,
+        "ref": cve,
+        "label": f"{cve} on {device}" if device else cve,
+        "evidence": evidence,
+    }
+
+
+#: The Defender Vulnerability Management findings of a Defender asset sync (#3927): path 1, lens inside.
+DEFENDER_TVM = FindingSpec(
+    "defender", "new_vulnerability", "inside", "vulnerability", defender_signal_fields, source_kind="sync"
+)
+
+
 def gone_ids(stored: set[str], current: set[str], read_projects: set[str]) -> set[str]:
-    """Stored finding keys of a project read whole in this run that it no longer lists (pure)."""
+    """Stored finding keys of a project (or device) read whole in this run that it no longer lists (pure)."""
     return {key for key in stored - current if key.split(":", 1)[0] in read_projects}
 
 
-async def _stored_ids(db: AsyncSession, organization_id: uuid.UUID, projects: set[str]) -> set[str]:
+async def _stored_ids(db: AsyncSession, organization_id: uuid.UUID, projects: set[str], provider: str) -> set[str]:
     from app.models.ctem_signal import CtemSignal
 
     if not projects:
@@ -75,7 +145,7 @@ async def _stored_ids(db: AsyncSession, organization_id: uuid.UUID, projects: se
     rows = await db.execute(
         select(CtemSignal.source_external_id).where(
             CtemSignal.organization_id == organization_id,
-            CtemSignal.source_provider == PROVIDER,
+            CtemSignal.source_provider == provider,
             CtemSignal.case_id.is_not(None),
         )
     )
@@ -92,16 +162,21 @@ def _publish_after_commit(db: AsyncSession, pending: Any) -> None:
         try:
             asyncio.get_running_loop().create_task(ctem_case_loop.publish_pending(pending))
         except RuntimeError:  # no loop: the scheduled sweep raises them
-            logger.debug("CTEM GitLab finding events left to the sweep")
+            logger.debug("CTEM sync finding events left to the sweep")
 
     event.listen(db.sync_session, "after_commit", _after_commit, once=True)
 
 
 async def record_findings(
-    db: AsyncSession, findings: Mapping[str, list[dict[str, Any]]], *, organization_id: uuid.UUID | None = None
+    db: AsyncSession,
+    findings: Mapping[str, list[dict[str, Any]]],
+    *,
+    organization_id: uuid.UUID | None = None,
+    spec: FindingSpec = GITLAB,
 ) -> dict[str, int]:
-    """Record the GitLab findings of a sync (per project id) and close the gone ones; never raises.
+    """Record the findings of a sync (per project or device id, each read whole) and close the gone ones.
 
+    Never raises. A source the administrator took off its path records and closes nothing.
     The caller commits; the case events are raised after that commit.
     """
     from app.core.config import settings
@@ -118,24 +193,33 @@ async def record_findings(
             if primary is None:
                 return counts
             organization_id = primary.id
+        if spec.source_kind:
+            from app.services.ctem_signal_sources import excluded_sources, is_excluded, source_key
+
+            excluded = await excluded_sources(db, organization_id)
+            if is_excluded(excluded, spec.trigger_path, spec.provider, spec.source_kind):
+                return counts
         pending = ctem_case_loop.PendingEvents()
         current: set[str] = set()
         for items in findings.values():
             for finding in items:
-                fields = signal_fields(finding)
+                fields = spec.fields(finding)
                 if fields is None:
                     continue
                 current.add(fields["external_id"])
+                if spec.source_kind:
+                    # #2436: the source that recorded it, so the signal sources view counts it apart.
+                    fields["evidence"][ctem_signals.SOURCE_KEY_EVIDENCE] = source_key(spec.provider, spec.source_kind)
                 async with db.begin_nested():
                     signal, created = await ctem_signals.record_signal(
                         db,
                         organization_id=organization_id,
                         signal=ctem_signals.SignalInput(
-                            trigger_path=TRIGGER_PATH,
-                            lens=LENS,
-                            source_provider=PROVIDER,
+                            trigger_path=spec.trigger_path,
+                            lens=spec.lens,
+                            source_provider=spec.provider,
                             source_external_id=fields["external_id"],
-                            subject_kind=SUBJECT_KIND,
+                            subject_kind=spec.subject_kind,
                             subject_ref=fields["ref"],
                             subject_label=fields["label"],
                             evidence=fields["evidence"],
@@ -149,11 +233,12 @@ async def record_findings(
                 pending.frames.extend(found.frames)
                 counts["recorded"] += int(created)
         projects = set(findings)
-        for key in sorted(gone_ids(await _stored_ids(db, organization_id, projects), current, projects)):
+        stored = await _stored_ids(db, organization_id, projects, spec.provider)
+        for key in sorted(gone_ids(stored, current, projects)):
             counts["closed"] += await ctem_case_loop.close_signal_members(
-                db, organization_id=organization_id, provider=PROVIDER, external_id=key, events=pending
+                db, organization_id=organization_id, provider=spec.provider, external_id=key, events=pending
             )
         _publish_after_commit(db, pending)
     except Exception:
-        logger.warning("CTEM GitLab dependency findings not recorded", exc_info=True)
+        logger.warning("CTEM %s sync findings not recorded", spec.provider, exc_info=True)
     return counts

@@ -355,6 +355,8 @@ PAST_SCOPING_KINDS: frozenset[str] = frozenset(
 )
 #: The statuses a case is still scoped in.
 SCOPING_STATES: frozenset[str] = frozenset({"new", "analyzing"})
+#: The statuses an open evidence request holds every close gate in: scoping, and the wait it parks the case in.
+EVIDENCE_HOLD_STATES: frozenset[str] = SCOPING_STATES | {"waiting_decision"}
 
 
 def close_at_scoping_refusal(gate: str, state: str | None, kinds: set[str]) -> str | None:
@@ -393,8 +395,12 @@ def open_evidence_requests(events: Iterable[Any]) -> list[str]:
 
 
 def evidence_pending_refusal(gate: str, state: str | None, pending: list[str]) -> str | None:
-    """Why a close at scoping is refused while an evidence request is open (#2798), else ``None``. Pure."""
-    if gate not in (SCOPING_GATE, CLOSE_WITHOUT_RETEST) or (state or "") not in SCOPING_STATES or not pending:
+    """Why a close at scoping is refused while an evidence request is open (#2798), else ``None``. Pure.
+
+    A case parked on its open request waits for a decision (``ctem_case_status.after_evidence_request``):
+    the refusal holds there too.
+    """
+    if gate not in (SCOPING_GATE, CLOSE_WITHOUT_RETEST) or (state or "") not in EVIDENCE_HOLD_STATES or not pending:
         return None
     return (
         f"this case waits on {len(pending)} open evidence request(s) ({'; '.join(p[:120] for p in pending[:3])}); "
@@ -419,6 +425,7 @@ def refuse_run_pointer(correlation_key: object, ask: object) -> None:
 
 __all__ = [
     "CLOSE_WITHOUT_RETEST",
+    "EVIDENCE_HOLD_STATES",
     "MOBILIZE",
     "MOBILIZE_PREREQUISITES",
     "PAST_SCOPING_KINDS",

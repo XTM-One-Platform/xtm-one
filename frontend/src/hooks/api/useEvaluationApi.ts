@@ -25,6 +25,8 @@ import { withDerivedMetrics } from "@/lib/evaluation-compare";
 import { toggledColumns } from "@/lib/evaluation-activity-columns";
 import type {
   AgentTagsResponse,
+  OwnerTransferRequest,
+  OwnerTransferResult,
   AnswerSheetEntry,
   AvailableModel,
   BundleReview,
@@ -307,6 +309,8 @@ export interface NewBareModel {
   systemPrompt?: string;
   /** Absent: the vendors' default, 1.0. */
   temperature?: number | null;
+  /** `json`: JSON asked of the provider, the answer delivered as a JSON producer's. Absent: text. */
+  outputFormat?: "json" | null;
 }
 
 /** Add a bare model to the evaluation: it runs once per model, beside the agents. */
@@ -319,6 +323,7 @@ export function useAddBareModel() {
         name: subject.name,
         system_prompt: subject.systemPrompt?.trim() ? subject.systemPrompt : null,
         temperature: subject.temperature ?? null,
+        output_format: subject.outputFormat === "json" ? "json" : null,
       }),
     onSuccess: (_d, { evaluationId }) => {
       qc.invalidateQueries({ queryKey: ["evaluation", evaluationId] });
@@ -1051,5 +1056,68 @@ export function usePreviewExtractorForFamily() {
   >({
     mutationFn: ({ family, extractor, sample }) =>
       api.post("/evaluations/extractors/preview", { family, extractor, sample }),
+  });
+}
+
+/** An entity of the Evaluation module that is shared, made company-managed and transferred. */
+export type EvaluationModuleKind = "evaluation" | "dataset" | "training_job";
+
+/** The sharing fields a Share dialog sends: the entity's own update route takes them alone. */
+export interface EvaluationModuleSharing {
+  is_company_managed: boolean;
+  shared_group_ids: string[] | null;
+  shared_group_permissions: Record<string, string> | null;
+  shared_user_ids?: string[] | null;
+  shared_user_permissions?: Record<string, string> | null;
+  access_restricted?: boolean;
+}
+
+/** Where each kind lives, how its update is sent and what a change makes stale. */
+const EVALUATION_MODULE_ROUTES: Record<
+  EvaluationModuleKind,
+  { path: (id: string) => string; update: "put" | "patch"; stale: (id: string) => unknown[][] }
+> = {
+  evaluation: {
+    path: (id) => `/evaluations/${id}`,
+    update: "put",
+    stale: (id) => [["evaluations"], ["evaluation", id]],
+  },
+  dataset: {
+    path: (id) => `/datasets/${id}`,
+    update: "put",
+    stale: (id) => [["datasets"], ["dataset", id]],
+  },
+  training_job: {
+    path: (id) => `/evaluation-training/jobs/${id}`,
+    update: "patch",
+    stale: (id) => [["training-jobs"], ["training-job", id], ["training-plan"]],
+  },
+};
+
+function invalidateEvaluationModuleEntity(qc: ReturnType<typeof useQueryClient>, kind: EvaluationModuleKind, id: string) {
+  for (const queryKey of EVALUATION_MODULE_ROUTES[kind].stale(id)) void qc.invalidateQueries({ queryKey });
+}
+
+/** Share an evaluation, a dataset or a training job, or make it company-managed: only the sharing fields travel. */
+export function useShareEvaluationModuleEntity(kind: EvaluationModuleKind, id: string) {
+  const qc = useQueryClient();
+  return useMutation<unknown, Error, EvaluationModuleSharing>({
+    mutationFn: (sharing) => {
+      const route = EVALUATION_MODULE_ROUTES[kind];
+      return route.update === "put" ? api.put(route.path(id), sharing) : api.patch(route.path(id), sharing);
+    },
+    onSuccess: () => invalidateEvaluationModuleEntity(qc, kind, id),
+    meta: { suppressGlobalErrorToast: true },
+  });
+}
+
+/** Give an evaluation, a dataset or a training job to another administrator (`POST .../transfer`). */
+export function useTransferEvaluationModuleEntity(kind: EvaluationModuleKind, id: string) {
+  const qc = useQueryClient();
+  return useMutation<OwnerTransferResult, Error, OwnerTransferRequest>({
+    mutationFn: (body) => api.post<OwnerTransferResult>(`${EVALUATION_MODULE_ROUTES[kind].path(id)}/transfer`, body),
+    // The owner, the grants and `can_transfer` changed, also on a refusal's retry.
+    onSettled: () => invalidateEvaluationModuleEntity(qc, kind, id),
+    meta: { suppressGlobalErrorToast: true },
   });
 }

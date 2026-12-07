@@ -140,6 +140,10 @@ test("a field name reads inside a sentence, acronyms and proper nouns kept", () 
   // A vendor named first in its label keeps its capital in the placeholder.
   assert.equal(fieldNameInSentence("Censys organization ID"), "Censys organization ID");
   assert.equal(fieldNameInSentence("Shodan API key"), "Shodan API key");
+  // A two-word product name keeps both capitals (#3929, #3925).
+  assert.equal(fieldNameInSentence("Prisma Cloud access key ID"), "Prisma Cloud access key ID");
+  assert.equal(fieldNameInSentence("Wiz service account client ID"), "Wiz service account client ID");
+  assert.equal(fieldNameInSentence("Tenant-specific Wiz API endpoint URL"), "tenant-specific Wiz API endpoint URL");
 });
 
 test("a name holds no dash, parenthesis, shouted word or sentence", () => {

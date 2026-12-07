@@ -30,9 +30,12 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { EmptyState } from "@/components/ui/empty-state";
 import { EntityPageHeader } from "@/components/ui/entity-page-header";
+import { EvaluationOwnershipActions, EvaluationOwnershipBadges } from "@/components/evaluation/evaluation-ownership-actions";
 import { SearchableSelect, type SelectOption } from "@/components/ui/searchable-select";
 import { StatCard } from "@/components/ui/stat-card";
 import { useToast } from "@/components/ui/toast";
+import { HeldOutScoringCards } from "@/components/evaluation/training/HeldOutScoringCards";
+import { TrainingPlanCard } from "@/components/evaluation/training/TrainingPlanCard";
 import { TrainingMetricChart } from "@/components/evaluation/training/TrainingMetricChart";
 import { glyph } from "@/components/evaluation/training/glyph";
 import { vllmServeCommand } from "@/components/evaluation/training/vllmServeCommand";
@@ -61,6 +64,7 @@ import {
   lastValue,
   preferenceKeys,
   stepSeries,
+  trainingRowsKindLabel,
 } from "@/lib/evaluation-training";
 import type { TrainingGpu, TrainingJob } from "@/types";
 
@@ -281,6 +285,8 @@ export default function EvaluationTrainingJob() {
             <Badge variant={TRAINING_STATUS_VARIANT[job.status]}>{t_i18n(TRAINING_STATUS_LABEL[job.status])}</Badge>
             <Badge variant="outline">{job.method.toUpperCase()}</Badge>
             <Badge variant="outline">{job.adapter === "qlora" ? "QLoRA" : "LoRA"}</Badge>
+            <Badge variant="outline">{t_i18n(trainingRowsKindLabel(job.rows_kind))}</Badge>
+            <EvaluationOwnershipBadges entity={job} />
           </>
         }
         meta={
@@ -296,6 +302,7 @@ export default function EvaluationTrainingJob() {
         }
         actions={
           <>
+            <EvaluationOwnershipActions kind="training_job" entity={job} />
             {live && (
               <Button size="sm" variant="outline" className="gap-1.5" onClick={onCancel} disabled={cancel.isPending || !!job.cancel_requested_at}>
                 <Icon name="circle-stop" size={16} aria-hidden /> {job.cancel_requested_at ? t_i18n("Stopping") : t_i18n("Stop")}
@@ -360,6 +367,10 @@ export default function EvaluationTrainingJob() {
           </div>
         </CardContent>
       </Card>
+
+      <TrainingPlanCard jobId={job.id} />
+
+      <HeldOutScoringCards scoring={job.held_out_scoring} />
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
         <StatCard icon={LOSS} label="Loss (smoothed)" value={formatMetric(smoothedLoss ?? progress.loss)} subtitle={t_i18n("raw {value}", { value: formatMetric(progress.loss) })} />
@@ -513,6 +524,15 @@ export default function EvaluationTrainingJob() {
               <dd className="text-default-primary">{job.train_rows}</dd>
               <dt className="text-default-secondary">{t_i18n("Held-out rows")}</dt>
               <dd className="text-default-primary">{job.eval_rows}</dd>
+              <dt className="text-default-secondary">{t_i18n("Rows")}</dt>
+              <dd className="text-default-primary">
+                {job.rows_kind === "trajectory"
+                  ? t_i18n("{runs, plural, one {# agent run with its tool calls} other {# agent runs with their tool calls}}, of {rows, plural, one {# row} other {# rows}}", {
+                      runs: job.trajectory_rows,
+                      rows: job.train_rows + job.eval_rows,
+                    })
+                  : t_i18n("One answer per row")}
+              </dd>
               <dt className="text-default-secondary">{t_i18n("Split seed")}</dt>
               <dd className="text-default-primary">{job.split_seed}</dd>
               <dt className="text-default-secondary">{t_i18n("Scheduler")}</dt>

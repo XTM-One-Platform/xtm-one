@@ -75,6 +75,7 @@ def test_build_tools_surface_is_complete_and_unique():
         "list_github_repository_security_advisories",
         "get_github_repository_security_advisory",
         "get_github_code_scanning_alert",
+        "get_github_secret_scanning_alert",
         "manage_github_release",
         # Org/enterprise membership & role governance tools.
         "get_github_org_membership",
@@ -1889,6 +1890,146 @@ async def test_get_code_scanning_alert_404_says_not_found_or_not_enabled():
         result = await fn(repo="octo/repo", alert_number=7)
     assert not_found in result
     assert "alert not found or code scanning not enabled" in result
+    with patch("app.integrations.providers.github._common.safe_request", new_callable=AsyncMock) as req:
+        assert "positive alert number" in await fn(repo="octo/repo", alert_number=0)
+        req.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# Secret scanning alerts: paged past 30, validity / age / location per row, one
+# alert with its locations, and never the secret value (#4121)
+# ---------------------------------------------------------------------------
+
+_SECRET_MARKER = "ghp_MARKER_never_in_output_4121"
+
+
+def _secret_alert(number: int) -> dict:
+    return {
+        "number": number,
+        "state": "open",
+        "secret_type": "github_personal_access_token",
+        "secret_type_display_name": "GitHub Personal Access Token",
+        "secret": _SECRET_MARKER,
+        "validity": "active",
+        "created_at": f"2026-11-{(number % 28) + 1:02d}T10:00:00Z",
+        "html_url": f"https://github.com/octo/repo/security/secret-scanning/{number}",
+        "first_location_detected": {"path": "config/app.env", "start_line": 3, "commit_sha": "abcdef1234567890"},
+    }
+
+
+@pytest.mark.asyncio
+async def test_secret_scanning_list_pages_45_alerts_as_30_then_15_without_the_secret():
+    fn = _get_fn(_executor(), "list_github_secret_scanning_alerts")
+    fixture = [_secret_alert(n) for n in range(45, 0, -1)]
+    calls: list = []
+
+    async def fake_request(client, method, url, provider, action, **kwargs):
+        params = kwargs.get("params") or {}
+        calls.append(params)
+        per_page, page = params["per_page"], params["page"]
+        rows = fixture[(page - 1) * per_page : page * per_page]
+        headers = {}
+        if page * per_page < len(fixture):
+            headers["Link"] = (
+                f'<https://api.github.com/repositories/1/secret-scanning/alerts?page={page + 1}>; rel="next"'
+            )
+        return _mock_response(rows, headers=headers), None
+
+    with patch("app.integrations.providers.github._common.safe_request", side_effect=fake_request):
+        first = await fn(repo="octo/repo", count=30)
+        second = await fn(repo="octo/repo", count=30, page=2)
+
+    assert calls[0]["page"] == 1 and calls[1]["page"] == 2
+    assert "(30 open, page 1)" in first
+    assert "call again with page=2" in first
+    assert "(15 open, page 2)" in second
+    assert "page=3" not in second and "No next page" in second
+    row = next(line for line in first.splitlines() if line.startswith("  #45 "))
+    assert "validity active" in row
+    assert "created 2026-11-18T10:00:00Z" in row
+    assert "first seen config/app.env:3 @abcdef12" in row
+    assert _SECRET_MARKER not in first and _SECRET_MARKER not in second
+
+
+@pytest.mark.asyncio
+async def test_secret_scanning_list_passes_filters_and_refuses_bad_ones():
+    fn = _get_fn(_executor(), "list_github_secret_scanning_alerts")
+    captured: dict = {}
+
+    async def fake_request(client, method, url, provider, action, **kwargs):
+        captured["params"] = kwargs.get("params") or {}
+        return _mock_response([]), None
+
+    with patch("app.integrations.providers.github._common.safe_request", side_effect=fake_request):
+        await fn(repo="octo/repo", secret_type="aws_access_key_id", validity="active", sort="created", direction="asc")
+    assert captured["params"]["secret_type"] == "aws_access_key_id"
+    assert captured["params"]["validity"] == "active"
+    assert captured["params"]["sort"] == "created"
+    assert captured["params"]["direction"] == "asc"
+    with patch("app.integrations.providers.github._common.safe_request", new_callable=AsyncMock) as req:
+        assert "validity" in await fn(repo="octo/repo", validity="live")
+        assert "sort" in await fn(repo="octo/repo", sort="name")
+        assert "direction" in await fn(repo="octo/repo", direction="up")
+        req.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_get_secret_scanning_alert_renders_three_locations_and_never_the_secret():
+    fn = _get_fn(_executor(), "get_github_secret_scanning_alert")
+    alert = {
+        **_secret_alert(7),
+        "state": "resolved",
+        "resolution": "revoked",
+        "resolved_at": "2026-12-02T09:00:00Z",
+        "resolved_by": {"login": "octocat"},
+        "updated_at": "2026-12-02T09:00:00Z",
+        "push_protection_bypassed": True,
+        "push_protection_bypassed_by": {"login": "hubot"},
+        "push_protection_bypassed_at": "2026-11-08T10:00:00Z",
+    }
+    locations = [
+        {"type": "commit", "details": {"path": "config/app.env", "start_line": 3, "commit_sha": "abcdef1234567890"}},
+        {
+            "type": "commit",
+            "details": {"path": "scripts/deploy.sh", "start_line": 12, "commit_sha": "1234567890abcdef"},
+        },
+        {
+            "type": "issue_comment",
+            "details": {"issue_comment_url": "https://api.github.com/repos/octo/repo/issues/comments/9"},
+        },
+    ]
+    calls: list = []
+
+    async def fake_request(client, method, url, provider, action, **kwargs):
+        calls.append(url)
+        return _mock_response(locations if url.endswith("/locations") else alert), None
+
+    with patch("app.integrations.providers.github._common.safe_request", side_effect=fake_request):
+        result = await fn(repo="octo/repo", alert_number=7)
+
+    assert calls[0].endswith("/repos/octo/repo/secret-scanning/alerts/7")
+    assert calls[1].endswith("/repos/octo/repo/secret-scanning/alerts/7/locations")
+    assert "Secret scanning alert #7 in octo/repo: resolved" in result
+    assert "validity: active" in result
+    assert "Resolved: 2026-12-02T09:00:00Z by octocat (revoked)" in result
+    assert "Push protection bypassed: 2026-11-08T10:00:00Z by hubot" in result
+    assert "commit: config/app.env:3 @abcdef12" in result
+    assert "commit: scripts/deploy.sh:12 @12345678" in result
+    assert "issue_comment: issue comment https://api.github.com/repos/octo/repo/issues/comments/9" in result
+    assert _SECRET_MARKER not in result
+
+
+@pytest.mark.asyncio
+async def test_get_secret_scanning_alert_404_says_not_found():
+    fn = _get_fn(_executor(), "get_github_secret_scanning_alert")
+    not_found = "GitHub API error (404): Not Found"
+    with patch(
+        "app.integrations.providers.github._common.safe_request",
+        new=AsyncMock(return_value=(_mock_response({}, 404), not_found)),
+    ):
+        result = await fn(repo="octo/repo", alert_number=99)
+    assert not_found in result
+    assert "alert not found" in result
     with patch("app.integrations.providers.github._common.safe_request", new_callable=AsyncMock) as req:
         assert "positive alert number" in await fn(repo="octo/repo", alert_number=0)
         req.assert_not_called()

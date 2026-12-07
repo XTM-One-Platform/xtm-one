@@ -615,6 +615,16 @@ async def test_retention_labels_work_in_delegated_mode(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_retention_labels_list_sends_no_top_3985(monkeypatch):
+    # Graph answers 400 "Query option 'Top' is not allowed" on this collection.
+    calls = _patch_graph(monkeypatch, resp=_FakeResp(200, {"value": []}))
+    handler = _handlers(delegated=True)["list_purview_retention_labels"]
+    await handler(top=25, skiptoken="abc")
+    assert "$top" not in calls[0]["params"]
+    assert calls[0]["params"]["$skiptoken"] == "abc"
+
+
+@pytest.mark.asyncio
 async def test_create_retention_label_builds_duration(monkeypatch):
     calls = _patch_graph(
         monkeypatch, resp=_FakeResp(201, {"id": "r1", "displayName": "5yr"})

@@ -885,6 +885,8 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
 
         trimmed = all_results[:count]
         logger.info("list_notion_databases: returning %d databases", len(trimmed))
+        # Listed ids are live proof: withdraw any cached not-found verdict.
+        await ctx.note_resources_listed(r["id"] for r in trimmed if r.get("id"))
 
         def _fmt_db(r: dict) -> str:
             title = _extract_title(r)

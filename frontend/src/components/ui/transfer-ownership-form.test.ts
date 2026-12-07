@@ -3,7 +3,7 @@
 import { test } from "vitest";
 import assert from "node:assert/strict";
 
-import { agentTransferSummary, describeTransferRefusal, fleetTransferSummary } from "./transfer-ownership-form";
+import { agentTransferSummary, describeTransferRefusal, fleetTransferSummary, ownerTransferSummary } from "./transfer-ownership-form";
 
 const t = (text: string, values?: Record<string, string | number>) =>
   values ? `${text} ${JSON.stringify(values)}` : text;
@@ -60,4 +60,22 @@ test("the fleet toast counts the agents that moved and names those that stayed a
   );
   assert.equal(clean.variant, "success");
   assert.equal(clean.lines[clean.lines.length - 1], "You keep edit access.");
+});
+
+test("an evaluation module transfer says who owns it and that it leaves the former owner's lists", () => {
+  const refused = Object.assign(new Error("The new owner must be an active administrator."), { status: 422 });
+  // A 422 says why that person cannot take it over: the reason shows unfolded.
+  assert.deepEqual(describeTransferRefusal(refused, "evaluation", plain), {
+    message: "That person cannot own it.",
+    detail: "The new owner must be an active administrator.",
+    detailOpen: true,
+  });
+  assert.equal(describeTransferRefusal(Object.assign(new Error("x"), { status: 500 }), "evaluation", plain).message, "The evaluation was not transferred.");
+  assert.equal(describeTransferRefusal(Object.assign(new Error("x"), { status: 403 }), "dataset", plain).message, "You are not allowed to transfer this dataset.");
+  const gone = ownerTransferSummary({ transferred: true, owner_name: "Bob", keep_access: false }, "Triage", t);
+  assert.equal(gone.title, "Ownership transferred");
+  assert.match(gone.lines[0], /"owner":"Bob"/);
+  assert.equal(gone.lines[1], "It leaves your lists unless it is shared with you.");
+  assert.equal(ownerTransferSummary({ transferred: true, owner_name: null, keep_access: true }, "SFT", t).lines[1], "You keep edit access.");
+  assert.equal(ownerTransferSummary({ transferred: false, owner_name: "Bob", keep_access: false }, "SFT", t).title, "Nothing changed");
 });

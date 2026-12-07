@@ -45,6 +45,26 @@ def test_the_setting_keeps_known_sources_only_sorted_and_deduplicated() -> None:
         _profile({"new_exposure": ["shodan"]})
 
 
+@pytest.mark.parametrize("field", ["excluded", "included"])
+def test_every_source_of_every_path_can_be_included_and_excluded(field: str) -> None:
+    # #3929 (UX r1 B1 on #4008): a ``sync`` source (okta:sync, runzero:sync) was refused with a 422,
+    # so an administrator could never switch an off-by-default sync source on.
+    for path, row in sources.PATH_SOURCES.items():
+        keys = sorted({s.key for s in row})
+        profile = oc.parse_profile({"signal_sources": {field: {path: keys}}})
+        assert getattr(profile.signal_sources, field) == {path: keys}, path
+
+
+def test_a_sync_source_is_accepted_and_an_unknown_kind_is_refused() -> None:
+    sync_keys = {(path, s.key) for path, row in sources.PATH_SOURCES.items() for s in row if s.kind == "sync"}
+    assert sync_keys, "at least one sync source is declared"
+    path, key = sorted(sync_keys)[0]
+    profile = oc.parse_profile({"signal_sources": {"included": {path: [key]}}})
+    assert profile.signal_sources.included == {path: [key]}
+    with pytest.raises(ValueError):
+        oc.parse_profile({"signal_sources": {"included": {path: [key.split(":")[0] + ":bogus"]}}})
+
+
 def test_an_excluded_source_is_not_bound_on_its_path_and_still_bound_on_the_others() -> None:
     bound = sources.BoundSources({("shodan", "pass"), ("gti", "pass")})
     bound.excluded = sources.parse_excluded(_profile({"new_exposure": ["gti:pass"]}))

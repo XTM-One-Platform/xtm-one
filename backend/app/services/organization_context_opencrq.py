@@ -42,8 +42,8 @@ from app.services.organization_context import OrganizationProfile, PrimaryAsset
 TO_OPENCRQ: dict[str, str] = {"low": "low", "medium": "medium", "high": "high", "critical": "very_high"}
 #: The default lowest security need that keeps an OpenCRQ primary asset: empty, every primary asset (#1591).
 DEFAULT_MIN_CRITICALITY = ""
-#: Supporting assets read at most (pages of 500).
-MAX_ASSETS = 2000
+#: Supporting assets read per page; every page is read, whatever the tenant's size (#3923).
+ASSET_PAGE = 500
 
 
 @dataclass
@@ -208,7 +208,7 @@ async def _opencrq_connection(db: AsyncSession, user_id: str) -> tuple[str, Any]
 
 
 async def _list_primary_assets(base_url: str, headers: Any, tenant: str) -> tuple[list[dict[str, Any]], str | None]:
-    """The tenant's OpenCRQ PRIMARY assets, every organization of it (#1591), at most :data:`MAX_ASSETS`."""
+    """The tenant's OpenCRQ PRIMARY assets, every organization of it (#1591), all of them (#3923)."""
     from app.integrations.providers.opencrq._common import _trpc
 
     organizations, err = await _trpc(
@@ -232,9 +232,7 @@ async def _list_primary_assets(base_url: str, headers: Any, tenant: str) -> tupl
         if err:
             return assets, str(err)
         assets.extend(a for a in (items or []) if isinstance(a, dict))
-        if len(assets) >= MAX_ASSETS:
-            break
-    return assets[:MAX_ASSETS], None
+    return assets, None
 
 
 async def _list_assets(base_url: str, headers: Any, tenant: str) -> tuple[list[dict], str | None]:
@@ -242,19 +240,19 @@ async def _list_assets(base_url: str, headers: Any, tenant: str) -> tuple[list[d
 
     assets: list[dict] = []
     page = 1
-    while len(assets) < MAX_ASSETS:
+    while True:
         result, err = await _trpc(
             base_url, headers, "supportingAssets.listSupportingAssets", "list supporting assets",
-            input={"page": page, "limit": 500, "sortDesc": False}, tenant_id=tenant,
+            input={"page": page, "limit": ASSET_PAGE, "sortDesc": False}, tenant_id=tenant,
         )
         if err:
             return assets, str(err)
         items = (result or {}).get("items") or []
         assets.extend(items)
-        if len(items) < 500:
+        if len(items) < ASSET_PAGE:
             break
         page += 1
-    return assets[:MAX_ASSETS], None
+    return assets, None
 
 
 async def saved_min_criticality(db: AsyncSession) -> str:

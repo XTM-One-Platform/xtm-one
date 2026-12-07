@@ -29,6 +29,11 @@ one spending ceiling, or wire it into a `Flow` node and the ceiling
 covers every agent of the flow you call. See
 [Run budgets](agent-budgets.md).
 
+Selecting a node that belongs to a loop runs a chase light around the whole
+loop: the loop node and everything in its body, but not what follows `Done`.
+In nested loops, a body node outlines the innermost loop and a loop node its
+own.
+
 A `Loop` repeats what hangs from its `Each item` pin once per item, then
 fires `Done`; a `While` repeats its `Body` while its condition holds. Loops
 nest: a loop placed in another loop's `Each item` branch runs all its passes

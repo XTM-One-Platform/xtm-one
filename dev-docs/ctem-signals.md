@@ -19,7 +19,7 @@ lenses disagree. Before this change none of that had a place to land.
 
 | # | `trigger_path` | Default lens | Listener today |
 |---|---|---|---|
-| 1 | `new_vulnerability` | world | OpenCTI Vulnerability created or updated; OpenCTI `has` relationship to a Vulnerability (lens inside) |
+| 1 | `new_vulnerability` | world | OpenCTI Vulnerability created or updated; OpenCTI `has` relationship to a Vulnerability (lens inside); Defender Vulnerability Management after a Defender asset sync (lens inside, #3927); Tenable vulnerability export, Qualys host detections, Rapid7 InsightVM assets, CrowdStrike Spotlight vulnerabilities, SentinelOne application CVEs: daily scanner sync (lens inside, #3927) |
 | 2 | `relevant_threat` | world | OpenCTI Intrusion Set, Threat Actor, Campaign or Malware created or updated |
 | 3 | `code_flaw` | inside | Aikido `issue.open.created` (and its open-source and SAST variants), `issue.sla.breached` (re-sights the issue's signal), `ci.gate.failed`, `scan.image.finished` with issues; GitHub `dependabot_alert` created, reopened, auto-reopened or reintroduced (#1331) |
 | 4 | `proven_exploitable` | inside | OpenAEV `critical_asset_reached`: a finished simulation's attack path reached a high or very high criticality asset, the simulation as subject (CTEM-13); tool and API |
@@ -28,9 +28,9 @@ lenses disagree. Before this change none of that had a place to land.
 | 7 | `surface_drift` | outside | tool and API |
 | 8 | `mitigation_regression` | inside | OpenAEV scenario score degraded (CTEM-15) |
 | 9 | `control_decay` | inside | tool and API |
-| 10 | `credential_leak` | world | Aikido `leaked_secret` issue; an OpenCTI `user-account` or `email-addr` observable with a domain, the identity as subject (the secret is never stored: a fingerprint) |
-| 11 | `third_party_event` | world | an OpenCTI report or incident naming a tracked organization by identity, one signal per organization (the tracked-organizations trigger of the third-party fleet) |
-| 12 | `blind_spot` | inside | tool and API |
+| 10 | `credential_leak` | world | Aikido `leaked_secret` issue; an OpenCTI `user-account` or `email-addr` observable with a domain, the identity as subject (the secret is never stored: a fingerprint); Entra ID Protection high-risk, compromised or leaked accounts: daily sync (lens inside, #3927) |
+| 11 | `third_party_event` | world | an OpenCTI report or incident naming a tracked organization by identity, one signal per organization (the tracked-organizations trigger of the third-party fleet); a SecurityScorecard rating of a tracked organization at grade D or F or down 7 points or more in 30 days: daily sync, off by default (#3927) |
+| 12 | `blind_spot` | inside | inventory devices no EDR sensor reports, or whose sensor went silent: daily inventory evaluation, off by default (#3927); tool and API |
 
 Path and subject kind (#2797): `normalize()` refuses a subject kind the path does not take
 (`PATH_SUBJECT_KINDS`: `relevant_threat` takes `threat` only), and the refusal names the
@@ -57,13 +57,19 @@ chooses it from the asset type and the tenant's live integrations, read at
 decision time, a permanent control first: (1) a control an integration already
 offers for the asset (a repository with Aikido: enable Aikido scanning; an IP
 or host with a vulnerability scanner such as Tenable, Qualys, Rapid7 or Wiz:
-permanent scanning; an endpoint with an EDR: its policy or coverage); (2) a
+permanent scanning; an endpoint with an EDR: its policy or coverage; a network
+or web control with a gateway such as Zscaler: the gateway policy, measured by a
+recurring OpenAEV scenario through it with PREVENTION expectations); (2) a
 recurring OpenAEV scenario at a period below `evidence_health.max_age_days`,
 with DETECTION or PREVENTION expectations on a covered technique or OpenAEV
 generic vulnerability scanning (CVE output, which OpenCRQ books); (3) a one-off
 only when neither fits, with the reason (its result expires and the pass opens
 the case again). A port-only scan with no expectation and no CVE output reaches
-OpenCRQ as nothing: never the measurement, never reused as evidence. Several
+OpenCRQ as nothing: never the measurement, never reused as evidence. A
+compensating control at the edge (#3929: the gateway classifies or blocks the
+threat's URLs, read with its tools at decision time) is cited as "blocked at the
+edge" with the rule or category; it lowers the urgency and can be the interim
+remediation, never the measurement and never a close on its own. Several
 options may be offered, the recommended one first, each saying permanent or
 one-off and what OpenCRQ will and will not update; nothing applicable at all:
 "no measuring source connected" and the integration to connect, no scan. The
@@ -189,6 +195,193 @@ package (`ctem_case_loop.fix_of`), never a guessed version. A vulnerability
 a project read whole no longer lists closes its members (a cut, refused or
 off-tier list closes nothing). Read-only: nothing is written to GitLab.
 
+A Defender device vulnerability (#3927, slice 1) comes with the Defender asset
+source the same way: after the machines and the software inventory,
+`organization_context_microsoft.read_defender` reads the tenant's
+`/api/machines/SoftwareVulnerabilitiesByMachine` export (permission
+`Vulnerability.Read.All`) into findings per machine read in the sync. After the
+sync saved, `record_findings` with `ctem_code_findings.DEFENDER_TVM` records
+each one as a path 1 signal (`new_vulnerability`, lens `inside`, subject the
+CVE), provider `defender`, keyed `<deviceId>:<cveId>:<vendor>/<software>`, with
+the software, the installed version Defender measured, severity,
+exploitability, the recommended update, and the device's name, Defender id and
+identity keys (Entra device id, hostname, FQDN) in `evidence.assets`. The case
+reads `installed_version` as the running version, so a workstation case shows
+a verified version instead of one inferred by name matching. A CVE a device read
+whole no longer lists closes its members; a refused or cut export records and
+closes nothing, and the devices and software still sync. It is the source
+`defender:sync` of path 1 (kind `sync`, on by default: it mirrors the OpenCTI
+cases reader on inventory software with a measured version), bound once a
+Defender integration is connected; taking it off the path stops the recording.
+Read-only: nothing is written to Defender.
+
+Vulnerability scanners on one shared finding model (#3927, slice 2,
+`ctem_scanner_findings`): each scanner reader answers `ScannerFinding`s per
+scanner asset id (asset name, identity keys: hostname, FQDN, IPs, the asset id;
+MACs; the CVE; the scanner's check id; severity; the installed and fixed
+versions the scanner wrote in its own output, never guessed; first and last
+seen; state). Each open finding is one path 1 signal (`new_vulnerability`, lens
+`inside`, subject the CVE, key `<asset id>:<CVE>:<check id>`) recorded through
+`ctem_code_findings.record_findings`; a finding reported fixed, or no longer
+reported on an asset a complete export listed, closes its members; a failed or
+cut export records and closes nothing. Tenable is the first reader (the
+`/vulns/export` of open, reopened and fixed findings, one finding per CVE of a
+plugin, versions from the plugin output). The `scanner sync` pass of the CTEM
+tick starts each scanner's export once a day, detached from the pass budget,
+with a one-hour backoff after a read that did not complete, on the platform's
+connected integrations; never on copilot. It is the source `tenable:sync` of
+path 1 (kind `sync`, on by default: it mirrors `defender:sync`, a measured
+version on an inventory asset). Read-only: nothing is written to the scanner.
+Qualys (slice 2b) reads every page of `/api/2.0/fo/asset/host/vm/detection/`
+(New, Active, Re-Opened and Fixed, results shown, `id_min` followed from the
+truncation warning, XML parsed with defusedxml), then the KnowledgeBase CVEs of
+each QID in batches of 200; a potential detection is no measurement and records
+nothing; the check id is `qid-<QID>`. Rapid7 InsightVM (slice 2b) reads every
+cursor page of `POST /vm/v4/integration/assets?includeSame=true` (new and same
+findings open, remediated ones close), then the CVEs of each vulnerability id
+from `/vm/v4/integration/vulnerabilities`; versions come from the finding's
+proof; the check id is `vuln-<id>`. Both are cut past 200 pages (records and
+closes nothing) and are the sources `qualys:sync` and `rapid7:sync`, on by
+default for the same reason as `tenable:sync`.
+
+The EDRs join the same model (slice 4). CrowdStrike Spotlight reads every
+`after` page of `/spotlight/combined/vulnerabilities/v1` (status open, reopen
+and closed, facets cve, host_info, remediation): one finding per CVE on a host
+(`aid`), the installed version read from the app's `product_name_version`, no
+fixed version (Spotlight names an action, never a version), the check id
+`spotlight`; a closed record lists its host so its CVE closes. SentinelOne
+reads every cursor page of `/web/api/v2.1/agents` (not decommissioned), then
+of `/installed-applications/cves`: one finding per CVE of an application on a
+listed agent, the installed version the agent reported, the check id
+`app-<application>`; a CVE on an agent the read did not list is left out.
+Both are cut past 200 pages and are the sources `crowdstrike:sync` and
+`sentinelone:sync`, on by default as `defender:sync` (a version the sensor
+measured). The CrowdStrike cryptographic inventory (#3976) stays with
+`ctem_crypto_sync`: the vulnerability pass never stores or clears it.
+
+EDR sensor coverage (#3927 slice 4b, `ctem_sensor_coverage`): the source
+`xtm_one:pass` of `blind_spot`, off by default (new after #2436, it mirrors no
+default-on source). It runs at the end of the daily inventory evaluation
+(`ctem_inventory_staleness`, `sensor_coverage` in its outcome), once the
+inventory was read whole, and also when path 6 is excluded. It reads the
+inventory records of category `host` page by page (keyset on the record id,
+20,000 at most) and, per canonical asset, the latest `last_seen_at` of a record
+of an EDR source (`defender`, `crowdstrike`, `sentinelone`, `tanium`). A device
+with no EDR record is `no_sensor`; one whose EDR records were all last seen
+past `attack_surface.stale_after_days` is `sensor_silent`; an EDR record with
+no date is never silent. One signal per device (dedupe key
+`blind_spot:xtm_one:<detail>:asset:<id>`, or `record:<id>` while the identity
+engine has not matched it), lens inside, the device's name and identity keys
+in `evidence.assets`. Nothing is evaluated while no record of an EDR source
+exists (`skipped: no_edr_source`): without a sensor fleet every host would
+read as a blind spot.
+
+Entra ID Protection risky accounts (#3927 slice 3, `ctem_identity_risk`): once
+a day, started on the `scanner sync` tick, each connected Entra ID integration
+not taken off the source is read whole: `/identityProtection/riskyUsers`
+(at risk or confirmed compromised) and the open `leakedCredentials` detections
+of `/identityProtection/riskDetections` (next pages followed on Microsoft Graph
+only, cut past 100 pages). An account at high risk, confirmed compromised, or
+whose credentials Microsoft found in a leak is one path 10 signal
+(`credential_leak`, lens `inside`, subject `identity`, the user principal name;
+key `<integration id>:<user id>`): one case per account. An account a whole
+read no longer lists (risk remediated or dismissed in Entra) closes its case
+members; a failed or cut read records and closes nothing and backs off one
+hour. A medium or low risk with no leak is left to Entra's own policies. The
+evidence carries the risk level, state, detail and detection types, never a
+credential. It is the source `entra:sync` of path 10, off by default (#2436:
+new, it mirrors no default-on source); never on copilot. Read-only: confirming
+or dismissing a risk stays the agent tools behind a person's decision.
+
+SecurityScorecard ratings of tracked suppliers (#3927 slice 5,
+`ctem_supplier_ratings`): once a day, started on the `scanner sync` tick, each
+connected SecurityScorecard integration not taken off the source is read whole:
+`/portfolios` and `/portfolios/{id}/companies` (cut past 50 portfolios or 5,000
+companies in one portfolio). A company is matched to a live tracked organization
+by its name, else by its domain (whole, or its label left of the suffix); an
+unmatched company is never recorded. A matched company at score under 70 (grade
+D or F) or whose score dropped 7 points or more over 30 days is one path 11
+signal (`third_party_event`, lens `world`, subject `third_party`, the tracked
+organization's name; key `<integration id>:<domain>`), so the scope gate opens a
+case when a primary asset depends on it and watches it otherwise, as for the
+OpenCTI listener. A company a whole read no longer flags (score recovered, or out
+of every portfolio) closes its case members; a failed or cut read records and
+closes nothing and backs off one hour. The evidence carries the domain, score,
+grade, 30-day change, industry, portfolios, the reasons (`poor_grade`,
+`score_drop`) and the organization's relationship and criticality. It is the
+source `securityscorecard:sync` of path 11, off by default (#2436: new, it
+mirrors no default-on source); never on copilot. Read-only: following or
+unfollowing a vendor stays the agent tools behind a person's decision.
+
+A runZero asset no other inventory source knows (#3929,
+`ctem_runzero_unknown_assets`): after every asset write of the records
+(`apply_record_import`, any source), the runZero source records whose
+inventory asset no other source record joins are path 7 signals
+(`surface_drift`, lens `outside`, subject `asset`, key
+`unknown:<runZero asset id>`) through the shared sync recorder, with the
+asset's runZero id, name and identity keys in `evidence.assets`. An asset
+another source now knows, or that runZero no longer lists, closes its case
+members. Above 1,000 unknown assets nothing is recorded (an inventory coverage
+gap, logged). It is the source `runzero:sync` of path 7, off by default
+(#2436: new, it mirrors no default-on source); never on copilot. Read-only:
+nothing is written to runZero.
+
+An Okta identity at risk (#3929, `ctem_okta_risk_events`): an hourly
+detached read (background pass `okta risk events`) of each connected Okta
+integration's System Log over the last 24 hours, narrowed to
+`user.risk.detect`, `user.risk.change`,
+`user.account.report_suspicious_activity_by_enduser` and
+`security.session.detect_client_roaming`. The newest event per Okta user is
+a path 10 signal (`credential_leak`, lens `world`, subject `identity`: the
+user's login, key `<okta user id>:risk`) through the shared sync recorder,
+with the user id, risk level, detection names and client context in the
+evidence (no credential value: an Okta event carries none). A newest event
+that lowers the risk to `LOW` or `NONE` closes the identity's case members;
+a read that fails or passes 20 pages records and closes nothing. It is the
+source `okta:sync` of path 10, off by default (#2436: new, it mirrors no
+default-on source), one integration taken off it per #2736; never on
+copilot. Read-only: nothing is written to Okta.
+
+A Snyk open issue (#3929, `ctem_snyk_issues`): a detached read every 6 hours
+(background pass `snyk issues`) of each connected Snyk integration: every org
+the token reaches, its projects, and its open, not ignored issues of types
+`package_vulnerability` and `code` (REST `/orgs/{org_id}/issues`). Each issue
+is a path 3 signal (`code_flaw`, lens `inside`, subject `code`: the package,
+else the issue title; key `<org id>:<issue id>`) through the shared sync
+recorder, with the installed version, the smallest fixed version above it (an
+upgrade case keys on it), the CVE, CWEs, severity, Snyk id and project in the
+evidence, and the repository (the project name before `:`), the project name
+and id in `evidence.assets`. An issue an org read whole no longer lists closes
+its case members; an org whose read fails or passes 20 pages records and
+closes nothing. It is the source `snyk:sync` of path 3, off by default (#2436:
+new, it mirrors no default-on source), one integration taken off it per #2736;
+never on copilot. Read-only: nothing is written to Snyk.
+
+A Prisma Cloud open alert (#3929, `ctem_prisma_alerts`): a detached read every
+6 hours (background pass `prisma cloud alerts`) of each connected Prisma Cloud
+integration: the cloud accounts the key reaches (`GET /cloud/name`), then the
+open alerts of every age (`POST /v2/alert`, time range `to_now` / `EPOCH`) of
+the policy type each included source reads, mirroring the Wiz model of #3925:
+a `network` policy alert is a path 5 signal (`new_exposure`, lens `outside`),
+a `config` policy alert a path 3 signal (`code_flaw`, lens `inside`), a
+`workload_vulnerability` policy alert a path 1 signal (`new_vulnerability`, lens
+`inside`), all on subject `asset` (the resource name; key `<path>|<cloud account id>:<alert id>`)
+through the shared sync recorder, with the policy, severity, resource type,
+cloud, account and region in the evidence, and the resource id, RRN and name in
+`evidence.assets`. An alert a cloud account read whole no longer lists
+(resolved, dismissed or snoozed) closes its case members, a clean account
+included; a read that fails or passes 20 pages records and closes nothing. The
+same read asks the Code Security periodic scan for its open secrets
+(`POST /code/api/v2/code-issues/branch_scan`, category `Secrets`, status
+`Error`, paged by offset while `hasNext`): each one is a path 10 signal
+(`credential_leak`, lens `world`, subject `code`) on its repository (key
+`credential_leak|code:<violation>|<repository>|<file>`, the file path in the
+evidence, the secret never read), one group read whole so a clean scan closes
+what it opened. They are the sources `prisma_cloud:sync` of paths 1, 3, 5 and
+10, off by default (#2436:
+new, they mirror no default-on source), one integration taken off them per
+#2736; never on copilot. Read-only: nothing is written to Prisma Cloud.
+
 A repository dependency known vulnerable in OpenCTI (#1331, slice 4,
 `ctem_dependency_matches`): after a GitHub or GitLab sync is saved, each
 repository's components that carry a PURL and a known version are looked up in
@@ -217,6 +410,43 @@ from OpenCTI lands on the same subject (related signals, one case per fix). The
 evidence names the GHSA and CVE ids, severity, CVSS score, summary, advisory
 link, affected packages with their vulnerable range and patched versions, and
 writes the repository to `evidence.assets` as for a Dependabot alert.
+
+A Wiz Automation Rule delivery (#3925 S3) reaches the provider webhook route
+with the custom header `X-Wiz-Webhook-Token`, compared in constant time with the
+Wiz integration's `webhook_secret`. Its event key is `wiz_<object>_<trigger>`
+(`integrations/providers/wiz_webhooks.event_key`: `wiz_issue_created`,
+`wiz_vulnerability_finding_resolved`). Four listener sources, each off by default
+(new after #2436, none mirrors a default-on source): `wiz:listener:vulnerability`
+(path 1, lens inside: a vulnerability finding with a CVE, subject the CVE so it
+joins OpenCTI's subject, `fixed_version` keying the upgrade case), `wiz:listener:secret`
+(path 10: the secret's type and path, never its value),
+`wiz:listener:exposure` (path 5: an issue whose title or control says internet,
+public or exposed; a `THREAT_DETECTION` issue never records, OpenCTI's `wiz-cloud`
+connector holds incidents) and `wiz:listener:configuration` (path 3). The
+resource's graph id (the Wiz inventory row's external id, #3938), its cloud id
+(`providerUniqueId`) and name go to `evidence.assets`. A `resolved`, `rejected` or
+`deleted` delivery closes the members the finding or issue id opened and records
+nothing; an unsigned delivery closes nothing.
+
+The polled side (#3925 S3b, `services/ctem_wiz_findings.py`) shares the source
+`wiz:listener:vulnerability` on path 1 (UX round 1 on #3969: one source and one
+switch for both sides of the same findings, never a second chip), off by default. It
+reads the open and resolved vulnerability findings every 6 hours
+(`vulnerabilityFindings`, the query of `list_wiz_vulnerability_findings`) with the
+first connected Wiz integration not taken off that source, read as its owner, in the
+CTEM background passes. An open finding with a CVE records the same signal as the
+listener (provider `wiz`, the finding id as external id), so a finding both sides saw
+is one signal; a resolved finding closes the members it opened
+(`close_signal_members`). It reads nothing while the source is off on the path
+(`is_excluded`).
+
+The pass keeps to the CTEM pass budget (review on #3969): each finding is written in
+its own savepoint, each batch of `BATCH_SIZE` findings is committed and its case
+events published, then the cursor (the page and the findings done in it) is kept in
+Redis (`ctem:wiz-findings:cursor`, one hour). Past the deadline it stops after the
+batch and the next cycle resumes from the cursor. The 6-hour slot is set only once a
+read reached its end (or `MAX_FINDINGS`); a read Wiz refused holds it
+`ERROR_RETRY_SECONDS` and keeps the cursor.
 
 ## 2bis. Signal sources (the dialog of the command center)
 
@@ -308,6 +538,13 @@ connected OpenCTI). A source whose provider has no integration here is folded
 into one muted "+N possible" whose tooltip lists them with "Not connected on
 this platform" (`splitSources`, `sourceState`); a path with no source of a
 connected provider lists them muted inline, under its Not connected status.
+A path with more than four sources (nine on New vulnerability on a running
+version with the #3927 scanners) keeps its row at two lines (UX round 1 on
+#3996, B1): line 1 at most three chips of the sources on, in error or
+waiting, line 2 every other source in the one-line compact form (short names
+with their state, cut with an ellipsis). Line 1 never clips a chip (UX round 2
+on #3996, B1): its chips narrow, each name cut with an ellipsis, and the
+line 2 tooltip lists every source of the path with its state.
 Connect sends a listener to
 `/integrations/new?provider=`; Connect or Turn on sends a pass and the
 playbook to their card in Settings > Organization (attack surface: outside
@@ -475,6 +712,14 @@ scores dropped first).
 
 The Signals page reads one page at a time; it never downloads every signal.
 
+- **Several providers (#4013).** A source several providers saw in one pass
+  (the attack-surface pass stores `shodan+censys`) is read as its providers:
+  `provider_keys` splits it, the API adds `source.providers` (`["shodan",
+  "censys"]`) and `source.name` reads `Shodan, Censys`; the `source_provider`
+  filter, the source facet counts and the trigger filter match per provider
+  (`provider_condition`: Censys keeps `shodan+censys`). The UI draws each
+  provider's logo and name (`SourceBadge`, the first two logos then `+N`),
+  never the joined key; the CSV export writes the names.
 - **Filters.** `trigger_path` and `source_provider` take several values
   (repeat the parameter: any of them); `q` searches the subject label and
   reference, the source key and product name, and the type label

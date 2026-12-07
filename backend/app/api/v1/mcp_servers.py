@@ -102,6 +102,7 @@ from app.models.agent import Agent
 from app.models.mcp_server import MCPServer
 from app.models.user import User
 from app.services.audit import log_audit
+from app.services.capabilities import require_capability
 from app.services.mcp_config_import import (
     MAX_DOCUMENT_BYTES,
     MAX_SERVERS_PER_DOCUMENT,
@@ -356,7 +357,12 @@ async def list_mcp_servers(
     return responses
 
 
-@router.post("", response_model=MCPServerResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    dependencies=[Depends(require_capability("integrations.create"))],
+    response_model=MCPServerResponse,
+    status_code=status.HTTP_201_CREATED,
+)
 async def create_mcp_server(
     body: MCPServerCreate,
     request: Request,
@@ -1523,7 +1529,11 @@ async def preview_mcp_config_import(
     )
 
 
-@router.post("/import/config", response_model=MCPConfigImportResponse)
+@router.post(
+    "/import/config",
+    dependencies=[Depends(require_capability("integrations.create"))],
+    response_model=MCPConfigImportResponse,
+)
 async def import_mcp_config(
     body: MCPConfigImportRequest,
     request: Request,
@@ -1677,7 +1687,10 @@ async def import_mcp_config(
 
 
 @router.post(
-    "/import", response_model=MCPServerResponse, status_code=status.HTTP_201_CREATED
+    "/import",
+    dependencies=[Depends(require_capability("integrations.create"))],
+    response_model=MCPServerResponse,
+    status_code=status.HTTP_201_CREATED,
 )
 async def import_mcp_server(
     body: ImportMCPServerRequest,

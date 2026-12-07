@@ -21,9 +21,15 @@ is a change there (``tests/test_training_config.py`` pins the two together).
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
-from app.models.training import TRAINING_ADAPTERS, TRAINING_METHODS
+from app.models.training import (
+    TRAINING_ACCEPTANCE_VERDICTS,
+    TRAINING_ADAPTERS,
+    TRAINING_METHODS,
+    TRAINING_PRIORITIES,
+)
 
 SCHEDULERS: tuple[str, ...] = ("linear", "cosine", "constant", "constant_with_warmup")
 
@@ -118,6 +124,55 @@ def check_base_model(value: str) -> str:
     return value
 
 
+# ── The plan (dev-docs/training.md > Planning board) ────────────────────────
+#: Longest objective and delivery note kept, in characters.
+MAX_PLAN_TEXT = 5000
+
+
+def check_priority(value: Any) -> str:
+    if value in (None, ""):
+        return "normal"
+    if value not in TRAINING_PRIORITIES:
+        raise TrainingConfigError(f"priority: one of {', '.join(TRAINING_PRIORITIES)}.")
+    return str(value)
+
+
+def check_acceptance_verdict(value: Any) -> str | None:
+    """The lowest held-out verdict that delivers the job; ``None``: any completed training."""
+    if value in (None, "", "any"):
+        return None
+    if value not in TRAINING_ACCEPTANCE_VERDICTS:
+        raise TrainingConfigError(
+            f"acceptance_verdict: one of {', '.join(TRAINING_ACCEPTANCE_VERDICTS)}, or empty for any."
+        )
+    return str(value)
+
+
+def check_planned_start(value: Any) -> datetime | None:
+    """When the job may start: an aware date-time (a string in ISO 8601 with its offset), or ``None``."""
+    if value in (None, ""):
+        return None
+    if isinstance(value, str):
+        try:
+            value = datetime.fromisoformat(value.strip())
+        except ValueError:
+            value = None
+    if not isinstance(value, datetime) or value.tzinfo is None:
+        raise TrainingConfigError("planned_start_at: an ISO 8601 date-time with its offset, such as 2026-12-06T22:00:00Z.")
+    return value
+
+
+def check_plan_text(name: str, value: Any) -> str | None:
+    if value in (None, ""):
+        return None
+    if not isinstance(value, str):
+        raise TrainingConfigError(f"{name}: text is required.")
+    text = value.strip()
+    if len(text) > MAX_PLAN_TEXT:
+        raise TrainingConfigError(f"{name}: at most {MAX_PLAN_TEXT} characters.")
+    return text or None
+
+
 def trainer_config(job: Any) -> dict[str, Any]:
     """What the runner writes to the job's ``config.json`` (it adds the paths)."""
     return {
@@ -129,4 +184,6 @@ def trainer_config(job: Any) -> dict[str, Any]:
         "lora_target_parameters": job.lora_target_parameters or None,
         "trust_remote_code": bool(job.trust_remote_code),
         "hyperparameters": dict(job.hyperparameters or {}),
+        # Answer the held-out entries once trained, for an evaluation to score (#3873).
+        "answer_held_out": bool(getattr(job, "evaluation_id", None) and job.eval_entry_ids),
     }

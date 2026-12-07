@@ -78,7 +78,7 @@ def test_a_finding_raised_again_reads_as_a_normal_pass(mark: str, declared: dict
 
 def test_the_reason_is_the_one_a_normal_pass_words() -> None:
     drift = surface.held_findings(_baseline(surface.REARM_NEW_HOST), {})[0]
-    assert drift.reason == "a host neither declared nor seen by an earlier pass"
+    assert drift.reason == surface.REARM_NEW_HOST_REASON
     port = surface.held_findings(
         _baseline(surface.rearm_mark("surface_drift:attack_surface:dev.corp.example:port:8080/tcp")), {}
     )[0]

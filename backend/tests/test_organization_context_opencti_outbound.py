@@ -109,8 +109,60 @@ def test_software_body_drops_an_unknown_version() -> None:
 
 
 def test_selected_asset_names_follow_the_filters() -> None:
-    # The installation cap counts only these assets: narrowing the filters lowers it.
+    # Only these assets' installations are read and pushed.
     own = {**DB, "name": "cti-01", "source": "opencti", "external_id": "x"}
     profile = _profile(WEB, DB, own)
     assert cti.selected_asset_names(profile, {"tags": ["dmz"]}) == {"web-01": "web-01"}
     assert cti.selected_asset_names(profile, {}) == {"web-01": "web-01", "db-01": "db-01"}
+
+
+def test_there_is_no_installation_cap_any_more() -> None:
+    # #3923: above 5,000 installations a run used to write nothing; the cap is gone.
+    assert not hasattr(cti, "MAX_INSTALLATIONS")
+
+
+def test_more_than_5000_installations_are_all_planned() -> None:
+    assets = [{"name": f"host-{i:04d}", "category": "host"} for i in range(1200)]
+    installed = {
+        a["name"]: [{"vendor": "acme", "product": f"tool{j}", "version": "1"} for j in range(5)] for a in assets
+    }
+    plan = cti.plan_opencti_outbound(_profile(*assets), installed, {}, {})
+    assert not plan.error
+    assert len(plan.create) == 1200
+    assert len(plan.relations) == 6000  # every installation becomes a "uses" relationship
+    assert len(plan.software) == 5  # one observable per distinct software
+
+
+class _Rows:
+    def __init__(self, rows: list[tuple[Any, ...]]) -> None:
+        self._rows = rows
+
+    def all(self) -> list[tuple[Any, ...]]:
+        return self._rows
+
+
+class _BatchedDb:
+    """Answers each installations query with 5 rows per asset name it filters on."""
+
+    def __init__(self) -> None:
+        self.queries = 0
+
+    async def execute(self, query: Any) -> _Rows:
+        self.queries += 1
+        names: list[str] = []
+        for clause in query.whereclause.clauses:
+            right = getattr(clause, "right", None)
+            value = getattr(right, "value", None)
+            if isinstance(value, (list, tuple)):
+                names = list(value)
+        return _Rows([(n, "acme", f"tool{j}", "1", None) for n in names for j in range(5)])
+
+
+async def test_installations_are_read_in_batches_whatever_the_estate_size() -> None:
+    import uuid
+
+    selected = {f"host-{i:04d}": f"host-{i:04d}" for i in range(1200)}
+    db = _BatchedDb()
+    installed, count = await cti._installations(db, uuid.uuid4(), selected)  # type: ignore[arg-type]
+    assert count == 6000 and len(installed) == 1200
+    assert db.queries == -(-1200 // cti.INSTALLATION_NAME_BATCH)  # 3 queries of at most 500 names

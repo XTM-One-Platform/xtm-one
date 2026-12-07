@@ -440,7 +440,7 @@ _STAGE_DEFS: list[dict] = [
         "name": "CTEM Scoping Analyst",
         "icon": "Crosshair",
         "focus": "how completely the exposure surface is defined and in scope",
-        "cyber": "asset coverage of the attack surface - the share of endpoints carrying an active OpenAEV agent (target >90%) and the count of UNPROTECTED endpoints to close (below ~85% coverage validation is unreliable). Count them with search_openaev_assets filter_group and limit=1 (its total), hosts only (asset_category eq HOST; an agentless non-host asset is not a protection gap): total hosts; covered = hosts with asset_status eq ACTIVE; unprotected = hosts with asset_status in INACTIVE, AGENTLESS, STALE; coverage = covered / total. asset_status is not an analytics engine key; OpenCTI observables/CVEs are the intel-side surface. Call out primary assets lacking coverage",
+        "cyber": "asset coverage of the attack surface - the share of endpoints carrying an active OpenAEV agent (target >90%) and the count of UNPROTECTED endpoints to close (below ~85% coverage validation is unreliable). Count them with search_openaev_assets filter_group and limit=1 (its total), hosts only (asset_category eq HOST; an agentless non-host asset is not a protection gap): total hosts; covered = hosts with asset_status eq ACTIVE; unprotected = hosts with asset_status in INACTIVE, AGENTLESS, STALE; coverage = covered / total. asset_status is not an analytics engine key; OpenCTI observables/CVEs are the intel-side surface. Call out primary assets lacking coverage: a primary asset is linked when list_primary_assets lists it (or its linked_records is above 0), whatever its asset_names",
         "fimi": "information-space coverage - narratives, channels, languages and events (especially elections) tracked in OpenCTI",
         "fraud": "brand & asset coverage - monitored brands/organizations, watched domains, and impersonation personas",
     },
@@ -582,7 +582,10 @@ def _stage_prompt(d: dict) -> str:
         "PIRs and risk appetite, and judge what is actually relevant (e.g. "
         "whether a tracked CVE affects software they run, which assets matter "
         "most, which narratives/brands are in scope). Name the fields it "
-        "reports as not filled instead of assuming them.\n\n"
+        "reports as not filled instead of assuming them. Which assets support a "
+        "primary asset is read from list_primary_assets, get_asset or the "
+        "linked_records of each primary_assets row, never from asset_names alone "
+        "(the names a person typed; rules and OpenCRQ link the rest).\n\n"
         "Use focused OpenCTI / OpenAEV count and distribution tools for the "
         f"numbers. Set `stage` to '{d['key']}' and `vertical` to the active "
         "vertical. Provide a sharp headline, a 2-3 sentence assessment, a "
@@ -3206,6 +3209,10 @@ _CASE_EVENT_NAMES: tuple[str, ...] = (
     "ctem_case.retest_requested",
     # #1736: the case waits on nobody (no open gate, no armed reminder) past the stall window.
     "ctem_case.stalled",
+    # #3882: a retarget flagged open decisions filed for the old fixed version; the run refiles them.
+    "ctem_case.retargeted",
+    # #3975: an open post-quantum readiness case covers a requirement whose deadline is at risk or passed.
+    "ctem_case.deadline_at_risk",
 )
 
 # ── A person's answer to a waiting gate resumes the case (#1388) ──
@@ -3257,14 +3264,24 @@ CTEM_CONTROL_MEASUREMENT_RULE = (
     "this order: (1) a permanent "
     "control an integration already offers for this kind of asset (a repository with Aikido connected: "
     "enable Aikido scanning on it; an IP or host with a vulnerability scanner such as Tenable, Qualys, "
-    "Rapid7 or Wiz: permanent scanning of the asset in it; an endpoint with an EDR: the policy or "
-    "coverage that measures the control); (2) a recurring OpenAEV scenario at a period below "
+    "Rapid7 or Wiz: permanent scanning of the asset in it; a cloud workload with Wiz connected: the "
+    "Wiz scan of its cloud account, whose findings carry the CVE and the installed version; an "
+    "endpoint with an EDR: the policy or "
+    "coverage that measures the control; a network or web control with a secure web gateway or firewall "
+    "such as Zscaler connected: the gateway policy that blocks the threat's domains, URLs or ports, "
+    "measured by a recurring OpenAEV scenario whose injects reach them through the gateway with "
+    "PREVENTION expectations); (2) a recurring OpenAEV scenario at a period below "
     "evidence_health.max_age_days, on the recurring scenario or asset group already targeting the asset "
     "when one exists: injects with DETECTION or PREVENTION expectations on a technique the control "
     "covers (read from OpenCRQ), or OpenAEV generic vulnerability scanning (CVE output, which OpenCRQ "
     "books); (3) a one-off test only when (1) and (2) are impossible, the decision saying why no "
     "permanent control fits. A port-only scan with no expectation and no CVE output is exposure, never "
-    "the measurement, and never counted as reusable evidence. Several options may be offered, the "
+    "the measurement, and never counted as reusable evidence. A compensating control at the edge (the "
+    "gateway classifies the threat's URLs as a threat, a URL filtering or firewall rule or the blocklist "
+    "blocks them, read with the gateway's tools at decision time) is cited in the decision as 'blocked at "
+    "the edge' with the rule or category that blocks; it lowers the urgency and can be the recommended "
+    "interim remediation, but it is never the measurement OpenCRQ books and never closes the case on its "
+    "own: only an OpenAEV PREVENTION result through the gateway does. Several options may be offered, the "
     "recommended one first; each says whether it is permanent or one-off, what it measures, and what "
     "OpenCRQ will update (the technique test result, or CVE findings) and will not (other controls; "
     "nothing from a port-only scan). Before you recommend, compare what a pass of each option proves "
@@ -3401,6 +3418,16 @@ def _case_assignment(common: dict[str, Any], *, fleet_key: str, owner_filter: di
             "a gate that runs is written on the case with update_ctem_case gate. "
             "On ctem_case.stalled (the case waits on nobody: no open gate item, no armed reminder): "
             "add a note to that work item, re-read the case and run the loop again from its next step. "
+            "On ctem_case.retargeted (the case moved to to_version; decision_ids were filed for from_version "
+            "and flagged stale), and on any run whose get_ctem_case pending_decisions shows one stale: cancel "
+            "each stale decision with a note naming its replacement and file it again for the case's current "
+            "fixed version with the case's current flaws, never editing its question in place. "
+            "On ctem_case.deadline_at_risk (a post-quantum compliance requirement the case covers is at_risk or "
+            "overdue: requirement, requirement_status and deadline in the trigger): add a note to that work item "
+            "and file one needs_human decision keyed `ctem:remediation:` followed by the case id (unless one is "
+            "already open for the case: add the requirement to it in a note) naming the requirement, its deadline "
+            "and the endpoints that still owe it, with the options left (accelerate the migration, accept the "
+            "risk with a review date, defer with a new date), the effect of each and your recommendation. "
             "Every run ends on exactly one of: a needs_human work item keyed `ctem:` and ending with the "
             "case id, with an ask card addressed to a named person or team and a deadline; an armed "
             "`ctem-loop-reminder:` timer for the case id (arm_timer); or a terminal case state. A next "
@@ -3601,7 +3628,8 @@ CTEM_RELEVANCE_WEIGHTS: dict[str, int] = {
     "pir": 15,
     "activity": 10,
 }
-#: The one relevance rule of the threat response seed (#1678): the analyst persona, the
+#: The one relevance rule of the threat response seed (#1678), with its exploitation floor (#3948,
+#: enforced by ``ctem_relevance_score``): the analyst persona, the
 #: orchestrator persona and the prompts below read it word for word. Its PIR half is the floor of
 #: the threat signal run (event field pir_floor_met, services/ctem_trigger_rules.pir_floor_met).
 CTEM_RELEVANCE_RULE = (
@@ -3609,7 +3637,9 @@ CTEM_RELEVANCE_RULE = (
     "relevance_min_score_threat (read live in the organization context, never a remembered value), or when an "
     "organization PIR flags it with a PIR score at or above the prioritization policy's "
     "pir_min_score_threat; a PIR flag below that threshold is one factor of the score, never "
-    "relevance by itself."
+    "relevance by itself. A vulnerability known to be exploited (in CISA KEV or reported exploited in "
+    "the wild) with a confirmed exposure (a running version proven vulnerable) is relevant whatever its "
+    "score: a sector or region with nothing to match never sends it under the bar."
 )
 _LISTEN_ONLY_PROMPT = (
     "This assignment only listens: its filter drops every OpenCTI delivery, the platform records "

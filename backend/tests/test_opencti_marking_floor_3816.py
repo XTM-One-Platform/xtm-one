@@ -56,11 +56,11 @@ class _Graph:
         if "markingDefinitions(" in query:
             return {"markingDefinitions": {"edges": [{"node": n} for n in (CLEAR, AMBER_STRICT, RED)]}}, None
         if "ObjectMarkings" in query:
-            answer: dict[str, Any] = {}
-            for alias, ident in variables.items():
-                nodes = self.marked.get(ident)
-                answer[f"m{alias[2:]}"] = None if nodes is None else {"id": ident, "objectMarking": nodes}
-            return answer, None
+            ids = variables["filters"]["filters"][0]["values"]
+            edges = [
+                {"node": {"id": ident, "objectMarking": self.marked[ident]}} for ident in ids if ident in self.marked
+            ]
+            return {"stixObjectOrStixRelationships": {"edges": edges, "pageInfo": {"hasNextPage": False}}}, None
         if "ContainerMarkings" in query:
             nodes = self.marked.get(variables["id"])
             return {"container": None if nodes is None else {"id": variables["id"], "objectMarking": nodes}}, None
@@ -143,7 +143,7 @@ async def test_unreadable_source_markings_are_said(monkeypatch: pytest.MonkeyPat
     answer = await handler(
         items=[_rule("r", "src-gone")], pattern_type="sigma", confidence=50, object_marking=["TLP:CLEAR"]
     )
-    assert "markings of 1 source(s) not read: src-gone" in answer
+    assert "markings of 1 source(s) not read: not found: 1 (src-gone)" in answer
 
 
 @pytest.mark.asyncio

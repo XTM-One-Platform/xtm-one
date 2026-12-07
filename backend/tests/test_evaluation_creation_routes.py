@@ -82,7 +82,7 @@ def test_the_family_catalog_refuses_an_unknown_family() -> None:
 def test_each_family_names_the_output_kinds_an_extractor_may_produce() -> None:
     """The extraction card offers and seeds these, by the rule a save applies: a
     CLASSIFICATION extractor produces a label set, a STRUCTURED_JSON one an object or an
-    array, and the other families take none in this version."""
+    array, a STIX_BUNDLE one an object, and PROSE takes none in this version."""
     response = _client(is_admin=False).get("/api/v1/evaluations/families")
 
     assert response.status_code == 200
@@ -90,7 +90,7 @@ def test_each_family_names_the_output_kinds_an_extractor_may_produce() -> None:
     assert kinds["CLASSIFICATION"] == ["label_set"]
     assert kinds["STRUCTURED_JSON"] == ["array", "object"]
     assert kinds["PROSE"] == []
-    assert kinds["STIX_BUNDLE"] == []
+    assert kinds["STIX_BUNDLE"] == ["object"]
 
 
 # --- POST /evaluations/extractors/preview ----------------------------------------------
@@ -141,9 +141,9 @@ def test_the_preview_refuses_an_extractor_the_family_cannot_score() -> None:
     assert response.status_code == 422
 
 
-@pytest.mark.parametrize("family", ["PROSE", "STIX_BUNDLE"])
+@pytest.mark.parametrize("family", ["PROSE"])
 def test_the_preview_refuses_any_extractor_for_a_family_that_takes_none(family) -> None:
-    """The rule the card follows when it disables the switch: these families take no
+    """The rule the card follows when it disables the switch: this family takes no
     output extraction in this version, whatever the kind."""
     response = _client().post(
         "/api/v1/evaluations/extractors/preview",

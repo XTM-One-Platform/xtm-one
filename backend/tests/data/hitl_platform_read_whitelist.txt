@@ -128,6 +128,7 @@ opencrq:list_opencrq_users
 opencrq:preview_opencrq_dependency_rule
 opencrq:search_opencrq_cves
 opencrq:search_opencrq_mitre_techniques
+opencti:check_opencti_draft_markings
 opencti:get_opencti_container_full
 opencti:get_opencti_data_completeness
 opencti:get_opencti_data_health

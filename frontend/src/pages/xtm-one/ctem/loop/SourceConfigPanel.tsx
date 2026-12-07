@@ -27,7 +27,6 @@ import {
   type EvidenceHealthPass,
   evidenceHealthRuns,
   evidenceHealthSavedIntegration,
-  passIntegrationIds,
 } from "@/lib/organization-profile";
 import { useConfirmPathsOff } from "./ConfirmPathsOffDialog";
 import { SourceWebhookSetup, needsWebhookSetup } from "./SourceWebhookSetup";
@@ -44,6 +43,8 @@ import {
   connectNeedsAdmin,
   isWebhookListener,
   noDeliveryYet,
+  passSourceIntegrationIds,
+  passSourceRunsOn,
   profilePassField,
   sourceKey,
   sourceReturnPath,
@@ -338,15 +339,12 @@ export function SourceConfig({
   const opencrqIds = integrations.filter((i) => i.provider === source.provider && i.status === "connected").map((i) => i.id);
   // The integration the evidence health pass reads, as `resolve_pass` picks it: the declared one, else the single connected one (#1937).
   const evidenceRuns = evidenceHealthRuns(evidenceHealth, opencrqIds).integration || evidenceHealth.integration.trim();
-  const evidenceIds = evidenceRuns ? [evidenceRuns] : [];
   // The attack surface switch is the stored flag; the evidence health pass may run unset (#1344): the API's truth.
   const passOn = passField === "attack_surface" ? attackSurface.enabled : Boolean(source.available);
-  const passIds = passField === "attack_surface" ? passIntegrationIds(attackSurface) : passField === "evidence_health" ? evidenceIds : [];
+  // One resolver with the table's Integrations column (#3934): the column and Runs on name the same integrations.
+  const passIds = passSourceIntegrationIds(source, profile, integrations);
   const cadence = passField === "attack_surface" ? attackSurface.cadence_hours : passField === "evidence_health" ? evidenceHealth.cadence_hours : null;
-  const runsOn = passIds
-    .map((id) => integrations.find((i) => i.id === id))
-    .filter((i): i is NonNullable<typeof i> => Boolean(i) && i?.provider === source.provider)
-    .map((i) => i.name);
+  const runsOn = passSourceRunsOn(source, profile, integrations);
   const noScope = passField === "attack_surface" && !(profile?.owned_domains?.length || profile?.address_ranges?.length);
   // A pass switch needs the integration it runs on: chosen on its card, or the single connected one; without one it points there.
   const switchable = (passField === "evidence_health" || passField === "attack_surface") && passIds.length > 0;

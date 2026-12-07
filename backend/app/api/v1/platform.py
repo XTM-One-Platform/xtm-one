@@ -5640,11 +5640,13 @@ async def send_platform_chat_message(
     from app.services.quota import (
         QuotaExceededError,
         check_agentic_quota,
+        quota_payer,
         seconds_until_period_reset,
     )
 
     try:
-        await check_agentic_quota(db, user.id)
+        # The payer of the turn: a shared agent's owner (#4093).
+        await check_agentic_quota(db, quota_payer(agent, user.id))
     except QuotaExceededError as exc:
         raise HTTPException(
             status_code=429,

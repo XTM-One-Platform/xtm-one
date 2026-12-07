@@ -83,6 +83,8 @@ export const EVALUATION_TERMS = {
     "This dataset has no output family. An evaluation linked to it cannot run, replay or rescore until a family is set in the dataset's settings.",
   familyConflict:
     "This dataset's output family, {dataset}, differs from the evaluation's, {evaluation}, so its expected answers are not shaped for the metrics that score them. Set the same family on both.",
+  forTraining:
+    "Built from agent runs for training: its entries copy those evaluations already score, so evaluating it would score a model on what it was trained on. No evaluation can link it.",
   datasetReadOnly:
     "Its entries, settings and output family cannot be changed, and it cannot be deleted, until read-only is turned off in its settings.",
   datasetEvaluationCount:

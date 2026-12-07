@@ -151,6 +151,19 @@ def env(monkeypatch):
 
     monkeypatch.setattr(ctem_access, "level", _level)
 
+    # A write's case events (ctem_case.owner_changed on a reassignment, #4053) are recorded, never
+    # published: the publisher drops demo cases through its own PostgreSQL session (#3475).
+    from app.services import ctem_case_loop
+
+    seen.published = []
+
+    async def _publish(pending: ctem_case_loop.PendingEvents | None) -> int:
+        items = list(pending.items) if pending else []
+        seen.published.extend(name for name, _data, _id in items)
+        return len(items)
+
+    monkeypatch.setattr(ctem_case_loop, "publish_pending", _publish)
+
     def _tools(user_id: str):
         defs, executor = build_ctem_case_tools(user_id=user_id, agent_id=AGENT)
 

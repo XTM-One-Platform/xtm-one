@@ -73,7 +73,8 @@ export interface CtemSignal {
   trigger_path_label: string;
   lens: CtemLens;
   /** external_id is the dedupe key (path 11: "<OpenCTI id>:<organization id>"); entity_id, sent only when it differs, is the object's id in its module, the one a pivot opens. */
-  source: { provider: string; external_id: string; entity_id?: string | null };
+  /** providers: the providers that saw it, in order (#4013: `shodan+censys` reads ["shodan", "censys"]). */
+  source: { provider: string; providers?: string[]; external_id: string; entity_id?: string | null };
   subject: { kind: string; ref: string; label: string };
   observed_at: string | null;
   first_seen_at: string | null;
@@ -275,7 +276,7 @@ export type CtemSignalPathStatus = "enabled" | "partly_enabled" | "error" | "not
 /** One way a trigger path is fired (#1189): an integration listener, a scheduled pass or the OpenCTI PIR playbook. */
 export interface CtemSignalPathSource {
   provider: string;
-  kind: "listener" | "pass" | "pir_playbook" | "webhook" | "cases_reader";
+  kind: "listener" | "pass" | "pir_playbook" | "webhook" | "cases_reader" | "sync";
   /** The English line naming the event that fires the path (an i18n key). */
   event: string;
   /** Bound for the caller: a connected integration they can see (and, for a pass, the pass runs on it). */

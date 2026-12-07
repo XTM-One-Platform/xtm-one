@@ -14,7 +14,15 @@ import type {
   CtemSilentReasonCode,
   CtemSourceIntegration,
 } from "@/hooks/api/useCtemSignalsApi";
-import type { SignalSourcesSettings } from "@/lib/organization-profile";
+import type { OrganizationProfile } from "@/hooks/api/useOrganizationContextApi";
+import {
+  DEFAULT_ATTACK_SURFACE,
+  DEFAULT_EVIDENCE_HEALTH,
+  type EvidenceHealthPass,
+  evidenceHealthRuns,
+  passIntegrationIds,
+  type SignalSourcesSettings,
+} from "@/lib/organization-profile";
 import { profileFieldHref } from "@/lib/organization-profile-tabs";
 
 /** The status labels. @i18n-keys */
@@ -198,35 +206,88 @@ export function sourceDisplayState(
   return state;
 }
 
+/** An integration as the source rules read it: its id names the one a scheduled pass runs on (#3934). */
+type NamedIntegration = { id?: string; provider: string; name: string; status: string };
+
+/** The profile fields a scheduled pass source reads its integrations from (#3934). */
+export type PassProfile = Pick<OrganizationProfile, "attack_surface" | "evidence_health">;
+
+/**
+ * The integration ids a scheduled pass source runs on (#3934), as `resolve_pass` picks them: the attack surface pass
+ * its declared integrations; the evidence health pass its declared one, else the single connected one of its provider
+ * (#1937). Empty for any other source, and for a pass with nothing to run on.
+ */
+export function passSourceIntegrationIds(
+  source: Pick<CtemSignalPathSource, "provider" | "kind">,
+  profile: PassProfile | undefined,
+  integrations: readonly NamedIntegration[],
+): string[] {
+  const field = profilePassField(source);
+  if (field === "attack_surface") return passIntegrationIds({ ...DEFAULT_ATTACK_SURFACE, ...(profile?.attack_surface ?? {}) });
+  if (field !== "evidence_health") return [];
+  const pass: EvidenceHealthPass = { ...DEFAULT_EVIDENCE_HEALTH, ...((profile?.evidence_health ?? {}) as Partial<EvidenceHealthPass>) };
+  const connectedIds = integrations.filter((i) => i.provider === source.provider && i.status === "connected" && i.id).map((i) => i.id as string);
+  const runs = evidenceHealthRuns(pass, connectedIds).integration || pass.integration.trim();
+  return runs ? [runs] : [];
+}
+
+/**
+ * The integrations a scheduled pass source runs on, by name (#3934): its pass's integration ids kept on the source's
+ * provider. The one resolver of the table's Integrations column and the opened row's "Runs on".
+ */
+export function passSourceRunsOn(
+  source: Pick<CtemSignalPathSource, "provider" | "kind">,
+  profile: PassProfile | undefined,
+  integrations: readonly NamedIntegration[],
+): string[] {
+  const names = passSourceIntegrationIds(source, profile, integrations)
+    .map((id) => integrations.find((i) => i.id === id))
+    .filter((i): i is NamedIntegration => Boolean(i) && i?.provider === source.provider)
+    .map((i) => i.name);
+  return [...new Set(names)];
+}
+
 /**
  * The integrations a source runs on, joined: a provisioned source by its own platform lines; the cases recompute,
  * which provisions nothing, by every connected integration of its provider (UX advisory A2 of #2592); a webhook none.
  * A listener XTM One does not provision (GitHub, Aikido: a verified webhook delivery of any connected integration of
- * its provider records it, #2736) is named by those connected integrations, never "None" beside "On".
+ * its provider records it, #2736) is named by those connected integrations, never "None" beside "On". A scheduled pass
+ * (Shodan, Censys, OpenCRQ evidence health) by the integrations its pass runs on (#3934).
  */
 export function sourceIntegrationNames(
   source: Pick<CtemSignalPathSource, "provider" | "kind" | "integrations">,
   platform: readonly { provider: string; kind: string; integration_name?: string | null }[],
-  integrations: readonly { provider: string; name: string; status: string }[] = [],
+  integrations: readonly NamedIntegration[] = [],
+  profile?: PassProfile,
 ): string {
-  return sourceIntegrationList(source, platform, integrations).join(", ");
+  return sourceIntegrationList(source, platform, integrations, profile).join(", ");
 }
 
 /** The integrations a source runs on, one name each, in the order of {@link sourceIntegrationNames} (UX round 1 on #2741, B4). */
 export function sourceIntegrationList(
   source: Pick<CtemSignalPathSource, "provider" | "kind" | "integrations">,
   platform: readonly { provider: string; kind: string; integration_name?: string | null }[],
-  integrations: readonly { provider: string; name: string; status: string }[] = [],
+  integrations: readonly NamedIntegration[] = [],
+  profile?: PassProfile,
 ): string[] {
   if (source.kind === "webhook") return [];
+  // A scheduled pass runs on the integrations its pass names, as its opened row says (#3934).
+  if (profilePassField(source)) return passSourceRunsOn(source, profile, integrations);
   // A webhook listener names the connected integrations used on it, from the path answer (#2736).
   if (isWebhookListener(source) && source.integrations) {
     return [...new Set(connectedIntegrations(source).filter((i) => i.used).map((i) => i.name))];
   }
-  const lines = platform.filter((s) => s.provider === source.provider && (source.kind === "cases_reader" || s.kind === source.kind));
+  const lines = platform.filter(
+    (s) => s.provider === source.provider && (source.kind === "cases_reader" || source.kind === "sync" || s.kind === source.kind),
+  );
   const names = lines.map((s) => s.integration_name).filter(Boolean) as string[];
   if (names.length === 0 && source.kind === "listener" && !PROVISIONED_LISTENERS.has(source.provider)) {
     names.push(...integrations.filter((i) => i.provider === source.provider && i.status === "connected").map((i) => i.name));
+  }
+  // A sync source (Defender, Tenable) has no platform line: it names the connected integrations the path answer
+  // marks used, never "No integration" beside "On" (UX round 1 on #3974, B2).
+  if (names.length === 0 && source.kind === "sync") {
+    names.push(...connectedIntegrations(source).filter((i) => i.used).map((i) => i.name));
   }
   return [...new Set(names)];
 }
@@ -501,7 +562,28 @@ export const SOURCE_KIND_LABEL = {
   pir_playbook: "PIR playbook",
   webhook: "Signed webhook",
   cases_reader: "Cases recompute",
+  sync: "Asset sync",
 } as const satisfies Record<CtemSignalPathSource["kind"], string>;
+
+/**
+ * The fixed columns of the path sources table, in px; Source takes the free width. Kind stays narrow so Source keeps
+ * at least 200 px at 1728 (UX round 1 on #3974, B1); a long kind word wraps whole, never mid-word (es "Recálculo de
+ * casos" takes two lines at 128 px, the row stays 40 px; lab retest of #3966, D1; UX round 2 on #3974, A2). Signals
+ * (30 days) holds its longest header with the header letter spacing, the 4 px gap and the 16 px sort mark (fr "Signaux
+ * (30 jours)" 101 + 4 + 16 + 24 px of padding = 145 px; UX round 2 on #3974, B3); the 8 px it took back come from
+ * Integrations, whose first name already truncates with its tooltip.
+ */
+export const SOURCE_SHEET_COLUMN_WIDTH = {
+  kind: 128,
+  integration: 168,
+  run_as: 128,
+  status: 160,
+  count_30d: 152,
+  last_signal_at: 128,
+} as const;
+
+/** The Kind column of the path sources table, in px (see {@link SOURCE_SHEET_COLUMN_WIDTH}). */
+export const SOURCE_KIND_COLUMN_WIDTH = SOURCE_SHEET_COLUMN_WIDTH.kind;
 
 /**
  * The names that tell apart two sources of one provider and kind on one path (#2436, UX round 1 on #2454, B2):

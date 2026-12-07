@@ -415,6 +415,8 @@ export const NAV_SECTIONS: NavSection[] = [
         family: [
           { to: "/users-and-groups", icon: "user", label: "Users" },
           { to: "/users-and-groups/groups", icon: "users", label: "Groups" },
+          /* What the members of each group may create (#4093). */
+          { to: "/users-and-groups/roles", icon: "shield", label: "Roles" },
         ],
       },
       /* Database, not Boxes: the cube is the Fleets row's (N2d). */

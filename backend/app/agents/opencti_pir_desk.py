@@ -251,10 +251,25 @@ _UNFINISHED = (
     "complete ask card instead. Never create a work item with no owner and no ask."
 )
 
+#: #3883: a draft is checked for marking downgrades, and corrected, before anyone is asked to
+#: validate it.
+_MARKING_CHECK = (
+    "Before you file a draft's approval item, run check_opencti_draft_markings on that draft. "
+    "Each object it lists as marked lower than an object it references: raise it to the stricter "
+    "marking with add_opencti_marking, or remove the citing text or link, then run the check "
+    "again; file the item only once the check says no downgrade. A partial check (it says Partial "
+    "check: some references were not read, or the draft was not read whole) is not a pass: run it "
+    "once more; if it is still partial, file the item naming the unread references and their "
+    "reasons on the ask card, and never state no downgrade. The ask card states markings "
+    "checked: no downgrade, or names what was corrected, and names any downgrade you could not "
+    "correct, never hiding it."
+)
+
 #: #3256: the standing case lives in an OpenCTI draft until a person validates it. Every
 #: staged draft is asked about once, by its own approval item.
 _DRAFT_APPROVAL = (
-    "\nEvery OpenCTI draft this run created or extended (the standing case, a hunt package, a "
+    "\n" + _MARKING_CHECK + " "
+    "Every OpenCTI draft this run created or extended (the standing case, a hunt package, a "
     "detection set) gets one approval work item keyed "
     f"{DRAFT_APPROVAL_PREFIX} followed by the draft id, created with dedupe true, dedupe_by key, "
     "needs_human true and a complete ask card: the question (validate this draft into the live "
@@ -425,7 +440,9 @@ PIR_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "apply the decision, or record the refusal."
         ),
         apply=(
-            f"A key under {DRAFT_APPROVAL_PREFIX} (a staged draft): validated, validate exactly that "
+            f"A key under {DRAFT_APPROVAL_PREFIX} (a staged draft): validated, run "
+            "check_opencti_draft_markings on the draft first and correct any downgrade it lists "
+            "(add_opencti_marking), then validate exactly that "
             "draft with apply_opencti_draft, read the case back in the live data, keep its case id and "
             f"clear the draft id in shared state {STATE_KEY}; when the tool is not offered, say in "
             "missing_context that the draft must be validated in OpenCTI and leave the ids as they are. "

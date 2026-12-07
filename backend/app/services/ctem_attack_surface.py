@@ -121,6 +121,9 @@ class Observation:
     #: The earliest time the provider's own data shows the host existed (a DNS record's
     #: ``last_seen``, a banner's ``timestamp``, an ASM entity's ``first_seen``).
     known_since: datetime | None = None
+    #: The reads that reported each port, by port key (set by ``merge_observations``, #3950);
+    #: a port absent from it was reported by every read of :attr:`reads`.
+    port_reads: dict[str, list[str]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -174,6 +177,10 @@ class PreviousPass:
 #: deleted: the next pass that sees the host raises it again once, without the provider-date
 #: check (the provider saw it before the previous pass by definition), then drops the mark.
 REARM_NEW_HOST = "rearm:new_host"
+#: The reason of a new-host drift a baseline row raises again (#4026): the host WAS seen by an earlier
+#: pass (it is in the baseline), so the wording of a pass's own new host ("nor seen by an earlier pass")
+#: would be false; it says only what holds, and names no purge or re-raise (#2815).
+REARM_NEW_HOST_REASON = "a host on the attack surface the inventory does not declare"
 
 
 @dataclass(frozen=True)
@@ -283,6 +290,47 @@ def new_host_withheld(obs: Observation, previous: PreviousPass | None, statuses:
         if before_status != "complete":
             return f"previous_read_{before_status}"
     return ""
+
+
+def new_port_withheld(obs: Observation, port_key: str, previous: PreviousPass | None) -> str:
+    """Why a port absent from a known host's baseline is not a new port (#3950), or ``""``.
+
+    A port is new only when at least one read that reports it was complete in the previous
+    pass: that read could have seen the port then and did not. A port only reads that the
+    previous pass did not complete report (a provider added to the policy, a scope read for
+    the first time) joins the baseline silently, as a first TLS posture does (#3832).
+    Without a recorded previous pass the port is compared with the baseline as before.
+    """
+    if previous is None:
+        return ""
+    reads = obs.port_reads.get(port_key) or obs.reads
+    if not reads:
+        return ""
+    statuses = [previous.statuses.get(read) or "missing" for read in reads]
+    if "complete" in statuses:
+        return ""
+    return f"previous_read_{statuses[0]}"
+
+
+def new_ports(
+    obs: Observation,
+    before: Baseline,
+    previous: PreviousPass | None,
+    withheld: dict[str, str] | None,
+) -> list[Port]:
+    """The ports of *obs* not in *before* that count as new (#3950); the others land in
+    *withheld* as ``<host> <port>`` with the reason."""
+    out: list[Port] = []
+    for port in obs.ports:
+        if port.key in before.ports:
+            continue
+        why = new_port_withheld(obs, port.key, previous)
+        if why:
+            if withheld is not None:
+                withheld[f"{host_key(obs.host)} {port.key}"] = why
+            continue
+        out.append(port)
+    return out
 
 
 # ── the diff, pure ──────────────────────────────────────────────────────
@@ -415,6 +463,7 @@ def diff(
     withheld: dict[str, str] | None = None,
     out_of_scope: dict[str, str] | None = None,
     unread: Iterable[str] = (),
+    withheld_ports: dict[str, str] | None = None,
 ) -> list[Finding]:
     """The differences between this pass, the previous one and the profile (no I/O).
 
@@ -428,6 +477,10 @@ def diff(
 
     *unread* names the scopes (owned domains, ranges) a failed query left unread: a
     baseline host under one of them is not aged into path 6 ``unseen`` by this pass.
+
+    A port of a known host that only reads absent or incomplete in the previous pass report
+    (a provider just added) is no new port (:func:`new_port_withheld`, #3950): it lands in
+    *withheld_ports* and joins the baseline silently.
     """
     surface = getattr(profile, "attack_surface", None)
     stale_days = int(getattr(surface, "stale_after_days", 14) or 14)
@@ -450,6 +503,8 @@ def diff(
     for name, ip in foreign.items():
         if ip:
             names_by_ip.setdefault(ip, []).append(name)
+    # #3956: a reading made on an address without SNI is raised once, on the first name behind it.
+    owners = endpoint_owners(observations, set(foreign))
 
     def _evidence(obs: Observation, **extra: Any) -> dict[str, Any]:
         data: dict[str, Any] = {
@@ -518,28 +573,31 @@ def diff(
             # #3832: a crypto regression on a declared asset that may answer is new exposure (one
             # declared not internet-facing already raised "answers" above).
             if before is not None and asset.internet_facing != "no":
-                for port, change in _crypto_changes(obs, before):
-                    found.append(_crypto_finding("new_exposure", obs, port, change, _evidence, asset=asset.name))
+                for port, change in _crypto_changes(obs, before, owners):
+                    found.append(
+                        _crypto_finding("new_exposure", obs, port, change, _evidence, owners, asset=asset.name)
+                    )
             if before is not None:
-                for port in obs.ports:
-                    if port.key not in before.ports:
-                        found.append(
-                            Finding(
-                                "new_exposure",
-                                host,
-                                f"{asset.name} answers on {port.key}"
-                                + (f" ({port.product})" if port.product else "")
-                                + ", not seen by the previous pass",
-                                f"port:{port.key}",
-                                _evidence(
-                                    obs,
-                                    asset=asset.name,
-                                    declared_by=declared_by,
-                                    new_port=port.key,
-                                    previous_ports=list(before.ports),
-                                ),
-                            )
+                for port in new_ports(obs, before, previous, withheld_ports):
+                    found.append(
+                        Finding(
+                            "new_exposure",
+                            host,
+                            f"{asset.name} answers on {port.key}"
+                            + (f" ({port.product})" if port.product else "")
+                            + ", not seen by the previous pass",
+                            f"port:{port.key}",
+                            _evidence(
+                                obs,
+                                asset=asset.name,
+                                declared_by=declared_by,
+                                new_port=port.key,
+                                previous_ports=list(before.ports),
+                                port_reads=list(obs.port_reads.get(port.key) or obs.reads),
+                                previous_pass_at=previous.at.isoformat() if previous else None,
+                            ),
                         )
+                    )
             continue
         # path 7: anything new against the baseline (never on the first pass, which sets it).
         # A host the purge re-armed (#2578) is raised again once, whatever the provider dates.
@@ -565,22 +623,27 @@ def diff(
                     )
                 )
                 # #3832: a new host whose source states a classical-only key exchange.
-                for port, change in _crypto_changes(obs, None):
-                    found.append(_crypto_finding("surface_drift", obs, port, change, _evidence))
+                for port, change in _crypto_changes(obs, None, owners):
+                    found.append(_crypto_finding("surface_drift", obs, port, change, _evidence, owners))
         elif before is not None:
-            for port, change in _crypto_changes(obs, before):
-                found.append(_crypto_finding("surface_drift", obs, port, change, _evidence))
-            for port in obs.ports:
-                if port.key not in before.ports:
-                    found.append(
-                        Finding(
-                            "surface_drift",
-                            host,
-                            f"an undeclared host answers on {port.key}, not seen by the previous pass",
-                            f"port:{port.key}",
-                            _evidence(obs, new_port=port.key, previous_ports=list(before.ports)),
-                        )
+            for port, change in _crypto_changes(obs, before, owners):
+                found.append(_crypto_finding("surface_drift", obs, port, change, _evidence, owners))
+            for port in new_ports(obs, before, previous, withheld_ports):
+                found.append(
+                    Finding(
+                        "surface_drift",
+                        host,
+                        f"an undeclared host answers on {port.key}, not seen by the previous pass",
+                        f"port:{port.key}",
+                        _evidence(
+                            obs,
+                            new_port=port.key,
+                            previous_ports=list(before.ports),
+                            port_reads=list(obs.port_reads.get(port.key) or obs.reads),
+                            previous_pass_at=previous.at.isoformat() if previous else None,
+                        ),
                     )
+                )
 
     # path 6: a host an earlier pass saw that no longer appears for N days.
     limit = now - timedelta(days=stale_days)
@@ -616,17 +679,40 @@ def diff(
     return [f for f in found if f.dedupe_key not in held.get(f.host, set())]
 
 
-def _crypto_changes(obs: Observation, before: Baseline | None) -> list[tuple[Port, crypto.CryptoChange]]:
+def endpoint_owners(observations: Iterable[Observation], skip: Iterable[str] = ()) -> dict[str, list[str]]:
+    """The names behind each endpoint read without SNI (#3956): ``<ip>:<port>`` to its hostnames,
+    sorted, so the first one carries the endpoint's crypto signals (no I/O)."""
+    out: dict[str, set[str]] = {}
+    skipped = set(skip)
+    for obs in observations:
+        host = host_key(obs.host)
+        if not host or host in skipped:
+            continue
+        for port in obs.ports:
+            if port.tls is not None and crypto.ip_level(port.tls):
+                out.setdefault(crypto.endpoint_key(host, port.key, port.tls), set()).add(host)
+    return {key: sorted(names) for key, names in out.items()}
+
+
+def _crypto_changes(
+    obs: Observation, before: Baseline | None, owners: dict[str, list[str]] | None = None
+) -> list[tuple[Port, crypto.CryptoChange]]:
     """The crypto changes of each TLS port of *obs* (#3832, no I/O).
 
     Against *before*: a port whose previous posture is known raises its regressions; a port
     seen with a posture for the first time joins the baseline silently. Without *before* (a new
-    host the caller raises): a classical-only key exchange the source states.
+    host the caller raises): a classical-only key exchange the source states. A posture read on
+    the address without SNI (#3956) is raised only by the first name of *owners* behind it.
     """
     out: list[tuple[Port, crypto.CryptoChange]] = []
+    host = host_key(obs.host)
     for port in obs.ports:
         if port.tls is None:
             continue
+        if owners and crypto.ip_level(port.tls):
+            names = owners.get(crypto.endpoint_key(host, port.key, port.tls)) or [host]
+            if names[0] != host:
+                continue
         if before is None:
             change = crypto.new_host_change(port.tls)
             if change is not None:
@@ -639,18 +725,120 @@ def _crypto_changes(obs: Observation, before: Baseline | None) -> list[tuple[Por
 
 
 def _crypto_finding(
-    path: str, obs: Observation, port: Port, change: crypto.CryptoChange, evidence: Any, **extra: Any
+    path: str,
+    obs: Observation,
+    port: Port,
+    change: crypto.CryptoChange,
+    evidence: Any,
+    owners: dict[str, list[str]] | None = None,
+    **extra: Any,
 ) -> Finding:
     """The finding of one crypto change of one port (#3832). Its evidence carries the posture the
     provider states, never a claim the source did not make; a quantum-vulnerable change carries
-    ``quantum_vulnerable`` so the case loop files it under the cryptography migration (#3824)."""
+    ``quantum_vulnerable`` so the case loop files it under the cryptography migration (#3824).
+    A posture read on the address without SNI names its endpoint and the names behind it (#3956)."""
     tls = port.tls.as_dict() if port.tls is not None else {}
+    if port.tls is not None and crypto.ip_level(port.tls):
+        key = crypto.endpoint_key(host_key(obs.host), port.key, port.tls)
+        names = (owners or {}).get(key) or [host_key(obs.host)]
+        extra = {**extra, "endpoint": key, "endpoint_names": names[:20], "endpoint_names_total": len(names)}
     data = evidence(obs, port=port.key, tls=tls, crypto_change=change.change, passive=True, **extra)
     if change.quantum_vulnerable:
         data["quantum_vulnerable"] = True
     return Finding(
         path, host_key(obs.host), f"{port.key}: {change.reason}", crypto.detail(port.key, change.change), data
     )
+
+
+# ── the per-pass cap (#3950) ─────────────────────────────────────────────
+
+#: The paths a pass caps: drift and new exposure (stale assets and readiness groups are never capped).
+PASS_CAP_PATHS: tuple[str, ...] = ("surface_drift", "new_exposure")
+#: Most drift and new-exposure signals one pass sends to the gate when ``CTEM_SURFACE_PASS_SIGNAL_CAP``
+#: is not set; the rest are recorded held for review (0 or less: no cap).
+PASS_SIGNAL_CAP_DEFAULT = 100
+#: The reason code of a signal the cap held: on the watchlist, no gate run, no case opened.
+CAP_HELD_REASON_CODE = "pass_cap_held"
+
+
+def pass_signal_cap() -> int:
+    """``CTEM_SURFACE_PASS_SIGNAL_CAP`` (0 or less: no cap), else :data:`PASS_SIGNAL_CAP_DEFAULT`."""
+    import os
+
+    try:
+        return int(os.environ.get("CTEM_SURFACE_PASS_SIGNAL_CAP") or PASS_SIGNAL_CAP_DEFAULT)
+    except ValueError:
+        return PASS_SIGNAL_CAP_DEFAULT
+
+
+def _cap_rank(finding: Finding) -> int:
+    """Which capped findings go to the gate first: a declared asset's new exposure, then a new
+    host, then a port or crypto change of an undeclared host."""
+    if finding.trigger_path == "new_exposure":
+        return 0
+    return 1 if finding.detail == "new_host" else 2
+
+
+def cap_findings(findings: list[Finding], cap: int) -> tuple[list[Finding], list[Finding]]:
+    """The findings a pass sends to the gate and the ones it holds for review (no I/O, #3950).
+
+    Past *cap* drift and new-exposure findings, the rest are held: a burst (a provider added, a
+    scope read for the first time) never opens one case each. The paths outside
+    :data:`PASS_CAP_PATHS` are never held. A *cap* of 0 or less holds nothing.
+    """
+    capped = [f for f in findings if f.trigger_path in PASS_CAP_PATHS]
+    if cap <= 0 or len(capped) <= cap:
+        return findings, []
+    ranked = sorted(capped, key=_cap_rank)
+    held_keys = {f.dedupe_key for f in ranked[cap:]}
+    return [f for f in findings if f.dedupe_key not in held_keys], [f for f in findings if f.dedupe_key in held_keys]
+
+
+async def release_pass_held(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    *,
+    dry_run: bool = True,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Send the signals the per-pass cap held to the gate (#3950); the caller commits.
+
+    Each held signal goes back to ``new``, dated one grace back, so the scheduled drain decides
+    it at its next tick; a confirmed one opens its case through the paced opener
+    (``CTEM_CASE_OPEN_PER_MINUTE``), and a P1 case near its SLA keeps its own card. *dry_run*
+    answers the count by path and writes nothing. A rollback discards held signals instead.
+    """
+    from app.models.ctem_signal import CtemSignal
+    from app.services.ctem_scope_gate_store import UNDECIDED_GRACE
+
+    at = now or datetime.now(UTC)
+    rows = list(
+        (
+            await db.execute(
+                select(CtemSignal)
+                .where(
+                    CtemSignal.organization_id == organization_id,
+                    CtemSignal.state == "watchlist",
+                    CtemSignal.decision["reason_code"].as_string() == CAP_HELD_REASON_CODE,
+                )
+                .limit(ROLLBACK_BATCH)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not dry_run:
+        for row in rows:
+            row.state = "new"
+            row.decision = {"released": {"from": CAP_HELD_REASON_CODE, "at": at.isoformat()}}
+            row.updated_at = at - UNDECIDED_GRACE - timedelta(seconds=1)
+        await db.flush()
+    return {
+        "dry_run": dry_run,
+        "signals": len(rows),
+        "signals_by_path": dict(Counter(r.trigger_path for r in rows).most_common()),
+        "truncated": len(rows) >= ROLLBACK_BATCH,
+    }
 
 
 # ── the pass ────────────────────────────────────────────────────────────
@@ -730,6 +918,23 @@ async def _previous_pass(db: AsyncSession, organization_id: uuid.UUID) -> Previo
     return PreviousPass(at=at, statuses={str(k): str(v) for k, v in (row.statuses or {}).items()})
 
 
+def signal_source(saw: Iterable[str], provider: str) -> tuple[str, dict[str, Any]]:
+    """The source of a pass signal and its source-key evidence (#4016). Pure.
+
+    The signal names the providers that saw its host, never the pass's joined key: ``censys`` when
+    only Censys's read saw it, ``shodan+censys`` only when both did (read as a list, #4013). The
+    signal sources view counts it under each provider's own ``<provider>:pass`` key (#2436, #2543)."""
+    from app.services import ctem_signals
+
+    named = list(dict.fromkeys(p for p in saw if p)) or pass_providers(provider)
+    if not named:
+        return provider, {ctem_signals.SOURCE_KEY_EVIDENCE: f"{provider}:pass"}
+    keys: dict[str, Any] = {ctem_signals.SOURCE_KEY_EVIDENCE: f"{named[0]}:pass"}
+    if len(named) > 1:
+        keys[ctem_signals.SOURCES_EVIDENCE] = [f"{p}:pass" for p in named]
+    return "+".join(named)[:40], keys
+
+
 def _kept_for_path(excluded: dict[str, set[tuple[str, ...]]], path: str, providers: Iterable[str]) -> bool:
     """Whether a finding seen by *providers* is recorded on *path*: at least one of them is not excluded
     from it (#1445). A host no provider of the pass is named for keeps the old behaviour."""
@@ -762,6 +967,7 @@ async def run_pass(
     previous = await _previous_pass(db, organization_id)
     rows = await _baseline(db, organization_id)
     withheld: dict[str, str] = {}
+    withheld_ports: dict[str, str] = {}
     out_of_scope: dict[str, str] = {}
     findings = diff(
         profile,
@@ -774,6 +980,7 @@ async def run_pass(
         withheld=withheld,
         out_of_scope=out_of_scope,
         unread=unread,
+        withheld_ports=withheld_ports,
     )
 
     for obs in observations:
@@ -799,10 +1006,13 @@ async def run_pass(
 
     seen_by = {host_key(obs.host): list(obs.providers or [reader.provider]) for obs in observations}
     counts: dict[str, Any] = {"observed": len(observations), "recorded": 0}
+    # #3950: past the per-pass cap, drift and new-exposure findings are recorded held for review.
+    cap = pass_signal_cap()
+    gated, capped = cap_findings(findings, cap)
     pending = await _record_findings(
         db,
         organization_id=organization_id,
-        findings=findings,
+        findings=gated,
         rows=rows,
         provider=reader.provider,
         at=at,
@@ -810,22 +1020,80 @@ async def run_pass(
         seen_by=seen_by,
         counts=counts,
     )
+    if capped:
+        await _record_findings(
+            db,
+            organization_id=organization_id,
+            findings=capped,
+            rows=rows,
+            provider=reader.provider,
+            at=at,
+            excluded=parse_excluded(profile),
+            seen_by=seen_by,
+            counts=counts,
+            hold=True,
+        )
+        counts["pass_cap"] = cap
+        counts["pass_cap_held_hosts"] = sorted({f.host for f in capped})[:HOST_LIST_CAP]
     counts["new_host_withheld"] = len(withheld)
     if withheld:
         # #2969: why path 7 stayed quiet, per reason (read_truncated, no_previous_pass, ...).
         counts["new_host_withheld_by_reason"] = dict(Counter(withheld.values()).most_common())
     counts["out_of_scope"] = len(out_of_scope)
+    # #3950: ports of known hosts first reported by a read the previous pass did not complete
+    # (a provider added to the policy) join the baseline silently, counted here.
+    counts["new_port_withheld"] = len(withheld_ports)
+    if withheld_ports:
+        counts["new_port_withheld_by_reason"] = dict(Counter(withheld_ports.values()).most_common())
     # #3832: the crypto inventory of the pass (counts, never signals), for the post-quantum readiness work.
-    by_host = {
-        host_key(obs.host): list(_postures(obs.ports).values())
-        for obs in observations
-        if host_key(obs.host) and host_key(obs.host) not in out_of_scope
-    }
-    postures = [p for found_postures in by_host.values() for p in found_postures]
-    if postures:
-        inventory = crypto.inventory(postures, by_host)
+    # #3956: counted per observed endpoint (address and port without SNI), never once per name behind it.
+    by_host: dict[str, list[TlsPosture]] = {}
+    endpoints: dict[str, TlsPosture] = {}
+    endpoint_names: dict[str, list[str]] = {}
+    for obs in observations:
+        host = host_key(obs.host)
+        if not host or host in out_of_scope:
+            continue
+        by_host[host] = list(_postures(obs.ports).values())
+        for port in obs.ports:
+            if port.tls is None:
+                continue
+            key = crypto.endpoint_key(host, port.key, port.tls)
+            known = endpoints.get(key)
+            endpoints[key] = port.tls if known is None else known.merged(port.tls)
+            endpoint_names.setdefault(key, []).append(host)
+    if endpoints:
+        inventory = crypto.inventory(list(endpoints.values()), by_host)
         hosts = inventory.pop("classical_only_hosts")
-        counts["crypto"] = {**inventory, "classical_only_hosts": hosts[:HOST_LIST_CAP]}
+        counts["crypto"] = {
+            **inventory,
+            "hostname_services": sum(len(p) for p in by_host.values()),
+            "classical_only_hosts": hosts[:HOST_LIST_CAP],
+            "endpoints": crypto.endpoint_rows(endpoints, endpoint_names, ENDPOINT_LIST_CAP),
+        }
+    # #3939: one post-quantum readiness finding per asset group, from the first crypto reading on.
+    readiness = await _readiness_findings(
+        db, organization_id, profile, observations, out_of_scope, provider=reader.provider
+    )
+    if readiness["groups"]:
+        counts["pqc_readiness"] = readiness["counts"]
+        extra = await _record_findings(
+            db,
+            organization_id=organization_id,
+            findings=readiness["findings"],
+            rows={},
+            provider=reader.provider,
+            at=at,
+            excluded=parse_excluded(profile),
+            seen_by={},
+            counts=counts,
+        )
+        pending.items.extend(extra.items)
+        pending.verticals |= extra.verticals
+        pending.frames.extend(extra.frames)
+        counts["pqc_readiness"]["closed"] = await _close_ready_groups(
+            db, organization_id, readiness["ready"], events=pending, now=at
+        )
     if unread:
         counts["unread_scopes"] = len(unread)
     # #3079: every withheld host is named with its reason, and every undeclared in-scope baseline
@@ -874,25 +1142,32 @@ async def _record_findings(
     at: datetime,
     excluded: dict[str, set[tuple[str, ...]]],
     seen_by: dict[str, list[str]],
-    counts: dict[str, int],
+    counts: dict[str, Any],
+    hold: bool = False,
 ) -> Any:
     """Record each finding as an outside-lens signal and hold its key on the host row; the case
-    events to publish after the commit. *counts* gains ``recorded``, ``excluded`` and one count per path."""
+    events to publish after the commit. *counts* gains ``recorded``, ``excluded`` and one count per path.
+
+    *hold* (#3950, the per-pass cap): a new signal is put on the watchlist with the reason code
+    :data:`CAP_HELD_REASON_CODE`, no gate run and no case opened, counted under ``pass_cap_held`` and
+    ``pass_cap_held_by_path``; :func:`release_pass_held` sends them to the gate."""
     from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals
 
     pending = ctem_case_loop.PendingEvents()
     counts.setdefault("recorded", 0)
     for finding in findings:
         # The providers an administrator took off a path (#1445): a finding only they saw records nothing there.
-        if not _kept_for_path(excluded, finding.trigger_path, seen_by.get(finding.host) or provider.split("+")):
+        saw = seen_by.get(finding.host) or pass_providers(provider)
+        if not _kept_for_path(excluded, finding.trigger_path, saw):
             counts["excluded"] = counts.get("excluded", 0) + 1
             continue
+        source, source_keys = signal_source(saw, provider)
         signal, created = await ctem_signals.record_signal(
             db,
             organization_id=organization_id,
             signal=ctem_signals.SignalInput(
                 trigger_path=finding.trigger_path,
-                source_provider=provider,
+                source_provider=source,
                 subject_kind="asset",
                 subject_ref=finding.host,
                 lens="outside",
@@ -902,7 +1177,7 @@ async def _record_findings(
                 evidence={
                     **finding.evidence,
                     "reason": finding.reason,
-                    ctem_signals.SOURCE_KEY_EVIDENCE: f"{provider}:pass",
+                    **source_keys,
                 },
                 dedupe_key=finding.dedupe_key,
             ),
@@ -910,7 +1185,22 @@ async def _record_findings(
             recorded_by=ctem_signals.SYSTEM_ACTOR,
             now=at,
         )
-        events = await ctem_scope_gate_store.evaluate_after_record(db, signal, created=created)
+        if hold:
+            if created:
+                signal.state = "watchlist"
+                signal.decision = {
+                    "outcome": "watchlist",
+                    "state": "watchlist",
+                    "reason": "held by the per-pass cap of the attack surface pass, for review",
+                    "reason_code": CAP_HELD_REASON_CODE,
+                    "decided_at": at.isoformat(),
+                }
+                counts["pass_cap_held"] = counts.get("pass_cap_held", 0) + 1
+                by_path = counts.setdefault("pass_cap_held_by_path", {})
+                by_path[finding.trigger_path] = by_path.get(finding.trigger_path, 0) + 1
+            events = None
+        else:
+            events = await ctem_scope_gate_store.evaluate_after_record(db, signal, created=created)
         if events:
             pending.items.extend(events.items)
             pending.verticals |= events.verticals
@@ -921,6 +1211,168 @@ async def _record_findings(
         counts["recorded"] += 1
         counts[finding.trigger_path] = counts.get(finding.trigger_path, 0) + 1
     return pending
+
+
+# ── post-quantum readiness (#3939) ──────────────────────────────────────────
+
+#: Measured ``tls-pqc`` verdicts read per pass (the latest first).
+MEASURED_READ_CAP = 2000
+
+
+async def _measured_verdicts(db: AsyncSession, organization_id: uuid.UUID) -> dict[str, str]:
+    """Endpoint key to the key exchange class an OpenAEV ``tls-pqc`` result measured (latest wins)."""
+    from app.models.ctem_signal import CtemSignal
+    from app.services import ctem_pqc_readiness as readiness
+
+    rows = (
+        await db.execute(
+            select(CtemSignal.evidence)
+            .where(
+                CtemSignal.organization_id == organization_id,
+                cast(CtemSignal.evidence, Text).contains(f'"{readiness.MEASURED_EVIDENCE}"'),
+            )
+            .order_by(CtemSignal.last_seen_at.asc())
+            .limit(MEASURED_READ_CAP)
+        )
+    ).scalars()
+    out: dict[str, str] = {}
+    for evidence in rows:
+        found = readiness.measured_of(evidence)
+        if found is not None:
+            out[found[0]] = found[1]
+    return out
+
+
+async def _stored_components(db: AsyncSession, organization_id: uuid.UUID) -> dict[str, list[Any]]:
+    """The stored cryptographic inventories by host key (#3976); none when they cannot be read."""
+    from app.services import ctem_crypto_store
+
+    try:
+        return await ctem_crypto_store.load_components(db, organization_id)
+    except Exception:  # an unreadable inventory leaves the readiness as the TLS reading states it
+        logger.warning("CTEM crypto inventories unread", exc_info=True)
+        return {}
+
+
+async def _readiness_findings(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    profile: Any,
+    observations: list[Observation],
+    out_of_scope: dict[str, str],
+    *,
+    provider: str,
+) -> dict[str, Any]:
+    """The readiness findings of a pass (one per group with debt) and the groups with none."""
+    from app.services import ctem_pqc_readiness as readiness
+
+    domains = list(getattr(profile, "owned_domains", []) or [])
+    declared = _declared(profile)
+    postures: dict[str, dict[str, TlsPosture]] = {}
+    groups: dict[str, str] = {}
+    # #3956: an endpoint read on the address without SNI counts once per group, never per name.
+    counted: set[tuple[str, str]] = set()
+    for obs in sorted(observations, key=lambda o: host_key(o.host)):
+        host = host_key(obs.host)
+        found = _postures(obs.ports) if host and host not in out_of_scope else {}
+        if not found:
+            continue
+        group = readiness.group_of(host, declared_match(declared, host, obs.ip)[0], domains)
+        kept: dict[str, TlsPosture] = {}
+        for port_key, posture in found.items():
+            if crypto.ip_level(posture):
+                endpoint = (group, crypto.endpoint_key(host, port_key, posture))
+                if endpoint in counted:
+                    continue
+                counted.add(endpoint)
+            kept[port_key] = posture
+        if not kept:
+            continue
+        postures[host] = kept
+        groups[host] = group
+    # #3976: the cryptographic components the inventories stored join their asset's group.
+    components = await _stored_components(db, organization_id)
+    for host in components:
+        if host in out_of_scope:
+            continue
+        groups.setdefault(host, readiness.group_of(host, declared_match(declared, host)[0], domains))
+    components = {h: c for h, c in components.items() if h not in out_of_scope}
+    rolled = readiness.rollup(
+        postures, groups, await _measured_verdicts(db, organization_id) if postures else {}, components
+    )
+    candidates: list[Finding] = []
+    ready: list[str] = []
+    for name, group in sorted(rolled.items()):
+        if group.severity is None:
+            # Closed only when every endpoint reads hybrid: an unknown key exchange proves nothing.
+            if group.endpoints and all(not e.issues for e in group.endpoints):
+                ready.append(name)
+            continue
+        evidence = {"source": SOURCE, "provider": provider, "passive": True, **group.evidence()}
+        candidates.append(Finding("new_exposure", name, group.title(), readiness.DETAIL, evidence))
+    stored = await _stored_fingerprints(db, organization_id, [f.dedupe_key for f in candidates])
+    # The same debt set as the stored signal records nothing: a second pass changes nothing.
+    findings = [f for f in candidates if stored.get(f.dedupe_key) != f.evidence["pqc_readiness"]["fingerprint"]]
+    counts = {
+        "groups": len(rolled),
+        "with_debt": len(candidates),
+        "unchanged": len(candidates) - len(findings),
+        "ready": len(ready),
+        "endpoints": sum(len(g.endpoints) for g in rolled.values()),
+    }
+    return {"groups": rolled, "findings": findings, "ready": ready, "counts": counts}
+
+
+async def _stored_fingerprints(db: AsyncSession, organization_id: uuid.UUID, keys: list[str]) -> dict[str, str]:
+    """The debt fingerprint each stored readiness signal carries, by dedupe key."""
+    if not keys:
+        return {}
+    from app.models.ctem_signal import CtemSignal
+    from app.services import ctem_signals
+
+    rows = await db.execute(
+        select(CtemSignal.dedupe_key, CtemSignal.evidence).where(
+            CtemSignal.organization_id == organization_id,
+            CtemSignal.recorded_by == ctem_signals.SYSTEM_ACTOR,
+            CtemSignal.dedupe_key.in_(keys),
+        )
+    )
+    out: dict[str, str] = {}
+    for key, evidence in rows:
+        data = evidence.get("pqc_readiness") if isinstance(evidence, dict) else None
+        if isinstance(data, dict) and data.get("fingerprint"):
+            out[key] = str(data["fingerprint"])
+    return out
+
+
+async def _close_ready_groups(
+    db: AsyncSession, organization_id: uuid.UUID, ready: list[str], *, events: Any, now: datetime
+) -> int:
+    """A group whose every endpoint now reads hybrid closes its open readiness case on a passing retest."""
+    if not ready:
+        return 0
+    from app.services import ctem_case_loop
+    from app.services import ctem_pqc_readiness as readiness
+
+    closed = 0
+    for name in ready:
+        case = await ctem_case_loop._open_case_for_key(db, organization_id, "cyber", readiness.case_key(name))
+        if case is None:
+            continue
+        await ctem_case_loop.record_validation(
+            db,
+            case,
+            provider=SOURCE,
+            kind=ctem_case_loop.RESCAN_KIND,
+            ref=f"pqc_readiness:{readiness.case_key(name)}@{now.isoformat()}",
+            result="passed",
+            conclusive=True,
+            note=f"every TLS endpoint of {name} reads a post-quantum hybrid key exchange",
+            events=events,
+            now=now,
+        )
+        closed += 1
+    return closed
 
 
 # ── the purge re-raise (#2634) ──────────────────────────────────────────────
@@ -972,7 +1424,7 @@ def held_findings(row: Baseline, declared: dict[str, Any]) -> list[Finding]:
                     Finding(
                         "surface_drift",
                         row.host,
-                        "a host neither declared nor seen by an earlier pass",
+                        REARM_NEW_HOST_REASON,
                         "new_host",
                         {**base, "baseline": "absent"},
                     )
@@ -1087,13 +1539,13 @@ def baseline_drift(row: Baseline, declared: dict[str, Any], domains: list[str], 
         evidence["ips"] = [row.ip]
     if row.dns_target:
         evidence["dns_target"] = row.dns_target
-    return Finding(
-        "surface_drift", row.host, "a host neither declared nor seen by an earlier pass", "new_host", evidence
-    )
+    return Finding("surface_drift", row.host, REARM_NEW_HOST_REASON, "new_host", evidence)
 
 
 #: Hosts a pass record names per list (#3079): the counts stay whole, the names are capped.
 HOST_LIST_CAP = 200
+#: Endpoint postures listed on a pass outcome (#3956), so ``counts.crypto`` can be traced.
+ENDPOINT_LIST_CAP = 100
 
 
 def _unraised_baseline(
@@ -1484,6 +1936,207 @@ async def repair_partial_read_new_hosts(
     return {"dry_run": dry_run, "discarded": len(chosen), "hosts": hosts[:200], "signals": signals[:200]}
 
 
+# ── rollback of a provider-added pass (#3950) ─────────────────────────────
+
+#: The paths a provider-added pass floods: drift and new exposure (never the post-quantum readiness group).
+ROLLBACK_PATHS: tuple[str, ...] = ("surface_drift", "new_exposure")
+#: The reason code a rollback writes on each signal it discards and each case it closes.
+ROLLBACK_REASON_CODE = "provider_added_pass"
+#: The evidence written on the case members and the cases a rollback closes.
+ROLLBACK_EVIDENCE = "attack-surface provider added"
+#: Most signals one rollback reads.
+ROLLBACK_BATCH = 5000
+
+
+def pass_providers(provider: str) -> list[str]:
+    """The providers of a pass, from its ``provider`` label (``shodan+censys``)."""
+    return [p for p in (provider or "").split("+") if p]
+
+
+async def _passes(db: AsyncSession, organization_id: uuid.UUID) -> list[CtemSurfacePass]:
+    return list(
+        (
+            await db.execute(
+                select(CtemSurfacePass)
+                .where(CtemSurfacePass.organization_id == organization_id)
+                .order_by(CtemSurfacePass.at.desc())
+                .limit(50)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+
+def _utc(value: datetime) -> datetime:
+    return value if value.tzinfo else value.replace(tzinfo=UTC)
+
+
+def provider_added_pass(passes: list[Any], at: datetime | None = None) -> tuple[Any, list[str]] | None:
+    """The latest pass (or the one at *at*) whose provider set grew against the pass before it,
+    with the providers it added; ``None`` when no such pass is recorded (no I/O, *passes* newest first)."""
+    for index, row in enumerate(passes):
+        if at is not None and _utc(row.at) != _utc(at):
+            continue
+        before = passes[index + 1] if index + 1 < len(passes) else None
+        if before is None:
+            return None
+        added = [p for p in pass_providers(row.provider) if p not in pass_providers(before.provider)]
+        if added:
+            return row, added
+        if at is not None:
+            return None
+    return None
+
+
+async def rollback_provider_added_pass(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    *,
+    pass_at: datetime | None = None,
+    dry_run: bool = True,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Roll back what a pass that added an attack-surface provider raised (#3950).
+
+    The pass is the latest one whose provider set grew against the pass before it, or the
+    one at *pass_at* (refused when that pass added no provider). Every drift and new-exposure
+    signal it first raised (``first_seen_at`` at the pass time) is discarded with the reason
+    code ``provider_added_pass``, a ``confirmed`` one the paced opener had not opened yet
+    included; every case such a signal opened is closed as not relevant once no other open
+    member holds it, its pending gates and timers cancelled (decision groups pruned) and its
+    open evidence requests answered. The hosts and ports stay in the baseline, their keys held,
+    so the next pass does not raise them again. The caller commits and publishes ``pending``;
+    *dry_run* answers what it would do and writes nothing.
+    """
+    from app.models.ctem_case import OPEN_STATES, CtemCaseIssue
+    from app.models.ctem_signal import CtemSignal
+    from app.services import ctem_case_loop as loop
+    from app.services import ctem_cases as rules
+    from app.services.ctem_case_delete import cancel_case_work
+    from app.services.ctem_cases_store import answer_open_evidence_requests
+    from app.services.ctem_signals import SYSTEM_ACTOR
+
+    at = now or datetime.now(UTC)
+    found = provider_added_pass(await _passes(db, organization_id), pass_at)
+    if found is None:
+        why = "no recorded pass added a provider" if pass_at is None else "that pass added no provider"
+        return {"dry_run": dry_run, "refused": why, "signals": 0, "cases": 0}
+    row, added = found
+    pass_at_utc = _utc(row.at)
+    signals = list(
+        (
+            await db.execute(
+                select(CtemSignal)
+                .where(
+                    CtemSignal.organization_id == organization_id,
+                    CtemSignal.recorded_by == SYSTEM_ACTOR,
+                    CtemSignal.lens == "outside",
+                    CtemSignal.trigger_path.in_(ROLLBACK_PATHS),
+                    CtemSignal.first_seen_at == pass_at_utc,
+                    CtemSignal.dedupe_key.like(f"%:{SOURCE}:%"),
+                    CtemSignal.state != "discarded",
+                )
+                .limit(ROLLBACK_BATCH)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    signals = [s for s in signals if not s.dedupe_key.endswith(":pqc_readiness")]
+    rolled = {str(s.id) for s in signals}
+    by_state = dict(Counter(s.state for s in signals).most_common())
+    case_ids = list(dict.fromkeys(s.case_id for s in signals if s.case_id))
+    pending = loop.PendingEvents()
+    closed: list[str] = []
+    kept_open: list[str] = []
+    cancelled_items = 0
+    reason = f"raised by the pass of {pass_at_utc.isoformat()} that added {', '.join(added)} (#3950)"[:300]
+    for case_id in case_ids:
+        members = list(
+            (
+                await db.execute(
+                    select(CtemCaseIssue).where(CtemCaseIssue.case_id == case_id, CtemCaseIssue.open.is_(True))
+                )
+            )
+            .scalars()
+            .all()
+        )
+        ours = [m for m in members if m.source == loop.SIGNAL_SOURCE and m.external_id in rolled]
+        others = [m for m in members if m not in ours]
+        if dry_run:
+            (kept_open if others else closed).append(str(case_id))
+            continue
+        case = await loop.locked_case(db, case_id)
+        if case is None or case.state not in OPEN_STATES:
+            continue
+        for member in ours:
+            member.open = False
+            db.add(
+                loop._event(
+                    case.id,
+                    rules.SYSTEM_ACTOR,
+                    "issue_closed",
+                    at,
+                    issue=f"{loop.SIGNAL_SOURCE}:{member.external_id}",
+                    evidence=ROLLBACK_EVIDENCE,
+                    reason=reason,
+                )
+            )
+        if others:
+            kept_open.append(str(case.id))
+            continue
+        db.add(loop._transition(case, "resolved", at, reason=reason, evidence=ROLLBACK_EVIDENCE))
+        case.resolution_kind = rules.NOT_RELEVANT
+        items, _ = await cancel_case_work(
+            db,
+            case,
+            item_result=f"Cancelled: CTEM case {case.id} closed as not relevant, {reason}.",
+            timer_outcome=f"cancelled: CTEM case {case.id} closed as not relevant ({ROLLBACK_REASON_CODE})",
+            now=at,
+        )
+        cancelled_items += len(items)
+        await answer_open_evidence_requests(db, case, now=at)
+        closed.append(str(case.id))
+        pending.add(
+            loop.CASE_RESOLVED,
+            loop.case_data(case),
+            loop._event_id(loop.CASE_RESOLVED, case, f"rollback:{at.isoformat()}"),
+        )
+        pending.verticals.add(case.vertical)
+        pending.frame(case, "state", at)
+    if not dry_run:
+        for signal in signals:
+            signal.evidence = {**(signal.evidence or {}), "rolled_back": ROLLBACK_REASON_CODE}
+            if signal.state != "case_opened":
+                signal.state = "discarded"
+            signal.decision = {
+                **(signal.decision or {}),
+                "outcome": "discarded",
+                "reason": reason,
+                "reason_code": ROLLBACK_REASON_CODE,
+                "decided_at": at.isoformat(),
+            }
+            signal.updated_at = at
+        await db.flush()
+    out: dict[str, Any] = {
+        "dry_run": dry_run,
+        "pass_at": pass_at_utc.isoformat(),
+        "providers_added": added,
+        "signals": len(signals),
+        "signals_by_state": by_state,
+        "signals_by_path": dict(Counter(s.trigger_path for s in signals).most_common()),
+        "cases": len(closed),
+        "cases_closed" if not dry_run else "cases_to_close": closed[:HOST_LIST_CAP],
+        "cases_kept_open": kept_open[:HOST_LIST_CAP],
+        "gates_cancelled": cancelled_items,
+        "truncated": len(signals) >= ROLLBACK_BATCH,
+    }
+    if not dry_run:
+        out["pending"] = pending
+    return out
+
+
 # ── the provider reader: Shodan ─────────────────────────────────────────
 
 _SHODAN_URL = "https://api.shodan.io"
@@ -1689,8 +2342,9 @@ class ShodanSurfaceReader:
                     int(str(match.get("port"))),
                     str(match.get("transport") or "tcp"),
                     str(match.get("product") or ""),
-                    # #3832: the TLS posture the banner states (versions, leaf key, signature, chain).
-                    crypto.from_shodan(match.get("ssl")),
+                    # #3832: the TLS posture the banner states (versions, leaf key, signature, chain),
+                    # #3956: read on the address, so counted once per address and port.
+                    _located(crypto.from_shodan(match.get("ssl")), ip, "shodan", names, cert),
                 )
             except (TypeError, ValueError):
                 continue
@@ -1714,7 +2368,26 @@ _CENSYS_PAGE_SIZE = 100
 _CENSYS_CHAIN_MAX = 1000
 
 
-def _censys_port(service: dict[str, Any], chain_keys: dict[str, str]) -> Port | None:
+def _located(posture: TlsPosture | None, ip: str, provider: str, names: list[str], cert: dict[str, Any]) -> TlsPosture | None:
+    """*posture* stamped with where it was read (#3956): the provider scans the address without
+    SNI, so the reading is the address's; a default certificate it presented is never lent to the
+    names behind the address (its key exchange and versions stay, the terminator's)."""
+    if posture is None:
+        return None
+    posture = replace(posture, ip=ip, provider=provider, sni=False)
+    subject = crypto.obj(cert.get("subject")) or crypto.obj(crypto.obj(cert.get("parsed")).get("subject"))
+    common = subject.get("CN") or subject.get("common_name") or []
+    commons = common if isinstance(common, list) else [common]
+    # Shodan's ssl.cert carries subject.CN and no names list: the CN is then the name to cover.
+    listed = cert.get("names") or commons
+    if crypto.is_default_certificate(commons, listed if isinstance(listed, list) else [], names):
+        posture = crypto.without_certificate(posture)
+    return None if posture.empty else posture
+
+
+def _censys_port(
+    service: dict[str, Any], chain_keys: dict[str, str], ip: str = "", names: list[str] | None = None
+) -> Port | None:
     try:
         number = int(str(service.get("port")))
     except (TypeError, ValueError):
@@ -1726,7 +2399,8 @@ def _censys_port(service: dict[str, Any], chain_keys: dict[str, str]) -> Port | 
         (str(s.get("product")) for s in software if isinstance(s, dict) and s.get("product")),
         str(service.get("protocol") or ""),
     )
-    return Port(number, transport, product[:100], crypto.from_censys(service, chain_keys))
+    posture = _located(crypto.from_censys(service, chain_keys), ip, "censys", names or [], crypto.obj(service.get("cert")))
+    return Port(number, transport, product[:100], posture)
 
 
 class CensysSurfaceReader:
@@ -1891,7 +2565,7 @@ class CensysSurfaceReader:
             if not ip or not _in_ranges(ip, ranges):
                 return
             names = [ip]
-        ports = [p for p in (_censys_port(s, chain_keys) for s in services) if p is not None]
+        ports = [p for p in (_censys_port(s, chain_keys, ip, names) for s in services) if p is not None]
         read = read_key(self.provider, scope)
         for name in names:
             obs = hosts.setdefault(name, Observation(host=name))
@@ -2074,6 +2748,9 @@ def merge_observations(per_reader: list[tuple[str, list[Observation]]]) -> list[
                 into.known_since = obs.known_since
             for port in obs.ports:
                 _add_port(into.ports, port)
+                # #3950: which reads reported the port, so a port only a new provider reports is told apart.
+                reported = obs.port_reads.get(port.key) or obs.reads
+                into.port_reads[port.key] = list(dict.fromkeys([*into.port_reads.get(port.key, []), *reported]))
             into.cert_names = list(dict.fromkeys([*into.cert_names, *obs.cert_names]))
             if provider not in into.providers:
                 into.providers.append(provider)

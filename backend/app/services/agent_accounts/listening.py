@@ -59,7 +59,13 @@ from app.services.agent_accounts.providers import (
     UnheardConversation,
     get_provider,
 )
-from app.services.agent_accounts.rules import AccountSettings, hears_channel_in_full, listening_plan, plan_hears
+from app.services.agent_accounts.rules import (
+    AccountSettings,
+    hears_channel_in_full,
+    listening_plan,
+    plan_hears,
+    presence_wanted,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -85,6 +91,8 @@ FALLBACK_KINDS = frozenset({"refused", "error"})
 FALLBACK_POLL_SECONDS = 300
 #: The longest one push-woken read keeps another from starting for the same account.
 PUSH_POLL_LEASE_SECONDS = 60
+#: The longest one presence call keeps another from starting for the same account.
+PRESENCE_LEASE_SECONDS = 60
 
 
 def notification_url(provider_key: str) -> str:
@@ -384,6 +392,97 @@ async def _sync_subscriptions(
     return active, problems
 
 
+def _presence_refused(provider: AccountProvider, detail: str) -> Problem:
+    """The account is heard, but the platform refused to show it available: what to grant."""
+    permission = provider.presence_permission or None
+    fix = (
+        f" Grant the delegated permission {permission} to the integration's application and sign the integration in again."
+        if permission
+        else ""
+    )
+    return Problem(
+        "refused",
+        f"{provider.label} refused to show the account available: {detail}.{fix}",
+        permission=permission,
+    )
+
+
+async def refresh_presence(account_id: str) -> bool:
+    """Show the account available, or stop, as its settings want now; whether a call was made.
+
+    Set while it is enabled, shows its presence and is inside its active hours
+    (``rules.presence_wanted``), refreshed every ``state.PRESENCE_REFRESH_SECONDS``;
+    cleared once, when that stops. A refusal is kept for the account's sync
+    report (``_presence_refused``), tried again after ``state.PRESENCE_RETRY_SECONDS``,
+    and a new one resyncs the account so it shows at once.
+    """
+    async with async_session() as db:
+        account = await db.get(AgentAccount, uuid.UUID(account_id))
+        provider = get_provider(account.provider) if account is not None else None
+        if account is None or provider is None:
+            return False
+        wanted = await presence_due(account, provider)
+        if wanted is None:
+            return False
+        lease = f"presence:{account_id}"
+        if not await state.take_lease(lease, PRESENCE_LEASE_SECONDS):
+            return False
+        try:
+            session = await open_session(db, account, provider)
+            if wanted:
+                await provider.set_presence(session)
+            else:
+                await provider.clear_presence(session)
+        except AccountUnavailableError:
+            # The sync says why the integration cannot be used.
+            return False
+        except ProviderError as exc:
+            logger.info("Agent account %s: presence not %s: %s", account_id, "set" if wanted else "cleared", exc)
+            # A missing permission is refused (403); a revoked sign-in is the sync's to report.
+            if wanted and exc.kind == "refused":
+                new_refusal = await state.presence_refused(account_id) is None
+                await state.note_presence_refused(account_id, str(exc))
+                if new_refusal:
+                    await state.clear_synced(account_id)
+            return False
+        finally:
+            await state.release_lease(lease)
+    had_refusal = await state.presence_refused(account_id)
+    await state.mark_presence(account_id, wanted)
+    if wanted and had_refusal:
+        await state.note_presence_refused(account_id, None)
+        await state.clear_synced(account_id)
+    return True
+
+
+async def presence_due(account: AgentAccount, provider: AccountProvider) -> bool | None:
+    """What the account's presence must become now (``True`` shown, ``False`` cleared), or ``None``: nothing to do.
+
+    One Redis read: the maintenance pass asks it of every enabled account.
+    """
+    if not provider.capabilities.presence or not account.account_external_id:
+        # Before its first sync the account's id is not known.
+        return None
+    wanted = presence_wanted(AccountSettings.of(account), datetime.now(UTC))
+    return wanted if await state.presence_refresh_due(str(account.id), wanted) else None
+
+
+async def clear_presence(db: AsyncSession, account: AgentAccount) -> None:
+    """Stop showing *account* available (disabled, deleted, its integration changed); never raises."""
+    provider = get_provider(account.provider)
+    if provider is None or not provider.capabilities.presence or not account.account_external_id:
+        return
+    if not await state.presence_refresh_due(str(account.id), False):
+        return
+    try:
+        session = await open_session(db, account, provider)
+        await provider.clear_presence(session)
+    except (AccountUnavailableError, ProviderError) as exc:
+        logger.info("Agent account %s: presence not cleared: %s", account.id, exc)
+        return
+    await state.mark_presence(str(account.id), False)
+
+
 def _reactions_refused(detail: str, desired: DesiredSubscription) -> Problem:
     """The conversation is heard, its reactions read periodically: the provider refused to notify them."""
     return Problem("reactions_refused", detail, covers=desired.covers, name=desired.name)
@@ -543,6 +642,8 @@ async def _sync_account(db: AsyncSession, account: AgentAccount, *, poll: bool) 
         status = "error"
     else:
         status = "active"
+    if provider.capabilities.presence and (refused := await state.presence_refused(str(account.id))):
+        problems.append(_presence_refused(provider, refused))
     if not push_reachable() and provider.capabilities.channel and (plan.channels or plan.all_channels):
         problems.append(
             Problem(
@@ -592,7 +693,8 @@ def sync_error(problems: list[Problem]) -> str:
 
 
 async def release_account(db: AsyncSession, account: AgentAccount) -> None:
-    """Delete the account's push subscriptions at the provider, before the account goes."""
+    """Delete the account's push subscriptions at the provider, and its presence, before the account goes."""
+    await clear_presence(db, account)
     provider = get_provider(account.provider)
     subs = (
         await db.execute(select(AgentAccountSubscription).where(AgentAccountSubscription.account_id == account.id))
@@ -811,11 +913,17 @@ async def run_maintenance() -> int:
             try:
                 account = await db.get(AgentAccount, account_id)
                 due = account is not None and account.enabled and await _due(db, account)
+                provider = get_provider(account.provider) if account is not None else None
+                presence = await presence_due(account, provider) if account is not None and provider else None
             except Exception:
                 logger.exception("Agent account %s maintenance failed", account_id)
                 continue
         if due:
             schedule_sync(str(account_id), poll=True)
+            actions += 1
+        if presence is not None:
+            # A provider call: never in the scheduler tick (``schedule_sync``).
+            spawn_channel_task(refresh_presence(str(account_id)), name="agent-account-presence")
             actions += 1
     return actions
 

@@ -1053,6 +1053,13 @@ lands. Recorded honestly: an earlier version of this entry claimed the button
 failed in its DEFAULT state, which was wrong — that reading came from an axe run
 whose own click had left the button active, and the resting contrast is 9.32:1.
 
+Light theme, seen 2026-12-06 (UX review of xtm-one #4059, advisory A1): the
+hovered primary Button renders `hover:bg-filigran-brand-tertiary`
+rgb(227,214,250) under `text-negative-primary` rgb(242,242,243), about 1.1:1, so
+right after a click the button reads as disabled. The "light theme is
+unaffected" line above no longer holds for this surface; for the library, not a
+product-code change.
+
 The roadmap allow-lists Button's `wcagStatus: fail` until 2026-08-31 for two
 other pairs (the highlight gradient's second stop, `tonic-primary` in light at
 2.16:1). This is a third, and it is the one a user meets on every click.

@@ -3,8 +3,8 @@
 /**
  * The edit dialog of one organization sync (#11913, #1276): its direction (#1134 S3: Inbound,
  * the platform is the master, or Outbound, the XTM One list is, offered only where the platform
- * can be written), its filters (#1982 S4: the same fields as the add stepper, a change previewed
- * before it is saved), its schedule and its switch; a Sync all saved before #1548 its schedule alone (none is created). Saving a
+ * can be written), its filters (#1982 S4: the same fields as the add stepper, saved as they are,
+ * #3923), its schedule and its switch; a Sync all saved before #1548 its schedule alone (none is created). Saving a
  * paused sync resumes it with the token of the administrator who saves it. Mounted by the one
  * Sources and syncs table (OrganizationSourcesSyncs), with the labels the table shares.
  */
@@ -13,27 +13,23 @@ import { Alert, Radio, RadioGroup, Spinner } from "@filigran/design-system";
 
 import { Button } from "@/components/ui/button";
 import { isRunAsModule, ModuleRunAsField } from "@/components/module-run-as/ModuleRunAsField";
-import { CompactFigure } from "@/components/ui/compact-figure";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { SettingsField, SettingsGroupDescription, SettingsGroupTitle, SettingsSwitchField, settingsFieldLabelId } from "@/components/ui/settings-form";
 import { useMe } from "@/hooks/api/useAuthApi";
 import {
   useOrganizationSyncDirections,
-  usePreviewOrganizationSyncChange,
   type ImportSectionKey,
   type ImportSourceKey,
   type OrganizationSync,
   type OrganizationSyncBody,
-  type SyncChangePreview,
   type SyncDirection,
 } from "@/hooks/api/useOrganizationContextApi";
-import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { useFormatter } from "@/i18n";
 import { IMPORT_SOURCE_NAMES } from "@/lib/organization-profile";
 import { defaultSchedule, type SyncSchedule } from "@/lib/organization-sync-schedule";
 import { OrganizationSharedContextNotice } from "./OrganizationSharedContextNotice";
 import { SyncFilterFields, type SyncFilters } from "./OrganizationSyncFilters";
-import { reasonLabel, SyncPreviewError, SyncRowList } from "./OrganizationSyncPreviewParts";
+import { reasonLabel } from "./OrganizationSyncPreviewParts";
 import { SyncScheduleFields } from "./OrganizationSyncSchedule";
 
 /** @i18n-keys */
@@ -83,13 +79,6 @@ interface EditProps {
   onSave: (schedule: SyncSchedule, enabled: boolean, direction: SyncDirection | undefined, filters?: OrganizationSync["filters"], runAs?: string) => void;
 }
 
-/** The words of each count of the change preview, by direction (#1982 S4). @i18n-keys */
-const CHANGE_LABELS = {
-  inbound: { enter: "To add", update: "To update", leave: "To remove", kept: "Kept" },
-  outbound: { enter: "To create", update: "To update", leave: "To remove" },
-} as const satisfies Record<SyncDirection, Partial<Record<keyof SyncChangePreview["counts"], string>>>;
-type ChangeKey = keyof SyncChangePreview["counts"];
-
 /** A filter set without its empty values, so an emptied picker compares equal to an unset one. */
 const cleanFilters = (filters: SyncFilters | null | undefined): SyncFilters =>
   Object.fromEntries(Object.entries(filters ?? {}).filter(([, value]) => (Array.isArray(value) ? value.length > 0 : Boolean(value))));
@@ -107,13 +96,11 @@ const sameFilters = (a: SyncFilters | null | undefined, b: SyncFilters | null | 
 };
 
 /**
- * The direction, filters, schedule and switch of one sync. New filters are saved only after a dry run of the next run
- * (POST /syncs/{id}/preview): the rows that enter, are updated, leave and are removed, before anything is written.
- * Saving again resumes a paused sync with the current administrator's token.
+ * The direction, filters, schedule and switch of one sync, saved as they are (#3923: no dry run of the next run, which
+ * does not hold on an estate of thousands of rows). Saving again resumes a paused sync with the current administrator's token.
  */
 export function SyncEditDialog({ sync, open, saving, onClose, onSave }: EditProps) {
   const { t_i18n } = useFormatter();
-  const f = useNumberFormat();
   const { data: me } = useMe(open);
   const meLabel = me?.email || me?.full_name || null;
   const [schedule, setSchedule] = useState<SyncSchedule>(defaultSchedule);
@@ -122,8 +109,6 @@ export function SyncEditDialog({ sync, open, saving, onClose, onSave }: EditProp
   const [filters, setFilters] = useState<SyncFilters>({});
   const [runAs, setRunAs] = useState("");
   const moduleSync = sync !== null && isRunAsModule(sync.source);
-  const [previewed, setPreviewed] = useState(false);
-  const change = usePreviewOrganizationSyncChange();
   const [loadedFor, setLoadedFor] = useState<string | null>(null);
   const sectionSync = sync !== null && sync.section !== "all";
   const { data: matrix } = useOrganizationSyncDirections(open && sectionSync);
@@ -133,8 +118,6 @@ export function SyncEditDialog({ sync, open, saving, onClose, onSave }: EditProp
   const platform = sync ? (IMPORT_SOURCE_NAMES[sync.source] ?? sync.source) : "";
   const directionChanged = sectionSync && direction !== directionOf(sync);
   const filtersChanged = sectionSync && !sameFilters(filters, sync.filters);
-  // A new direction starts clean (no preview: nothing it created yet); new filters on the same direction are previewed first.
-  const needsPreview = filtersChanged && !directionChanged;
   const key = open ? (sync?.id ?? "new") : null;
   if (key !== loadedFor) {
     setLoadedFor(key);
@@ -144,24 +127,13 @@ export function SyncEditDialog({ sync, open, saving, onClose, onSave }: EditProp
       setDirection(sync ? directionOf(sync) : "inbound");
       setFilters(cleanFilters(sync?.filters));
       setRunAs(sync?.run_as_user_id ?? "");
-      setPreviewed(false);
-      change.reset();
     }
   }
-  const changeFilters = (next: SyncFilters) => {
-    // A preview belongs to the filters it read: a new edit asks for a new one.
-    setFilters(next);
-    setPreviewed(false);
-    change.reset();
-  };
+  const changeFilters = (next: SyncFilters) => setFilters(next);
   const pickDirection = (next: SyncDirection) => {
     setDirection(next);
     // The filters of one direction do not apply to the other: back to the stored ones, or none for a new direction.
     changeFilters(sync && next === directionOf(sync) ? cleanFilters(sync.filters) : {});
-  };
-  const previewChange = () => {
-    if (!sync) return;
-    change.mutate({ id: sync.id, body: { filters: cleanFilters(filters), batch_type: sync.batch_type, remove_gone: sync.remove_gone } }, { onSuccess: () => setPreviewed(true) });
   };
   const title = t_i18n("Edit the sync");
   return (
@@ -263,77 +235,19 @@ export function SyncEditDialog({ sync, open, saving, onClose, onSave }: EditProp
             checked={enabled}
             onCheckedChange={setEnabled}
           />
-          {needsPreview && (change.isPending || change.isError || change.data) && (
-            <div className="space-y-3" data-testid="org-sync-edit-change" aria-live="polite">
-              {change.isPending && (
-                <p className="flex items-center gap-2 content-compact text-default-secondary">
-                  <Spinner size="sm" />
-                  {t_i18n("Reading {platform}", { platform })}
-                </p>
-              )}
-              <SyncPreviewError
-                platform={platform}
-                requestError={change.isError ? change.error : null}
-                readFailed={Boolean(change.data?.error)}
-                cause={change.data?.error}
-                onRetry={previewChange}
-                retrying={change.isPending}
-                testId="org-sync-edit-change.error"
-              />
-              {change.data && !change.data.error && (
-                <>
-                  <p className="content-compact text-default-secondary">{t_i18n("What the next run does with these filters. Nothing is saved before Save the change.")}</p>
-                  <dl className={direction === "outbound" ? "grid grid-cols-3 gap-2" : "grid grid-cols-4 gap-2"} data-testid="org-sync-edit-change.counts">
-                    {(Object.entries(CHANGE_LABELS[direction]) as [ChangeKey, string][]).map(([key, label]) => (
-                      <div key={key} className="rounded-sm border border-elevation-subtle px-3 py-2">
-                        <dt className="content-compact text-default-secondary">{t_i18n(label)}</dt>
-                        <dd className="content-base font-semibold text-default-primary">
-                          <CompactFigure exact={f.exactCount(change.data.counts[key])}>{f.count(change.data.counts[key])}</CompactFigure>
-                        </dd>
-                      </div>
-                    ))}
-                  </dl>
-                  {change.data.leave.length > 0 && (
-                    <div className="space-y-1" data-testid="org-sync-edit-change.leave">
-                      <p className="content-compact font-medium text-default-primary">
-                        {direction === "outbound"
-                          ? t_i18n("Deleted from {platform} on the next run: only rows this sync created.", { platform })
-                          : t_i18n("Removed from the list on the next run: rows this sync wrote that leave the filters.")}
-                      </p>
-                      <SyncRowList rows={change.data.leave} total={Math.max(change.data.counts.leave, change.data.leave.length)} testId="org-sync-edit-change.leave-rows" />
-                    </div>
-                  )}
-                  {change.data.kept.length > 0 && (
-                    <p className="content-compact text-default-secondary" data-testid="org-sync-edit-change.kept">
-                      {t_i18n("{count, plural, one {# row leaves the filters but stays: another source wrote it too.} other {# rows leave the filters but stay: another source wrote them too.}}", {
-                        count: change.data.counts.kept,
-                      })}
-                    </p>
-                  )}
-                </>
-              )}
-            </div>
-          )}
         </DialogBody>
         <DialogFooter>
           <Button variant="secondary" onClick={onClose}>
             {t_i18n("Cancel")}
           </Button>
-          {needsPreview && !previewed ? (
-            <Button onClick={previewChange} disabled={change.isPending} aria-busy={change.isPending || undefined}>
-              {change.isPending && <Spinner size="sm" tone="inherit" label={t_i18n("Loading")} />}
-              {t_i18n("Preview the change")}
-            </Button>
-          ) : (
-            <Button
-              onClick={() => onSave(schedule, enabled, sectionSync ? direction : undefined, filtersChanged ? cleanFilters(filters) : undefined, moduleSync ? runAs : undefined)}
-              disabled={saving || (needsPreview && Boolean(change.data?.error)) || (moduleSync && !runAs)}
-              aria-busy={saving || undefined}
-            >
-              {saving && <Spinner size="sm" tone="inherit" label={t_i18n("Saving...")} />}
-              {needsPreview ? t_i18n("Save the change") : t_i18n("Save")}
-            </Button>
-          )}
+          <Button
+            onClick={() => onSave(schedule, enabled, sectionSync ? direction : undefined, filtersChanged ? cleanFilters(filters) : undefined, moduleSync ? runAs : undefined)}
+            disabled={saving || (moduleSync && !runAs)}
+            aria-busy={saving || undefined}
+          >
+            {saving && <Spinner size="sm" tone="inherit" label={t_i18n("Saving...")} />}
+            {t_i18n("Save")}
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

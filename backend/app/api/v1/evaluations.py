@@ -163,7 +163,11 @@ from app.services.evaluation.aggregation import (
     run_quality_figures,
 )
 from app.services.evaluation.bundle_review import BundleReviewRefusedError, load_bundle_review, load_bundle_reviews
-from app.services.evaluation.constants import IMPORTED_ANSWERS_EXECUTION_MODE, IMPORTED_ANSWERS_NOT_RUN
+from app.services.evaluation.constants import (
+    BARE_MODEL_OUTPUT_FORMAT_JSON,
+    IMPORTED_ANSWERS_EXECUTION_MODE,
+    IMPORTED_ANSWERS_NOT_RUN,
+)
 from app.services.evaluation.cost_visibility import (
     cost_data_masked,
     served_aggregate,
@@ -194,6 +198,7 @@ from app.services.evaluation.launch import (
     check_family,
     check_launchable,
     check_models_served,
+    check_no_training_datasets,
     check_runs_served,
     check_runs_subjects_visible,
     family_gate_error,
@@ -211,6 +216,12 @@ from app.services.evaluation.metric_package import (
     validate_field_scoring_overrides,
 )
 from app.services.evaluation.metrics import log_result_metrics
+from app.services.evaluation.ownership import (
+    OwnerTransferRequest,
+    OwnerTransferResponse,
+    transfer_evaluation_module_entity,
+    transfer_response,
+)
 from app.services.evaluation.resume_secret import (
     RESUME_SECRET_KEY,
     resume_secret,
@@ -244,6 +255,8 @@ from app.services.evaluation.tags import (
     merge_effective_tags,
     strip_reserved_keys,
 )
+from app.services.evaluation.training.dataset_use import refusal as refusal_for_training
+from app.services.evaluation.training.dataset_use import training_datasets
 from app.services.evaluation_continuation import (
     TERMINAL_RUN_STATUSES,
     CallbackOutcome,
@@ -324,6 +337,18 @@ async def _require_dataset_families_set(db: AsyncSession, evaluation) -> None:
     """
     try:
         await check_dataset_families(db, evaluation)
+    except LaunchRefusedError as refused:
+        raise _http_refusal(refused) from None
+
+
+async def _require_no_training_datasets(db: AsyncSession, evaluation) -> None:
+    """Refuse (409) an evaluation that links a dataset for training only.
+
+    For the answer import, which runs no agent; a launch that does gets it from
+    :func:`_require_launchable`.
+    """
+    try:
+        await check_no_training_datasets(db, evaluation)
     except LaunchRefusedError as refused:
         raise _http_refusal(refused) from None
 
@@ -584,6 +609,7 @@ async def _build_evaluation_response(
             "name": subject.name,
             "system_prompt": subject.system_prompt,
             "temperature": subject.temperature,
+            "output_format": subject.output_format,
             "tags": tags or None,
             "is_baseline": bool(is_baseline),
         }
@@ -642,6 +668,9 @@ async def _build_evaluation_response(
         "enabled": evaluation.enabled,
         "is_company_managed": evaluation.is_company_managed,
         "can_manage": caller_can_manage,
+        # The transfer route takes whoever manages it (administrators, as the
+        # whole module); a built-in is left to the administrators once seeded.
+        "can_transfer": caller_can_manage,
         "shared_group_ids": evaluation.shared_group_ids,
         "shared_group_permissions": evaluation.shared_group_permissions,
         "shared_user_ids": evaluation.shared_user_ids,
@@ -3190,8 +3219,10 @@ async def create_evaluation(
         await apply_agent_extractors(db, evaluation.id, body.agent_extractors)
 
     if body.dataset_ids:
-        for pos, did_str in enumerate(body.dataset_ids):
-            did = parse_uuid(did_str, label="Dataset ID")
+        requested = [parse_uuid(did_str, label="Dataset ID") for did_str in body.dataset_ids]
+        if (reason := refusal_for_training(await training_datasets(db, requested))) is not None:
+            raise HTTPException(status_code=409, detail=reason)
+        for pos, did in enumerate(requested):
             ds_result = await db.execute(select(Dataset).where(Dataset.id == did))
             ds = ds_result.scalar_one_or_none()
             if ds:
@@ -3305,6 +3336,7 @@ async def copy_evaluation(
             name=source_subject.name,
             system_prompt=source_subject.system_prompt,
             temperature=source_subject.temperature,
+            output_format=source_subject.output_format,
         )
         db.add(copied_subject)
         await db.flush()
@@ -3343,6 +3375,51 @@ async def copy_evaluation(
     response = await _build_evaluation_response(db, copy, caller_can_manage=can_manage(user, copy))
     response["warnings"] = _unavailable_model_warnings(response)
     return response
+
+
+@router.post("/{evaluation_id}/transfer", response_model=OwnerTransferResponse)
+async def transfer_evaluation(
+    evaluation_id: str,
+    body: OwnerTransferRequest,
+    request: Request,
+    user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    _ai_gate: None = Depends(require_ai_enabled),
+):
+    """Give an evaluation to another active administrator (``services/evaluation/ownership.py``).
+
+    Its runs act as its owner, so the new owner must see every agent and flow
+    it evaluates (422, ``hidden_subjects``); the models it lists stay, and the
+    ones the new owner's providers do not serve come back in
+    ``unavailable_model_ids``, as after a copy.
+    """
+    user_group_ids = await get_user_group_ids(db, user.id)
+    evaluation = await _get_user_evaluation(db, user.id, evaluation_id, user_group_ids, is_admin=user.is_admin)
+    # Lock the row for the owner change, read afresh.
+    await db.refresh(evaluation, with_for_update=True)
+    transferred = await transfer_evaluation_module_entity(
+        db,
+        actor=user,
+        entity=evaluation,
+        entity_type="evaluation",
+        new_owner_id=body.user_id,
+        keep_access=body.keep_access,
+        request=request,
+    )
+    if transferred and evaluation.user_id is not None:
+        # Checked once the new owner is known to be an active administrator; a
+        # refusal raises before the commit, so nothing of the transfer is kept.
+        links = (
+            await db.execute(select(EvaluationAgent).where(EvaluationAgent.evaluation_id == evaluation.id))
+        ).scalars().all()
+        await _refuse_hidden_subjects(
+            db,
+            evaluation.user_id,
+            agent_ids=[link.agent_id for link in links if link.agent_id is not None],
+            flow_ids=[link.flow_id for link in links if link.flow_id is not None],
+        )
+    await db.commit()
+    return await transfer_response(db, evaluation, transferred=transferred, keep_access=body.keep_access)
 
 
 @router.get("/{evaluation_id}/export")
@@ -4756,6 +4833,8 @@ async def add_external_subject(
         name=body.name.strip() or body.name,
         system_prompt=system_prompt,
         temperature=body.temperature,
+        # Text is stored as NULL, as every subject created before the format.
+        output_format=BARE_MODEL_OUTPUT_FORMAT_JSON if body.output_format == "json" else None,
     )
     db.add(subject)
     await db.flush()
@@ -4768,7 +4847,11 @@ async def add_external_subject(
         entity_id=str(evaluation.id),
         entity_name=evaluation.name,
         summary=f"Added {subject.kind.replace('_', ' ')} subject {subject.name}",
-        details={"external_subject_id": str(subject.id), "kind": subject.kind},
+        details={
+            "external_subject_id": str(subject.id),
+            "kind": subject.kind,
+            **({"output_format": subject.output_format} if subject.output_format else {}),
+        },
     )
     await db.commit()
     return await _build_evaluation_response(
@@ -4880,6 +4963,7 @@ async def import_external_answers(
     _, subject = await _get_linked_external_subject_or_404(db, evaluation.id, sid)
     _require_runnable_family(evaluation)
     await _require_dataset_families_set(db, evaluation)
+    await _require_no_training_datasets(db, evaluation)
     answers: list[ImportedAnswer] = []
     for item in body.answers:
         dataset_id = safe_uuid(item.dataset_id)
