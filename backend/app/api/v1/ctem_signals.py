@@ -661,6 +661,31 @@ async def evaluate_ctem_signals(
     return answer
 
 
+@router.get("/vulnerability-policy/preview")
+async def preview_ctem_vulnerability_policy(
+    limit: int | None = Query(default=None, ge=1, le=scope_gate.MAX_BULK),
+    cursor: uuid.UUID | None = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """#4125: what the vulnerability policy of the gate would do to the open vulnerability cases, written nothing.
+
+    The dry run of the backfill: the open ``code_flaw`` and ``new_vulnerability`` cases whose every
+    signal the gate of today no longer opens a case on, counted by outcome, reason and repository,
+    one page per call (``next_cursor`` continues). No signal and no case is moved.
+    """
+    _require_xtm_one()
+    from app.services import ctem_scope_gate_backfill as backfill
+
+    return await backfill.preview(
+        db,
+        organization_id=await _organization_id(db),
+        user_id=admin.id,
+        limit=limit,
+        cursor=str(cursor) if cursor else None,
+    )
+
+
 class SignalPurge(BaseModel):
     """Start the purge of every signal (#2528): the typed confirmation word, and whether to resync after it."""
 
