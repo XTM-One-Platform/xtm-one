@@ -252,7 +252,7 @@ async def test_a_mixed_record_stored_before_the_ecosystem_key_is_split_with_no_i
         npm.ecosystem = ""
         await session.commit()
         assert await sw.has_legacy_package_record(session, org)
-        await store.ensure_built(session, org)
+        assert await store.rebuild_if_needed(session, org)
         await session.commit()
         after = {(s.ecosystem, s.id) for s in (await session.execute(select(OrganizationSoftware))).scalars()}
         unlinked = (
