@@ -23658,5 +23658,10 @@
   "Create knowledge bases.": "ナレッジベースを作成します。",
   "Share an object with a group or with people.": "オブジェクトをグループやユーザーと共有します。",
   "Chat with the agents shared with them.": "共有されたエージェントとチャットします。",
-  "Create personal API keys.": "個人用 API キーを作成します。"
+  "Create personal API keys.": "個人用 API キーを作成します。",
+  "Not priced": "未算定",
+  "Before applying": "適用前の確認",
+  "Applies beyond this case": "このケース以外にも適用",
+  "Not undone by reopening the case": "ケースを再開しても元に戻らない",
+  "Answered in free text": "自由記述で回答"
 }
