@@ -181,7 +181,16 @@ class IntegrationAuthGuard:
             tools = ", ".join(self._failures[name]["tools"])
             lines.append(f"- {name}: forbidden (403) on {tools}; its other reads succeeded.")
         lines.append("- Readable: " + (", ".join(cov["readable"]) if cov["readable"] else "none") + ".")
-        lines.append("Re-authorize the integration(s) above, then run it again before relying on it.")
+        # A platform-managed token the platform could not refresh is nobody's to
+        # re-authorize: the run is retried (#4147).
+        by_hand = [name for name in cov["rejected"] + cov["forbidden"] if name not in self._refresh_failed]
+        if by_hand or cov["partial"]:
+            lines.append("Re-authorize the integration(s) above, then run it again before relying on it.")
+        else:
+            lines.append(
+                "The platform could not refresh the token of the integration(s) above in this run: "
+                "run it again before relying on it."
+            )
         return "\n".join(lines)
 
     def coverage_record(self) -> dict[str, Any]:

@@ -81,6 +81,7 @@ from ._common import (
     _relationship_read_call,
     _request_headers,
     format_bulk_outcome,
+    with_draft,
 )
 from .access import _refuse_unapplied
 from .collected_writes import (
@@ -6501,7 +6502,8 @@ def register_knowledge(
         did = (draft_id or "").strip()
         if not did:
             return "Error: `draft_id` is required."
-        dh = {**headers, _DRAFT_HEADER: did}
+        # #4147: the copy keeps the token re-mint of the shared headers.
+        dh = with_draft(headers, did)
         deadline = time.monotonic() + _DRAFT_CHECK_DEADLINE_S
         marked: dict[str, list[dict[str, Any]]] = {}
         references: list[tuple[str, str, str]] = []
