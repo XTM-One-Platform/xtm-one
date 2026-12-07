@@ -1,5 +1,5 @@
 // Administration > Filigran Experience (#3594): the Enterprise Edition section
-// (empty), the XTM Hub section with the registration card moved there (#3596),
+// (empty), the XTM Hub section with the registration card added there (#3596),
 // and the route, which a flag off, an unanswered config and a deeper path must
 // not let through.
 

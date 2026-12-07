@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Filigran Experience (#3594): the XTM Hub registration card, once the page
- * takes it over from Settings > Platform (#3596). Listed only while the page
+ * Filigran Experience (#3594): the XTM Hub registration card, which the page
+ * shows next to Settings > Platform (#3596). Listed only while the page
  * is (`filigranExperience`: XTM One mode with its flag on). The path is
  * `xtmHubRegistrationPath()`'s: a manifest cannot call it, so
  * `lib/commands/xtm-hub-commands.test.ts` pins it.

@@ -47,7 +47,6 @@ import { SettingsNotSet, SettingsReadField, SettingsReadGrid } from "@/component
 import { usePlatformSettings, useUpdatePlatformSettings } from "@/hooks/api/useAiAdoptionApi";
 import { useResetOrganizationSetupPrompt } from "@/hooks/api/useOrganizationContextApi";
 import { useAuth } from "@/hooks/useAuth";
-import { useFeatureFlagResolved } from "@/hooks/useFeatureFlag";
 import { useScrollToHash } from "@/hooks/useScrollToHash";
 import { useTemplateContainers } from "@/hooks/api/useTemplateContainerApi";
 import { useOnIncludedAllowance } from "@/hooks/useEnterpriseUpsell";
@@ -123,11 +122,9 @@ export function ParametersSection() {
   const toast = useToast();
   const platformConfig = usePlatformConfig();
   const isXtmOne = useIsXtmOne();
-  // The card is here while the Filigran Experience flag is off (#3596). Not drawn
-  // before `/auth/config` answers (the flag reads off until then), so it does not
-  // flash in on an instance where the flag is on; an unfetchable config leaves it here.
-  const { enabled: filigranExperience, isResolved: flagResolved, isError: flagError } = useFeatureFlagResolved("FILIGRAN_EXPERIENCE");
-  const showXtmHubCard = isXtmOne && (flagResolved || flagError) && !filigranExperience;
+  // The card stays here in XTM One mode, whatever the Filigran Experience flag says: with the flag on
+  // (#3596) that page also shows it, as a second place, not a move.
+  const showXtmHubCard = isXtmOne;
   const defaultName = usePlatformName();
   // Mode default (not the resolved override) so the placeholder previews the
   // fallback that applies once the field is cleared.
@@ -178,7 +175,7 @@ export function ParametersSection() {
     <div className="space-y-6">
       <InstanceIdCard instanceId={settings?.instance_id ?? ""} />
 
-      {/* With the Filigran Experience flag on (#3596) the card lives on that page. */}
+      {/* XTM One mode only; the Filigran Experience page (flag on) shows it too (#3596). */}
       {showXtmHubCard && <XtmHubRegistrationCard />}
 
       {/* Enterprise License is rendered above Platform Branding so the

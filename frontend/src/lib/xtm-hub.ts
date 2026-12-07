@@ -30,7 +30,7 @@ export const XTM_HUB_ANCHOR = "xtm-hub";
 /**
  * Where an administrator registers this platform with the XTM Hub: the
  * Filigran Experience page while its flag is on (#3596), Settings > Platform
- * otherwise. `null` in Copilot mode, where the card does not exist, whatever
+ * otherwise (the card is on both while the flag is on). `null` in Copilot mode, where the card does not exist, whatever
  * the flag says: nothing there points to either page. The one place that
  * knows, so a link to the card never branches on the flag itself.
  */

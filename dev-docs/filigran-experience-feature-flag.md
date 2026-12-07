@@ -50,14 +50,15 @@ In Copilot or dev mode the entry and the route are gone whatever the flag says.
 With the flag on, administrators get the entry, which opens a page with two
 sections, **Enterprise Edition** (empty for now: no data is read yet) and
 **XTM Hub** (#3596). The XTM Hub section holds the platform's registration
-card, `XtmHubRegistrationCard`, moved unchanged from `Settings > Platform`
-(token-paste fallback included, no data migration: an existing registration is
-read as before), with a short explanation and an `Open XTM Hub` link. The card
-is **XTM One only**, like the page.
+card, `XtmHubRegistrationCard`, added unchanged next to the one on
+`Settings > Platform`, which stays (token-paste fallback included, no data
+migration: an existing registration is read as before), with a short
+explanation and an `Open XTM Hub` link. The card is **XTM One only**, like the
+page, and the flag only decides where the links to it lead.
 
 | Reference to the card | Flag on | Flag off |
 | --------------------- | ------- | -------- |
-| `Settings > Platform` card | Gone | Shown (XTM One) |
+| `Settings > Platform` card | Shown (XTM One), next to the page's | Shown (XTM One) |
 | Product switcher, XTM Hub row (administrator, platform not registered) | `/filigran-experience#xtm-hub` | `/settings/platform#xtm-hub` |
 | ⌘K `XTM Hub` entry (administrator) | `filigranExperience.xtmHub` (`FiligranExperience.commands.ts`) | `settings.xtmHub` (`Settings.commands.ts`) |
 | Home `Connect XTM Hub` pill, administrator | `/filigran-experience#xtm-hub` | `/settings/platform#xtm-hub` |
@@ -87,14 +88,15 @@ unhealthy states do not read the flag.
   the card is (`null` in Copilot mode); `xtmHubConnectPath()` builds the home
   pill's target on top of it (and `null` for a trial licence with the flag on).
   Call sites pass the flag and the mode and never branch on the flag themselves;
-  `ParametersSection.tsx` and the pill (`xtmHubPillConnect()`) read
-  `useFeatureFlagResolved`, so the card and the Connect pill wait for
-  `/auth/config` instead of showing with the wrong target while the flag reads
-  off (the switcher row and the ⌘K entries read the plain flag, like the nav
-  row). The `#xtm-hub` hash lands on the card on both pages
+  the page's card and the pill (`xtmHubPillConnect()`) read
+  `useFeatureFlagResolved`, so the Connect pill waits for `/auth/config`
+  instead of showing with the wrong target while the flag reads off (the
+  switcher row and the ⌘K entries read the plain flag, like the nav row;
+  `ParametersSection.tsx` does not read the flag: its card is shown in XTM One
+  mode). The `#xtm-hub` hash lands on the card on both pages
   (`useScrollToHash`, through `landOnCard`). The call sites are `Sidebar.tsx`
   (switcher), `CtemCommandCenter.tsx` (pill) and `ParametersSection.tsx` (the
-  card is shown when the flag is off). The
+  card, XTM One mode). The
   ⌘K entries are static manifests, gated by the `filigranExperience` (flag and
   XTM One mode) and `xtmHubRegistration` (XTM One mode) context keys of
   `CommandsProvider`, so they cannot call the helper (a manifest never names
@@ -121,8 +123,9 @@ page stays XTM One only); in `Sidebar.tsx` and `use-nav-group.ts` set
 `intents`) and drop the flag read, and reword the Filigran Experience row of
 [Mode split](mode-split.md); delete the
 `ENABLED_FEATURES` paragraph in `docs/docs/deployment/configuration.md`, the
-`.env.sample` line and this page. The XTM Hub card stays on the page (#3596):
-make `ParametersSection.tsx` never render it, drop the `filigranExperience`
+`.env.sample` line and this page. The XTM Hub card is on both pages (#3596). Dropping
+it from `Settings > Platform` once the flag is gone is a separate decision; if
+taken, make `ParametersSection.tsx` never render it, drop the `filigranExperience`
 argument of `xtmHubRegistrationPath()` and `xtmHubConnectPath()` (keep their
 mode gate and the trial rule), the `filigranExperience` context key of the ⌘K
 manifests (delete the `settings.xtmHub` entry and make

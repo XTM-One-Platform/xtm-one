@@ -3,7 +3,7 @@
 /**
  * Administration > Filigran Experience (#3594): the Enterprise Edition section,
  * empty for now, and the XTM Hub section, which holds the platform's
- * registration card moved from Settings > Platform (#3596). Owner:
+ * registration card, also kept on Settings > Platform (#3596). Owner:
  * platform-core. Behind `FILIGRAN_EXPERIENCE`
  * (dev-docs/filigran-experience-feature-flag.md); remove the gate once announced.
  */

@@ -1,6 +1,6 @@
-// Settings > Platform and the XTM Hub registration card (#3596): the card lives
-// here while the Filigran Experience flag is off, XTM One mode only; with the
-// flag on it is on that page and nowhere else.
+// Settings > Platform and the XTM Hub registration card (#3596): the card stays
+// here in XTM One mode, whatever the Filigran Experience flag says; the flag
+// only adds a second place for it, on that page.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { screen, waitFor } from "@testing-library/react";
@@ -57,21 +57,14 @@ describe("Settings > Platform, the XTM Hub registration card", () => {
     expect(screen.getByTestId("xtm-hub-registration-card")).toBeInTheDocument();
   });
 
-  it("is gone with the flag on: it is on the Filigran Experience page", async () => {
+  it("is still here with the flag on: the Filigran Experience page adds a second place, it does not take the card", async () => {
     state.flag = true;
     await renderSection();
-    expect(screen.queryByTestId("xtm-hub-registration-card")).not.toBeInTheDocument();
+    expect(screen.getByTestId("xtm-hub-registration-card")).toBeInTheDocument();
   });
 
-  it("is not drawn before the config has answered, so it never flashes on an instance with the flag on", async () => {
+  it("does not wait for the config: it never reads the flag", async () => {
     state.resolved = false;
-    await renderSection();
-    expect(screen.queryByTestId("xtm-hub-registration-card")).not.toBeInTheDocument();
-  });
-
-  it("stays here when the config cannot be fetched: the flag is unknown, read as off", async () => {
-    state.resolved = false;
-    state.error = true;
     await renderSection();
     expect(screen.getByTestId("xtm-hub-registration-card")).toBeInTheDocument();
   });
