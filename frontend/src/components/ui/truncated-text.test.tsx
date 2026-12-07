@@ -52,6 +52,18 @@ describe("TruncatedText", () => {
     expect(span.hasAttribute("data-cut-text")).toBe(true);
   });
 
+  it("a tip names what the text does not say, cut or not (#4148: a software's reported name)", async () => {
+    render(<TruncatedText text="Microsoft Edge" tip="Reported by the source as Microsoft.MicrosoftEdge.Stable" />);
+    const span = screen.getByText("Microsoft Edge");
+    expect(span.getAttribute("tabindex")).toBe("0");
+    act(() => span.focus());
+    fireEvent.focus(span);
+    await nextFrame();
+    const tips = await screen.findAllByRole("tooltip");
+    expect(tips[0].textContent).toContain("Microsoft Edge");
+    expect(tips[0].textContent).toContain("Microsoft.MicrosoftEdge.Stable");
+  });
+
   it("a text exactly as wide as its box is not a cut", () => {
     vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(140);
     vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(140);
