@@ -225,6 +225,8 @@ async def write_canonical(
                     version=_cut(soft["version"], 100) or identity.UNKNOWN_VERSION,
                     cpe=_cut(soft["cpe"], 300),
                     purl=_cut(soft["purl"], 500),
+                    raw_vendor=_cut(soft.get("raw_vendor"), 200),
+                    raw_product=_cut(soft.get("raw_product"), 300),
                     install_date=_cut(soft["install_date"], 40),
                     bundled_in=_cut(soft.get("bundled_in"), 300),
                     first_seen_at=_seen(soft["first_seen"]),
@@ -641,6 +643,8 @@ async def replace_endpoint_software(
                 "cpe": _cut(e.get("cpe"), 500),
                 "purl": _cut(e.get("purl"), 500),
                 "bundled_in": "",
+                # The strings the source reported before they were made readable (#4148).
+                **{k: _cut(e.get(k), 300) for k in ("raw_vendor", "raw_product") if e.get(k)},
             }
             for e in entries
             if isinstance(e, Mapping) and str(e.get("product") or "").strip()
@@ -785,8 +789,9 @@ async def needs_upgrade_rebuild(db: AsyncSession, organization_id: uuid.UUID) ->
     """Whether the store of *organization_id* was built by an older release and needs one rebuild.
 
     A store built before software was an entity (#1495), before a language package was keyed by
-    its ecosystem (#3910), or before publishers were folded (#4119): one rebuild links it, splits
-    the mixed records and merges the twins of one product. A few bounded probes.
+    its ecosystem (#3910), before publishers were folded (#4119), or before a Store app's
+    certificate publisher was read (#4148): one rebuild links it, splits the mixed records,
+    renames the installations and merges the twins of one product. A few bounded probes.
     """
     from app.services import organization_software_store as software_store
 
@@ -794,6 +799,7 @@ async def needs_upgrade_rebuild(db: AsyncSession, organization_id: uuid.UUID) ->
         await _unlinked_installation(db, organization_id)
         or await software_store.has_legacy_package_record(db, organization_id)
         or await software_store.has_unfolded_publisher_record(db, organization_id)
+        or await software_store.has_certificate_publisher_record(db, organization_id)
     )
 
 
@@ -1228,9 +1234,16 @@ async def list_assets(
 
 
 def _software_dict(row: OrganizationAssetSoftware) -> dict[str, Any]:
+    from app.services.organization_software_store import display_name
+
     return {
         "vendor": row.vendor,
         "product": row.product,
+        # The name shown (#4148): ``vendor product`` unless the product already says the vendor.
+        "name": display_name(row.vendor, row.product),
+        # What the source reported before it was made readable (a Store app's certificate and package id).
+        "raw_vendor": row.raw_vendor or None,
+        "raw_product": row.raw_product or None,
         "version": row.version,
         "cpe": row.cpe,
         "purl": row.purl,
@@ -1292,6 +1305,8 @@ async def get_asset(
                         OrganizationAssetSoftware.product,
                         OrganizationAssetSoftware.version,
                         OrganizationAssetSoftware.purl,
+                        # A Store app is still found by the package identity it was reported with (#4148).
+                        OrganizationAssetSoftware.raw_product,
                     )
                 )
             ),

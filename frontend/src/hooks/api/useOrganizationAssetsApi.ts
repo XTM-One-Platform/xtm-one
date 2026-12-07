@@ -39,6 +39,11 @@ export interface AssetSoftware {
   software_id?: string | null;
   vendor: string;
   product: string;
+  /** The name shown: `vendor product` unless the product already says the vendor (#4148); absent on an older API. */
+  name?: string;
+  /** What the source reported before it was made readable (a Store app's signing certificate and package id, #4148). */
+  raw_vendor?: string | null;
+  raw_product?: string | null;
   /** `unknown` when no source knows it, never empty. */
   version: string;
   cpe: string | null;

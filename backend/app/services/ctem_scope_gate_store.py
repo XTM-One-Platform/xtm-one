@@ -954,6 +954,7 @@ async def prepare_cve_reads(
     links: dict[uuid.UUID, Any] | None = None,
     release: bool = True,
     deadline: float | None = None,
+    states: tuple[str, ...] = GATED_STATES,
 ) -> int:
     """Take the OpenCTI software reads of *rows* now (CVEs #2171, threats #2523), before any row is written.
 
@@ -976,13 +977,16 @@ async def prepare_cve_reads(
     *deadline* (a ``time.monotonic()`` value, #3044) is read before every row after the first:
     past it the rest is left unread. Answers how many of *rows* were prepared, so a caller
     decides only those and a slow OpenCTI never spends a whole pass with nothing decided.
+
+    *states* are the row states read (the states the gate moves by default); the dry run of
+    #4125 also reads the ``case_opened`` rows it decides again without moving them.
     """
     _forget_failures(db)
     release = release and not _in_savepoint(db)
     for index, row in enumerate(rows):
         if index and deadline is not None and time.monotonic() >= deadline:
             return index
-        if row.state not in GATED_STATES:
+        if row.state not in states:
             continue
         # gate.resolve is CPU-bound: hand the loop back between rows, a cached read never suspends (#2900).
         await asyncio.sleep(0)

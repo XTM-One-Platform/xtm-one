@@ -28,6 +28,7 @@
           "exposure_confirmed": {"type": "boolean", "description": "True only on a running version proven vulnerable (CPE match or host version)."},
           "known_exploited": {"type": "boolean", "description": "True when the vulnerability is in CISA KEV or reported exploited in the wild."},
           "relevance_override": {"type": ["string", "null"], "description": "Why the threat is relevant under the bar (the exploitation floor), else null."},
+          "below_bar_settled": {"type": ["boolean", "null"], "description": "Null; the platform writes it on a threat not relevant: true when no unread fact can lift it to the bar."},
           "context_fields": {"type": "array", "items": {"type": "string"}, "description": "Organization profile fields used."},
           "missing_context": {"type": "array", "items": {"type": "string"}, "description": "Organization profile fields that were empty."},
           "reason": {"type": "string", "description": "One sentence: why relevant or not."}

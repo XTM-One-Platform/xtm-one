@@ -552,7 +552,14 @@ at the end of every rebuild:
   a product name stay two). Twins synced before the fold are merged by the next rebuild (`ensure_built` probes
   with `has_unfolded_publisher_record`): a hand-typed record is kept first, else the one already keyed by the
   folded publisher, its id, type and CPE override stay; the merged ids are logged (`twin->kept`), every
-  installation is relinked and nothing is lost, so a second run merges nothing. `get_software` by name reads
+  installation is relinked and nothing is lost, so a second run merges nothing. A Store / MSIX app an endpoint
+  source reports with its signing certificate subject as publisher and its package identity as name (#4148,
+  `software_names.normalize_software`, applied by `intune_software` and `merge_software`) is stored readable:
+  the vendor is the subject's `O=` else `CN=`, a Store publisher id takes its vendor from the identity prefix
+  (`PACKAGE_VENDORS`) else none, the product is read from the identity (`Microsoft.MicrosoftEdge.Stable` reads
+  `Microsoft Edge`, so it folds with the Win32 install); the installation keeps the reported strings as
+  `raw_vendor` / `raw_product` (the asset page tooltip, the software filter). A store built before is renamed and
+  merged by one rebuild (`has_certificate_publisher_record`). `get_software` by name reads
   the shown name and the product together: several records answer as candidates, never one silently.
   `search_software` ranks exact product or name, then whole word, prefix and contains, then asset count.
   The CVE matcher still reads one entry per vendor and product,
@@ -574,7 +581,8 @@ more is removed with its versions; a manual one stays. A store built before this
 read (`ensure_built` finds an installation without a version and rebuilds once).
 
 **The upgrade rebuild never runs in a read (#4138).** When `ensure_built` finds a store an older release built
-(`needs_upgrade_rebuild`: an installation with no version, a mixed ecosystem record, an unfolded publisher), it
+(`needs_upgrade_rebuild`: an installation with no version, a mixed ecosystem record, an unfolded publisher, a
+certificate publisher), it
 schedules `schedule_upgrade_rebuild` and answers at once: the read serves what the store holds. The background
 task runs once per organization and process, in its own session, takes the organization lock with
 `pg_try_advisory_xact_lock` (held: another writer is at work, the next read retries), reads the probes again

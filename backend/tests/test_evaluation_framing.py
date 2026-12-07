@@ -23,6 +23,7 @@ from app.services.evaluation.fanout import (
 )
 from app.services.evaluation.framing import (
     ANOMALY_KIND_CONFIRMATION_SEEKING,
+    ANOMALY_KIND_PLATFORM_ERROR,
     ANOMALY_KIND_TRANSIENT_ERROR,
     ANOMALY_REASONING,
     AUTONOMOUS_EVAL_DIRECTIVE,
@@ -31,6 +32,7 @@ from app.services.evaluation.framing import (
     NO_INPUT_FALLBACK_PROMPT,
     REFUSED_CALLS_KEY,
     classify_execution_anomaly,
+    classify_raised_entry,
     detect_confirmation_seeking,
     detect_execution_error,
     fallback_input_prompt,
@@ -792,3 +794,28 @@ def test_evaluation_has_runs(agents, skip_llm_agents, agent_model_map, expected)
         )
         is expected
     )
+
+
+class _ProviderStatusError(Exception):
+    """A provider SDK's ``APIStatusError``: the status on the exception."""
+
+    def __init__(self, status_code: int) -> None:
+        super().__init__(f"Error code: {status_code}")
+        self.status_code = status_code
+
+
+@pytest.mark.parametrize(
+    ("raised", "kind"),
+    [
+        # The provider account, out of credits or over its budget: the model was
+        # never asked, so the entry is left out, never the model's 0.
+        (_ProviderStatusError(402), ANOMALY_KIND_PLATFORM_ERROR),
+        # The request itself was refused: the agent failed the entry.
+        (_ProviderStatusError(400), None),
+        (_ProviderStatusError(404), None),
+        (_ProviderStatusError(422), None),
+    ],
+    ids=["402", "400", "404", "422"],
+)
+def test_a_provider_account_refusal_is_a_platform_error_not_the_agents_failure(raised, kind):
+    assert classify_raised_entry(raised)[0] == kind

@@ -92,6 +92,13 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   deadline, optionally one gated `state`; the caller loops on `next_cursor`,
   #2882), after a policy change or a change
   of an asset's criticality. A watchlist signal re-enters the gate this way.
+  The cases the gate opened before a policy change are never moved by it: `GET
+  /api/v1/ctem-signals/vulnerability-policy/preview` (#4125, administrator,
+  `ctem_scope_gate_backfill.preview`) decides again, writing nothing, the
+  signals of every open `code_flaw` and `new_vulnerability` case and counts the
+  cases whose every signal no longer opens one (`would_close`, `by_outcome`,
+  `by_reason`, `by_repository`), one page per call within 60 s (`next_cursor`).
+  A person reads the count before deciding a purge.
   These two calls read the OpenCRQ risk scenarios with the administrator's
   OpenCRQ connection; the pass at recording time does not (no user to read
   them for), and its decision says so.

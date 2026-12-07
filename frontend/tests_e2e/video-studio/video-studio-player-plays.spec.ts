@@ -41,13 +41,21 @@ const FAST_4G_SECONDS_PER_STALL = 300;
 const STALL_SHARE = 0.5;
 /** Seconds around a scene start in which a stall counts as a hold at the boundary. */
 const BOUNDARY_S = 0.5;
+/**
+ * The start-up pause tolerated once per scene change (Sam, 7 Dec 2026, #3507): the incoming scene's take barely
+ * advances for 300 to 390 ms after its play() on a CI Chromium, and the picture waits for it rather than trailing the
+ * sound or stepping back. One stall at a scene start lasting at most this long is recorded as `scenePauses`, not as a
+ * stall or a boundary hold; a second stall at the same scene change, a longer one, or one away from a scene start
+ * still fails.
+ */
+const SCENE_START_PAUSE_MS = 400;
 
 let projectId = '';
 
 // Quarantined from the merge queue (#3988): a single `pictureWaits` hold of the multi-element compositor on a loaded
 // runner (one 250 ms sample, `stallEvents` picture -1, waits true) ejected backend-only entries (merge_group runs
 // 47577177607, 47589114434, 47589394141). The nightly and main runs keep measuring it with the same PLAYER-METRICS;
-// the #3507 slice that re-gates this spec on the one-stream player (#3762) removes the quarantine.
+// the quarantine is lifted once main runs this spec with SCENE_START_PAUSE_MS at 0 flaky (#3507).
 test.skip(process.env.GITHUB_EVENT_NAME === 'merge_group', 'quarantined from the merge queue until #3988');
 
 test.beforeAll(async () => {
@@ -309,8 +317,20 @@ interface Metrics {
   /** The largest drift read at one sample, recorded as evidence only. */
   maxVoiceSpikeS: number;
   maxBedSpikeS: number;
-  /** Each stall: picture time, whether the page said the picture waits, and the page ms it lasted. */
-  stallEvents: { picture: number; waits: boolean; ms: number; clock: (number | null)[]; sources: ClockSource[] }[];
+  /** Scene starts whose one start-up pause was tolerated (SCENE_START_PAUSE_MS), with the page ms it lasted. */
+  scenePauses: { scene: number; ms: number }[];
+  /**
+   * Each stall: picture time, whether the page said the picture waits, the page ms it lasted, and the scene start it
+   * sits at (within BOUNDARY_S, null elsewhere).
+   */
+  stallEvents: {
+    picture: number;
+    waits: boolean;
+    ms: number;
+    scene: number | null;
+    clock: (number | null)[];
+    sources: ClockSource[];
+  }[];
   /** Samples whose picture clock read nothing after the start (no stall by themselves: the next known read decides). */
   unknownSamples: number;
   played: number;
@@ -336,6 +356,7 @@ function measure(name: string, from: number, pressed: number, samples: Sample[],
     maxBedDriftAt: null,
     maxVoiceSpikeS: 0,
     maxBedSpikeS: 0,
+    scenePauses: [],
     stallEvents: [],
     unknownSamples: 0,
     played: 0,
@@ -378,15 +399,15 @@ function measure(name: string, from: number, pressed: number, samples: Sample[],
         m.stalls += 1;
         // Which video the clock read across the stall (#3507 waits-false holds): the picture of the sample before it
         // and of this one, with every scene video the clock weighed at this read.
+        const near = lines.find((l) => Math.abs(picture - l.start) <= BOUNDARY_S && l.start > from);
         m.stallEvents.push({
           picture: Math.round(picture * 100) / 100,
           waits: s.pictureWaits,
           ms: 0,
+          scene: near ? near.start : null,
           clock: [prev.picture, s.picture],
           sources: s.sources,
         });
-        const near = lines.find((l) => Math.abs(picture - l.start) <= BOUNDARY_S && l.start > from);
-        if (near) m.boundaryHolds.push(near.start);
       }
       const event = m.stallEvents.at(-1);
       if (event) event.ms += Math.round(s.wall - prev.wall);
@@ -424,6 +445,18 @@ function measure(name: string, from: number, pressed: number, samples: Sample[],
         }
         lastBed = { at: i, drift };
       }
+    }
+  }
+  // Each stall is weighed once it has ended: the first one at a scene start that lasted at most SCENE_START_PAUSE_MS
+  // is that scene change's start-up pause; every other stall counts, and one at a scene start is a boundary hold.
+  for (const event of m.stallEvents) {
+    const first = event.scene !== null && !m.scenePauses.some((p) => p.scene === event.scene);
+    if (first && event.scene !== null && event.ms <= SCENE_START_PAUSE_MS) {
+      m.scenePauses.push({ scene: event.scene, ms: event.ms });
+      m.stalls -= 1;
+      m.stalledMs -= event.ms;
+    } else if (event.scene !== null) {
+      m.boundaryHolds.push(event.scene);
     }
   }
   const last = samples.at(-1)?.picture ?? from;

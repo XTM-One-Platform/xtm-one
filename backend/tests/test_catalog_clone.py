@@ -150,6 +150,7 @@ async def _install(monkeypatch, source, assignments=(), rows=(), *, user=None, b
     monkeypatch.setattr(public_catalog, "log_audit", _noop)
     monkeypatch.setattr(public_catalog, "reconcile_agent_skill_package_bindings", _noop)
     monkeypatch.setattr(public_catalog, "_seed_initial_versions", _noop)
+    monkeypatch.setattr(public_catalog, "version_skill_if_changed", _noop)
     session = _CatalogSession(source, list(assignments), list(rows))
     await public_catalog.add_catalog_item_to_account(
         entity_type="agents",

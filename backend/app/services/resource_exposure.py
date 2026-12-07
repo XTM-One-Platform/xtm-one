@@ -93,6 +93,7 @@ from app.services.integration_credentials import (
     flow_integration_refs,
     may_consent_to_share,
     normalize_acting_user_id,
+    pipeline_ref_custom_tool_ids,
     pipeline_ref_integration_ids,
     record_token_owner_on_transfer,
     requested_share_choice,
@@ -1122,14 +1123,6 @@ def _channel_bot_ids(config: Any) -> list[str]:
     ]
 
 
-def _pipeline_custom_tool_ids(*refs: Any) -> list[str]:
-    return [
-        ref["tool_id"]
-        for ref in refs
-        if isinstance(ref, dict) and ref.get("source") == "custom_tool" and isinstance(ref.get("tool_id"), str)
-    ]
-
-
 def _flow_custom_tool_ids(graph: Any) -> list[str]:
     """Custom tools a flow graph names by id (a Script node, a Tool capability)."""
     ids: list[str] = []
@@ -1199,7 +1192,7 @@ def held_resources(
         _add(
             held,
             RESOURCE_CUSTOM_TOOL,
-            _pipeline_custom_tool_ids(get("prepare_tool_ref"), get("finalize_tool_ref")),
+            pipeline_ref_custom_tool_ids(get("prepare_tool_ref"), get("finalize_tool_ref")),
             REASON_PIPELINE,
         )
         _add(held, RESOURCE_CHANNEL_BOT, _channel_bot_ids(get("channel_config")), REASON_CHANNEL)

@@ -137,6 +137,10 @@ class OrganizationAssetSoftware(Base):
     version: Mapped[str] = mapped_column(String(100), nullable=False, default="unknown")
     cpe: Mapped[str] = mapped_column(String(300), nullable=False, default="")
     purl: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    #: What the source reported when it was made readable (#4148): a Store app's signing certificate
+    #: subject and package identity name; empty when the source's own strings are stored.
+    raw_vendor: Mapped[str] = mapped_column(String(200), nullable=False, default="", server_default="")
+    raw_product: Mapped[str] = mapped_column(String(300), nullable=False, default="", server_default="")
     install_date: Mapped[str] = mapped_column(String(40), nullable=False, default="")
     #: The component that bundles this one, ``product version`` (an SBOM's nesting; empty: none).
     bundled_in: Mapped[str] = mapped_column(String(300), nullable=False, default="", server_default="")

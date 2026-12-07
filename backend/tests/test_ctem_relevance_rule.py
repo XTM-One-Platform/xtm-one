@@ -418,6 +418,66 @@ def test_the_personas_and_schema_carry_the_exploitation_floor() -> None:
     assert "applicable" in entry["properties"]["factors"]["items"]["required"]
 
 
+# #4125: case f5bcc0d7, a development-only transitive dependency, not KEV, PIR 0, scored 13 by the analyst.
+_DEV_DEP_FACTORS = {"sector": 0, "region": 0, "software": 30, "primary_assets": 20, "pir": 0, "activity": 10}
+
+
+def _untargeted(score: int, factors: dict[str, int], *, known_exploited: bool = False) -> str:
+    threat = json.loads(_answer(score, False, factors))["threats"][0]
+    for factor in threat["factors"]:
+        factor["applicable"] = factor["name"] not in ("sector", "region")
+    threat.update(known_exploited=known_exploited, exposure_confirmed=False)
+    return json.dumps({"threats": [threat]})
+
+
+def test_a_not_relevant_threat_no_unread_fact_can_lift_is_settled() -> None:
+    from app.services.builtin_tools.ctem_relevance import correct_relevance_answer
+
+    out = json.loads(correct_relevance_answer(_untargeted(13, _DEV_DEP_FACTORS), 50))["threats"][0]
+    # (30*30 + 20*20 + 0*15 + 10*10) / 75 = 18.67, 19; software at 100: 3500 / 75 = 46.67, 47 < 50.
+    assert out["score"] == 19 and out["relevant"] is False
+    assert out["below_bar_settled"] is True
+
+
+def test_a_not_relevant_threat_a_confirmed_exposure_could_lift_is_not_settled() -> None:
+    from app.services.builtin_tools.ctem_relevance import correct_relevance_answer
+
+    factors = {"sector": 40, "region": 40, "software": 20, "primary_assets": 60, "pir": 40, "activity": 60}
+    out = json.loads(correct_relevance_answer(_answer(40, False, factors), 50))["threats"][0]
+    # 40 under the bar, 64 with the software exposure confirmed: the evidence request still matters.
+    assert out["score"] == 40 and out["relevant"] is False
+    assert out["below_bar_settled"] is False
+
+
+def test_a_known_exploited_threat_is_never_settled_under_the_bar() -> None:
+    from app.services.builtin_tools.ctem_relevance import correct_relevance_answer
+
+    out = json.loads(correct_relevance_answer(_untargeted(19, _DEV_DEP_FACTORS, known_exploited=True), 50))
+    assert out["threats"][0]["below_bar_settled"] is False
+
+
+def test_a_relevant_threat_carries_no_settled_flag() -> None:
+    from app.services.builtin_tools.ctem_relevance import correct_relevance_answer, settled_below_bar
+
+    threat = json.loads(_answer(58, True, _OBSERVED))["threats"][0]
+    threat["below_bar_settled"] = True
+    out = json.loads(correct_relevance_answer(json.dumps({"threats": [threat]}), 50))["threats"][0]
+    assert out["below_bar_settled"] is None
+    assert settled_below_bar({"factors": "x"}, ba.CTEM_RELEVANCE_WEIGHTS, 50) is None
+
+
+def test_the_loop_closes_a_settled_not_relevant_case_instead_of_asking_evidence() -> None:
+    loop = (_PERSONAS / "ctem-threat-response-orchestrator.md").read_text()
+    relevance = loop.split("1. **Relevance.**", 1)[1].split("2. **Review", 1)[0]
+    assert "`below_bar_settled` true" in relevance
+    assert "never a new evidence request" in relevance
+    assert "`below_bar_settled` false" in relevance
+    schema = json.loads((_PERSONAS.parent / "agent_output_schema" / "ctem-threat-relevance-analyst.json").read_text())
+    entry = schema["properties"]["threats"]["items"]
+    assert entry["properties"]["below_bar_settled"]["type"] == ["boolean", "null"]
+    assert "below_bar_settled" not in entry["required"]
+
+
 def test_the_loop_routes_a_relevant_unconfirmed_threat_to_a_version_check():
     loop = (_PERSONAS / "ctem-threat-response-orchestrator.md").read_text()
     relevance = loop.split("1. **Relevance.**", 1)[1].split("2. **Review", 1)[0]

@@ -1492,7 +1492,8 @@ async def integration_ids_writer_cannot_see(
 
 
 #: Agent fields holding a pipeline tool ref: an integration ref pins
-#: an ``integration_id`` the pipeline loads with its stored credentials.
+#: an ``integration_id`` the pipeline loads with its stored credentials, a
+#: custom tool ref a ``tool_id`` the pipeline runs as the agent's own tool.
 PIPELINE_TOOL_REF_FIELDS = ("prepare_tool_ref", "finalize_tool_ref")
 
 
@@ -1508,23 +1509,76 @@ def pipeline_ref_integration_ids(*refs: Any) -> list[str]:
     ]
 
 
+def pipeline_ref_custom_tool_ids(*refs: Any) -> list[str]:
+    """The ``tool_id`` values pinned by pipeline custom tool refs."""
+    return [
+        ref["tool_id"]
+        for ref in refs
+        if isinstance(ref, dict)
+        and ref.get("source") == "custom_tool"
+        and isinstance(ref.get("tool_id"), str)
+        and ref["tool_id"]
+    ]
+
+
 PIPELINE_REF_NOT_VISIBLE_DETAIL = (
     "You cannot pin this integration in the pipeline: it is not shared with "
     "you. Pick one you can see, or ask its owner to share it."
 )
 
+PIPELINE_CUSTOM_TOOL_NOT_VISIBLE_DETAIL = (
+    "You cannot use this custom tool in the pipeline: it is not shared with "
+    "you. Pick one you can see, or ask its owner to share it."
+)
+
+
+async def _custom_tool_ids_writer_cannot_see(
+    db: AsyncSession, user_id: Any, *, is_admin: bool, ids: Iterable[Any], stored: Iterable[Any]
+) -> set[str]:
+    """The custom tool ids a save sets that its writer could not bind.
+
+    The rule of an agent's ``custom_tool_ids`` (three-tier visibility, admins
+    may set any). As for integrations, a stored id is never re-checked and an
+    id naming no custom tool saves: the pipeline step then loads nothing.
+    """
+    if is_admin:
+        return set()
+    new = canonical_integration_ids(ids) - canonical_integration_ids(stored)
+    if not new:
+        return set()
+    from app.api.v1.binding_access import ids_matching
+    from app.api.v1.helpers import get_user_group_ids, user_visible_filter
+    from app.models.custom_tool import CustomTool
+
+    writer = safe_uuid(str(user_id))
+    group_ids = await get_user_group_ids(db, writer) if writer else []
+    existing = await ids_matching(db, CustomTool, new, CustomTool.id.isnot(None))
+    if not existing:
+        return set()
+    visible = (
+        await ids_matching(
+            db, CustomTool, existing, user_visible_filter(CustomTool, writer, group_ids)
+        )
+        if writer
+        else set()
+    )
+    return existing - visible
+
 
 async def pipeline_refs_refusal(
     db: AsyncSession, user_id: Any, *, is_admin: bool, refs: Iterable[Any], stored: Iterable[Any]
 ) -> str | None:
-    """Why a save may not pin these pipeline integrations, ``None`` when it may.
+    """Why a save may not pin these pipeline tools, ``None`` when it may.
 
     A pinned integration runs with its stored credentials whoever the turn's
     user is: without this check an agent's owner could pin a colleague's
     integration id, share the agent with them, and run with their
-    credentials. Pins the agent already held, and an id naming no integration
-    (the pipeline falls back to scope resolution), save as before.
+    credentials. A pinned custom tool is a binding of the agent like its
+    ``custom_tool_ids``, held to the same visibility rule. Pins the agent
+    already held, and an id naming nothing (the pipeline falls back to scope
+    resolution, or loads no tool), save as before.
     """
+    refs, stored = list(refs), list(stored)
     refused = await integration_ids_writer_cannot_see(
         db,
         user_id,
@@ -1533,7 +1587,16 @@ async def pipeline_refs_refusal(
         stored=pipeline_ref_integration_ids(*stored),
         ignore_missing=True,
     )
-    return PIPELINE_REF_NOT_VISIBLE_DETAIL if refused else None
+    if refused:
+        return PIPELINE_REF_NOT_VISIBLE_DETAIL
+    refused = await _custom_tool_ids_writer_cannot_see(
+        db,
+        user_id,
+        is_admin=is_admin,
+        ids=pipeline_ref_custom_tool_ids(*refs),
+        stored=pipeline_ref_custom_tool_ids(*stored),
+    )
+    return PIPELINE_CUSTOM_TOOL_NOT_VISIBLE_DETAIL if refused else None
 
 
 async def require_pipeline_refs_visible(

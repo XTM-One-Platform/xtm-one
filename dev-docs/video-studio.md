@@ -9877,6 +9877,13 @@ time. So, in preview mode:
   the frame drawn last). The E2E player-plays spec records it on each stall
   (`stallEvents[].sources`, PLAYER-METRICS) to name which video the clock read
   at a hold the page did not report (#3507).
+- The incoming scene's take barely advances for 300 to 390 ms after its
+  `play()` on a CI Chromium, and the picture waits for it rather than trailing
+  the sound or stepping back. The player-plays spec tolerates one such
+  start-up pause per scene change, at most `SCENE_START_PAUSE_MS` (400 ms;
+  Sam, 7 Dec 2026, #3507), recorded as `scenePauses` in PLAYER-METRICS; a
+  second stall at the same scene change, a longer one, or a stall away from a
+  scene start still fails the gate.
 - While a video on screen cannot show its frame (`__xtm.pictureWaits`), the
   host holds its clock and draws the frame under the playhead again every
   gate tick, so the page drives that video again (its `play()`, its seek): a

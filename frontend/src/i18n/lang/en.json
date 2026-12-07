@@ -23678,6 +23678,7 @@
   "Development dependencies": "Development dependencies",
   "A flaw in a package the product does not ship.": "A flaw in a package the product does not ship.",
   "A flaw in a development or test dependency, as the source names its scope. Watchlist: it waits on the watchlist unless it is known exploited or critical. Weighed as any dependency: it follows the other rules. Read by the CTEM scope gate.": "A flaw in a development or test dependency, as the source names its scope. Watchlist: it waits on the watchlist unless it is known exploited or critical. Weighed as any dependency: it follows the other rules. Read by the CTEM scope gate.",
+  "Reported by the source as {name}": "Reported by the source as {name}",
   "The other platforms find this person's account by this address. Here it changes without a code; people change their own with a code sent to the new address. The old and the new address are notified, and reset links already sent stop working.": "The other platforms find this person's account by this address. Here it changes without a code; people change their own with a code sent to the new address. The old and the new address are notified, and reset links already sent stop working.",
   "Could not send the code": "Could not send the code",
   "Your account now uses {email}.": "Your account now uses {email}.",

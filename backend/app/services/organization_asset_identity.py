@@ -652,10 +652,24 @@ def merge_software(records: Sequence[SourceRecord]) -> list[dict[str, Any]]:
     are filled from the first source that knows them; ``depends_on`` (``product
     version`` labels, an SBOM's dependencies) is the union of the sources; ``first_seen``
     is the earliest and ``last_seen`` the latest any source reported.
+
+    A Store package reported with its signing certificate as publisher and its package identity as
+    name (#4148) is read as the readable pair (``software_names.normalize_software``); the strings
+    the source reported are kept as ``raw_vendor`` and ``raw_product``.
     """
+    from app.services.software_names import normalize_software
+
     merged: dict[tuple[str, str, str], dict[str, Any]] = {}
     for record in sorted(records, key=lambda r: (r.source, r.external_id)):
-        for raw in record.software:
+        for reported in record.software:
+            named = normalize_software(reported.get("vendor"), reported.get("product"))
+            raw = {
+                **reported,
+                "vendor": named["vendor"],
+                "product": named["product"],
+                "raw_vendor": str(reported.get("raw_vendor") or named["raw_vendor"]).strip(),
+                "raw_product": str(reported.get("raw_product") or named["raw_product"]).strip(),
+            }
             key = _software_key(raw)
             if key is None:
                 continue
@@ -667,6 +681,8 @@ def merge_software(records: Sequence[SourceRecord]) -> list[dict[str, Any]]:
                     "version": str(raw.get("version") or "").strip() or UNKNOWN_VERSION,
                     "cpe": "",
                     "purl": "",
+                    "raw_vendor": "",
+                    "raw_product": "",
                     "install_date": None,
                     "bundled_in": "",
                     "type": "",
@@ -677,7 +693,7 @@ def merge_software(records: Sequence[SourceRecord]) -> list[dict[str, Any]]:
                 }
             for attr in ("vendor", "product"):
                 entry[attr] = _spelling(entry[attr], str(raw.get(attr) or "").strip())
-            for attr in ("cpe", "purl"):
+            for attr in ("cpe", "purl", "raw_vendor", "raw_product"):
                 if not entry[attr] and raw.get(attr):
                     entry[attr] = str(raw[attr]).strip()
             if entry["install_date"] is None and raw.get("install_date"):

@@ -23678,6 +23678,7 @@
   "Development dependencies": "Dependencias de desarrollo",
   "A flaw in a package the product does not ship.": "Una falla en un paquete que el producto no incluye.",
   "A flaw in a development or test dependency, as the source names its scope. Watchlist: it waits on the watchlist unless it is known exploited or critical. Weighed as any dependency: it follows the other rules. Read by the CTEM scope gate.": "Una falla en una dependencia de desarrollo o de prueba, según el ámbito que nombra la fuente. En observación: espera en observación salvo si es explotada conocida o crítica. Tratada como cualquier dependencia: sigue las demás reglas. Leído por el filtro de alcance CTEM.",
+  "Reported by the source as {name}": "Notificado por la fuente como {name}",
   "The other platforms find this person's account by this address. Here it changes without a code; people change their own with a code sent to the new address. The old and the new address are notified, and reset links already sent stop working.": "Las demás plataformas encuentran la cuenta de esta persona por esta dirección. Aquí cambia sin código; cada persona cambia la suya con un código enviado a la nueva dirección. Se avisa a la dirección anterior y a la nueva, y los enlaces de restablecimiento ya enviados dejan de funcionar.",
   "Could not send the code": "No se pudo enviar el código",
   "Your account now uses {email}.": "Su cuenta ahora usa {email}.",
