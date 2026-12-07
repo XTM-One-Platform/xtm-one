@@ -92,6 +92,16 @@ export function explainPrompt(t_i18n: Translate, item: Pick<WorkItem, "id" | "ti
 }
 
 /**
+ * Why an ask was refused, from the route's detail: "decide" for an item that
+ * waits for a decision with options (#4111: the person picks on its card),
+ * "already" for a send still pending, else "other".
+ */
+export function askRefusal(message: string): "decide" | "already" | "other" {
+  if (message.includes("pick an option") || message.includes("pick one on its card")) return "decide";
+  return message.includes("already sent") ? "already" : "other";
+}
+
+/**
  * The item's actions as one rule (#774). `explain` opens the agent's chat
  * with the message sent; `send` posts the action to the item's agent and
  * toasts. *onDone* runs once the action left (the dialog closes).
@@ -120,22 +130,35 @@ export function useAskTheAgent(onDone?: () => void) {
     if (aiOff) return false;
     try {
       const sent = await ask.mutateAsync({ id: item.id, action, text: text?.trim() || undefined });
-      toast({
-        title: t_i18n("Sent to {agent}", { agent: sent.agent.name }),
-        description: t_i18n("It takes the work item now and records the outcome on it."),
-        variant: "success",
-      });
+      // Do it on a decision answers its recommended option (#4111): the toast says so.
+      toast(
+        sent.via === "answer"
+          ? {
+              title: t_i18n("Answered with the recommended option"),
+              description: t_i18n("{agent} now applies it and records the outcome on the work item.", { agent: sent.agent.name }),
+              variant: "success",
+            }
+          : {
+              title: t_i18n("Sent to {agent}", { agent: sent.agent.name }),
+              description: t_i18n("It takes the work item now and records the outcome on it."),
+              variant: "success",
+            },
+      );
       onDone?.();
       return true;
     } catch (e) {
       // The backend detail is untranslated: log it, show a translated hint.
       console.error("work item ask failed", e);
-      const already = e instanceof Error && e.message.includes("already sent");
+      const refusal = askRefusal(e instanceof Error ? e.message : "");
+      const already = refusal === "already";
+      const decide = refusal === "decide";
       toast({
-        title: already ? t_i18n("Already sent") : t_i18n("Not sent"),
-        description: already
-          ? t_i18n("The agent has not picked up the last request yet. Wait for its note on the work item.")
-          : t_i18n("Reload the work item and try again. A disabled agent must be enabled first."),
+        title: decide ? t_i18n("Pick an option on the card") : already ? t_i18n("Already sent") : t_i18n("Not sent"),
+        description: decide
+          ? t_i18n("This work item waits for your decision: choose one of its options on the decision card.")
+          : already
+            ? t_i18n("The agent has not picked up the last request yet. Wait for its note on the work item.")
+            : t_i18n("Reload the work item and try again. A disabled agent must be enabled first."),
         variant: "error",
       });
       return false;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { askPending, explainPrompt, offersAskTheAgent } from "@/components/work-items/WorkItemAskAgent";
+import { askPending, askRefusal, explainPrompt, offersAskTheAgent } from "@/components/work-items/WorkItemAskAgent";
 import { CLOSE_EFFECTS, REQUEUE_EFFECT, STALE_REASON_LABELS, staleBadgeText, staleReasonText } from "@/lib/work-item-effects";
 
 const identity = (text: string, values?: Record<string, string>) =>
@@ -39,6 +39,15 @@ describe("a send waits for its agent once (#774)", () => {
     expect(askPending({ payload: { _ask: { at } }, last_activity_at: "2026-11-20T22:00:30Z" }, now)).toBe(false);
     expect(askPending({ payload: { _ask: { at } }, last_activity_at: at }, Date.parse(at) + 11 * 60_000)).toBe(false);
     expect(askPending({ payload: {}, last_activity_at: at }, now)).toBe(false);
+  });
+});
+
+describe("a refused ask says why (#4111)", () => {
+  it("sends a decision to its card, a pending send to waiting, anything else to a reload", () => {
+    expect(askRefusal("this work item waits for a decision: pick an option on its card")).toBe("decide");
+    expect(askRefusal("this work item waits for a decision with no recommended option: pick one on its card")).toBe("decide");
+    expect(askRefusal("already sent, waiting for Loop")).toBe("already");
+    expect(askRefusal("Loop is disabled: enable it, or reassign the work item")).toBe("other");
   });
 });
 
