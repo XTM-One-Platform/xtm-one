@@ -34,21 +34,8 @@ import type { Playhead, Skim } from "./playhead";
 const STREAM_VIDEO_TYPE = 'video/mp4; codecs="avc1.64002a"';
 /** The sound's codec: AAC-LC (`preview_soundtrack.BITRATE`, fragmented). */
 const STREAM_AUDIO_TYPE = 'audio/mp4; codecs="mp4a.40.2"';
-/**
- * Wall seconds read ahead of the playhead at 1x: the pieces and the sound bytes past it wait. Faster, the read-ahead
- * grows with the speed ({@link readAheadFor}): 30 film seconds at 2x were 15 wall seconds of lead, and the film paused
- * to buffer (#4102).
- */
+/** Output seconds read ahead of the playhead: the pieces and the sound bytes past it wait. */
 const STREAM_AHEAD_S = 30;
-/**
- * Wall seconds the buffer must hold past the playhead before a stalled film plays again: resuming on the first frame
- * that arrived played and stopped in turn (#4102).
- */
-const RESUME_HOLD_S = 4;
-/** Output seconds kept behind the playhead when the browser refuses an append for room (`QuotaExceededError`). */
-const QUOTA_KEEP_BEHIND_S = 2;
-/** Output seconds the playhead moves on before a buffer still full after the room was made takes an append again. */
-const QUOTA_RETRY_S = 5;
 /** Output seconds kept behind the playhead; older media is removed from the buffers. */
 const STREAM_BEHIND_S = 30;
 /**
@@ -125,30 +112,6 @@ export function streamProblem(preview: Pick<VideoPreview, "picture" | "sound_str
   return null;
 }
 
-/** Output seconds read ahead of the playhead at playback rate `rate`: the 1x lead in wall seconds, never less. */
-export function readAheadFor(rate: number): number {
-  return STREAM_AHEAD_S * Math.max(1, Number.isFinite(rate) ? rate : 1);
-}
-
-/**
- * Whether a film stalled at `t` may play again at rate `rate`: the buffer holds {@link RESUME_HOLD_S} wall seconds past
- * the playhead, unbroken (to the end of the film when less is left).
- */
-export function resumeReady(buffered: TimeRanges, t: number, rate: number, duration: number): boolean {
-  const to = Math.min(t + RESUME_HOLD_S * Math.max(1, Number.isFinite(rate) ? rate : 1), duration);
-  return rangesHold(buffered, t, to);
-}
-
-/** Whether an append was refused for room: the buffer is full, the stream is not lost. */
-export function quotaExceeded(error: unknown): boolean {
-  return error instanceof DOMException && error.name === "QuotaExceededError";
-}
-
-/** Where the picture is cut to make room for an append: behind the playhead only, on a piece boundary. */
-export function roomCut(stream: OneStream, t: number): number {
-  return evictionCut(stream, t - QUOTA_KEEP_BEHIND_S);
-}
-
 /** The pieces to fetch next: the one under `t` first, then those that start within `ahead` seconds, in film order. */
 export function piecesAhead(stream: OneStream, t: number, ahead: number, appended: ReadonlySet<number>): number[] {
   const out: number[] = [];
@@ -218,10 +181,8 @@ export function pieceShift(buffered: TimeRanges, from: number, to: number): numb
 
 /**
  * Plays a {@link OneStream} in one `<video>`: one MediaSource, the picture pieces appended at their place in the film,
- * the sound appended in byte ranges from its start. `pump(t, rate)` is called with the playhead a few times a second;
- * it fetches what the read-ahead at that speed needs ({@link readAheadFor}) and removes what lies far behind. A step
- * that appended something chains the next one at once while the read-ahead is short, so the fill never waits for the
- * next tick at 2x (#4102).
+ * the sound appended in byte ranges from its start. `pump(t)` is called with the playhead a few times a second; it
+ * fetches what the next {@link STREAM_AHEAD_S} seconds need and removes what lies far behind.
  */
 class OneStreamPlayer {
   readonly url: string;
@@ -237,13 +198,6 @@ class OneStreamPlayer {
   private shift = 0;
   private busy = false;
   private closed = false;
-  /** The latest playhead and speed `pump` was given: a chained step reads them, never the ones of its first call. */
-  private at = 0;
-  private rate = 1;
-  /** A sound chunk read from the track but not appended yet (the buffer was full): appended before the next read. */
-  private soundPending: { bytes: ArrayBuffer; size: number; done: boolean } | null = null;
-  /** The playhead at which the buffers were full with nothing behind to remove (null: not full); no append near it. */
-  private fullAt: number | null = null;
   private aborter = new AbortController();
 
   constructor(
@@ -270,99 +224,48 @@ class OneStreamPlayer {
     return rangesHold(this.video.buffered, from, end) && rangesHold(this.audio.buffered, from, end);
   }
 
-  /**
-   * Fetches and appends the next thing the playhead at `t`, played at `rate`, needs; one at a time, never in parallel.
-   * A step that appended something is followed by the next one at once (the read-ahead is still short of its target).
-   */
-  pump(t: number, rate = 1): void {
-    this.at = t;
-    this.rate = rate;
+  /** Fetches and appends the next thing the playhead at `t` needs; one at a time, never in parallel. */
+  pump(t: number): void {
     // An ended source still takes appends (the browser reopens it): a seek back after the end refetches what it needs.
     if (this.closed || this.busy || !this.video || !this.audio || this.source.readyState === "closed") return;
     this.busy = true;
-    let more = false;
-    void this.step(t, rate)
-      .then((appended) => {
-        more = appended;
-      })
+    void this.step(t)
       .catch((error: unknown) => {
         if (!this.closed && !(error instanceof DOMException && error.name === "AbortError")) this.lose(error);
       })
       .finally(() => {
         this.busy = false;
-        if (more && !this.closed) this.pump(this.at, this.rate);
       });
   }
 
-  /** Appends the next thing the playhead needs; true when it appended (or made room for) something. */
-  private async step(t: number, rate: number): Promise<boolean> {
-    try {
-      return await this.fill(t, rate);
-    } catch (error) {
-      if (!quotaExceeded(error) || this.closed) throw error;
-      // The buffers are full: room is made behind the playhead, never in the lead, and the append is tried again.
-      if (await this.makeRoom(t)) return true;
-      this.fullAt = t;
-      return false;
-    }
-  }
-
-  private async fill(t: number, rate: number): Promise<boolean> {
+  private async step(t: number): Promise<void> {
     const video = this.video;
     const audio = this.audio;
-    if (!video || !audio) return false;
-    // A full buffer takes an append again once the playhead moved on (room behind it) or back (a seek).
-    if (this.fullAt !== null && t >= this.fullAt && t < this.fullAt + QUOTA_RETRY_S) return false;
-    this.fullAt = null;
-    const ahead = readAheadFor(rate);
+    if (!video || !audio) return;
     // The sound first while it lags the picture: it is small, and a film with no sound under the playhead stalls.
-    const soundAhead = !rangesHold(audio.buffered, t, Math.min(t + ahead, this.stream.duration));
+    const soundAhead = !rangesHold(audio.buffered, t, Math.min(t + STREAM_AHEAD_S, this.stream.duration));
     const soundDone = this.soundSize !== null && this.soundAt >= this.soundSize;
     if (soundAhead && soundRestart(audio.buffered, t, this.soundAt, soundDone)) {
       // The sound under the playhead was evicted: read the track again from its start (its init segment first). A read
       // stopped mid-box leaves the parser waiting for the rest; abort() resets it (only an open source allows it).
       if (this.source.readyState === "open" && !soundDone) audio.abort();
       this.stopSoundRead();
-      this.soundPending = null;
       this.soundAt = 0;
     }
     if (soundAhead && (this.soundSize === null || this.soundAt < this.soundSize)) {
       await this.appendSound(audio);
-      return true;
+      return;
     }
-    const [next] = piecesAhead(this.stream, t, ahead, this.appended);
+    const [next] = piecesAhead(this.stream, t, STREAM_AHEAD_S, this.appended);
     if (next !== undefined) {
       await this.appendPiece(video, next);
-      return true;
+      return;
     }
     await this.evict(video, audio, t);
     // The stream ends once its last piece and the whole sound are in; pieces evicted behind the playhead do not count.
     if (this.appended.has(this.stream.pieces.length - 1) && this.soundSize !== null && this.soundAt >= this.soundSize) {
       if (this.source.readyState === "open" && !video.updating && !audio.updating) this.source.endOfStream();
     }
-    return false;
-  }
-
-  /** Removes what lies behind the playhead at `t` from both buffers; true when anything was removed. */
-  private async makeRoom(t: number): Promise<boolean> {
-    const video = this.video;
-    const audio = this.audio;
-    if (!video || !audio) return false;
-    let made = false;
-    const cut = roomCut(this.stream, t);
-    if (cut > 0 && video.buffered.length > 0 && video.buffered.start(0) < cut - 0.05) {
-      await this.remove(video, 0, cut);
-      this.stream.pieces.forEach((piece, index) => {
-        if (piece.to <= cut) this.appended.delete(index);
-      });
-      made = true;
-    }
-    const before = t - QUOTA_KEEP_BEHIND_S;
-    if (before > 0 && audio.buffered.length > 0 && audio.buffered.start(0) < before - 0.05) {
-      await this.remove(audio, 0, before);
-      made = true;
-    }
-    return made;
   }
 
   private async appendPiece(buffer: SourceBuffer, index: number): Promise<void> {
@@ -394,11 +297,6 @@ class OneStreamPlayer {
   }
 
   private async appendSound(buffer: SourceBuffer): Promise<void> {
-    if (this.soundPending) {
-      // The chunk the full buffer refused: the bytes after it are never appended before it.
-      await this.appendSoundChunk(buffer, this.soundPending);
-      return;
-    }
     if (!this.soundReader) {
       const response = await fetch(this.stream.sound.url, { signal: this.aborter.signal });
       if (!response.ok || !response.body) throw new Error(`sound: ${response.status}`);
@@ -419,17 +317,9 @@ class OneStreamPlayer {
       size += read.value.byteLength;
     }
     if (this.closed || this.soundReader !== reader) return;
-    await this.appendSoundChunk(buffer, { bytes: joinBytes(parts, size), size, done });
-  }
-
-  private async appendSoundChunk(buffer: SourceBuffer, chunk: { bytes: ArrayBuffer; size: number; done: boolean }): Promise<void> {
-    // Kept until the buffer takes it: a QuotaExceededError leaves it here for the next step, after the room is made.
-    this.soundPending = chunk;
-    if (chunk.size > 0) await this.append(buffer, chunk.bytes);
-    if (this.soundPending !== chunk) return;
-    this.soundPending = null;
-    this.soundAt += chunk.size;
-    if (chunk.done) {
+    if (size > 0) await this.append(buffer, joinBytes(parts, size));
+    this.soundAt += size;
+    if (done) {
       this.soundReader = null;
       this.soundSize = this.soundAt;
     }
@@ -438,7 +328,6 @@ class OneStreamPlayer {
   private stopSoundRead(): void {
     void this.soundReader?.cancel().catch(() => undefined);
     this.soundReader = null;
-    this.soundPending = null;
   }
 
   private async evict(video: SourceBuffer, audio: SourceBuffer, t: number): Promise<void> {
@@ -479,14 +368,7 @@ class OneStreamPlayer {
       };
       buffer.addEventListener("updateend", done);
       buffer.addEventListener("error", failed);
-      try {
-        act();
-      } catch (error) {
-        // Thrown at once (a QuotaExceededError on a full buffer): no update runs, so no event will come.
-        buffer.removeEventListener("updateend", done);
-        buffer.removeEventListener("error", failed);
-        reject(error);
-      }
+      act();
     });
   }
 
@@ -709,16 +591,13 @@ export function useOneStream({
   useEffect(() => {
     if (node) node.playbackRate = rate;
   }, [node, rate, player]);
-  // The speed the read-ahead and the resume read, without restarting the timers on a change of speed.
-  const rateRef = useRef(rate);
-  rateRef.current = rate;
 
   // The read-ahead, and paused the frame under the playhead (or the time skimmed): a few times a second.
   useEffect(() => {
     if (!node || !player) return;
     const timer = window.setInterval(() => {
       const t = playing ? node.currentTime : (skim?.get() ?? playhead.get());
-      player.pump(t, playing ? rateRef.current : 1);
+      player.pump(t);
       if (playing && buffered) {
         const ahead = node.buffered;
         for (let i = 0; i < ahead.length; i += 1) {
@@ -817,33 +696,13 @@ export function useOneStream({
         endRef.current();
       }
     };
-    // A stall holds the video until the buffer holds enough for the speed (#4102): the browser resumes on the first
-    // frames that arrive, and at 2x it played and stopped in turn. The transport stays on Play meanwhile.
-    let held = 0;
-    const release = () => {
-      window.clearInterval(held);
-      held = 0;
-    };
-    const wait = () => {
-      setWaiting(true);
-      if (held || node.ended) return;
-      node.pause();
-      held = window.setInterval(() => {
-        if (!resumeReady(node.buffered, node.currentTime, rateRef.current, total)) return;
-        release();
-        void node.play().catch(refused);
-      }, PUMP_EVERY_MS);
-    };
-    const go = () => {
-      release();
-      setWaiting(false);
-    };
+    const wait = () => setWaiting(true);
+    const go = () => setWaiting(false);
     node.addEventListener("ended", ended);
     node.addEventListener("waiting", wait);
     node.addEventListener("playing", go);
     frame = requestAnimationFrame(tick);
     return () => {
-      release();
       cancelAnimationFrame(frame);
       node.removeEventListener("ended", ended);
       node.removeEventListener("waiting", wait);
