@@ -535,7 +535,6 @@ export function PreviewStage({
     // A picture rebuffer is open: "Buffering" stays on the stage until the picture shows its frame and the playhead
     // moves again, whatever the gate reads in between (its range is loaded, so the gate alone would clear it).
     let rebuffering = false;
-    let repaintedAt = -Infinity;
     // Since when the started playback stands still (null: it moves), across the gate's waits and the picture's holds.
     let standingSince: number | null = null;
     // Played on past a stand, until then (wall clock): neither the gate nor the picture holds the clock, unless every
@@ -826,11 +825,10 @@ export function PreviewStage({
             waiting = "media";
             setWaitingFor("media");
           }
-        } else if (now - repaintedAt >= GATE_EVERY_MS) {
-          // The clock stands, so nothing draws: the frame is drawn again, and the page drives the video waiting there.
-          repaintedAt = now;
-          repaintRef.current?.();
         }
+        // Within PICTURE_HOLD_MAX_MS the waiting video is left to reach its frame by itself: drawing the frame again
+        // drove it once more (its play, its seek) on every gate tick, and each drive showed repeated frames at the
+        // scene boundary (#3507, E2E PLAYER-JITTER). Past it, the rebuffer above starts it again.
         frame = requestAnimationFrame(tick);
         return;
       }

@@ -461,7 +461,7 @@ describe("PreviewStage across the editor's plans", () => {
     }
   });
 
-  it("draws the frame again while the picture holds the clock, and rebuffers after a long hold instead of standing there (#3507)", async () => {
+  it("leaves the waiting video alone while the picture holds the clock, and rebuffers after a long hold instead of standing there (#3507)", async () => {
     const { step } = drive();
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     try {
@@ -487,7 +487,8 @@ describe("PreviewStage across the editor's plans", () => {
         await settle();
       }
       expect(playhead.get()).toBe(at);
-      expect(compositor.render.mock.calls.length).toBeGreaterThanOrEqual(2);
+      // No drive of the waiting video within the hold: each one showed repeated frames at the boundary.
+      expect(compositor.render).not.toHaveBeenCalled();
       expect(compositor.setPlaying).not.toHaveBeenCalled();
       // Still standing past PICTURE_HOLD_MAX_MS: a stop and a new start, as Stop then Play did by hand.
       for (let i = 0; i < PICTURE_HOLD_MAX_MS / 250; i++) step(250);
