@@ -71,7 +71,8 @@ class IntegrationAuthGuard:
     def __init__(self) -> None:
         self._failures: dict[str, dict[str, Any]] = {}
         self._called: set[str] = set()
-        self._answered: set[str] = set()
+        #: Calls of each integration that answered without an auth failure.
+        self._answered: dict[str, int] = {}
         self._refresh_failed: set[str] = set()
         self._refused_calls = 0
 
@@ -80,7 +81,16 @@ class IntegrationAuthGuard:
 
     def note_answer(self, integration: str) -> None:
         """A call of *integration* answered without an auth failure."""
-        self._answered.add(integration)
+        self._answered[integration] = self._answered.get(integration, 0) + 1
+
+    def answered_calls(self, integration: str) -> int:
+        """Calls of *integration* that answered without an auth failure in this run."""
+        return self._answered.get(integration, 0)
+
+    def _rejected_after_reads(self, integration: str) -> bool:
+        """401 on *integration* after at least one of its calls answered (#4146)."""
+        entry = self._failures.get(integration)
+        return entry is not None and entry["status"] == STATUS_REJECTED and integration in self._answered
 
     def record(self, integration: str, tool: str, content: str, *, after_refresh: bool = False) -> None:
         """Record an auth failure of *tool*.
@@ -136,14 +146,16 @@ class IntegrationAuthGuard:
     def failures(self) -> list[dict[str, Any]]:
         """``[{integration, status, first_tool, tools, readable}]``; empty when none failed.
 
-        ``readable`` is false for a rejected credential and for an integration
-        whose every call answered 403.
+        ``readable`` is false for a credential rejected before any call answered
+        and for an integration whose every call answered 403; it is true for a
+        403 on some tools only and for a credential rejected after reads (#4146).
         """
         return [
             dict(
                 entry,
                 tools=list(entry["tools"]),
-                readable=entry["status"] == STATUS_FORBIDDEN and not self._all_forbidden(name),
+                readable=(entry["status"] == STATUS_FORBIDDEN and not self._all_forbidden(name))
+                or self._rejected_after_reads(name),
             )
             for name, entry in self._failures.items()
         ]
@@ -152,20 +164,31 @@ class IntegrationAuthGuard:
         """Which integrations the run could read.
 
         ``readable`` (no auth failure), ``partial`` (403 on some tools, others
-        answered), ``forbidden`` (403 on every call) and ``rejected`` (401).
+        answered), ``forbidden`` (403 on every call), ``rejected_after_reads``
+        (401 after at least one call answered: read, then rejected, #4146) and
+        ``rejected`` (401 before any call answered: no data read).
         """
-        rejected = sorted(k for k, v in self._failures.items() if v["status"] == STATUS_REJECTED)
+        rejected_after_reads = sorted(k for k in self._failures if self._rejected_after_reads(k))
+        rejected = sorted(
+            k for k, v in self._failures.items() if v["status"] == STATUS_REJECTED and k not in rejected_after_reads
+        )
         forbidden = sorted(k for k in self._failures if self._all_forbidden(k))
         partial = sorted(k for k, v in self._failures.items() if v["status"] == STATUS_FORBIDDEN and k not in forbidden)
         readable = sorted(self._called - set(self._failures))
-        return {"readable": readable, "partial": partial, "forbidden": forbidden, "rejected": rejected}
+        return {
+            "readable": readable,
+            "partial": partial,
+            "forbidden": forbidden,
+            "rejected_after_reads": rejected_after_reads,
+            "rejected": rejected,
+        }
 
     def unreadable(self) -> bool:
         """An auth failure, and no integration the run called could be read."""
         if not self._failures:
             return False
         cov = self.coverage()
-        return not cov["readable"] and not cov["partial"]
+        return not cov["readable"] and not cov["partial"] and not cov["rejected_after_reads"]
 
     def coverage_notice(self) -> str:
         """What the result must say about the data it had; empty when nothing failed."""
@@ -175,6 +198,10 @@ class IntegrationAuthGuard:
         lines = ["**Integration coverage: degraded.** This result was produced without some of its data."]
         if cov["rejected"]:
             lines.append("- Credential rejected (401), no data read: " + ", ".join(cov["rejected"]) + ".")
+        for name in cov["rejected_after_reads"]:
+            n = self.answered_calls(name)
+            calls = "call" if n == 1 else "calls"
+            lines.append(f"- Credential rejected (401) after {n} successful {calls}: {name}; later calls not made.")
         if cov["forbidden"]:
             lines.append("- Forbidden (403) on every call, no data read: " + ", ".join(cov["forbidden"]) + ".")
         for name in cov["partial"]:
