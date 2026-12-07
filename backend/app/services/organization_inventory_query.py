@@ -421,7 +421,11 @@ def _software_ref(text: str) -> tuple[str, str | None]:
 async def _resolve_software(
     db: AsyncSession, organization_id: uuid.UUID, ref: str
 ) -> uuid.UUID | list[dict[str, Any]] | None:
-    """The software *ref* names: an id, else one software, else the candidates when several match."""
+    """The software *ref* names: an id, else one software, else the candidates when several match.
+
+    A name matches a software by its shown name or its product (#4119): ``Google Chrome`` names
+    the record named so and every record whose product is ``Google Chrome``, whatever its vendor.
+    """
     text = str(ref or "").strip()
     if not text:
         return None
@@ -434,23 +438,23 @@ async def _resolve_software(
     scope = [soft.organization_id == organization_id]
     if ecosystem is not None:
         scope.append(soft.ecosystem == ecosystem)
-    candidates: list[dict[str, Any]] = []
-    for column in (soft.name_key, soft.product_key):
-        rows = (
-            await db.execute(
-                select(soft.id, soft.name, soft.ecosystem, soft.purl)
-                .where(*scope, column == _key(name))
-                .order_by(soft.ecosystem, soft.id)
-                .limit(MAX_SOFTWARE_CANDIDATES)
-            )
-        ).all()
-        if len(rows) == 1:
-            return uuid.UUID(str(rows[0][0]))
-        if rows and not candidates:
-            candidates = [
-                {"id": str(sid), "name": label, "ecosystem": eco or "", "purl": purl or ""}
-                for sid, label, eco, purl in rows
-            ]
+    # Every software the name or the product key names, read together (#4119): two records of one
+    # product (two publishers, or one left unmerged) are answered as candidates, never one silently.
+    key = _key(name)
+    rows = (
+        await db.execute(
+            select(soft.id, soft.name, soft.ecosystem, soft.purl)
+            .where(*scope, or_(soft.name_key == key, soft.product_key == key))
+            .order_by(soft.ecosystem, soft.id)
+            .limit(MAX_SOFTWARE_CANDIDATES)
+        )
+    ).all()
+    unique = list({str(row[0]): row for row in rows}.values())
+    if len(unique) == 1:
+        return uuid.UUID(str(unique[0][0]))
+    candidates = [
+        {"id": str(sid), "name": label, "ecosystem": eco or "", "purl": purl or ""} for sid, label, eco, purl in unique
+    ]
     return candidates or None
 
 
