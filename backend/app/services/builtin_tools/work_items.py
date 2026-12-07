@@ -2969,10 +2969,9 @@ async def load_work_item_peers(
         str(r[0]): {"id": str(r[0]), "name": r[1], "slug": r[2]} for r in rows
     }
     for skipped in (i for i in ids if i not in by_id):
-        logger.info(
-            "Work-item peer %s skipped: the acting person no longer reaches it (deleted, "
-            "or no longer shared with them); the roster is kept and the peer is offered "
-            "again once shared back",
+        logger.debug(
+            "Work-item peer %s skipped: the acting person does not reach it (deleted, or "
+            "not shared with them); the roster is kept and the peer is offered once shared",
             skipped,
         )
     return [by_id[i] for i in ids if i in by_id]

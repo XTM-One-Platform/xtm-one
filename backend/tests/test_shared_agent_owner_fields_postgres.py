@@ -293,7 +293,7 @@ async def test_an_agent_shared_with_people_only_names_the_owners_personal_integr
 async def test_removing_a_grant_keeps_every_list_and_the_next_run_skips_the_agent(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    caplog.set_level(logging.INFO)
+    caplog.set_level(logging.DEBUG)
     async with _database() as sessions:
         async with sessions() as db:
             sam = await _user(db, "Sam")
@@ -349,8 +349,8 @@ async def test_removing_a_grant_keeps_every_list_and_the_next_run_skips_the_agen
         with pytest.raises(wi_service.OwnerAgentUnreachableError, match="Onboarding"):
             await _hand_off(sessions, ids["alice"], alice, target_id)
         reasons = _skip_reasons(caplog, target_id)
-        assert any("no longer reaches its target" in r for r in reasons), reasons
-        assert any("Work-item peer" in r and "no longer reaches it" in r for r in reasons), reasons
+        assert any("does not reach its target" in r for r in reasons), reasons
+        assert any("Work-item peer" in r and "does not reach it" in r for r in reasons), reasons
         assert await _run_peers(sessions, ids["marie"], marie) == {target_id}
 
         # Then the group's: Marie's runs follow; the owner and an administrator

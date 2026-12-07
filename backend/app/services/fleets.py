@@ -1778,9 +1778,9 @@ async def handover_targets_held(
         .all()
     )
     for lapsed in (t for t in candidates if t not in held):
-        logger.info(
-            "Handover from agent %s to agent %s not granted: the holding agent no longer reaches "
-            "its target (its owner lost access, or a company-managed agent's target is no longer "
+        logger.debug(
+            "Handover from agent %s to agent %s not granted: the holding agent does not reach "
+            "its target (its owner may not open it, or a company-managed agent's target is not "
             "company-managed); the configuration is kept and the target is reached only by a "
             "person who may open it",
             source_agent_id,
@@ -1795,9 +1795,7 @@ def handover_holder_reach_clause(source: Any, target: Any) -> Any:
     The condition under which a configured handover (or work-item hand-off)
     is the grant. A personal source holds it while its owner may open the
     target (``visible_to_user_column_clause``: an administrator reaches every
-    agent), as an integration binding is lent only while the agent's owner
-    sees it (``integration_credentials.drop_orphaned_bindings``): the owner
-    lends what they hold. A company-managed source is edited by
+    agent): the owner lends what they hold. A company-managed source is edited by
     administrators only, so its owner's reach takes nothing from it: it holds
     while the target is company-managed too, the rule
     ``validate_company_managed_bindings`` applies when the handover is
