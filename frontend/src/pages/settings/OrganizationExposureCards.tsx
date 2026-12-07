@@ -110,8 +110,17 @@ export const RECOMMENDED_POLICY: PrioritizationPolicy = {
 const DEFAULT_VULNERABILITY_SEVERITY_MIN = "high";
 const DEFAULT_DEV_DEPENDENCY = "watchlist";
 const ANY_SEVERITY = "any";
-/** The choices of the vulnerability severity minimum (#4125). @i18n-keys */
-const SEVERITY_MIN_LABEL = { any: "No severity minimum", low: "Low", medium: "Medium", high: "High", critical: "Critical" } as const;
+/**
+ * The choices of the vulnerability severity minimum (#4125), with the severity keys: the bare
+ * "Medium" key means a duration in fr/es/ja (UX r1 B1). @i18n-keys
+ */
+const SEVERITY_MIN_LABEL = {
+  any: "No severity minimum",
+  low: "Low (severity)",
+  medium: "Medium (severity)",
+  high: "High (severity)",
+  critical: "Critical (severity)",
+} as const;
 const SEVERITY_MIN_LABELS: Record<string, string> = SEVERITY_MIN_LABEL;
 /** The choices of the development dependency rule (#4125). @i18n-keys */
 const DEV_DEPENDENCY_LABEL = { watchlist: "Watchlist unless known exploited or critical", case: "Weighed as any dependency" } as const;

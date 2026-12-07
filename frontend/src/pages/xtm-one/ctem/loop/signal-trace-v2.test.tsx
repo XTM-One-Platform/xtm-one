@@ -16,7 +16,7 @@ import { MemoryRouter } from "react-router-dom";
 import type { CtemSignal } from "@/hooks/api/useCtemSignalsApi";
 import { api } from "@/lib/api";
 import { renderWithProviders } from "@/testing/providers";
-import { decisionInputs } from "./DecisionReason";
+import { decisionInputs, decisionSentence } from "./DecisionReason";
 import { SignalTraceBody } from "./SignalLoopTrace";
 
 vi.mock("@/lib/api", async (importOriginal) => ({
@@ -213,9 +213,19 @@ describe("loop trace v2 (#1979)", () => {
     expect(steps[0]).toHaveTextContent("Runtime");
     expect(steps[0]).not.toHaveTextContent("≥");
     expect(steps[1]).toHaveTextContent("Vulnerability severity minimum");
-    expect(steps[1]).toHaveTextContent("Low < High");
+    // The test provider draws catalog ids: the severity keys (UX r1 B1), "Low" / "High" in the en catalog.
+    expect(steps[1]).toHaveTextContent("Low (severity) < High (severity)");
     expect(steps[1]).not.toHaveTextContent("vulnerability_severity_min");
-    expect(within(funnel).getByTestId("ctem-policy-funnel-outcome")).toHaveTextContent("Severity Low below the policy minimum High");
+    expect(within(funnel).getByTestId("ctem-policy-funnel-outcome")).toHaveTextContent("Severity Low (severity) below the policy minimum High (severity)");
+  });
+
+  it("translates a vulnerability severity with the severity keys, never the duration sense of Medium (#4125 UX r1 B1)", () => {
+    const fr: Record<string, string> = { Medium: "Moyen terme", Low: "Faible", "Low (severity)": "Faible", "Medium (severity)": "Moyenne" };
+    const tFr = (id: string, values?: Record<string, string | number>) => t(fr[id] ?? id, values);
+    const decision = { outcome: "watchlist", reason_code: "below_severity_floor", reason_params: { severity: "low", minimum: "medium" } };
+    const sentence = decisionSentence(decision as CtemSignal["decision"], tFr);
+    expect(sentence).toContain("Moyenne");
+    expect(sentence).not.toContain("Moyen terme");
   });
 
   it("names a development dependency held on the watchlist (#4125)", async () => {

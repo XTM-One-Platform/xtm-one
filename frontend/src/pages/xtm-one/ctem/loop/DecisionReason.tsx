@@ -125,6 +125,28 @@ export function lookupRetry(decision: CtemDecisionRecord | null | undefined): "s
 const LEVEL_LABEL: Record<string, string> = { low: "Low", medium: "Medium", high: "High", critical: "Critical" };
 const LEVEL_PARAMS = new Set(["criticality", "threshold", "minimum", "confidence", "severity"]);
 
+/**
+ * #4125 UX r1 B1: a vulnerability severity in words, with the severity keys. The bare "Medium"
+ * key means a duration in fr/es/ja ("Moyen terme"), so a severity never goes through LEVEL_LABEL. @i18n-keys
+ */
+const SEVERITY_LEVEL_LABEL = {
+  low: "Low (severity)",
+  medium: "Medium (severity)",
+  high: "High (severity)",
+  critical: "Critical (severity)",
+} as const;
+const SEVERITY_LEVEL_LABELS: Readonly<Record<string, string>> = SEVERITY_LEVEL_LABEL;
+/** The reason codes whose `severity` and `minimum` params are vulnerability severities. */
+const SEVERITY_REASONS = new Set(["below_severity_floor"]);
+/** The policy rules whose value and threshold are vulnerability severities. */
+export const SEVERITY_RULES = new Set(["vulnerability_severity_min"]);
+
+/** A vulnerability severity in words; anything else goes through levelLabel. */
+export function severityLevelLabel(value: unknown, t_i18n: Translate): string | number {
+  if (typeof value === "string" && SEVERITY_LEVEL_LABELS[value]) return t_i18n(SEVERITY_LEVEL_LABELS[value]);
+  return levelLabel(value, t_i18n);
+}
+
 /** #4125: the dependency scopes the dev_dependency check records (`value`, `threshold`), in words. @i18n-keys */
 const DEPENDENCY_SCOPE_LABEL = { development: "Development", dev: "Development", test: "Test scope", runtime: "Runtime" } as const;
 const DEPENDENCY_SCOPE_LABELS: Readonly<Record<string, string>> = DEPENDENCY_SCOPE_LABEL;
@@ -221,8 +243,10 @@ function sentenceParams(
   formatDay: (iso: string) => string,
 ): Record<string, string | number> {
   const params: Record<string, string | number> = {};
+  const severityReason = SEVERITY_REASONS.has(decision.reason_code ?? "");
   for (const [key, value] of Object.entries(decision.reason_params ?? {})) {
-    if (LEVEL_PARAMS.has(key)) params[key] = levelLabel(value, t_i18n);
+    if (severityReason && (key === "severity" || key === "minimum")) params[key] = severityLevelLabel(value, t_i18n);
+    else if (LEVEL_PARAMS.has(key)) params[key] = levelLabel(value, t_i18n);
     else if (key === "kind" && EXCLUSION_KIND_LABELS[String(value)]) params[key] = t_i18n(EXCLUSION_KIND_LABELS[String(value)]);
     else if (key === "until" && typeof value === "string" && value) params[key] = formatDay(value);
     else params[key] = value;
