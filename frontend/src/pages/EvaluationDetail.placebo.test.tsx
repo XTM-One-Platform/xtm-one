@@ -8,6 +8,7 @@ import userEvent from "@testing-library/user-event";
 
 import { api } from "@/lib/api";
 import { renderWithProviders } from "@/testing/providers";
+import { launchPageOf } from "@/testing/evaluation-launches";
 import type { EvaluationRun } from "@/types";
 import EvaluationDetail, { OverviewTab } from "./EvaluationDetail";
 
@@ -119,6 +120,7 @@ function answer(runs: EvaluationRun[], evaluation: Record<string, unknown> = {})
   get.mockImplementation(((path: string) => {
     if (path === "/evaluations/e-1") return Promise.resolve({ ...EVALUATION, ...evaluation });
     if (path.startsWith("/evaluations/e-1/runs/count")) return Promise.resolve({ count: runs.length });
+    if (path.startsWith("/evaluations/e-1/launches")) return Promise.resolve(launchPageOf(runs));
     // As the server does: `exclude_comparisons` leaves a comparison's runs out.
     if (path.startsWith("/evaluations/e-1/runs")) {
       return Promise.resolve(path.includes("exclude_comparisons=true") ? runs.filter((r) => !r.placebo_comparison_id) : runs);

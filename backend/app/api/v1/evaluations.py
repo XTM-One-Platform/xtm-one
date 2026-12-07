@@ -86,6 +86,8 @@ from app.api.v1.schemas.evaluation import (
     EvaluationCostSummaryResponse,
     EvaluationDetailResponse,
     EvaluationFamilyConflict,
+    EvaluationLaunchPageResponse,
+    EvaluationLaunchRuns,
     EvaluationPackage,
     EvaluationResponse,
     EvaluationRunCountResponse,
@@ -206,6 +208,7 @@ from app.services.evaluation.launch import (
     name_hidden_subjects,
     plan_launch,
 )
+from app.services.evaluation.launch_key import launch_key_sql
 from app.services.evaluation.metric_package import (
     is_macro_key,
     is_pooled_key,
@@ -6059,7 +6062,81 @@ async def list_runs(
 
     result = await db.execute(query)
     runs = list(result.scalars().all())
+    return await _run_list_responses(db, runs, metric_keys=metric_keys, include_cost=include_cost)
 
+
+#: The runs one page of launches may list: a launch is bounded by the launch caps
+#: (``MAX_COMPARISON_EXECUTIONS`` for a comparison), a page of them by this.
+MAX_LAUNCH_PAGE_RUNS = 500
+
+
+@router.get("/{evaluation_id}/launches", response_model=EvaluationLaunchPageResponse)
+async def list_launches(
+    evaluation_id: str,
+    limit: int = Query(10, ge=1, le=50),
+    offset: int = Query(0, ge=0),
+    metric_keys: Annotated[list[str] | None, Query(max_length=MAX_RUN_LIST_METRIC_KEYS)] = None,
+    include_cost: Annotated[bool, Query()] = False,
+    user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """The Activity tab's cards: a page of launches (``launch_key``), newest first by
+    their latest run, each with every one of its runs, so a launch is never cut
+    across pages. ``limit`` and ``offset`` count launches; ``metric_keys`` and
+    ``include_cost`` are :func:`list_runs`'."""
+    user_group_ids = await get_user_group_ids(db, user.id)
+    await _get_user_evaluation(
+        db, user.id, evaluation_id, user_group_ids, is_admin=user.is_admin
+    )
+    eid = parse_path_id(evaluation_id, not_found_detail="Evaluation not found")
+    key = launch_key_sql()
+    in_evaluation = EvaluationRun.evaluation_id == eid
+    total = (await db.execute(select(func.count(func.distinct(key))).where(in_evaluation))).scalar_one()
+    latest = func.max(EvaluationRun.created_at)
+    keys = list(
+        (
+            await db.execute(
+                select(key)
+                .where(in_evaluation)
+                .group_by(key)
+                .order_by(latest.desc(), key.desc())
+                .limit(limit)
+                .offset(offset)
+            )
+        ).scalars()
+    )
+    if not keys:
+        return EvaluationLaunchPageResponse(launches=[], total=total)
+    rows = (
+        await db.execute(
+            select(EvaluationRun, key)
+            .where(in_evaluation, key.in_(keys))
+            .order_by(EvaluationRun.created_at.desc(), EvaluationRun.id.desc())
+            .limit(MAX_LAUNCH_PAGE_RUNS + 1)
+        )
+    ).all()
+    truncated = len(rows) > MAX_LAUNCH_PAGE_RUNS
+    rows = rows[:MAX_LAUNCH_PAGE_RUNS]
+    runs = [run for run, _key in rows]
+    responses = await _run_list_responses(db, runs, metric_keys=metric_keys, include_cost=include_cost)
+    by_key: dict[str, list[dict]] = {k: [] for k in keys}
+    for (_run, run_key), response in zip(rows, responses, strict=True):
+        by_key[run_key].append(response)
+    return EvaluationLaunchPageResponse(
+        launches=[EvaluationLaunchRuns(key=k, runs=by_key[k]) for k in keys if by_key[k]],
+        total=total,
+        truncated=truncated,
+    )
+
+
+async def _run_list_responses(
+    db: AsyncSession,
+    runs: list[EvaluationRun],
+    *,
+    metric_keys: list[str] | None,
+    include_cost: bool,
+) -> list[dict]:
+    """The run list's rows: each run's response with its quality figures and cost."""
     # Replayability for the whole page in 3 queries (one per snapshot type),
     # not ``resolve_run_snapshot_overrides`` per run (N+1 at 100 per page).
     from app.services.evaluation_engine import batch_compute_run_replayability

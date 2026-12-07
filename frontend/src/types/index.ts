@@ -8824,6 +8824,22 @@ export interface EvaluationRun {
   launch_id?: string | null;
 }
 
+/** One launch of an evaluation and its runs, newest first (`GET /evaluations/{id}/launches`). */
+interface EvaluationLaunch {
+  /** The backend's `launch_key`: `launch:`, `comparison:` or `minute:` (runs stored before launches). */
+  key: string;
+  runs: EvaluationRun[];
+}
+
+/** A page of the Activity tab's launches, newest first by their latest run. */
+export interface EvaluationLaunchPage {
+  launches: EvaluationLaunch[];
+  /** The evaluation's launches, every page together. */
+  total: number;
+  /** The page reached its run bound: its last launch lists only its newest runs. */
+  truncated: boolean;
+}
+
 /** One step of the legacy per-result execution timeline (`execution_details.traces`). */
 export interface EvaluationExecutionTrace {
   // `judge_skipped`: the judge did not run on the entry (judge off, or an anomaly).

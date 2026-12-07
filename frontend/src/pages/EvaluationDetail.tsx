@@ -23,6 +23,7 @@ import {
   useEvaluationChart,
   useEvaluationMetricCatalog,
   useFamilyMetricCatalog,
+  useEvaluationLaunches,
   useEvaluationRuns,
   useEvaluationRunsCount,
   useTriggerEvaluation,
@@ -137,7 +138,6 @@ import { headlineTip } from "@/components/evaluation/headline-tip";
 import { cn, formatShortDate, formatModelLabel, formatShortDateTime } from "@/lib/utils";
 import { withBasePath } from "@/lib/base-path";
 import { evaluationSubjectKey, evaluationSubjectPath } from "@/lib/evaluation-subject";
-import { launchKey } from "@/lib/evaluation-leaderboard";
 import { FIELD_FOCUS_RING } from "@/lib/field-focus-ring";
 import { exactCost, formatCost } from "@/lib/trace-utils";
 import { MaskedCost } from "@/components/ui/masked-cost";
@@ -1004,7 +1004,8 @@ export function OverviewTab({ evaluationId }: { evaluationId: string }) {
 // Activity Tab
 // ---------------------------------------------------------------------------
 
-const ACTIVITY_PAGE_SIZE = 20;
+/** Launches per Activity page: a page holds whole launches, never part of one. */
+const ACTIVITY_LAUNCHES_PER_PAGE = 10;
 
 /** Turn a `rescore-from-runs` machine error code into a translated reason. */
 function describeRescoreError(
@@ -1161,18 +1162,6 @@ function ActivityTab({
   const { data: totalRuns = 0 } = useEvaluationRunsCount(evaluationId, {
     refetchInterval: REFETCH_INTERVAL_FAST,
   });
-  const totalPages = Math.max(1, Math.ceil(totalRuns / ACTIVITY_PAGE_SIZE));
-  // Clamp the page before it drives the runs query, so a shrunk total (e.g. after
-  // a delete) never renders an out-of-range page or fetches an invalid offset.
-  // ``totalPages`` is always >= 1, so deleting every run returns to page 0.
-  const clampedPage = Math.min(page, totalPages - 1);
-  // Sync the persisted page state to the clamped value (effects cannot run during
-  // render); the UI already uses ``clampedPage``, so there is no invalid frame.
-  React.useEffect(() => {
-    if (page !== clampedPage) {
-      setPage(clampedPage);
-    }
-  }, [page, clampedPage]);
   // The score columns: the ones picked for the evaluation, the same for everyone who
   // opens it, else the family's lead metrics (STIX: Bundle, Entity and Relationship F1).
   // Both the catalogue and the choice follow the evaluation's current family, which can be
@@ -1193,10 +1182,12 @@ function ActivityTab({
         : derivedMetricNote(column.key)
           ? t_i18n(column.label ?? column.key)
           : metricDisplayName(column.key, t_i18n, column.label);
-  const { data: runs = [] } = useEvaluationRuns(
+  // A page holds whole launches, each with every one of its runs: a card's status,
+  // progress and batch actions always cover its whole launch.
+  const { data: launchPage } = useEvaluationLaunches(
     evaluationId,
-    ACTIVITY_PAGE_SIZE,
-    clampedPage * ACTIVITY_PAGE_SIZE,
+    ACTIVITY_LAUNCHES_PER_PAGE,
+    page * ACTIVITY_LAUNCHES_PER_PAGE,
     // Asked from the pick itself, not the catalogue, so the runs are read once.
     {
       refetchInterval: REFETCH_INTERVAL_FAST,
@@ -1204,6 +1195,18 @@ function ActivityTab({
       includeCost: chosenColumns.includes(COST_COLUMN),
     },
   );
+  // Pages count launches; the total chip counts runs. ``totalPages`` is always >= 1,
+  // so a shrunk total (a delete) clamps the page back, and deleting every run returns
+  // to page 0; the page state follows in an effect (none can run during render).
+  const totalPages = Math.max(1, Math.ceil((launchPage?.total ?? 0) / ACTIVITY_LAUNCHES_PER_PAGE));
+  const clampedPage = launchPage ? Math.min(page, totalPages - 1) : page;
+  React.useEffect(() => {
+    if (page !== clampedPage) {
+      setPage(clampedPage);
+    }
+  }, [page, clampedPage]);
+  const launches = launchPage?.launches ?? [];
+  const runs = launches.flatMap((launch) => launch.runs);
   const cancelRun = useCancelEvaluationRun();
   const resumeRuns = useResumeEvaluationRuns();
   const deleteRun = useDeleteEvaluationRun();
@@ -1370,17 +1373,13 @@ function ActivityTab({
     );
   }
 
-  // Group runs by the launch that created them (`launchKey`).
-  const batches: { key: string; trigger_reason: string; time: string; runs: typeof runs }[] = [];
-  const batchMap = new Map<string, typeof runs>();
-  for (const run of runs) {
-    const batchKey = launchKey(run);
-    if (!batchMap.has(batchKey)) batchMap.set(batchKey, []);
-    batchMap.get(batchKey)!.push(run);
-  }
-  for (const [key, batchRuns] of batchMap) {
-    batches.push({ key, trigger_reason: batchRuns[0].trigger_reason, time: batchRuns[0].created_at, runs: batchRuns });
-  }
+  // One card per launch, as the server grouped them (`launch_key`), newest first.
+  const batches = launches.map((launch) => ({
+    key: launch.key,
+    trigger_reason: launch.runs[0].trigger_reason,
+    time: launch.runs[0].created_at,
+    runs: launch.runs,
+  }));
 
   return (
     <div className="space-y-4">
@@ -1893,10 +1892,15 @@ function ActivityTab({
       })}
 
       {/* Pagination — bottom */}
+      {launchPage?.truncated && (
+        <p className="content-compact text-default-secondary">
+          {t_i18n("The last launch on this page lists only its newest runs.")}
+        </p>
+      )}
       <Pagination
         page={clampedPage}
-        pageSize={ACTIVITY_PAGE_SIZE}
-        total={totalRuns}
+        pageSize={ACTIVITY_LAUNCHES_PER_PAGE}
+        total={launchPage?.total ?? 0}
         onChange={setPage}
       />
       {ConfirmEl}
