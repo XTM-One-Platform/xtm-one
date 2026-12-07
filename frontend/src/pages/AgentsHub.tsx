@@ -39,6 +39,7 @@ import { useAgents } from "@/hooks/api/useAgentApi";
 import { useFleets } from "@/hooks/api/useFleetApi";
 import { useIntents } from "@/hooks/api/useIntentApi";
 import { useAiActionDisabled } from "@/hooks/useAiDisabled";
+import { useCapability } from "@/hooks/useAuth";
 import { useToolAgents } from "@/hooks/useToolAgents";
 import { useFormatter } from "@/i18n";
 import { primeChatDraft } from "@/lib/chat-launch";
@@ -66,12 +67,16 @@ export default function AgentsHub() {
     navigate("/chat");
   };
 
+  // A card offers no create action its reader's roles lack (#4093); the server refuses it anyway.
+  const mayCreateAgents = useCapability("agents.create");
+  const mayCreateFleets = useCapability("fleets.create");
+
   const agentsLocked = group?.children.find((child) => child.to === "/agents")?.locked;
   const agentsLockReason = group?.children.find((child) => child.to === "/agents")?.lockReason;
 
   const resources = hubCards(group, {
     "/agents": {
-      createTo: "/agents/new",
+      createTo: mayCreateAgents ? "/agents/new" : undefined,
       gatedCreate: true,
       description: "The assistants that answer, act and hand work to each other.",
       unit: ["agent", "agents"],
@@ -85,10 +90,12 @@ export default function AgentsHub() {
       items: fleets.data,
       isLoading: fleets.isLoading,
       detailTo: (item) => `/fleets/${item.id}`,
-      createMenu: [
-        { label: "Create with a prompt", onSelect: startFleetPrompt, disabled: aiOff || creators.resolving || creators.none },
-        { label: "New fleet", onSelect: () => setFleetDialog(true) },
-      ],
+      createMenu: mayCreateFleets
+        ? [
+            { label: "Create with a prompt", onSelect: startFleetPrompt, disabled: aiOff || creators.resolving || creators.none },
+            { label: "New fleet", onSelect: () => setFleetDialog(true) },
+          ]
+        : undefined,
     },
     "/flows": {
       description: "Who hands work to whom, on the agent-to-agent map, with its schedule.",
@@ -110,14 +117,19 @@ export default function AgentsHub() {
       <ResourceHub
         title="Orchestration"
         description="Your agents, the fleets they form and the flows they follow."
-        feature={{
-          to: "/agents/new",
-          icon: "sparkle",
-          label: "Create an agent",
-          description: "Start from a template or a blank persona, then bind knowledge, tools and assignments.",
-          gated: true,
-          ...(agentsLocked ? { locked: true, lockReason: agentsLockReason } : {}),
-        }}
+        feature={
+          // No create banner for a reader whose roles lack agents.create (#4093): the grid starts at once.
+          mayCreateAgents
+            ? {
+                to: "/agents/new",
+                icon: "sparkle",
+                label: "Create an agent",
+                description: "Start from a template or a blank persona, then bind knowledge, tools and assignments.",
+                gated: true,
+                ...(agentsLocked ? { locked: true, lockReason: agentsLockReason } : {}),
+              }
+            : undefined
+        }
         resources={resources}
       />
       <NewFleetDialog open={fleetDialog} onOpenChange={setFleetDialog} />

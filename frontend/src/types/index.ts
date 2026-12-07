@@ -79,6 +79,9 @@ export interface User {
    *  every signal and case and answers their gates, `view` reads them only; null = own
    *  signals only. Read it through `ctemMayDecide()`. */
   ctem_access?: "admin" | "decide" | "view" | null;
+  /** What the person may create (#4093): their groups' roles, else the platform default role.
+   *  Read it through `hasCapability()` / `useCapability()`; the server enforces it. */
+  capabilities?: string[];
   // CTEM command center (XTM One home) per-user preferences.
   ctem_vertical: CtemVertical;
   ctem_splash_seen: boolean;
@@ -7828,6 +7831,24 @@ export type GroupKind = "org_unit" | "access" | "distribution" | "auto";
 export type GroupCtemAccess = "view" | "decide";
 
 export type GroupDetail = Group;
+
+/** A role (#4093): capabilities the members of its groups get. `GET /roles`, administrators only. */
+export interface Role {
+  id: string;
+  name: string;
+  description: string | null;
+  capabilities: string[];
+  /** `administrator` or `default` for the built-in roles, else null. */
+  builtin_key: string | null;
+  /** The role of every person in no group with a role. */
+  platform_default: boolean;
+  group_ids: string[];
+}
+
+export interface RolesList {
+  roles: Role[];
+  capabilities: { name: string; description: string }[];
+}
 
 // Departments: the org units LLM analytics roll usage up to
 export type DepartmentSource = "directory" | "groups";
