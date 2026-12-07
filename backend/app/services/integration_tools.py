@@ -1826,6 +1826,12 @@ class _SafeIntegrationExecutor(CallableToolExecutor):
     for anything that slips through.
     """
 
+    def __init__(self) -> None:
+        super().__init__()
+        #: Integration ids whose token the platform re-mints (platform-managed):
+        #: the run's auth guard retries their 401 once with a forced re-mint (#4165).
+        self.remintable: set[str] = set()
+
     async def execute_tool(self, call: ToolCall) -> ToolResult:
         handler = self._handlers.get(call.name)
         if handler is None:
@@ -7121,6 +7127,7 @@ async def _build_integration_tools_inner(
                     refresh_fn = _make_platform_jwt_refresh_fn(
                         integration_id, context.get("user_id")
                     )
+                    executor.remintable.add(str(integration_id))
                 else:
                     # Keyed by the holder: a person's refresh refreshes their
                     # own credential.
