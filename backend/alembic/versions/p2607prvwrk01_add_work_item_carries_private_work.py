@@ -6,11 +6,12 @@ memory (a conversation, a run or a flow run in a person's lane), and never
 cleared: the inbox run, CI re-trigger and flow run the item starts then keep
 a person's lane. A boolean with a constant default: ``ADD COLUMN`` is
 metadata-only. The backfill marks the items filed from a conversation, the
-origin the column can read without the run it names. It runs in bounded
-batches, each committed on its own (``autocommit_block``), so no transaction
-holds more than ``_BATCH_SIZE`` row locks; ``lock_timeout`` bounds each
-batch's wait. Idempotent: a marked item no longer matches, so an interrupted
-run resumes and a re-run is a no-op. Fresh installs run ``create_all`` +
+origin the column can read without the run it names. It walks the primary
+key in bounded batches (the next ``_BATCH_SIZE`` ids after the last batch's),
+each committed on its own (``autocommit_block``), so the table is read once
+and no transaction holds more than ``_BATCH_SIZE`` row locks;
+``lock_timeout`` bounds each batch's wait. Idempotent: a marked item no
+longer matches, so an interrupted run resumes and a re-run is a no-op. Fresh installs run ``create_all`` +
 ``stamp head``: the body never executes there and nothing is to backfill.
 
 Revision ID: p2607prvwrk01
@@ -63,20 +64,30 @@ def backfill_in_batches(conn, batch_size: int = _BATCH_SIZE) -> int:
     previous = conn.execute(sa.text("SELECT current_setting('lock_timeout')")).scalar()
     conn.execute(sa.text("SELECT set_config('lock_timeout', :t, false)"), {"t": DEFAULT_LOCK_TIMEOUT})
     total = 0
+    after = None
     try:
         while True:
+            # The last id of the next batch, read on the primary key alone.
+            upper = conn.execute(
+                sa.text(
+                    "SELECT id FROM (SELECT id FROM work_items "
+                    "WHERE (CAST(:after AS uuid) IS NULL OR id > CAST(:after AS uuid)) "
+                    "ORDER BY id LIMIT :n) AS batch ORDER BY id DESC LIMIT 1"
+                ),
+                {"after": after, "n": batch_size},
+            ).scalar()
+            if upper is None:
+                return total
             result = conn.execute(
                 sa.text(
                     "UPDATE work_items SET carries_private_work = TRUE "
-                    "WHERE id IN (SELECT id FROM work_items "
-                    "WHERE conversation_id IS NOT NULL AND carries_private_work IS FALSE "
-                    "ORDER BY id LIMIT :n)"
+                    "WHERE (CAST(:after AS uuid) IS NULL OR id > CAST(:after AS uuid)) AND id <= :upper "
+                    "AND conversation_id IS NOT NULL AND carries_private_work IS FALSE"
                 ),
-                {"n": batch_size},
+                {"after": after, "upper": upper},
             )
-            if not result.rowcount:
-                return total
             total += result.rowcount
+            after = upper
     finally:
         conn.execute(sa.text("SELECT set_config('lock_timeout', :t, false)"), {"t": previous})
 
