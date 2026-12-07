@@ -52,6 +52,8 @@ export interface AssetSoftware {
 }
 
 export interface AssetSourceRecord {
+  /** The asset record a row write addresses (#1543); absent on an older API. */
+  id?: string;
   source: string;
   external_id: string;
   identifiers: Record<string, unknown>;
@@ -568,16 +570,37 @@ export function useCreateAssetRecord() {
 }
 
 /**
- * Change records one PATCH each (`PATCH /assets/records/{id}`): one row in, one row out. A refused row (a field its
- * sync sends, a stale version) is reported, the others are written.
+ * Change records: one row is one PATCH (`PATCH /assets/records/{id}`), several rows one write
+ * (`POST /assets/bulk-update`, #4129: one lock and one cluster refresh, not one per row). A refused row (a field its
+ * sync sends, a stale version) is reported, the others are written. The open asset pages show the new text fields at
+ * once (an owner, an environment) and read the server's answer once it lands.
  */
 export function useUpdateAssetRecords() {
   const qc = useQueryClient();
-  return useMutation<RowsOutcome, Error, { ids: string[]; patch: RowPatch }>({
+  return useMutation<RowsOutcome, Error, { ids: string[]; patch: RowPatch }, { details: [readonly unknown[], CanonicalAssetDetail | undefined][] }>({
     mutationFn: async ({ ids, patch }) => {
-      const settled = await Promise.allSettled(ids.map((id) => api.patch(`/organization-context/assets/records/${id}`, patch)));
-      return outcome(ids, settled);
+      if (ids.length === 1) {
+        const settled = await Promise.allSettled([api.patch(`/organization-context/assets/records/${ids[0]}`, patch)]);
+        return outcome(ids, settled);
+      }
+      const answer = await api.post<{ written: number; refused: { id: string; reason: string }[] }>("/organization-context/assets/bulk-update", { ids, patch });
+      return { written: answer.written, refused: answer.refused };
     },
+    onMutate: async ({ ids, patch }) => {
+      const detailKey = [...KEY, "detail"];
+      await qc.cancelQueries({ queryKey: detailKey });
+      const details = qc.getQueriesData<CanonicalAssetDetail>({ queryKey: detailKey });
+      const touched = new Set(ids);
+      const text = Object.entries(patch).filter((entry): entry is [string, string] => typeof entry[1] === "string");
+      qc.setQueriesData<CanonicalAssetDetail>({ queryKey: detailKey }, (asset) => {
+        if (!asset || !asset.records.some((r) => r.id && touched.has(r.id))) return asset;
+        const fields = { ...(asset.fields ?? {}) };
+        for (const [name, value] of text) fields[name] = { ...(fields[name] ?? {}), value, source: "manual" };
+        return { ...asset, fields };
+      });
+      return { details };
+    },
+    onError: (_error, _vars, context) => context?.details.forEach(([key, asset]) => qc.setQueryData(key, asset)),
     onSettled: () => invalidateAssets(qc),
   });
 }
