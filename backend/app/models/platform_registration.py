@@ -49,7 +49,7 @@ class PlatformRegistration(Base):
     # on each heartbeat. ``platform_version`` stays the last heartbeat's; this map is
     # what says the module runs two builds at once (xtm-one #4164). ``NULL`` = no
     # heartbeat recorded since the column exists.
-    live_versions: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    live_versions: Mapped[dict[str, dict[str, str]] | None] = mapped_column(JSONB, nullable=True)
 
     contract: Mapped[str] = mapped_column(String(10), nullable=False, default="CE")
     license_type: Mapped[str | None] = mapped_column(String(50), nullable=True)

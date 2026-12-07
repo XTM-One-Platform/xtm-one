@@ -30,9 +30,9 @@ B = "7.261207.0-dev.bbbbbbb"
 BEAT = timedelta(minutes=5)
 
 
-def _alternate(beats: int) -> tuple[dict, list[tuple[str | None, str]]]:
+def _alternate(beats: int) -> tuple[dict[str, dict[str, str]], list[tuple[str | None, str]]]:
     """Heartbeats alternating A and B every 5 minutes; the map and each (compared, sent) pair."""
-    stored: dict | None = None
+    stored: dict[str, dict[str, str]] | None = None
     previous: str | None = None
     pairs: list[tuple[str | None, str]] = []
     for index in range(beats):
@@ -109,7 +109,7 @@ def test_a_first_registration_and_an_unchanged_version_compare_as_before() -> No
 
 
 def test_the_map_stays_bounded() -> None:
-    stored: dict | None = None
+    stored: dict[str, dict[str, str]] | None = None
     for index in range(40):
         stored = record_live_version(stored, A, T0 + timedelta(seconds=index), instance=f"pod-{index}")
     assert stored is not None and len(stored) == 20
