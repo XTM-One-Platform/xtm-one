@@ -254,7 +254,7 @@ async def test_the_pass_starts_each_provider_once_its_slot_is_free(monkeypatch: 
     monkeypatch.setattr(ctem_crypto_sync, "source_off", _on)
     monkeypatch.setattr(ctem_crypto_sync, "_run", _run)
     assert await ctem_crypto_sync.scheduled_pass() == ["wiz"]
-    assert slots == ["wiz", "crowdstrike", "cloudflare"]
+    assert slots == ["wiz", "crowdstrike", "cloudflare", "openaev"]
 
 
 async def test_the_pass_never_runs_on_copilot(monkeypatch: pytest.MonkeyPatch) -> None:
