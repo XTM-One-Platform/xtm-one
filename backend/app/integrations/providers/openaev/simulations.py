@@ -55,7 +55,9 @@ from ._common import (
     _simulation_state_lines,
     _with_scope_hint,
     aev_ui_url,
+    destructive_without_cleanup,
     json_answer,
+    read_contract_payload,
     simulation_results_answer,
     tool_client,
 )
@@ -223,6 +225,46 @@ def register(
                 platforms = []
             cache[contract_id] = [str(p) for p in platforms if p] if isinstance(platforms, list) else None
         return cache[contract_id]
+
+    async def _get_json(path: str, action: str) -> tuple[Any, str | None]:
+        resp, err = await _api(base_url, headers, "get", path, action)
+        if err or resp is None:
+            return None, err or "no response"
+        return resp.json(), None
+
+    async def _destructive_inject_errors(scenario_id: str) -> list[str]:
+        """ERROR lines for the enabled injects whose payload is destructive with no
+        cleanup (xtm-one #4108), so the launch approval sees them first."""
+        rows_json, err = await _get_json(f"/api/scenarios/{scenario_id}/injects", "list scenario injects")
+        if err:
+            return [f"Cleanup check not run: the scenario's injects could not be read ({err})."]
+        errors: list[str] = []
+        unread: list[str] = []
+        payloads: dict[str, dict[str, Any] | None] = {}
+        for row in _scenario_inject_rows(rows_json):
+            if row.get("inject_enabled") is False:
+                continue
+            raw = row.get("inject_injector_contract")
+            contract_id = _contract_ref(raw)
+            if not contract_id:
+                continue
+            if contract_id not in payloads:
+                payloads[contract_id], _ = await read_contract_payload(_get_json, contract_id, raw)
+            payload = payloads[contract_id]
+            label = f"{row['inject_id']} ({row.get('inject_title') or 'untitled'})"
+            if payload is None:
+                unread.append(label)
+                continue
+            markers = destructive_without_cleanup(payload)
+            if markers:
+                errors.append(
+                    f"ERROR destructive_without_cleanup: inject {label} is enabled and its payload runs "
+                    f"{', '.join(markers)} with no cleanup command; every run leaves that change on the targets. "
+                    "Disable it or give its payload a cleanup command before any launch."
+                )
+        if unread:
+            errors.append("Cleanup not checked (payload not read) for: " + ", ".join(unread) + ".")
+        return errors
 
     async def _sample_plan(
         scenario_id: str, asset_ids: list[str], inject_ids: list[str]
@@ -717,7 +759,10 @@ def register(
             )
             if err:
                 return err
-            return f"Scenario {scenario_id} healthchecks:\n{json_answer(resp.json(), 2000)}"
+            checks = resp.json() if resp is not None else None
+            answer = f"Scenario {scenario_id} healthchecks:\n{json_answer(checks, 2000)}"
+            cleanup_lines = await _destructive_inject_errors(scenario_id)
+            return "\n".join([answer, *cleanup_lines])
 
         if action in ("add_teams", "remove_teams"):
             # `team_ids=[]` is meaningful for add_teams (maps to /teams/replace,

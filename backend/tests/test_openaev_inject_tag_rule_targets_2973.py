@@ -79,6 +79,13 @@ class _OpenAEV:
         return _Resp(self.stored), None
 
 
+def _inject_reads_and_writes(api: _OpenAEV) -> list[str]:
+    """The inject reads and updates, without the contract read of the cleanup check (#4108)."""
+    return [
+        c["method"] for c in api.calls if c["method"] in ("get", "put") and "/api/injector_contracts/" not in c["url"]
+    ]
+
+
 async def _add(monkeypatch: pytest.MonkeyPatch, api: _OpenAEV, **extra: Any) -> str:
     from app.integrations.providers.openaev import core
 
@@ -112,7 +119,7 @@ async def test_tag_rule_groups_are_removed_and_read_back(monkeypatch: pytest.Mon
 async def test_keep_tag_rule_targets_writes_nothing_and_flags_them(monkeypatch: pytest.MonkeyPatch) -> None:
     api = _OpenAEV([B, C, D])
     content = await _add(monkeypatch, api, asset_group_ids=[A], keep_tag_rule_targets=True)
-    assert [c["method"] for c in api.calls if c["method"] in ("get", "put")] == []
+    assert _inject_reads_and_writes(api) == []
     assert "Targets stored: 4 asset group(s)" in content
     assert f"Added by OpenAEV beyond those asked (tag rules of the scenario's tags): {B}, {C}, {D}." in content
 
@@ -120,7 +127,7 @@ async def test_keep_tag_rule_targets_writes_nothing_and_flags_them(monkeypatch: 
 async def test_no_asked_groups_keeps_the_behaviour(monkeypatch: pytest.MonkeyPatch) -> None:
     api = _OpenAEV([B, C])
     content = await _add(monkeypatch, api)
-    assert [c["method"] for c in api.calls if c["method"] in ("get", "put")] == []
+    assert _inject_reads_and_writes(api) == []
     assert "Targets stored: 2 asset group(s)" in content
     assert "Added by OpenAEV" not in content
 
