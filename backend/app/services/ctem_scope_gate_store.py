@@ -743,12 +743,23 @@ async def _with_cve_fixes(
 
 
 def _needs_scores(profile: Any, facts: gate.SignalFacts) -> list[str]:
-    """#2631: the CVEs whose scores OpenCTI is read for: a minimum set and a score missing from the evidence."""
+    """#2631: the CVEs whose scores OpenCTI is read for: a score missing from the evidence and a minimum set.
+
+    #4125: on a code flaw or a new vulnerability, the severity floor and the dependency scope check
+    weigh KEV and the CVSS band too, so the scores are read when either is on, score minimum or not.
+    """
     policy = getattr(profile, "prioritization_policy", None)
-    if policy is None or (policy.cvss_min is None and policy.epss_min is None):
+    if policy is None:
+        return []
+    vulnerability = facts.trigger_path in gate.VULNERABILITY_PATHS
+    weighs_flaw = vulnerability and (bool(policy.vulnerability_severity_min) or policy.dev_dependency == "watchlist")
+    if policy.cvss_min is None and policy.epss_min is None and not weighs_flaw:
         return []
     if gate.scores_in_evidence(facts.evidence):
         return []
+    if vulnerability:
+        # #4125: a dependency alert's advisory CVE (``cve_id``) is scored too.
+        return gate.score_cve_ids(facts)
     return gate.signal_cve_ids(facts.subject_ref, facts.subject_label, facts.evidence)
 
 
@@ -764,7 +775,8 @@ async def _with_cve_scores(
 ) -> gate.SignalFacts:
     """*facts* with the CVSS, EPSS and KEV OpenCTI holds on the signal's CVEs (#2631).
 
-    Read only when the policy sets a score minimum and the evidence lacks a score,
+    Read only when the policy sets a score minimum, or weighs a vulnerability's severity or
+    dependency scope (#4125), and the evidence lacks a score,
     with the recorder's own OpenCTI access, once per session, reader and CVE list.
     Never raises. *remote*, *release* and *reuse_failure* as :func:`_with_cve_software`.
     """
