@@ -281,30 +281,33 @@ class _EmptyDB:
         return _Savepoint()
 
 
-def _loop_agent() -> SimpleNamespace:
-    """Agent stub reaching all the way to ``run_agent_loop``."""
+def _loop_agent(**overrides) -> SimpleNamespace:
+    """Agent stub reaching all the way to ``run_agent_loop``; ``overrides`` replace its defaults."""
     return _traced_agent(
-        persona=None,
-        output_schema=None,
-        output_format=None,
-        guardrails=None,
-        prompt_ids=[],
-        skill_ids=[],
-        channel_config=None,
-        integration_bindings=[],
-        handover_agent_ids=[],
-        handover_types=None,
-        writable_knowledge_base_ids=[],
-        builtin_tool_ids=None,
-        integration_template_bindings=None,
-        custom_tool_ids=None,
-        mcp_allowed_tools=None,
-        tool_deny_list=None,
-        max_iterations=None,
-        reasoning_effort=None,
-        config=None,
-        temperature=None,
-        budget_config=None,
+        **{
+            "persona": None,
+            "output_schema": None,
+            "output_format": None,
+            "guardrails": None,
+            "prompt_ids": [],
+            "skill_ids": [],
+            "channel_config": None,
+            "integration_bindings": [],
+            "handover_agent_ids": [],
+            "handover_types": None,
+            "writable_knowledge_base_ids": [],
+            "builtin_tool_ids": None,
+            "integration_template_bindings": None,
+            "custom_tool_ids": None,
+            "mcp_allowed_tools": None,
+            "tool_deny_list": None,
+            "max_iterations": None,
+            "reasoning_effort": None,
+            "config": None,
+            "temperature": None,
+            "budget_config": None,
+            **overrides,
+        }
     )
 
 
@@ -518,7 +521,15 @@ def _generation_span(output_tokens: int) -> dict:
     }
 
 
-async def _run_turn_with_outcome(loop, *, loop_outcome_out: dict | None, trace_ctx: dict | None, **run_kwargs):
+async def _run_turn_with_outcome(
+    loop,
+    *,
+    loop_outcome_out: dict | None,
+    trace_ctx: dict | None,
+    user_id: str = "anon-participant",
+    agent_overrides: dict | None = None,
+    **run_kwargs,
+):
     captured: dict = {}
 
     async def _capturing_loop(**kwargs):
@@ -535,8 +546,8 @@ async def _run_turn_with_outcome(loop, *, loop_outcome_out: dict | None, trace_c
     ):
         text, _ = await agent_chat_mod.run_agent_chat(
             db=_EmptyDB(),  # type: ignore[arg-type]
-            user_id="anon-participant",
-            agent=_loop_agent(),  # type: ignore[arg-type]
+            user_id=user_id,
+            agent=_loop_agent(**(agent_overrides or {})),  # type: ignore[arg-type]
             history=[],
             user_message="hello",
             conversation_id="conv-1",

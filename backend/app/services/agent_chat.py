@@ -720,8 +720,6 @@ async def _load_pipeline_tool_unbound(
         if not provider:
             logger.warning("Pipeline LOAD: no provider in ref, aborting")
             return None
-        import uuid
-
         from sqlalchemy import select as _sel
 
         from app.core.utils import is_valid_uuid
