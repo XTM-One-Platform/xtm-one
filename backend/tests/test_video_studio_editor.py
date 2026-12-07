@@ -57,15 +57,36 @@ def test_the_compositor_plays_media_in_preview_and_frames_in_a_render():
     for hook in (
         "setPlaying(playing)",
         "setMuted(muted)",
-        "for (const s of S.sources) if (!s.active) for (const video of videosOf(s)) if (!video.paused) video.pause();",
+        "if (s.warming && S.playing && now < s.warmUntil) continue;",
+        "for (const video of videosOf(s)) if (!video.paused) video.pause();",
     ):
         assert hook in js
-    # A take built ahead is seeked once to its first frame even when it already stands there, and a take buffered
-    # from its metadata alone is primed too (#3507: a take cut from 0:00 was never seeked, decoded nothing ahead and
-    # held the clock right after Play, E2E player-plays stallEvents picture -1, waits true).
+    # A take built ahead is woken before its scene by playing it muted to one frame, never by a seek (#3507: the
+    # currentTime wake of 58f0990e was itself a write at the boundary and raised the repeated frames).
+    start = js.index("source.wake = () => {")
+    wake = js[start : js.index("source.preroll = ", start)]
+    assert "video.play()" in wake and "requestVideoFrameCallback(settle)" in wake
+    assert "currentTime" not in wake
+    # The last moments before its scene a take is held on its first frame, paused, and played from the boundary by
+    # `drive` (#3507, PLAYER-JITTER repeatAt on 7d7ea9e0: the takes seeked 0.12 s ahead and preplayed cost the scene
+    # left 185 late frames in 24 attempts, the takes held on their first frame 55); seeked to it whatever the warm-up
+    # left (skipped within a tolerance on f63a724f, the takes came on ahead of the clock: backward 5 to 141), never
+    # played ahead of the clock (b27c0f41), never played and paused back (e57de62e).
+    assert "PREPLAY_S" not in js
+    start = js.index("source.preroll = (lead) => {")
+    preroll = js[start : js.index("return source;", start)]
+    assert "if (lead > PREROLL_S) return;" in preroll
+    assert "video.currentTime = first;" in preroll and "off <" not in preroll
+    assert "source.seeked = true;" in preroll and "source.holdAt = null;" in preroll
+    assert "video.play()" not in preroll and "video.pause()" not in preroll
+    assert "source.holdAt ?? first" in js
+    assert "FIRST_FRAME_S" not in js
+    # A take built ahead is seeked once to its first frame even when it already stands there (#3507: a take cut
+    # from 0:00 was never seeked, decoded nothing ahead and came in late on an empty layer).
     start = js.index("source.prime = () => {")
     prime = js[start : js.index("source.want = ", start)]
     assert "!source.seeked ||" in prime and "source.seeked = true;" in prime
+    # ... and a take buffered from its metadata alone (the head of the file) is primed too, not skipped.
     start = js.index("source.want = (turn) => {")
     want = js[start : js.index("source.rest = ", start)]
     assert "if (buffers(video, first, first + PRIME_S)) { source.prime(); return false; }" in want
