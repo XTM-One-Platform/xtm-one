@@ -564,6 +564,32 @@ function jitter(log: JitterLog & { origin: number }, lines: Line[], from: number
   return out;
 }
 
+/** The late frames of the shown videos away from every boundary, outside [b - JITTER_BEFORE_S, b + JITTER_AFTER_S]:
+ * the rate a boundary's `repeated` is read against. Repeats as frequent mid-scene as around the cuts are the runner's
+ * decode or compositing pace, not a boundary defect (#3762, 47795397314: out and in late frames about even, every
+ * boundary jittery whatever the clock and preroll experiment). */
+function midScene(log: JitterLog, lines: Line[], from: number, played: number): { seconds: number; repeated: number; perSecond: number } {
+  const filmAt = filmClock(log);
+  const end = from + played;
+  const starts = lines.map((l) => l.start);
+  const away = (t: number) => t > from + JITTER_AFTER_S && t < end && starts.every((b) => t < b - JITTER_BEFORE_S || t > b + JITTER_AFTER_S);
+  let repeated = 0;
+  const last = new Map<string, JitterFrame>();
+  for (const f of log.frames.filter((x) => x.shown).sort((x, y) => x.at - y.at)) {
+    const prev = last.get(f.el);
+    last.set(f.el, f);
+    if (!prev) continue;
+    const t = filmAt(f.at);
+    if (t === null || !away(t)) continue;
+    if (f.at - prev.at > 2 * FRAME_S * 1000 + 8 && f.at - prev.at < 1000) repeated += 1;
+  }
+  // Film seconds away from the boundaries, on a 10 ms grid.
+  let steps = 0;
+  for (let t = from; t < end; t += 0.01) if (away(t)) steps += 1;
+  const seconds = Math.round(steps) / 100;
+  return { seconds, repeated, perSecond: seconds > 0 ? Math.round((repeated / seconds) * 100) / 100 : 0 };
+}
+
 /** A frame of the page as the compositor presented it (CDP screencast): its absolute time (ms) and JPEG. */
 interface StageShot {
   at: number;
@@ -1020,6 +1046,11 @@ for (const network of ['unthrottled', 'fast-4g'] as const) {
         repeated: sum('repeated'),
         repeatedClock: sum('repeatedClock'),
         repeatedBy: byPart('repeatedBy'),
+        // The same late frames per second inside the boundary windows, and away from them (`midScene`).
+        repeatedPerSecond: boundaries.length
+          ? Math.round((sum('repeated') / (boundaries.length * (JITTER_BEFORE_S + JITTER_AFTER_S))) * 100) / 100
+          : 0,
+        midScene: midScene(probe, lines, from, m.played),
         repeatAt: boundaries.flatMap((b) => b.repeatAt.map((r) => `${b.boundary}:${r}`)).slice(0, 60),
         waitsBy: byPart('waitsBy'),
         inFirstFrameS: boundaries.map((b) => b.inFirstFrameS),

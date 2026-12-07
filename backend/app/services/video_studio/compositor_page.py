@@ -750,7 +750,7 @@ function drive(source, video, t, rate, audible, shown) {
     }
     // The take of a scene starting to play is `fresh` until it presents its first frame from there (`applyTransition`),
     // and its first-frame latency is not drift: no small catch-up before CATCH_UP_EVERY_MS.
-    if (video.paused) { caughtUp.set(video, performance.now()); playedAt.set(video, performance.now()); }
+    if (video.paused) caughtUp.set(video, performance.now());
     if (video.paused && video === source.video) startFresh(source, video);
     // A browser that refuses sound without a gesture still plays it silent.
     if (video.paused) video.play().catch(() => { video.muted = true; video.play().catch(() => {}); });
@@ -3008,37 +3008,6 @@ function outputTime(source, now) {
 // second, so a reading past it is a video on its way to its time, never the time the screen shows.
 const CLOCK_SLACK_S = 0.5;
 
-// Whether a playing video keeps pace with the wall clock, measured over at least CLOCK_PACE_WINDOW_MS: its time moved by
-// CLOCK_PACE_MIN of the wall time times its rate or more. A take that stood until its scene's cut moves 12 to 165 ms over
-// the first 300 to 390 ms after its play() (#3507, E2E 47779329420): read as the clock it held the playhead, and the
-// screen showed the same frame again at the boundary. Until it keeps pace, `clock` skips it and the wall clock carries.
-// A first reading, or one after a gap past CLOCK_PACE_RESET_MS (paused, off screen), starts a new window, not trusted.
-// Only in the CLOCK_START_MS after `drive` set the take playing (`playedAt`): past it a take that plays slower than the
-// wall clock (a throttled link) is the clock again, so the picture leads and never waits on a wall clock run ahead
-// (#3762, E2E 47789692914: skipped for good, the sync spec's throttled case sampled 1 played picture of 4).
-const CLOCK_PACE_MIN = 0.5;
-const CLOCK_PACE_WINDOW_MS = 120;
-const CLOCK_PACE_RESET_MS = 250;
-const CLOCK_START_MS = 400;
-const clockPace = new WeakMap();
-const playedAt = new WeakMap();
-function keepsPace(video, now) {
-  const pace = clockPace.get(video);
-  if (!pace || now - pace.seen > CLOCK_PACE_RESET_MS) {
-    clockPace.set(video, { at: now, time: video.currentTime, seen: now, ok: false });
-    return false;
-  }
-  pace.seen = now;
-  const wall = now - pace.at;
-  if (wall >= CLOCK_PACE_WINDOW_MS) {
-    const moved = (video.currentTime - pace.time) * 1000;
-    pace.ok = moved >= CLOCK_PACE_MIN * wall * (video.playbackRate || 1);
-    pace.at = now;
-    pace.time = video.currentTime;
-  }
-  return pace.ok;
-}
-
 // Whether the page still holds a video built into a scene: in the page, with a source. One taken out (`release`) loads
 // nothing any more, so the load gate and the picture hold never wait on it.
 function shownVideo(video) {
@@ -3606,8 +3575,6 @@ window.__xtm = {
       for (const source of (b ? b.sources : [])) {
         const video = source.video;
         if (!source.scene || !source.active || source.covers.length || video.paused || video.seeking || video.readyState < 2) continue;
-        const now = performance.now();
-        if (!keepsPace(video, now) && now - (playedAt.get(video) ?? -Infinity) < CLOCK_START_MS) continue;
         const t = outputTime(source, S.T);
         if (Number.isFinite(t) && Math.abs(t - S.T) <= CLOCK_SLACK_S) return t;
       }
