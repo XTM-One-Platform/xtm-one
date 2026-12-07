@@ -55,7 +55,7 @@ export interface Launch {
 }
 
 /**
- * The launch a run belongs to : the one that created it (`launch_id`). A run stored
+ * The launch a run belongs to: the one that created it (`launch_id`). A run stored
  * before launches were recorded falls back on its placebo comparison, then on the minute
  * it was created and its trigger.
  */

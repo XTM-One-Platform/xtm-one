@@ -243,7 +243,6 @@ async def test_one_evaluation_compares_its_models_on_all_its_entries():
     assert sorted(v for (rid, _), v in cells.items() if rid == str(m2.id)) == [[1.0, 2.0], [2.0, 2.0]]
 
 
-
 @pytest.mark.integration
 @pytest.mark.asyncio
 async def test_a_compared_run_names_its_placebo_comparison():
@@ -267,6 +266,7 @@ async def test_a_compared_run_names_its_placebo_comparison():
 
     named = {r.id: r.placebo_comparison_id for r in served.evaluations[0].run_choices}
     assert named == {str(ordinary.id): None, str(real_arm.id): str(real_arm.placebo_comparison_id)}
+
 
 # ── GET /evaluations/bundle-review ──
 
