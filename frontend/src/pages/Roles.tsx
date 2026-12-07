@@ -117,6 +117,8 @@ export default function Roles() {
       key: "actions",
       header: "Actions",
       align: "right",
+      // Its buttons never open the row's edit dialog under their own confirm.
+      interactive: true,
       cell: (r) => (
         // Two 32 px icon buttons with their tooltip: the text buttons took 230 px in es at
         // 1080 and pushed the table past its card (UX round 1 B2 on #4105).
