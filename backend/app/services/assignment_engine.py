@@ -1398,6 +1398,27 @@ async def event_private_lane_context(db: AsyncSession, payload: Mapping[str, Any
     return {}
 
 
+#: ``trigger_context`` and task-metadata mark of work done for a run on the
+#: agent-level lane: its turn acts as that run's person, so it reads and
+#: writes no memory (``run_agent_chat``'s ``without_memory``), as the run's
+#: consults and transfers do, and the tasks it spawns keep the mark.
+NO_MEMORY_CONTEXT = "without_memory"
+
+
+async def inherited_no_memory_context(db: AsyncSession, parent_run_id: str | _uuid.UUID | None) -> dict[str, bool]:
+    """The mark a background task *parent_run_id* spawns takes: set when that
+    run carries it or reads the agent-level lane, so the task's turn, acting as
+    the run's person, brings none of that person's memory into what the
+    agent-level pool keeps."""
+    rid = safe_uuid(parent_run_id)
+    run = await db.get(AssignmentRun, rid) if rid else None
+    if run is None:
+        return {}
+    if (run.trigger_context or {}).get(NO_MEMORY_CONTEXT) or not await _memory_lane_is_private(db, run):
+        return {NO_MEMORY_CONTEXT: True}
+    return {}
+
+
 async def inherited_private_lane_context(db: AsyncSession, parent_run_id: str | _uuid.UUID | None) -> dict[str, bool]:
     """The mark a run *parent_run_id* hands work to takes: set when that run's
     work is private (``carried_work_is_private``), so the child's own tools
@@ -6951,8 +6972,8 @@ async def execute_assignment_run(
                     build_memory_store_tool,
                 )
 
-                # Searches the run's lane: on the agent-level lane, the pool
-                # alone, never its person's own entries.
+                # Search and store in the run's lane: on the agent-level lane,
+                # the pool alone, never its person's own entries.
                 mem_search_defs, mem_search_exec = build_memory_search_tool(
                     str(agent.id),
                     _run_lane or "",
@@ -6960,7 +6981,7 @@ async def execute_assignment_run(
                 composite.add_tools(mem_search_defs, mem_search_exec)
                 mem_store_defs, mem_store_exec = build_memory_store_tool(
                     str(agent.id),
-                    str(run.user_id) if run.user_id else "",
+                    _run_lane or "",
                     source="assignment",
                 )
                 composite.add_tools(mem_store_defs, mem_store_exec)

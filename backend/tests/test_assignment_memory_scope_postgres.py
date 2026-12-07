@@ -1040,18 +1040,97 @@ async def test_what_an_owners_run_uses_decides_whether_it_reads_only_what_the_ag
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("runner", "lane"), [("owner", ""), ("member", "member")])
-async def test_a_runs_memory_search_reads_the_runs_lane(monkeypatch, runner: str, lane: str):
-    """The owner's run on the agent-level lane searches the pool alone, never
-    the owner's own entries; a member's run searches the member's lane."""
+async def test_a_runs_memory_tools_use_the_runs_lane(monkeypatch, runner: str, lane: str):
+    """The owner's run on the agent-level lane searches and stores in the pool
+    alone, never the owner's own entries; a member's run in the member's lane."""
     from app.services import builtin_tools
 
-    searched: list[str] = []
-    real = builtin_tools.build_memory_search_tool
+    built: list[tuple[str, str]] = []
+    real_search, real_store = builtin_tools.build_memory_search_tool, builtin_tools.build_memory_store_tool
 
-    def _spy(agent_id: str, user_id: str):
-        searched.append(user_id)
-        return real(agent_id, user_id)
+    def _search(agent_id: str, user_id: str):
+        built.append(("search", user_id))
+        return real_search(agent_id, user_id)
 
-    monkeypatch.setattr(builtin_tools, "build_memory_search_tool", _spy)
+    def _store(agent_id: str, user_id: str, **kwargs):
+        built.append(("store", user_id))
+        return real_store(agent_id, user_id, **kwargs)
+
+    monkeypatch.setattr(builtin_tools, "build_memory_search_tool", _search)
+    monkeypatch.setattr(builtin_tools, "build_memory_store_tool", _store)
     users, _ = await _engine_runs(monkeypatch, "manual", runner=runner, persistent_memory=True)
-    assert searched == [str(users[lane]) if lane else ""]
+    expected = str(users[lane]) if lane else ""
+    assert built == [("search", expected), ("store", expected)]
+
+
+@pytest.mark.asyncio
+async def test_a_task_spawned_for_a_run_on_the_agent_level_lane_uses_no_memory() -> None:
+    """A background task's turn acts as its parent run's person: spawned for
+    a run on the agent-level lane, or for a task's run that carries the mark,
+    it uses no memory; spawned for a run in a person's lane, it keeps it."""
+    from app.models.assignment import AssignmentRun
+    from app.services.assignment_engine import (
+        NO_MEMORY_CONTEXT,
+        PRIVATE_MEMORY_LANE_CONTEXT,
+        inherited_no_memory_context,
+    )
+
+    owner, member = uuid.uuid4(), uuid.uuid4()
+    agent = SimpleNamespace(
+        id=uuid.uuid4(),
+        user_id=owner,
+        is_company_managed=False,
+        integration_withholding=None,
+        integration_template_bindings=None,
+        integration_bindings=None,
+        mcp_server_ids=None,
+    )
+
+    def _run(user_id, context=None):
+        return SimpleNamespace(
+            id=uuid.uuid4(), agent_id=agent.id, assignment_id=None, user_id=user_id, trigger_context=context
+        )
+
+    shared, personal = _run(owner), _run(member)
+    marked = _run(member, {NO_MEMORY_CONTEXT: True})
+    private = _run(owner, {PRIVATE_MEMORY_LANE_CONTEXT: True})
+    rows = {r.id: r for r in (shared, personal, marked, private)}
+
+    class _DB:
+        async def get(self, model, key):
+            if model is AssignmentRun:
+                return rows.get(key)
+            return agent if key == agent.id else None
+
+    db: Any = _DB()
+    assert await inherited_no_memory_context(db, str(shared.id)) == {NO_MEMORY_CONTEXT: True}
+    assert await inherited_no_memory_context(db, str(marked.id)) == {NO_MEMORY_CONTEXT: True}
+    assert await inherited_no_memory_context(db, str(personal.id)) == {}
+    assert await inherited_no_memory_context(db, str(private.id)) == {}
+    assert await inherited_no_memory_context(db, None) == {}
+
+
+def test_a_background_task_carries_its_no_memory_mark_to_its_turn() -> None:
+    """The mark is written on the task and its own run when it is spawned,
+    and its worker's turn reads it."""
+    import ast
+    import inspect
+    import textwrap
+
+    from app.services import sub_agent
+
+    spawn = inspect.getsource(sub_agent)
+    assert (
+        "no_memory = {} if carries_private_lane else await inherited_no_memory_context(own_db, parent_run_id)" in spawn
+    )
+    assert spawn.count("**no_memory,") == 2
+    worker = ast.parse(textwrap.dedent(inspect.getsource(sub_agent._execute_sub_agent_task)))
+    calls = [
+        node
+        for node in ast.walk(worker)
+        if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "run_agent_chat"
+    ]
+    assert calls
+    for call in calls:
+        value = next(k.value for k in call.keywords if k.arg == "without_memory")
+        assert isinstance(value, ast.Name) and value.id == "_without_memory"

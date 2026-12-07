@@ -909,6 +909,11 @@ async def create_sub_agent_task(
         await own_db.flush()
 
         assignment_run_id: str | None = None
+        from app.services.assignment_engine import inherited_no_memory_context
+
+        # Spawned for a run on the agent-level lane: the task's turn uses no
+        # memory, and its own run hands that on to the tasks it spawns.
+        no_memory = {} if carries_private_lane else await inherited_no_memory_context(own_db, parent_run_id)
         if parent_run_id or own_run_trigger:
             try:
                 from app.api.v1.helpers import (
@@ -938,6 +943,7 @@ async def create_sub_agent_task(
                         # the mark (``assignment_engine.carried_work_is_private``).
                         **await inherited_private_lane_context(own_db, parent_run_id),
                         **({PRIVATE_MEMORY_LANE_CONTEXT: True} if carries_private_lane else {}),
+                        **no_memory,
                     }
                     or None,
                     user_id=uuid.UUID(user_id) if user_id and not _health_alone else None,
@@ -973,6 +979,7 @@ async def create_sub_agent_task(
             **({"cap_scope": cap_scope} if cap_scope else {}),
             **(extra_metadata or {}),
             **({HEALTH_ALONE_KEY: True} if _health_alone else {}),
+            **no_memory,
         }
 
         try:
@@ -3875,6 +3882,7 @@ async def _execute_sub_agent_task(
     # A task within an evaluation's chain records its ledger: the run's
     # outcome and retry count, read by every terminal write below.
     _evaluation_chain = False
+    _without_memory = False
     # The evaluation's tool approval setting, when this task is in its chain.
     _evaluation_tool_approval: bool | None = None
     # The answer shape the spawning call fixed (spawn_background_task output_schema).
@@ -4101,6 +4109,10 @@ async def _execute_sub_agent_task(
             # Within an evaluation's chain: this run records its ledger and
             # marks the tasks it spawns. Read here, where the row is held.
             _evaluation_chain = bool((task.metadata_json or {}).get(EVALUATION_CHAIN_KEY))
+            from app.services.assignment_engine import NO_MEMORY_CONTEXT
+
+            # Spawned for a run on the agent-level lane: no memory.
+            _without_memory = bool((task.metadata_json or {}).get(NO_MEMORY_CONTEXT))
             _turn_user_id = task_turn_user_id(task.metadata_json, user_id)
             _stored_approval = (task.metadata_json or {}).get(EVALUATION_TOOL_APPROVAL_KEY)
             _evaluation_tool_approval = (
@@ -4419,6 +4431,7 @@ async def _execute_sub_agent_task(
                             task_description,
                             restore_user_message=True,
                             allow_handover=allow_handover,
+                            without_memory=_without_memory,
                             # The caller's per-call answer shape: JSON valid against it.
                             session_output_schema=_call_output_schema,
                             session_output_schema_from_caller=True,
