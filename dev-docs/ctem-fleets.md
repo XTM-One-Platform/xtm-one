@@ -59,7 +59,15 @@ its `-dev.<sha>`): `get_platform_overview` returns it per module under
 `last_heartbeat_at`), and each of the three version tools names it beside the
 module's live answer, labelled a fallback; when the two differ the answer
 names both and infers no upgrade or downgrade (`core/module_versions.py`,
-#888).
+#888). The registered version is the last heartbeat's: when the processes of
+one module run two builds (a rollout, a worker role on another image), each
+heartbeat also lands in `PlatformRegistration.live_versions` (keyed by the
+optional `instance_id` the heartbeat sends, else by the version, pruned past
+`LIVE_VERSION_WINDOW`, 10 minutes), `registered_modules` adds `versions_live`
+(version, commit, instance, `last_seen_at`) and `mixed`, the version tools say
+"Mixed builds" with both, and a heartbeat whose version another process
+already reports live is a flip: it raises no `integration.version.changed`
+and stamps no restart (#4164).
 The OpenCTI integration exposes notifier and trigger management
 (`manage_opencti_trigger`, `manage_opencti_notifier`) that S2 builds on; per
 the program brief, the OpenCTI integration event is a create / update / delete
