@@ -100,9 +100,22 @@ export const RECOMMENDED_POLICY: PrioritizationPolicy = {
   kev_always_in: true,
   internet_exposure_required: false,
   min_primary_asset_criticality: "",
+  vulnerability_severity_min: "high",
+  dev_dependency: "watchlist",
   exclusions: [],
   accepted_risks: [],
 };
+
+/** The backend defaults of prioritization_policy.vulnerability_severity_min and dev_dependency (#4125). */
+const DEFAULT_VULNERABILITY_SEVERITY_MIN = "high";
+const DEFAULT_DEV_DEPENDENCY = "watchlist";
+const ANY_SEVERITY = "any";
+/** The choices of the vulnerability severity minimum (#4125). @i18n-keys */
+const SEVERITY_MIN_LABEL = { any: "No severity minimum", low: "Low", medium: "Medium", high: "High", critical: "Critical" } as const;
+const SEVERITY_MIN_LABELS: Record<string, string> = SEVERITY_MIN_LABEL;
+/** The choices of the development dependency rule (#4125). @i18n-keys */
+const DEV_DEPENDENCY_LABEL = { watchlist: "Watchlist unless known exploited or critical", case: "Weighed as any dependency" } as const;
+const DEV_DEPENDENCY_LABELS: Record<string, string> = DEV_DEPENDENCY_LABEL;
 
 /** The backend default of prioritization_policy.relevance_min_score_threat (#2798). */
 const DEFAULT_RELEVANCE_MIN_SCORE_THREAT = 50;
@@ -1016,6 +1029,26 @@ export function OrganizationExposureCards({
                   patchPolicy({ min_primary_asset_criticality: v === ANY_CRITICALITY ? "" : v }),
                 )}
               </SettingsField>
+              <SettingsField
+                id={`${fieldId}-vulnerability_severity_min`}
+                label={t_i18n("Vulnerability severity minimum")}
+                helper={t_i18n("A code flaw or a new vulnerability below it goes to the watchlist. Recommended: High.")}
+                info={t_i18n("The severity the source gives a code flaw or a new vulnerability, else the one its CVSS gives: low, medium, high or critical. Example: High keeps a high Dependabot alert and watches a low one, whatever the criticality of its asset. A known exploited vulnerability, or one whose EPSS reaches the EPSS minimum, passes it. Read by the CTEM scope gate.")}
+              >
+                {select(SEVERITY_MIN_LABELS, (policy.vulnerability_severity_min ?? DEFAULT_VULNERABILITY_SEVERITY_MIN) || ANY_SEVERITY, "Vulnerability severity minimum", (v) =>
+                  patchPolicy({ vulnerability_severity_min: v === ANY_SEVERITY ? "" : (v as PrioritizationPolicy["vulnerability_severity_min"]) }),
+                )}
+              </SettingsField>
+              <SettingsField
+                id={`${fieldId}-dev_dependency`}
+                label={t_i18n("Development dependencies")}
+                helper={t_i18n("A flaw in a package the product does not ship.")}
+                info={t_i18n("A flaw in a development or test dependency, as the source names its scope. Watchlist: it waits on the watchlist unless it is known exploited or critical. Weighed as any dependency: it follows the other rules. Read by the CTEM scope gate.")}
+              >
+                {select(DEV_DEPENDENCY_LABELS, policy.dev_dependency ?? DEFAULT_DEV_DEPENDENCY, "Development dependencies", (v) =>
+                  patchPolicy({ dev_dependency: v === "case" ? "case" : "watchlist" }),
+                )}
+              </SettingsField>
               {relevanceField}
             </SettingsFieldGrid>
             <SettingsSwitchField
@@ -1051,6 +1084,11 @@ export function OrganizationExposureCards({
               label={t_i18n("Minimum primary asset criticality")}
               value={policy.min_primary_asset_criticality ? label(CRITICALITY_LABELS, policy.min_primary_asset_criticality) : ""}
             />
+            <SettingsReadField
+              label={t_i18n("Vulnerability severity minimum")}
+              value={label(SEVERITY_MIN_LABELS, (policy.vulnerability_severity_min ?? DEFAULT_VULNERABILITY_SEVERITY_MIN) || ANY_SEVERITY)}
+            />
+            <SettingsReadField label={t_i18n("Development dependencies")} value={label(DEV_DEPENDENCY_LABELS, policy.dev_dependency ?? DEFAULT_DEV_DEPENDENCY)} />
             <SettingsReadField label={t_i18n("Known exploited vulnerabilities always in")} value={policy.kev_always_in ? t_i18n("Yes") : t_i18n("No")} />
             <SettingsReadField label={t_i18n("Hold signals with no score")} value={(policy.missing_score ?? "hold") === "hold" ? t_i18n("Yes") : t_i18n("No")} />
             <SettingsReadField label={t_i18n("Internet exposure required")} value={policy.internet_exposure_required ? t_i18n("Yes") : t_i18n("No")} />

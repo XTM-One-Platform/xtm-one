@@ -41,6 +41,8 @@ function checkValue(check: PolicyCheck, t_i18n: Translate): string {
 /** "7.8 ≥ 7" or "5.3 < 7": the value against the threshold, when the check has both. */
 function checkComparison(check: PolicyCheck, t_i18n: Translate): string {
   const value = checkValue(check, t_i18n);
+  // #4125: a dependency scope is not a level: "Development", never "Development < Runtime".
+  if (check.rule === "dev_dependency") return value;
   const threshold = check.threshold;
   if (threshold === undefined || threshold === null || threshold === "") return value;
   const minimum = String(levelLabel(threshold, t_i18n));

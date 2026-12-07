@@ -191,6 +191,54 @@ describe("loop trace v2 (#1979)", () => {
     expect(step).toHaveTextContent("Failed");
   });
 
+  it("lists the vulnerability checks of a code flaw in words, the failed severity floor with its reason (#4125)", async () => {
+    await renderTrace({
+      ...signal,
+      state: "watchlist",
+      decision: {
+        ...signal.decision,
+        outcome: "watchlist",
+        reason_code: "below_severity_floor",
+        reason_params: { severity: "low", minimum: "high" },
+        policy_checks: [
+          { rule: "dev_dependency", value: "runtime", threshold: "runtime", passed: true },
+          { rule: "vulnerability_severity_min", value: "low", threshold: "high", passed: false },
+        ],
+      },
+    });
+    const funnel = screen.getByTestId("ctem-policy-funnel");
+    const steps = within(funnel).getAllByRole("listitem");
+    expect(steps.map((s) => s.getAttribute("data-rule"))).toEqual(["dev_dependency", "vulnerability_severity_min", "outcome"]);
+    expect(steps[0]).toHaveTextContent("Development dependency");
+    expect(steps[0]).toHaveTextContent("Runtime");
+    expect(steps[0]).not.toHaveTextContent("≥");
+    expect(steps[1]).toHaveTextContent("Vulnerability severity minimum");
+    expect(steps[1]).toHaveTextContent("Low < High");
+    expect(steps[1]).not.toHaveTextContent("vulnerability_severity_min");
+    expect(within(funnel).getByTestId("ctem-policy-funnel-outcome")).toHaveTextContent("Severity Low below the policy minimum High");
+  });
+
+  it("names a development dependency held on the watchlist (#4125)", async () => {
+    await renderTrace({
+      ...signal,
+      state: "watchlist",
+      decision: {
+        ...signal.decision,
+        outcome: "watchlist",
+        reason_code: "dev_dependency",
+        reason_params: { scope: "development" },
+        policy_checks: [{ rule: "dev_dependency", value: "development", threshold: "runtime", passed: false }],
+      },
+    });
+    const step = within(screen.getByTestId("ctem-policy-funnel")).getAllByRole("listitem")[0];
+    expect(step).toHaveTextContent("Development dependency");
+    expect(step).toHaveTextContent("Development");
+    expect(step).toHaveTextContent("Failed");
+    expect(within(screen.getByTestId("ctem-policy-funnel")).getByTestId("ctem-policy-funnel-outcome")).toHaveTextContent(
+      "Development or test dependency, not shipped with the product",
+    );
+  });
+
   it("shows the real supporting asset total of a primary asset and lists them in a searchable table", async () => {
     await renderTrace(signal);
     const card = screen.getByTestId("ctem-primary-asset-card");
