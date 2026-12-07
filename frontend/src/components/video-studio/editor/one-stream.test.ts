@@ -9,7 +9,11 @@ import {
   piecesAhead,
   playRefused,
   promoteStream,
+  quotaExceeded,
   rangesHold,
+  readAheadFor,
+  resumeReady,
+  roomCut,
   soundRestart,
   streamProblem,
   streamReady,
@@ -150,6 +154,52 @@ describe("evictionCut", () => {
     });
     expect(piecesAhead(stream, 0, 30, appended)).toEqual([0]);
     expect(piecesAhead(stream, 12, 30, appended)).toEqual([]);
+  });
+});
+
+describe("readAheadFor", () => {
+  it("reads the same wall seconds ahead at every speed, never less than at 1x (#4102: 15 s of lead at 2x)", () => {
+    expect(readAheadFor(1)).toBe(30);
+    expect(readAheadFor(1.5)).toBe(45);
+    expect(readAheadFor(2)).toBe(60);
+    expect(readAheadFor(0.5)).toBe(30);
+    expect(readAheadFor(Number.NaN)).toBe(30);
+  });
+});
+
+describe("resumeReady", () => {
+  it("plays a stalled film again only once the buffer holds the resume lead for its speed (#4102: no play/stop cycles)", () => {
+    expect(resumeReady(ranges([[0, 14.5]]), 10, 1, 60)).toBe(true);
+    expect(resumeReady(ranges([[0, 14.5]]), 10, 2, 60)).toBe(false);
+    expect(resumeReady(ranges([[0, 18.1]]), 10, 2, 60)).toBe(true);
+    // A hole inside the lead is not a lead.
+    expect(resumeReady(ranges([[0, 12], [13, 30]]), 10, 2, 60)).toBe(false);
+  });
+
+  it("needs only what is left to the end of the film", () => {
+    expect(resumeReady(ranges([[50, 60]]), 57, 2, 60)).toBe(true);
+    expect(resumeReady(ranges([]), 57, 2, 60)).toBe(false);
+  });
+});
+
+describe("quotaExceeded and roomCut", () => {
+  const stream = streamReady({
+    picture: [piece("a", 0, 10), piece("b", 10, 20), piece("c", 20, 30), piece("d", 30, 90)],
+    sound_stream: sound,
+    duration: 90,
+  })!;
+
+  it("tells a full buffer from a lost stream", () => {
+    expect(quotaExceeded(new DOMException("full", "QuotaExceededError"))).toBe(true);
+    expect(quotaExceeded(new DOMException("gone", "InvalidStateError"))).toBe(false);
+    expect(quotaExceeded(new Error("QuotaExceededError"))).toBe(false);
+  });
+
+  it("makes room behind the playhead only, on a piece boundary, never in the lead (#4102)", () => {
+    expect(roomCut(stream, 25)).toBe(20);
+    expect(roomCut(stream, 11)).toBe(0);
+    expect(roomCut(stream, 32)).toBe(30);
+    for (const t of [5, 11, 25, 32, 60]) expect(roomCut(stream, t)).toBeLessThan(t);
   });
 });
 
