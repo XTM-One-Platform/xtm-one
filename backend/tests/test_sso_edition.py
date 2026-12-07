@@ -417,14 +417,23 @@ async def test_a_deprovisioning_call_is_served_without_a_licence_and_still_needs
 @pytest.mark.parametrize(
     ("licensed", "asked", "applied"),
     [
-        (False, {"active": False, "title": "CEO", "title_set": True}, {"active": False}),
-        (False, {"active": True}, None),
-        (False, {"title": "CEO", "title_set": True}, None),
-        (True, {"active": True, "title": "CEO", "title_set": True}, {"active": True, "title": "CEO", "title_set": True}),
+        (False, {"active": False}, True),
+        # Entra batches every pending change with the deactivation: applied
+        # whole, neither refused (the deactivation with it) nor dropped.
+        (False, {"active": False, "title": "CEO", "title_set": True}, True),
+        (False, {"active": True}, False),
+        (False, {"title": "CEO", "title_set": True}, False),
+        (True, {"active": True, "title": "CEO", "title_set": True}, True),
     ],
-    ids=["unlicensed-deactivation-only", "unlicensed-reactivation", "unlicensed-update", "licensed-everything"],
+    ids=[
+        "unlicensed-deactivation",
+        "unlicensed-deactivation-with-changes",
+        "unlicensed-reactivation",
+        "unlicensed-update",
+        "licensed-everything",
+    ],
 )
-async def test_without_a_licence_a_user_write_applies_only_a_deactivation(monkeypatch, licensed, asked, applied):
+async def test_without_a_licence_a_user_write_is_only_a_deactivation(monkeypatch, licensed, asked, applied):
     from unittest.mock import AsyncMock
 
     from app.api.v1 import scim
@@ -443,11 +452,40 @@ async def test_without_a_licence_a_user_write_applies_only_a_deactivation(monkey
     monkeypatch.setattr(s, "user_resource", lambda _user, _base: {})
 
     write = scim._write_user(None, None, None, None, s.UserChanges(**asked))  # type: ignore[arg-type]
-    if applied is None:
+    if not applied:
         with pytest.raises(s.ScimError) as refused:
             await write
         assert refused.value.status == 403
         assert written == []
         return
     await write
-    assert written == [s.UserChanges(**applied)]
+    assert written == [s.UserChanges(**asked)]
+
+
+@pytest.mark.asyncio
+async def test_a_refused_scim_call_is_still_rate_limited_and_stamped(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from app.api.v1 import scim
+    from app.models.scim_token import SCIM_TOKEN_PREFIX, ScimToken
+    from app.services.scim import ScimError
+
+    _licence(monkeypatch, False)
+    stamped = AsyncMock()
+
+    class _Stamp:
+        async def __aenter__(self):
+            return SimpleNamespace(execute=stamped, commit=AsyncMock())
+
+        async def __aexit__(self, *_exc):
+            return False
+
+    limited = AsyncMock()
+    monkeypatch.setattr(scim, "enforce_rate_limit", limited)
+    monkeypatch.setattr("app.core.database.async_session", _Stamp)
+    token = ScimToken(name="Entra", token_hash="h", token_prefix="scim-x")
+    with pytest.raises(ScimError) as refused:
+        await scim.require_scim_token(_scim_request(SCIM_TOKEN_PREFIX + "raw"), db=_Db(token))  # type: ignore[arg-type]
+    assert refused.value.status == 403
+    limited.assert_awaited_once()
+    stamped.assert_awaited_once()

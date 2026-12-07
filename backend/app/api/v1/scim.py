@@ -25,8 +25,8 @@ Two routers, both mounted under ``/api/v1/scim``:
 SCIM is Enterprise Edition (``dev-docs/reference/editions.md``): without a
 licence no token can be generated (listing and revoking stay open), and ``/v2``
 answers a valid token with a 403, except what deprovisioning needs: reading
-accounts, deactivating one (a PUT or PATCH setting ``active`` false, nothing
-else written) and deleting one. A lapsed licence must never stop offboarding.
+accounts, deactivating one (a PUT or PATCH setting ``active`` false, applied
+whole) and deleting one. A lapsed licence must never stop offboarding.
 
 Every refusal on ``/v2`` is a SCIM error body (``application/scim+json``),
 never FastAPI's ``{"detail": ...}``. Every write is audited, as
@@ -133,8 +133,8 @@ async def _authenticate(request: Request, db: AsyncSession, *, licence_required:
     ).scalar_one_or_none()
     if token is None:
         raise s.ScimError(401, "Invalid or revoked SCIM token")
-    if licence_required and not await _scim_licensed(db):
-        raise s.ScimError(403, licence_required_detail())
+    # Rate-limited and stamped before the licence is read: a refused call
+    # still counts, and the token list shows the identity provider calling.
     await enforce_rate_limit(
         request, "scim", limit=SCIM_RATE_LIMIT_PER_MINUTE, window_seconds=60, bucket=f"scim:{token.id}"
     )
@@ -147,6 +147,8 @@ async def _authenticate(request: Request, db: AsyncSession, *, licence_required:
             update(ScimToken).where(ScimToken.id == token.id).values(last_used_at=datetime.now(UTC))
         )
         await stamp.commit()
+    if licence_required and not await _scim_licensed(db):
+        raise s.ScimError(403, licence_required_detail())
     return token
 
 
@@ -446,11 +448,12 @@ async def create_user(
 async def _write_user(
     request: Request, db: AsyncSession, token: ScimToken, user: User, changes: s.UserChanges
 ) -> Response:
-    if not await _scim_licensed(db):
-        # Deprovisioning only: the deactivation is applied, nothing else.
-        if changes.active is not False:
-            raise s.ScimError(403, licence_required_detail())
-        changes = s.UserChanges(active=False)
+    # Unlicensed, only a write that deactivates the account goes through, and
+    # whole: refusing the attributes sent with it would refuse the deactivation
+    # too (Entra batches every pending change in one PATCH), and dropping them
+    # would answer as synced what was not written.
+    if changes.active is not False and not await _scim_licensed(db):
+        raise s.ScimError(403, licence_required_detail())
     changed, outcome = await _apply_user(db, user, changes, token)
     if changed:
         action = "update"

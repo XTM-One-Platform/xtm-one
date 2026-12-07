@@ -117,8 +117,8 @@ Filigran license nor a connected Enterprise Edition platform:
 
 - offboarding keeps working: the identity provider can still look accounts up,
   deactivate them (`active` false) and delete them, and each goes through the
-  same deactivation as with a license. Any other change asked with the
-  deactivation (name, title, department) is not applied;
+  same deactivation as with a license. A change sent together with the
+  deactivation (name, title, department) is applied with it;
 - every other call with a valid token is refused with a `403`: no account or
   group is created, changed or reactivated (an unknown or revoked token still
   gets a `401`);

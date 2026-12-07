@@ -15,8 +15,10 @@ a SCIM `403` when the platform is unlicensed (an unknown token still gets the
 Deprovisioning never stops on a lapsed licence: `GET /Users`, `GET /Users/{id}`,
 `PUT` and `PATCH /Users/{id}` and `DELETE /Users/{id}` take
 `require_scim_deprovisioning_token` (a valid token, licensed or not), and
-unlicensed, a `PUT` or `PATCH` is applied only when it sets `active` false, as
-that deactivation alone; any other write is a `403`
+unlicensed, a `PUT` or `PATCH` is applied only when it sets `active` false, and
+then whole (Entra sends every pending change in one PATCH: refusing them would
+refuse the deactivation); any other write is a `403`. The licence is read after
+the rate limit and the token's `last_used_at`, so a refused call still counts
 (`tests/test_sso_edition.py` pins the routes).
 
 ## Tokens
