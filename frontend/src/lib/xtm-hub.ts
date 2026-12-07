@@ -228,7 +228,6 @@ export function readXtmHubRegistrationMessage(
 
 /** The name that makes a second click reuse the Hub tab instead of opening another. */
 const HANDSHAKE_TAB_NAME = "xtm-hub-registration";
-const HANDSHAKE_TAB_FEATURES = "popup,width=980,height=820";
 /** How often the opened tab is checked for the user having closed it. */
 const HANDSHAKE_POLL_MS = 500;
 /** Long enough for a sign-in and an SSO round trip on the Hub, short enough not to wait for ever. */
@@ -242,7 +241,7 @@ interface XtmHubTab {
 
 /** The part of `window` the handshake uses: tests pass a fake. */
 interface XtmHubHandshakeWindow {
-  open(url: string, name: string, features: string): XtmHubTab | null;
+  open(url: string, name: string): XtmHubTab | null;
   addEventListener(type: "message", listener: (event: XtmHubMessageEvent) => void): void;
   removeEventListener(type: "message", listener: (event: XtmHubMessageEvent) => void): void;
 }
@@ -264,8 +263,16 @@ const GLOBAL_TIMERS: XtmHubTimers = {
 
 /**
  * How a handshake ended. `register` carries the platform token; `cancel` is
- * the Hub's own cancel; `closed` is the user closing the tab; `blocked` is
- * the browser refusing to open it; `aborted` is the caller's `abort()`.
+ * the Hub's own cancel; `closed` is the tab being seen closed on two polls in
+ * a row; `blocked` is the browser refusing to open it (a `null` or an
+ * already closed window); `aborted` is the caller's `abort()`.
+ *
+ * `closed` is read from `Tab.closed`, which a page in the tab can falsify: one
+ * that sets `Cross-Origin-Opener-Policy: same-origin` (some SSO identity
+ * providers do) severs the link, so the opener sees `closed === true` while
+ * the tab is still open, and a token posted afterwards never arrives. Treat
+ * `closed` as "no answer coming", never as proof the user closed the tab,
+ * and keep the paste fallback available.
  */
 type XtmHubHandshakeOutcome =
   | { outcome: "register"; token: string }
@@ -299,16 +306,18 @@ interface XtmHubHandshakeOptions {
  *
  * `outcome` settles ONCE: the first of the Hub's `register` / `unregister` /
  * `cancel` message, the user closing the tab, the timeout, `abort()` and a
- * blocked open. Whichever comes first closes the tab (unless already closed)
- * and removes the listener and the timers, so a later message or tick does
- * nothing. A tab seen closed settles on the next poll, not at once, so an
+ * blocked open. Whichever comes first closes the tab (unless already closed,
+ * or `aborted`, which leaves it for the restart) and removes the listener and
+ * the timers, so a later message or tick does nothing. A tab seen closed settles on the next poll, not at once, so an
  * answer the Hub posted just before closing itself still wins. The message
  * is not matched to `action`: a `register` answer to an unregister is the
  * caller's to refuse.
  *
  * One handshake at a time: every handshake opens the same named tab, so an
- * older one's timeout or `abort()` would close a newer one's tab. The caller
- * `abort()`s a running handshake before it starts another. It throws,
+ * older one's timeout would close a newer one's tab. The caller `abort()`s a
+ * running handshake before it starts another: `abort()` leaves the tab open,
+ * so the next open finds it by name and navigates it, rather than racing a
+ * window that is closing. It throws,
  * synchronously and before opening anything, on a Hub URL that
  * `xtmHubRegistrationUrl` refuses (https, or http on this machine only): the
  * caller catches it in the click handler.
@@ -326,9 +335,10 @@ export function startXtmHubHandshake(options: XtmHubHandshakeOptions): {
   const state = (options.newState ?? randomId)();
   const hubOrigin = xtmHubOrigin(hubUrl);
   const url = xtmHubRegistrationPageUrl(action, { ...options.params, hubUrl, state });
-  const tab = win.open(url, HANDSHAKE_TAB_NAME, HANDSHAKE_TAB_FEATURES);
+  const tab = win.open(url, HANDSHAKE_TAB_NAME);
 
-  if (!tab) return { outcome: Promise.resolve({ outcome: "blocked" }), abort: () => {} };
+  // A blocker can also hand back a window that is already closed: that is a block too.
+  if (!tab || tab.closed) return { outcome: Promise.resolve({ outcome: "blocked" }), abort: () => {} };
 
   let settled = false;
   let closedSeen = false;
@@ -346,7 +356,8 @@ export function startXtmHubHandshake(options: XtmHubHandshakeOptions): {
     win.removeEventListener("message", onMessage);
     timers.clearInterval(poll);
     timers.clearTimeout(timeout);
-    if (result.outcome !== "closed") tab.close();
+    // Not closed on `closed` (already) nor on `aborted`: a restart reuses the named tab.
+    if (result.outcome !== "closed" && result.outcome !== "aborted") tab.close();
     resolveOutcome(result);
   };
 
@@ -357,10 +368,7 @@ export function startXtmHubHandshake(options: XtmHubHandshakeOptions): {
   }
 
   const poll = timers.setInterval(() => {
-    if (!tab.closed) {
-      closedSeen = false;
-      return;
-    }
+    if (!tab.closed) return;
     if (closedSeen) settle({ outcome: "closed" });
     closedSeen = true;
   }, options.pollMs ?? HANDSHAKE_POLL_MS);

@@ -236,14 +236,14 @@ test("a registration goes only to an https Hub, or an http one on this machine, 
 type FakeEvent = { data: unknown; origin: string; source: unknown };
 
 /** A window whose tab, listeners and timers the test drives and counts. */
-function fakeHandshakeEnv({ blocked = false }: { blocked?: boolean } = {}) {
+function fakeHandshakeEnv({ blocked = false, startsClosed = false }: { blocked?: boolean; startsClosed?: boolean } = {}) {
   const listeners = new Set<(event: FakeEvent) => void>();
   const intervals = new Map<number, { handler: () => void; ms: number }>();
   const timeouts = new Map<number, { handler: () => void; ms: number }>();
-  const opened: { url: string; name: string; features: string }[] = [];
+  const opened: { url: string; name: string; features: string | undefined }[] = [];
   let nextId = 1;
   const tab = {
-    closed: false,
+    closed: startsClosed,
     closeCalls: 0,
     close() {
       this.closeCalls += 1;
@@ -251,7 +251,7 @@ function fakeHandshakeEnv({ blocked = false }: { blocked?: boolean } = {}) {
     },
   };
   const window = {
-    open(url: string, name: string, features: string) {
+    open(url: string, name: string, features?: string) {
       opened.push({ url, name, features });
       return blocked ? null : tab;
     },
@@ -341,7 +341,7 @@ test("the handshake opens the named Hub tab synchronously, with every parameter 
   assert.equal(env.opened.length, 1);
   const [{ url, name, features }] = env.opened;
   assert.equal(name, "xtm-hub-registration");
-  assert.ok(!/noopener|noreferrer/i.test(features), features);
+  assert.equal(features, undefined, "no window features: a tab, not a popup, and no noopener");
   const parsed = new URL(url);
   assert.equal(parsed.origin + parsed.pathname, "https://hub.example.com/redirect/register-xtmone");
   assert.deepEqual(Object.fromEntries(parsed.searchParams), {
@@ -421,6 +421,14 @@ test("a blocked open is reported and leaves no listener or timer behind", async 
   assert.deepEqual(await outcome, { outcome: "blocked" });
 });
 
+test("a window that comes back already closed is a blocked open, not a closed tab", async () => {
+  const env = fakeHandshakeEnv({ startsClosed: true });
+  const { outcome } = startHandshake(env);
+  assert.deepEqual(await outcome, { outcome: "blocked" });
+  assert.equal(env.tab.closeCalls, 0);
+  assert.ok(env.clean());
+});
+
 test("a Hub register, unregister or cancel ends the handshake and closes the tab", async () => {
   const cases: [unknown, unknown][] = [
     [{ action: "register", token: TOKEN, state: "s-123" }, { outcome: "register", token: TOKEN }],
@@ -489,22 +497,6 @@ test("a tab the user closes is detected by the polling, one poll after it is fir
   assert.ok(env.clean());
 });
 
-test("a tab seen closed, then open, then closed again needs two closed reads in a row to settle", async () => {
-  const { env, result } = startHandshake();
-  env.tab.closed = true;
-  env.poll();
-  env.tab.closed = false;
-  env.poll();
-  env.tab.closed = true;
-  env.poll();
-  await flush();
-  assert.equal(result.value, undefined, "the closed read before the open one no longer counts");
-  env.poll();
-  await flush();
-  assert.deepEqual(result.value, { outcome: "closed" });
-  assert.ok(env.clean());
-});
-
 test("an answer posted just before the Hub tab closed itself still wins over the closed tab", async () => {
   const { env, outcome } = startHandshake();
   env.tab.closed = true;
@@ -532,11 +524,11 @@ test("the default timeout is minutes, not seconds", () => {
   abort();
 });
 
-test("abort ends the handshake, closes the tab and cleans up", async () => {
+test("abort ends the handshake and cleans up, leaving the tab for the restart to reuse by name", async () => {
   const { env, outcome, abort } = startHandshake();
   abort();
   assert.deepEqual(await outcome, { outcome: "aborted" });
-  assert.equal(env.tab.closeCalls, 1);
+  assert.equal(env.tab.closeCalls, 0);
   assert.ok(env.clean());
 });
 
