@@ -27,10 +27,12 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 
 from sqlalchemy import inspect, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.email_domains import parse_allowed_domains
 from app.core.security import SecretReferenceError, decrypt_value
+from app.core.utils import format_exception_message
 from app.models.sso_config import SSOConfig
 from app.models.user import User
 
@@ -149,9 +151,22 @@ def _stores_sso(row: SSOConfig) -> bool:
 
 
 async def _licensed(db: AsyncSession) -> bool:
+    """Whether sign-in applies the stored configuration as it is.
+
+    A licence that cannot be read keeps it: the administrator's choice stands,
+    rather than an error dropping the providers and turning password sign-in
+    on for everyone (or every sign-in answering a 500). A database error is not
+    a licence answer and propagates: the transaction it left cannot go on.
+    """
     from app.api.v1.platform import is_agentic_ai_licensed
 
-    return await is_agentic_ai_licensed(db)
+    try:
+        return await is_agentic_ai_licensed(db)
+    except SQLAlchemyError:
+        raise
+    except Exception as exc:
+        logger.warning("Licence unreadable, sign-in keeps the stored configuration: %s", format_exception_message(exc))
+        return True
 
 
 async def password_is_idp_managed(db: AsyncSession, user: User) -> bool:

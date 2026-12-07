@@ -148,6 +148,16 @@ async def test_an_sso_only_account_may_be_given_a_password_without_a_licence(mon
 
 
 @pytest.mark.asyncio
+async def test_a_licence_that_cannot_be_read_keeps_the_stored_sign_in_configuration(monkeypatch):
+    async def _unreadable(_db):
+        raise RuntimeError("licence check failed")
+
+    monkeypatch.setattr("app.api.v1.platform.is_agentic_ai_licensed", _unreadable)
+    cfg = await sso_helpers.get_sso_config(_Db(_row()))  # type: ignore[arg-type]
+    assert (cfg.saml_enabled, cfg.local_auth_enabled) == (True, False)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("licensed", [True, False])
 async def test_what_reports_on_the_configuration_reads_it_as_applied(monkeypatch, licensed):
     _licence(monkeypatch, licensed)
@@ -206,8 +216,10 @@ def test_the_stored_configuration_is_read_only_where_the_licence_is_applied():
 
 @pytest.mark.asyncio
 async def test_a_licence_that_cannot_be_read_costs_the_sso_checks_only(monkeypatch):
+    from sqlalchemy.exc import ProgrammingError
+
     async def _fails(_db):
-        raise RuntimeError("no such column")
+        raise ProgrammingError("SELECT", None, Exception("no such column"))
 
     class _Savepoints(_Db):
         def begin_nested(self):
