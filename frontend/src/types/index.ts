@@ -17516,6 +17516,9 @@ export interface TrainingJob {
   adapter: TrainingAdapter;
   lr_scheduler_type: string;
   lora_target_modules: string[] | "all-linear";
+  /** Fused MoE expert weights the LoRA trains, by name; null: none. */
+  lora_target_parameters: string[] | null;
+  trust_remote_code: boolean;
   hyperparameters: Record<string, number>;
   system_prompt: string | null;
   dataset_id: string | null;
@@ -17537,7 +17540,16 @@ export interface TrainingJob {
   progress: TrainingProgress;
   latest_gpus: TrainingGpu[];
   log_tail: string[];
-  artifact: { kind?: string; path?: string; size_bytes?: number; base_model?: string } | null;
+  artifact: {
+    kind?: string;
+    path?: string;
+    size_bytes?: number;
+    base_model?: string;
+    lora_target_modules?: string[] | "all-linear";
+    lora_target_parameters?: string[] | null;
+    /** LoRA on fused MoE expert weights: served in vLLM's mixed 3D MoE LoRA format. */
+    moe_lora_3d?: boolean;
+  } | null;
   error: string | null;
   exit_code: number | null;
   cancel_requested_at: string | null;
@@ -17556,6 +17568,8 @@ export interface CreateTrainingJobRequest {
   adapter?: TrainingAdapter;
   lr_scheduler_type?: string;
   lora_target_modules?: string[] | "all-linear" | null;
+  lora_target_parameters?: string[] | null;
+  trust_remote_code?: boolean;
   hyperparameters?: Record<string, number>;
   system_prompt?: string | null;
   dataset_id: string;

@@ -238,6 +238,7 @@ nav:
       - Indicator decay re-check: usage/xtm-suite/indicator-decay.md
       - XTM One in OpenAEV: usage/xtm-suite/openaev.md
       - XTM One in OpenCRQ: usage/xtm-suite/opencrq.md
+      - The post-quantum journey: usage/xtm-suite/post-quantum.md
     - My profile: usage/my-profile.md
   - Administration:
     - Introduction: administration/introduction.md

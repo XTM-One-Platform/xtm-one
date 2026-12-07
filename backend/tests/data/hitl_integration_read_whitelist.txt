@@ -296,6 +296,10 @@ brave_search:search_brave_images
 brave_search:search_brave_news
 brave_search:search_brave_videos
 brave_search:search_brave_web
+censys:get_censys_certificate
+censys:get_censys_credits
+censys:get_censys_host
+censys:search_censys
 concord:count_concord_agreements
 concord:get_concord_agreement
 concord:get_concord_agreement_activities

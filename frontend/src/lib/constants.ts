@@ -413,6 +413,7 @@ export const INTEGRATION_PROVIDER_NAMES: Record<string, string> = {
   wordsmith: "Wordsmith",
   servicenow: "ServiceNow",
   shodan: "Shodan",
+  censys: "Censys",
   urlscan: "urlscan.io",
   newsapi: "NewsAPI",
   feedly: "Feedly",
@@ -883,6 +884,7 @@ export const PROVIDER_LOGOS: Record<string, string> = assetPaths({
   wiz: "/logos/wiz.svg",
   servicenow: "/logos/servicenow.svg",
   shodan: "/logos/shodan.png",
+  censys: "/logos/censys.png",
   urlscan: "/logos/urlscan.svg",
   newsapi: "/logos/newsapi.svg",
   feedly: "/logos/feedly.svg",
@@ -1497,6 +1499,7 @@ const TOOL_DISPLAY_NAMES = {
   render_video_scene: "Previewing video scene",
   get_video_jobs: "Waiting for video jobs",
   cancel_video_job: "Cancelling video job",
+  prioritize_video_render: "Reordering the render lane",
   // Web fetch
   web_fetch: "Fetching web page",
   // Browser

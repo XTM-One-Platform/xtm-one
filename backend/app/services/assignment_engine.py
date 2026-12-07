@@ -4389,6 +4389,43 @@ def apply_run_usage_accounting(
         )
 
 
+async def _reprompt_run_for_schema(
+    loop_kwargs: dict[str, Any],
+    usage_out: list[tuple[dict[str, Any], str | None]],
+    corrective: str,
+    answer: str,
+) -> str | None:
+    """The one corrective call of a run answer off its output schema (#3811).
+
+    The run's model, with no tools, sees the run's messages, its own answer and
+    the error list, and answers again (the chat turn's ``_reprompt_for_schema``,
+    #2765). The call's usage goes in *usage_out* for the run to count.
+    """
+    from app.llm.base import ChatMessage
+    from app.tools.agent_loop import _resolve_effective_max_tokens
+
+    llm = loop_kwargs["llm"]
+    model = loop_kwargs.get("model")
+    extra: dict[str, Any] = {}
+    if loop_kwargs.get("structured_output"):
+        extra["structured_output"] = loop_kwargs["structured_output"]
+    retry = await llm.chat(
+        messages=[
+            *loop_kwargs["messages"],
+            ChatMessage(role="assistant", content=answer),
+            ChatMessage(role="user", content=corrective),
+        ],
+        tools=None,
+        model=model,
+        temperature=loop_kwargs.get("temperature", 0.7),
+        max_tokens=loop_kwargs.get("max_tokens") or _resolve_effective_max_tokens(llm, model),
+        **extra,
+    )
+    if retry.usage:
+        usage_out.append((retry.usage, retry.model))
+    return retry.content or None
+
+
 # ── Seeded-automation agentic-quota exemption ───────────────────────────────
 # Built-in CTEM agents (the five stage analysts + the exposure briefing analyst)
 # run a per-user WEEKLY schedule that fans out to every active user. Metering
@@ -9395,15 +9432,17 @@ async def execute_assignment_run(
             # ── Link output files to the assignment run ──────────────
             await _link_run_output_files(db, run, file_context, trigger_file_ids)
 
-            # ── Structured output validation (SAP) ─────────────────────
-            # ``emit_repaired_json`` re-serializes the repaired
-            # payload as soon as it parses (schema validation errors are
-            # log-only) and returns None on parse failure or root-type
-            # mismatch, in which case ``result_summary`` keeps whatever
-            # ``select_best_result_summary`` selected above.  A payload the
-            # per-run budget cut short is kept as it came, ending
-            # with the budget message: repairing it would re-serialize a
-            # partial payload as a complete one.
+            # ── Structured output contract (SAP, #3811) ────────────────
+            # The same contract as a chat turn: the answer is repaired, a
+            # payload off its schema or rebuilt by a lossy repair (#3376) gets
+            # one corrective re-prompt of the run's model (no tools), and an
+            # answer still off it ends the run partial (schema_violation /
+            # output_invalid) with its errors, never a clean completion. A
+            # payload only a lossy repair produced is not published:
+            # ``result_summary`` keeps what ``select_best_result_summary``
+            # selected above. A payload the per-run budget cut short is kept as
+            # it came, ending with the budget message: repairing it would
+            # re-serialize a partial payload as a complete one.
             from app.tools.agent_loop import answer_cut_by_budget
 
             _repaired_json: str | None = None
@@ -9413,17 +9452,33 @@ async def execute_assignment_run(
                 and loop_result.content
                 and not answer_cut_by_budget(loop_result)
             ):
-                from app.services.structured_output import (
-                    emit_repaired_json_in_thread,
-                )
+                from app.services.structured_output import deliver_run_json_answer
 
-                # In a thread: repairing a large answer is CPU-bound and would
-                # block the worker's event loop (and its health probe).
-                _repaired_json = await emit_repaired_json_in_thread(
+                _reprompt_usage: list[tuple[dict[str, Any], str | None]] = []
+                _schema_reprompt = None
+                if not (cancel_event is not None and cancel_event.is_set()):
+                    _schema_reprompt = functools.partial(_reprompt_run_for_schema, loop_kwargs, _reprompt_usage)
+                # The repair runs in a thread: it is CPU-bound and would block
+                # the worker's event loop (and its health probe).
+                _run_json = await deliver_run_json_answer(
                     loop_result.content,
                     agent.output_schema,
                     log_context=f"assignment {assignment.id}",
+                    reprompt=_schema_reprompt,
                 )
+                if _reprompt_usage:
+                    from app.tools.agent_loop import add_call_usage
+
+                    for _usage, _served in _reprompt_usage:
+                        loop_result.usage = add_call_usage(
+                            loop_result.usage, _usage, run_model=loop_result.model, served_model=_served
+                        )
+                    apply_run_usage_accounting(run, loop_result.usage, wf_trace_ctx)
+                if _run_json.stop_reason and run.stop_reason is None:
+                    run.stop_reason = _run_json.stop_reason
+                if _run_json.error:
+                    run.error = _run_json.error
+                _repaired_json = _run_json.payload
                 if _repaired_json is not None:
                     run.result_summary = _repaired_json
                     # A case link the schema marks is built from the run's own case

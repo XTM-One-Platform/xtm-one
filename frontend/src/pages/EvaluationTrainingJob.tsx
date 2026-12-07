@@ -35,6 +35,7 @@ import { StatCard } from "@/components/ui/stat-card";
 import { useToast } from "@/components/ui/toast";
 import { TrainingMetricChart } from "@/components/evaluation/training/TrainingMetricChart";
 import { glyph } from "@/components/evaluation/training/glyph";
+import { vllmServeCommand } from "@/components/evaluation/training/vllmServeCommand";
 import {
   downloadTrainingData,
   isLiveTrainingJob,
@@ -494,7 +495,7 @@ export default function EvaluationTrainingJob() {
                   {t_i18n("Serve it next to its base model, then evaluate it on the {rows} held-out entries:", { rows: job.eval_rows })}
                 </p>
                 <pre className="overflow-x-auto rounded-md bg-elevation-highlight p-3 font-mono text-xs text-default-primary">
-                  {`vllm serve ${job.base_model} --enable-lora --lora-modules ${job.name.replace(/\W+/g, "-").toLowerCase()}=${job.artifact.path}`}
+                  {vllmServeCommand(job)}
                 </pre>
               </>
             ) : (
@@ -520,6 +521,18 @@ export default function EvaluationTrainingJob() {
               <dd className="font-mono text-default-primary">
                 {Array.isArray(job.lora_target_modules) ? job.lora_target_modules.join(", ") : job.lora_target_modules}
               </dd>
+              {job.lora_target_parameters?.length ? (
+                <>
+                  <dt className="text-default-secondary">{t_i18n("Expert weights")}</dt>
+                  <dd className="font-mono text-default-primary">{job.lora_target_parameters.join(", ")}</dd>
+                </>
+              ) : null}
+              {job.trust_remote_code && (
+                <>
+                  <dt className="text-default-secondary">{t_i18n("Model repository code")}</dt>
+                  <dd className="text-default-primary">{t_i18n("Allowed")}</dd>
+                </>
+              )}
               {Object.entries(job.hyperparameters).map(([key, value]) => (
                 <div key={key} className="contents">
                   <dt className="font-mono text-default-secondary">{key}</dt>

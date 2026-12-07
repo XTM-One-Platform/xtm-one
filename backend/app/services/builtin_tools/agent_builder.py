@@ -41,6 +41,7 @@ from app.api.v1.helpers import (
     writable_knowledge_base_error,
 )
 from app.core.feature_flags import FeatureFlag, is_feature_enabled
+from app.core.http_headers import headers_problem
 from app.core.lone_surrogates import lone_surrogate_error
 from app.core.security_options import security_option
 from app.core.utils import (
@@ -11427,6 +11428,8 @@ def build_agent_builder_tool(
         headers_dict, headers_err = _parse_json_object_arg(headers, "headers")
         if headers_err:
             return headers_err
+        if header_problem := headers_problem(headers_dict):
+            return f"MCP server not created - {header_problem}"
         if problem := secret_fields_problem({"env": env_dict, "headers": headers_dict}):
             return f"MCP server not created - {problem}."
 
@@ -11530,6 +11533,8 @@ def build_agent_builder_tool(
         headers_dict, headers_err = _parse_json_object_arg(headers, "headers")
         if headers_err:
             return headers_err
+        if header_problem := headers_problem(headers_dict):
+            return f"MCP server not updated - {header_problem}"
         if problem := secret_fields_problem(
             {"env": env_dict, "headers": headers_dict},
             {"client_id": client_id, "client_secret": client_secret},

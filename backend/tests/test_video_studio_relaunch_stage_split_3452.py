@@ -3,7 +3,9 @@
 * ``record_resumed_from`` keeps the seconds of each stage before the drawing on the newest relaunch
   (``stages_before_drawing``), rounded to a tenth, a value that is not a number left out;
 * the line ``get_video_jobs`` reads names each stage with its seconds after the time to drawing again;
-* a relaunch recorded without stages keeps its line as before.
+* a relaunch recorded without stages keeps its line as before;
+* a relaunched scene preview (recorded with no total) keeps its stages and time to drawing again, and never counts
+  as frames drawn again in the whole renders' gauge.
 """
 
 from __future__ import annotations
@@ -59,3 +61,19 @@ async def test_a_relaunch_recorded_without_stages_keeps_its_line(monkeypatch):
     assert "stages_before_drawing" not in row.relaunches[-1]
     took = row.relaunches[-1]["drawing_after_seconds"]
     assert render_process.relaunch_line(row.relaunches).endswith(f"resumed from frame 900 {took} s after its relaunch.")
+
+
+async def test_a_relaunched_preview_says_its_stages_without_counting_lost_frames(monkeypatch):
+    row = _relaunched()
+    row.relaunches[-1]["progress"] = 68
+    _store(monkeypatch, row)
+    stages = {"media": 4.0, "figures": 31.5, "inserts": 2.0, "other": 6.2}
+    assert await render_process.record_resumed_from(str(row.id), 852, total=0, fps=30.0, stages=stages) is True
+    entry = row.relaunches[-1]
+    assert entry["stages_before_drawing"] == {"media": 4.0, "figures": 31.5, "inserts": 2.0, "other": 6.2}
+    assert "frames_lost" not in entry and "frames_reached" not in entry
+    assert render_process.relaunch_totals([row.relaunches]) == {}
+    took = entry["drawing_after_seconds"]
+    assert render_process.relaunch_line(row.relaunches).endswith(
+        f"resumed from frame 852 {took} s after its relaunch (media 4 s, figures 31.5 s, inserts 2 s, other 6.2 s)."
+    )

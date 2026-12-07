@@ -1617,6 +1617,22 @@ async def test_provider_connectivity(
             f"{ABUSEIPDB_API}/check?ipAddress=8.8.8.8&maxAgeInDays=30",
             build_abuseipdb_headers(api_key),
         )
+    elif provider == "censys":
+        from app.integrations.providers.censys import (
+            CENSYS_API,
+            build_censys_headers,
+            parse_censys_token,
+        )
+
+        # Censys Platform API v3: the personal access token as a bearer; the
+        # caller's credits are a free authenticated read (no credit spent).
+        _censys_org, censys_secret = parse_censys_token(token or "")
+        if not censys_secret:
+            return {"status": "error", "message": "Missing API key"}
+        checks["censys"] = (
+            f"{CENSYS_API}/v3/accounts/users/credits",
+            build_censys_headers(censys_secret),
+        )
     elif provider == "urlscan":
         from app.integrations.providers.urlscan import (
             URLSCAN_BASE,

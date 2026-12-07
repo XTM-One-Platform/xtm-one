@@ -9630,6 +9630,38 @@ PROVIDER_CATALOG = {
             "notes": "The API key inherits your membership's query/scan credit limits. A free key can search and look up hosts; scanning and monitoring alerts require a paid membership.",
         },
     },
+    "censys": {
+        "name": "Censys",
+        "description": "Internet-wide scan data from the Censys Platform - search hosts, web properties and certificates, read a host's services with their TLS posture (versions, key exchange, post-quantum groups, keys), and feed the CTEM outside lens",
+        "logo": "/logos/censys.png",
+        "category": "integration",
+        "integration_category": "threat_intelligence",
+        "integration_types": ["threat_intel", "asm"],
+        # Censys Platform API v3: a personal access token as a bearer; the organization id
+        # (extra_config) bills the organization's credits instead of the holder's free wallet.
+        "auth_type": "api_key",
+        "supported_auth_types": ["api_key"],
+        "fields": ["api_key"],
+        "extra_fields": {
+            "organization_id": "Censys organization ID (optional - bills the organization's credits)",
+        },
+        "setup_guide": {
+            "title": "Censys Platform Setup",
+            "url": "https://accounts.censys.io/settings/personal-access-tokens",
+            "steps": [
+                "Sign in to the Censys Platform (platform.censys.io) with an account of your Censys organization.",
+                "Open Account Settings > Personal Access Tokens, create a token and copy it, shown once. Paste it as the API key.",
+                "Optional: copy your organization ID (Account Settings > Organization) into the Organization ID field, so searches use the organization's credits.",
+                "To feed the CTEM outside lens, pick this integration in Settings > Organization > Attack surface.",
+            ],
+            "permissions": [
+                {"scope": "Search", "description": "Search hosts, web properties and certificates (consumes credits)"},
+                {"scope": "Assets", "description": "Read one host or one certificate"},
+                {"scope": "Account", "description": "Read the credits left (Test Connection)"},
+            ],
+            "notes": "Uses the Censys Platform API v3, not the legacy Search API v2. Read only: nothing is written on Censys.",
+        },
+    },
     "nova": {
         "name": "Nova Prompt Safety",
         "description": (
@@ -10747,6 +10779,8 @@ _SHAPED_DUMMIES: dict[str, str] = {
     "spendesk": "production||__dummy__||__dummy__",
     # Kubernetes' token is base_url||ca_segment||token (no CA: an empty segment).
     "kubernetes": "https://dummy.example.com||||__dummy__",
+    # Censys' token is organization_id||personal_access_token (the id optional).
+    "censys": "00000000-0000-0000-0000-000000000000||__dummy__",
 }
 
 # Sentinel needs a 6-part compound token (tenant||client_id||secret||sub||rg||ws)

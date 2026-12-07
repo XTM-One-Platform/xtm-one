@@ -137,6 +137,9 @@ test("a field name reads inside a sentence, acronyms and proper nouns kept", () 
   assert.equal(fieldNameInSentence("Phone number ID"), "phone number ID");
   assert.equal(fieldNameInSentence("Kibana space ID"), "Kibana space ID");
   assert.equal(fieldNameInSentence("Databricks workspace URL"), "Databricks workspace URL");
+  // A vendor named first in its label keeps its capital in the placeholder.
+  assert.equal(fieldNameInSentence("Censys organization ID"), "Censys organization ID");
+  assert.equal(fieldNameInSentence("Shodan API key"), "Shodan API key");
 });
 
 test("a name holds no dash, parenthesis, shouted word or sentence", () => {

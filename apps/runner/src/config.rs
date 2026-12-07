@@ -80,6 +80,30 @@ pub struct RunnerConfig {
     /// default.
     #[serde(default)]
     pub launch_at_login: Option<bool>,
+    /// Local services a training job pauses (#3862), set by hand in this file:
+    /// the platform never sends a command to run. On a machine that also
+    /// serves a model, the inference server holds the GPU memory a job needs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub training_pause: Option<TrainingPause>,
+}
+
+/// The commands run around each training job, each an argv run as is, without
+/// a shell: `before` once the job's files are ready and before its container
+/// starts, `after` once the job has ended, whatever its status, and also when
+/// a `before` command failed (it may have stopped part of what it pauses).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrainingPause {
+    #[serde(default)]
+    pub before: Vec<Vec<String>>,
+    #[serde(default)]
+    pub after: Vec<Vec<String>>,
+    /// The most one command may take before it is stopped and counted failed.
+    #[serde(default = "default_pause_timeout")]
+    pub timeout_seconds: u64,
+}
+
+fn default_pause_timeout() -> u64 {
+    600
 }
 
 /// The browsers `browser_control` may drive ([`RunnerConfig::browser_target`]).
@@ -323,6 +347,23 @@ mod tests {
             .unwrap()
             .extend(extra.as_object().unwrap().clone());
         serde_json::from_value(raw).unwrap()
+    }
+
+    #[test]
+    fn a_training_pause_is_read_with_its_default_timeout_and_absent_by_default() {
+        assert_eq!(config(serde_json::json!({})).training_pause, None);
+        let pause = config(serde_json::json!({"training_pause": {
+            "before": [["systemctl", "--user", "stop", "llm"]],
+            "after": [["systemctl", "--user", "start", "llm"]],
+        }}))
+        .training_pause
+        .unwrap();
+        assert_eq!(
+            pause.before,
+            vec![vec!["systemctl", "--user", "stop", "llm"]]
+        );
+        assert_eq!(pause.after.len(), 1);
+        assert_eq!(pause.timeout_seconds, 600);
     }
 
     #[test]

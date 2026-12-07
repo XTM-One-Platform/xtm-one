@@ -108,7 +108,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import TextIO
+from typing import Any, TextIO
 
 from app.core.config import settings
 from app.core.utils import format_exception_message, safe_uuid
@@ -1251,6 +1251,17 @@ async def run_isolated(
     finally:
         if outcome is not None and outcome.kind not in _RUNS_AGAIN:
             shutil.rmtree(workdir, ignore_errors=True)
+        if (
+            outcome is not None
+            and outcome.kind not in _RUNS_AGAIN
+            and outcome.kind == "failed"
+            and await kept_for_relaunch(render_id)
+        ):
+            # Failed past its frames (a post-frame stage): everything it stored stays for the relaunch that resumes it.
+            logger.warning(
+                "Video render %s: failed resumable, its frames and encoded video kept for a relaunch", render_id
+            )
+        elif outcome is not None and outcome.kind not in _RUNS_AGAIN:
             # Replaced by the render of a newer revision still to draw: its segments are that render's to take.
             # Failed by its checks after its drawing: kept for the next render of the revision, until the sweep.
             await render_segments.forget_unless_kept(render_id)
@@ -2193,8 +2204,11 @@ async def settle(
         message += f" This was its last attempt ({attempt[0]} of {attempt[1]})." if attempt else " This was its last attempt."
     if ended.kind == "stalled" and resumes:
         message += f" It had been resumed in place {resumes} time{'s' if resumes > 1 else ''} after earlier stalls."
-    logger.warning("Video render %s failed: %s", render_id, message)
     failure = {"failure": render_retry.failure_record(cause, retried=retried)} if cause else {}
+    if failure and (resumable := await resumable_failure(render_id, ended)):
+        failure["failure"].update(resumable)
+        message += f" {resumed_words(resumable)}"
+    logger.warning("Video render %s failed: %s", render_id, message)
     if not await jobs.mark_if_open(
         "render", render_id, status=JOB_FAILED, error=message[:2000], finished_at=now, stage=None, **failure
     ):
@@ -2219,6 +2233,10 @@ async def _platform_failed(
         if record is not None:
             return JobOutcome("again", message, cause=cause, again=record)
     message += f" This was its last attempt ({attempt[0]} of {attempt[1]})." if attempt else " This was its last attempt."
+    record = render_retry.failure_record(cause, retried=retried)
+    if resumable := await resumable_failure(render_id, ended):
+        record.update(resumable)
+        message += f" {resumed_words(resumable)}"
     logger.warning("Video render %s failed: %s", render_id, message)
     if not await jobs.mark_if_open(
         "render",
@@ -2227,10 +2245,53 @@ async def _platform_failed(
         error=message[:2000],
         finished_at=datetime.now(UTC),
         stage=None,
-        failure=render_retry.failure_record(cause, retried=retried),
+        failure=record,
     ):
         return JobOutcome("done")
     return JobOutcome("failed", message, cause=cause)
+
+
+#: Where a failed render's row (``VideoRender.failure``) records that its frames were all drawn and encoded, kept
+#: for a relaunch of its revision at its quality, which resumes it as the same job (``jobs.relaunchable``) (#3856).
+RESUMABLE_KEY = jobs.RESUMABLE_FAILURE_KEY
+
+
+async def resumable_failure(render_id: str, ended: RenderExit) -> dict[str, Any] | None:
+    """What the row of a whole render the platform failed after its frames were encoded keeps: the stage it failed in
+    and that a relaunch resumes it from there (``{resumable, stage, progress}``); ``None`` when nothing past the
+    frames was stored (``render_segments.encoded_kept``) - a relaunch then resumes from the segments it kept, if any.
+    Best effort: unread is ``None``."""
+    try:
+        if not await render_segments.encoded_kept(render_id):
+            return None
+    except Exception as exc:
+        logger.info(
+            "Video render %s: whether its encoded video is kept was not read: %s",
+            render_id,
+            format_exception_message(exc),
+        )
+        return None
+    return {RESUMABLE_KEY: True, "stage": (ended.stage or "")[:200] or None, "progress": int(ended.progress or 0)}
+
+
+def resumed_words(resumable: dict[str, Any]) -> str:
+    """``Its frames are kept: render it again at the same quality and it resumes from Mixing the sound, never drawn
+    again.``"""
+    stage = resumable.get("stage") or "the stage it failed in"
+    return f"Its frames are kept: render it again at the same quality and it resumes from {stage}, never drawn again."
+
+
+async def kept_for_relaunch(render_id: str) -> bool:
+    """Whether the ended render *render_id* failed resumable (:data:`RESUMABLE_KEY`): its stored segments, encoded
+    video and scene ranges stay for the relaunch that resumes it (``jobs.relaunchable``, the sweeps). ``False`` unread."""
+    try:
+        row = await jobs.load("render", render_id)
+    except Exception:
+        return False
+    failure = getattr(row, "failure", None)
+    return (
+        row is not None and row.status == JOB_FAILED and isinstance(failure, dict) and bool(failure.get(RESUMABLE_KEY))
+    )
 
 
 # ── The render process ────────────────────────────────────────────────────

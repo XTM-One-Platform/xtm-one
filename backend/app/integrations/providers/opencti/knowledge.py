@@ -93,7 +93,13 @@ from .collected_writes import (
     text_field,
 )
 from .draft_scope import not_found_message
-from .markings import marking_matches, resolve_markings
+from .markings import (
+    marking_floor,
+    marking_label,
+    marking_matches,
+    resolve_markings,
+    stricter_than,
+)
 from .workflow import (
     WORKFLOW_FILTER_KEY,
     describe_resolution,
@@ -309,6 +315,12 @@ _RULE_SOURCE_LINK = "derived-from"
 _RULE_LINK_TYPES = (_RULE_SOURCE_LINK, "related-to", "indicates")
 _RULE_RECONCILED_LINK_TYPES = (_RULE_SOURCE_LINK, "indicates")
 
+# The marking fields read to compare markings (#3816): the order of a marking
+# within its definition type says which of two is stricter.
+_OBJECT_MARKING_FIELDS = "id standard_id definition definition_type x_opencti_order"
+#: Objects read per marking query (one alias each).
+_MARKING_READ_BATCH = 50
+
 
 def _offers_file_download(surface: tuple[ToolDefinition, ...] | list[ToolDefinition] | None) -> bool:
     """Whether *surface* offers :data:`_DOWNLOAD_FILE_TOOL` under that exact name.
@@ -365,8 +377,8 @@ def _container_full_description(file_download_offered: bool) -> str:
         "Returns the container header (name, description, content, author, "
         f"published date), {files}, then two sections: "
         "Entities (ID, type, representative name, description) and "
-        "Relationships (ID, relationship type, description, from/to with "
-        "ID, type and name). Use this to understand the full context of "
+        "Relationships (ID, relationship type, description, start and stop "
+        "time, from/to with ID, type and name). Use this to understand the full context of "
         "a report, case, or grouping."
     )
 
@@ -3347,7 +3359,7 @@ def register_knowledge(
             "... on Software { sco_name: name } "
             "... on Mutex { sco_name: name } "
             "... on StixCoreRelationship { "
-            "relationship_type description "
+            "relationship_type description start_time stop_time "
             "from { " + ft + " } "
             "to { " + ft + " } "
             "}"
@@ -3556,6 +3568,10 @@ def register_knowledge(
             )
             line += f"\n    From: [{fr.get('entity_type', '?')}] {fn} (ID: {fr.get('id', 'N/A')})"
             line += f"\n    To: [{to.get('entity_type', '?')}] {tn} (ID: {to.get('id', 'N/A')})"
+            if rel.get("start_time"):
+                line += f"\n    Start: {rel['start_time']}"
+            if rel.get("stop_time"):
+                line += f"\n    Stop: {rel['stop_time']}"
             if rel.get("description") and not compact:
                 rd = clip_text(
                     rel["description"],
@@ -3790,12 +3806,12 @@ def register_knowledge(
 
     # ── 19bis. Write collected indicators server side (#2686) ────────────
 
-    async def _container_marking_ids(container_id: str) -> tuple[list[str], str | None]:
-        """The marking definition ids a container carries, or why they could not be read."""
-        query = """
-        query ContainerMarkings($id: String!) {
-            container(id: $id) { id objectMarking { id } }
-        }
+    async def _container_markings(container_id: str) -> tuple[list[dict[str, Any]], str | None]:
+        """The marking definitions a container carries, or why they could not be read."""
+        query = f"""
+        query ContainerMarkings($id: String!) {{
+            container(id: $id) {{ id objectMarking {{ {_OBJECT_MARKING_FIELDS} }} }}
+        }}
         """
         async with _client(headers, timeout=30) as client:
             data, err = await _graphql(client, base_url, headers, query, {"id": container_id})
@@ -3804,7 +3820,39 @@ def register_knowledge(
         container = data.get("container") or {}
         if not container:
             return [], f"Error: container '{container_id}' not found."
-        return [str(m["id"]) for m in container.get("objectMarking") or [] if m.get("id")], None
+        nodes = [m for m in container.get("objectMarking") or [] if isinstance(m, dict) and m.get("id")]
+        for node in nodes:
+            _resolved_markings[str(node["id"]).lower()] = node
+        return nodes, None
+
+    async def _object_markings(ids: list[str], known: dict[str, list[dict[str, Any]] | None]) -> None:
+        """Read the markings of each object in *ids* not yet in *known* (None when unreadable) (#3816).
+
+        An object is any STIX core object or relationship (an indicator, a
+        threat entity, a container); read in batches of aliases, as the
+        confidences are (``_source_confidences``).
+        """
+        missing = [i for i in dict.fromkeys(ids) if i and i not in known]
+        for start in range(0, len(missing), _MARKING_READ_BATCH):
+            batch = missing[start : start + _MARKING_READ_BATCH]
+            fields = " ".join(
+                f"m{n}: stixObjectOrStixRelationship(id: $id{n}) {{"
+                f" ... on StixCoreObject {{ id objectMarking {{ {_OBJECT_MARKING_FIELDS} }} }}"
+                f" ... on StixCoreRelationship {{ id objectMarking {{ {_OBJECT_MARKING_FIELDS} }} }} }}"
+                for n in range(len(batch))
+            )
+            params = ", ".join(f"$id{n}: String!" for n in range(len(batch)))
+            variables = {f"id{n}": value for n, value in enumerate(batch)}
+            async with _client(headers, timeout=30) as client:
+                data, err = await _graphql(
+                    client, base_url, headers, f"query ObjectMarkings({params}) {{ {fields} }}", variables
+                )
+            for n, ident in enumerate(batch):
+                node = None if err else (data or {}).get(f"m{n}")
+                found = node.get("objectMarking") if isinstance(node, dict) else None
+                known[ident] = (
+                    [m for m in found if isinstance(m, dict) and m.get("id")] if isinstance(found, list) else None
+                )
 
     async def _source_confidences(ids: list[str], known: dict[str, int | None]) -> None:
         """Read the confidence of each indicator in *ids* not yet in *known* (None when unreadable)."""
@@ -3991,6 +4039,15 @@ def register_knowledge(
         the indicator was written with; in update mode the given one, else the
         target indicator's stored confidence, and an existing link stored above
         it is lowered to it (never raised).
+
+        Marking floor (#3816): a rule is never marked lower than what it
+        derives from or indicates. Per marking type (TLP, PAP, statement), the
+        strictest marking of the item's ``source_indicator_ids``, of
+        ``indicates_ids`` and, in update mode, of the sources the rule is
+        already linked to, is added when the given markings hold none as
+        strict (``x_opencti_order``); a marking is never lowered and the item's
+        line names each raise. With ``container_id``, a rule ending stricter
+        than its container is reported on a warning line.
         """
         del output_key  # consumed by the platform to fill ``items``
         records = collected_records(items)
@@ -4022,20 +4079,64 @@ def register_knowledge(
         markings, marking_names, err = await _resolve_object_marking(object_marking)
         if err:
             return err
-        if not markings and container_id:
-            markings, err = await _container_marking_ids(container_id)
+        base_nodes = [_resolved_markings[m.lower()] for m in markings if m.lower() in _resolved_markings]
+        container_nodes: list[dict[str, Any]] = []
+        if container_id:
+            container_nodes, err = await _container_markings(container_id)
             if err:
                 return err
-            marking_names = list(markings)
+            if not markings:
+                base_nodes = list(container_nodes)
+                markings = [str(n["id"]) for n in container_nodes]
+                marking_names = [marking_label(n) for n in container_nodes]
         lines = [f"{mode} over {len(records)} collected item(s); markings: {', '.join(marking_names) or 'none'}"]
+        indicated_ids = match_targets(indicates_ids)
+        object_markings: dict[str, list[dict[str, Any]] | None] = {}
+
+        async def item_markings(index: int, sources: list[str]) -> tuple[list[str], str]:
+            """The markings an item's rule is written with, and the receipt note (#3816).
+
+            The rule takes, per marking type, at least the strictest marking of
+            the objects it derives from or indicates: a call-level marking lower
+            than a source's is raised, never lowered. With ``container_id``, a
+            rule ending stricter than its container is reported.
+            """
+            cited = list(dict.fromkeys([*sources, *indicated_ids]))
+            await _object_markings(cited, object_markings)
+            read = {s: object_markings[s] or [] for s in cited if object_markings.get(s) is not None}
+            raises = marking_floor(base_nodes, read)
+            ids = list(markings)
+            nodes = list(base_nodes)
+            notes: list[str] = []
+            for node, source in raises:
+                _resolved_markings[str(node["id"]).lower()] = node
+                if str(node["id"]) not in ids:
+                    ids.append(str(node["id"]))
+                    nodes.append(node)
+                notes.append(f"marking raised to {marking_label(node)} (source {source})")
+            if unread := [s for s in cited if object_markings.get(s) is None]:
+                notes.append(f"markings of {len(unread)} source(s) not read: {', '.join(unread[:5])}")
+            if container_id:
+                for node, held in stricter_than(nodes, container_nodes):
+                    lines.append(
+                        f"[{index}] warning: {marking_label(node)} is stricter than container {container_id} "
+                        f"({marking_label(held) if held else 'no marking of that type'})"
+                    )
+            return ids, "".join(f"; {n}" for n in notes)
+
         counts = {"created": 0, "updated": 0, "unchanged": 0, "failed": 0}
         link_counts = {"created": 0, "failed": 0}
         relationship_ids: list[str] = []
-        indicated = [("indicates", t) for t in match_targets(indicates_ids)] if link_sources else []
+        indicated = [("indicates", t) for t in indicated_ids] if link_sources else []
         source_confidence: dict[str, int | None] = {}
 
         async def link_note(
-            index: int, rule_id: str, sources: list[str], read_existing: bool, confidence: int | None
+            index: int,
+            rule_id: str,
+            sources: list[str],
+            read_existing: bool,
+            confidence: int | None,
+            rule_markings: list[str],
         ) -> str:
             """Link *rule_id* to *sources* and the indicated entities; the answer's link note.
 
@@ -4065,7 +4166,7 @@ def register_knowledge(
                 if (kind, target) in existing or (kind == _RULE_SOURCE_LINK and ("related-to", target) in existing)
             )
             made, failed = await _link_rule(
-                index, rule_id, links, markings, existing, lines, relationship_ids, confidence
+                index, rule_id, links, rule_markings, existing, lines, relationship_ids, confidence
             )
             lowered = 0
             if stored and confidence is not None:
@@ -4115,6 +4216,9 @@ def register_knowledge(
                         confidence_note = f"confidence {item_confidence} (inherited, min of {len(read)} sources)"
                     else:
                         confidence_note = "confidence unset (OpenCTI default)"
+                rule_markings, marking_note = await item_markings(
+                    index, match_targets(item.get("source_indicator_ids"))
+                )
                 answer = await create_opencti_indicator(
                     name=name,
                     pattern=pattern,
@@ -4124,7 +4228,7 @@ def register_knowledge(
                     x_opencti_score=x_opencti_score,
                     x_opencti_detection=x_opencti_detection,
                     x_opencti_main_observable_type=obs_type,
-                    object_marking=markings or None,
+                    object_marking=rule_markings or None,
                 )
                 created_id = indicator_id_of(answer)
                 if created_id is None:
@@ -4133,10 +4237,16 @@ def register_knowledge(
                     continue
                 counts["created"] += 1
                 note = await link_note(
-                    index, created_id, match_targets(item.get("source_indicator_ids")), False, item_confidence
+                    index,
+                    created_id,
+                    match_targets(item.get("source_indicator_ids")),
+                    False,
+                    item_confidence,
+                    rule_markings,
                 )
                 lines.append(
-                    f"[{index}] created {created_id}; {confidence_note}; {obs_note}; pattern sha256 {digest}{note}"
+                    f"[{index}] created {created_id}; {confidence_note}; {obs_note}; "
+                    f"pattern sha256 {digest}{marking_note}{note}"
                 )
                 continue
             targets = match_targets(item.get(match_field))
@@ -4144,8 +4254,14 @@ def register_knowledge(
                 counts["failed"] += 1
                 lines.append(f"[{index}] failed: the item carries no '{match_field}'")
                 continue
+            # Matched by its sources, the target is one of them: only the indicated links apply.
+            sources = [] if match_field == "source_indicator_ids" else match_targets(item.get("source_indicator_ids"))
             for target in targets:
                 outcomes: list[str] = []
+                # The rule's floor also counts the sources it is already linked to (#3816).
+                linked, _stored, links_err = await _existing_link_targets(target)
+                derived = [] if links_err else [t for kind, t in linked if kind in (_RULE_SOURCE_LINK, "related-to")]
+                rule_markings, marking_note = await item_markings(index, [*sources, *sorted(derived)])
                 patches = [("name", name), ("description", description), ("pattern", pattern)]
                 if item_confidence is not None:
                     patches.append(("confidence", str(item_confidence)))
@@ -4162,7 +4278,7 @@ def register_knowledge(
                     else:
                         outcomes.append("failed")
                         lines.append(f"[{index}] {target} {field} failed: {answer.splitlines()[0][:200]}")
-                for marking in markings:
+                for marking in rule_markings:
                     answer = await add_opencti_marking(entity_id=target, marking_definition_id=marking)
                     if not answer.startswith("Marking definition "):
                         outcomes.append("failed")
@@ -4177,12 +4293,8 @@ def register_knowledge(
                 note = f"; {confidence_note}" if confidence_note else ""
                 if obs_type or obs_cleared:
                     note += f"; {obs_note}"
-                # Matched by its sources, the target is one of them: only the indicated links apply.
-                sources = (
-                    [] if match_field == "source_indicator_ids" else match_targets(item.get("source_indicator_ids"))
-                )
-                links = await link_note(index, target, sources, True, item_confidence)
-                lines.append(f"[{index}] {state} {target}{note}; pattern sha256 {digest}{links}")
+                links = await link_note(index, target, sources, True, item_confidence, rule_markings)
+                lines.append(f"[{index}] {state} {target}{note}; pattern sha256 {digest}{marking_note}{links}")
         summary = ", ".join(f"{k} {v}" for k, v in counts.items())
         if link_sources:
             summary += f"; relationships created {link_counts['created']}, failed {link_counts['failed']}"
@@ -4835,9 +4947,35 @@ def register_knowledge(
                     errors.append(f"{eid}: {err}")
                 else:
                     added.append(eid)
-        return format_bulk_outcome(
-            "Added", "add", f"to container {container_id}", added, errors
-        )
+        outcome = format_bulk_outcome("Added", "add", f"to container {container_id}", added, errors)
+        if not added:
+            return outcome
+        return outcome + await _container_marking_warnings(container_id, added)
+
+    async def _container_marking_warnings(container_id: str, added: list[str]) -> str:
+        """One warning line per added object marked stricter than its container (#3816).
+
+        The objects stay added: the warning tells the caller the container
+        must be raised (or the object left out) before it is shared. A read
+        that fails is said, never taken as "no warning".
+        """
+        container_nodes, err = await _container_markings(container_id)
+        if err:
+            return f"\nMarkings not compared: the container's could not be read ({err.splitlines()[0][:200]})."
+        known: dict[str, list[dict[str, Any]] | None] = {}
+        await _object_markings(added, known)
+        warnings: list[str] = []
+        for eid in added:
+            nodes = known.get(eid)
+            if nodes is None:
+                warnings.append(f"{eid}: markings not read, not compared with the container")
+                continue
+            for node, held in stricter_than(nodes, container_nodes):
+                warnings.append(
+                    f"warning: {eid} is marked {marking_label(node)}, stricter than container {container_id} "
+                    f"({marking_label(held) if held else 'no marking of that type'})"
+                )
+        return "".join(f"\n{w}" for w in warnings)
 
     # ── 23. Remove entity/relationship from container ────────────────
 
@@ -7514,7 +7652,9 @@ def register_knowledge(
                 "(name, description, pattern taken from the item); mode 'update' patches "
                 "the existing indicator(s) each item names in match_field (default "
                 "source_indicator_ids), to repair a draft. Markings: object_marking, else "
-                "the markings of container_id. Each written indicator is linked derived-from its "
+                "the markings of container_id, raised per type to the strictest marking of the item's sources "
+                "and indicates_ids (never lowered; the raise and a rule stricter than container_id are reported). "
+                "Each written indicator is linked derived-from its "
                 "item's source_indicator_ids and indicates every indicates_ids entity (update mode "
                 "adds only missing links). Answers per item: index, id, created / "
                 "updated / unchanged / failed with the reason, the pattern's sha256 prefix and the "
@@ -7953,7 +8093,7 @@ def register_knowledge(
             description=(
                 "Add one or more entities or relationships to an OpenCTI container "
                 "(Report, Case, Grouping, Note, etc.). Pass the container ID and "
-                "a list of entity/relationship IDs to add."
+                "a list of entity/relationship IDs to add. Warns per object marked stricter than the container."
             ),
             input_schema={
                 "type": "object",

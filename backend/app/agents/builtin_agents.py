@@ -166,6 +166,7 @@ _EXPOSURE_BRIEFING_SCHEMA: dict = {
                             "reason": {"type": "string", "description": "The error, in one short line."},
                         },
                         "required": ["product", "source", "reason"],
+                        "additionalProperties": False,
                     },
                 },
             },
@@ -223,6 +224,9 @@ _EXPOSURE_BRIEFING_SCHEMA: dict = {
                     },
                 },
                 "required": ["title", "severity", "source"],
+                # A key the schema does not declare is a repair that made a key out
+                # of a string's text, never a finding field (#3811).
+                "additionalProperties": False,
                 # The case page of a ctem_case finding is written by the platform from the
                 # run's own case reads, never taken from the model (#3784).
                 "x-xtm-case-link": {"when": {"source": "ctem_case"}, "field": "source_ref"},
@@ -254,6 +258,7 @@ _EXPOSURE_BRIEFING_SCHEMA: dict = {
                     "priority": {"type": "string", "enum": ["high", "medium", "low"]},
                 },
                 "required": ["action"],
+                "additionalProperties": False,
             },
         },
     },
@@ -4834,6 +4839,26 @@ BUILTIN_SKILLS: list[dict] = [
         "tags": ["builtin", "ctem", "search"],
         "platform_targets": ["xtm_one", "dev"],
         "bind_to_agent_slugs": list(CTEM_WEB_RESEARCH_AGENT_SLUGS),
+    },
+    {
+        # The post-quantum readiness playbook of the CTEM Assistant (#3824): the six NSA steps as one
+        # CTEM loop across OpenCTI, OpenAEV and OpenCRQ, a migrate_cryptography case per subject closed
+        # on a retest, and an absent module or injector recorded as a blind spot, never an error.
+        "slug": "post-quantum-readiness",
+        "name": "Post-Quantum Readiness",
+        "description": (
+            "How the CTEM Assistant runs a post-quantum readiness loop: the six NSA steps (inventory, TLS "
+            "upgrades, trust modernization, certificates and signing, software and firmware, contain and "
+            "monitor) across OpenCTI quantum-vulnerable certificates, OpenAEV TLS readiness results and the "
+            "OpenCRQ harvest now, decrypt later scenario; one migrate cryptography case per subject, closed "
+            "only on a passing retest; a missing module or injector recorded as a blind spot. Load it for any "
+            "post-quantum, PQC, ML-KEM or quantum readiness request."
+        ),
+        "compatibility": "ctem",
+        "content": "post-quantum-readiness",
+        "tags": ["builtin", "ctem", "post-quantum"],
+        "platform_targets": ["xtm_one", "dev"],
+        "bind_to_agent_slugs": ["ctem-assistant"],
     },
     {
         # Platform Health (#8259): the Quality Analyst's working method. Seeded

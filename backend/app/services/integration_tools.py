@@ -61,6 +61,7 @@ from app.integrations.providers.attackiq import build_tools as attackiq_tools
 from app.integrations.providers.aws_security import build_tools as aws_security_tools
 from app.integrations.providers.bluesky import build_tools as bluesky_tools
 from app.integrations.providers.brave_search import build_tools as brave_search_tools
+from app.integrations.providers.censys import build_tools as censys_tools
 from app.integrations.providers.concord import build_tools as concord_tools
 from app.integrations.providers.credly import build_tools as credly_tools
 from app.integrations.providers.crowdsec import build_tools as crowdsec_tools
@@ -1099,6 +1100,7 @@ PROVIDER_TOOLS = {
     "mitre_atlas": mitre_atlas_tools,
     "mitre_attack": mitre_attack_tools,
     "shodan": shodan_tools,
+    "censys": censys_tools,
     "urlscan": urlscan_tools,
     "picus": picus_tools,
     "anomali": anomali_tools,
@@ -4572,6 +4574,8 @@ async def _resolve_token(
 
     # Providers that prepend a single extra_config field to the token
     extra_field_providers: dict[str, str] = {
+        # Censys: the organization id (optional) is prepended as ``organization_id||token``.
+        "censys": "organization_id",
         "credly": "organization_id",
         "concord": "organization_id",
         # DealHub: the instance host (api.dealhub.io when unset) as ``host||token``.

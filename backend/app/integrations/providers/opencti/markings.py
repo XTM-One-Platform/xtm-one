@@ -63,6 +63,74 @@ def marking_matches(node: dict[str, Any], ref: str) -> bool:
     return (node.get("definition") or "").strip().lower() == key
 
 
+def marking_type(node: dict[str, Any]) -> str:
+    """The definition type of a marking node (TLP, PAP, statement...), upper-cased; empty when unknown."""
+    return str(node.get("definition_type") or "").strip().upper()
+
+
+def marking_order(node: dict[str, Any]) -> int:
+    """How strict a marking is within its type (``x_opencti_order``, 0 when absent)."""
+    value = node.get("x_opencti_order")
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+
+def marking_label(node: dict[str, Any]) -> str:
+    """The definition name of a marking node, else its id."""
+    return str(node.get("definition") or node.get("id") or "unknown")
+
+
+def strictest_by_type(nodes: Iterable[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """The strictest marking of each definition type among *nodes* (highest ``x_opencti_order``)."""
+    best: dict[str, dict[str, Any]] = {}
+    for node in nodes:
+        kind = marking_type(node)
+        if kind and (kind not in best or marking_order(node) > marking_order(best[kind])):
+            best[kind] = node
+    return best
+
+
+def marking_floor(
+    current: Iterable[dict[str, Any]], sources: dict[str, list[dict[str, Any]]]
+) -> list[tuple[dict[str, Any], str]]:
+    """The source markings an object must take so it is never marked lower than its sources (#3816).
+
+    Per definition type (TLP, PAP, statement...), the strictest marking of
+    *sources* (source id -> its markings) is returned with the id of the
+    source that carries it, when *current* holds no marking of that type at
+    the same order or above. A marking is never lowered: a type *current*
+    already holds at least as strictly is left out.
+    """
+    held = strictest_by_type(current)
+    raises: dict[str, tuple[dict[str, Any], str]] = {}
+    for source_id, nodes in sources.items():
+        for kind, node in strictest_by_type(nodes).items():
+            floor = held.get(kind)
+            if floor is not None and marking_order(floor) >= marking_order(node):
+                continue
+            if kind in raises and marking_order(raises[kind][0]) >= marking_order(node):
+                continue
+            raises[kind] = (node, source_id)
+    return list(raises.values())
+
+
+def stricter_than(
+    nodes: Iterable[dict[str, Any]], container: Iterable[dict[str, Any]]
+) -> list[tuple[dict[str, Any], dict[str, Any] | None]]:
+    """The markings of *nodes* stricter than *container*'s marking of the same type (#3816).
+
+    Each entry pairs the object's marking with the container's of that type,
+    or None when the container carries no marking of that type.
+    """
+    held = strictest_by_type(container)
+    over: list[tuple[dict[str, Any], dict[str, Any] | None]] = []
+    for kind, node in strictest_by_type(nodes).items():
+        floor = held.get(kind)
+        if floor is None or marking_order(node) > marking_order(floor):
+            over.append((node, floor))
+    return over
+
+
+
 async def fetch_markings(
     gql: Gql, search: str = "", limit: int = _CATALOG_SIZE
 ) -> tuple[list[dict[str, Any]], str | None]:

@@ -100,6 +100,17 @@ def check_target_modules(value: Any) -> list[str] | str:
     raise TrainingConfigError("lora_target_modules: 'all-linear' or a list of module names.")
 
 
+def check_target_parameters(value: Any) -> list[str] | None:
+    """Fused MoE expert weights to train, by name; ``None``: none (the default)."""
+    if value in (None, [], ""):
+        return None
+    if isinstance(value, list) and all(isinstance(v, str) and v.strip() for v in value):
+        names = [v.strip() for v in value]
+        if len(names) <= 64 and all(len(n) <= 200 and not any(c.isspace() for c in n) for n in names):
+            return names
+    raise TrainingConfigError("lora_target_parameters: a list of parameter names, such as mlp.experts.gate_up_proj.")
+
+
 def check_base_model(value: str) -> str:
     value = (value or "").strip()
     if not value or len(value) > 300 or any(c.isspace() for c in value):
@@ -115,5 +126,7 @@ def trainer_config(job: Any) -> dict[str, Any]:
         "adapter": job.adapter,
         "lr_scheduler_type": job.lr_scheduler_type,
         "lora_target_modules": job.lora_target_modules or "all-linear",
+        "lora_target_parameters": job.lora_target_parameters or None,
+        "trust_remote_code": bool(job.trust_remote_code),
         "hyperparameters": dict(job.hyperparameters or {}),
     }
