@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from "vitest";
 import { renderWithProviders } from "@/testing/providers";
 import type { VideoPreview, VideoPreviewMusic, VideoPreviewSoundtrack } from "@/types";
 
-import { PICTURE_HOLD_MAX_MS, PreviewStage, Transport, type TransportState } from "./PreviewStage";
+import { PICTURE_HOLD_MAX_MS, PreviewStage, STAND_MAX_MS, Transport, type TransportState } from "./PreviewStage";
 import { BED_RETRY_EVERY_MS, BED_RETRY_MS, bedBackoff, bedSource } from "./video-editor-model";
 import { createPlayhead, createSkim } from "./playhead";
 
@@ -508,6 +508,55 @@ describe("PreviewStage across the editor's plans", () => {
       expect(compositor.setPlaying).toHaveBeenLastCalledWith(true);
       expect(playhead.get()).toBeGreaterThan(at);
       // Once the playhead moves again, the chip goes away.
+      expect(screen.queryByTestId("video.editor.mediaLoading")).toBeNull();
+    } finally {
+      warn.mockRestore();
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("plays on past a boundary hold that never clears, with every source loaded (#3507 reopen, film 83ecc30d)", async () => {
+    const { step } = drive();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const playhead = createPlayhead();
+      const { compositor, play } = mount(plan(), playhead);
+      // The page answers a hold for good at the boundary: its picture waits, its gate never holds, whatever loads.
+      let stuck = false;
+      Object.assign(compositor, { pictureWaits: () => stuck, holds: () => !stuck });
+      await settle();
+      Object.defineProperty(screen.getByTestId("video.editor.voice"), "readyState", { configurable: true, value: 4 });
+      play(plan());
+      await settle();
+      step(250);
+      expect(compositor.setPlaying).toHaveBeenLastCalledWith(true);
+      step(250);
+      expect(playhead.get()).toBeGreaterThan(0);
+      stuck = true;
+      // The gate reads the boundary: the clock stops where it is.
+      step(250);
+      await settle();
+      const at = playhead.get();
+      compositor.setPlaying.mockClear();
+      // The gate's wait: the clock stands and the stage says Buffering, up to STAND_MAX_MS.
+      for (let i = 0; i < (STAND_MAX_MS - 500) / 250; i++) {
+        step(250);
+        await settle();
+      }
+      expect(playhead.get()).toBe(at);
+      expect(screen.getByTestId("video.editor.mediaLoading").textContent).toContain("Buffering");
+      // Past STAND_MAX_MS it plays on from where it stood, never standing there for good.
+      for (let i = 0; i < 4; i++) {
+        step(250);
+        await settle();
+      }
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("playing on"));
+      expect(compositor.setPlaying).toHaveBeenLastCalledWith(true);
+      step(250);
+      step(250);
+      await settle();
+      expect(playhead.get()).toBeGreaterThan(at);
       expect(screen.queryByTestId("video.editor.mediaLoading")).toBeNull();
     } finally {
       warn.mockRestore();
