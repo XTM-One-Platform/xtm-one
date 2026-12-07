@@ -125,6 +125,7 @@ const REACHABILITY: readonly Reach[] = [
   { to: "/intents", roles: ADMIN, lock: "ai", guard: "none", xtmOneOnly: true },
   { to: "/users-and-groups", roles: ADMIN, guard: "AdminRoute" },
   { to: "/users-and-groups/groups", roles: ADMIN, guard: "none" },
+  { to: "/users-and-groups/roles", roles: ADMIN, guard: "AdminRoute" },
   { to: "/objects", roles: ADMIN, guard: "AdminRoute" },
   { to: "/logs", roles: ADMIN, guard: "AdminRoute" },
   { to: "/settings", roles: ADMIN, guard: "AdminRoute" },

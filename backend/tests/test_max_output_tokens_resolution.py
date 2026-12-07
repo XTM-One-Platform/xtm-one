@@ -328,8 +328,8 @@ def test_agent_loop_resolver_none_model_uses_provider_default_model():
     "model", ["claude-sonnet-5-5", "claude-opus-4-8-20260901", "totally-unknown", None]
 )
 def test_an_answer_gets_the_room_the_agentic_loop_gives_its_model(model):
-    """An evaluation's cut answer is retried with this room
-    (``cut_answers.cut_retry_budget(full_room=True)``): one rule with the loop's."""
+    """An evaluation's single model call asks for this room: one rule with the
+    loop's."""
     from app.llm.model_limits import resolve_provider_answer_budget
 
     provider = SimpleNamespace(default_model=None, max_output_tokens=None, max_output_tokens_overrides=None)

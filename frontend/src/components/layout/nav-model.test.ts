@@ -324,9 +324,9 @@ test("Users and groups is one family row for administrators only (#9301 N3b)", (
   const row = adminLeaf(true, false, "/users-and-groups");
   assert.ok(row && row.kind === "leaf");
   assert.equal(row.label, "Users and groups");
-  assert.deepEqual(row.family?.map((member) => [member.to, member.label]), [["/users-and-groups", "Users"], ["/users-and-groups/groups", "Groups"]]);
+  assert.deepEqual(row.family?.map((member) => [member.to, member.label]), [["/users-and-groups", "Users"], ["/users-and-groups/groups", "Groups"], ["/users-and-groups/roles", "Roles"]]);
   const sections = resolveNav(FLAGS, true);
-  for (const path of ["/users-and-groups", "/users-and-groups/users/u-1", "/users-and-groups/groups", "/users-and-groups/groups/g-1", "/users-and-groups/groups/new"]) {
+  for (const path of ["/users-and-groups", "/users-and-groups/users/u-1", "/users-and-groups/groups", "/users-and-groups/groups/g-1", "/users-and-groups/groups/new", "/users-and-groups/roles"]) {
     assert.equal(activeNavPath(sections, path), "/users-and-groups", path);
   }
   assert.equal(adminLeaf(false, true, "/users-and-groups"), undefined, "a group manager gets no Users and groups row");

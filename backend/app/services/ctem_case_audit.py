@@ -80,6 +80,8 @@ KIND_PHASE: dict[str, str] = {
     "split": STAGE_DISCOVERY,
     "exploitation": STAGE_PRIORITIZATION,
     "attack_path": STAGE_PRIORITIZATION,
+    # The data behind the case's asset groups and the owner's confirmation (#3879).
+    "data_context": STAGE_PRIORITIZATION,
     "threat_package": STAGE_PRIORITIZATION,
     # A fact scoping could not read, asked on the case instead of a close (#2798).
     "evidence_request": STAGE_PRIORITIZATION,
@@ -87,6 +89,8 @@ KIND_PHASE: dict[str, str] = {
     # The OpenAEV scenario of the validation and its playability (#2468).
     "scenario": STAGE_VALIDATION,
     "source_event": STAGE_VALIDATION,
+    # The declared window of a validation or re-test run (#3620).
+    "validation_window": STAGE_VALIDATION,
     "retest_requested": STAGE_VALIDATION,
     "issue_closed": STAGE_VALIDATION,
     "treatment_plan": STAGE_REMEDIATION,

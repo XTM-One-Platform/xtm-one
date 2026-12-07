@@ -454,6 +454,14 @@ async def keep_encoded(render_id: str, workdir: Path) -> bool:
             stored_record.unlink()
 
 
+async def encoded_kept(render_id: str) -> bool:
+    """Whether the store holds the record of a silent video an attempt of *render_id* encoded (:func:`keep_encoded`):
+    its frames are all drawn, and a relaunch takes them back (:func:`restore_encoded`) instead of drawing again (#3856).
+    ``False`` when none is stored or it cannot be read."""
+    record = await _read_json(encoded_of(render_id, "encoded.json"))
+    return bool(record and record.get("digest") and record.get("video"))
+
+
 async def restore_encoded(render_id: str, digest: str, workdir: Path) -> bool:
     """Download the silent video an attempt of the render encoded from the drawing *digest* (:func:`keep_encoded`)
     into *workdir* when it lacks one: a deploy replaced the worker and its disk past the encode. The files its insert

@@ -15,7 +15,7 @@ import { syncFlowNodeCatalog } from "@/lib/flow-node-catalog";
 import type { LinkIntegrationProviderRequest, LLMProvider } from "@/types";
 
 /** The consoles that serve the feed routes. */
-export type FeedConsole = "abliteration" | "meragpt";
+export type FeedConsole = "abliteration" | "meragpt" | "ovhcloud-ai-endpoints";
 
 const base = (console: FeedConsole, integrationId: string) => `/integrations/${integrationId}/${console}/llm-provider`;
 

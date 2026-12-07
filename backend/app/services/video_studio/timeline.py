@@ -603,8 +603,13 @@ def build_time_map(
     idle_speed: float,
     events: list[dict],
     fill_to: float = 0.0,
+    keep_tail: float = 0.0,
 ) -> list[tuple[float, float]]:
     """``[(output t, recording t), ...]`` from 0, for the kept part of a recording.
+
+    *keep_tail* (``RecordingScene.keep_tail_seconds``): the last seconds of the kept part play in real time, whatever
+    the idle mode and the scene's speed, so a state that appears late and animates (a toast, an "applying" state) is
+    seen whole; the pauses before it are still cut or compressed, and every point before it maps as without it.
 
     Whatever the idle mode, the wait of a skipped optional step is cut: the
     browser looked for an element that never came, and nothing happened.
@@ -638,7 +643,10 @@ def build_time_map(
                 segments.append((a, b, 1.0, False))
             cursor = max(cursor, b)
     skipped = [(max(a, start), min(b, end)) for a, b in _skipped_windows(events) if b > start and a < end]
-    segments = _relax_pauses(_cut_windows(segments, skipped), speed, fill_to)
+    segments = _cut_windows(segments, skipped)
+    if keep_tail > 0:
+        segments = _real_time_tail(segments, max(start, end - keep_tail), speed)
+    segments = _relax_pauses(segments, speed, fill_to)
     points: list[tuple[float, float]] = [(0.0, start)]
     out = 0.0
     for a, b, rate, _compressed in segments:
@@ -647,6 +655,32 @@ def build_time_map(
         out += (b - a) / (rate * speed)
         points.append((round(out, 6), round(b, 6)))
     return points
+
+
+def _real_time_tail(segments: list[_Segment], tail_from: float, speed: float) -> list[_Segment]:
+    """*segments* with everything from recording second *tail_from* on played in real time: never compressed nor
+    cut, and at a rate that undoes the scene's *speed*, so its output lasts what it lasted when it was recorded."""
+    out: list[_Segment] = []
+    for a, b, rate, compressed in segments:
+        if b <= tail_from:
+            out.append((a, b, rate, compressed))
+            continue
+        if a < tail_from:
+            out.append((a, tail_from, rate, compressed))
+            a = tail_from
+        out.append((a, b, 1.0 / speed, False))
+    return out
+
+
+def tail_window(points: list[tuple[float, float]], keep_tail: float | None) -> tuple[float, float] | None:
+    """``(start, end)`` in output seconds of the real-time tail a scene keeps (*keep_tail*, its
+    ``keep_tail_seconds``) on its time map *points*: footage that plays, never still screen; ``None`` without one."""
+    if not keep_tail or len(points) < 2:
+        return None
+    last_src = max(point[1] for point in points)
+    begin = map_inverse(points, max(points[0][1], last_src - float(keep_tail)))
+    end = map_inverse(points, last_src)
+    return (begin, end) if end > begin else None
 
 
 def with_hold(points: list[tuple[float, float]], hold: float) -> list[tuple[float, float]]:
@@ -715,9 +749,12 @@ SLOWEST_SPEED = 0.25
 
 def kept_end(take: TakeMedia, scene: Any = None) -> float | None:
     """Where a recording *scene* stops playing *take*: its ``trim_end``, and at most its ``end_hold_ms`` after
-    the take's last step ended - the hold the recorder kept beyond cut; ``None``: to the take's end."""
+    the take's last step ended - the hold the recorder kept beyond cut; ``None``: to the take's end. A scene keeping
+    a real-time tail (``keep_tail_seconds``) keeps what follows its last step: that tail is what it shows."""
     trim_end = getattr(scene, "trim_end", None)
     hold = getattr(scene, "end_hold_ms", None)
+    if getattr(scene, "keep_tail_seconds", None):
+        return trim_end
     ends = [float(e.get("t1") or e.get("ta") or e.get("t0") or 0.0) for e in take.events if e.get("ok", True)]
     if hold is None or not ends:
         return trim_end
@@ -744,6 +781,7 @@ def recording_seconds(take: TakeMedia, scene: Any = None, *, speed: float | None
         idle_speed=idle.speed,
         events=take.events,
         fill_to=fill_to,
+        keep_tail=float(getattr(scene, "keep_tail_seconds", None) or 0.0),
     )
     return float(points[-1][0])
 
@@ -2287,6 +2325,7 @@ def plan(spec: VideoSpec, media: PlanMedia, *, fps: int, theme: dict) -> Timelin
                 # Only ``zoom`` gives the compressed pauses back to fill the scene; ``hold`` keeps them as asked.
                 # A cued narration never moves the pauses: its cues are placed on the steps where they fall.
                 fill_to=narration_need - scene.hold_end if scene.extend_mode == "zoom" and not cued else 0.0,
+                keep_tail=float(scene.keep_tail_seconds or 0.0),
             )
             played = time_map[-1][0]
             trimmed_from = float(getattr(scene, "trim_start", 0.0) or 0.0)

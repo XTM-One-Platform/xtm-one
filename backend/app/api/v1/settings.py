@@ -188,10 +188,10 @@ from app.services.tool_approval_settings import (
     serialize_tool_approval_settings,
 )
 from app.services.tracing.price_loader import (
-    LITELLM_MODEL_PRICES_PATH,
     MODEL_PRICES_PATH,
     parse_model_prices_payload,
     resolve_model_prices_source_path,
+    sync_model_catalog_prices,
     sync_model_prices,
 )
 from app.services.vault import (
@@ -3008,17 +3008,21 @@ async def media_models_in_use(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """The image, speech and fallback models in use for the caller, saved or resolved.
+    """The image, speech and fallback models in use for the caller, saved or resolved, and the
+    AI Gateway's marked image and speech fallbacks while none is set (#3627).
 
     The resolvers generation uses answer, so a card with nothing saved names the
     built-in or AI Gateway default that really runs (#1816). None while AI is off,
     as the model lists: resolving may ask the gateway.
     """
+    from app.llm import media_fallback
     from app.llm import router as llm_router
 
     if not await ai_state.is_ai_enabled(db):
         return MediaModelsInUse()
     image = speech = None
+    # Resolvers that raised: their slot is "unknown", never "not configured" (#3778).
+    failed: set[str] = set()
     # Any failure is that card's "none": a 500 would take the whole Settings page down.
     try:
         provider, model = await llm_router.get_image_provider(db, user_id=user.id)
@@ -3029,6 +3033,7 @@ async def media_models_in_use(
     except ValueError:
         pass
     except Exception as exc:
+        failed.add("image")
         logger.warning("Image model in use not resolved: %s", format_exception_message(exc))
     try:
         target = await llm_router.get_speech_provider(db, user_id=user.id)
@@ -3038,6 +3043,7 @@ async def media_models_in_use(
     except ValueError:
         pass
     except Exception as exc:
+        failed.add("speech")
         logger.warning("Speech model in use not resolved: %s", format_exception_message(exc))
     fallback = None
     try:
@@ -3045,8 +3051,152 @@ async def media_models_in_use(
         if model and owner is not None:
             fallback = AvailableModelItem(model=model, provider=owner.provider, provider_id=str(owner.id))
     except Exception as exc:
+        failed.add("fallback")
         logger.warning("Fallback model in use not resolved: %s", format_exception_message(exc))
-    return MediaModelsInUse(image=image, speech=speech, fallback=fallback)
+    marked: dict[str, AvailableModelItem | None] = {}
+    try:
+        ps = await llm_router._get_platform_settings(db)
+    except Exception as exc:
+        ps = None
+        logger.warning("Media fallbacks in use not resolved: %s", format_exception_message(exc))
+    for kind, in_use in ((media_fallback.IMAGE, image), (media_fallback.SPEECH, speech)):
+        choice = None
+        if ps is not None and media_fallback.configured(ps, kind) is None:
+            choice = await media_fallback.gateway_marked(db, ps, kind, user_id=user.id)
+        # The default itself is never its own fallback: named only when runtime would use it.
+        if choice and in_use and media_fallback.same_model(choice, in_use.model, in_use.provider_id):
+            choice = None
+        marked[f"{kind}_fallback"] = (
+            AvailableModelItem(
+                model=choice.model, provider=FiligranGatewayProvider.provider_name, provider_id=choice.provider_id
+            )
+            if choice
+            else None
+        )
+    routing = None
+    try:
+        configs = list((await db.execute(llm_router.select_provider_configs())).scalars().all())
+        routing = await llm_router.provider_routing(db, user.id, configs)
+        usable = list(routing.team_first)
+    except Exception as exc:
+        configs = usable = []
+        logger.warning("Provider configs for the models in use not read: %s", format_exception_message(exc))
+    saved = {
+        "chat": _setting(ps, "agent_default_model"),
+        "embedding": llm_router.admin_embedding_choice(ps, configs) is not None,
+        "image": _setting(ps, "image_model"),
+        "speech": _setting(ps, "speech_model"),
+        "fallback": _setting(ps, "fallback_model"),
+        "image_fallback": media_fallback.configured(ps, media_fallback.IMAGE),
+        "speech_fallback": media_fallback.configured(ps, media_fallback.SPEECH),
+    }
+    # Chat and embedding land on one config, as runtime does: their state is read there.
+    chat = embedding = None
+    landed: dict[str, str | None] = {}
+    if ps is not None and not saved["chat"]:
+        try:
+            chat, landed["chat"] = await _chat_in_use(db, usable, routing)
+        except Exception as exc:
+            failed.add("chat")
+            logger.warning("Chat model in use not resolved: %s", format_exception_message(exc))
+    if ps is not None and not saved["embedding"]:
+        try:
+            embedding, landed["embedding"] = await _embedding_in_use(ps, configs)
+        except Exception as exc:
+            failed.add("embedding")
+            logger.warning("Embedding model in use not resolved: %s", format_exception_message(exc))
+    # An empty default with nothing in use: the gateway marks none, or could not be read (#3778).
+    in_use = {"chat": chat, "embedding": embedding, "image": image, "speech": speech, "fallback": fallback, **marked}
+    states: dict[str, str] = {}
+    for slot, item in in_use.items():
+        if ps is None or saved[slot]:
+            continue
+        if item is not None:
+            states[slot] = "automatic"
+        elif slot in failed:
+            states[slot] = "unknown"
+        elif slot in landed:
+            if landed[slot]:
+                states[slot] = landed[slot]
+        elif (mark := await llm_router.gateway_mark(usable, slot)) is not None and mark.state != "marked":
+            # A marked model left unused (it is the default itself) is no missing mark.
+            states[slot] = _mark_state(mark)
+    # A retiring default is flagged as in the pickers (#3624); a failed read flags nothing.
+    slots = {k: v for k, v in in_use.items() if v is not None}
+    try:
+        set_llm_caller(user.id, user.email)
+        slots = dict(zip(slots, await _mark_retirements(db, list(slots.values())), strict=True))
+    except Exception as exc:
+        logger.warning("Retirements of the models in use not read: %s", format_exception_message(exc))
+    return MediaModelsInUse(**slots, states=states)
+
+
+def _setting(ps: object, field: str) -> str | None:
+    return (getattr(ps, field, None) or "").strip() or None
+
+
+def _mark_state(mark) -> str:
+    return "unknown" if mark.state == "unread" else "not_configured"
+
+
+def _gateway_item(mark) -> AvailableModelItem | None:
+    if mark is None or mark.state != "marked":
+        return None
+    return AvailableModelItem(
+        model=mark.model, provider=FiligranGatewayProvider.provider_name, provider_id=str(mark.config.id)
+    )
+
+
+async def _chat_in_use(db: AsyncSession, usable: list, routing) -> tuple[AvailableModelItem | None, str | None]:
+    """The chat model an empty agent default runs on, and else why none: ``router.get_llm_for_user``'s tiers.
+
+    The General Assistant's model when runtime accepts it, else the config
+    ``implicit_chat_config`` lands on: its model, or on a gateway's bare
+    ``default`` alias the model the gateway marks.
+    """
+    from app.llm import router as llm_router
+    from app.models.general_assistant_config import GeneralAssistantConfig
+
+    try:
+        ga = (await db.execute(select(GeneralAssistantConfig).limit(1))).scalar_one_or_none()
+    except Exception as exc:
+        ga = None
+        logger.warning("General Assistant model not read: %s", format_exception_message(exc))
+    model = (getattr(ga, "llm_model", None) or "").strip()
+    if model and is_chat_capable_model(model) and not (routing and routing.is_reserved(model)):
+        provider_id = getattr(ga, "llm_provider_id", None)
+        if provider_id and routing and routing.is_withheld(provider_id):
+            provider_id = None
+        return AvailableModelItem(
+            model=model, provider=ga.llm_provider or "", provider_id=str(provider_id) if provider_id else None
+        ), None
+    config = llm_router.implicit_chat_config(usable)
+    if config is None:
+        return None, None
+    model = llm_router.chat_default_model(config)
+    if config.provider == FiligranGatewayProvider.provider_name and model in (None, FiligranGatewayProvider.default_model):
+        mark = await llm_router.gateway_mark([config], "chat")
+        return (_gateway_item(mark), None) if mark.state == "marked" else (None, _mark_state(mark))
+    if not model:
+        return None, None
+    return AvailableModelItem(model=model, provider=config.provider, provider_id=str(config.id)), None
+
+
+async def _embedding_in_use(ps: object, configs: list) -> tuple[AvailableModelItem | None, str | None]:
+    """The embedding model an empty choice runs on, and else why none, as ``router.get_embedding_provider``."""
+    from app.llm import router as llm_router
+
+    stored_model = getattr(ps, "embedding_model", None)
+    implicit = llm_router.implicit_embedding_fallback(
+        configs, embedding_provider=getattr(ps, "embedding_provider", None), embedding_model=stored_model
+    )
+    if implicit:
+        config, model = implicit
+        return AvailableModelItem(model=model, provider=config.provider, provider_id=str(config.id)), None
+    # Runtime asks the gateway only while no model is stored.
+    if stored_model or (mark := await llm_router.gateway_mark(configs, "embedding")) is None:
+        return None, None
+    return (_gateway_item(mark), None) if mark.state == "marked" else (None, _mark_state(mark))
 
 
 @router.get("/available-music-models", response_model=list[AvailableModelItem])
@@ -5510,6 +5660,25 @@ class ModelPricingExampleSource(BaseModel):
     exists: bool
 
 
+class ModelCatalogSourceStatus(BaseModel):
+    """LiteLLM's model map, read from a GitHub file (``app.llm.model_catalog``)."""
+
+    #: The file an administrator chose; ``None``: :attr:`default_source_url`.
+    source_url: str | None = None
+    #: The deployment's (``MODEL_PRICES_GIT_SYNC_URL``), else LiteLLM's.
+    default_source_url: str
+    #: The raw URL the stored catalog was read from.
+    fetched_from: str | None = None
+    fetched_at: datetime | None = None
+    model_count: int = 0
+    last_attempt_at: datetime | None = None
+    #: Why the last scheduled read failed; cleared by the next read that succeeds.
+    last_error: str | None = None
+    #: Whether the scheduler also syncs the file's prices (``MODEL_PRICES_GIT_SYNC_ENABLED``).
+    periodic_price_sync: bool = False
+    interval_minutes: int
+
+
 class ModelPricingStatusResponse(BaseModel):
     source_path: str
     source_exists: bool
@@ -5518,10 +5687,16 @@ class ModelPricingStatusResponse(BaseModel):
     detected_updated_at: datetime | None = None
     detected_model_count: int = 0
     examples: list[ModelPricingExampleSource] = Field(default_factory=list)
+    catalog: ModelCatalogSourceStatus | None = None
 
 
 class ModelPricingSyncRequest(BaseModel):
     source_path: str | None = None
+
+
+class ModelCatalogSyncRequest(BaseModel):
+    #: A GitHub file URL; it becomes the source once read. ``None``: the stored source.
+    source_url: str | None = Field(default=None, max_length=2048)
 
 
 class ModelPricingImportRequest(BaseModel):
@@ -5822,13 +5997,9 @@ async def _build_observability_config_response(
 
 
 def _model_pricing_examples() -> list[ModelPricingExampleSource]:
+    # LiteLLM's model map is no file here: it is read from GitHub (the catalog block).
     candidates = [
         ("native_seed", "Native seed (app/data/model_prices.json)", MODEL_PRICES_PATH),
-        (
-            "litellm_seed",
-            "LiteLLM seed (agents/seed_data/model_prices_and_context_window.json)",
-            LITELLM_MODEL_PRICES_PATH,
-        ),
     ]
     return [
         ModelPricingExampleSource(
@@ -5853,9 +6024,28 @@ async def _current_pricing_timestamp(db: AsyncSession) -> datetime | None:
     return value
 
 
+async def _model_catalog_status(db: AsyncSession) -> ModelCatalogSourceStatus:
+    from app.core.config import settings as app_settings
+    from app.llm.model_catalog import default_source_url, load_row
+
+    row = await load_row(db)
+    return ModelCatalogSourceStatus(
+        source_url=row.source_url if row is not None else None,
+        default_source_url=default_source_url(),
+        fetched_from=row.fetched_from if row is not None else None,
+        fetched_at=row.fetched_at if row is not None else None,
+        model_count=row.model_count if row is not None else 0,
+        last_attempt_at=row.last_attempt_at if row is not None else None,
+        last_error=row.last_error if row is not None else None,
+        periodic_price_sync=app_settings.model_prices_git_sync_enabled,
+        interval_minutes=app_settings.model_prices_git_sync_interval_minutes,
+    )
+
+
 @router.get("/model-pricing", response_model=ModelPricingStatusResponse)
 async def get_model_pricing_status(
     user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
 ):
     """Describe active model-pricing seed source and available example files."""
     source_path = resolve_model_prices_source_path()
@@ -5886,6 +6076,7 @@ async def get_model_pricing_status(
         detected_updated_at=detected_updated_at,
         detected_model_count=detected_model_count,
         examples=_model_pricing_examples(),
+        catalog=await _model_catalog_status(db),
     )
 
 
@@ -5908,7 +6099,6 @@ async def sync_model_pricing_from_seed(
         candidate = Path(body.source_path).expanduser().resolve()
         allowed_roots = {
             MODEL_PRICES_PATH.parent.resolve(),
-            LITELLM_MODEL_PRICES_PATH.parent.resolve(),
             resolve_model_prices_source_path().parent.resolve(),
         }
         within_allowed = any(root in candidate.parents for root in allowed_roots)
@@ -5955,6 +6145,59 @@ async def sync_model_pricing_from_seed(
         message=(
             f"Pricing synchronized from seed. {synced_count} rows synced"
             f" ({skipped_custom_count} custom override(s) skipped)."
+        ),
+    )
+
+
+@router.post("/model-pricing/catalog-source/sync", response_model=ModelPricingSyncResponse)
+async def sync_model_pricing_from_catalog_source(
+    body: ModelCatalogSyncRequest,
+    request: Request,
+    user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    _ai_gate: None = Depends(require_ai_enabled),
+):
+    """Read LiteLLM's model map from its GitHub file, keep it, and sync its prices.
+
+    ``source_url`` given: that file is read and, once read, becomes the source
+    (a URL that cannot be read is not saved).
+    """
+    from app.llm.model_catalog import ModelCatalogSourceError
+
+    url = body.source_url.strip() if body.source_url and body.source_url.strip() else None
+    try:
+        result = await sync_model_catalog_prices(db, url=url)
+    except ModelCatalogSourceError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Failed to sync model pricing: {exc}") from exc
+
+    pricing_last_updated_at = await _current_pricing_timestamp(db)
+
+    await log_audit(
+        db,
+        user=user,
+        action="configure",
+        entity_type="observability",
+        entity_name="Model Pricing",
+        summary=(
+            f"Synced the model catalog from {result.fetched_from} ({result.model_count} models, "
+            f"{result.synced_count} price rows, {result.skipped_custom_count} custom skipped)"
+        ),
+        request=request,
+    )
+    # Commit before answering: the get_db teardown only commits after the response is sent.
+    await db.commit()
+
+    return ModelPricingSyncResponse(
+        status="ok",
+        source_path=result.fetched_from,
+        synced_count=result.synced_count,
+        skipped_custom_count=result.skipped_custom_count,
+        pricing_last_updated_at=pricing_last_updated_at,
+        message=(
+            f"Model catalog read from GitHub ({result.model_count} models). {result.synced_count} price rows"
+            f" synced ({result.skipped_custom_count} custom override(s) skipped)."
         ),
     )
 

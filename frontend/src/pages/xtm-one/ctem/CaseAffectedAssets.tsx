@@ -10,11 +10,20 @@
  * of the user. A row of an asset the inventory holds opens its overview
  * (CTEM > Inventory, `/ctem/inventory/assets/:id`: software, sources, SBOM);
  * an asset outside the inventory opens nothing.
+ *
+ * A patch case (#3885, #3897) lists only the assets still exposed by default: an asset the
+ * inventory reads on the fix is behind the "Show fixed assets" switch, so the list shrinks as
+ * the assets are patched; each row names the newest inventory reading its version comes from
+ * ("Version synced": the source and the sync date).
  */
+import { useSearchParams } from "react-router-dom";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { CASE_SECTION_ICON, CaseCardTitleText } from "./case-icons";
 import { DataTable, type DataTableColumn, type DataTableFilter } from "@/components/ui/data-table";
 import { InfoTip } from "@/components/ui/info-tip";
+import { Switch } from "@/components/ui/switch";
+import { useTriggerTabIndex } from "@/components/ui/row-target-context";
+import { TIP_WRAP_FOCUS_RING, Tip } from "@/components/ui/tooltip";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import type { CtemCaseAffectedAsset, CtemCaseAffectedAssets } from "@/hooks/api/useCtemCasesApi";
 import { useFormatter } from "@/i18n";
@@ -23,9 +32,14 @@ import { cn } from "@/lib/utils";
 import { SourceMark, versionSourceName } from "./CaseRunningVersions";
 import { INVENTORY_PATH } from "./inventory";
 
-/** The asset overview of a row, only when the inventory holds the asset (CTEM-20-UI). */
+/** The asset overview of a row, only when the inventory holds the asset (CTEM-20-UI), whether or not it runs the product (#4039). */
 function affectedAssetHref(asset: CtemCaseAffectedAsset): string | undefined {
   return asset.in_inventory && asset.asset_id ? `${INVENTORY_PATH}/assets/${encodeURIComponent(asset.asset_id)}` : undefined;
+}
+
+/** Whether the inventory reads the case's product on the asset; an older API without `product_read` meant it by `in_inventory`. */
+function productRead(asset: CtemCaseAffectedAsset): boolean {
+  return asset.product_read ?? Boolean(asset.in_inventory);
 }
 
 const STATUS_LABEL: Record<NonNullable<CtemCaseAffectedAsset["status"]>, string> = {
@@ -63,18 +77,75 @@ export function affectedAssetCaps(paired: boolean): { asset: string; version: st
 
 const STATUS_RANK: Record<NonNullable<CtemCaseAffectedAsset["status"]>, number> = { below_fixed: 0, not_comparable: 1, fixed: 2 };
 
-/** The version cell of an asset: its versions, "Unknown" for an unknown one, "Not in the inventory" when no inventory asset runs the product. */
+/**
+ * The version cell of an asset: its versions, "Unknown" for an unknown one, "Product not seen on this asset" when the
+ * inventory holds the asset but reads no version of the case's product on it, and "Not in the inventory" only when no
+ * inventory asset has that name (#4039).
+ */
 function assetVersionText(asset: CtemCaseAffectedAsset, t: (s: string) => string): string {
   if (!asset.in_inventory) return t("Not in the inventory");
+  if (!productRead(asset)) return t("Product not seen on this asset");
   return (asset.versions ?? []).map((v) => (v === "unknown" ? t("Unknown") : v)).join(", ");
+}
+
+/** The sync date of a row's version, its source and date in the product tooltip (#3885 point 4); one tab stop per routed row (#12070). */
+function SyncedDate({ text, tip }: { text: string; tip: string }) {
+  const tabIndex = useTriggerTabIndex();
+  return (
+    <Tip content={tip}>
+      <span className={`whitespace-nowrap ${TIP_WRAP_FOCUS_RING}`} tabIndex={tabIndex} aria-label={tip} data-testid="ctem-case-affected-asset-synced">
+        {text}
+      </span>
+    </Tip>
+  );
+}
+
+/** The URL key of the "Show fixed assets" switch, under the table's `a_` prefix. */
+export const SHOW_FIXED_PARAM = "a_fixed";
+
+/** The assets a table shows: every one, or without those the inventory reads on the fix (#3885). */
+export function shownAssets(assets: CtemCaseAffectedAsset[], showFixed: boolean): CtemCaseAffectedAsset[] {
+  return showFixed ? assets : assets.filter((a) => a.status !== "fixed");
 }
 
 export function CaseAffectedAssets({ data, paired = false }: { data: CtemCaseAffectedAssets | undefined; paired?: boolean }) {
   const { t_i18n, intl } = useFormatter();
+  // The switch lives in the URL under the table's prefix, so a reload or a shared link keeps it (UX r1 B1 on #3902).
+  const [searchParams, setSearchParams] = useSearchParams();
+  const showFixed = searchParams.get(SHOW_FIXED_PARAM) === "1";
+  const setShowFixed = (on: boolean) =>
+    setSearchParams(
+      (prev) => {
+        const params = new URLSearchParams(prev);
+        if (on) params.set(SHOW_FIXED_PARAM, "1");
+        else {
+          params.delete(SHOW_FIXED_PARAM);
+          // A Status filter on "fixed" would leave an empty table once they are hidden.
+          const statuses = params.getAll("a_f_status").filter((s) => s !== "fixed");
+          params.delete("a_f_status");
+          for (const s of statuses) params.append("a_f_status", s);
+        }
+        params.delete("a_page");
+        return params;
+      },
+      { replace: true },
+    );
   const { asset: assetCap, version: versionCap } = affectedAssetCaps(paired);
   if (!data || data.asset_count === 0) return null;
   const fromInventory = data.version_source === "inventory";
   const withStatus = fromInventory && data.assets.some((a) => a.status);
+  const withReading = fromInventory && data.assets.some((a) => a.version_reading);
+  // Only a case whose API counts the fixed assets hides them (a patch case); every other case lists them all.
+  const fixedListed = data.fixed_count != null ? data.assets.filter((a) => a.status === "fixed").length : 0;
+  const rows = shownAssets(data.assets, showFixed || fixedListed === 0);
+  const total = showFixed || fixedListed === 0 ? data.asset_count : (data.exposed_count ?? data.asset_count);
+  const readingText = (a: CtemCaseAffectedAsset) =>
+    a.version_reading
+      ? t_i18n("Version source: {source}, synced {date}", {
+          source: a.version_reading.sources.map((s) => t_i18n(versionSourceName(s))).join(", "),
+          date: intl.formatDate(a.version_reading.synced_at, { dateStyle: "medium" }),
+        })
+      : "";
 
   const columns: DataTableColumn<CtemCaseAffectedAsset>[] = [
     {
@@ -121,11 +192,11 @@ export function CaseAffectedAssets({ data, paired = false }: { data: CtemCaseAff
             cell: (a: CtemCaseAffectedAsset) => (
               <TruncatedText
                 text={assetVersionText(a, t_i18n)}
-                className={cn(versionCap, !a.in_inventory && "text-default-secondary")}
+                className={cn(versionCap, !(a.in_inventory && productRead(a)) && "text-default-secondary")}
               />
             ),
-            sortValue: (a: CtemCaseAffectedAsset) => (a.in_inventory ? (a.versions ?? []).join(",") : "~"),
-            csv: (a: CtemCaseAffectedAsset) => (a.in_inventory ? (a.versions ?? []).join("; ") : ""),
+            sortValue: (a: CtemCaseAffectedAsset) => (a.in_inventory && productRead(a) ? (a.versions ?? []).join(",") : "~"),
+            csv: (a: CtemCaseAffectedAsset) => (a.in_inventory && productRead(a) ? (a.versions ?? []).join("; ") : ""),
           } satisfies DataTableColumn<CtemCaseAffectedAsset>,
           ...(withStatus
             ? [
@@ -136,6 +207,23 @@ export function CaseAffectedAssets({ data, paired = false }: { data: CtemCaseAff
                     a.status ? <TruncatedText text={t_i18n(STATUS_LABEL[a.status])} className="max-w-[12rem]" /> : null,
                   sortValue: (a: CtemCaseAffectedAsset) => (a.status ? STATUS_RANK[a.status] : 9),
                   csv: (a: CtemCaseAffectedAsset) => a.status ?? "",
+                  hideable: true,
+                  hideBelow: SECONDARY_HIDE_BELOW,
+                } satisfies DataTableColumn<CtemCaseAffectedAsset>,
+              ]
+            : []),
+          ...(withReading
+            ? [
+                {
+                  key: "synced",
+                  header: "Version synced",
+                  // The newest inventory reading wins (#3885 point 3): its date, its source and date in the tooltip.
+                  cell: (a: CtemCaseAffectedAsset) =>
+                    a.version_reading ? (
+                      <SyncedDate text={intl.formatDate(a.version_reading.synced_at, { dateStyle: "medium" })} tip={readingText(a)} />
+                    ) : null,
+                  sortValue: (a: CtemCaseAffectedAsset) => a.version_reading?.synced_at ?? "",
+                  csv: (a: CtemCaseAffectedAsset) => readingText(a),
                   hideable: true,
                   hideBelow: SECONDARY_HIDE_BELOW,
                 } satisfies DataTableColumn<CtemCaseAffectedAsset>,
@@ -177,7 +265,10 @@ export function CaseAffectedAssets({ data, paired = false }: { data: CtemCaseAff
             key: "status",
             label: "Status",
             values: (a: CtemCaseAffectedAsset) => [a.status],
-            options: (Object.keys(STATUS_LABEL) as (keyof typeof STATUS_LABEL)[]).map((s) => ({ value: s, label: t_i18n(STATUS_LABEL[s]) })),
+            // While fixed assets are hidden, the Status filter does not offer them (UX r1 A3 on #3902).
+            options: (Object.keys(STATUS_LABEL) as (keyof typeof STATUS_LABEL)[])
+              .filter((s) => s !== "fixed" || showFixed || fixedListed === 0)
+              .map((s) => ({ value: s, label: t_i18n(STATUS_LABEL[s]) })),
           } satisfies DataTableFilter<CtemCaseAffectedAsset>,
         ]
       : []),
@@ -200,7 +291,7 @@ export function CaseAffectedAssets({ data, paired = false }: { data: CtemCaseAff
         <DataTable
           fill
           framed={false}
-          rows={data.assets}
+          rows={rows}
           columns={columns}
           filters={filters}
           rowKey={(a) => a.name}
@@ -211,13 +302,28 @@ export function CaseAffectedAssets({ data, paired = false }: { data: CtemCaseAff
           defaultPageSize={10}
           exportName="ctem-case-affected-assets"
           urlKey="a_"
-          totalAll={data.asset_count}
+          totalAll={total}
           toolbar={
-            data.more_assets > 0 ? (
-              <InfoTip
-                label={t_i18n("Assets not listed")}
-                content={t_i18n("{count, plural, one {# more asset not listed} other {# more assets not listed}}", { count: data.more_assets })}
-              />
+            fixedListed > 0 || data.more_assets > 0 ? (
+              <span className="flex items-center gap-3">
+                {fixedListed > 0 && (
+                  <label className="flex shrink-0 items-center gap-2 whitespace-nowrap">
+                    <span>{t_i18n("Show fixed assets")}</span>
+                    <Switch
+                      checked={showFixed}
+                      onCheckedChange={setShowFixed}
+                      aria-label={t_i18n("Show fixed assets")}
+                      data-testid="ctem-case-affected-assets-show-fixed"
+                    />
+                  </label>
+                )}
+                {data.more_assets > 0 && (
+                  <InfoTip
+                    label={t_i18n("Assets not listed")}
+                    content={t_i18n("{count, plural, one {# more asset not listed} other {# more assets not listed}}", { count: data.more_assets })}
+                  />
+                )}
+              </span>
             ) : undefined
           }
           emptyLabel={t_i18n("No asset")}

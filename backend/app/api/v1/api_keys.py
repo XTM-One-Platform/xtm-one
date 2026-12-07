@@ -35,6 +35,7 @@ from app.models.api_key import UserApiKey
 from app.models.user import User
 from app.services import api_key_access as access
 from app.services.audit import log_audit
+from app.services.capabilities import require_capability
 
 logger = logging.getLogger(__name__)
 
@@ -442,7 +443,10 @@ async def list_api_keys(
 
 
 @router.post(
-    "", response_model=ApiKeyCreatedResponse, status_code=status.HTTP_201_CREATED
+    "",
+    dependencies=[Depends(require_capability("api.keys"))],
+    response_model=ApiKeyCreatedResponse,
+    status_code=status.HTTP_201_CREATED,
 )
 async def create_api_key(
     body: CreateApiKeyRequest,

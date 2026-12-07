@@ -112,6 +112,7 @@ from app.models.skill_version import SkillVersion
 from app.models.user import User
 from app.services.audit import log_audit
 from app.services.builtin_tools.skills import is_licence_file
+from app.services.custom_tool_versioning import record_custom_tool_version
 from app.services.integration_credentials import (
     canonical_integration_ids,
     require_oauth_credentials_usable,
@@ -1136,6 +1137,7 @@ async def _materialize_mapped_resources(
         )
         db.add(tool)
         await db.flush()
+        await record_custom_tool_version(db, tool, author_id=user.id, commit_message="Imported from a skill package")
         resolved["scripts"].append(
             {
                 "path": path,

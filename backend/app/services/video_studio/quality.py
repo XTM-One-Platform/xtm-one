@@ -1470,6 +1470,7 @@ def _loading_overlap(scene, take) -> tuple[float, list, float] | None:
         idle_threshold=idle.threshold,
         idle_speed=idle.speed,
         events=take.events,
+        keep_tail=float(getattr(scene, "keep_tail_seconds", None) or 0.0),
     )
     # Spans merged first, so two logs of one stretch (the click to its settle, the wait's own) count once.
     merged: list[list[float]] = []

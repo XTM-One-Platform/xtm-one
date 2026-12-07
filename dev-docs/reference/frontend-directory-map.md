@@ -32,7 +32,7 @@ frontend/src/
 │   ├── api-keys/            ← AdminApiKeyRow, ApiKeyBadges, useApiKeyRevocation
 │   ├── traces/              ← Trace explorer pieces (trace-explorer, trace-tree, trace-timeline, trace-graph, span-inspector, trace-peek-drawer, trace-search)
 │   ├── integrations/        ← Integration catalog browser, provider details dialog, openapi/
-│   ├── work-items/          ← Scheduled work item card, details and actions
+│   ├── work-items/          ← Scheduled work item card, details and actions; the item detail (parts, dialog, useWorkItemActions)
 │   ├── desktop/             ← LocalPath
 │   ├── feedback/            ← ReactionFeedbackSettings
 │   ├── evaluation/          ← Among the evaluation pages' parts, the placebo control: PlaceboConfigCard + PlaceboConfigFields (the Configuration tab's card), PlaceboRunDialog (estimate, warnings, refusals, write-tools confirmation; sends the estimate's seed back), PlaceboComparisonsCard (the Overview's comparison block), PlaceboArmTag (a comparison run's arm), PlaceboSnapshotCard (a placebo run's placebo); pure rules in `lib/placebo.ts`
@@ -50,6 +50,7 @@ frontend/src/
 │   ├── ToolsAndIntegrations.tsx ← /tools-and-integrations (hub: what agents ACT THROUGH: MCP servers first, then tools, integrations, variables)
 │   ├── Operations.tsx       ← /operations/<tab> (what is running or past: Executions = TaskHistory, BackgroundTasks, Shared State, Worksets)
 │   ├── Tasks.tsx            ← /tasks/<tab> (what to do and follow: Work Items `/tasks/work-items[/<id>]`, Value `/tasks/value[/<table>]`, Workspaces `/tasks/workspaces[/<id>]`; links built by lib/task-routes.ts, no alias of a former path)
+│   ├── WorkItemDetail.tsx   ← /tasks/work-items/<id> (one work item as a full page; content and actions shared with WorkItemDetailDialog, which host pages open over their own list)
 │   ├── operations/          ← tabs.ts (the tab list), WorkItemsTab, SharedStateTab, WorksetsTab, WorkspacesTab
 │   ├── TaskHistory.tsx      ← The Executions tab of /operations
 │   ├── Presentations.tsx    ← /presentations (deck library, paged by the server: Mine / Shared / Company, present / edit-with-assistant / share / duplicate / delete)

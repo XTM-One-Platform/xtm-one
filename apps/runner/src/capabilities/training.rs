@@ -48,6 +48,7 @@ use tokio::sync::mpsc;
 use tracing::{info, warn};
 
 use crate::api::ApiClient;
+use crate::config::TrainingPause;
 use crate::protocol::CommandOutcome;
 
 /// The local names the installed trainer is kept under.
@@ -88,16 +89,19 @@ pub struct Training {
     api: ApiClient,
     root: PathBuf,
     docker: String,
+    /// The local services a job pauses (`RunnerConfig::training_pause`).
+    pause: Option<TrainingPause>,
     state: Mutex<State>,
 }
 
 impl Training {
-    pub fn new(api: ApiClient, root: PathBuf) -> Arc<Self> {
+    pub fn new(api: ApiClient, root: PathBuf, pause: Option<TrainingPause>) -> Arc<Self> {
         let docker = std::env::var("XTM_RUNNER_DOCKER").unwrap_or_else(|_| "docker".into());
         Arc::new(Self {
             api,
             root,
             docker,
+            pause,
             state: Mutex::new(State::default()),
         })
     }
@@ -430,18 +434,20 @@ impl Training {
             job_id: job.job_id.clone(),
             kept: false,
         };
-        self.prepare_and_spawn(&job, &mut config).await?;
+        let args = self.prepare(&job, &mut config).await?;
         reservation.kept = true;
+        let this = self.clone();
+        tokio::spawn(async move {
+            this.run(job, args).await;
+        });
         Ok(CommandOutcome::completed(
             json!({"accepted": true, "container": container}),
         ))
     }
 
-    async fn prepare_and_spawn(
-        self: &Arc<Self>,
-        job: &RunningJob,
-        config: &mut Value,
-    ) -> Result<()> {
+    /// Download the job's files, write its config, and answer the `docker run`
+    /// arguments; the container starts in [`Self::run`].
+    async fn prepare(&self, job: &RunningJob, config: &mut Value) -> Result<Vec<String>> {
         if self.image_info(CURRENT).await.is_none() {
             bail!("no trainer is installed on this machine: install it from the platform first");
         }
@@ -515,8 +521,147 @@ impl Training {
             "/work/config.json".into(),
         ]);
 
+        Ok(args)
+    }
+
+    /// The job from here on, in the background: pause the local services,
+    /// run the container and relay its output, bring the services back, and
+    /// report the end. The machine's job slot is held until all of it is done.
+    async fn run(self: Arc<Self>, job: RunningJob, args: Vec<String>) {
+        let mut batch = Batch {
+            work_dir: Some(self.root.join("jobs").join(&job.job_id)),
+            ..Batch::default()
+        };
+        let path = format!("jobs/{}/events", job.job_id);
+        let _ = self
+            .api
+            .training_post(
+                &path,
+                &json!({"status": "running", "events": [], "log_lines": []}),
+            )
+            .await;
+        let pause = self.pause.clone().unwrap_or_default();
+        let mut code = None;
+        let mut error: Option<String> = None;
+        if !pause.before.is_empty() {
+            batch.runner_phase("pausing_local_services");
+            if let Err(err) = self
+                .run_hooks("before", &pause, &pause.before, &mut batch)
+                .await
+            {
+                error = Some(format!("pausing the local services failed: {err:#}"));
+            }
+            self.flush(&path, &mut batch, None).await;
+        }
+        let cancelled_early = job
+            .cancel_requested
+            .load(std::sync::atomic::Ordering::SeqCst);
+        if error.is_none() && !cancelled_early {
+            match self.spawn_container(&args) {
+                Ok((child, lines)) => code = self.relay(&path, child, lines, &mut batch).await,
+                Err(err) => error = Some(format!("{err:#}")),
+            }
+        }
+        if !pause.after.is_empty() {
+            batch.runner_phase("resuming_local_services");
+            if let Err(err) = self
+                .run_hooks("after", &pause, &pause.after, &mut batch)
+                .await
+            {
+                batch.log(format!(
+                    "runner: resuming the local services failed: {err:#}"
+                ));
+            }
+        }
+        let cancelled = job
+            .cancel_requested
+            .load(std::sync::atomic::Ordering::SeqCst);
+        let status = batch.finished.clone().unwrap_or_else(|| {
+            if cancelled {
+                "cancelled".into()
+            } else {
+                "failed".into()
+            }
+        });
+        let mut end = json!({"status": status, "exit_code": code, "final": true});
+        if let Some(error) = &error {
+            batch.log(format!("runner: {error}"));
+            if status == "failed" {
+                end["error"] = json!(error);
+            }
+        }
+        // The end must land: retried for a while, the events with it.
+        for attempt in 0..30u32 {
+            if self.flush(&path, &mut batch, Some(&end)).await {
+                break;
+            }
+            tokio::time::sleep(Duration::from_secs(u64::from(attempt.min(10)) + 1)).await;
+        }
+        self.state().job = None;
+        info!("training job {} ended: {status}", job.job_id);
+    }
+
+    /// Run one side of the pause, command after command, each one's outcome
+    /// and duration written to the job's log; the first failure stops it.
+    async fn run_hooks(
+        &self,
+        side: &str,
+        pause: &TrainingPause,
+        commands: &[Vec<String>],
+        batch: &mut Batch,
+    ) -> Result<()> {
+        let started = std::time::Instant::now();
+        for argv in commands {
+            let (program, rest) = argv
+                .split_first()
+                .ok_or_else(|| anyhow!("an empty command in training_pause.{side}"))?;
+            let shown = argv.join(" ");
+            let begun = std::time::Instant::now();
+            let output = tokio::time::timeout(
+                Duration::from_secs(pause.timeout_seconds.max(1)),
+                Command::new(program)
+                    .args(rest)
+                    .stdin(Stdio::null())
+                    .kill_on_drop(true)
+                    .output(),
+            )
+            .await
+            .map_err(|_| anyhow!("`{shown}` took more than {}s", pause.timeout_seconds))?
+            .with_context(|| format!("starting `{shown}`"))?;
+            let seconds = begun.elapsed().as_secs_f64();
+            if !output.status.success() {
+                bail!(
+                    "`{shown}` exited with {} after {seconds:.1}s: {}",
+                    output
+                        .status
+                        .code()
+                        .map_or("a signal".into(), |c| c.to_string()),
+                    tail(&String::from_utf8_lossy(&output.stderr), 300)
+                );
+            }
+            batch.log(format!(
+                "runner: {side} job: `{shown}` done in {seconds:.1}s"
+            ));
+        }
+        batch.log(format!(
+            "runner: local services {} in {:.1}s",
+            if side == "before" {
+                "paused"
+            } else {
+                "resumed"
+            },
+            started.elapsed().as_secs_f64()
+        ));
+        Ok(())
+    }
+
+    /// Start the job's container, its stdout and stderr merged into lines.
+    fn spawn_container(
+        &self,
+        args: &[String],
+    ) -> Result<(tokio::process::Child, mpsc::UnboundedReceiver<String>)> {
         let mut child = Command::new(&self.docker)
-            .args(&args)
+            .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -546,72 +691,35 @@ impl Training {
                 }
             });
         }
-        drop(tx);
-        let this = self.clone();
-        let job = job.clone();
-        tokio::spawn(async move {
-            this.relay(job, child, rx).await;
-        });
-        Ok(())
+        Ok((child, rx))
     }
 
-    /// Relay a running job's output until its container ends, then its end.
+    /// Relay a running container's output until it ends; its exit code.
     async fn relay(
-        self: Arc<Self>,
-        job: RunningJob,
+        &self,
+        path: &str,
         mut child: tokio::process::Child,
         mut lines: mpsc::UnboundedReceiver<String>,
-    ) {
-        let mut batch = Batch {
-            work_dir: Some(self.root.join("jobs").join(&job.job_id)),
-            ..Batch::default()
-        };
+        batch: &mut Batch,
+    ) -> Option<i32> {
         let mut ticker = tokio::time::interval(FLUSH_EVERY);
-        let path = format!("jobs/{}/events", job.job_id);
-        let _ = self
-            .api
-            .training_post(
-                &path,
-                &json!({"status": "running", "events": [], "log_lines": []}),
-            )
-            .await;
         loop {
             tokio::select! {
                 line = lines.recv() => match line {
                     Some(line) => {
                         batch.push(line);
                         if batch.events.len() >= MAX_BATCH {
-                            self.flush(&path, &mut batch, None).await;
+                            self.flush(path, batch, None).await;
                         }
                     }
                     None => break,
                 },
                 _ = ticker.tick() => {
-                    self.flush(&path, &mut batch, None).await;
+                    self.flush(path, batch, None).await;
                 }
             }
         }
-        let code = child.wait().await.ok().and_then(|s| s.code());
-        let cancelled = job
-            .cancel_requested
-            .load(std::sync::atomic::Ordering::SeqCst);
-        let status = batch.finished.clone().unwrap_or_else(|| {
-            if cancelled {
-                "cancelled".into()
-            } else {
-                "failed".into()
-            }
-        });
-        let end = json!({"status": status, "exit_code": code, "final": true});
-        // The end must land: retried for a while, the events with it.
-        for attempt in 0..30u32 {
-            if self.flush(&path, &mut batch, Some(&end)).await {
-                break;
-            }
-            tokio::time::sleep(Duration::from_secs(u64::from(attempt.min(10)) + 1)).await;
-        }
-        self.state().job = None;
-        info!("training job {} ended: {status}", job.job_id);
+        child.wait().await.ok().and_then(|s| s.code())
     }
 
     /// Send what is pending; `true` when the platform took it.
@@ -740,6 +848,17 @@ impl Batch {
 
     fn is_empty(&self) -> bool {
         self.events.is_empty() && self.logs.is_empty()
+    }
+
+    /// A phase of the runner's own, shown like the trainer's.
+    fn runner_phase(&mut self, phase: &str) {
+        self.events
+            .push(json!({"v": 1, "type": "phase", "phase": phase}));
+    }
+
+    /// A line of the runner's own in the job's log.
+    fn log(&mut self, line: String) {
+        self.push(line);
     }
 }
 
@@ -909,6 +1028,7 @@ mod tests {
             api: ApiClient::new(&config, "t".into()).unwrap(),
             root: root.clone(),
             docker: docker.display().to_string(),
+            pause: None,
             state: Mutex::new(State::default()),
         });
         let payload = json!({"job_id": "0b6f7c1e-0000-4000-8000-000000000001", "config": {}});
@@ -916,6 +1036,90 @@ mod tests {
         assert!(cut.is_err(), "the start was expected to hang");
         assert!(training.state().job.is_none());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    fn training_for_hooks(pause: Option<TrainingPause>) -> Arc<Training> {
+        let config: crate::config::RunnerConfig = serde_json::from_value(json!({
+            "server_url": "http://127.0.0.1:9", "runner_id": "r", "platform": "linux"
+        }))
+        .unwrap();
+        Arc::new(Training {
+            api: ApiClient::new(&config, "t".into()).unwrap(),
+            root: std::env::temp_dir(),
+            docker: "docker".into(),
+            pause,
+            state: Mutex::new(State::default()),
+        })
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn pause_commands_run_in_order_without_a_shell_and_are_logged() {
+        let marker = std::env::temp_dir().join(format!("xtm-pause-{}", std::process::id()));
+        let _ = std::fs::remove_file(&marker);
+        let pause = TrainingPause {
+            before: vec![
+                vec![
+                    "sh".into(),
+                    "-c".into(),
+                    format!("echo stop >> {}", marker.display()),
+                ],
+                // One argument, never split or expanded: a shell would run `touch`.
+                vec!["echo".into(), "a; touch /nonexistent/x".into()],
+            ],
+            after: vec![],
+            timeout_seconds: 10,
+        };
+        let training = training_for_hooks(Some(pause.clone()));
+        let mut batch = Batch::default();
+        training
+            .run_hooks("before", &pause, &pause.before, &mut batch)
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(&marker).unwrap(), "stop\n");
+        assert_eq!(batch.logs.len(), 3);
+        assert!(batch.logs[2].starts_with("runner: local services paused in "));
+        let _ = std::fs::remove_file(&marker);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_failing_or_slow_pause_command_stops_the_side_and_is_named() {
+        let pause = TrainingPause {
+            before: vec![
+                vec!["sh".into(), "-c".into(), "echo nope >&2; exit 3".into()],
+                vec!["sh".into(), "-c".into(), "echo never".into()],
+            ],
+            after: vec![vec!["sleep".into(), "5".into()]],
+            timeout_seconds: 1,
+        };
+        let training = training_for_hooks(Some(pause.clone()));
+        let mut batch = Batch::default();
+        let err = training
+            .run_hooks("before", &pause, &pause.before, &mut batch)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("exited with 3") && err.contains("nope"),
+            "{err}"
+        );
+        assert!(batch.logs.is_empty());
+        let err = training
+            .run_hooks("after", &pause, &pause.after, &mut batch)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("took more than 1s"), "{err}");
+    }
+
+    #[test]
+    fn a_runner_phase_is_sent_like_a_trainer_phase() {
+        let mut batch = Batch::default();
+        batch.runner_phase("pausing_local_services");
+        assert_eq!(batch.events[0]["type"], "phase");
+        assert_eq!(batch.events[0]["phase"], "pausing_local_services");
     }
 
     #[test]

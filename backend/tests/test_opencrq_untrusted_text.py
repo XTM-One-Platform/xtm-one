@@ -425,8 +425,8 @@ async def test_get_organization_reads_back_every_stored_field():
         "legalEntityName": "Acme SA",
         "sectorId": "s-1",
         "sector": {"id": "s-1", "name": "Finance"},
-        "countryId": "c-1",
-        "country": None,
+        "countryIds": ["c-1", "c-2"],
+        "countries": [{"id": "c-1", "name": "France"}, {"id": "c-2", "name": "Germany"}],
         "domain": "acme.example",
         "revenueBand": "10m_100m",
         "employeeCount": 250,
@@ -447,7 +447,7 @@ async def test_get_organization_reads_back_every_stored_field():
         "Description: not set",
         "Legal entity name: Acme SA",
         "Sector: Finance (id: s-1)",
-        "Country: c-1",
+        "Countries: France (id: c-1), Germany (id: c-2)",
         "Domain: acme.example",
         "Revenue band: 10m_100m",
         "Employee count: 250",
@@ -456,6 +456,17 @@ async def test_get_organization_reads_back_every_stored_field():
         "Mapped assets: 3",
     ):
         assert line in out, out
+
+
+async def test_get_organization_reads_the_one_country_of_an_older_opencrq():
+    stored = {"id": "o-1", "name": "Acme", "countryId": "c-1", "country": None}
+    out = await _call(
+        "get_opencrq_organization",
+        {"organizations.getOrganization": stored},
+        organization_id="o-1",
+        tenant_id="t-1",
+    )
+    assert "Countries: c-1" in out, out
 
 
 async def test_get_organization_needs_an_id_and_names_a_missing_one():

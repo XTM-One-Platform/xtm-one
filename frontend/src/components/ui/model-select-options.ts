@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { Icon } from "@filigran/design-system";
-import { createElement, useMemo } from "react";
+import { createElement, useCallback, useMemo } from "react";
 
 import type { SelectOption } from "@/components/ui/searchable-select";
 import { useFormatter } from "@/i18n";
@@ -12,6 +12,33 @@ import type { AvailableModel, LLMProvider } from "@/types";
 type Translate = (id: string, values?: Record<string, string | number>) => string;
 type FormatDate = (iso: string) => string;
 
+/** When a retiring model stops being served, and what replaces it, as far as its provider says. */
+export function retirementDescription(
+  m: AvailableModel,
+  t_i18n: Translate,
+  formatDate: FormatDate,
+  fallback = false,
+): string {
+  const date = m.retires_at ? formatDate(m.retires_at) : null;
+  const replacement = m.replacement;
+  if (fallback) {
+    if (date && replacement) return t_i18n("Fallback retires on {date}, replaced by {replacement}", { date, replacement });
+    if (date) return t_i18n("Fallback retires on {date}", { date });
+    if (replacement) return t_i18n("Fallback being retired, replaced by {replacement}", { replacement });
+    return t_i18n("Fallback being retired by its provider");
+  }
+  if (date && replacement) return t_i18n("Retires on {date}, replaced by {replacement}", { date, replacement });
+  if (date) return t_i18n("Retires on {date}", { date });
+  if (replacement) return t_i18n("Being retired, replaced by {replacement}", { replacement });
+  return t_i18n("Being retired by its provider");
+}
+
+/** A retirement date in the gateway's UTC day: read locally, a western zone shows the day before. */
+export function useRetirementDate(): FormatDate {
+  const { intl } = useFormatter();
+  return useCallback((iso: string) => intl.formatDate(new Date(iso), { dateStyle: "medium", timeZone: "UTC" }), [intl]);
+}
+
 /** A retiring model warns in its row (when, and for what) and in the field once picked (when). */
 function retirementOption(
   m: AvailableModel,
@@ -21,15 +48,7 @@ function retirementOption(
 ): Pick<SelectOption, "description" | "icon" | "selectedLabel"> {
   if (!m.deprecated) return { selectedLabel };
   const date = m.retires_at ? formatDate(m.retires_at) : null;
-  const replacement = m.replacement;
-  const description =
-    date && replacement
-      ? t_i18n("Retires on {date}, replaced by {replacement}", { date, replacement })
-      : date
-        ? t_i18n("Retires on {date}", { date })
-        : replacement
-          ? t_i18n("Being retired, replaced by {replacement}", { replacement })
-          : t_i18n("Being retired by its provider");
+  const description = retirementDescription(m, t_i18n, formatDate);
   return {
     description,
     icon: createElement(Icon, {
@@ -92,10 +111,29 @@ export function useModelSelectOptions(
   providers: LLMProvider[] | null | undefined,
   value: string | null | undefined,
 ): SelectOption[] {
-  const { t_i18n, intl } = useFormatter();
-  return useMemo(() => {
-    // The gateway dates a retirement at 00:00 UTC: read in UTC, or a western zone shows the day before.
-    const formatDate = (iso: string) => intl.formatDate(new Date(iso), { dateStyle: "medium", timeZone: "UTC" });
-    return modelSelectOptions(options ?? [], providers, value, t_i18n, formatDate);
-  }, [options, providers, value, t_i18n, intl]);
+  const { t_i18n } = useFormatter();
+  const formatDate = useRetirementDate();
+  return useMemo(
+    () => modelSelectOptions(options ?? [], providers, value, t_i18n, formatDate),
+    [options, providers, value, t_i18n, formatDate],
+  );
+}
+
+/**
+ * A saved model's entry in its provider's listing, which carries the retirement
+ * the pickers show (#3219, #3766). A legacy save has no provider id: then the
+ * saved provider type's entry, else one listed without an id, and none when
+ * several match, since which one serves is not known here.
+ */
+export function listedModel(
+  models: readonly AvailableModel[] | undefined,
+  model: string | null | undefined,
+  providerId: string | null | undefined,
+  provider?: string | null,
+): AvailableModel | null {
+  if (!model || !models) return null;
+  const same = (m: AvailableModel) =>
+    providerId ? m.provider_id === providerId : provider ? m.provider === provider : !m.provider_id;
+  const matches = models.filter((m) => m.model === model && same(m));
+  return providerId || matches.length === 1 ? (matches[0] ?? null) : null;
 }

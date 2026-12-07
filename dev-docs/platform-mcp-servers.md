@@ -376,3 +376,21 @@ card entirely when none is connected.
   execution time).
 - Tool calls bump `call_count` / `last_called_at` on the platform-managed
   integration (visible on the integration detail page).
+- Binding another instance's `/mcp/xtm` as an MCP server: its builder tools carry the
+  platform's own names (`get_agent`, `update_integration`). `CompositeToolExecutor.add_tools`
+  never lets a server tool replace a platform tool of its name, so the agent's own reads stay
+  local. The server tool is offered as `<name>__<server slug>`, with a description that names
+  the server (`shadowed_server_tool_name`, `RenamedToolExecutor` in `app/tools/base.py`).
+  The call reaches the server under its own name, and that instance's gates (administrator,
+  read-only key, write flags) decide it.
+- `/mcp/xtm` also lets an administrator's agent of another instance finish configuring this
+  one (#3946):
+  - `test_integration` runs `POST /integrations/{id}/test` itself, with its visibility check,
+    and records the status;
+  - `list_organization_proposals` and `decide_organization_proposal`
+    (`builtin_tools/organization_proposal_review.py`) are the Settings > Organization review.
+    The administrator is re-read at the call, the decision is audited, and the decide tool is
+    `always_ask`;
+  - in XTM One mode, `run_ctem_pass` and `get_ctem_pass_outcomes`
+    (`ctem.ctem_mcp_admin_tools`), the administrator is re-read by `ctem_admin._admin`.
+  - A read-only key keeps `list_organization_proposals` and `get_ctem_pass_outcomes`.

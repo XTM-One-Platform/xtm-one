@@ -105,6 +105,7 @@ _DESKS = {
     openaev_detection_desk.ORCHESTRATOR: (
         openaev_detection_desk.LAUNCH_PREFIX,
         openaev_detection_desk.REMEDIATION_PREFIX,
+        openaev_detection_desk.EXECUTION_FAILURE_PREFIX,
     ),
 }
 

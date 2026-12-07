@@ -46,7 +46,7 @@ import { useGeneralAssistantConfig } from "@/hooks/api/useSettingsApi";
 import { useEntityFilter } from "@/hooks/useEntityFilter";
 import { useViewMode } from "@/hooks/useViewMode";
 import { useFavoriteAgents } from "@/hooks/useFavoriteAgents";
-import { useAuth } from "@/hooks/useAuth";
+import { useAuth, useCapability } from "@/hooks/useAuth";
 import { canManageEntity, cn, formatCompactNumber, isEntityShared } from "@/lib/utils";
 import { RoiListCell } from "@/components/roi/RoiListCell";
 import { useRoiSummary, type RoiSummaryByIds } from "@/hooks/api/useRoiReportApi";
@@ -730,6 +730,8 @@ function GateSuspendedNotice({ agents }: { agents: Agent[] }) {
 export default function Agents() {
   const { t_i18n } = useFormatter();
   const navigate = useNavigate();
+  // No create or import action for a person whose roles lack agents.create (#4093); the server refuses it anyway.
+  const mayCreate = useCapability("agents.create");
   const { data: allLoadedAgents, isLoading } = useAgents();
   // `?fleet=none` (the Fleets list's "Not in a fleet" line, #9977 S2): only the
   // agents with no home fleet; the filter lives in the URL (shareable, back button).
@@ -782,7 +784,7 @@ export default function Agents() {
         infoLabel={t_i18n("About agents")}
         info={t_i18n("Your AI agents work autonomously with configurable assignments, tools, and knowledge bases.")}
         actions={
-          <>
+          mayCreate && <>
             <AgenticGateDialog feature="Creating agents">
               {/* Default size, as "New Agent" and Presentations' Import: one
                   button height in the title row (design-system doc,
@@ -815,8 +817,8 @@ export default function Agents() {
               title="No agents yet"
               requiresAi
               description={agenticAIEnabled ? "Create your first agent from a template or from scratch." : "Agents will appear here once they are provisioned."}
-              actionLabel={agenticAIEnabled ? "Create Your First Agent" : undefined}
-              onAction={agenticAIEnabled ? () => navigate("/agents/new") : undefined}
+              actionLabel={agenticAIEnabled && mayCreate ? "Create Your First Agent" : undefined}
+              onAction={agenticAIEnabled && mayCreate ? () => navigate("/agents/new") : undefined}
             />
           ) : (
             // Standard v2: the shared toolbar of the records table (search, scope, Properties,

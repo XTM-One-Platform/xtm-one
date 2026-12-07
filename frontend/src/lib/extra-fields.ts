@@ -384,10 +384,11 @@ export function extraFieldLabels(fields: Readonly<Record<string, string>>): Reco
 
 /** Product and vendor names written capitalised inside a sentence (lower case here). */
 const PROPER_NOUNS: ReadonlySet<string> = new Set([
-  "airwallex", "aikido", "atlassian", "aws", "azure", "cloudflare", "confluence", "cortex", "crowdstrike",
+  "airwallex", "aikido", "atlassian", "aws", "azure", "censys", "cloudflare", "confluence", "cortex", "crowdstrike",
   "databricks", "elastic", "elasticsearch", "entra", "github", "gitlab", "gmail", "google", "jira", "kibana",
-  "meta", "microsoft", "notion", "okta", "opencti", "openaev", "opencrq", "pennylane", "rydoo", "salesforce",
-  "sentinel", "servicenow", "sharepoint", "slack", "splunk", "supabase", "teams", "whatsapp", "windows",
+  "meta", "microsoft", "notion", "okta", "opencti", "openaev", "opencrq", "pennylane", "prisma", "rydoo",
+  "salesforce", "sentinel", "servicenow", "sharepoint", "shodan", "slack", "splunk", "supabase", "teams", "whatsapp",
+  "windows", "wiz", "zpa", "zscaler",
 ]);
 
 /**
@@ -395,16 +396,22 @@ const PROPER_NOUNS: ReadonlySet<string> = new Set([
  * word: a plain word is lower case (`Base URL` -> `base URL`), an acronym or a
  * word with an inner capital (`API`, `GitHub`) and a proper noun (`Kibana`,
  * `Meta`) are kept, and so is a whole title-case name that opens with a
- * proper noun (`Meta Cloud API`, `Azure AD Tenant ID`).
+ * proper noun (`Meta Cloud API`, `Azure AD Tenant ID`). A capitalised word
+ * right after a kept proper noun is part of the product name and is kept too
+ * (`Prisma Cloud access key ID` -> `Prisma Cloud access key ID`).
  */
 export function fieldNameInSentence(name: string): string {
   const words = name.split(" ");
   const first = words[0].replace(/[^A-Za-z]/g, "").toLowerCase();
   if (words.length > 1 && PROPER_NOUNS.has(first) && words.every((word) => /^[A-Z0-9]/.test(word))) return name;
+  let afterProperNoun = false;
   return words
     .map((word) => {
       const letters = word.replace(/[^A-Za-z]/g, "");
-      if (!letters || /[A-Z]/.test(letters.slice(1)) || PROPER_NOUNS.has(letters.toLowerCase())) return word;
+      const properNoun = PROPER_NOUNS.has(letters.toLowerCase());
+      const productWord = afterProperNoun && /^[A-Z]/.test(letters);
+      afterProperNoun = properNoun;
+      if (!letters || /[A-Z]/.test(letters.slice(1)) || properNoun || productWord) return word;
       return word.replace(/[A-Z]/, (char) => char.toLowerCase());
     })
     .join(" ");

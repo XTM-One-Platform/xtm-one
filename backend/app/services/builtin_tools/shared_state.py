@@ -272,6 +272,29 @@ def build_shared_state_tools(
     def _ns(key: str) -> str:
         return f"{_prefix}{key.strip()}"
 
+    # The home fleet's workspace of the acting agent (#3607), read once per
+    # build: its entries are filed there and read from there first, so a chat
+    # run of one person and a scheduled run of another share one row. Only a
+    # personal agent with no workspace of its own (no flow namespace, no filed
+    # conversation) uses it; a company-managed agent's entries already cross
+    # people.
+    home_cache: list[uuid.UUID | None] = []
+
+    async def _home() -> uuid.UUID | None:
+        if workspace_id is not None or _prefix or is_company_managed:
+            return None
+        if not home_cache:
+            from app.services import coordination_scope
+
+            found = None
+            try:
+                home = await coordination_scope.read_home_fleet(safe_uuid(agent_id) if agent_id else None)
+                found = home[3] if home else None
+            except Exception as exc:
+                logger.warning("home fleet of agent %s unreadable: %s", agent_id, format_exception_message(exc))
+            home_cache.append(found)
+        return home_cache[0]
+
     def _strip_ns(state: dict) -> dict:
         if _prefix and isinstance(state.get("key"), str):
             state = {**state, "key": state["key"].removeprefix(_prefix)}
@@ -1022,7 +1045,9 @@ def build_shared_state_tools(
             try:
                 found = await get_state(user_id=acting_user_id, key=name, reader=writer)
                 if found is None and _prefix and not name.startswith(_prefix):
-                    found = await get_state(user_id=acting_user_id, key=_ns(name), reader=writer)
+                    found = await get_state(
+                        user_id=acting_user_id, key=_ns(name), reader=writer, prefer_workspace_id=await _home()
+                    )
             except Exception as exc:
                 logger.warning("overflow key %s unreadable: %s", name, format_exception_message(exc))
                 found = None
@@ -1180,7 +1205,9 @@ def build_shared_state_tools(
         windowed = bool(path) or where is not None or offset is not None or max_chars is not None
         size = min(size if max_chars is not None else _READ_WINDOW_DEFAULT_CHARS, _READ_WINDOW_MAX_CHARS)
         try:
-            state = await get_state(user_id=acting_user_id, key=_ns(key), reader=writer)
+            state = await get_state(
+                user_id=acting_user_id, key=_ns(key), reader=writer, prefer_workspace_id=await _home()
+            )
         except Exception as exc:
             logger.error("get_shared_state tool failed: %s", format_exception_message(exc), exc_info=True)
             return "Error: failed to read the shared state. Please try again."
@@ -1472,6 +1499,7 @@ def build_shared_state_tools(
                 acting_agent_id=agent_id,
                 is_company_managed=is_company_managed,
                 workspace_id=workspace_id,
+                home_workspace_id=await _home(),
                 replace_value=replace,
                 writer=writer,
                 append=parsed["append_json"],
@@ -1599,7 +1627,9 @@ def build_shared_state_tools(
         if normalize_correlation_key(archive_key) == normalize_correlation_key(key):
             return "Error: archive_key must name another key than key. Nothing was written.", None
         try:
-            source = await get_state(user_id=acting_user_id, key=_ns(key), reader=writer)
+            source = await get_state(
+                user_id=acting_user_id, key=_ns(key), reader=writer, prefer_workspace_id=await _home()
+            )
             if _is_archive((source or {}).get("value")):
                 return (
                     f"Error: {key!r} is itself an archive; an archive is never archived into another "
@@ -1640,6 +1670,7 @@ def build_shared_state_tools(
                 acting_agent_id=agent_id,
                 is_company_managed=is_company_managed,
                 workspace_id=workspace_id,
+                home_workspace_id=await _home(),
                 writer=writer,
                 append=dropped,
                 note=f"archived {count} item(s) dropped from {key}",
@@ -1696,7 +1727,7 @@ def build_shared_state_tools(
             value_path = parse_value_path(path)
         except ValueError as exc:
             return f"Error: {exc}. Nothing was written."
-        source = await get_state(user_id=acting_user_id, key=_ns(key), reader=writer)
+        source = await get_state(user_id=acting_user_id, key=_ns(key), reader=writer, prefer_workspace_id=await _home())
         value = (source or {}).get("value") or {}
         if value_path:
             value = value_at_path(value, value_path) if isinstance(value, dict) else None
@@ -1719,6 +1750,7 @@ def build_shared_state_tools(
                 acting_agent_id=agent_id,
                 is_company_managed=is_company_managed,
                 workspace_id=workspace_id,
+                home_workspace_id=await _home(),
                 writer=writer,
                 append={"entries": [entry]},
                 note=f"archived {len(fields)} key(s) unset from {key}",
@@ -1752,7 +1784,9 @@ def build_shared_state_tools(
         if normalize_correlation_key(archive_key) == normalize_correlation_key(key):
             return "Error: archive_key must name another key than key. Nothing was written."
         try:
-            source = await get_state(user_id=acting_user_id, key=_ns(key), reader=writer)
+            source = await get_state(
+                user_id=acting_user_id, key=_ns(key), reader=writer, prefer_workspace_id=await _home()
+            )
             retention = (source or {}).get("retention") or {}
             held = (source or {}).get("value") or {}
             if path:
@@ -1778,6 +1812,7 @@ def build_shared_state_tools(
                 acting_agent_id=agent_id,
                 is_company_managed=is_company_managed,
                 workspace_id=workspace_id,
+                home_workspace_id=await _home(),
                 writer=writer,
                 append={"entries": archived},
                 note=f"archived {len(archived)} item(s) unset from {key}",
@@ -1907,12 +1942,22 @@ def build_shared_state_tools(
         for s in states:
             entry_key = str(s.get("key"))
             key_counts[entry_key] = key_counts.get(entry_key, 0) + 1
+        # A personal row left beside the home fleet's filed row under one key
+        # (created before #3607): the filed row is the one every run reads.
+        home_ws = await _home()
+        filed_home = {
+            str(s.get("key"))
+            for s in states
+            if home_ws is not None and str(s.get("workspace_id") or "") == str(home_ws)
+        }
 
         def _row(s: dict) -> str:
             label = f" - {s['label']}" if s.get("label") else ""
             tags = [s.get("status") or "active"]
             if key_counts.get(str(s.get("key")), 0) > 1:
                 tags.append("duplicate key")
+                if str(s.get("key")) in filed_home and not s.get("workspace_id") and not s.get("is_company_managed"):
+                    tags.append("personal copy: the fleet workspace entry wins")
             if s.get("is_stale"):
                 tags.append("STALE")
             if s.get("over_soft_limit"):
@@ -1975,6 +2020,7 @@ def build_shared_state_tools(
                 note=note or None,
                 acting_agent_id=agent_id,
                 writer=writer,
+                prefer_workspace_id=await _home(),
             )
         except CompanyManagedWriteRefusedError as exc:
             return _refused(exc, key)
@@ -1999,7 +2045,7 @@ def build_shared_state_tools(
             return "Error: key is required."
         try:
             removed = await delete_state(
-                user_id=acting_user_id, key=_ns(key), writer=writer
+                user_id=acting_user_id, key=_ns(key), writer=writer, prefer_workspace_id=await _home()
             )
         except CompanyManagedWriteRefusedError as exc:
             return _refused(exc, key)

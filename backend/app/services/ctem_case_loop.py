@@ -36,7 +36,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import (
@@ -61,7 +61,25 @@ CASE_REOPENED = "ctem_case.reopened"
 CASE_RESOLVED = "ctem_case.resolved"
 CASE_SLA_BREACHED = "ctem_case.sla_breached"
 CASE_STALLED = "ctem_case.stalled"
-CASE_EVENTS: tuple[str, ...] = (CASE_OPENED, CASE_REOPENED, CASE_RESOLVED, CASE_SLA_BREACHED, CASE_STALLED)
+#: A retarget flagged open decisions filed for the old fixed version (#3882): the case's run refiles them.
+CASE_RETARGETED = "ctem_case.retargeted"
+#: An open post-quantum readiness case covers a requirement whose deadline is at risk or passed (#3975).
+CASE_DEADLINE_AT_RISK = "ctem_case.deadline_at_risk"
+#: A case changed owner (#4053): a person (Start, a reassignment) or the fleet that runs it.
+CASE_OWNER_CHANGED = "ctem_case.owner_changed"
+#: ``owner_kind`` of :data:`CASE_OWNER_CHANGED`: the person owning the case, or the fleet running it.
+OWNER_KIND_PERSON = "person"
+OWNER_KIND_FLEET = "fleet"
+CASE_EVENTS: tuple[str, ...] = (
+    CASE_OPENED,
+    CASE_REOPENED,
+    CASE_RESOLVED,
+    CASE_SLA_BREACHED,
+    CASE_STALLED,
+    CASE_RETARGETED,
+    CASE_DEADLINE_AT_RISK,
+    CASE_OWNER_CHANGED,
+)
 
 #: SLA per severity when the decision record carries none (dev-docs/ctem-scope-gate.md section 4).
 DEFAULT_SLA_HOURS: dict[str, int] = {"P1": 24, "P2": 72, "P3": 720}
@@ -91,7 +109,30 @@ _TITLES: dict[str, str] = {
     "rotate_credential": "Rotate the credential of {subject}",
     "supplier_action": "Act with the supplier {subject}",
     "restore_coverage": "Restore coverage of {subject}",
+    "migrate_cryptography": "Migrate the cryptography of {subject}",
 }
+
+#: The remediation kind of a signal whose evidence says the subject's cryptography is quantum-vulnerable (#3824).
+MIGRATE_CRYPTOGRAPHY = "migrate_cryptography"
+#: The evidence flag that asks for it: a certificate, a TLS endpoint or a key on an algorithm a quantum computer breaks.
+QUANTUM_VULNERABLE_FACT = "quantum_vulnerable"
+#: The remediation kinds a case opens with a validation plan whatever its path: closed only on a passing retest.
+RETEST_REMEDIATIONS: tuple[str, ...] = (MIGRATE_CRYPTOGRAPHY,)
+
+
+def quantum_vulnerable(evidence: Any) -> bool:
+    """Whether a signal's evidence flags quantum-vulnerable cryptography (#3824, pure).
+
+    Only a JSON ``true`` (or the strings ``true`` / ``yes``) counts: a missing, false or unknown flag
+    keeps the signal on its trigger path's own fix.
+    """
+    if not isinstance(evidence, dict):
+        return False
+    flag = evidence.get(QUANTUM_VULNERABLE_FACT)
+    if isinstance(flag, bool):
+        return flag
+    return isinstance(flag, str) and flag.strip().lower() in ("true", "yes")
+
 
 #: The action a ``control_decay`` signal asks for, by its evidence state (#2069): a control never
 #: measured has nothing to restore. Titled on the asset name; the reason stays on the signal.
@@ -147,8 +188,10 @@ class CaseFix:
     title: str
     #: The version that fixes it, when the signal names one (an upgrade case keys and titles on it).
     fixed_version: str | None = None
-    #: ``{platform: version}`` when the source names the fix of each platform (#1572).
-    fixed_versions: dict[str, str] = field(default_factory=dict)
+    #: ``{platform: version}`` when the source names the fix of each platform (#1572); on a CVE case
+    #: ``{product: version}`` (#2883), or ``{product: [version, ...]}`` when the product is fixed on
+    #: several release lines (#3954).
+    fixed_versions: dict[str, Any] = field(default_factory=dict)
     #: Other spellings of the same key an open case may already hold (#2558): the signal joins it.
     aliases: tuple[str, ...] = ()
     #: The ``upgrade:<repository>/<package>@`` (or ``upgrade:-/<package>@``) prefix of a dependency upgrade
@@ -213,6 +256,14 @@ def fix_of(signal: CtemSignal) -> CaseFix:
     named = source_fix_of(evidence)
     if named is not None:
         return named
+    if quantum_vulnerable(evidence) and (signal.subject_ref or "").strip():
+        # #3824: quantum-vulnerable cryptography is one migration per subject, whatever path reported it,
+        # so the OpenCTI certificate and the OpenAEV TLS result on one host meet on one case.
+        return CaseFix(
+            key=_bounded_key(f"{MIGRATE_CRYPTOGRAPHY}:{signal.subject_kind}/{_norm(signal.subject_ref)}"),
+            kind=MIGRATE_CRYPTOGRAPHY,
+            title=_TITLES[MIGRATE_CRYPTOGRAPHY].format(subject=subject)[:COLUMN_MAX],
+        )
     package = str(evidence.get("affected_package") or "").strip()
     fixed = str(evidence.get("fixed_version") or "").strip()[:100]
     repository = str(evidence.get("repository") or "").strip()
@@ -512,18 +563,24 @@ MAX_FIXED_PLATFORMS = 12
 MAX_FIX_RUNNING_VERSIONS = 20
 
 
+#: Most release lines a case keeps a fix for per product (#3954).
+MAX_FIX_LINES = 8
+
+
 def signal_fixes_of(evidence: Any) -> list[dict[str, Any]]:
     """The ``fixes`` facts of a signal's evidence, cleaned and bounded (#2883, pure).
 
     Each entry is ``{product, fixed_version, running_versions}``: the version that fixes the
-    CVE on that product and the versions the organization runs. Two entries of one product
-    keep the highest fixed version and every running version. An entry without a product or
-    a fixed version is dropped; nothing is read from free text.
+    CVE on that product and the versions the organization runs. A product fixed on several
+    release lines (Node.js ``22.23.4``, ``24.22.1``, ``26.12.1``) keeps one entry per line
+    (#3954, :func:`ctem_fixed_version.release_lines`); two entries on one line keep the higher
+    fixed version and every running version. An entry without a product or a fixed version is
+    dropped; nothing is read from free text.
     """
-    from app.services.ctem_fixed_version import compare_versions
+    from app.services.ctem_fixed_version import compare_versions, parse_version, release_lines
 
     raw = evidence.get("fixes") if isinstance(evidence, dict) else None
-    out: dict[str, dict[str, Any]] = {}
+    by_product: dict[str, list[dict[str, Any]]] = {}
     for entry in raw if isinstance(raw, list) else ():
         if not isinstance(entry, dict):
             continue
@@ -537,35 +594,78 @@ def signal_fixes_of(evidence: Any) -> list[dict[str, Any]]:
             for v in (running_raw if isinstance(running_raw, list) else [running_raw])
             if isinstance(v, (str, int, float)) and str(v).strip()
         ]
-        kept = out.get(product.casefold())
-        if kept is None:
-            if len(out) >= MAX_FIXED_PLATFORMS:
+        held = by_product.get(product.casefold())
+        if held is None:
+            if len(by_product) >= MAX_FIXED_PLATFORMS:
                 continue
-            out[product.casefold()] = {"product": product, "fixed_version": fixed, "running_versions": running}
-            continue
-        if (compare_versions(fixed, kept["fixed_version"]) or 0) > 0:
-            kept["fixed_version"] = fixed
-        kept["running_versions"] = [*kept["running_versions"], *running]
-    for entry in out.values():
-        entry["running_versions"] = list(dict.fromkeys(entry["running_versions"]))[:MAX_FIX_RUNNING_VERSIONS]
-    return list(out.values())
+            held = by_product[product.casefold()] = []
+        held.append(
+            {"product": held[0]["product"] if held else product, "fixed_version": fixed, "running_versions": running}
+        )
+    out: list[dict[str, Any]] = []
+    for entries in by_product.values():
+        lines = release_lines([e["fixed_version"] for e in entries])
+        per_line: dict[tuple[Any, ...], dict[str, Any]] = {}
+        for entry in entries:
+            line = lines[entry["fixed_version"]]
+            kept = per_line.get(line)
+            if kept is None:
+                if len(per_line) < MAX_FIX_LINES:
+                    per_line[line] = dict(entry)
+                continue
+            if (compare_versions(entry["fixed_version"], kept["fixed_version"]) or 0) > 0:
+                kept["fixed_version"] = entry["fixed_version"]
+            kept["running_versions"] = [*kept["running_versions"], *entry["running_versions"]]
+        ordered = sorted(
+            per_line.values(),
+            key=lambda e: (parse_version(e["fixed_version"]) is None, parse_version(e["fixed_version"]) or ()),
+        )
+        for entry in ordered:
+            entry["running_versions"] = list(dict.fromkeys(entry["running_versions"]))[:MAX_FIX_RUNNING_VERSIONS]
+            out.append(entry)
+    return out
 
 
 def _with_product_fixes(fix: CaseFix, evidence: dict[str, Any]) -> CaseFix:
     """*fix* of a CVE case with the fixed version of each product its signal's ``fixes`` names (#2883).
 
     ``fixed_versions`` then holds ``{product: version}`` (a CVE case is never an upgrade case, so no
-    inventory comparison reads it per platform); ``fixed_version`` is set when every product shares
-    one version. Without ``fixes`` the fix is returned unchanged.
+    inventory comparison reads it per platform), or ``{product: [version, ...]}`` for a product
+    fixed on several release lines (#3954, lowest line first); ``fixed_version`` is set when every
+    product has one line and they share one version. Without ``fixes`` the fix is returned unchanged.
     """
     fixes = signal_fixes_of(evidence)
     if not fixes:
         return fix
-    by_product = {f["product"]: f["fixed_version"] for f in fixes}
-    versions = set(by_product.values())
+    lines: dict[str, list[str]] = {}
+    for f in fixes:
+        lines.setdefault(f["product"], []).append(f["fixed_version"])
+    by_product: dict[str, Any] = {p: v[0] if len(v) == 1 else v for p, v in lines.items()}
+    versions = {v for vs in lines.values() for v in vs}
     fix.fixed_versions = by_product
-    fix.fixed_version = next(iter(versions)) if len(versions) == 1 else None
+    single = len(versions) == 1 and all(len(v) == 1 for v in lines.values())
+    fix.fixed_version = next(iter(versions)) if single else None
     return fix
+
+
+def merged_product_fixes(held: Any, offered: Any) -> dict[str, Any]:
+    """The ``{product: version | [version, ...]}`` fixes of a CVE case with those a joining signal offers (#3954, pure).
+
+    Per product, every release line either side names is kept, the higher fix of a line wins, so a
+    case stored with one collapsed fix (the highest line) takes the other lines when a signal names
+    them. ``{}`` when neither side holds a fix.
+    """
+    from app.services.ctem_fixed_version import fixes_of_product
+
+    entries: list[dict[str, Any]] = []
+    for side in (held, offered):
+        for product, value in (side or {}).items() if isinstance(side, dict) else ():
+            entries += [{"product": str(product), "fixed_version": v} for v in fixes_of_product(value)]
+    fixes = signal_fixes_of({"fixes": entries})
+    out: dict[str, list[str]] = {}
+    for f in fixes:
+        out.setdefault(f["product"], []).append(f["fixed_version"])
+    return {p: v[0] if len(v) == 1 else v for p, v in out.items()}
 
 
 def platform_fixes_of(raw: Any) -> dict[str, str]:
@@ -607,9 +707,10 @@ def case_data(case: CtemCase) -> dict[str, Any]:
     Severity, SLA, owner, risk scenarios, the signal and the validation stay on
     the case, read with ``get_ctem_case`` under the run's own view. The event
     reaches only subscribers whose run-as user sees the case
-    (``platform_events.can_read_object``).
+    (``platform_events.can_read_object``). A resolved case also carries its
+    ``resolution_kind`` (#3979), so a subscriber filters on how it closed.
     """
-    return {
+    data: dict[str, Any] = {
         "case_id": str(case.id),
         "vertical": case.vertical,
         "state": case.state,
@@ -618,6 +719,9 @@ def case_data(case: CtemCase) -> dict[str, Any]:
         "object_id": str(case.id),
         "participant_agent_ids": [],
     }
+    if case.state == "resolved":
+        data["resolution_kind"] = getattr(case, "resolution_kind", None)
+    return data
 
 
 def opened_data(case: CtemCase) -> dict[str, Any]:
@@ -645,6 +749,55 @@ case_event_id = _event_id
 
 def _event(case_id: uuid.UUID, actor: str, kind: str, at: datetime, **kw: Any) -> CtemCaseEvent:
     return CtemCaseEvent(case_id=case_id, actor=actor, kind=kind, at=at, **kw)
+
+
+def queue_retargeted(
+    events: PendingEvents | None, case: CtemCase, *, old: str | None, new: str | None, flagged: list[Any]
+) -> bool:
+    """Queue ``ctem_case.retargeted`` when a retarget flagged open decisions of *case* (#3882); whether queued.
+
+    The flag alone (#3484) left the stale decision open until someone noticed: the event starts the
+    case's run, which cancels each flagged decision and files it again for *new*. No flagged
+    decision, no event; the id is one per case and new version, so a replayed retarget raises none.
+    """
+    if events is None or not flagged or not new:
+        return False
+    data = case_data(case)
+    data["from_version"] = old or None
+    data["to_version"] = new
+    data["decision_ids"] = sorted(str(getattr(item, "id", "")) for item in flagged if getattr(item, "id", None))
+    events.add(CASE_RETARGETED, data, _event_id(CASE_RETARGETED, case, new))
+    return True
+
+
+def queue_owner_changed(
+    events: PendingEvents | None,
+    case: CtemCase,
+    *,
+    from_owner: str | None,
+    to_owner: str | None,
+    owner_kind: str,
+    at: datetime,
+    owner_fleet: str | None = None,
+) -> bool:
+    """Queue ``ctem_case.owner_changed`` for *case* (#4053); whether queued.
+
+    Nothing when *events* is None or the owner is written unchanged. The id is one per case,
+    kind, change and time, so a replayed publish of the same write is one delivery.
+    *owner_fleet* stamps the new owning fleet of a fleet switch (a person change is stamped
+    with the case's current fleet at publish, ``ctem_case_routing.stamp_owners``).
+    """
+    if events is None or (from_owner or None) == (to_owner or None):
+        return False
+    data = case_data(case)
+    data["from_owner"] = from_owner or None
+    data["to_owner"] = to_owner or None
+    data["owner_kind"] = owner_kind
+    if owner_fleet:
+        data["owner_fleet"] = owner_fleet
+    marker = f"{owner_kind}\n{from_owner or ''}\n{to_owner or ''}\n{at.isoformat()}"
+    events.add(CASE_OWNER_CHANGED, data, _event_id(CASE_OWNER_CHANGED, case, marker))
+    return True
 
 
 def _is_postgres(db: AsyncSession) -> bool:
@@ -712,7 +865,13 @@ async def _open_case_for_key(
 
 
 async def _open_case_for_family(
-    db: AsyncSession, organization_id: uuid.UUID, vertical: str, fix: CaseFix, *, now: datetime
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    vertical: str,
+    fix: CaseFix,
+    *,
+    now: datetime,
+    events: PendingEvents | None = None,
 ) -> CtemCase | None:
     """The open upgrade case of *fix*'s repository and package under another fixed version, joined (#3197).
 
@@ -720,7 +879,8 @@ async def _open_case_for_family(
     versions are one fix: upgrading to the higher version fixes both. The case keeps every
     key it receives, and its ``fixed_version`` and title move to the highest comparable
     version (never lowered; a version that cannot be compared leaves them as they are).
-    ``None`` when *fix* has no family or no open case holds a key of it.
+    ``None`` when *fix* has no family or no open case holds a key of it. A retarget that flags open
+    decisions queues ``ctem_case.retargeted`` on *events* (#3882).
     """
     if not fix.family:
         return None
@@ -758,7 +918,9 @@ async def _open_case_for_family(
             # Its open decisions were filed for the old target: each says so and is marked stale (#3484).
             from app.services.ctem_decision_retarget import flag_open_decisions
 
-            await flag_open_decisions(db, case, old=held or None, new=offered, now=now)
+            flagged = await flag_open_decisions(db, case, old=held or None, new=offered, now=now)
+            # The flag asks for a refile; the event starts the run that does it (#3882).
+            queue_retargeted(events, case, old=held or None, new=offered, flagged=flagged)
         return case
     return None
 
@@ -842,6 +1004,11 @@ async def open_from_signal(
     if not await case_opening.is_on(db, vertical):
         return None
     now = now or datetime.now(UTC)
+    # #4026: a drift on a host the inventory declares by now opens no case; the signal is discarded.
+    from app.services.ctem_case_drift_declared import drop_if_declared
+
+    if await drop_if_declared(db, signal, now=now):
+        return None
     fix = fix_of(signal)
     if nothing_to_upgrade(signal, fix):
         # #2047: no CVE, no affected range, no fixed version: a vendor fix made service-side leaves nothing to
@@ -850,6 +1017,11 @@ async def open_from_signal(
         signal.decision = {**decision, "outcome": "review", "state": "to_validate", "reason": NOTHING_TO_UPGRADE}
         return None
     severity, hours, scenarios = severity_of(decision)
+    if fix.key.startswith("migrate_cryptography:pqc_readiness/"):
+        # #3939: a readiness case is high on a classical-only key exchange or TLS below 1.2, medium on certificate debt.
+        from app.services import ctem_pqc_readiness
+
+        severity = ctem_pqc_readiness.case_severity(signal.evidence, severity)
     # #2558: the lookup and the insert under the key's lock, so two openings of one fix meet.
     if fix.family:
         # #3197: two fixed versions of one package in one repository meet on the family's lock first.
@@ -857,7 +1029,7 @@ async def open_from_signal(
     await hold_key_lock(db, signal.organization_id, vertical, fix.key)
     case = await _open_case_for_key(db, signal.organization_id, vertical, fix.key, fix.aliases)
     if case is None and fix.family:
-        case = await _open_case_for_family(db, signal.organization_id, vertical, fix, now=now)
+        case = await _open_case_for_family(db, signal.organization_id, vertical, fix, now=now, events=events)
     if case is None and fix.kind == "manual":
         # #2700: an exposure an open patch or upgrade case already holds joins that case, its key added there.
         case = await _exposure_case(db, signal, vertical)
@@ -886,7 +1058,8 @@ async def open_from_signal(
             due_at=now + timedelta(hours=hours) if hours else None,
             tickets=[],
             validations=[],
-            validation_plan=signal.trigger_path in ("proven_exploitable", "mitigation_regression"),
+            validation_plan=signal.trigger_path in ("proven_exploitable", "mitigation_regression")
+            or fix.kind in RETEST_REMEDIATIONS,
             fixed_version=fix.fixed_version,
             fixed_versions=dict(fix.fixed_versions),
             product_label=_product_label(signal),
@@ -917,10 +1090,21 @@ async def open_from_signal(
         case.risk_scenario_ids = sorted(set(case.risk_scenario_ids or []) | set(scenarios))
         if not case.product_label:  # #2755: a case opened without its product takes the one a joining signal names
             case.product_label = _product_label(signal)
+        elif (weighted := cve_evidence_product(signal)) and _replaces_label(case, weighted):
+            # #3949: a label set from one unverified relation gives way to the product the CVE's evidence
+            # resolved in inventory, so the label, the title and the fix map name one product.
+            case.product_label = weighted[:200]
         # #2883: the per-product fixes a joining CVE signal names; an upgrade case keeps its per-platform map.
         if case.remediation_kind != "upgrade" and not case.fixed_versions and fix.fixed_versions:
             case.fixed_versions = dict(fix.fixed_versions)
             case.fixed_version = case.fixed_version or fix.fixed_version
+        elif case.remediation_kind == "patch" and case.fixed_versions and fix.fixed_versions:
+            # #3954: a joining signal naming more release lines widens the case's fixes, one per line.
+            merged = merged_product_fixes(case.fixed_versions, fix.fixed_versions)
+            if merged != dict(case.fixed_versions):
+                case.fixed_versions = merged
+                if any(isinstance(v, list) for v in merged.values()):
+                    case.fixed_version = None
     _link(db, signal, case, vertical=vertical, events=events, now=now, created=created)
     if not created and fix.key.startswith(FIRST_MEASUREMENT_PREFIX):
         # #3202: the roll-up title counts the assets the joining signal adds.
@@ -1023,7 +1207,64 @@ def _product_label(signal: CtemSignal) -> str | None:
     evidence = getattr(signal, "evidence", None)
     fix = evidence.get("case_fix") if isinstance(evidence, dict) else None
     label = str(fix.get("product_label") or "").strip() if isinstance(fix, dict) else ""
+    label = label or cve_evidence_product(signal)
     return (label or signal_product(signal) or affected_package(evidence))[:200] or None
+
+
+def cve_evidence_product(signal: Any) -> str:
+    """The product a ``new_vulnerability`` signal's CVE evidence points at in inventory, ``""`` when none (#3949, pure).
+
+    The scope gate records the typed software rows the CVE's references resolved to
+    (``decision.reconcile.products``) and the software OpenCTI says has the CVE
+    (``reconcile.cve_software``). The triggering relation's source (``evidence.software``) is
+    one reference among them: it names the case only when it is itself one of the resolved
+    products. Otherwise the resolved product most of the CVE's references name wins (ties
+    keep the gate's order), so one low-confidence ``has`` relation never labels the case.
+    """
+    if getattr(signal, "trigger_path", None) != "new_vulnerability":
+        return ""
+    decision = getattr(signal, "decision", None)
+    reconcile = decision.get("reconcile") if isinstance(decision, dict) else None
+    if not isinstance(reconcile, dict):
+        return ""
+    raw_products = reconcile.get("products")
+    products = (
+        [" ".join(p.split()) for p in raw_products if isinstance(p, str) and p.strip()]
+        if isinstance(raw_products, list)
+        else []
+    )
+    from app.services.ctem_primary_assets import is_family_word
+
+    products = [p for p in dict.fromkeys(products) if not is_family_word(p)]
+    if not products:
+        return ""
+    reported = _fold(signal_product(signal))
+    for product in products:
+        if _fold(product) == reported:
+            return product
+    raw_refs = reconcile.get("cve_software")
+    refs = [r for r in raw_refs if isinstance(r, str) and r.strip()] if isinstance(raw_refs, list) else []
+    if not refs:
+        return products[0]
+    from app.services.ctem_scope_gate import _product_matches
+
+    weights = [sum(1 for ref in refs if _product_matches(product, ref)) for product in products]
+    best = max(range(len(products)), key=lambda i: (weights[i], -i))
+    return products[best]
+
+
+def _replaces_label(case: CtemCase, weighted: str) -> bool:
+    """Whether a joining signal's evidence product replaces *case*'s label (#3949, pure).
+
+    Only when the case's fix map names the weighted product and not the current label: the
+    label then disagrees with the fixed versions the case reads, so it came from an outlier.
+    """
+    keys = {_fold(k) for k in (case.fixed_versions or {})}
+    return (
+        _fold(weighted) != _fold(case.product_label)
+        and _fold(weighted) in keys
+        and _fold(case.product_label) not in keys
+    )
 
 
 def affected_package(evidence: object) -> str:
@@ -1389,12 +1630,14 @@ def record_ticket(
     tickets = [dict(t) for t in (case.tickets or [])]
     previous = next((t for t in tickets if (t.get("integration"), t.get("key")) == (integration, key)), None)
     if previous is not None:
-        same_status = previous.get("status") == status and (entry["url"] in (None, previous.get("url")))
+        # A new link alone (#3924: a Jira link moved from the API gateway to the site) is
+        # written in place, never a ``ticket`` event: the ticket did not move.
+        same_status = previous.get("status") == status
         if "sync" not in entry and previous.get("sync"):
             entry["sync"] = previous["sync"]
-        if same_status and entry.get("sync") == previous.get("sync"):
-            return case
         entry["url"] = entry["url"] or previous.get("url")
+        if same_status and entry.get("sync") == previous.get("sync") and entry["url"] == previous.get("url"):
+            return case
         if same_status:
             entry["at"] = previous.get("at", entry["at"])
             case.tickets = [entry if t is previous else t for t in tickets][-20:]
@@ -1697,6 +1940,7 @@ def record_evidence_request(
     *,
     actor: str = rules.SYSTEM_ACTOR,
     now: datetime | None = None,
+    history: list[Any] | None = None,
 ) -> CtemCase:
     """Write an evidence request on the case (#2798): a fact scoping could not read, asked instead of a close.
 
@@ -1704,7 +1948,9 @@ def record_evidence_request(
     the default) or ``answered`` (the fact was read or confirmed; *what* names the request it answers).
     One ``evidence_request`` event: ``to`` the status, ``reason`` what, ``evidence`` the assets. While a
     request is open, the case goes to no close gate at scoping (``ctem_gate_order.close_at_scoping_refusal``).
-    The caller commits.
+    With *history* (the case events before this write), the request also moves the case status
+    (``ctem_case_status.after_evidence_request``): an open request parks a case in scoping on the person
+    asked (``waiting_decision``), the last answer sends it back to ``analyzing``. The caller commits.
     """
     if not isinstance(request, dict):
         raise rules.CaseRuleError("evidence_request must be an object with what, assets and status")
@@ -1717,8 +1963,67 @@ def record_evidence_request(
         raise rules.CaseRuleError("evidence_request needs what to confirm")
     if status == "open" and not assets:
         raise rules.CaseRuleError("an open evidence_request names the assets the fact is confirmed on")
-    db.add(_event(case.id, actor, "evidence_request", now or datetime.now(UTC), to_value=status, reason=what, evidence=assets or None))
+    at = now or datetime.now(UTC)
+    row = _event(case.id, actor, "evidence_request", at, to_value=status, reason=what, evidence=assets or None)
+    db.add(row)
+    if history is not None:
+        moved = _evidence_move(case, [*history, row], at, actor=actor)
+        if moved is not None:
+            db.add(moved)
     return case
+
+
+def _evidence_move(case: CtemCase, events: list[Any], at: datetime, *, actor: str) -> CtemCaseEvent | None:
+    """The status move the case's evidence requests imply, from its whole history (*events*); ``None``: none."""
+    from app.services.ctem_gate_order import open_evidence_requests
+
+    return case_status.after_evidence_request(
+        case,
+        at,
+        pending=open_evidence_requests(sorted(events, key=lambda e: rules.as_utc(e.at) or at)),
+        parked=case_status.parked_on_evidence(case, events),
+        actor=actor,
+    )
+
+
+#: Most cases one sweep moves on their evidence requests.
+EVIDENCE_WAIT_BATCH = 200
+
+
+async def sweep_evidence_waits(db: AsyncSession, *, now: datetime | None = None) -> int:
+    """Move the open cases their evidence requests disagree with; how many. The caller commits.
+
+    A case in scoping (``new``, ``analyzing``) with an open evidence request waits on the person
+    asked (``waiting_decision``); a case parked there by evidence requests that are all answered
+    goes back to ``analyzing``. It migrates the cases parked before the move existed and catches
+    an answer written by any other path. No platform event: the board reads the status.
+    """
+    now = now or datetime.now(UTC)
+    asked = exists().where(CtemCaseEvent.case_id == CtemCase.id, CtemCaseEvent.kind == "evidence_request")
+    cases = (
+        (
+            await db.execute(
+                select(CtemCase)
+                .where(
+                    CtemCase.state.in_((*case_status.EVIDENCE_PARK_FROM, "waiting_decision")),
+                    CtemCase.demo.is_(False),
+                    asked,
+                )
+                .order_by(CtemCase.updated_at.asc())
+                .limit(EVIDENCE_WAIT_BATCH)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    moved_count = 0
+    for case in cases:
+        events = (await db.execute(select(CtemCaseEvent).where(CtemCaseEvent.case_id == case.id))).scalars().all()
+        moved = _evidence_move(case, list(events), now, actor=rules.SYSTEM_ACTOR)
+        if moved is not None:
+            db.add(moved)
+            moved_count += 1
+    return moved_count
 
 
 #: How an applied change was carried out (#2061): the ``kind`` of an ``applied_change`` event.
@@ -2194,7 +2499,12 @@ async def close_first_measured(
 
 
 async def merge_first_measurement_cases(
-    db: AsyncSession, *, vertical: str, events: PendingEvents | None, now: datetime | None = None
+    db: AsyncSession,
+    *,
+    vertical: str,
+    events: PendingEvents | None,
+    now: datetime | None = None,
+    deadline: float | None = None,
 ) -> int:
     """Fold every open per-asset first-measurement case into its group's roll-up case (#3202); how many folded.
 
@@ -2266,6 +2576,9 @@ async def merge_first_measurement_cases(
         by_group.setdefault((case.organization_id, group_of[case.id]), []).append(case)
     merged = 0
     for (organization_id, group), cases in by_group.items():
+        if _past_deadline(deadline):
+            # #4094: the groups left wait for the next sweep.
+            break
         key = first_measurement_key(group)
         cases.sort(key=lambda c: (rules.as_utc(c.created_at) or datetime.max.replace(tzinfo=UTC), str(c.id)))
         survivor = roll_ups.get((organization_id, key))
@@ -2319,17 +2632,33 @@ async def sweep(
     events: PendingEvents | None = None,
     now: datetime | None = None,
     deadline: float | None = None,
+    min_steps: int = 0,
 ) -> dict[str, int]:
     """The scheduled pass: open the cases of waiting confirmed signals, close the cases of retired assets,
-    escalate SLA breaches. The caller commits.
+    escalate SLA breaches.
 
-    *deadline* (a ``time.monotonic()`` value, #2774) is read before every waiting signal the
-    opening pass takes: past it the opening stops and the rest waits for the next sweep.
+    Without *deadline* (a manual or test call) every step runs and the caller commits.
+
+    With *deadline* (a ``time.monotonic()`` value, #2774, #4063) the sweep is a list of steps
+    (:data:`SWEEP_STEPS`) read against the deadline before each one: each step is committed and its
+    events raised as soon as it ends, so a stop or a cancellation never rolls back the steps done; past
+    the deadline the sweep stops, keeps the next step in the Redis cursor :data:`SWEEP_STEP_KEY` and
+    answers ``stopped_at_step`` in its counts; the next sweep resumes from that step and wraps round to
+    the steps before it. A step still marked running at the next sweep (cancelled past the grace) is
+    run last, after the others, so one slow step never starves the rest. The opening step also reads
+    the deadline before every waiting signal.
+
+    *min_steps* (#4084): the first *min_steps* steps run even past the deadline, so a caller whose
+    earlier work spent the budget still moves the cursor on every call and every step runs in turn.
 
     While an administrator paused case opening (#1951, services/ctem_case_opening.py) the
     waiting signals stay confirmed with no case; the SLA, announce and stall passes still run.
     """
     from app.services import ctem_case_opening as case_opening
+    from app.services.ctem_case_asset_retire import close_retired_asset_cases
+    from app.services.ctem_case_drift_declared import close_declared_drift_cases
+    from app.services.ctem_case_owner import backfill_owners
+    from app.services.ctem_case_stall import sweep_stalled
 
     now = now or datetime.now(UTC)
     counts = {
@@ -2340,67 +2669,286 @@ async def sweep(
         "announced": 0,
         "stalled": 0,
         "retired": 0,
+        "declared": 0,
         "owned": 0,
         "merged": 0,
         "labelled": 0,
+        "evidence_waits": 0,
+        "deadline_risks": 0,
     }
+    postgres = _is_postgres(db)
     # #2558: every writer that takes several key locks (this sweep, a drain pass, a recompute) holds the
     # vertical's writer lock first, so their key locks never cross; a listener takes one key lock only.
     # The try form (#2555): when a drain pass or a recompute holds it, the sweep never waits on it; the
     # opening and duplicate passes wait for the next tick and the other passes run now.
-    writer = not _is_postgres(db) or await case_opening.try_vertical_lock(db, vertical)
-    if not writer:
-        logger.info(
-            "CTEM sweep of %s: the writer lock is busy, opening and duplicate merge wait for the next tick", vertical
-        )
-    if writer and await case_opening.may_open_waiting(db, vertical):
-        await open_waiting(db, vertical=vertical, events=events, now=now, counts=counts, deadline=deadline)
-    # #2452, #2560: an open case never waits with no owner, and the system-set owners are re-routed
-    # to the asset group owner once (capped batch, no platform event).
-    from app.services.ctem_case_owner import backfill_owners
+    # #4063: with a deadline each step commits, which releases the transaction-scoped lock, so the
+    # opening and merge steps take it again for their own transaction.
+    writer = True
+    if deadline is None:
+        writer = not postgres or await case_opening.try_vertical_lock(db, vertical)
+        if not writer:
+            logger.info(
+                "CTEM sweep of %s: the writer lock is busy, opening and duplicate merge wait for the next tick",
+                vertical,
+            )
 
-    counts["owned"] = await backfill_owners(db, now=now, actor=rules.SYSTEM_ACTOR)
-    # ctem-autoresolve-archived-asset: a case on an asset the inventory archived or removed closes, its
-    # decisions cancelled, before the SLA pass escalates it.
-    from app.services.ctem_case_asset_retire import close_retired_asset_cases
+    async def _writer() -> bool:
+        if deadline is None or not postgres:
+            return writer
+        taken = await case_opening.try_vertical_lock(db, vertical)
+        if not taken:
+            logger.info("CTEM sweep of %s: the writer lock is busy, this step waits for the next sweep", vertical)
+        return taken
 
-    counts["retired"] = await close_retired_asset_cases(db, events=events, now=now)
-    rows = (
-        (
-            await db.execute(
-                select(CtemCase).where(
-                    CtemCase.state.in_(OPEN_STATES),
-                    # No SLA runs on a demo case (#3475).
-                    CtemCase.demo.is_(False),
-                    CtemCase.sla_due_at.is_not(None),
-                    CtemCase.sla_due_at <= now,
-                    CtemCase.sla_breached_at.is_(None),
+    async def _opening() -> None:
+        if await _writer() and await case_opening.may_open_waiting(db, vertical):
+            await open_waiting(db, vertical=vertical, events=events, now=now, counts=counts, deadline=deadline)
+
+    async def _owners() -> None:
+        # #2452, #2560: an open case never waits with no owner, and the system-set owners are re-routed
+        # to the asset group owner once (capped batch, no platform event).
+        counts["owned"] = await backfill_owners(db, now=now, actor=rules.SYSTEM_ACTOR)
+
+    async def _retired() -> None:
+        # ctem-autoresolve-archived-asset: a case on an asset the inventory archived or removed closes, its
+        # decisions cancelled, before the SLA pass escalates it.
+        # #4094: bounded by the step's deadline, like the declared step.
+        counts["retired"] = await close_retired_asset_cases(db, events=events, now=now, deadline=step_deadline[0])
+
+    async def _declared() -> None:
+        # #4026: a drift case on a host the inventory declares since closes (or proposes its close to its gate).
+        # #4084: bounded by the step's deadline and never waiting on a case row another writer holds.
+        counts["declared"] = await close_declared_drift_cases(db, events=events, now=now, deadline=step_deadline[0])
+
+    async def _sla() -> None:
+        rows = (
+            (
+                await db.execute(
+                    select(CtemCase).where(
+                        CtemCase.state.in_(OPEN_STATES),
+                        # No SLA runs on a demo case (#3475).
+                        CtemCase.demo.is_(False),
+                        CtemCase.sla_due_at.is_not(None),
+                        CtemCase.sla_due_at <= now,
+                        CtemCase.sla_breached_at.is_(None),
+                    )
                 )
             )
+            .scalars()
+            .all()
         )
-        .scalars()
-        .all()
-    )
-    for case in rows:
-        if not breached(case, now):
-            continue
-        case.sla_breached_at = now
-        db.add(_event(case.id, rules.SYSTEM_ACTOR, "sla_breached", now, to_value=case.severity, reason="SLA breached"))
-        counts["sla_breached"] += 1
-        if events is not None:
-            events.add(CASE_SLA_BREACHED, case_data(case), _event_id(CASE_SLA_BREACHED, case, "sla"))
-            events.frame(case, "sla_breached", now)
-    if writer:
-        counts["merged"] = await merge_open_duplicates(db, vertical=vertical, events=events, now=now)
-        # #3202: the per-asset first-measurement cases opened before the roll-up join their group's case.
-        counts["merged"] += await merge_first_measurement_cases(db, vertical=vertical, events=events, now=now)
-    counts["labelled"] = await backfill_product_labels(db)
-    counts["announced"] = await announce_unannounced(db, events=events, now=now)
-    # #1736: an open case no gate and no reminder waits on is raised once per stall window.
-    from app.services.ctem_case_stall import sweep_stalled
+        for case in rows:
+            if not breached(case, now):
+                continue
+            case.sla_breached_at = now
+            db.add(
+                _event(case.id, rules.SYSTEM_ACTOR, "sla_breached", now, to_value=case.severity, reason="SLA breached")
+            )
+            counts["sla_breached"] += 1
+            if events is not None:
+                events.add(CASE_SLA_BREACHED, case_data(case), _event_id(CASE_SLA_BREACHED, case, "sla"))
+                events.frame(case, "sla_breached", now)
 
-    counts["stalled"] = await sweep_stalled(db, events=events, now=now, actor=rules.SYSTEM_ACTOR)
+    async def _merge() -> None:
+        if await _writer():
+            # #4094: both merges stop before the next group past the step's deadline.
+            counts["merged"] = await merge_open_duplicates(
+                db, vertical=vertical, events=events, now=now, deadline=step_deadline[0]
+            )
+            # #3202: the per-asset first-measurement cases opened before the roll-up join their group's case.
+            counts["merged"] += await merge_first_measurement_cases(
+                db, vertical=vertical, events=events, now=now, deadline=step_deadline[0]
+            )
+
+    async def _labels() -> None:
+        counts["labelled"] = await backfill_product_labels(db)
+
+    async def _announce() -> None:
+        counts["announced"] = await announce_unannounced(db, events=events, now=now)
+
+    async def _evidence_waits() -> None:
+        # A case parked on an evidence request waits on a person, never in Analyzing; an answered one resumes.
+        counts["evidence_waits"] = await sweep_evidence_waits(db, now=now)
+
+    async def _stall() -> None:
+        # #1736: an open case no gate and no reminder waits on is raised once per stall window.
+        counts["stalled"] = await sweep_stalled(db, events=events, now=now, actor=rules.SYSTEM_ACTOR)
+
+    async def _deadline_risks() -> None:
+        # #3975: an open post-quantum readiness case covering a requirement at risk or overdue raises a decision.
+        counts["deadline_risks"] = await _sweep_deadline_risks(db, events=events, now=now)
+
+    # #4084: the deadline the step running now reads (the sweep's own, or a forced step's floor).
+    step_deadline: list[float | None] = [deadline]
+
+    steps = {
+        "opening": _opening,
+        "owners": _owners,
+        "retired": _retired,
+        "declared": _declared,
+        "sla": _sla,
+        "merge": _merge,
+        "labels": _labels,
+        "announce": _announce,
+        "evidence waits": _evidence_waits,
+        "stall": _stall,
+        "deadline risks": _deadline_risks,
+    }
+    if deadline is None:
+        for step in steps.values():
+            await step()
+        return counts
+    order, stale, skipped = await _sweep_order(vertical)
+    if skipped is not None:
+        counts["skipped_step"] = skipped
+    for position, index in enumerate(order):
+        at = time.monotonic()
+        # #4084: a step forced past the deadline (min_steps) gets a short floor of its own, so a step that
+        # reads its deadline does some work instead of none, and still ends well inside the pass grace.
+        step_deadline[0] = max(deadline, at + FORCED_STEP_SECONDS) if at >= deadline else deadline
+        if position >= min_steps and at >= deadline:
+            await _write_sweep_step(index, "next", vertical)
+            counts["stopped_at_step"] = index
+            counts["steps_done"] = position
+            logger.info(
+                "CTEM sweep of %s stopped at its deadline before step '%s' (%d of %d done); the next sweep resumes there",
+                vertical,
+                SWEEP_STEPS[index],
+                position,
+                len(order),
+            )
+            return counts
+        # #4094: the stale step run again is marked so, so a second cancellation inside it skips it next time.
+        await _write_sweep_step(index, STEP_RUNNING_AGAIN if index == stale else "running", vertical)
+        await steps[SWEEP_STEPS[index]]()
+        await db.commit()
+        await publish_pending(events)
+    await _clear_sweep_step(vertical)
+    # #4084: a complete sweep says so in its counts, so its log line proves every step ran.
+    counts["steps_done"] = len(order)
     return counts
+
+
+#: #4063: the steps of a sweep with a deadline, in their order; the cursor names a step by its index.
+SWEEP_STEPS = (
+    "opening",
+    "owners",
+    "retired",
+    "declared",
+    "sla",
+    "merge",
+    "labels",
+    "announce",
+    "evidence waits",
+    "stall",
+    "deadline risks",
+)
+#: #4084: the time a step forced past the sweep's deadline (``min_steps``) may still spend, for the steps
+#: that read a deadline; well under the pass grace (ctem_background_passes.PASS_GRACE_SECONDS).
+FORCED_STEP_SECONDS = 5.0
+#: #4094: the cursor state of a stale step run again: cancelled inside it once more, it is skipped next time.
+STEP_RUNNING_AGAIN = "running-again"
+#: #4063: the cursor of a sweep stopped at its deadline (``<vertical>`` field: ``<index>:next``, ``<index>:running``
+#: or ``<index>:running-again``).
+SWEEP_STEP_KEY = "ctem:cases:sweep-step:{vertical}"
+#: How long a cursor is kept: past it the next sweep starts from the first step.
+SWEEP_STEP_SECONDS = 6 * 3600
+
+
+async def _sweep_order(vertical: str) -> tuple[list[int], int | None, int | None]:
+    """#4063: the step indexes the sweep runs, from the cursor's step round to the one before it.
+
+    A step left ``running`` (its sweep was cancelled inside it) is moved to the end, so the other
+    steps run first. A step left ``running-again`` (#4094: cancelled inside it on two sweeps in a
+    row) is skipped this time, so the other steps complete and the cursor clears; the next sweep
+    runs it again from the start. Without Redis or a cursor: every step from the first.
+
+    Answers the order, the stale step run again last (``None`` when none) and the skipped step.
+    """
+    count = len(SWEEP_STEPS)
+    start, stale, skipped = 0, None, None
+    try:
+        from app.core.redis import redis_client
+
+        client = await redis_client()
+        raw = await client.get(SWEEP_STEP_KEY.format(vertical=vertical))
+        if raw is not None:
+            text_value = raw.decode() if isinstance(raw, bytes) else str(raw)
+            index_text, _sep, state = text_value.partition(":")
+            index = int(index_text)
+            if 0 <= index < count:
+                start = index
+                if state == "running":
+                    stale = index
+                elif state == STEP_RUNNING_AGAIN:
+                    skipped = index
+    except Exception:
+        logger.debug("CTEM sweep cursor unreadable; the sweep starts from its first step", exc_info=True)
+    order = [(start + offset) % count for offset in range(count)]
+    if stale is not None:
+        logger.warning(
+            "CTEM sweep of %s: step '%s' did not end within the last sweep's budget; it runs last this time",
+            vertical,
+            SWEEP_STEPS[stale],
+        )
+        order = [*order[1:], stale]
+    if skipped is not None:
+        logger.warning(
+            "CTEM sweep of %s: step '%s' was cancelled inside it on two sweeps in a row; it is skipped this time "
+            "and the next sweep runs it again",
+            vertical,
+            SWEEP_STEPS[skipped],
+        )
+        order = [i for i in order if i != skipped]
+    return order, stale, skipped
+
+
+def _past_deadline(deadline: float | None) -> bool:
+    """#4094: whether a step's ``time.monotonic()`` deadline has passed (``None``: never)."""
+    return deadline is not None and time.monotonic() >= deadline
+
+
+async def _write_sweep_step(index: int, state: str, vertical: str = "cyber") -> None:
+    """#4063: keep the sweep's cursor. Never raises."""
+    try:
+        from app.core.redis import redis_client
+
+        client = await redis_client()
+        await client.set(SWEEP_STEP_KEY.format(vertical=vertical), f"{index}:{state}", ex=SWEEP_STEP_SECONDS)
+    except Exception:
+        logger.debug("CTEM sweep cursor not kept: Redis unavailable", exc_info=True)
+
+
+async def _clear_sweep_step(vertical: str = "cyber") -> None:
+    """#4063: a sweep that ran every step leaves no cursor. Never raises."""
+    try:
+        from app.core.redis import redis_client
+
+        client = await redis_client()
+        await client.delete(SWEEP_STEP_KEY.format(vertical=vertical))
+    except Exception:
+        logger.debug("CTEM sweep cursor not cleared: Redis unavailable", exc_info=True)
+
+
+async def _sweep_deadline_risks(db: AsyncSession, *, events: PendingEvents | None, now: datetime) -> int:
+    """The post-quantum deadline pass (#3975) in a savepoint: a failure is logged, the rest of the sweep stands."""
+    from app.services import ctem_pqc_compliance as compliance
+
+    pending = PendingEvents() if events is not None else None
+    try:
+        if _is_postgres(db):
+            async with db.begin_nested():
+                raised = await compliance.sweep_deadline_risks(db, events=pending, now=now)
+        else:
+            raised = await compliance.sweep_deadline_risks(db, events=pending, now=now)
+    except Exception:
+        logger.exception("CTEM sweep: the post-quantum deadline pass failed, it runs again at the next tick")
+        return 0
+    if events is not None and pending is not None:
+        events.items.extend(pending.items)
+        events.frames.extend(pending.frames)
+        events.verticals.update(pending.verticals)
+    return raised
 
 
 #: Most open upgrade cases one sweep labels from their signals (#3485).
@@ -2561,7 +3109,12 @@ def duplicate_groups(cases: list[Any]) -> list[list[Any]]:
 
 
 async def merge_open_duplicates(
-    db: AsyncSession, *, vertical: str, events: PendingEvents | None, now: datetime | None = None
+    db: AsyncSession,
+    *,
+    vertical: str,
+    events: PendingEvents | None,
+    now: datetime | None = None,
+    deadline: float | None = None,
 ) -> int:
     """Fold every open case of a fix another open case already holds into the oldest one; how many folded (#2558).
 
@@ -2590,6 +3143,9 @@ async def merge_open_duplicates(
     merged = 0
     for organization_id, cases in by_org.items():
         for group in duplicate_groups(cases):
+            if _past_deadline(deadline):
+                # #4094: the groups left wait for the next sweep.
+                return merged
             survivor, others = group[0], group[1:]
             try:
                 async with db.begin_nested():
@@ -2672,15 +3228,30 @@ def sweep_seconds() -> int:
     return max(60, value)
 
 
+#: The Redis slot of the scheduled sweep: taken for one cadence window by the tick that runs it.
+SWEEP_SLOT_KEY = "ctem:cases:sweep"
+
+
 async def sweep_due() -> bool:
     """Take the sweep slot for this cadence window; True when this tick runs it (or Redis is unavailable)."""
     try:
         from app.core.redis import redis_client
 
         client = await redis_client()
-        return bool(await client.set("ctem:cases:sweep", "1", nx=True, ex=sweep_seconds()))
+        return bool(await client.set(SWEEP_SLOT_KEY, "1", nx=True, ex=sweep_seconds()))
     except Exception:  # no Redis: every tick sweeps; the sweep is idempotent
         return True
+
+
+async def release_sweep_slot() -> None:
+    """#4049: give the slot back after a sweep that did not complete, so the next tick runs it again. Never raises."""
+    try:
+        from app.core.redis import redis_client
+
+        client = await redis_client()
+        await client.delete(SWEEP_SLOT_KEY)
+    except Exception:  # no Redis: no slot was held
+        logger.debug("CTEM case sweep slot not released: Redis unavailable", exc_info=True)
 
 
 async def publish_pending(events: PendingEvents | None) -> int:

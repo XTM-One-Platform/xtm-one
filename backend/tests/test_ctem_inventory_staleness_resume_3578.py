@@ -114,6 +114,14 @@ def world(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     monkeypatch.setattr(ctem_scope_gate_store, "evaluate_after_record", _after)
     monkeypatch.setattr(ctem_case_loop, "publish_pending", _publish)
     monkeypatch.setattr(sources, "parse_excluded", lambda _p: {})
+
+    async def _no_edr(*_a: Any, **_k: Any) -> bool:
+        return False
+
+    # #3927 slice 4b: every source reads included here, so the EDR coverage step runs: no EDR record.
+    from app.services import ctem_sensor_coverage
+
+    monkeypatch.setattr(ctem_sensor_coverage, "_edr_present", _no_edr)
     monkeypatch.setattr(organizations, "get_primary", _primary)
     monkeypatch.setattr(organization_context, "current_profile", _profile)
     return SimpleNamespace(redis=redis, records=records, recorded=recorded, clock=clock)

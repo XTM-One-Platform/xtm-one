@@ -45,7 +45,11 @@ export function EvaluationDatasetLinkPicker({ family, linkedIds, onLink }: Evalu
   // Enter cannot link a dataset the field does not match.
   const searching = search !== debouncedSearch || isPending;
   // A failed search is not an empty answer: no row, and the list says so.
-  const available = searching || isError ? [] : (datasets ?? []).filter((dataset) => !linkedIds.includes(dataset.id));
+  // A dataset built from agent runs is for training only: never offered.
+  const available =
+    searching || isError
+      ? []
+      : (datasets ?? []).filter((dataset) => !dataset.for_training && !linkedIds.includes(dataset.id));
 
   return (
     <SearchableSelect

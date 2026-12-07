@@ -2,8 +2,10 @@
 // handed it over, and only once the server has done so is the panel told to
 // read the conversation again, so its header names the agent now answering.
 
+import type { ComponentProps } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 
 import { ConversationBanner } from "@/pages/chat-panel/ConversationBanner";
 import { renderWithProviders } from "@/testing/providers";
@@ -50,5 +52,34 @@ describe("ConversationBanner", () => {
     const onReturned = vi.fn();
     clickReturn(onReturned);
     expect(onReturned).not.toHaveBeenCalled();
+  });
+});
+
+describe("ConversationBanner, an agent the user cannot use", () => {
+  const held = { id: "conv-2" } as ConversationDetail;
+  const banner = (props: Partial<ComponentProps<typeof ConversationBanner>>) =>
+    renderWithProviders(
+      <MemoryRouter>
+        <ConversationBanner conversation={held} agentId={null} working={false} aiOff={false} onReturned={() => {}} {...props} />
+      </MemoryRouter>,
+    );
+
+  it("offers to continue the conversation with another agent", () => {
+    const onContinueWithAgent = vi.fn();
+    banner({ onContinueWithAgent });
+    fireEvent.click(screen.getByRole("button", { name: "Continue with another agent" }));
+    expect(onContinueWithAgent).toHaveBeenCalledTimes(1);
+  });
+
+  it("says what a new chat opens with when the default agent cannot", () => {
+    banner({ conversation: undefined, defaultAgentFallback: "General Assistant" });
+    expect(screen.getByText("New chats open with General Assistant.")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Change default agent" }).getAttribute("href")).toBe("/profile/channels");
+  });
+
+  it("shows neither notice otherwise", () => {
+    banner({});
+    expect(screen.queryByRole("button", { name: "Continue with another agent" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Change default agent" })).toBeNull();
   });
 });

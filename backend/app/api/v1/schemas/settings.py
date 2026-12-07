@@ -625,6 +625,9 @@ class AvailableModelItem(BaseModel):
     replacement: str | None = None
 
 
+EmptyDefaultState = Literal["automatic", "not_configured", "unknown"]
+
+
 class MediaModelsInUse(BaseModel):
     """The image and speech models generation runs on for the caller, and the chat fallback
     model failover tries first (#2596); ``None`` when none can."""
@@ -632,6 +635,15 @@ class MediaModelsInUse(BaseModel):
     image: AvailableModelItem | None = None
     speech: AvailableModelItem | None = None
     fallback: AvailableModelItem | None = None
+    # The AI Gateway's marked image and speech fallbacks, while none is set (#3627).
+    image_fallback: AvailableModelItem | None = None
+    speech_fallback: AvailableModelItem | None = None
+    # The chat (agent default) and embedding models an empty default resolves to (#3778).
+    chat: AvailableModelItem | None = None
+    embedding: AvailableModelItem | None = None
+    # Per slot with an empty default: a model resolves, the AI Gateway marks none, or the model
+    # in use could not be read. Absent for a saved default, or with no gateway and no failure.
+    states: dict[str, EmptyDefaultState] = Field(default_factory=dict)
 
 
 # Why a provider that lists its decision models offered what it did:

@@ -4916,8 +4916,8 @@ def seed_org_syncs(token: str, base: str) -> dict[str, dict[str, str]]:
     The administrator saves a daily OpenCTI assets sync; a second administrator with a long address
     (:data:`ORG_SYNC_OWNER_EMAIL`) saves a weekly OpenAEV asset groups sync, is then demoted, and a run now
     pauses that sync with the real reason ("no longer an administrator"). ``LAB_ORG_IMPORT=1`` makes the
-    preview read the fixture of ``lab_asgi``. Read back: ``GET /organization-context/syncs`` lists both, one
-    paused, and ``POST /organization-context/import/preview`` answers rows with no error. Logged
+    import read the fixture of ``lab_asgi``. Read back: ``GET /organization-context/syncs`` lists both, one
+    paused, and ``GET /organization-context/import/sources`` offers OpenCTI for assets. Logged
     ``seeded organization syncs: <base>/settings/organization``. May raise: the caller logs and skips.
     """
     def saved(rows: object) -> list[dict]:
@@ -4947,15 +4947,15 @@ def seed_org_syncs(token: str, base: str) -> dict[str, dict[str, str]]:
     rows = saved(api("GET", "/organization-context/syncs", token))
     if len(rows) < 2 or not any(r.get("paused_reason") for r in rows):
         raise RuntimeError(f"stored, but GET /organization-context/syncs answers {str(rows)[:200]}")
-    preview = api("POST", "/organization-context/import/preview", token, {
-        "section": "assets", "source": "opencti", "filters": {}, "batch_type": "",
-    })
-    plan = preview.get("plan") if isinstance(preview, dict) else None
-    if not isinstance(plan, dict) or plan.get("error") or not plan.get("read"):
-        raise RuntimeError(f"the import preview answers {str(preview)[:200]}")
+    # No preview step any more (#3923): the read-back is that OpenCTI is offered as an assets source.
+    sources = api("GET", "/organization-context/import/sources", token)
+    assets = next((s for s in (sources or {}).get("sections") or [] if s.get("section") == "assets"), {}) if isinstance(sources, dict) else {}
+    opencti = next((s for s in assets.get("sources") or [] if s.get("source") == "opencti"), {})
+    if not opencti.get("available"):
+        raise RuntimeError(f"GET /organization-context/import/sources answers {str(sources)[:200]}")
     url = f"{base}/settings/organization"
     log(f"seeded organization syncs: {url}")
-    return {"organization syncs": {"id": f"{len(rows)} syncs, {plan.get('read')} rows previewed", "url": url}}
+    return {"organization syncs": {"id": f"{len(rows)} syncs, OpenCTI offered", "url": url}}
 
 
 #: The custom integration provider every lab imports (#67): a ``filigran-integration-v1`` bundle with an

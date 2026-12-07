@@ -162,6 +162,10 @@ class OpenAIProvider(OpenAISpeechMixin, OpenAIVideosMixin, BaseLLMProvider):
     # forward ``structured_output`` to ``chat_stream()``.
     supports_streaming_structured_output: bool = True
 
+    # OpenAI's JSON mode (``openai_responses.responses_text_format`` maps it
+    # for the Responses API).
+    native_json_mode: dict[str, object] | None = {"type": "json_object"}
+
     def __init__(self, api_key: str):
         self.client = AsyncOpenAI(
             api_key=api_key,

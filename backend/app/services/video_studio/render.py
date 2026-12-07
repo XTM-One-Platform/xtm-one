@@ -293,8 +293,15 @@ DUPLICATE_LOGO_PLACE_SECONDS = 30.0
 #: The wall-clock seconds the copy of that place beside the render may take: a slow store costs that copy only.
 DUPLICATE_LOGO_PLACE_STORE_SECONDS = 30.0
 #: The duplicate logo pass reads this many footage samples at once at most, never more than the CPUs the worker
-#: gives it (:func:`_cpus`): each sample's matching runs in its own thread, the FFTs freeing the GIL (issue #3451).
+#: gives it (:func:`_cpus`): each sample's matching runs in its own thread, the FFTs freeing the GIL (issue #3451),
+#: only while that pays on the worker (:class:`_SamplePace`).
 DUPLICATE_LOGO_WORKERS = 4
+#: Samples read together must each cost under this share of a sample read alone to stay read together: on a worker
+#: whose threads contend for its cores (the FFTs' own memory traffic, a CPU quota), four at once were measured slower
+#: than one at a time (#3451 reopened, about 1.5 s a sample on build 8bdeef1).
+DUPLICATE_LOGO_TOGETHER_GAIN = 0.8
+#: The first samples read alone before the pace is measured: the first ones transform the marks for the pass.
+DUPLICATE_LOGO_WARM_SAMPLES = 1
 #: A sampled step says its time left once this many samples were read at its own pace.
 SAMPLES_PACE_MIN = 2
 
@@ -508,6 +515,80 @@ async def reading_back(
         beats.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await beats
+
+
+#: How often a post-frame step (a mix, a loudness pass, a voice stem laid out, a mux, a store) says it still works.
+POST_FRAME_BEAT_SECONDS = 5.0
+#: The wall time a post-frame stage may take: a floor ...
+POST_FRAME_FLOOR_SECONDS = 900.0
+#: ... and this much more for each second of the video it works on (issue #3856: a 26 min film's mix, its loudness
+#: pass, its voice stem of 88 narrations and the mux of its frames each outlast the 120 s stall window).
+POST_FRAME_SECONDS_PER_SECOND = 2.0
+
+
+def post_frame_budget(duration: float) -> float:
+    """The wall time a post-frame stage of a video *duration* seconds long may take before it is taken for hung."""
+    return POST_FRAME_FLOOR_SECONDS + POST_FRAME_SECONDS_PER_SECOND * max(float(duration or 0.0), 0.0)
+
+
+class PostFrameStalledError(Exception):
+    """A post-frame stage ran past its own wall time (:func:`working`): the attempt ends and runs again, its frames
+    kept. Not a ``RuntimeError``: a hung step is the platform's, never the project's, so the render is retried."""
+
+
+@contextlib.asynccontextmanager
+async def working(beat: Callable[[], None], *, budget: float, step: str) -> AsyncIterator[None]:
+    """A post-frame stage that works without a frame of its own: *beat* (``frame_reporter``) called every
+    :data:`POST_FRAME_BEAT_SECONDS` while it runs, so the supervisor's stall window sees a working mix, loudness pass,
+    mux or store move (issue #3856), and the whole of it bounded by *budget* seconds: past it,
+    :class:`PostFrameStalledError` naming *step*, so a step that never ends still gives its lease back. Its steps
+    keep the event loop free (subprocesses, threads), or neither the beat nor the bound could run."""
+
+    async def beating() -> None:
+        while True:
+            await asyncio.sleep(POST_FRAME_BEAT_SECONDS)
+            beat()
+
+    beats = asyncio.create_task(beating())
+    bound = asyncio.timeout(budget)
+    try:
+        async with bound:
+            yield
+    except TimeoutError as exc:
+        if not bound.expired():  # a step's own timeout (an ffmpeg pass): its error, not the stage's bound
+            raise
+        raise PostFrameStalledError(
+            f"{step} did not end in {int(budget)} s: the render runs again, its frames kept."
+        ) from exc
+    finally:
+        beats.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await beats
+
+
+@contextlib.asynccontextmanager
+async def beating(beat: Callable[[], None] | None, *, every: float = READBACK_BEAT_SECONDS) -> AsyncIterator[None]:
+    """*beat* (``frame_reporter``) called every *every* seconds while the body runs: a stage whose steps report no
+    frame (the render's checks after the frozen-picture watch's last window: its double images read again at full
+    size, every cut join decoded, the mix's loudness pass) tells the supervisor's stall window it still works. Each
+    such step carries its own bound (its ffmpeg timeout, the watch's window budget), so a hung one still ends. A long
+    render stood still at "1564 of 1564 s" past the stall window and was stopped three times (issue #3452)."""
+    if beat is None:
+        yield
+        return
+
+    async def run() -> None:
+        while True:
+            await asyncio.sleep(every)
+            beat()
+
+    task = asyncio.create_task(run())
+    try:
+        yield
+    finally:
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
 
 
 class _Media:
@@ -753,6 +834,72 @@ async def _take_file(workdir: Path, take_id: str, file_id: object, scene_id: str
         raise RuntimeError(f"Scene {scene_id}: the file of recording {take_id} is gone.")
     _downloaded(path, file_id)
     return path
+
+
+#: How many recording files the media stage downloads at once (:func:`_prefetch_takes`): one after the other, a
+#: relaunched whole render spent 89 s of its 122 s to drawing again in the media stage on 4 Dec 2026; 4 at a time
+#: still left 51 s there (54 recordings, 88 narrations) on the next deploy (#3452).
+TAKE_PREFETCH_CONCURRENCY = 8
+
+#: How many kept narrations the media stage fetches at once (:func:`_place_kept_at_once`): a relaunch places every
+#: narration its first attempt pinned, each a voice cache download and a check record read, one after the other
+#: before (#3452).
+KEPT_NARRATION_CONCURRENCY = 8
+
+
+async def _prefetch_takes(spec, refs: dict, workdir: Path) -> None:
+    """Download the recordings the scenes play, :data:`TAKE_PREFETCH_CONCURRENCY` at a time, before the scenes are
+    gathered in order: :func:`_take_file` then finds each on the disk. A file not fetched here is fetched (or said
+    gone) by :func:`_take_file` as before."""
+    wanted: dict[str, object] = {}
+    for scene in spec.scenes:
+        if scene.type == "recording" and scene.take_id in refs["takes"]:
+            wanted.setdefault(scene.take_id, refs["takes"][scene.take_id][0])
+    if len(wanted) < 2:
+        return
+    gate = asyncio.Semaphore(TAKE_PREFETCH_CONCURRENCY)
+
+    async def one(take_id: str, file_id: object) -> None:
+        path = workdir / f"take-{take_id}.mp4"
+        if path.exists():
+            return
+        part = workdir / f"take-{take_id}.mp4.part"
+        async with gate:
+            try:
+                if await assets.download_file(file_id, str(part)) is not None:
+                    part.replace(path)
+            except Exception as exc:  # fetched again, or said gone, by _take_file
+                logger.info("Video render: recording %s not prefetched: %s", take_id, format_exception_message(exc))
+            finally:
+                with contextlib.suppress(OSError):
+                    part.unlink()
+
+    await asyncio.gather(*(one(take_id, file_id) for take_id, file_id in wanted.items()))
+
+
+async def _place_kept_at_once(kept: dict[str, tuple[Any, dict[str, Any]]], workdir: Path, spec) -> dict[str, Any]:
+    """Each line of *kept* (``scene id -> (line, take)``) placed with its kept take, :data:`KEPT_NARRATION_CONCURRENCY`
+    at a time: ``scene id -> the spoken segment``. A take that cannot be fetched, or fails, is left out: the narration
+    loop places it (or speaks it) one by one as before."""
+    if len(kept) < 2:
+        return {}
+    gate = asyncio.Semaphore(KEPT_NARRATION_CONCURRENCY)
+    placed: dict[str, Any] = {}
+
+    async def one(scene_id: str, line: Any, take: dict[str, Any]) -> None:
+        async with gate:
+            try:
+                spoken = await voice_check.place_kept(
+                    line, take, workdir=str(workdir), video_speed=voice.line_speed(line, spec.voiceover)
+                )
+            except Exception as exc:  # placed again, or spoken, by the narration loop
+                logger.info("Video render: narration %s not fetched ahead: %s", scene_id, format_exception_message(exc))
+                return
+        if spoken is not None:
+            placed[scene_id] = spoken
+
+    await asyncio.gather(*(one(scene_id, line, take) for scene_id, (line, take) in kept.items()))
+    return placed
 
 
 async def _read_references(spec, user: User, template_id: str | None) -> dict:
@@ -1617,6 +1764,7 @@ async def _draw_figures(
     on_frame=None,
     video_id: str | None = None,
     window: tuple[float, float] | None = None,
+    render_id: str | None = None,
 ) -> None:
     """Draw every figure scene for the length the plan gives it, its build timed on its narration.
 
@@ -1629,7 +1777,8 @@ async def _draw_figures(
     (``figure_cache``); in a scene preview's *window* a neighbour's is
     drawn only for the frames the window shows (:func:`figure_span`). What
     each drawing did - its key, its frames drawn and taken - is kept on
-    *media* (``drawings``).
+    *media* (``drawings``). *render_id*, a whole render's: each figure is also kept as that render's own, so a
+    relaunch on the next release plays it instead of drawing it again (#3452).
     """
     from app.services.video_studio import figure_fit, speech_timing
 
@@ -1685,6 +1834,7 @@ async def _draw_figures(
                 drawing=media.drawings.setdefault(sid, figures.Drawing()),
                 captions=figures.scene_captions(plan, sid, float(at["start"])),
                 ease=ease,
+                render_id=render_id,
             )
         except figures.FigurePageError as exc:
             # A valid figure whose page failed twice on fresh pages (after a resume, across builds): the platform's
@@ -1737,6 +1887,7 @@ async def _gather_media(
     media.insert_ratios.update(refs["insert_ratios"])
     media.palette = refs["palette"]
     media.scene_names = dict(refs["names"])
+    await _prefetch_takes(spec, refs, workdir)
     for position, scene in enumerate(spec.scenes):
         if position:
             await progress(1 + 5 * position // len(spec.scenes), f"Gathering the media ({position}/{len(spec.scenes)})")
@@ -1874,19 +2025,28 @@ async def _gather_media(
         )
         media.speaker = speaker
         fallen_to = None
+        # The kept narrations (a splice's, a relaunch's pinned ones) fetched together before they are placed in order:
+        # one after the other, they were most of a relaunched long render's media stage (#3452).
+        ahead = await _place_kept_at_once(
+            {
+                line.scene_id: (line, take)
+                for line in lines
+                if (take := (keep or {}).get(line.scene_id) or _pinned_take(pinned, line.scene_id, media.voice_digests))
+            },
+            workdir,
+            spec,
+        )
         index = 0
         while index < len(lines):
             line = lines[index]
             kept = (keep or {}).get(line.scene_id) if fallen_to is None else None
             if kept is None and fallen_to is None:
                 kept = _pinned_take(pinned, line.scene_id, media.voice_digests)
-            spoken = (
-                await voice_check.place_kept(
+            spoken = ahead.pop(line.scene_id, None) if kept else None
+            if spoken is None and kept:
+                spoken = await voice_check.place_kept(
                     line, kept, workdir=str(workdir), video_speed=voice.line_speed(line, spec.voiceover)
                 )
-                if kept
-                else None
-            )
             if spoken is None:
                 spoken = await voice_check.speak_checked(speaker, line, workdir=str(workdir))
             if fallen_to is None and voice_check.model_unavailable(spoken):
@@ -2496,12 +2656,16 @@ async def check_render(
     # their spoken records, the word times laid for them (paced and cued) and the notes written before the retake.
     kept_paths, kept_spoken = dict(media.voice_paths), list(media.spoken)
     kept_paced, kept_cued, kept_notes = dict(media.paced_words), dict(media.cued_words), list(media.notes)
-    if (
-        remix is not None
-        and scene_id is None
-        and audio_qc.drifted_takes(checks.findings)
-        and await _retake_drifted(media, checks.findings, workdir=workdir, progress=progress)
-    ):
+    retaken = False
+    if remix is not None and scene_id is None and audio_qc.drifted_takes(checks.findings):
+        # Speaking and hearing the takes again works for minutes without a frame: it beats (issue #3856).
+        async with working(
+            on_frame or (lambda: None),
+            budget=post_frame_budget(getattr(plan, "duration", 0.0)),
+            step="Speaking the narrations again",
+        ):
+            retaken = bool(await _retake_drifted(media, checks.findings, workdir=workdir, progress=progress))
+    if retaken:
         try:
             stem = await remix()
         except RuntimeError as exc:
@@ -2835,6 +2999,10 @@ def scene_window(effective: dict, scene_id: str, full: dict) -> tuple[dict, int]
     the window reaches its start or its end. A music file or an AI track
     starts where it plays at that point of the whole video (*full*: the whole
     video's planned document); a built-in score is composed for the window.
+    A score (``music.cues``) keeps the cue playing where the window starts,
+    re-anchored on the window's first scene and started where it plays at that
+    point of the whole video, and the cues that start inside the window
+    (:func:`window_cues`).
     """
     scenes = list(effective.get("scenes") or [])
     ids = [scene.get("id") for scene in scenes]
@@ -2850,12 +3018,50 @@ def scene_window(effective: dict, scene_id: str, full: dict) -> tuple[dict, int]
         window["fade_out"] = False
     music = window.get("music")
     planned = {scene.get("id"): scene for scene in full.get("scenes") or []}
-    if isinstance(music, dict) and (music.get("music_id") or music.get("file_id")) and first > 0:
+    if isinstance(music, dict) and music.get("cues"):
+        music["cues"] = window_cues(music["cues"], ids, first, end, planned)
+    elif isinstance(music, dict) and (music.get("music_id") or music.get("file_id")) and first > 0:
         offset = float((planned.get(ids[first]) or {}).get("start") or 0.0)
         music["start"] = round(min(600.0, float(music.get("start") or 0.0) + offset), 3)
         if music.get("ending") == "natural":
             music["ending"] = "fade"
     return window, index - first
+
+
+def window_cues(cues: list, ids: list, first: int, end: int, planned: dict) -> list:
+    """The music cues of a scene preview's window ``ids[first:end]``, resolved on the whole video first.
+
+    The cue playing where the window starts (the last cue whose scene comes at
+    or before the window's first scene; the first cue plays from the video's
+    start whatever scene it names) is re-anchored on the window's first scene,
+    a music file or an AI track started where it plays at that point of the
+    whole video (*planned*: the whole video's planned scenes by id). The cues
+    whose scene is inside the window follow as written; the cues before and
+    after it are left out. So the window plays the same bars at the same
+    place as the whole render, and never names a scene it does not hold.
+    """
+    order = {scene_id: position for position, scene_id in enumerate(ids)}
+    listed = [cue for cue in cues if isinstance(cue, dict) and cue.get("from_scene") in order]
+    if not listed:
+        return copy.deepcopy([cue for cue in cues if isinstance(cue, dict)])
+    playing = 0
+    for number, cue in enumerate(listed):
+        if order[cue["from_scene"]] <= first:
+            playing = number
+    kept = [copy.deepcopy(listed[playing])]
+    kept += [copy.deepcopy(cue) for cue in listed[playing + 1 :] if first < order[cue["from_scene"]] < end]
+    opening = kept[0]
+    if first > 0:
+        began = 0.0 if playing == 0 else float((planned.get(listed[playing]["from_scene"]) or {}).get("start") or 0.0)
+        into = max(float((planned.get(ids[first]) or {}).get("start") or 0.0) - began, 0.0)
+        if not opening.get("track"):
+            opening["start"] = round(min(600.0, float(opening.get("start") or 0.0) + into), 3)
+        # Already playing (or crossfading in) in the whole video: no fade from silence where the window opens.
+        opening["fade_in"] = 0.0
+    opening["from_scene"] = ids[first]
+    if end < len(ids) and kept[-1].get("ending") == "natural":
+        kept[-1]["ending"] = "fade"
+    return kept
 
 
 def window_times(document: dict, target: int) -> tuple[float, float, float, float]:
@@ -3115,6 +3321,44 @@ class DuplicateLogoPlace:
             )
 
 
+class _SamplePace:
+    """How many samples the duplicate logo pass reads at once (issue #3451 reopened): the first
+    :data:`DUPLICATE_LOGO_WARM_SAMPLES` alone, then one more alone, its time the pace of a sample read alone, then a
+    batch of *most* together; the batches stay that size only when each of their samples costs under
+    :data:`DUPLICATE_LOGO_TOGETHER_GAIN` of one read alone, else the pass reads one at a time."""
+
+    def __init__(self, most: int) -> None:
+        self.most = max(1, int(most))
+        self.workers = 1
+        self.warm = DUPLICATE_LOGO_WARM_SAMPLES
+        self.alone: float | None = None
+        self.together: float | None = None
+
+    def took(self, count: int, seconds: float) -> None:
+        """A batch of *count* samples read in *seconds* of wall clock."""
+        if self.most == 1 or self.together is not None or count < 1:
+            return
+        each = seconds / count
+        if self.warm > 0:
+            self.warm -= count
+            return
+        if self.alone is None:
+            self.alone = each
+            self.workers = self.most
+            return
+        if count < self.most:
+            return  # the last, shorter batch says nothing of the pace of a full one
+        self.together = each
+        self.workers = self.most if each < self.alone * DUPLICATE_LOGO_TOGETHER_GAIN else 1
+        logger.info(
+            "Duplicate logo pass: %.2f s a sample alone, %.2f s a sample %d at once: reads %d at a time",
+            self.alone,
+            each,
+            self.most,
+            self.workers,
+        )
+
+
 @dataclass
 class _LogoReading:
     """What the duplicate logo pass read on one footage sample: the brand places kept (the watermark among them on a
@@ -3192,6 +3436,7 @@ def _read_logo_sample(
     marks: dict[str, Any],
     marks_key: str,
     *,
+    templates: logos.MarkTemplates | None = None,
     watermarked: bool,
     drawn_mark: Any,
     corner: str,
@@ -3211,7 +3456,7 @@ def _read_logo_sample(
     cached = _cached_reading(cache)
     if cached is not None:
         return cached
-    places = logos.brand_marks_on(frame, marks)
+    places = logos.brand_marks_on(frame, marks, templates=templates)
     seen = False
     if watermarked:
         mark_place = logos.watermark_on(frame, drawn_mark, corner, design_height=design_height)
@@ -3357,7 +3602,9 @@ async def _duplicate_logos(
         first_of.setdefault(id(wanted[number][0]), number)
     marks_key = _marks_digest(marks)
     readings: dict[int, _LogoReading] = {}
-    workers = max(1, min(DUPLICATE_LOGO_WORKERS, resources.cpu_budget()))
+    # The marks transformed at each size once for the whole pass, not once a sample (#3451 reopened).
+    templates = logos.MarkTemplates()
+    pace = _SamplePace(max(1, min(DUPLICATE_LOGO_WORKERS, resources.cpu_budget())))
 
     def wanted_read(number: int) -> bool:
         scene = wanted[number][0]
@@ -3366,10 +3613,12 @@ async def _duplicate_logos(
         return id(scene) not in brandless or first_of[id(scene)] == number
 
     async def read_ahead(start: int) -> None:
-        """The next samples from *start* of *todo* read at once, one thread each (the FFTs free the GIL)."""
-        batch = [number for number in todo[start:] if number not in readings and wanted_read(number)][:workers]
+        """The next samples from *start* of *todo* read at once, one thread each, as many as :class:`_SamplePace`
+        finds pays on this worker."""
+        batch = [number for number in todo[start:] if number not in readings and wanted_read(number)][: pace.workers]
         if not batch:
             return
+        began = time.monotonic()
         got = await asyncio.gather(
             *(
                 asyncio.to_thread(
@@ -3377,6 +3626,7 @@ async def _duplicate_logos(
                     pictures[number],
                     marks,
                     marks_key,
+                    templates=templates,
                     watermarked=logos.scene_watermarked(document, wanted[number][0]) and drawn_mark is not None,
                     drawn_mark=drawn_mark,
                     corner=corner,
@@ -3386,6 +3636,7 @@ async def _duplicate_logos(
                 for number in batch
             )
         )
+        pace.took(len(batch), time.monotonic() - began)
         readings.update(zip(batch, got, strict=True))
 
     async def keep(next_frame: int) -> None:
@@ -4572,6 +4823,7 @@ async def _run_render(
                     on_frame=frame_done,
                     video_id=video_id,
                     window=window_times(plan.document, target)[:2] if target is not None else None,
+                    render_id=render_id if whole_render else None,
                 )
             figure_seconds = time.monotonic() - figures_began
             plan = timeline.plan(spec, media.plan, fps=fps, theme=theme)
@@ -4700,12 +4952,24 @@ async def _run_render(
 
         async def frame_progress(percent: int) -> None:
             nonlocal resumed_said
-            if not resumed_said and not scene_id and tracker.total:
-                # The frame a relaunched render's drawing resumed from: what the attempts before kept.
+            if not resumed_said and tracker.total:
+                # The frame a relaunched render's drawing resumed from: what the attempts before kept. A scene
+                # preview says it too, with its time to drawing again by stage, so a deploy's relaunches read by
+                # stage without waiting for a whole render; its frames drawn again stay a whole render's figure (#3452).
                 resumed_said = True
                 from app.services.video_studio.render_process import record_resumed_from
 
-                await record_resumed_from(render_id, tracker.kept, total=tracker.total, fps=float(fps or 0))
+                # Where the attempt's time to its first frame went: each stage it ran again, and the rest
+                # (plans, segments restored, digest) as one figure, so a slow relaunch reads by stage (#3452).
+                before = dict(timings)
+                before["other"] = max(0.0, time.monotonic() - began - sum(before.values()))
+                await record_resumed_from(
+                    render_id,
+                    tracker.kept,
+                    total=0 if scene_id else tracker.total,
+                    fps=float(fps or 0),
+                    stages=before,
+                )
             stage = tracker.status(percent)
             if watch is not None:
                 await watch.observe(tracker)
@@ -4886,7 +5150,12 @@ async def _run_render(
         await progress(89, "Mixing the sound")
         spoken = tuple(plan.voice_windows(voiced=set(media.voice_paths)))
         audio_path = str(workdir / "audio.m4a")
-        async with _stage(render_id, "audio", report, timings):
+        # Each post-frame stage beats while it works and has its own bound (issue #3856).
+        post_budget = post_frame_budget(plan.duration)
+        async with (
+            _stage(render_id, "audio", report, timings),
+            working(frame_done, budget=post_budget, step="Mixing the sound"),
+        ):
             clips = []
             for sound in plan.clip_audio:
                 path = media.clip_paths.get(sound.scene_id)
@@ -4973,13 +5242,19 @@ async def _run_render(
                 span=span,
             )
         final_path = str(workdir / "final.mp4")
-        async with _stage(render_id, "mux", report, timings):
+        async with (
+            _stage(render_id, "mux", report, timings),
+            working(frame_done, budget=post_budget, step="Joining the sound to the frames"),
+        ):
             await encoder.mux(video_path=video_path, audio_path=audio_path, out_path=final_path)
 
         async def remix() -> stitch.Stem | None:
             # A narration spoken again (``_retake_drifted``): its stem laid, the sound mixed as above and muxed over
             # the same frames, so the MP4 heard and kept plays the new take.
-            async with _stage(render_id, "retake", report, timings):
+            async with (
+                _stage(render_id, "retake", report, timings),
+                working(frame_done, budget=post_budget, step="Mixing the sound again"),
+            ):
                 await progress(93, "Mixing the sound again with the narration spoken again")
                 laid = await build_stem(plan, media.voice_paths, workdir, media)
                 await encoder.mix_audio(
@@ -4995,7 +5270,8 @@ async def _run_render(
             return laid
 
         await progress(93, "Hearing and watching the render")
-        async with _stage(render_id, "checks", report, timings):
+        # Beaten through: its steps after the watch's last window report no frame (issue #3452).
+        async with _stage(render_id, "checks", report, timings), beating(frame_done):
             checks = await check_render(
                 final_path=final_path,
                 stem=stem,
@@ -5362,7 +5638,10 @@ async def _run_render(
         base = f"{_slug(spec.title)}-{render_id[:8]}" + (f"-{scene_id}" if scene_id else "")
         poster = captions = None
         frames: list = []
-        async with _stage(render_id, "store", report, timings):
+        async with (
+            _stage(render_id, "store", report, timings),
+            working(frame_done, budget=post_budget, step="Saving the video"),
+        ):
             if times is None:
                 await encoder.extract_frame(
                     final_path, at=min(poster_at, max(plan.duration - 0.1, 0)), out_path=poster_path
@@ -5564,6 +5843,9 @@ async def _run_render(
     except compositor.RenderHandedOverError as exc:
         # Its worker hands it over (``render_process.supervise``): the row is the supervisor's to write.
         return JobOutcome("retry", str(exc))
+    except PostFrameStalledError as exc:
+        # A post-frame stage hung past its own bound: retried, its frames kept, never a failed project (#3856).
+        return JobOutcome("retry", str(exc)[:2000])
     except ReadbackStalledError as exc:
         # The presence frames stood still under a live heartbeat: this attempt ends with where it stood, the next goes
         # on from the place the gate kept, and the lease is never renewed past the watchdog.

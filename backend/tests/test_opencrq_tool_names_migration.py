@@ -84,6 +84,7 @@ REVIEWED_ELSEWHERE = {
     ("agent_frictions", "tool"): "a run's friction ledger: the tool met at the time, history, never resolved to a provider tool",
     ("agent_skill_package_origins", "custom_tool_id"): "an id",
     ("agents", "custom_tool_ids"): "ids",
+    ("custom_tool_versions", "tool_id"): "an id",
     ("agents", "builtin_tool_ids"): "built-in tool ids, not provider tool names",
     ("agents", "builtin_allowed_tools"): "built-in group ids to built-in function names, not provider tool names",
     ("assignments", "builtin_allowed_tools"): "built-in group ids to built-in function names, not provider tool names",
@@ -118,6 +119,9 @@ REVIEWED_ELSEWHERE = {
     ("users", "ga_builtin_tool_ids"): "built-in tool ids",
     ("users", "ga_custom_tool_ids"): "ids",
     ("users", "approve_all_tools"): "a flag",
+    ("dataset_trajectories", "tools"): "a recorded agent run kept as training data: the tools it was offered at the time, history",
+    ("dataset_trajectories", "tool_names"): "a recorded agent run kept as training data: the tools it called at the time, history",
+    ("dataset_trajectories", "tool_calls"): "a count",
 }
 
 

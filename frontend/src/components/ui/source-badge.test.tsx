@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { screen } from "@testing-library/react";
 import { renderWithProviders } from "@/testing/providers";
 import { ModulePivotLink } from "./module-pivot-link";
-import { SourceBadge, isUnknownSource } from "./source-badge";
+import { SourceBadge, isUnknownSource, sourceKeys } from "./source-badge";
 
 describe("SourceBadge", () => {
   it("draws the module's emblem next to its name", () => {
@@ -61,6 +61,26 @@ describe("SourceBadge", () => {
     expect(isUnknownSource("api")).toBe(false);
     expect(isUnknownSource("manual")).toBe(false);
     expect(isUnknownSource("zz-unknown-feed")).toBe(true);
+  });
+
+  it("draws a source several providers saw by each logo and name, never the joined key (#4013)", () => {
+    renderWithProviders(<SourceBadge source="shodan+censys" markUnknown />);
+    const badge = screen.getByTestId("source-badge");
+    expect(badge.textContent).toBe("Shodan, Censys");
+    expect(badge.textContent).not.toContain("+");
+    expect(badge.querySelectorAll("img")).toHaveLength(2);
+    expect(badge.getAttribute("data-source")).toBe("shodan,censys");
+    expect(badge.getAttribute("data-unknown-source")).toBeNull();
+    expect(sourceKeys("shodan+censys")).toEqual(["shodan", "censys"]);
+    expect(sourceKeys("opencti")).toEqual(["opencti"]);
+    expect(isUnknownSource("shodan+censys")).toBe(false);
+  });
+
+  it("draws the first two logos then +N past two providers (#4013)", () => {
+    renderWithProviders(<SourceBadge source="shodan+censys+gti" markUnknown />);
+    const badge = screen.getByTestId("source-badge");
+    expect(badge.querySelectorAll("img")).toHaveLength(2);
+    expect(badge.textContent).toBe("+1Shodan, Censys, Google Threat Intelligence");
   });
 
   it("draws its name through TruncatedText, with no native title (UX r1 B1 on #1358)", () => {

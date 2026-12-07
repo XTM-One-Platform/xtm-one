@@ -44,8 +44,8 @@ from app.services.organization_context_outbound import OutboundPlan, outbound_ro
 INSTALLATION_RELATIONSHIP = "uses"
 #: The description of a System this sync creates (kept as OpenCTI holds it on an update).
 SYSTEM_DESCRIPTION = "Pushed by XTM One from its organization inventory."
-#: The most installations one run pushes; past it the run writes nothing and says so.
-MAX_INSTALLATIONS = 5000
+#: Asset names per query of the installations read: the read is batched, never capped (#3923).
+INSTALLATION_NAME_BATCH = 500
 #: Asset field -> the System attribute of OpenCTI-Platform/opencti#19943 it writes (taxonomy only).
 SYSTEM_FIELDS: dict[str, str] = {
     "category": "x_opencti_system_category",
@@ -241,8 +241,8 @@ async def _installations(
 ) -> tuple[dict[str, list[dict[str, Any]]], int]:
     """Selected asset folded name -> its installations from the asset store (``(map, count)``).
 
-    Only the installations of the assets in *selected* (``selected_asset_names``) are read and
-    counted, so narrowing the outbound filters lowers the count the cap is checked against.
+    Only the installations of the assets in *selected* (``selected_asset_names``) are read, in
+    batches of :data:`INSTALLATION_NAME_BATCH` names, whatever the estate's size (#3923).
     """
     from sqlalchemy import func, select
 
@@ -251,26 +251,31 @@ async def _installations(
     if organization_id is None or not selected:
         return {}, 0
     names = sorted({name.strip().lower() for name in selected.values()})
-    rows = (
-        await db.execute(
-            select(
-                OrganizationAsset.name,
-                OrganizationAssetSoftware.vendor,
-                OrganizationAssetSoftware.product,
-                OrganizationAssetSoftware.version,
-                OrganizationAssetSoftware.cpe,
-            )
-            .join(OrganizationAsset, OrganizationAsset.id == OrganizationAssetSoftware.asset_id)
-            .where(OrganizationAssetSoftware.organization_id == organization_id)
-            .where(func.lower(func.trim(OrganizationAsset.name)).in_(names))
-            .order_by(OrganizationAsset.name)
-            .limit(MAX_INSTALLATIONS + 1)
-        )
-    ).all()
     out: dict[str, list[dict[str, Any]]] = {}
-    for name, vendor, product, version, cpe in rows[:MAX_INSTALLATIONS]:
-        out.setdefault(_fold(name), []).append({"vendor": vendor, "product": product, "version": version, "cpe": cpe})
-    return out, len(rows)
+    count = 0
+    for start in range(0, len(names), INSTALLATION_NAME_BATCH):
+        batch = names[start : start + INSTALLATION_NAME_BATCH]
+        rows = (
+            await db.execute(
+                select(
+                    OrganizationAsset.name,
+                    OrganizationAssetSoftware.vendor,
+                    OrganizationAssetSoftware.product,
+                    OrganizationAssetSoftware.version,
+                    OrganizationAssetSoftware.cpe,
+                )
+                .join(OrganizationAsset, OrganizationAsset.id == OrganizationAssetSoftware.asset_id)
+                .where(OrganizationAssetSoftware.organization_id == organization_id)
+                .where(func.lower(func.trim(OrganizationAsset.name)).in_(batch))
+                .order_by(OrganizationAsset.name)
+            )
+        ).all()
+        for name, vendor, product, version, cpe in rows:
+            out.setdefault(_fold(name), []).append(
+                {"vendor": vendor, "product": product, "version": version, "cpe": cpe}
+            )
+        count += len(rows)
+    return out, count
 
 
 def _profile_installations(profile: OrganizationProfile) -> dict[str, list[dict[str, Any]]]:
@@ -301,21 +306,10 @@ async def run_opencti_outbound(
     if err:
         return OutboundPlan(platform="opencti", error=f"OpenCTI: {err}"[:500]), ids
     row = await org_context.current_version(db)
-    profile = await org_context.hydrated_profile(db, row)
+    profile = await org_context.hydrated_profile(db, row, whole=True)
     filters = getattr(sync, "filters", None) or {}
     selected = selected_asset_names(profile, filters)
-    installed, count = await _installations(db, getattr(row, "organization_id", None), selected)
-    if count > MAX_INSTALLATIONS:
-        return (
-            OutboundPlan(
-                platform="opencti",
-                error=(
-                    f"OpenCTI: the selected assets have more than {MAX_INSTALLATIONS} installations;"
-                    " narrow the filters, nothing written"
-                ),
-            ),
-            ids,
-        )
+    installed, _count = await _installations(db, getattr(row, "organization_id", None), selected)
     if not installed:
         installed = _profile_installations(profile)
     plan = plan_opencti_outbound(profile, installed, current, ids, filters, taxonomy=taxonomy)

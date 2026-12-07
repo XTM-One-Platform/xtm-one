@@ -75,11 +75,22 @@ async def test_a_webhook_for_a_quota_exhausted_agent_is_dropped_and_counted(monk
     assert recorded["filtered"] == [(assignment.id, 1)]
     assert recorded["reasons"] == [(assignment.id, {"quota_exceeded": 1})]
     assert len(recorded["warnings"]) == 1
-    # The acting identity: the assignment's owner, as the run would take.
-    assert recorded["checked"] == [assignment.user_id]
+    # The payer: the agent's owner, since the assignment's owner (the acting
+    # identity) is someone else (#4093, quota.quota_payer).
+    assert recorded["checked"] == [agent.user_id]
     assert context[engine.QUOTA_DROPPED_CONTEXT] is True
     # The once-a-day notice is asked for on every drop; it dedupes itself.
     assert recorded["notices"] == [(assignment.id, "delivery")]
+
+
+async def test_a_delivery_on_the_assignment_owners_own_agent_checks_that_owner(monkeypatch, recorded):
+    _quota(monkeypatch, recorded, quota.QuotaExceededError("agentic", 1000, 1000, "daily"))
+    assignment, agent = _assignment(), _agent()
+    agent.user_id = assignment.user_id
+
+    assert await engine._drop_delivery_over_quota(None, assignment, agent, {"type": "webhook"}) is True
+
+    assert recorded["checked"] == [assignment.user_id]
 
 
 async def test_a_dropped_delivery_is_not_checked_nor_counted_twice(monkeypatch, recorded):

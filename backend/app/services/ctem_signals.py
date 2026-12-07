@@ -94,14 +94,74 @@ PROVIDER_NAMES: dict[str, str] = {
     "opencti": "OpenCTI",
     "opencrq": "OpenCRQ",
     "aikido": "Aikido Security",
+    "wiz": "Wiz",
+    "defender": "Microsoft Defender for Endpoint",
+    "tenable": "Tenable",
+    "cloudflare": "Cloudflare",
+    "qualys": "Qualys",
+    "rapid7": "Rapid7 InsightVM",
+    "crowdstrike": "CrowdStrike Falcon",
+    "sentinelone": "SentinelOne",
+    "runzero": "runZero",
+    "okta": "Okta",
+    "snyk": "Snyk",
+    "prisma_cloud": "Prisma Cloud",
+    "entra": "Microsoft Entra ID",
+    "securityscorecard": "SecurityScorecard",
+    "shodan": "Shodan",
+    "censys": "Censys",
+    "gti": "Google Threat Intelligence",
     "manual": "Manual",
 }
 
+#: The separator of a source several providers saw in one pass (the attack-surface pass stores
+#: ``shodan+censys``, #4013): the stored value is the providers in order, each read on its own.
+PROVIDER_SEPARATOR = "+"
+
+
+def provider_keys(value: str | None) -> list[str]:
+    """The providers a stored source names, in order and once each (#4013).
+
+    ``shodan+censys`` reads ``["shodan", "censys"]``; a single key reads as a one-item list; a
+    blank value reads ``[]``. Rows written before #4013 hold the joined value and read the same way.
+    """
+    keys: list[str] = []
+    for part in (value or "").split(PROVIDER_SEPARATOR):
+        key = part.strip().lower()
+        if key and key not in keys:
+            keys.append(key)
+    return keys
+
 
 def provider_name(key: str | None) -> str:
-    """The name a person reads for a provider key: the product's name when known, else the key."""
+    """The name a person reads for a provider key: the product's name when known, else the key.
+
+    A source several providers saw reads each name, comma-separated ("Shodan, Censys", #4013).
+    """
     value = (key or "").strip()
+    keys = provider_keys(value)
+    if len(keys) > 1:
+        return ", ".join(PROVIDER_NAMES.get(k, k) for k in keys)
     return PROVIDER_NAMES.get(value.lower(), value)
+
+
+def provider_condition(providers: list[str] | tuple[str, ...]) -> Any:
+    """The signals any of *providers* saw, alone or with others (#4013).
+
+    A filter on ``censys`` keeps ``censys`` and the joined sources that name it (``shodan+censys``,
+    ``censys+gti``); the value given whole matches too, so a joined value picked before the fix
+    still finds its rows.
+    """
+    conditions: list[Any] = []
+    for wanted in dict.fromkeys(p.strip().lower() for p in providers if p and p.strip()):
+        conditions.append(CtemSignal.source_provider == wanted)
+        if PROVIDER_SEPARATOR in wanted:
+            continue
+        escaped = wanted.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        sep = PROVIDER_SEPARATOR
+        for pattern in (f"{escaped}{sep}%", f"%{sep}{escaped}", f"%{sep}{escaped}{sep}%"):
+            conditions.append(CtemSignal.source_provider.like(pattern, escape="\\"))
+    return or_(*conditions) if conditions else CtemSignal.source_provider.is_(None)
 
 
 class SignalError(ValueError):
@@ -550,7 +610,7 @@ def search_condition(term: str) -> Any:
         conditions.append(CtemSignal.trigger_path.in_(paths))
     providers = [key for key, name in PROVIDER_NAMES.items() if lowered in name.lower()]
     if providers:
-        conditions.append(CtemSignal.source_provider.in_(providers))
+        conditions.append(provider_condition(providers))
     return or_(*conditions)
 
 
@@ -600,7 +660,8 @@ def _filtered(
         # The signals that opened or joined one case (CTEM-03-UI #892: its "Opened by" card).
         statement = statement.where(CtemSignal.case_id == case_id)
     if source_providers:
-        statement = statement.where(CtemSignal.source_provider.in_([p.lower() for p in source_providers]))
+        # Per provider (#4013): a filter on Censys keeps the signals Shodan and Censys saw together.
+        statement = statement.where(provider_condition(source_providers))
     if since is not None:
         statement = statement.where(CtemSignal.last_seen_at >= since)
     if q and q.strip():
@@ -735,6 +796,7 @@ def to_row_dict(signal: CtemSignal, summary: dict[str, Any]) -> dict[str, Any]:
     evidence = {"link": summary["link"]} if summary.get("link") else {}
     source: dict[str, Any] = {
         "provider": signal.source_provider,
+        "providers": provider_keys(signal.source_provider),
         "name": provider_name(signal.source_provider),
         "external_id": signal.source_external_id,
     }
@@ -818,7 +880,8 @@ async def signal_facets(
                 grouped(CtemSignal.source_provider, with_paths=False, with_providers=False, with_search=False)
             )
         ).all():
-            out["source"][str(value)] = 0
+            for key in provider_keys(str(value)) or [str(value)]:
+                out["source"][key] = 0
     for value, number in (
         await db.execute(grouped(CtemSignal.trigger_path, with_paths=False, with_providers=True))
     ).all():
@@ -826,7 +889,10 @@ async def signal_facets(
     for value, number in (
         await db.execute(grouped(CtemSignal.source_provider, with_paths=True, with_providers=False))
     ).all():
-        out["source"][str(value)] = int(number)
+        # A joined source counts once for each provider it names (#4013): picking Censys with
+        # count N shows N rows, those Censys saw alone and those it saw with another provider.
+        for key in provider_keys(str(value)) or [str(value)]:
+            out["source"][key] = out["source"].get(key, 0) + int(number)
     for value, number in (
         await db.execute(grouped(CtemSignal.state, with_paths=False, with_providers=False, with_table=False))
     ).all():
@@ -897,7 +963,7 @@ async def count_signals(
     if trigger_path:
         statement = statement.where(CtemSignal.trigger_path == trigger_path)
     if source_provider and source_provider.strip():
-        statement = statement.where(CtemSignal.source_provider == source_provider.strip().lower())
+        statement = statement.where(provider_condition([source_provider]))
     if reason_code and reason_code.strip():
         statement = statement.where(_reason_code_column() == reason_code.strip())
     if since is not None:
@@ -1204,6 +1270,7 @@ def _source_shape(signal: CtemSignal) -> dict[str, Any]:
     """The signal's source; ``entity_id`` only when the module object's id is not the key itself."""
     shape: dict[str, Any] = {
         "provider": signal.source_provider,
+        "providers": provider_keys(signal.source_provider),
         "name": provider_name(signal.source_provider),
         "external_id": signal.source_external_id,
     }

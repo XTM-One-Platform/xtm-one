@@ -166,6 +166,7 @@ _EXPOSURE_BRIEFING_SCHEMA: dict = {
                             "reason": {"type": "string", "description": "The error, in one short line."},
                         },
                         "required": ["product", "source", "reason"],
+                        "additionalProperties": False,
                     },
                 },
             },
@@ -214,11 +215,21 @@ _EXPOSURE_BRIEFING_SCHEMA: dict = {
                                     "returned for it in this run, copied as is (OpenCTI / OpenAEV "
                                     "entity or CTEM case). Omit it for an entity no tool returned a link for."
                                 ),
+                                # One link, nothing after it: a code-like edit or a quote is
+                                # repaired away, never published (#3784).
+                                "pattern": "^https?://[^\\s\"'`]+$",
                             },
                         },
+                        "additionalProperties": False,
                     },
                 },
                 "required": ["title", "severity", "source"],
+                # A key the schema does not declare is a repair that made a key out
+                # of a string's text, never a finding field (#3811).
+                "additionalProperties": False,
+                # The case page of a ctem_case finding is written by the platform from the
+                # run's own case reads, never taken from the model (#3784).
+                "x-xtm-case-link": {"when": {"source": "ctem_case"}, "field": "source_ref"},
             },
         },
         "cross_product_insight": {
@@ -247,6 +258,7 @@ _EXPOSURE_BRIEFING_SCHEMA: dict = {
                     "priority": {"type": "string", "enum": ["high", "medium", "low"]},
                 },
                 "required": ["action"],
+                "additionalProperties": False,
             },
         },
     },
@@ -428,7 +440,7 @@ _STAGE_DEFS: list[dict] = [
         "name": "CTEM Scoping Analyst",
         "icon": "Crosshair",
         "focus": "how completely the exposure surface is defined and in scope",
-        "cyber": "asset coverage of the attack surface - the share of endpoints carrying an active OpenAEV agent (target >90%) and the count of UNPROTECTED endpoints to close (below ~85% coverage validation is unreliable). Count them with search_openaev_assets filter_group and limit=1 (its total), hosts only (asset_category eq HOST; an agentless non-host asset is not a protection gap): total hosts; covered = hosts with asset_status eq ACTIVE; unprotected = hosts with asset_status in INACTIVE, AGENTLESS, STALE; coverage = covered / total. asset_status is not an analytics engine key; OpenCTI observables/CVEs are the intel-side surface. Call out primary assets lacking coverage",
+        "cyber": "asset coverage of the attack surface - the share of endpoints carrying an active OpenAEV agent (target >90%) and the count of UNPROTECTED endpoints to close (below ~85% coverage validation is unreliable). Count them with search_openaev_assets filter_group and limit=1 (its total), hosts only (asset_category eq HOST; an agentless non-host asset is not a protection gap): total hosts; covered = hosts with asset_status eq ACTIVE; unprotected = hosts with asset_status in INACTIVE, AGENTLESS, STALE; coverage = covered / total. asset_status is not an analytics engine key; OpenCTI observables/CVEs are the intel-side surface. Call out primary assets lacking coverage: a primary asset is linked when list_primary_assets lists it (or its linked_records is above 0), whatever its asset_names",
         "fimi": "information-space coverage - narratives, channels, languages and events (especially elections) tracked in OpenCTI",
         "fraud": "brand & asset coverage - monitored brands/organizations, watched domains, and impersonation personas",
     },
@@ -570,7 +582,10 @@ def _stage_prompt(d: dict) -> str:
         "PIRs and risk appetite, and judge what is actually relevant (e.g. "
         "whether a tracked CVE affects software they run, which assets matter "
         "most, which narratives/brands are in scope). Name the fields it "
-        "reports as not filled instead of assuming them.\n\n"
+        "reports as not filled instead of assuming them. Which assets support a "
+        "primary asset is read from list_primary_assets, get_asset or the "
+        "linked_records of each primary_assets row, never from asset_names alone "
+        "(the names a person typed; rules and OpenCRQ link the rest).\n\n"
         "Use focused OpenCTI / OpenAEV count and distribution tools for the "
         f"numbers. Set `stage` to '{d['key']}' and `vertical` to the active "
         "vertical. Provide a sharp headline, a 2-3 sentence assessment, a "
@@ -3194,6 +3209,10 @@ _CASE_EVENT_NAMES: tuple[str, ...] = (
     "ctem_case.retest_requested",
     # #1736: the case waits on nobody (no open gate, no armed reminder) past the stall window.
     "ctem_case.stalled",
+    # #3882: a retarget flagged open decisions filed for the old fixed version; the run refiles them.
+    "ctem_case.retargeted",
+    # #3975: an open post-quantum readiness case covers a requirement whose deadline is at risk or passed.
+    "ctem_case.deadline_at_risk",
 )
 
 # ── A person's answer to a waiting gate resumes the case (#1388) ──
@@ -3245,14 +3264,24 @@ CTEM_CONTROL_MEASUREMENT_RULE = (
     "this order: (1) a permanent "
     "control an integration already offers for this kind of asset (a repository with Aikido connected: "
     "enable Aikido scanning on it; an IP or host with a vulnerability scanner such as Tenable, Qualys, "
-    "Rapid7 or Wiz: permanent scanning of the asset in it; an endpoint with an EDR: the policy or "
-    "coverage that measures the control); (2) a recurring OpenAEV scenario at a period below "
+    "Rapid7 or Wiz: permanent scanning of the asset in it; a cloud workload with Wiz connected: the "
+    "Wiz scan of its cloud account, whose findings carry the CVE and the installed version; an "
+    "endpoint with an EDR: the policy or "
+    "coverage that measures the control; a network or web control with a secure web gateway or firewall "
+    "such as Zscaler connected: the gateway policy that blocks the threat's domains, URLs or ports, "
+    "measured by a recurring OpenAEV scenario whose injects reach them through the gateway with "
+    "PREVENTION expectations); (2) a recurring OpenAEV scenario at a period below "
     "evidence_health.max_age_days, on the recurring scenario or asset group already targeting the asset "
     "when one exists: injects with DETECTION or PREVENTION expectations on a technique the control "
     "covers (read from OpenCRQ), or OpenAEV generic vulnerability scanning (CVE output, which OpenCRQ "
     "books); (3) a one-off test only when (1) and (2) are impossible, the decision saying why no "
     "permanent control fits. A port-only scan with no expectation and no CVE output is exposure, never "
-    "the measurement, and never counted as reusable evidence. Several options may be offered, the "
+    "the measurement, and never counted as reusable evidence. A compensating control at the edge (the "
+    "gateway classifies the threat's URLs as a threat, a URL filtering or firewall rule or the blocklist "
+    "blocks them, read with the gateway's tools at decision time) is cited in the decision as 'blocked at "
+    "the edge' with the rule or category that blocks; it lowers the urgency and can be the recommended "
+    "interim remediation, but it is never the measurement OpenCRQ books and never closes the case on its "
+    "own: only an OpenAEV PREVENTION result through the gateway does. Several options may be offered, the "
     "recommended one first; each says whether it is permanent or one-off, what it measures, and what "
     "OpenCRQ will update (the technique test result, or CVE findings) and will not (other controls; "
     "nothing from a port-only scan). Before you recommend, compare what a pass of each option proves "
@@ -3294,6 +3323,29 @@ CTEM_CONTROL_DECAY_RECONCILE = (
     "ctem.close_without_retest; none found "
     "gets the decision to put a control in place and measure it; the decision lists every source "
     "checked and what it returned (found, not found, not readable). " + CTEM_CONTROL_MEASUREMENT_RULE
+)
+
+#: The scoping proof rule of a ``stale_asset`` case (path 6, #3793): staleness alone proves
+#: nothing (the asset may be unmaintained, gone, renamed, transferred, or its source stopped
+#: reporting it), so two runs on the same facts write the same verdict, and an irreversible
+#: option never rests on an unproven scoping.
+CTEM_STALE_ASSET_PROOF_RULE = (
+    "A case whose trigger_path is stale_asset (an inventory asset unseen past the stale threshold, "
+    "or orphaned) is scoped on one rule: staleness alone is `Verdict scoping: unproven`. "
+    "`proven affected` (the asset still exists at its source and is unmaintained) or `proven not "
+    "affected` (the asset is gone at its source, the record only needs cleaning up) is written only "
+    "after the asset's source was read for that asset in this loop, the read named in the evidence "
+    "line (the source, the tool and what it returned). get_asset on the inventory names the sources "
+    "that reported the asset and when they last saw it: that is the inventory's record, never a "
+    "read of the source. The loop reads a source only through an integration tool this run holds "
+    "that answers for that asset (an OpenAEV asset through the OpenAEV tools; a source such as "
+    "GitHub, a cloud account or a device-management console is not readable by this fleet unless "
+    "such a tool is in your list): when none does, the verdict stays unproven and the case gets an "
+    "evidence_request with update_ctem_case, 'confirm the asset at its source', naming the source "
+    "and the asset. An option that archives, decommissions or deletes the asset is irreversible "
+    "and carries the precondition 'asset existence and state confirmed at its source'; it is never "
+    "the recommended option while the scoping verdict is unproven: the recommendation is then the "
+    "read at the source, or a ticket to the asset's owner team to confirm it."
 )
 
 
@@ -3338,6 +3390,8 @@ def _case_assignment(common: dict[str, Any], *, fleet_key: str, owner_filter: di
             "with update_ctem_case. A second open case for the same fix (the same product under another "
             "name, the same CVEs and assets) is merged with merge_ctem_cases into the case a person holds, "
             "else the oldest one, never deleted. " + CTEM_CONTROL_DECAY_RECONCILE + " "
+            + CTEM_STALE_ASSET_PROOF_RULE
+            + " "
             "On ctem_case.sla_breached: add a note to that work item "
             "and to the case naming the breach and the next step, raise its priority, and file one "
             "needs_human decision keyed `ctem:remediation:` followed by the case id (unless one is "
@@ -3364,6 +3418,16 @@ def _case_assignment(common: dict[str, Any], *, fleet_key: str, owner_filter: di
             "a gate that runs is written on the case with update_ctem_case gate. "
             "On ctem_case.stalled (the case waits on nobody: no open gate item, no armed reminder): "
             "add a note to that work item, re-read the case and run the loop again from its next step. "
+            "On ctem_case.retargeted (the case moved to to_version; decision_ids were filed for from_version "
+            "and flagged stale), and on any run whose get_ctem_case pending_decisions shows one stale: cancel "
+            "each stale decision with a note naming its replacement and file it again for the case's current "
+            "fixed version with the case's current flaws, never editing its question in place. "
+            "On ctem_case.deadline_at_risk (a post-quantum compliance requirement the case covers is at_risk or "
+            "overdue: requirement, requirement_status and deadline in the trigger): add a note to that work item "
+            "and file one needs_human decision keyed `ctem:remediation:` followed by the case id (unless one is "
+            "already open for the case: add the requirement to it in a note) naming the requirement, its deadline "
+            "and the endpoints that still owe it, with the options left (accelerate the migration, accept the "
+            "risk with a review date, defer with a new date), the effect of each and your recommendation. "
             "Every run ends on exactly one of: a needs_human work item keyed `ctem:` and ending with the "
             "case id, with an ask card addressed to a named person or team and a deadline; an armed "
             "`ctem-loop-reminder:` timer for the case id (arm_timer); or a terminal case state. A next "
@@ -3564,7 +3628,8 @@ CTEM_RELEVANCE_WEIGHTS: dict[str, int] = {
     "pir": 15,
     "activity": 10,
 }
-#: The one relevance rule of the threat response seed (#1678): the analyst persona, the
+#: The one relevance rule of the threat response seed (#1678), with its exploitation floor (#3948,
+#: enforced by ``ctem_relevance_score``): the analyst persona, the
 #: orchestrator persona and the prompts below read it word for word. Its PIR half is the floor of
 #: the threat signal run (event field pir_floor_met, services/ctem_trigger_rules.pir_floor_met).
 CTEM_RELEVANCE_RULE = (
@@ -3572,7 +3637,9 @@ CTEM_RELEVANCE_RULE = (
     "relevance_min_score_threat (read live in the organization context, never a remembered value), or when an "
     "organization PIR flags it with a PIR score at or above the prioritization policy's "
     "pir_min_score_threat; a PIR flag below that threshold is one factor of the score, never "
-    "relevance by itself."
+    "relevance by itself. A vulnerability known to be exploited (in CISA KEV or reported exploited in "
+    "the wild) with a confirmed exposure (a running version proven vulnerable) is relevant whatever its "
+    "score: a sector or region with nothing to match never sends it under the bar."
 )
 _LISTEN_ONLY_PROMPT = (
     "This assignment only listens: its filter drops every OpenCTI delivery, the platform records "
@@ -4802,6 +4869,26 @@ BUILTIN_SKILLS: list[dict] = [
         "tags": ["builtin", "ctem", "search"],
         "platform_targets": ["xtm_one", "dev"],
         "bind_to_agent_slugs": list(CTEM_WEB_RESEARCH_AGENT_SLUGS),
+    },
+    {
+        # The post-quantum readiness playbook of the CTEM Assistant (#3824): the six NSA steps as one
+        # CTEM loop across OpenCTI, OpenAEV and OpenCRQ, a migrate_cryptography case per subject closed
+        # on a retest, and an absent module or injector recorded as a blind spot, never an error.
+        "slug": "post-quantum-readiness",
+        "name": "Post-Quantum Readiness",
+        "description": (
+            "How the CTEM Assistant runs a post-quantum readiness loop: the six NSA steps (inventory, TLS "
+            "upgrades, trust modernization, certificates and signing, software and firmware, contain and "
+            "monitor) across OpenCTI quantum-vulnerable certificates, OpenAEV TLS readiness results and the "
+            "OpenCRQ harvest now, decrypt later scenario; one migrate cryptography case per subject, closed "
+            "only on a passing retest; a missing module or injector recorded as a blind spot. Load it for any "
+            "post-quantum, PQC, ML-KEM or quantum readiness request."
+        ),
+        "compatibility": "ctem",
+        "content": "post-quantum-readiness",
+        "tags": ["builtin", "ctem", "post-quantum"],
+        "platform_targets": ["xtm_one", "dev"],
+        "bind_to_agent_slugs": ["ctem-assistant"],
     },
     {
         # Platform Health (#8259): the Quality Analyst's working method. Seeded

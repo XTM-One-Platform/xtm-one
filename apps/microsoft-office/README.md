@@ -48,7 +48,7 @@ The XML manifests are generated from templates in `manifest/` — **do not edit 
 
 The app name is resolved in this order:
 1. `PLATFORM_NAME` env var — overrides everything (e.g. white-labelled deployments)
-2. `PLATFORM_MODE=copilot` or `dev` → **Filigran Copilot**
+2. `PLATFORM_MODE=copilot` or `dev` → **Filigran XTM One**
 3. Default (`PLATFORM_MODE=xtm_one`, the platform's default) → **XTM One**
 
 Regenerate all manifests:

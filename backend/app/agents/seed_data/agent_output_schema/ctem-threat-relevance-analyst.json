@@ -18,18 +18,21 @@
               "properties": {
                 "name": {"type": "string", "enum": ["sector", "region", "software", "primary_assets", "pir", "activity"]},
                 "score": {"type": "integer", "minimum": 0, "maximum": 100},
-                "evidence": {"type": "string"}
+                "evidence": {"type": "string"},
+                "applicable": {"type": "boolean", "description": "False for a sector or region with nothing to match (an untargeted vulnerability): left out of the weighted sum."}
               },
-              "required": ["name", "score", "evidence"],
+              "required": ["name", "score", "evidence", "applicable"],
               "additionalProperties": false
             }
           },
           "exposure_confirmed": {"type": "boolean", "description": "True only on a running version proven vulnerable (CPE match or host version)."},
+          "known_exploited": {"type": "boolean", "description": "True when the vulnerability is in CISA KEV or reported exploited in the wild."},
+          "relevance_override": {"type": ["string", "null"], "description": "Why the threat is relevant under the bar (the exploitation floor), else null."},
           "context_fields": {"type": "array", "items": {"type": "string"}, "description": "Organization profile fields used."},
           "missing_context": {"type": "array", "items": {"type": "string"}, "description": "Organization profile fields that were empty."},
           "reason": {"type": "string", "description": "One sentence: why relevant or not."}
         },
-        "required": ["stix_id", "name", "relevant", "score", "factors", "exposure_confirmed", "context_fields", "missing_context", "reason"],
+        "required": ["stix_id", "name", "relevant", "score", "factors", "exposure_confirmed", "known_exploited", "relevance_override", "context_fields", "missing_context", "reason"],
         "additionalProperties": false
       }
     }

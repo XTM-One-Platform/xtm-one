@@ -226,7 +226,7 @@ live elsewhere today, each for a reason of its own:
 - `model_limits.py`: context windows and output caps per model family.
 - `router.py`: which provider a bare model id belongs to
   (`_MODEL_PROVIDER_PREFIXES`) and which models cannot chat
-  (`_NON_CHAT_MODEL_MARKERS`, the bundled catalog,
+  (`_NON_CHAT_MODEL_MARKERS`, the model catalog read from GitHub (`model_catalog.py`),
   `_LEGACY_COMPLETION_ONLY_MODELS`); `gateway_provider._classify_model` is the
   gateway's own chat / embedding / image fallback.
 

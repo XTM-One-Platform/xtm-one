@@ -39,6 +39,7 @@ import { CompanyManagedBadge } from "@/components/ui/company-managed-badge";
 import { SharedBadge } from "@/components/ui/shared-badge";
 import { useAuth } from "@/hooks/useAuth";
 import { useFormatter } from "@/i18n";
+import { oauthErrorDescription } from "@/lib/oauth-redirect";
 import { PlatformGateIcon } from "@/pages/integrations/PlatformGate";
 import type { Integration, ProviderCatalogItem, ResourceExposureSummary } from "@/types";
 import { formatTimeAgo } from "@/lib/relative-time";
@@ -146,6 +147,7 @@ function useIntegrationColumns({
           badges={[
             i.is_company_managed && <CompanyManagedBadge key="company" size="default" />,
             i.is_builtin && <Badge key="builtin" variant="outline" className="content-compact border-accent/30 text-accent">{t_i18n("Built-in")}</Badge>,
+            i.declared_source === "declared" && <Badge key="declared" variant="outline" className="content-compact border-accent/30 text-accent" title={t_i18n("Managed by the deployment configuration: change it there.")}>{t_i18n("Managed by the deployment")}</Badge>,
             i.is_custom && <Badge key="custom" variant="outline" className="content-compact border-feedback-alert-primary/40 text-feedback-warning-primary">{t_i18n("Custom")}</Badge>,
             isEntityShared(i, userId) && <SharedBadge key="shared" size="default" ownerName={i.owner_name} />,
             i.credential_mode === "per_user" && i.uses_own_credential && <OwnAccountBadge key="own" integration={i} />,
@@ -279,11 +281,12 @@ export default function Integrations() {
       });
       clearRedirectParams();
     } else if (searchParams.get("error") && !toastShown.current) {
-      // The GitHub App install callback redirects here when it fails.
+      // The GitHub App install callback redirects here when it fails, and so
+      // does a sign-in refused after its state expired (`authorization_*`).
       toastShown.current = true;
       const error = searchParams.get("error");
       toast({
-        title: t_i18n("GitHub App installation failed"),
+        title: error?.startsWith("authorization_") ? t_i18n("OAuth failed") : t_i18n("GitHub App installation failed"),
         description:
           error === "github_token_exchange_failed"
             ? t_i18n("GitHub did not accept the code of this installation. Open your GitHub integration and click Connect.")
@@ -291,7 +294,7 @@ export default function Integrations() {
               ? t_i18n("GitHub answered this installation without an access token. Open your GitHub integration and click Connect.")
               : error === "no_github_credentials"
                 ? t_i18n("No GitHub OAuth app is configured to complete this installation. An administrator sets one in Settings > Integrations > OAuth Defaults.")
-                : t_i18n("The authorization could not be completed. Check the OAuth configuration, then try again."),
+                : oauthErrorDescription(error, t_i18n),
         variant: "error",
       });
       clearRedirectParams();

@@ -904,8 +904,19 @@ class JiraAdapter:
 
     provider: ClassVar[str] = "jira"
 
-    def __init__(self, base: str, headers: dict[str, str], project: str, *, status_map: dict[str, str] | None = None):
+    def __init__(
+        self,
+        base: str,
+        headers: dict[str, str],
+        project: str,
+        *,
+        status_map: dict[str, str] | None = None,
+        site_url: str = "",
+    ):
+        #: The REST base: the OAuth API gateway ``https://api.atlassian.com/ex/jira/<cloud_id>``.
         self.base = base
+        #: The site a person opens (``https://<site>.atlassian.net``, #3924); ``""`` when unknown.
+        self.site_url = site_url
         self.headers = headers
         self.project = project
         self.status_map = status_map or {}
@@ -914,7 +925,10 @@ class JiraAdapter:
         self._priorities: dict[str, list[str] | None] = {}
 
     def _browse(self, key: str) -> str:
-        return f"{self.base}/browse/{key}" if key else ""
+        """The ticket link a person opens, on the site (#3924), never the API gateway; ``""`` without a site."""
+        from app.integrations.providers.jira._common import browse_url
+
+        return browse_url(self.site_url, key)
 
     async def _call(self, method: str, path: str, action: str, **kwargs: Any) -> Any:
         from app.integrations.providers.jira._common import api3, jira_request
@@ -1896,6 +1910,119 @@ async def ticketing_target(db: AsyncSession) -> dict[str, Any]:
 ADAPTERS: dict[str, type] = {"jira": JiraAdapter, "servicenow": ServiceNowAdapter}
 
 
+def _jira_extra(integration: Any) -> dict[str, Any]:
+    """The Jira integration's ``extra_config`` (cloud id, sites, site URL), ``{}`` when it cannot be read."""
+    from app.services.integration_tools import _decrypt_dict
+
+    try:
+        return _decrypt_dict(getattr(integration, "extra_config_enc", None))
+    except Exception:  # an unreadable config means no site, never a failed read
+        logger.warning("CTEM ticketing: the Jira integration's extra_config could not be read")
+        return {}
+
+
+def stored_jira_site_url(integration: Any) -> str:
+    """The Jira site stored on *integration*, read only (``""`` when none is stored, #3924).
+
+    The read routes serve ticket links with it: they never write the
+    integration, so their answer never waits on an uncommitted change.
+    """
+    from app.integrations.providers.jira._common import site_url_of
+
+    return site_url_of(_jira_extra(integration))
+
+
+async def jira_site_url(integration: Any, *, access_token: str = "") -> str:
+    """The Jira site a person opens for *integration* (``https://<site>.atlassian.net``, #3924).
+
+    Read from the stored config (``site_url``, else the accessible site of the
+    ``cloud_id``). An integration connected before either was stored is resolved
+    once with *access_token* from the OAuth accessible resources and the answer
+    kept in its ``extra_config``, written and committed in a session of its own
+    (:func:`_store_jira_site_url`), so the caller's request session never holds
+    the write past its response; the read routes use :func:`stored_jira_site_url`.
+    ``""`` when no site can be known: the ticket key is then shown without a link.
+    """
+    from app.integrations.providers.jira._common import fetch_site_url, site_url_of
+
+    extra = _jira_extra(integration)
+    site = site_url_of(extra)
+    if site or not access_token:
+        return site
+    site = await fetch_site_url(access_token, str(extra.get("cloud_id") or ""))
+    if site:
+        await _store_jira_site_url(getattr(integration, "id", None), site)
+    return site
+
+
+async def _store_jira_site_url(integration_id: Any, site: str) -> None:
+    """Keep *site* as the integration's ``site_url``, committed in a session of its own (#3924).
+
+    The config is re-read in that session so a concurrent change to another key
+    is kept. A failed write is logged: the site is resolved again next time.
+    """
+    import json
+
+    from app.core.database import async_session
+    from app.core.security import encrypt_value
+    from app.models.integration import Integration
+
+    if integration_id is None:
+        return
+    try:
+        async with async_session() as session:
+            row = await session.get(Integration, integration_id)
+            if row is None:
+                return
+            extra = _jira_extra(row)
+            if extra.get("site_url") == site:
+                return
+            row.extra_config_enc = encrypt_value(json.dumps({**extra, "site_url": site}))
+            await session.commit()
+    except Exception:  # the cache is an optimisation: a failed write never fails the sync
+        logger.warning("CTEM ticketing: the Jira site URL could not be stored on the integration")
+
+
+async def person_ticket_links(db: AsyncSession, rendered: Sequence[dict[str, Any]]) -> None:
+    """Serve each Jira ticket link of the rendered cases on the Jira site, in place (#3924).
+
+    A ticket stored before #3924 carries a browse link on the API gateway
+    (``https://api.atlassian.com/ex/jira/<cloud_id>/browse/<KEY>``), which a
+    person cannot open: it is served as ``<site_url>/browse/<KEY>`` from the
+    integration's stored site, or with no link when no site is known. The stored
+    ticket is never changed here (the next sync writes the site link); every
+    rewritten ticket is a new dict, never the case row's own JSON.
+    """
+    from app.integrations.providers.jira._common import gateway_browse_parts, person_browse_url
+    from app.models.integration import Integration
+
+    wanted = {
+        str(t.get("integration") or "")
+        for row in rendered
+        for t in (row.get("tickets") or [])
+        if isinstance(t, dict) and gateway_browse_parts(t.get("url"))
+    }
+    if not wanted:
+        return
+    sites: dict[str, str] = {}
+    for integration_id in wanted:
+        try:
+            integration = await db.get(Integration, uuid.UUID(integration_id))
+        except ValueError:
+            integration = None
+        sites[integration_id] = stored_jira_site_url(integration) if integration is not None else ""
+    for row in rendered:
+        tickets = row.get("tickets")
+        if not tickets:
+            continue
+        row["tickets"] = [
+            {**t, "url": person_browse_url(t.get("url"), sites.get(str(t.get("integration") or ""), ""))}
+            if isinstance(t, dict) and gateway_browse_parts(t.get("url"))
+            else t
+            for t in tickets
+        ]
+
+
 async def adapter_for(db: AsyncSession, profile: Any) -> TicketingAdapter | str:
     """The adapter of the declared ticketing target, or the reason there is none (shown on the case)."""
     from app.models.integration import Integration
@@ -1927,7 +2054,8 @@ async def adapter_for(db: AsyncSession, profile: Any) -> TicketingAdapter | str:
         base, access = parse_jira_token(token)
         if not base or not access:
             return "the Jira integration has no site or token"
-        return JiraAdapter(base, jira_headers(access), project, status_map=status_map)
+        site = await jira_site_url(integration, access_token=access)
+        return JiraAdapter(base, jira_headers(access), project, status_map=status_map, site_url=site)
     from app.integrations.providers.servicenow._common import build_servicenow_headers, parse_servicenow_token
 
     base, user, password = parse_servicenow_token(token)

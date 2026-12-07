@@ -42,9 +42,9 @@ from app.llm.base import FileRef
 from app.services.agent_posts import (
     record_teams_channel_post,
 )
-from app.services.teams_format import build_graph_chat_body
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
 
+from ._cards import build_chat_message
 from ._common import (
     _BASE_URL,
     _MS_MAX_FILE_BYTES,
@@ -1285,11 +1285,12 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         # (Markdown to Teams HTML), so a file message keeps its paragraphs,
         # lists, bold, links and tables on the first send; the file card's
         # <attachment> tag follows it in the same body, one Graph call.
-        text_html = build_graph_chat_body(message)["content"] if (message or "").strip() else ""
-        body_html = text_html + f'<attachment id="{attach_id}"></attachment>'
+        text = build_chat_message(message)[0] if (message or "").strip() else {"body": {"content": ""}}
+        body_html = text["body"]["content"] + f'<attachment id="{attach_id}"></attachment>'
         payload = {
             "body": {"contentType": "html", "content": body_html},
             "attachments": [
+                *(text.get("attachments") or []),
                 {
                     "id": attach_id,
                     "contentType": "reference",

@@ -203,11 +203,16 @@ async def apply_recompute(
     running_of: dict[uuid.UUID, tuple[str, ...] | None] = {}
     for c in cases:
         running = await ctem_case_versions.for_case(db, c, with_devices=True)
-        running_of[c.id] = ctem_case_versions.every_running_version(running)
+        # A patch case's versions are named per product (#3885): never compared with one issue's fix.
+        running_of[c.id] = (
+            ctem_case_versions.every_running_version(running) if c.remediation_kind == "upgrade" else None
+        )
         await version_history.record(db, c, running, history.get(c.id, []), at=now)
+        # A patch case is fixed in the inventory once every asset runs its product's fix or later (#3885).
+        known_fix = bool(c.fixed_version) or bool(ctem_case_versions.patch_products(c))
         if (
             c.state in (*OPEN_STATES, "resolved")
-            and c.fixed_version
+            and known_fix
             and running is not None
             and ctem_case_versions.all_on_fixed(running)
         ):
@@ -276,9 +281,12 @@ async def apply_recompute(
                 case.fixed_versions = dict(plan.remediation.fixed_versions)
                 if case.fixed_version and case.fixed_version != held:
                     # Its open decisions were filed for the old target: each says so and is marked stale (#3484).
+                    from app.services.ctem_case_loop import queue_retargeted
                     from app.services.ctem_decision_retarget import flag_open_decisions
 
-                    await flag_open_decisions(db, case, old=held, new=case.fixed_version, now=now)
+                    flagged = await flag_open_decisions(db, case, old=held, new=case.fixed_version, now=now)
+                    # The flag asks for a refile; the event starts the case's run that does it (#3882).
+                    queue_retargeted(events, case, old=held, new=case.fixed_version, flagged=flagged)
             for key in plan.add_keys:
                 db.add(_event(case.id, actor, "retargeted", to_value=key, at=now))
         for member_id in plan.add:
@@ -292,7 +300,9 @@ async def apply_recompute(
             fix = rules.remediation_of(seen[member_id]) if member_id in seen else None
             if fix is None:
                 continue
-            if fix.key in (case.keys or []) and fix.fixed_version == case.fixed_version:
+            # A CVE case fixed per release line keeps its per-product lines (#3954), never a platform map.
+            lined = any(isinstance(v, list) for v in (case.fixed_versions or {}).values())
+            if not lined and fix.key in (case.keys or []) and fix.fixed_version == case.fixed_version:
                 platform_maps.append(dict(fix.fixed_versions))
             signal, created = await _source_signal(db, organization_id, seen[member_id], fix, now)
             counts["signals"] += int(created)
@@ -331,8 +341,12 @@ async def apply_recompute(
                 )
             )
             counts["resolved" if plan.new_state == "resolved" else "reopened"] += 1
-            if plan.evidence in (rules.FIXED_IN_INVENTORY, rules.ALL_FIXED_BELOW_RUNNING):
-                case.resolution_kind = "fixed"
+            if plan.new_state == "resolved":
+                # Every close says how (#3979): ctem_case.resolved carries it and subscribers filter on it.
+                fixed = plan.evidence in (rules.FIXED_IN_INVENTORY, rules.ALL_FIXED_BELOW_RUNNING)
+                case.resolution_kind = "fixed" if fixed else rules.CLOSED_AT_SOURCE_KIND
+            elif plan.new_state in OPEN_STATES:
+                case.resolution_kind = None
             closing = plan.new_state == "resolved" and case.state in OPEN_STATES
             case.state = plan.new_state
             case.state_since = now
@@ -440,6 +454,8 @@ async def remap_members(
             )
             case.state = "resolved"
             case.state_since = now
+            # Its own kind (#3979): a filter on fixed closes never wakes for a re-key.
+            case.resolution_kind = rules.RETIRED_KIND
             _state_event(case, events, now)
             # Nothing is left to act on: its open items and timers end with it (#3560).
             await cancel_on_close(db, case, state="resolved", actor=rules.SYSTEM_ACTOR, actor_kind="system", now=now)
@@ -604,8 +620,13 @@ async def update_case(
     accepted_until: datetime | None = None,
     note: str | None = None,
     now: datetime | None = None,
+    events: PendingEvents | None = None,
 ) -> CtemCase:
     """Change owner, due date, note or state of one case; every change is an event.
+
+    A new owner (Start, a reassignment, a clear) also queues ``ctem_case.owner_changed`` on
+    *events* (#4053), raised by the caller's ``publish_pending`` after its commit; an owner
+    written unchanged queues nothing.
 
     The caller has checked that the actor sees the case and, for a new owner,
     that the owner sees it too (``ctem_cases_view.owner_sees``). Raises
@@ -653,6 +674,7 @@ async def update_case(
             dismissal_answered=dismissal is not None,
             trigger_path=trigger_path,
         )
+    previous_owner = case.owner_user_id
     if new_owner != case.owner_user_id:
         db.add(
             _event(
@@ -720,6 +742,18 @@ async def update_case(
             case.accepted_until = None
         if closing:
             await cancel_on_close(db, case, state=state, actor=actor, actor_kind=actor_kind, now=now)
+    if new_owner != previous_owner:
+        from app.services import ctem_case_loop as loop
+
+        # Queued last, so the payload carries the state this same write set (Start: remediating).
+        loop.queue_owner_changed(
+            events,
+            case,
+            from_owner=str(previous_owner) if previous_owner else None,
+            to_owner=str(new_owner) if new_owner else None,
+            owner_kind=loop.OWNER_KIND_PERSON,
+            at=now,
+        )
     return case
 
 

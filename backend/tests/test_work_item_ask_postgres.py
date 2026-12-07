@@ -18,7 +18,7 @@ import pytest
 
 import app.services.work_item as wi_service
 from app.models.work_item import WorkItem
-from app.services.company_managed_writes import person_writer
+from app.services.company_managed_writes import agent_writer, person_writer
 from tests.test_work_item_waiting_for_person_postgres import _row
 from tests.test_work_item_workspace_scope_postgres import (
     _make_agent,
@@ -160,10 +160,20 @@ async def test_an_ask_through_the_inbox_lifts_a_pickup_deferral() -> None:
         async with _pointed_at_db(sessions):
             uid = str(person.id)
             spawn = AsyncMock(return_value=object())
-            inbox = SimpleNamespace(owner_agent_id=str(owner.id))
+            # An inbox that takes the item (no prefix, no priority floor): #4111 reads its rule.
+            inbox = SimpleNamespace(
+                owner_agent_id=str(owner.id),
+                user_id=uid,
+                writer=agent_writer(is_company_managed=False, agent_id=owner.id),
+                correlation_prefix=None,
+                priority_min=None,
+                run_user_id=None,
+                run_reads_items=False,
+            )
             with (
                 patch("app.services.sub_agent.create_sub_agent_task", spawn),
                 patch.object(wi_service, "load_assignment_inboxes", AsyncMock(return_value=[inbox])),
+                patch("app.services.flow_triggers.load_flow_work_item_inboxes", AsyncMock(return_value=[])),
             ):
                 sent = await wi_service.ask_work_item(item_id, user_id=uid, action="recheck", writer=writer)
         async with sessions() as session:

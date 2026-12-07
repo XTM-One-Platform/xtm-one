@@ -175,6 +175,14 @@ With `Ask me first`, each reply waits in `Replies waiting for your approval` at 
 
 A weekly schedule with a timezone. `During these hours` answers only inside the windows; `Outside these hours (when I am away)` answers only outside them - for instance evenings and weekends for a delegate. A window that ends before it starts runs past midnight.
 
+## Presence in Teams
+
+A Teams account nobody is signed in to reads `Offline` to its colleagues, even while it answers. An account that shows its presence is kept `Available` in Teams while it is enabled and inside its active hours: the platform sets it within a minute and refreshes it every 30 minutes. Disabling the account, deleting it or leaving its active hours removes it, and Teams then shows whatever the account's own clients say (`Offline` when none is signed in). Teams takes a few minutes to show a change.
+
+- **On by default for an AI user, off for a delegate**: a delegate's presence is your own, and it is never changed unless you turn the setting on (`show_presence` through the API).
+- **It needs the delegated permission `Presence.ReadWrite`** on the integration's Microsoft application. An integration signed in before it was granted keeps working; the account's card then reports the refusal under `When the account does not hear a conversation` with the permission to grant, and the presence is set at the first refresh after the integration is signed in again.
+- Teams offers no typing indicator to a user account (only bots have one), so the account shows no `typing...` while it writes.
+
 ## Understanding what happened
 
 The name of an account, or its `Activity` button, opens the account's page. It keeps every message the account heard over the last 30 days, in three tabs:

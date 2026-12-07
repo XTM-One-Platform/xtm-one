@@ -177,6 +177,7 @@ export const ANNOUNCEABLE_PROVIDERS: readonly string[] = [
   "lmstudio",
   "abliteration",
   "meragpt",
+  "ovhcloud_ai_endpoints",
 ];
 
 /**

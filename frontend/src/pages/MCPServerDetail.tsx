@@ -44,6 +44,7 @@ import {
 import { inferMCPLogo, TRANSPORT_DISPLAY_NAMES } from "@/lib/constants";
 import { isEntityShared, canManageEntity } from "@/lib/utils";
 import { useFormatter } from "@/i18n";
+import { oauthErrorDescription } from "@/lib/oauth-redirect";
 import { readerOAuthStatus } from "@/lib/mcp-oauth-status";
 import { NewServerForm } from "./mcp-server-detail/NewServerForm";
 import { OverviewTab } from "./mcp-server-detail/OverviewTab";
@@ -98,7 +99,7 @@ export default function MCPServerDetail() {
         title: t_i18n("OAuth failed"),
         description: error === "no_access_token"
           ? t_i18n("The authorization server returned no access token. Check the Token URL and scopes, then try again.")
-          : t_i18n("The authorization could not be completed. Check the OAuth configuration, then try again."),
+          : oauthErrorDescription(error, t_i18n),
         variant: "error",
       });
       setSearchParams({}, { replace: true });

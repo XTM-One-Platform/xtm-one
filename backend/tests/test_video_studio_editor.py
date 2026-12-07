@@ -60,6 +60,15 @@ def test_the_compositor_plays_media_in_preview_and_frames_in_a_render():
         "for (const s of S.sources) if (!s.active) for (const video of videosOf(s)) if (!video.paused) video.pause();",
     ):
         assert hook in js
+    # A take built ahead is seeked once to its first frame even when it already stands there, and a take buffered
+    # from its metadata alone is primed too, while the transport stands only (#3507: a take cut from 0:00 was never
+    # seeked and held the clock right after Play; seeked while playing, right before its scene, it held the boundary).
+    start = js.index("source.prime = () => {")
+    prime = js[start : js.index("source.want = ", start)]
+    assert "!source.seeked ||" in prime and "source.seeked = true;" in prime
+    start = js.index("source.want = (turn) => {")
+    want = js[start : js.index("source.rest = ", start)]
+    assert "if (buffers(video, first, first + PRIME_S)) { if (!S.playing) source.prime(); return false; }" in want
     # A new document leaves no layer of the previous one: a render drops them at once, the preview once the
     # new frame is drawn (the browser tests of test_video_studio_preview_continuity.py).
     assert "if (media) S.retired.push(b.layer);" in js and "else b.layer.remove();" in js

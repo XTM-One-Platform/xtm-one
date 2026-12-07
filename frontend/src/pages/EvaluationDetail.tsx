@@ -65,6 +65,7 @@ import { RunMenuModelRow } from "@/components/evaluation/unavailable-model";
 import { useAiActionDisabled, useAiDisabledReason } from "@/hooks/useAiDisabled";
 import { AiDisabledTip } from "@/components/ui/ai-disabled";
 import { CompanyManagedBadge } from "@/components/ui/company-managed-badge";
+import { EvaluationOwnershipActions } from "@/components/evaluation/evaluation-ownership-actions";
 import { HeldBadge } from "@/components/ui/held-badge";
 import { AutomaticRunsPausedBadge } from "@/components/evaluation/automatic-runs-badge";
 import { configSavePayload } from "@/components/evaluation/config-save-payload";
@@ -83,6 +84,7 @@ import { evaluationExecutionMode } from "@/components/evaluation/run-mode";
 import { EvaluationScoringCard } from "@/components/evaluation/evaluation-scoring-card";
 import { PlaceboArmTag } from "@/components/evaluation/PlaceboArmTag";
 import { PlaceboComparisonsCard } from "@/components/evaluation/PlaceboComparisonsCard";
+import { EvaluationCostCards } from "@/components/evaluation/EvaluationCostCards";
 import { PlaceboConfigCard } from "@/components/evaluation/PlaceboConfigCard";
 import { PlaceboRunDialog } from "@/components/evaluation/PlaceboRunDialog";
 import { useTriggerFailedToast } from "@/components/evaluation/use-trigger-failed-toast";
@@ -130,6 +132,7 @@ import { Icon, Spinner } from "@filigran/design-system";
 import { HEADLINE_LABELS, HEADLINE_NOTES, aggregateNaReason, isLegacyRun, judgeHeadline, judgeNaNote, legacyOverallNaNote, naReason, performanceHeadline, qualityHeadline } from "@/lib/evaluation-headlines";
 import { InfoLabel, InfoTip } from "@/components/ui/info-tip";
 import { NeedsFamilyBadge } from "@/components/ui/needs-family-badge";
+import { ForTrainingBadge } from "@/components/evaluation/training/ForTrainingBadge";
 import { headlineTip } from "@/components/evaluation/headline-tip";
 import { cn, formatShortDate, formatModelLabel, formatShortDateTime } from "@/lib/utils";
 import { withBasePath } from "@/lib/base-path";
@@ -532,6 +535,8 @@ export function OverviewTab({ evaluationId }: { evaluationId: string }) {
     return (
       <div className="space-y-6">
         <PlaceboComparisonsCard evaluationId={evaluationId} />
+        {/* Failed or cancelled runs rank nothing, but they spent what they spent. */}
+        <EvaluationCostCards evaluationId={evaluationId} />
         <div className="flex flex-col items-center gap-2 py-6 text-center">
           <BarChart3 className="h-9 w-9 text-default-disabled mb-1" />
           <p className="content-base font-medium text-default-secondary">{t_i18n("No results yet")}</p>
@@ -602,6 +607,7 @@ export function OverviewTab({ evaluationId }: { evaluationId: string }) {
   return (
     <div className="space-y-6">
       <PlaceboComparisonsCard evaluationId={evaluationId} />
+      <EvaluationCostCards evaluationId={evaluationId} />
       {/* One leader per headline, side by side and never ordered: there
           is only a best agent per measurement. */}
       {measuredHeadlines.length === 0 ? (
@@ -1952,7 +1958,8 @@ function DatasetsTab({ evaluationId, canManage, evaluationFamily }: { evaluation
   const debouncedSearch = useDebounce(search, 300);
   const { data: allDatasets } = useDatasets(debouncedSearch || undefined, evaluationFamily || undefined);
   const linkedIds = linkedDatasets.map((d) => d.dataset_id);
-  const availableToLink = (allDatasets ?? []).filter((d) => !linkedIds.includes(d.id));
+  // A dataset built from agent runs is for training only: never offered.
+  const availableToLink = (allDatasets ?? []).filter((d) => !d.for_training && !linkedIds.includes(d.id));
 
   useClickOutside(pickerRef, () => setPickerOpen(false), pickerOpen);
 
@@ -2071,6 +2078,7 @@ function DatasetsTab({ evaluationId, canManage, evaluationFamily }: { evaluation
                   <div className="flex items-center gap-2 min-w-0">
                     <p className="content-base font-medium truncate">{ld.dataset_name}</p>
                     <LinkedDatasetFamily dataset={ld} evaluationFamily={evaluationFamily} familyCatalog={familyCatalog} />
+                    {ld.for_training && <ForTrainingBadge size="sm" />}
                   </div>
                   {ld.dataset_description && (
                     <p className="content-compact text-default-secondary truncate">{ld.dataset_description}</p>
@@ -3422,6 +3430,7 @@ export default function EvaluationDetail() {
                 <Icon name="columns-3" size={16} /> {t_i18n("Compare models")}
               </Button>
             </Tip>
+            <EvaluationOwnershipActions kind="evaluation" entity={evaluation} />
             <Tip content={t_i18n(PAGE_NOTES.export)}>
               <Button aria-label={t_i18n("Export evaluation bundle")}
                 variant="outline"

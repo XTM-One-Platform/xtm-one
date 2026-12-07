@@ -257,6 +257,10 @@ SOURCE_RELAY_GROUPS = "relay_groups"
 SOURCE_FLEETS = "fleets"
 # Report templates the caller can use (template containers of the report kind).
 SOURCE_REPORT_TEMPLATES = "report_templates"
+# Evaluations and datasets: the Evaluation module's, an administrator's only
+# (the training and evaluation nodes; empty for anyone else).
+SOURCE_EVALUATIONS = "evaluations"
+SOURCE_DATASETS = "datasets"
 
 DYNAMIC_SOURCES: frozenset[str] = frozenset(
     {
@@ -277,7 +281,19 @@ DYNAMIC_SOURCES: frozenset[str] = frozenset(
         SOURCE_RELAY_GROUPS,
         SOURCE_FLEETS,
         SOURCE_REPORT_TEMPLATES,
+        SOURCE_EVALUATIONS,
+        SOURCE_DATASETS,
     }
+)
+
+# The training and evaluation nodes (dev-docs/training.md > Planning board).
+TRAINING_AND_EVALUATION_NODE_KINDS: tuple[str, ...] = (
+    "action.training_plan",
+    "action.training_get",
+    "action.training_next",
+    "action.training_control",
+    "action.evaluation_run",
+    "action.evaluation_compare",
 )
 
 # The platform-event trigger: its kind and scopes.
@@ -291,6 +307,9 @@ PLATFORM_EVENT_SCOPE_ALL = SUBSCRIPTION_SCOPE_ALL
 FEATURE_GATED_NODE_KINDS: dict[str, str] = {
     "action.render_video": "VIDEO_STUDIO",
     "action.deep_investigation": "DEEP_INVESTIGATION",
+    # The Training planning board and the evaluations (dev-docs/training.md >
+    # Planning board): the Evaluation module, behind its flag.
+    **{kind: "EVALUATION" for kind in TRAINING_AND_EVALUATION_NODE_KINDS},
 }
 
 # The import fallback kind. A LangFlow component (or a node from a newer XTM One
@@ -609,6 +628,40 @@ WORK_ITEM_STATUS_OPTIONS: tuple[dict[str, str], ...] = tuple(
 _EXPORT_OUTPUTS = (
     OutputVariable("file_id", "File id", "The exported file on the platform.", type=OUTPUT_TEXT),
     OutputVariable("filename", "File name", "The exported file's name.", type=OUTPUT_TEXT),
+)
+
+# The Training planning board's vocabularies, as the training nodes offer them.
+TRAINING_PRIORITY_OPTIONS: tuple[dict[str, str], ...] = (
+    {"value": "low", "label": "Low"},
+    {"value": "normal", "label": "Normal"},
+    {"value": "high", "label": "High"},
+    {"value": "urgent", "label": "Urgent"},
+)
+TRAINING_ACCEPTANCE_OPTIONS: tuple[dict[str, str], ...] = (
+    {"value": "much_better", "label": "Much better"},
+    {"value": "better", "label": "Better"},
+    {"value": "similar", "label": "About the same"},
+)
+
+# What a training node publishes of a plan item.
+_TRAINING_ITEM_OUTPUTS = (
+    OutputVariable("job_id", "Job id", "The training job.", type=OUTPUT_TEXT),
+    OutputVariable(
+        "stage",
+        "Stage",
+        "planned, queued, training, scoring, review, delivered or failed.",
+        type=OUTPUT_TEXT,
+    ),
+    OutputVariable("status", "Status", "draft, queued, running, completed, failed or cancelled.", type=OUTPUT_TEXT),
+    OutputVariable(
+        "next_action",
+        "Next action",
+        "{kind, reason, tool}: start, monitor, deliver, review, diagnose...",
+        type=OUTPUT_OBJECT,
+    ),
+    OutputVariable("verdict", "Verdict", "The held-out verdict, once scored.", type=OUTPUT_TEXT),
+    OutputVariable("accepted", "Accepted", "The verdict meets the job's acceptance.", type=OUTPUT_BOOLEAN),
+    OutputVariable("job", "Job", "The whole plan item.", type=OUTPUT_OBJECT),
 )
 
 _TRIGGER_PAYLOAD = (
@@ -3229,6 +3282,317 @@ NODE_KINDS: tuple[NodeKind, ...] = (
             OutputVariable("report", "Report", "The cited report, in Markdown.", type=OUTPUT_TEXT),
         ),
         searchable_terms=("investigation", "research", "cti", "osint", "report", "citations"),
+    ),
+    # ── Training & evaluation (dev-docs/training.md > Planning board) ──────
+    # Each rides services/evaluation/training/actions.py or the evaluation
+    # tools, as the agent tools do: administrators only, the agentic licence
+    # to create or start, an audit entry and the training_job.* events.
+    NodeKind(
+        kind="action.training_plan",
+        category=CATEGORY_ACTIONS,
+        label="Plan training job",
+        description=(
+            "Plan a fine-tuning job on the Training planning board: a draft on a "
+            "runner's GPUs, with its objective, priority, planned start and the "
+            "held-out verdict that delivers it."
+        ),
+        icon="GraduationCap",
+        requires_ai=False,
+        inputs=(_IN,),
+        outputs=(_OUT, _ERR),
+        config_fields=(
+            ConfigField("name", "Name", FIELD_VARIABLE_TEXT, required=True),
+            ConfigField(
+                "base_model",
+                "Base model",
+                FIELD_VARIABLE_TEXT,
+                required=True,
+                placeholder="Qwen/Qwen3-8B",
+                help="A Hugging Face model id.",
+            ),
+            ConfigField(
+                "method",
+                "Method",
+                FIELD_SELECT,
+                default="sft",
+                options=(
+                    {"value": "sft", "label": "SFT (expected outputs)"},
+                    {"value": "dpo", "label": "DPO (a run's weak answers)"},
+                ),
+            ),
+            ConfigField(
+                "dataset_id",
+                "Dataset",
+                FIELD_SELECT,
+                required=True,
+                source=SOURCE_DATASETS,
+            ),
+            ConfigField(
+                "runner_id",
+                "Runner",
+                FIELD_SELECT,
+                source=SOURCE_RUNNERS,
+                help="The enrolled machine whose GPUs train the job.",
+            ),
+            ConfigField(
+                "evaluation_id",
+                "Held-out evaluation",
+                FIELD_SELECT,
+                source=SOURCE_EVALUATIONS,
+                help="Score the trained model on its held-out entries here (an evaluation of the same dataset).",
+            ),
+            ConfigField(
+                "source_run_id",
+                "DPO source run",
+                FIELD_VARIABLE_TEXT,
+                help="DPO only: the evaluation run whose answers are rejected.",
+            ),
+            ConfigField(
+                "objective",
+                "Objective",
+                FIELD_VARIABLE_TEXTAREA,
+                help="What the training must achieve: the brief whoever delivers it reads.",
+            ),
+            ConfigField(
+                "priority",
+                "Priority",
+                FIELD_SELECT,
+                default="normal",
+                options=TRAINING_PRIORITY_OPTIONS,
+            ),
+            ConfigField(
+                "planned_start_at",
+                "Planned start",
+                FIELD_VARIABLE_TEXT,
+                placeholder="2026-12-06T22:00:00Z",
+                help="ISO 8601 with its offset; empty: as soon as the runner is free.",
+            ),
+            ConfigField(
+                "acceptance_verdict",
+                "Acceptance verdict",
+                FIELD_SELECT,
+                options=TRAINING_ACCEPTANCE_OPTIONS,
+                help="The lowest held-out verdict that delivers the job; empty: any completed training.",
+            ),
+            ConfigField(
+                "hyperparameters",
+                "Hyper-parameters",
+                FIELD_JSON,
+                placeholder='{"learning_rate": 0.0002, "num_train_epochs": 3}',
+            ),
+        ),
+        output_variables=(
+            OutputVariable("job_id", "Job id", "The planned job.", type=OUTPUT_TEXT),
+            OutputVariable("stage", "Stage", "Its board column (planned).", type=OUTPUT_TEXT),
+            OutputVariable("job", "Job", "The plan item: {{node.job.next_action.kind}}...", type=OUTPUT_OBJECT),
+        ),
+        searchable_terms=("training", "fine-tune", "lora", "gpu", "plan", "kanban", "model"),
+    ),
+    NodeKind(
+        kind="action.training_get",
+        side_effect=SIDE_EFFECT_NONE,
+        category=CATEGORY_ACTIONS,
+        label="Read training job",
+        description=(
+            "Read one training job as a self-contained plan item: stage, "
+            "runner and GPUs, progress, verdict and the next action to take."
+        ),
+        icon="GraduationCap",
+        requires_ai=False,
+        inputs=(_IN,),
+        outputs=(_OUT, _ERR),
+        config_fields=(
+            ConfigField(
+                "job_id",
+                "Job id",
+                FIELD_VARIABLE_TEXT,
+                required=True,
+                placeholder="{{trigger.payload.job_id}}",
+            ),
+        ),
+        output_variables=_TRAINING_ITEM_OUTPUTS,
+        searchable_terms=("training", "job", "read", "status", "verdict", "kanban"),
+    ),
+    NodeKind(
+        kind="action.training_next",
+        side_effect=SIDE_EFFECT_NONE,
+        category=CATEGORY_ACTIONS,
+        label="Next training job",
+        description=(
+            "Find the planned training job to start next: due, its runner "
+            "online, free and ready; the most urgent first."
+        ),
+        icon="ListOrdered",
+        requires_ai=False,
+        inputs=(_IN,),
+        outputs=(_branch("found", "Found"), _branch("none", "None"), _ERR),
+        config_fields=(
+            ConfigField(
+                "runner_id",
+                "Runner id",
+                FIELD_VARIABLE_TEXT,
+                placeholder="{{trigger.payload.runner_id}}",
+                help="Only this runner's jobs (the one a job just freed); empty: any runner.",
+            ),
+        ),
+        output_variables=(
+            OutputVariable("job_id", "Job id", "The job to start; empty when none.", type=OUTPUT_TEXT),
+            OutputVariable("job", "Job", "Its plan item.", type=OUTPUT_OBJECT),
+        ),
+        searchable_terms=("training", "next", "queue", "schedule", "gpu", "runner"),
+    ),
+    NodeKind(
+        kind="action.training_control",
+        category=CATEGORY_ACTIONS,
+        label="Training job action",
+        description=(
+            "Start, cancel, run again, reschedule or deliver a training job. "
+            "A refusal (its runner busy or offline, a job not completed) takes "
+            "the Fail pin with its reason."
+        ),
+        icon="Play",
+        requires_ai=False,
+        inputs=(_IN,),
+        outputs=(_branch("ok", "OK"), _branch("fail", "Fail")),
+        config_fields=(
+            ConfigField(
+                "job_id",
+                "Job id",
+                FIELD_VARIABLE_TEXT,
+                required=True,
+                placeholder="{{trigger.payload.job_id}}",
+            ),
+            ConfigField(
+                "operation",
+                "Operation",
+                FIELD_SELECT,
+                required=True,
+                default="start",
+                options=(
+                    {"value": "start", "label": "Start"},
+                    {"value": "cancel", "label": "Cancel"},
+                    {"value": "run_again", "label": "Run again"},
+                    {"value": "reschedule", "label": "Change the plan"},
+                    {"value": "deliver", "label": "Deliver"},
+                ),
+            ),
+            ConfigField(
+                "plan",
+                "Plan changes",
+                FIELD_JSON,
+                placeholder='{"priority": "high", "planned_start_at": "2026-12-06T22:00:00Z"}',
+                help=(
+                    "Change the plan and Run again: objective, priority, "
+                    "planned_start_at, acceptance_verdict (and a draft's "
+                    "runner_id to change the plan)."
+                ),
+            ),
+            ConfigField(
+                "note",
+                "Delivery note",
+                FIELD_VARIABLE_TEXTAREA,
+                help="Deliver: where the adapter is served, what was decided.",
+            ),
+        ),
+        output_variables=(
+            *_TRAINING_ITEM_OUTPUTS,
+            OutputVariable("error", "Error", "Why the action was refused (Fail pin).", type=OUTPUT_TEXT),
+        ),
+        searchable_terms=("training", "start", "cancel", "rerun", "deliver", "schedule", "kanban"),
+    ),
+    NodeKind(
+        kind="action.evaluation_run",
+        category=CATEGORY_ACTIONS,
+        label="Run evaluation",
+        description=(
+            "Run an evaluation on its dataset (its agents, models and judge) "
+            "and optionally wait for the scores."
+        ),
+        icon="ChartBar",
+        # The evaluated agents and the judge are model calls.
+        requires_ai=True,
+        inputs=(_IN,),
+        outputs=(_branch("ok", "OK"), _branch("fail", "Fail")),
+        config_fields=(
+            ConfigField(
+                "evaluation_id",
+                "Evaluation",
+                FIELD_SELECT,
+                required=True,
+                source=SOURCE_EVALUATIONS,
+            ),
+            ConfigField(
+                "model_ids",
+                "Models",
+                FIELD_JSON,
+                placeholder='["my-adapter"]',
+                help=(
+                    "Optional model ids to run it with, as a JSON list (a served "
+                    "adapter's name); empty: the evaluation's own."
+                ),
+            ),
+            ConfigField(
+                "mode",
+                "Mode",
+                FIELD_SELECT,
+                default="wait",
+                options=(
+                    {"value": "wait", "label": "Wait for the scores"},
+                    {"value": "dispatch", "label": "Fire and forget"},
+                ),
+                help="Wait parks the run until every run of the evaluation ended.",
+            ),
+        ),
+        output_variables=(
+            OutputVariable("run_id", "Run id", "The first run started (one per agent and model).", type=OUTPUT_TEXT),
+            OutputVariable("run_ids", "Run ids", "The evaluation runs started.", type=OUTPUT_LIST),
+            OutputVariable(
+                "runs",
+                "Runs",
+                "Each run: id, status, model_id, score, quality_score, performance_score.",
+                type=OUTPUT_LIST,
+            ),
+            OutputVariable("status", "Status", "completed, failed, or started when not waiting.", type=OUTPUT_TEXT),
+            OutputVariable("score", "Score", "The first run's judge score (0-100).", type=OUTPUT_NUMBER),
+            OutputVariable("error", "Error", "Why it failed (Fail pin).", type=OUTPUT_TEXT),
+        ),
+        searchable_terms=("evaluation", "eval", "benchmark", "score", "judge", "dataset", "run"),
+    ),
+    NodeKind(
+        kind="action.evaluation_compare",
+        side_effect=SIDE_EFFECT_NONE,
+        category=CATEGORY_ACTIONS,
+        label="Compare evaluation runs",
+        description=(
+            "Compare two completed runs of one evaluation on the judge's score "
+            "against the noise margin, and branch on progression, neutral or "
+            "regression."
+        ),
+        icon="ArrowLeftRight",
+        requires_ai=False,
+        inputs=(_IN,),
+        outputs=(
+            _branch("progression", "Progression"),
+            _branch("neutral", "Neutral"),
+            _branch("regression", "Regression"),
+            _ERR,
+        ),
+        config_fields=(
+            ConfigField("baseline_run_id", "Baseline run id", FIELD_VARIABLE_TEXT, required=True),
+            ConfigField(
+                "candidate_run_id",
+                "Candidate run id",
+                FIELD_VARIABLE_TEXT,
+                required=True,
+                placeholder="{{run_eval.run_id}}",
+            ),
+        ),
+        output_variables=(
+            OutputVariable("verdict", "Verdict", "progression, neutral or regression.", type=OUTPUT_TEXT),
+            OutputVariable("delta", "Delta", "Candidate minus baseline, in points.", type=OUTPUT_NUMBER),
+            OutputVariable("comparison", "Comparison", "Every metric compared, with warnings.", type=OUTPUT_OBJECT),
+        ),
+        searchable_terms=("evaluation", "compare", "regression", "progression", "baseline", "candidate"),
     ),
     NodeKind(
         kind="integration",

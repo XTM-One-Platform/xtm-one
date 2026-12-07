@@ -428,8 +428,12 @@ export function useUpdateGeneralAssistantConfig() {
       api.put<GeneralAssistantConfig>("/settings/general-assistant", data),
     onSuccess: (_data, variables) => {
       qc.invalidateQueries({ queryKey: ["general-assistant-config"] });
-      // An image, speech or fallback change drops it, so a model just cleared never shows the cached answer that named it.
-      if (Object.entries(variables).some(([key, value]) => value !== undefined && /^(image|speech|fallback)_/.test(key))) {
+      // A change to any model it reports drops it, so a model just cleared never shows the cached answer that named it.
+      if (
+        Object.entries(variables).some(
+          ([key, value]) => value !== undefined && /^(image|speech|fallback|agent_default|embedding|llm)_/.test(key),
+        )
+      ) {
         qc.removeQueries({ queryKey: ["media-models-in-use"] });
       }
       if (variables.agent_default_model !== undefined) {
@@ -706,6 +710,20 @@ export function useSyncModelPricingFromSeed() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["model-pricing-status"] });
       qc.invalidateQueries({ queryKey: ["observability-config"] });
+    },
+  });
+}
+
+/** Read LiteLLM's model map from its GitHub file (a new URL is saved once read) and sync its prices. */
+export function useSyncModelCatalogSource() {
+  const qc = useQueryClient();
+  return useMutation<ModelPricingSyncResult, Error, { source_url?: string | null } | undefined>({
+    mutationFn: (body) => api.post("/settings/model-pricing/catalog-source/sync", body ?? {}),
+    // A failed read is recorded too (the status says why): refresh either way.
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: ["model-pricing-status"] });
+      qc.invalidateQueries({ queryKey: ["observability-config"] });
+      qc.invalidateQueries({ queryKey: ["model-pricing-rows"] });
     },
   });
 }

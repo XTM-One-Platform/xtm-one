@@ -40,6 +40,7 @@ import app.models.chat_image
 import app.models.conversation_channel_binding
 import app.models.conversation_share
 import app.models.ctem_case
+import app.models.ctem_crypto_inventory
 import app.models.ctem_integration_delivery
 import app.models.ctem_metric
 import app.models.ctem_posture_snapshot
@@ -53,8 +54,10 @@ import app.models.custom_dashboard
 import app.models.custom_integration_definition
 import app.models.custom_tool
 import app.models.custom_tool_source
+import app.models.custom_tool_version
 import app.models.dashboard_widget_pack
 import app.models.dataset
+import app.models.dataset_trajectory
 import app.models.dataset_version
 import app.models.decision
 import app.models.decision_delegation
@@ -97,6 +100,7 @@ import app.models.mcp_server
 import app.models.mcp_server_user_credential
 import app.models.memory_consolidation
 import app.models.mobile_device
+import app.models.model_catalog
 import app.models.model_catalog_announcement
 import app.models.notification_read_state
 import app.models.nova_rule
@@ -123,6 +127,7 @@ import app.models.quota
 import app.models.relay
 import app.models.report
 import app.models.roi
+import app.models.role
 import app.models.runner
 import app.models.sandbox_copy
 import app.models.sandbox_workspace

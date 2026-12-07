@@ -798,7 +798,7 @@ def test_is_chat_capable_model():
     assert router.is_chat_capable_model("gpt-4o-transcribe") is False
     # Markerless non-chat models caught via the authoritative catalog mode:
     # these ids contain none of the substring markers but are embedding / rerank
-    # in model_prices_and_context_window.json.
+    # in LiteLLM's model map (tests/fixtures/model_catalog/litellm_subset.json).
     assert router.is_chat_capable_model("databricks/databricks-bge-large-en") is False
     assert router.is_chat_capable_model("databricks/databricks-gte-large-en") is False
     assert router.is_chat_capable_model("jina-reranker-v2-base-multilingual") is False

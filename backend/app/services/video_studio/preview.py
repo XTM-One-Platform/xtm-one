@@ -458,10 +458,12 @@ async def _music(db: AsyncSession, spec: Any, plan: Any, user: User) -> dict | N
     """The bed the render will play, as the editor plays it: its URL, its level and its ducking envelope.
 
     An AI track still being composed, or one that failed, says so (``state``)
-    and plays nothing, like an AI shot.
+    and plays nothing, like an AI shot. A score (``music.cues``) plays its cues
+    joined as the render joins them (``source`` ``score``), once every cue's AI
+    track is composed; a cue being composed or failed says so the same way.
     """
     from app.services.video_studio import encoder
-    from app.services.video_studio.music import Bed, source_file_id, warm_preview_bed
+    from app.services.video_studio.music import source_file_id, warm_preview_bed
 
     music = spec.music
     if music is None or not music.enabled:
@@ -471,7 +473,14 @@ async def _music(db: AsyncSession, spec: Any, plan: Any, user: User) -> dict | N
         payload["duck"] = [
             list(point) for point in encoder.duck_points(plan.duck_windows(), depth_db=music.duck_db, duration=plan.duration)
         ]
-    source = music.source
+    if music.scored:
+        payload["source"] = "score"
+        payload["state"] = await _score_state(db, music)
+        if payload["state"] is not None:
+            return payload
+        source = ("score", "")
+    else:
+        source = music.source
     if source is None:
         payload["state"] = {"state": "none"}
         return payload
@@ -485,16 +494,191 @@ async def _music(db: AsyncSession, spec: Any, plan: Any, user: User) -> dict | N
         if row.status != JOB_READY or not row.file_id:
             payload["state"] = {"state": "music", "music_id": source[1], "progress": row.progress}
             return payload
-    bed = Bed.of(music, plan.duration, plan.cues())
-    if bed is not None:
-        payload["url"] = music_bed_url(bed, user)
-        # What the bed is, whatever its token: the editor's player keeps its source while it is the same.
-        payload["key"] = bed.digest()
-        # Prepared from now, not inside the player's first request (a long composition a rollout would cut). A bed
-        # that cannot play is left to the request, which says why.
-        with contextlib.suppress(RuntimeError):
-            warm_preview_bed(bed, await source_file_id(db, bed))
+    bed = preview_bed_of(spec, plan)
+    if bed is None:
+        payload["state"] = {"state": "none"}
+        return payload
+    payload["url"] = music_bed_url(bed, user)
+    # What the bed is, whatever its token: the editor's player keeps its source while it is the same.
+    payload["key"] = bed.digest()
+    if music.scored:
+        payload["cues"] = [{"at": cue.at, "until": cue.until} for cue in bed.cues]
+    # Prepared from now, not inside the player's first request (a long composition a rollout would cut). A bed
+    # that cannot play is left to the request, which says why.
+    with contextlib.suppress(RuntimeError):
+        warm_preview_bed(bed, await source_file_id(db, bed))
     return payload
+
+
+def preview_bed_of(spec: Any, plan: Any) -> Any:
+    """The bed the render plays under *plan*: a :class:`~music.ScoreBed` for a score, else a :class:`~music.Bed`;
+    ``None`` when nothing plays yet."""
+    from app.services.video_studio.music import Bed, ScoreBed, scene_starts
+
+    if spec.music is not None and spec.music.scored:
+        return ScoreBed.of(spec.music, plan.duration, scene_starts(plan))
+    return Bed.of(spec.music, plan.duration, plan.cues())
+
+
+async def _score_state(db: AsyncSession, music: Any) -> dict[str, Any] | None:
+    """Why a score cannot play yet, as a single source says it: a cue whose AI track failed or is gone, or a
+    prompt cue the save started no AI track for (``failed``, the cue named), else a cue still being composed
+    (``music``, the lowest progress); ``None`` once every cue can play."""
+    composing: list[tuple[int, str]] = []
+    for index, cue in enumerate(music.cues, start=1):
+        source = cue.source
+        if source is None:
+            # The save starts an AI track for a prompt cue and names it; none named means none was started (no
+            # music model, or a start refused): nothing is composing, so this is never shown as progress.
+            return {
+                "state": "failed",
+                "error": f"cue {index} ({cue.from_scene}): no AI track was started for its prompt. "
+                "Choose a built-in track or upload one.",
+            }
+        if source[0] != "music":
+            continue
+        row = await db.get(VideoMusic, uuid.UUID(source[1]))
+        if row is None or row.status in (JOB_FAILED, JOB_CANCELLED):
+            reason = "The AI track no longer exists." if row is None else (row.error or row.status)
+            return {"state": "failed", "music_id": source[1], "error": f"cue {index} ({cue.from_scene}): {reason}"}
+        if row.status != JOB_READY or not row.file_id:
+            composing.append((int(row.progress or 0), source[1]))
+    if not composing:
+        return None
+    progress, music_id = min(composing, key=lambda item: item[0])
+    return {"state": "music", "music_id": music_id, "progress": progress}
+
+
+async def _soundtrack(
+    db: AsyncSession, spec: Any, plan: Any, narration: list[dict[str, Any]], music: dict[str, Any] | None, user: User
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """The preview's one soundtrack (``preview_soundtrack``) and the one-stream player's sound stream, each with its
+    URL once made, its state, and the key the editor's player keeps its source by. ``None`` when there is nothing to
+    hear, or while a narration or the bed is still being made (the editor plays what it has, separately, meanwhile).
+    The stream also carries every clip's own sound, which the compositor plays from the clips' elements."""
+    from app.services.video_studio import preview_soundtrack
+    from app.services.video_studio.music import source_file_id
+
+    # A narration being spoken joins the mix once spoken; one not spoken (a reader's preview, AI off) has nothing to hear.
+    if any(line["state"] == "speaking" for line in narration):
+        return None, None
+    lines = tuple(
+        preview_soundtrack.Line(
+            line["scene_id"],
+            line["key"],
+            float(line["start"]),
+            tuple((p["from"], p["to"], p["at"]) for p in line["pieces"]) if line.get("pieces") else None,
+        )
+        for line in narration
+        if line["state"] == "ready" and line.get("key")
+    )
+    bed = file_id = None
+    if music is not None:
+        if music.get("url") is None and (music.get("state") or {}).get("state") == "music":
+            return None, None
+        if music.get("url") is not None:
+            bed = preview_bed_of(spec, plan)
+            file_id = await source_file_id(db, bed) if bed is not None else None
+    windows = tuple(plan.duck_windows()) if bed is not None and spec.music.ducking else ()
+    inputs = preview_soundtrack.Inputs(
+        duration=float(plan.duration),
+        lines=lines,
+        voice_volume=float(spec.voiceover.volume) if spec.voiceover is not None else 1.0,
+        bed=bed,
+        bed_file_id=file_id,
+        music_volume=float(spec.music.volume) if bed is not None else 0.0,
+        duck_db=float(spec.music.duck_db) if windows else 0.0,
+        duck_windows=windows,
+    )
+    # The one-stream player's sound (slice 3c-3): the same mix, the clips' own sound in it, written fragmented.
+    stream = dataclasses.replace(
+        inputs, stream=True, clips=_clip_lines(plan), voice_windows=tuple(plan.voice_windows())
+    )
+    # A mix made on another worker is ready here too: it is fetched from the store before the plan answers, so a plan
+    # served by another pod never says `making` for a mix that exists (the one-stream player dropped the film to the
+    # compositor mid-play on such an answer, then took it back: the preview repeated and stalled, #3507).
+    for each in (inputs, stream):
+        if not each.empty:
+            await _fetch_made(each.digest())
+    try:
+        answer = None if inputs.empty else _soundtrack_answer(inputs, user)
+        # The stream is mixed only once the soundtrack the player plays today is ready: both mixes at once on one
+        # worker starved the playing preview (the merge queue's player-plays gate stalled on #3968).
+        start = answer is None or answer["state"] != preview_soundtrack.MAKING
+        streamed = None if stream.empty else _soundtrack_answer(stream, user, start=start)
+    except RuntimeError:  # no running loop: a synchronous caller plans without the soundtrack
+        return None, None
+    return answer, streamed
+
+
+async def _fetch_made(digest: str) -> None:
+    """Bring the mix kept under *digest* to this worker's disk when another worker made it; nothing when it is here,
+    being made here, known to fail, or not made anywhere yet."""
+    from app.services.video_studio import preview_soundtrack
+
+    if preview_soundtrack.state(digest) != preview_soundtrack.MAKING or preview_soundtrack.making(digest):
+        return
+    await preview_soundtrack.served(digest)
+
+
+def _soundtrack_answer(inputs: Any, user: User, *, start: bool = True) -> dict[str, Any]:
+    """One soundtrack of the plan, started in the background unless *start* is false: its URL, key, state and why
+    it failed."""
+    from app.services.video_studio import preview_soundtrack
+
+    digest = preview_soundtrack.warm(inputs) if start else inputs.digest()
+    token, _expires = media.mint_soundtrack_token(digest, user.id)
+    return {
+        "url": with_base_path(f"/api/v1/video-studio/soundtrack/{token}"),
+        "key": digest,
+        "state": preview_soundtrack.state(digest),
+        "error": preview_soundtrack.failure(digest),
+    }
+
+
+def _clip_lines(plan: Any) -> tuple[Any, ...]:
+    """The clips whose own sound plays, with the stored file each is read from (the plan's ``preview_media_ids``);
+    a clip whose file the preview does not play yet is left out."""
+    from app.services.video_studio import preview_soundtrack
+
+    ids = plan.document.get("preview_media_ids") or {}
+    lines = []
+    for sound in plan.clip_audio:
+        file_id = ids.get(f"clip/{sound.scene_id}") or ids.get(f"backdrop/{sound.scene_id}")
+        if not file_id:
+            continue
+        lines.append(
+            preview_soundtrack.ClipLine(
+                sound.scene_id,
+                str(file_id),
+                float(sound.start),
+                float(sound.trim_start),
+                float(sound.duration),
+                float(sound.speed),
+                float(sound.volume),
+                float(sound.fade_in),
+                float(sound.fade_out),
+            )
+        )
+    return tuple(lines)
+
+
+async def _picture(
+    db: AsyncSession, project: VideoProject, user: User, applied: Any, plan: Any, *, queue: bool
+) -> list[dict[str, Any]]:
+    """The film's one picture stream, piece by piece (``preview_picture.ranges``), planned before the plan's document
+    carries the editor's ``preview_*`` keys. Nothing is cut nor drawn in the request; a plan that cannot read it
+    answers no pieces, and the editor plays its compositor."""
+    from app.services.video_studio import preview_picture
+
+    try:
+        pieces = await preview_picture.ranges(
+            db, project, user, applied.spec, getattr(applied, "template", None), plan.document, queue=queue
+        )
+    except Exception as exc:
+        logger.info("The preview picture of video %s was not planned: %s", project.id, exc)
+        return []
+    return [piece.as_dict() for piece in pieces]
 
 
 async def _voice(
@@ -856,6 +1040,8 @@ async def build_preview(
                 }
             )
     music = await _music(db, spec, plan, user)
+    soundtrack, sound_stream = await _soundtrack(db, spec, plan, narration, music, user)
+    picture = await _picture(db, project, user, applied, plan, queue=draw)
     media = await media_state(db, applied.spec)
     return {
         "revision": project.revision,
@@ -865,6 +1051,12 @@ async def build_preview(
         "narration": narration,
         "voice": voice_state,
         "music": music,
+        # The narrations and the bed mixed as one track (#3507): the editor plays it alone once it is ready.
+        "soundtrack": soundtrack,
+        # The same mix with every clip's own sound in it, fragmented (#3507 slice 3c-3): the one-stream player's sound.
+        "sound_stream": sound_stream,
+        # The film's picture, one piece per scene cut from its draft preview (#3507): the next slice's player plays it.
+        "picture": picture,
         "template_scenes": list(applied.added_scenes),
         "notes": notes + plan.notes,
         # Changes when a shot, a recording or a track it shows does, without a save.

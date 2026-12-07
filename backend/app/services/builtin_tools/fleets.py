@@ -2850,4 +2850,9 @@ def build_fleet_tools(
     executor.register("dismiss_fleet_health_findings", _dismiss_fleet_health_findings)
     executor.register("confirm_fleet_prerequisite", _confirm_fleet_prerequisite)
     executor.register("list_fleet_doc_findings", _list_fleet_doc_findings)
+
+    # Roles (#4093): a creating tool is refused to an acting person without its capability.
+    from app.services.capabilities import guard_tool_capabilities
+
+    guard_tool_capabilities(executor, user_id)
     return definitions, executor

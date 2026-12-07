@@ -35,6 +35,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent, CtemCaseIssue
+from app.services.ctem_validation_window import caseless_data, finish_data, read_window
 
 logger = logging.getLogger(__name__)
 
@@ -418,6 +419,9 @@ async def route(
         return []
     now = now or datetime.now(UTC)
     out: list[tuple[str, dict[str, Any], str]] = []
+    # #3620: the window its launch declared, so the listener closes what it opened.
+    window = await read_window(resource_id) if event == "simulation_finished" else None
+    closed = finish_data(window, now) if window else {}
     for case in await matching_cases(db, resource_id):
         if demo_ids is not None and getattr(case, "demo", False):
             demo_ids.add(str(case.id))
@@ -438,8 +442,13 @@ async def route(
             "resource_id": resource_id,
             "platform_url": facts.get("platform_url"),
         }
-        data = {**case_data(case), "openaev": {k: v for k, v in openaev.items() if v}}
+        data = {**case_data(case), "openaev": {k: v for k, v in openaev.items() if v}, **closed}
         out.append((CASE_VALIDATION_FINISHED, data, event_id(case, event, facts)))
+    if window and not out:
+        # A caseless launch (#3620) declared its window: its close is raised too.
+        openaev = {"event": event, "resource_type": facts.get("resource_type"), "resource_id": resource_id}
+        data = {**caseless_data(window), "openaev": {k: v for k, v in openaev.items() if v}, **closed}
+        out.append((CASE_VALIDATION_FINISHED, data, f"ctem-window-{resource_id}-finished"))
     return out
 
 

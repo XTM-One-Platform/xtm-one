@@ -32,8 +32,8 @@ _TOOL_CITATION = re.compile(
 )
 
 #: OpenCTI tools that only read: everything else is a write the investigator
-#: must not reach.
-_READ_PREFIXES = ("get_", "list_", "search_", "query_", "download_", "validate_")
+#: must not reach. ``check_`` covers the read-only draft marking check (#3883).
+_READ_PREFIXES = ("get_", "list_", "search_", "query_", "download_", "validate_", "check_")
 
 
 def _agent(slug: str) -> dict:

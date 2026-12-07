@@ -76,6 +76,7 @@ from app.models.custom_tool import CustomTool
 from app.models.custom_tool_source import CustomToolSource
 from app.models.user import User
 from app.services.audit import log_audit
+from app.services.capabilities import require_capability
 from app.services.custom_tool_code_generation import (
     CodeGenerationError,
     ToolParameter,
@@ -89,6 +90,7 @@ from app.services.custom_tool_tests import (
     validate_test_cases,
     validate_test_code,
 )
+from app.services.custom_tool_versioning import record_custom_tool_version
 
 logger = logging.getLogger(__name__)
 
@@ -211,7 +213,12 @@ async def list_custom_tools(
     ]
 
 
-@router.post("", response_model=CustomToolResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    dependencies=[Depends(require_capability("integrations.create"))],
+    response_model=CustomToolResponse,
+    status_code=status.HTTP_201_CREATED,
+)
 async def create_custom_tool(
     body: CustomToolCreate,
     request: Request,
@@ -250,6 +257,7 @@ async def create_custom_tool(
     await apply_user_share_fields(db, tool, body, partial=False)
     db.add(tool)
     await db.flush()
+    await record_custom_tool_version(db, tool, author_id=user.id)
     await log_audit(
         db,
         user=user,
@@ -362,6 +370,7 @@ async def update_custom_tool(
         action="edit",
         entity_label="Custom tool",
         user_group_ids=user_group_ids,
+        lock=True,
     )
     await assert_custom_tool_not_package_origin(db, tool.id)
     # A synced tool's content follows its repository: refused when a request
@@ -385,6 +394,8 @@ async def update_custom_tool(
         changed.append("user_id")
     if changed and (locked := await source_managed_custom_tool_error(db, tool)):
         raise HTTPException(status_code=403, detail=f"{locked} (fields: {', '.join(changed)}).")
+    # A tool without history keeps what this edit replaces.
+    await record_custom_tool_version(db, tool, author_id=None)
     if new_tests is not None:
         tool.test_cases, tool.test_code = new_tests
 
@@ -444,6 +455,7 @@ async def update_custom_tool(
             )
         tool.is_public_catalog = body.is_public_catalog
 
+    await record_custom_tool_version(db, tool, author_id=user.id, commit_message=body.commit_message)
     await log_audit(
         db,
         user=user,
@@ -941,7 +953,10 @@ async def export_custom_tool(
 
 
 @router.post(
-    "/import", response_model=CustomToolResponse, status_code=status.HTTP_201_CREATED
+    "/import",
+    dependencies=[Depends(require_capability("integrations.create"))],
+    response_model=CustomToolResponse,
+    status_code=status.HTTP_201_CREATED,
 )
 async def import_custom_tool(
     body: ImportCustomToolRequest,
@@ -980,6 +995,7 @@ async def import_custom_tool(
     )
     db.add(tool)
     await db.flush()
+    await record_custom_tool_version(db, tool, author_id=user.id, commit_message="Imported")
     await log_audit(
         db,
         user=user,

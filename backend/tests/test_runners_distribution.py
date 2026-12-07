@@ -26,6 +26,7 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
+from fastapi.routing import APIRoute
 
 from app.api.v1 import runners as r
 from app.core.config import settings
@@ -600,13 +601,31 @@ def test_download_surface_accepts_head():
     """Download managers, link checkers and browser extensions probe with HEAD
     before fetching; a 405 kills an intercepted download with no visible error.
     FileResponse serves HEAD (headers only) natively once routed."""
-    methods = {
-        route.path: set(route.methods or ())
-        for route in r.router.routes
-        if hasattr(route, "methods")
-    }
+    methods: dict[str, set[str]] = {}
+    for route in r.router.routes:
+        if isinstance(route, APIRoute):
+            methods.setdefault(route.path, set()).update(route.methods or ())
     for path in ("/dist/{asset}", "/download/{platform}", "/download/{platform}/{fmt}"):
         assert {"GET", "HEAD"} <= methods[path], path
+
+
+def test_download_surface_has_unique_openapi_operation_ids() -> None:
+    """#3767: one route for GET and HEAD gave both operations the same id, a
+    ``Duplicate Operation ID`` warning each time the schema was built. HEAD is
+    routed apart and left out of the schema."""
+    import warnings
+
+    from fastapi import FastAPI
+
+    from app.api.v1 import relays
+
+    app = FastAPI()
+    app.include_router(r.router, prefix="/api/v1/runners")
+    app.include_router(relays.router, prefix="/api/v1/relays")
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        app.openapi()
+    assert not [w for w in caught if "Duplicate Operation ID" in str(w.message)]
 
 
 # -- the artifact-name contract --------------------------------------

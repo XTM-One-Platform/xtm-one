@@ -351,7 +351,8 @@ async def on_release_deployed(release: dict[str, Any], *, rewriter: Rewriter | N
             return None
         if await _lease_held(release):
             _done.add(_lease_key(release))
-            logger.warning("Decision card backfill skipped for %s: another process ran it.", _lease_key(release))
+            # DEBUG: every process but one finds the lease taken on every build, so a warning repeats per pod (#3767).
+            logger.debug("Decision card backfill skipped for %s: another process ran it.", _lease_key(release))
             return None
         async with async_session() as db:
             refusal = await agentic_refusal(db)
@@ -366,7 +367,7 @@ async def on_release_deployed(release: dict[str, Any], *, rewriter: Rewriter | N
                 return None
             if not await _take_lease(release):
                 _done.add(_lease_key(release))
-                logger.warning("Decision card backfill skipped for %s: lease not taken.", _lease_key(release))
+                logger.debug("Decision card backfill skipped for %s: lease not taken.", _lease_key(release))
                 return None
             _done.add(_lease_key(release))
             report = await backfill_readable_asks(db, rewriter)

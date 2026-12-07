@@ -43,6 +43,7 @@ from app.models.custom_tool_source import CustomToolSource
 from app.models.integration import Integration
 from app.models.user import User
 from app.services.audit import log_audit
+from app.services.capabilities import require_capability
 from app.services.custom_tool_executor import CUSTOM_TOOLS_DISABLED_MSG
 from app.services.custom_tool_sources import (
     SourceSyncBusyError,
@@ -274,7 +275,12 @@ async def list_sources(
     return await _responses(db, user, list(rows.scalars()))
 
 
-@router.post("", response_model=CustomToolSourceResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    dependencies=[Depends(require_capability("integrations.create"))],
+    response_model=CustomToolSourceResponse,
+    status_code=status.HTTP_201_CREATED,
+)
 async def create_source(
     body: CustomToolSourceCreate,
     request: Request,

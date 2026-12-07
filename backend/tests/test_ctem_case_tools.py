@@ -151,6 +151,19 @@ def env(monkeypatch):
 
     monkeypatch.setattr(ctem_access, "level", _level)
 
+    # A write's case events (ctem_case.owner_changed on a reassignment, #4053) are recorded, never
+    # published: the publisher drops demo cases through its own PostgreSQL session (#3475).
+    from app.services import ctem_case_loop
+
+    seen.published = []
+
+    async def _publish(pending: ctem_case_loop.PendingEvents | None) -> int:
+        items = list(pending.items) if pending else []
+        seen.published.extend(name for name, _data, _id in items)
+        return len(items)
+
+    monkeypatch.setattr(ctem_case_loop, "publish_pending", _publish)
+
     def _tools(user_id: str):
         defs, executor = build_ctem_case_tools(user_id=user_id, agent_id=AGENT)
 
@@ -642,8 +655,17 @@ _REMEDIATION_OPTIONS = [
 def _remediation_env(
     monkeypatch: pytest.MonkeyPatch, *, pin: str | None, threshold: float | None, opencrq: bool = True
 ) -> list[dict[str, Any]]:
-    """CTEM-17: the fleet catalog, the profile threshold, OpenCRQ access and the work item writer, faked."""
-    from app.services import fleet_autonomy, fleet_runs, organization_context, organization_context_opencrq
+    """CTEM-17: the fleet catalog, the profile threshold, OpenCRQ access and the work item writer, faked.
+
+    The case has no owning fleet here, so the gate reads the caller's home fleet (#3611).
+    """
+    from app.services import (
+        ctem_case_routing,
+        fleet_autonomy,
+        fleet_runs,
+        organization_context,
+        organization_context_opencrq,
+    )
     from app.services import work_item as work_item_module
 
     fleet_id = uuid.uuid4()
@@ -669,6 +691,10 @@ def _remediation_env(
         created.append(kw)
         return {"id": "item-1"}
 
+    async def _no_owner(_db: object, _case: object) -> dict[str, Any]:
+        return {"slug": "ctem-loop", "name": "CTEM loop", "active": False, "fleet_id": None}
+
+    monkeypatch.setattr(ctem_case_routing, "owner_view", _no_owner)
     monkeypatch.setattr(fleet_runs, "home_fleet_defaults_of", _homes)
     monkeypatch.setattr(fleet_autonomy, "fleet_autonomy_for_run", _autonomy)
     monkeypatch.setattr(organization_context_opencrq, "_opencrq_connection", _connection)

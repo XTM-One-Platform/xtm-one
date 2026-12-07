@@ -67,6 +67,7 @@ from app.services.evaluation_comparison import (
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 from ._shared import logger
+from .training import TRAINING_TOOL_NAMES, build_training_tools
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -93,6 +94,8 @@ EVALUATION_TOOL_NAMES = frozenset(
         "compare_evaluation_runs",
         # Import a dataset from a GitHub repository (#3420).
         *GITHUB_DATASET_TOOL_NAMES,
+        # The Training planning board (dev-docs/training.md > Planning board).
+        *TRAINING_TOOL_NAMES,
     }
 )
 
@@ -1073,6 +1076,9 @@ def build_evaluation_tools(
     github_definitions, github_handlers = github_dataset_tools(user_id)
     definitions.extend(github_definitions)
     handlers.update(github_handlers)
+    training_definitions, training_handlers = build_training_tools(user_id)
+    definitions.extend(training_definitions)
+    handlers.update(training_handlers)
     if not include_withheld and not evaluation_enabled():
         definitions = [d for d in definitions if d.name not in EVALUATION_TOOL_NAMES]
     if not include_withheld and security_option("disable_code_interpreter"):

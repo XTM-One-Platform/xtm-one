@@ -104,6 +104,18 @@ def test_the_orchestrator_reads_the_software_inventory_before_an_absence_and_cor
     assert "gets a correcting note on the case before you finish" in persona
 
 
+def test_the_orchestrator_reads_an_assets_cases_before_stating_its_coverage_and_keeps_unread_negatives_out_of_memory():
+    """#3794: a sibling asset's case coverage is read for that exact name, an unread negative never reaches memory."""
+    persona = (_SEED_DATA / "agent_persona" / f"{_ORCH}.md").read_text(encoding="utf-8")
+    assert "Whether an asset has a case is read, never inferred" in persona
+    assert "call `list_ctem_cases` with `asset` that exact asset name" in persona
+    assert 'its coverage is written "not checked"' in persona
+    assert "names that share a prefix are different assets" in persona
+    assert "names it by its id and its pending gate" in persona
+    assert "stored in memory only after the read that proves it, with the time of that read" in persona
+    assert "Memory recalled about another case or asset is re-read before it is used" in persona
+
+
 def test_the_new_agents_are_seeded_once():
     slugs = [a["slug"] for a in BUILTIN_AGENTS]
     assert all(slugs.count(a["slug"]) == 1 for a in CTEM_FLEET_AGENTS)

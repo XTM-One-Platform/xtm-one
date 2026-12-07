@@ -276,6 +276,44 @@ async def test_generate_image_says_the_providers_status_and_words_and_is_an_outc
     assert "(HTTP 429)" in (await _image_call(monkeypatch, patient)).content and patient.await_count == 1
 
 
+@pytest.mark.asyncio
+async def test_generate_image_falls_back_to_the_same_model_on_another_provider(monkeypatch):
+    """#3627: the failed provider travels to the fallback check, so its model on another provider still serves."""
+    from app.llm import router
+    from app.llm.media_fallback import IMAGE, FallbackChoice
+
+    failing = SimpleNamespace(
+        generate_image=AsyncMock(side_effect=_ProviderError(503, "overloaded")), provider_config_id="cfg-direct"
+    )
+    spare = SimpleNamespace(generate_image=AsyncMock(return_value=b"png-bytes"), provider_config_id="cfg-gateway")
+
+    async def _fake_get_image_provider(_db: Any) -> tuple[Any, str]:
+        return failing, "gpt-image-1"
+
+    async def _fallback_provider(_db, *, user_id, provider_id, model):
+        assert provider_id == "cfg-gateway"
+        return spare, model
+
+    async def no_wait(_seconds: float) -> None:
+        return None
+
+    monkeypatch.setattr("app.llm.router.get_image_provider", _fake_get_image_provider)
+    monkeypatch.setattr(router, "get_image_fallback_provider", _fallback_provider)
+    monkeypatch.setattr("app.services.file_storage.file_storage.upload", AsyncMock(return_value="generated/key"))
+    monkeypatch.setattr("app.services.builtin_tools.media._own_session", lambda: _FakeOwnSession([]))
+    monkeypatch.setattr("app.llm.images.asyncio.sleep", no_wait)
+    monkeypatch.setattr(
+        "app.llm.media_fallback.choice_for",
+        AsyncMock(return_value=FallbackChoice(IMAGE, "gpt-image-1", "cfg-gateway")),
+    )
+    _, executor = await build_image_generation_tool(_ImageToolDB(), str(uuid.uuid4()), str(uuid.uuid4()))
+    result = await executor.execute_tool(
+        ToolCall(id=str(uuid.uuid4()), name="generate_image", arguments={"prompt": "a desk"})
+    )
+    assert not result.is_error, result.content
+    spare.generate_image.assert_awaited()
+
+
 def test_load_mcp_tools_skips_cancelled_connect_result(monkeypatch):
     mcp_id = uuid.uuid4()
     fake_server = SimpleNamespace(

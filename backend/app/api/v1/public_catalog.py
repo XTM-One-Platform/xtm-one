@@ -81,6 +81,7 @@ from app.services.assignment_pause import (
 )
 from app.services.audit import log_audit
 from app.services.company_managed_writes import portable_coordination_access
+from app.services.custom_tool_versioning import record_custom_tool_version
 from app.services.integration_read_only import carried_read_only
 from app.services.skill_package_bindings import (
     reconcile_agent_skill_package_bindings,
@@ -1393,6 +1394,12 @@ async def add_catalog_item_to_account(
     from app.core.utils import fit_copy_name, text_column_error
 
     uid = _catalog_entity_uuid(entity_type, entity_id, _ADD_NOT_FOUND)
+    # Roles (#4093): a catalog copy is a creation like any other.
+    from app.services.capabilities import ensure_capability
+
+    needed = {"agents": "agents.create", "mcp-servers": "integrations.create", "custom-tools": "integrations.create"}
+    if entity_type in needed:
+        await ensure_capability(db, user, needed[entity_type], path=f"catalog add {entity_type}")
     config = body or AgentSetupConfig()
     # The installer's own name for the copy is kept as typed, so one its column
     # cannot hold is refused rather than shortened.
@@ -2031,6 +2038,7 @@ async def add_catalog_item_to_account(
         )
         db.add(clone)
         await db.flush()
+        await record_custom_tool_version(db, clone, author_id=user.id, commit_message="Installed from the catalog")
         await log_audit(
             db,
             user=user,
