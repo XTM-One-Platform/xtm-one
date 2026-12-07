@@ -1041,3 +1041,158 @@ async def test_pre_check_not_applied_to_post_requests():
     assert err is None
     # No Redis pre-check round-trip may happen for a POST.
     fake_redis._pipe.execute.assert_not_called()
+
+
+# ── a listing hit withdraws the cached verdict (#4115) ──────────────────────────
+
+_SHARED_PAGE_ID = "2468fce1-7f2a-8051-b06a-dd7b6a9c3898"
+_SHARED_PAGE_KEY_ID = "2468fce17f2a8051b06add7b6a9c3898"
+_INTEGRATION_ID = "ea21ab20-36fc-4ed1-acd3-fa78138110bb"
+
+
+def _notion_handlers() -> dict:
+    from app.integrations.providers.notion import build_tools
+    from app.services.integration_tools import _SafeIntegrationExecutor
+
+    executor = _SafeIntegrationExecutor()
+    build_tools("fake-token", executor, integration_id=_INTEGRATION_ID)
+    return executor._handlers
+
+
+def _shared_page() -> dict:
+    return {
+        "object": "page",
+        "id": _SHARED_PAGE_ID,
+        "url": f"https://www.notion.so/{_SHARED_PAGE_KEY_ID}",
+        "parent": {"type": "workspace", "workspace": True},
+        "properties": {
+            "title": {"id": "title", "type": "title", "title": [{"plain_text": "Freshly shared"}]}
+        },
+    }
+
+
+class _LiveNotion:
+    """A fake ``safe_request`` answering 200 by URL suffix, recording each call."""
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    async def __call__(self, _client, method, url, _provider, _action, **_kwargs):
+        self.calls.append(f"{method.upper()} {url}")
+        if url.endswith("/search"):
+            body = {"results": [_shared_page()], "has_more": False}
+        elif url.endswith(f"/blocks/{_SHARED_PAGE_ID}/children"):
+            body = {"results": [], "has_more": False}
+        elif url.endswith(f"/pages/{_SHARED_PAGE_ID}"):
+            body = _shared_page()
+        else:
+            raise AssertionError(f"Unexpected: {method} {url}")
+        return httpx.Response(200, json=body), None
+
+    def direct_reads(self) -> list[str]:
+        return [c for c in self.calls if not c.endswith("/search") and "/children" not in c]
+
+
+def _content(result) -> str:
+    return result.content if hasattr(result, "content") else result
+
+
+@pytest.mark.asyncio
+async def test_a_search_hit_lets_the_next_page_read_reach_the_api_and_deletes_the_counter():
+    """Counter at threshold, last 404 younger than the recheck window: the
+    page read is suppressed, search_notion returns the page, and the next
+    get_notion_page of the SAME run calls the API and the key is deleted."""
+    fresh_ttl = _STALE_REF_REDIS_TTL_SECS - 60
+    fake_redis = _make_fake_redis_at_count(_STALE_REF_WARN_THRESHOLD, ttl=fresh_ttl)
+    live = _LiveNotion()
+
+    with patch("app.integrations.providers.notion._common.safe_request", new=live), patch(
+        "app.core.redis.redis_client", new_callable=AsyncMock, return_value=fake_redis
+    ):
+        handlers = _notion_handlers()
+        before = _content(await handlers["get_notion_page"](page_id=_SHARED_PAGE_ID))
+        assert "suppressed" in before.lower()
+        assert live.direct_reads() == []
+
+        found = await handlers["search_notion"](query="Freshly shared")
+        assert _SHARED_PAGE_ID in found
+
+        after = _content(await handlers["get_notion_page"](page_id=_SHARED_PAGE_ID))
+
+    assert "suppressed" not in after.lower()
+    assert "Freshly shared" in after
+    assert live.direct_reads() == [f"GET https://api.notion.com/v1/pages/{_SHARED_PAGE_ID}"]
+    deleted = [key for call in fake_redis.delete.await_args_list for key in call.args]
+    assert f"{_STALE_REF_REDIS_KEY_PREFIX}{_INTEGRATION_ID}:{_SHARED_PAGE_KEY_ID}" in deleted
+
+
+@pytest.mark.asyncio
+async def test_a_search_hit_on_a_page_unblocks_the_block_children_under_it():
+    """The blocks under the page share its id: once search returned the page,
+    list_notion_block_children on it is no longer suppressed."""
+    fake_redis = _make_fake_redis_at_count(
+        _STALE_REF_WARN_THRESHOLD, ttl=_STALE_REF_REDIS_TTL_SECS - 60
+    )
+    live = _LiveNotion()
+
+    with patch("app.integrations.providers.notion._common.safe_request", new=live), patch(
+        "app.core.redis.redis_client", new_callable=AsyncMock, return_value=fake_redis
+    ):
+        handlers = _notion_handlers()
+        before = _content(await handlers["list_notion_block_children"](block_id=_SHARED_PAGE_ID))
+        assert "suppressed" in before.lower()
+        children_calls = [c for c in live.calls if "/children" in c]
+        assert children_calls == []
+
+        await handlers["search_notion"](query="Freshly shared")
+        live.calls.clear()
+        after = _content(await handlers["list_notion_block_children"](block_id=_SHARED_PAGE_ID))
+
+    assert "suppressed" not in after.lower()
+    assert any(c.endswith(f"/blocks/{_SHARED_PAGE_ID}/children") for c in live.calls)
+
+
+@pytest.mark.asyncio
+async def test_a_listing_with_no_stale_id_costs_one_redis_delete():
+    """The withdrawal is one pipelined command for every listed id, and a
+    second listing of the same ids in the run costs nothing."""
+    fake_redis = _make_fake_redis_at_count(0)
+    with patch("app.core.redis.redis_client", new_callable=AsyncMock, return_value=fake_redis):
+        ctx = NotionContext("token", integration_id=_INTEGRATION_ID)
+        await ctx.note_resources_listed([_SHARED_PAGE_ID, "aaaa-bbbb"])
+        await ctx.note_resources_listed([_SHARED_PAGE_ID])
+    assert fake_redis.delete.await_count == 1
+    assert fake_redis.delete.await_args.args == (
+        f"{_STALE_REF_REDIS_KEY_PREFIX}{_INTEGRATION_ID}:{_SHARED_PAGE_KEY_ID}",
+        f"{_STALE_REF_REDIS_KEY_PREFIX}{_INTEGRATION_ID}:aaaabbbb",
+    )
+
+
+@pytest.mark.asyncio
+async def test_the_suppressed_error_names_the_utc_time_of_the_next_probe():
+    """The cached-verdict error names when the next live probe is allowed:
+    last real 404 + recheck window, as an ISO UTC time."""
+    import re
+    from datetime import UTC, datetime, timedelta
+
+    age = 600
+    fake_redis = _make_fake_redis_at_count(
+        _STALE_REF_WARN_THRESHOLD, ttl=_STALE_REF_REDIS_TTL_SECS - age
+    )
+    url = f"https://api.notion.com/v1/pages/{_SHARED_PAGE_ID}"
+    with patch(
+        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
+    ) as mock_request, patch(
+        "app.core.redis.redis_client", new_callable=AsyncMock, return_value=fake_redis
+    ):
+        ctx = NotionContext("token", integration_id=_INTEGRATION_ID)
+        start = datetime.now(UTC)
+        async with ctx.client() as client:
+            _, err = await ctx.request(client, "get", url, "Notion", "retrieve page")
+
+    mock_request.assert_not_called()
+    match = re.search(r"next live probe is allowed at (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ) \(UTC\)", err)
+    assert match, err
+    when = datetime.strptime(match.group(1), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+    expected = start + timedelta(seconds=_STALE_REF_RECHECK_SECS - age)
+    assert abs((when - expected).total_seconds()) <= 5
