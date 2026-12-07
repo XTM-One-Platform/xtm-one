@@ -28,6 +28,7 @@ import { useTemplateContainers } from "@/hooks/api/useTemplateContainerApi";
 import { useSkills } from "@/hooks/api/useSkillApi";
 import { useInvestigationPacks } from "@/hooks/api/useInvestigationPackApi";
 import { useFeatureFlag } from "@/hooks/useFeatureFlag";
+import { useCapability } from "@/hooks/useAuth";
 
 export default function AgentStudio() {
   const knowledge = useKnowledgeBases();
@@ -37,6 +38,8 @@ export default function AgentStudio() {
   // Behind `DEEP_INVESTIGATION`, like the nav entry: off, no card and no request.
   const deepInvestigation = useFeatureFlag("DEEP_INVESTIGATION");
   const packs = useInvestigationPacks(deepInvestigation);
+  // No create banner for a reader whose roles lack agents.create (#4093).
+  const mayCreateAgents = useCapability("agents.create");
 
   const resources = hubCards(useNavGroup("agent-studio"), {
     "/knowledge": {
@@ -85,13 +88,17 @@ export default function AgentStudio() {
     <ResourceHub
       title="Agent Studio"
       description="Everything that defines what your agents know, say, and can do."
-      feature={{
-        to: "/agents/new",
-        icon: "sparkle",
-        label: "Create an agent",
-        description: "Start from a template or a blank persona, then bind knowledge, tools and assignments.",
-        gated: true,
-      }}
+      feature={
+        mayCreateAgents
+          ? {
+              to: "/agents/new",
+              icon: "sparkle",
+              label: "Create an agent",
+              description: "Start from a template or a blank persona, then bind knowledge, tools and assignments.",
+              gated: true,
+            }
+          : undefined
+      }
       resources={resources}
     />
   );

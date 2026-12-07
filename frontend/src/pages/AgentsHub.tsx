@@ -117,14 +117,19 @@ export default function AgentsHub() {
       <ResourceHub
         title="Orchestration"
         description="Your agents, the fleets they form and the flows they follow."
-        feature={{
-          to: "/agents/new",
-          icon: "sparkle",
-          label: "Create an agent",
-          description: "Start from a template or a blank persona, then bind knowledge, tools and assignments.",
-          gated: true,
-          ...(agentsLocked ? { locked: true, lockReason: agentsLockReason } : {}),
-        }}
+        feature={
+          // No create banner for a reader whose roles lack agents.create (#4093): the grid starts at once.
+          mayCreateAgents
+            ? {
+                to: "/agents/new",
+                icon: "sparkle",
+                label: "Create an agent",
+                description: "Start from a template or a blank persona, then bind knowledge, tools and assignments.",
+                gated: true,
+                ...(agentsLocked ? { locked: true, lockReason: agentsLockReason } : {}),
+              }
+            : undefined
+        }
         resources={resources}
       />
       <NewFleetDialog open={fleetDialog} onOpenChange={setFleetDialog} />

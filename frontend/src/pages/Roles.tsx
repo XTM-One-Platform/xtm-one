@@ -23,6 +23,9 @@ import { CAPABILITIES, CAPABILITY_LABELS } from "@/lib/capabilities";
 import type { Role } from "@/types";
 
 const DEFAULT_SORT = { key: "name", direction: "asc" } as const;
+// Search, filters, sort and page in the URL, the page size kept per user (design standards s.3), as Groups.
+const URL_KEY = "r_";
+const STORAGE_KEY = "roles";
 
 export default function Roles() {
   const { t_i18n } = useFormatter();
@@ -75,7 +78,7 @@ export default function Roles() {
       header: "Name",
       cell: (r) => (
         <span className="flex min-w-0 items-center gap-2">
-          <TruncatedText text={r.name} className="min-w-[160px] font-medium" />
+          <TruncatedText text={r.name} className="min-w-0 max-w-[12rem] font-medium" />
           {r.builtin_key && (
             <Badge variant="outline" className="shrink-0 whitespace-nowrap">
               {t_i18n("Built-in")}
@@ -94,7 +97,7 @@ export default function Roles() {
     {
       key: "capabilities",
       header: "Capabilities",
-      cell: (r) => <TruncatedText text={capabilitiesText(r)} className="max-w-[28rem] text-default-secondary" />,
+      cell: (r) => <TruncatedText text={capabilitiesText(r)} className="max-w-[16rem] text-default-secondary" />,
       sortValue: (r) => r.capabilities.length,
       csv: (r) => r.capabilities.join(" "),
     },
@@ -165,6 +168,8 @@ export default function Roles() {
           },
         ]}
         exportName="roles"
+        urlKey={URL_KEY}
+        storageKey={STORAGE_KEY}
         isLoading={isLoading}
         isError={isError}
         onRetry={() => void refetch()}
