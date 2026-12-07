@@ -4931,15 +4931,25 @@ def deadline_stop_without_output(response: ChatResponse | None) -> bool:
     return produced <= 0
 
 
-def _with_limit_stop(response: ChatResponse, limit_stop: str | None) -> ChatResponse:
+def _with_limit_stop(
+    response: ChatResponse, limit_stop: str | None, *, deadline_budget: RunBudget | None = None
+) -> ChatResponse:
     """Mark *response* with the loop limit it ended on, when it ended on one.
 
     Only an ordinary ``end_turn`` is replaced: a stop reason the answer
     already carries (``max_tokens``, ``budget_exhausted``, ...) says more about
-    that answer than the limit that preceded it.
+    that answer than the limit that preceded it. *deadline_budget* is the
+    per-run budget whose duration limit is the run's wall clock: a run ended
+    on that deadline records the limit as the budget's stop.
     """
     if limit_stop is not None and response.stop_reason in (None, "end_turn"):
         response.stop_reason = limit_stop
+    if (
+        deadline_budget is not None
+        and response.stop_reason == DEADLINE_STOP_REASON
+        and (violation := deadline_budget.duration_violation()) is not None
+    ):
+        deadline_budget.record_stop(violation)
     return response
 
 
@@ -10986,6 +10996,9 @@ async def run_agent_loop(
     # — instead of gaining a second, parallel one.  Cost,
     # tokens and tool calls are enforced by the reserve/debit gate below.
     _budget = budget if (budget is not None and budget.active) else None
+    # The budget whose duration limit is the wall clock, when it is: a run
+    # ended on that deadline was stopped by the budget, not by its caller.
+    _deadline_budget: RunBudget | None = None
     if _budget is not None:
         _budget.start()
         _budget_deadline = _budget.deadline()
@@ -10993,6 +11006,7 @@ async def run_agent_loop(
             wall_clock_deadline is None or _budget_deadline < wall_clock_deadline
         ):
             wall_clock_deadline = _budget_deadline
+            _deadline_budget = _budget
         logger.info("Agent loop per-run budget: %s", _budget.describe_limits())
         # Operator guard: a budget too small to pay for even ONE call of this
         # model, sized down to the smallest allowance a call gets, would make
@@ -18923,6 +18937,7 @@ async def run_agent_loop(
                     usage=accumulated_usage,
                 ),
                 _limit_stop or DEADLINE_STOP_REASON,
+                deadline_budget=_deadline_budget,
             )
 
     _synthesis_instructions = [
@@ -19040,6 +19055,7 @@ async def run_agent_loop(
                     usage=accumulated_usage,
                 ),
                 _limit_stop,
+                deadline_budget=_deadline_budget,
             )
         return None
 
@@ -19530,6 +19546,14 @@ async def run_agent_loop(
             )
             return _cancelled_chat_response(model, accumulated_usage)
         await _say_budget_cut(forced_response)
+        if (
+            _budget is not None
+            and _sized_synthesis_violation is not None
+            and forced_response.stop_reason == "max_tokens"
+        ):
+            # Still cut once its continuations ran out, at the allowance the
+            # budget sized it to: an answer the budget cut short.
+            _budget.record_stop(_sized_synthesis_violation)
         forced_content = (forced_response.content or "").strip()
 
     if forced_content and _is_runaway(forced_content, _forced_stream):
@@ -19626,4 +19650,5 @@ async def run_agent_loop(
     return _with_limit_stop(
         forced_response,
         _limit_stop or _forced_failure_stop(forced_call_failure, wall_clock_deadline),
+        deadline_budget=_deadline_budget,
     )

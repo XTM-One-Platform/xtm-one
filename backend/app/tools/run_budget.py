@@ -453,6 +453,14 @@ class RunBudget:
             return None
         return self._started + self.max_duration_seconds
 
+    def duration_violation(self) -> BudgetViolation | None:
+        """The duration limit as the stop of a run its deadline ended, ``None`` without one."""
+        if self.max_duration_seconds is None or self._started is None:
+            return None
+        elapsed = self.elapsed_seconds
+        limit = self.max_duration_seconds
+        return BudgetViolation(BudgetDimension.DURATION, elapsed, elapsed, limit, limit)
+
     def describe_limits(self) -> str:
         parts: list[str] = []
         if self.max_cost_usd is not None:

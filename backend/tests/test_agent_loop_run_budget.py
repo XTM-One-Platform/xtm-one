@@ -965,12 +965,15 @@ async def test_duration_limit_is_folded_into_the_wall_clock_deadline(_quiet_lang
         tools=composite.all_tools,
         executor=composite,
         max_iterations=10,
-        budget=RunBudget(max_duration_seconds=0.001),
+        budget=(budget := RunBudget(max_duration_seconds=0.001)),
     )
 
     assert llm.calls == 0
     assert executed == []
     assert response.content.startswith(FORCED_ANSWER_TIMEOUT_MESSAGE)
+    # The budget's own deadline ended the run: the budget stopped it.
+    assert budget.stopped_by is not None
+    assert budget.stopped_by.dimension is BudgetDimension.DURATION
 
 
 @pytest.mark.asyncio
@@ -990,11 +993,13 @@ async def test_caller_deadline_wins_when_tighter(_quiet_langfuse):
         executor=composite,
         max_iterations=10,
         wall_clock_deadline=time.monotonic() + 0.001,
-        budget=RunBudget(max_duration_seconds=3_600),
+        budget=(budget := RunBudget(max_duration_seconds=3_600)),
     )
 
     assert llm.calls == 0
     assert response.content.startswith(FORCED_ANSWER_TIMEOUT_MESSAGE)
+    # The caller's deadline ended it, not the budget's.
+    assert budget.stopped_by is None
 
 
 # ── Backward compatibility ───────────────────────────────────────────────

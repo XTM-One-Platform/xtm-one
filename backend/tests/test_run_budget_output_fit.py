@@ -683,6 +683,43 @@ async def test_a_sized_synthesis_cut_by_the_budget_says_so(_quiet_langfuse):
     assert budget.spent_tokens <= 40_000
 
 
+@pytest.mark.asyncio
+async def test_a_sized_synthesis_still_cut_when_its_continuations_run_out_is_a_budget_stop(_quiet_langfuse):
+    """The caller's deadline, not the budget, sends the run to its synthesis;
+    the budget then sizes it. Each continuation fits, but the synthesis is
+    still cut at its sized allowance when they run out: the budget cut that
+    answer, and says so on the run even though no call was refused."""
+    import time
+
+    budget = RunBudget(max_total_tokens=40_000)
+    budget.record_llm_usage({"total_tokens": 35_000})
+
+    def step(messages, max_tokens):
+        return ChatResponse(
+            content="Part of the report." + _PADDING, model="stub", stop_reason="max_tokens", usage={"output_tokens": 10}
+        )
+
+    llm = _ScriptedLLM([step])
+    composite = _executor()
+    response = await al.run_agent_loop(
+        llm=llm,
+        messages=[ChatMessage(role="user", content="go")],
+        tools=composite.all_tools,
+        executor=composite,
+        max_iterations=10,
+        max_tokens=16_384,
+        # Room for a synthesis, none for an iteration.
+        wall_clock_deadline=time.monotonic() + 2 * al._FORCED_ANSWER_MIN_REMAINING_SECS,
+        budget=budget,
+    )
+
+    assert llm.with_tools == [False] * (1 + al._MAX_CONTINUATIONS), "the synthesis and every continuation"
+    assert all(MIN_OUTPUT_TOKENS <= m < 16_384 for m in llm.max_tokens), "a sized synthesis"
+    assert response.stop_reason == "max_tokens"
+    assert budget.stopped_by is not None
+    assert budget.stopped_by.dimension is BudgetDimension.TOKENS
+
+
 # ── A structured payload the budget cut ──────────────────────────────────
 
 
