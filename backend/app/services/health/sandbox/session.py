@@ -20,8 +20,9 @@ the approval gate. In ``sandbox`` mode:
 
 1. **replay first**: a call matching a recording of the source traces gets the
    recorded output, read or write, once the recording's consent still holds;
-2. a read (the shared classifier, ``side_effects.tool_call_effect``, trusted
-   only for a source the platform vouches for) runs live;
+2. a read (the shared classifier, ``side_effects.tool_call_effect``: the
+   tool's ``read_only`` declaration, else its name, trusted only for a source
+   the platform vouches for) runs live;
 3. a write is intercepted - never executed - logged, and answered by a model
    simulating it from the tool's recorded outputs (``simulation``).
 
@@ -216,7 +217,9 @@ class SandboxSession:
         vouched = side_effects.vouched_source(
             definition.source, entity_id=definition.entity_id, company_mcp_servers=servers
         )
-        return side_effects.tool_call_effect(call.name, base_name=definition.base_name, vouched=vouched)
+        return side_effects.tool_call_effect(
+            call.name, base_name=definition.base_name, vouched=vouched, read_only=definition.read_only
+        )
 
     async def intercept(
         self,

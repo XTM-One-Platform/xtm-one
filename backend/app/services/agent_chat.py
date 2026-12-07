@@ -1417,16 +1417,19 @@ async def _turn_trace_tool_ids(
     whatever identity it runs as (``a2a.partner_scope``).
 
     A turn that acts for no person reads for nobody: it gets the suites only
-    as work the server established as an evaluation with no owning user
-    (``helpers.in_ownerless_evaluation``), Platform Health's. Its tools act
-    with no account, so a live read is refused and only a sandbox copy's
-    recorded calls answer, under Platform Health's consent rule. Any other turn
-    with no person (a channel sender or a public link without an account, a
-    run with no user) gets none.
+    as a sandbox case (``health.identity.in_sandbox_turn``) of an evaluation
+    with no owning user (``helpers.in_ownerless_evaluation``), Platform
+    Health's evaluation of a sandbox copy. Its tools act with no account: a
+    call matching a recording of the copy's source is answered with it, under
+    Platform Health's consent rule, and any other runs live and is refused.
+    Any other turn with no person (a channel sender or a public link without
+    an account, a run with no user, an ownerless evaluation of an agent that
+    is no copy) gets none.
     """
     from app.a2a.partner_scope import in_partner_task
     from app.api.v1.helpers import in_ownerless_evaluation
     from app.services.builtin_tools.traces import TRACE_SUITE_IDS, may_read_agent_traces
+    from app.services.health.identity import in_sandbox_turn
 
     if in_partner_task():
         return set()
@@ -1436,7 +1439,7 @@ async def _turn_trace_tool_ids(
     if not wired:
         return set()
     if user_record is None:
-        return wired if in_ownerless_evaluation() else set()
+        return wired if in_ownerless_evaluation() and in_sandbox_turn() else set()
     if await may_read_agent_traces(db, user_record, agent, user_group_ids):
         return wired
     return set()

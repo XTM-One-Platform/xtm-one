@@ -6,7 +6,7 @@ Level 2 of Platform Health (#1783, issue #8255; PRD `dev-docs/platform-concierge
 
 | Call | Read through | Unknown |
 |---|---|---|
-| A tool | `services/tool_classification.py` on the definition's `base_name` (`side_effects.tool_call_effect`), only for a source the platform vouches for (`side_effects.vouched_source`: built-ins, the integration provider catalog, enabled company-managed MCP servers, as `hitl_whitelist_derived` derives reads); a custom tool, a personal MCP server, an imported provider or a channel bot is a write whatever its name | write |
+| A tool | `services/tool_classification.py`: the definition's `read_only` declaration, else its `base_name` (`side_effects.tool_call_effect`), only for a source the platform vouches for (`side_effects.vouched_source`: built-ins, the integration provider catalog, enabled company-managed MCP servers, as `hitl_whitelist_derived` derives reads); a custom tool, a personal MCP server, an imported provider or a channel bot is a write whatever its name | write |
 | A flow node | `NodeKind.side_effect` on its catalog entry (`none`, `tool`, `nested`); a `tool` node is its tool's effect, read by name only for a flow-callable built-in or an operation of a catalog provider's integration (`side_effects.node_tool_vouched`) | write |
 
 `ToolDefinition.reads_own_configuration` marks a tool that reads only the running agent's own configuration (`load_skill`, `read_skill_resource`, `search_memory`): it runs live, never from a recording, so a variant is measured on its own skills and memory.

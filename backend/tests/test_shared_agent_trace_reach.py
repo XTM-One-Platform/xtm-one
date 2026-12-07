@@ -7,13 +7,15 @@ carries them, only for someone who may read the agent's chats
 target only for a caller who may read that target's chats. Every caller is a
 non-admin (rule 19).
 
-A turn that acts for no person gets them only as an evaluation with no owning
-user, Platform Health's (``helpers.in_ownerless_evaluation``); a person inside
-such an evaluation is still gated as one.
+A turn that acts for no person gets them only as a sandbox case of an
+evaluation with no owning user, Platform Health's evaluation of a sandbox copy
+(``helpers.in_ownerless_evaluation``, ``health.identity.in_sandbox_turn``); a
+person inside such a case is still gated as one.
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -91,6 +93,21 @@ async def test_an_anonymous_caller_gets_no_carried_suite():
 # ---------------------------------------------------------------------------
 
 
+@contextlib.contextmanager
+def _ownerless(*, case: str | None = "sandbox", evaluation: bool = True):
+    """An evaluation with no owning user (*evaluation*), its turn bound to a
+    sandbox session of mode *case* (``None``: no session)."""
+    from app.api.v1 import helpers
+    from app.services.health.sandbox.session import SandboxSession, sandbox_session
+
+    with contextlib.ExitStack() as stack:
+        if evaluation:
+            stack.enter_context(helpers.keeping_company_managed_tier(helpers.OWNERLESS_EVALUATION))
+        if case is not None:
+            stack.enter_context(sandbox_session(SandboxSession(mode=case)))
+        yield
+
+
 @pytest.mark.parametrize(
     ("carried", "wired"),
     [
@@ -99,13 +116,28 @@ async def test_an_anonymous_caller_gets_no_carried_suite():
         (["agent_builder"], {"inspect_my_traces", "inspect_agent_traces"}),
     ],
 )
-async def test_an_ownerless_evaluation_turn_gets_the_suites_its_agent_carries(carried, wired):
-    from app.api.v1 import helpers
-
+async def test_an_ownerless_evaluation_s_sandbox_case_gets_the_suites_its_agent_carries(carried, wired):
     agent = _agent(company_managed=True, carries=carried)
-    with helpers.keeping_company_managed_tier(helpers.OWNERLESS_EVALUATION):
+    with _ownerless():
         assert await _turn(None, agent, carried) == wired
     assert await _turn(None, agent, carried) == set()
+
+
+@pytest.mark.parametrize(
+    ("case", "evaluation"),
+    [
+        # An ownerless evaluation of an agent that is no copy: nothing answers a call.
+        (None, True),
+        # A Platform Health dry run reads live, and a live read has no account.
+        ("dry_run", True),
+        # A sandbox case that is no ownerless evaluation's.
+        ("sandbox", False),
+    ],
+)
+async def test_a_no_person_turn_where_no_recording_answers_gets_no_carried_suite(case, evaluation):
+    agent = _agent(company_managed=True, carries=["inspect_my_traces"])
+    with _ownerless(case=case, evaluation=evaluation):
+        assert await _turn(None, agent, ["inspect_my_traces"]) == set()
 
 
 async def test_no_other_work_without_a_person_gets_a_carried_suite():
@@ -128,23 +160,20 @@ async def test_no_other_work_without_a_person_gets_a_carried_suite():
 
 @pytest.mark.parametrize("tier", ["read_only", "config"])
 async def test_a_person_in_an_ownerless_evaluation_is_still_gated(tier):
-    from app.api.v1 import helpers
-
     grantee = _user()
     shared = _agent(owner=uuid.uuid4(), carries=["inspect_my_traces"], tier=tier, grantee=grantee)
     company = _agent(company_managed=True, owner=uuid.uuid4(), carries=["inspect_my_traces"])
-    with helpers.keeping_company_managed_tier(helpers.OWNERLESS_EVALUATION):
+    with _ownerless():
         assert await _turn(grantee, shared, ["inspect_my_traces"]) == set()
         assert await _turn(_user(), company, ["inspect_my_traces"]) == set()
 
 
 async def test_a_partner_task_inside_an_ownerless_evaluation_gets_none(monkeypatch):
     import app.a2a.partner_scope as partner_scope
-    from app.api.v1 import helpers
 
     monkeypatch.setattr(partner_scope, "in_partner_task", lambda: True)
     agent = _agent(company_managed=True, carries=["inspect_my_traces"])
-    with helpers.keeping_company_managed_tier(helpers.OWNERLESS_EVALUATION):
+    with _ownerless():
         assert await _turn(None, agent, ["inspect_my_traces"]) == set()
 
 

@@ -2773,6 +2773,8 @@ def build_trace_tools(
         ToolDefinition(
             name="inspect_agent_traces",
             source="builtin:observability",
+            # "inspect" is no verb the name classifier reads; the tool only reads traces.
+            read_only=True,
             description=(
                 "Traces of another agent when supervision is allowed (admin or "
                 "allow-list); no target_agent_id lists every supervised agent's. "
