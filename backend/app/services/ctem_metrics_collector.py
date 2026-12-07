@@ -938,6 +938,39 @@ def _stack_matches(node: dict[str, Any], stack: list[dict[str, Any]]) -> str | N
     return None
 
 
+class StackMatcher:
+    """:func:`_stack_matches` over one stack, indexed once (#4152).
+
+    The stack is folded by CPE and by product name a single time, so a match reads the few
+    entries sharing the node's CPE or name instead of scanning every entry: a view build of an
+    organization with 8,000 software matched 3,000 remediating Software and spent 6-23 s in
+    that scan. The answer is the one :func:`_stack_matches` gives, first entry in stack order.
+    """
+
+    def __init__(self, stack: list[dict[str, Any]]) -> None:
+        self._stack = stack
+        self._by_cpe: dict[str, list[int]] = {}
+        self._by_name: dict[str, list[int]] = {}
+        for i, entry in enumerate(stack):
+            cpe = (entry.get("cpe") or "").lower()
+            if cpe:
+                self._by_cpe.setdefault(cpe, []).append(i)
+            self._by_name.setdefault((entry.get("product") or "").lower(), []).append(i)
+
+    def __call__(self, node: dict[str, Any]) -> str | None:
+        """The stack product *node* stands for, or ``None`` (:func:`_stack_matches`)."""
+        from app.services import ctem_product_identity as product_identity
+
+        cpe = (node.get("cpe") or "").strip().lower()
+        name = (node.get("name") or "").strip().lower()
+        by_cpe = set(self._by_cpe.get(cpe, ())) if cpe else set()
+        for i in sorted(by_cpe | set(self._by_name.get(name, ()))):
+            entry = self._stack[i]
+            if i in by_cpe or product_identity.conflict(entry, node) is None:
+                return str(entry["label"])
+        return None
+
+
 def _stack_filter_batches(stack: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The OR filter groups a stack lookup sends: names then CPEs, :data:`_STACK_FILTER_CHUNK` values each."""
     names = sorted({e["product"] for e in stack if e.get("product")})
@@ -1025,8 +1058,9 @@ async def _octi_kev_tailored(
         return None
     ids: list[str] = []
     matched: list[str] = []
+    match = StackMatcher(stack)
     for node in software:
-        label = _stack_matches(node, stack)
+        label = match(node)
         if label and node.get("id"):
             ids.append(node["id"])
             if label not in matched:
@@ -1136,8 +1170,9 @@ async def _octi_scope_counts(
         logger.info("CTEM funnel scope software unavailable for user %s: %s", user_id, err)
         return {}
     by_label: dict[str, list[str]] = {}
+    match = StackMatcher(sub)
     for node in software:
-        label = _stack_matches(node, sub)
+        label = match(node)
         if label and node.get("id"):
             by_label.setdefault(label, []).append(node["id"])
     spec: list[tuple[str, list[str], dict[str, Any] | None]] = []
@@ -1368,7 +1403,8 @@ async def _inventory_software_ids(
     if err:
         logger.info("CTEM exposed inventory software unavailable for user %s: %s", user_id, err)
         return None
-    return sorted({node["id"] for node in software if node.get("id") and _stack_matches(node, sub)})
+    match = StackMatcher(sub)
+    return sorted({node["id"] for node in software if node.get("id") and match(node)})
 
 
 def _exposed_filter(

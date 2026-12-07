@@ -303,7 +303,7 @@ async def test_the_scoped_opencti_read_filters_the_relations_by_the_cases_vulner
 
     monkeypatch.setattr(source, "_graphql", graphql)
     monkeypatch.setattr(source, "_read_stack_software", software)
-    monkeypatch.setattr(source, "_stack_matches", lambda node, stack: "Tomcat")
+    monkeypatch.setattr(source, "StackMatcher", lambda stack: lambda node: "Tomcat")
     monkeypatch.setattr(
         source, "opencti_issues", lambda sw, st, rels, rem, fix: [_octi_issue(r["to"]["id"]) for r in rels]
     )
