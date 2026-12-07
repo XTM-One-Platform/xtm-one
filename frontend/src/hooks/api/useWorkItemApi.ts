@@ -241,7 +241,7 @@ export function useAnswerWorkItem() {
 export function useAskWorkItem() {
   const qc = useQueryClient();
   return useMutation<
-    { item: WorkItem; agent: { id: string; name: string }; via: "inbox" | "run" | "holder" | "answer" },
+    { item: AnsweredWorkItem; agent: { id: string; name: string }; via: "inbox" | "run" | "holder" | "answer" },
     Error,
     { id: string; action: "recheck" | "solved" | "do"; text?: string }
   >({

@@ -102,6 +102,56 @@ export function askRefusal(message: string): "decide" | "already" | "other" {
 }
 
 /**
+ * Whether *item* waits for a decision with options (#4111): the backend's
+ * `decision_options` test. It's solved is refused there and Do it answers the
+ * recommended option, so the row says so before any click.
+ */
+export function waitsForDecision(item: Pick<WorkItem, "needs_human" | "ask">): boolean {
+  return !!item.needs_human && (item.ask?.options ?? []).some((o) => !!o?.key);
+}
+
+/** The option Do it answers on a decision, else null (no recommendation: Do it is refused). */
+export function recommendedOption(item: Pick<WorkItem, "needs_human" | "ask">): { key: string; label: string } | null {
+  if (!waitsForDecision(item)) return null;
+  const key = item.ask?.recommendation;
+  const option = key ? item.ask?.options?.find((o) => o.key === key) : undefined;
+  return option ? { key: option.key, label: option.label || option.key } : null;
+}
+
+type AskToast = { title: string; description: string; variant: "success" | "warning" };
+
+/**
+ * The toast of a send that left. Do it on a decision answers its recommended
+ * option (#4111): named in the title, and never "applies it" when nothing
+ * enabled takes the answer yet (#3127, the decision card's own warning).
+ */
+export function sentToast(
+  t_i18n: Translate,
+  sent: { via: string; agent: { name: string }; item?: { answer_warning?: string } | null },
+  option: string | null,
+): AskToast {
+  if (sent.via !== "answer") {
+    return {
+      title: t_i18n("Sent to {agent}", { agent: sent.agent.name }),
+      description: t_i18n("It takes the work item now and records the outcome on it."),
+      variant: "success",
+    };
+  }
+  if (sent.item?.answer_warning === "no_enabled_consumer") {
+    return {
+      title: t_i18n("Answer recorded, not applied yet"),
+      description: t_i18n("The automations of this work item's agent are off. Your answer is applied once its fleet is enabled."),
+      variant: "warning",
+    };
+  }
+  return {
+    title: option ? t_i18n("Answered: {option}", { option }) : t_i18n("Answered with the recommended option"),
+    description: t_i18n("{agent} now applies it and records the outcome on the work item.", { agent: sent.agent.name }),
+    variant: "success",
+  };
+}
+
+/**
  * The item's actions as one rule (#774). `explain` opens the agent's chat
  * with the message sent; `send` posts the action to the item's agent and
  * toasts. *onDone* runs once the action left (the dialog closes).
@@ -130,20 +180,7 @@ export function useAskTheAgent(onDone?: () => void) {
     if (aiOff) return false;
     try {
       const sent = await ask.mutateAsync({ id: item.id, action, text: text?.trim() || undefined });
-      // Do it on a decision answers its recommended option (#4111): the toast says so.
-      toast(
-        sent.via === "answer"
-          ? {
-              title: t_i18n("Answered with the recommended option"),
-              description: t_i18n("{agent} now applies it and records the outcome on the work item.", { agent: sent.agent.name }),
-              variant: "success",
-            }
-          : {
-              title: t_i18n("Sent to {agent}", { agent: sent.agent.name }),
-              description: t_i18n("It takes the work item now and records the outcome on it."),
-              variant: "success",
-            },
-      );
+      toast(sentToast(t_i18n, sent, recommendedOption(item)?.label ?? null));
       onDone?.();
       return true;
     } catch (e) {
@@ -159,7 +196,8 @@ export function useAskTheAgent(onDone?: () => void) {
           : already
             ? t_i18n("The agent has not picked up the last request yet. Wait for its note on the work item.")
             : t_i18n("Reload the work item and try again. A disabled agent must be enabled first."),
-        variant: "error",
+        // Steering to the card or to waiting is no failure (UX #4114 A1).
+        variant: decide || already ? "warning" : "error",
       });
       return false;
     }
@@ -189,6 +227,13 @@ export function WorkItemAskAgent({
   const labelId = useId();
   const changedId = useId();
   const disabled = pending || isPending || aiOff;
+  // A decision with options (#4111): It's solved is always refused there and
+  // Do it answers the recommended option, refused without one. A control the
+  // server always refuses is disabled with a tip that says why.
+  const deciding = waitsForDecision(item);
+  const recommended = recommendedOption(item);
+  const pickOnCard = t_i18n("This work item waits for your decision: choose one of its options on the decision card.");
+  const refusedHere: Partial<Record<SentAskAction, boolean>> = deciding ? { solved: true, do: !recommended } : {};
 
   const sent: { key: SentAskAction; icon: typeof RefreshCw; label: string; tip: string }[] = [
     {
@@ -207,7 +252,11 @@ export function WorkItemAskAgent({
       key: "do",
       icon: Wand2,
       label: t_i18n("Do it"),
-      tip: t_i18n("The agent acts on the item now and records what it did."),
+      tip: recommended
+        ? t_i18n("Answers the decision with the recommended option ({option}); the agent then applies it.", {
+            option: recommended.label,
+          })
+        : t_i18n("The agent acts on the item now and records what it did."),
     },
   ];
 
@@ -244,12 +293,16 @@ export function WorkItemAskAgent({
               </Tip>
             )}
             {sent.map(({ key, icon: Icon, label, tip }) => (
-              <Tip key={key} content={aiReason ?? tip} wrap={aiOff}>
+              <Tip
+                key={key}
+                content={aiReason ?? (refusedHere[key] ? pickOnCard : tip)}
+                wrap={aiOff || !!refusedHere[key]}
+              >
                 <Button
                   size="sm"
                   variant="outline"
                   className="gap-1"
-                  disabled={disabled}
+                  disabled={disabled || !!refusedHere[key]}
                   aria-expanded={key === "solved" ? solving : undefined}
                   onClick={() => (key === "solved" ? setSolving((open) => !open) : void send(item, key))}
                   data-testid={`work-item-ask-agent-${key}`}
@@ -259,7 +312,7 @@ export function WorkItemAskAgent({
               </Tip>
             ))}
           </div>
-          {solving && !disabled && (
+          {solving && !disabled && !refusedHere.solved && (
             <div className="space-y-1.5" data-testid="work-item-ask-solved-form">
               <Label htmlFor={changedId} className="text-default-secondary">
                 {t_i18n("What changed (optional)")}
@@ -291,7 +344,16 @@ export function WorkItemAskAgent({
           <p className="content-compact text-default-secondary" data-testid="work-item-ask-effect">
             {pending
               ? t_i18n("Already sent, waiting for {agent}.", { agent: agentName })
-              : t_i18n("Re-check, It's solved and Do it are sent to {agent}, which records the outcome on the item.", {
+              : deciding
+                ? recommended
+                  ? t_i18n(
+                      "This work item waits for your decision: pick an option on the card, or Do it to take the recommended one. Re-check is sent to {agent}.",
+                      { agent: agentName },
+                    )
+                  : t_i18n("This work item waits for your decision: pick an option on the card. Re-check is sent to {agent}.", {
+                      agent: agentName,
+                    })
+                : t_i18n("Re-check, It's solved and Do it are sent to {agent}, which records the outcome on the item.", {
                   agent: agentName,
                 })}
           </p>

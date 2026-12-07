@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 
-import { askPending, askRefusal, explainPrompt, offersAskTheAgent } from "@/components/work-items/WorkItemAskAgent";
+import {
+  askPending,
+  askRefusal,
+  explainPrompt,
+  offersAskTheAgent,
+  recommendedOption,
+  sentToast,
+  waitsForDecision,
+} from "@/components/work-items/WorkItemAskAgent";
 import { CLOSE_EFFECTS, REQUEUE_EFFECT, STALE_REASON_LABELS, staleBadgeText, staleReasonText } from "@/lib/work-item-effects";
 
 const identity = (text: string, values?: Record<string, string>) =>
@@ -48,6 +56,35 @@ describe("a refused ask says why (#4111)", () => {
     expect(askRefusal("this work item waits for a decision with no recommended option: pick one on its card")).toBe("decide");
     expect(askRefusal("already sent, waiting for Loop")).toBe("already");
     expect(askRefusal("Loop is disabled: enable it, or reassign the work item")).toBe("other");
+  });
+});
+
+describe("an ask on a decision says what it does (#4111, UX #4114 B1 B2)", () => {
+  const options = [
+    { key: "A", label: "Mobilize", effect: "runs it" },
+    { key: "B", label: "Archive", effect: "closes it" },
+  ];
+  const decision = { needs_human: true, ask: { question: "Go?", context: "c", options, recommendation: "A" } };
+
+  it("knows a decision with options, and its recommended option", () => {
+    expect(waitsForDecision(decision as never)).toBe(true);
+    expect(recommendedOption(decision as never)).toEqual({ key: "A", label: "Mobilize" });
+    expect(waitsForDecision({ ...decision, needs_human: false } as never)).toBe(false);
+    expect(waitsForDecision({ needs_human: true, ask: null } as never)).toBe(false);
+    expect(recommendedOption({ ...decision, ask: { ...decision.ask, recommendation: null } } as never)).toBeNull();
+  });
+
+  it("never says the agent applies an answer nothing enabled takes yet", () => {
+    const toast = sentToast(identity, { via: "answer", agent: { name: "Loop" }, item: { answer_warning: "no_enabled_consumer" } }, "Mobilize");
+    expect(toast.title).toBe("Answer recorded, not applied yet");
+    expect(toast.variant).toBe("warning");
+  });
+
+  it("names the option answered, and keeps Sent for a plain item", () => {
+    expect(sentToast(identity, { via: "answer", agent: { name: "Loop" }, item: {} }, "Mobilize").title).toBe("Answered: Mobilize");
+    const plain = sentToast(identity, { via: "run", agent: { name: "Loop" } }, null);
+    expect(plain.title).toBe("Sent to Loop");
+    expect(plain.variant).toBe("success");
   });
 });
 
