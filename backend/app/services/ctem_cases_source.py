@@ -54,10 +54,10 @@ from app.services import ctem_product_identity as product_identity
 from app.services.ctem_cases import VERSION_AFFECTED, VERSION_NOT_AFFECTED, VERSION_UNKNOWN
 from app.services.ctem_metrics_collector import (
     _AEV_VALIDATION_WINDOW_DAYS,
+    StackMatcher,
     _fg,
     _organization_software,
     _read_stack_software,
-    _stack_matches,
     _user_creds,
 )
 from app.services.ctem_verticals import VERTICAL_CYBER, normalize_vertical
@@ -593,6 +593,8 @@ def opencti_issues(
       still exposed. No range is computed here: the outcome is OpenCTI's.
     """
     entry_by_label = {e["label"]: e for e in stack}
+    # Indexed once (#4152): a scan of the whole stack per node was 6-23 s of a view build at 8,000 software.
+    match = StackMatcher(stack)
     product_of: dict[str, dict[str, Any]] = {}
     # The language ecosystem each stack Software is a package of, else ``None`` (#2223).
     ecosystem_of: dict[str, str | None] = {}
@@ -601,7 +603,7 @@ def opencti_issues(
     # The OpenCTI Software ids of each installed version, per stack entry.
     version_ids: dict[tuple[str, str], set[str]] = {}
     for node in software:
-        label = _stack_matches(node, stack)
+        label = match(node)
         if not label or not node.get("id"):
             continue
         entry = entry_by_label[label]
@@ -641,11 +643,11 @@ def opencti_issues(
     for rel in fixes or []:
         node = rel.get("from") or {}
         vuln = (rel.get("to") or {}).get("id")
-        label = _stack_matches(node, stack)
+        label = match(node)
         if label is None:
             # ``Chrome 148.0.7778.168``: the product name carries its version (#2038).
             node = _remediating_node(node)
-            label = _stack_matches(node, stack)
+            label = match(node)
         version = (node.get("version") or "").strip()
         if vuln and label and version:
             fixed_of.setdefault((vuln, label), []).append(version)
@@ -846,7 +848,8 @@ async def _read_opencti(
         logger.info("CTEM cases: OpenCTI stack software unavailable: %s", err)
         _failed(err)
         return None
-    ids = [n["id"] for n in software if n.get("id") and _stack_matches(n, stack)]
+    match = StackMatcher(stack)
+    ids = [n["id"] for n in software if n.get("id") and match(n)]
     if not ids:
         return OpenCtiRead([], complete)
     relations: list[dict[str, Any]] = []
@@ -942,7 +945,8 @@ async def _read_opencti_scoped(
         logger.info("CTEM cases: OpenCTI stack software unavailable: %s", err)
         _failed(err)
         return None
-    ids = [n["id"] for n in software if n.get("id") and _stack_matches(n, stack)]
+    match = StackMatcher(stack)
+    ids = [n["id"] for n in software if n.get("id") and match(n)]
     if not ids or not vuln_ids:
         return OpenCtiRead([], complete)
     relations: list[dict[str, Any]] = []
