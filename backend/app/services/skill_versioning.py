@@ -317,48 +317,6 @@ async def version_skill_if_changed(
     )
 
 
-async def append_skill_versions(
-    db: AsyncSession,
-    skill: AgentSkill,
-    snapshots: list[tuple[str, str | None, str | None]],
-    *,
-    author_id: uuid.UUID | None,
-    commit_message: str,
-) -> list[SkillVersion]:
-    """Append *snapshots* (``(content, description, compatibility)``, oldest
-    first) as new versions after the existing ones.
-
-    Never deletes or renumbers, so a number an evaluation run pinned keeps
-    naming the content it named. A snapshot equal to the version before it is
-    skipped, and nothing is written when the last snapshot already is the
-    newest version.
-    """
-    if not snapshots:
-        return []
-    head = await _head_version(db, skill.id)
-    previous = _versioned_fields(head) if head is not None else None
-    if previous == snapshots[-1]:
-        return []
-    written: list[SkillVersion] = []
-    message = _normalize_commit_message(commit_message)
-    for content, description, compatibility in snapshots:
-        if previous == (content, description, compatibility):
-            continue
-        written.append(
-            await _insert_version(
-                db,
-                skill,
-                content=content,
-                description=description,
-                compatibility=compatibility,
-                author_id=author_id,
-                commit_message=message,
-            )
-        )
-        previous = (content, description, compatibility)
-    return written
-
-
 async def list_skill_versions(
     db: AsyncSession,
     skill_id: uuid.UUID,

@@ -29,7 +29,7 @@ from sqlalchemy import select
 import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.agents.seed import seed_builtin_skills
 from app.api.v1.agent_import import create_agent_from_bundle
-from app.api.v1.agent_skills import import_skill_package
+from app.api.v1.agent_skills import export_skill, import_skill_package
 from app.api.v1.public_catalog import add_catalog_item_to_account
 from app.models.agent import Agent
 from app.models.agent_skill import AgentSkill
@@ -259,7 +259,12 @@ async def _import(session, user, payload: bytes, on_collision: str):
     )
 
 
-async def test_a_package_reimport_appends_and_every_earlier_number_keeps_its_content():
+async def _export(session, user, skill_id) -> bytes:
+    response = await export_skill(skill_id=str(skill_id), format="zip", include_versionning=True, user=user, db=session)
+    return b"".join([chunk async for chunk in response.body_iterator])
+
+
+async def test_a_package_reimport_records_the_new_content_once_and_keeps_every_number():
     async with _database("skillver_reimport") as db:
         async with db.sessions() as session:
             user = await _user(session)
@@ -268,20 +273,23 @@ async def test_a_package_reimport_appends_and_every_earlier_number_keeps_its_con
             before = {v.version_number: v.content for v in await _versions(session, skill_id)}
             assert sorted(before) == [1, 2]
 
-            await _import(session, user, _package("# three", "# four"), "replace")
+            # The skill's history plus one version made offline: only the new
+            # content is recorded, the shared history is not appended again.
+            await _import(session, user, _package("# one", "# two", "# three"), "replace")
 
         async with db.sessions() as session:
             versions = await _assert_head_holds_skill(session, skill_id)
             after = {v.version_number: v.content for v in versions}
             assert {n: after[n] for n in before} == before
-            assert sorted(after) == [1, 2, 3, 4]
-            assert "# four" in after[4]
+            assert sorted(after) == [1, 2, 3]
+            assert "# three" in after[3]
 
-            # Re-importing the same package writes nothing more.
-            await _import(session, user, _package("# three", "# four"), "replace")
+            # The same package again, and the skill's own export, write nothing.
+            await _import(session, user, _package("# one", "# two", "# three"), "replace")
+            await _import(session, user, await _export(session, user, skill_id), "replace")
 
         async with db.sessions() as session:
-            assert len(await _versions(session, skill_id)) == 4
+            assert len(await _versions(session, skill_id)) == 3
 
 
 async def test_the_migration_gives_version_one_once_to_skills_without_any():

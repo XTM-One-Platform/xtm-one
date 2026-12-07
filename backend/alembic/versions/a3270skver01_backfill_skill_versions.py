@@ -13,7 +13,7 @@ and an interrupted run resume where they stopped. Fresh installs run
 versions the built-in skills it creates.
 
 Revision ID: a3270skver01
-Revises: z3528ctemlive1
+Revises: r4093roles01
 """
 
 from collections.abc import Sequence
@@ -27,7 +27,7 @@ from app.core.migration_ddl import DEFAULT_LOCK_TIMEOUT
 revision: str = "a3270skver01"
 # NOT a constant: must always be main's CURRENT head, re-pointed on every rebase
 # (backend/AGENTS.md > "Database migrations (safety)", rule 1).
-down_revision: str | None = "z3528ctemlive1"
+down_revision: str | None = "r4093roles01"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

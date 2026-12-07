@@ -148,9 +148,7 @@ from app.services.skill_source import (
     resolve_skill_credential,
 )
 from app.services.skill_versioning import (
-    append_skill_versions,
     build_version_diff,
-    create_skill_version,
     get_active_skill_version_number,
     get_skill_version,
     is_skill_version_pinned_by_evaluation_runs,
@@ -344,55 +342,32 @@ async def _replace_skill_resources(
         )
 
 
-async def _write_package_versions(
+def _insert_package_versions(
     db: AsyncSession,
     *,
-    skill: AgentSkill,
-    created: bool,
+    skill_id: uuid.UUID,
     versions: list[SkillPackageVersion],
-    author_id: uuid.UUID,
 ) -> None:
-    """Record the package's versions in the skill's history.
-
-    A skill the import creates takes the package's numbers and dates. A skill
-    it replaces keeps every version it has and gets the package's content
-    appended as new versions, so a number an evaluation run pinned keeps
-    naming the same content. Either way the newest version then holds the
-    imported content.
-    """
-    ordered = sorted(versions, key=lambda v: v.number)
-    if created:
-        for version in ordered:
-            created_at = None
-            if version.created_at:
-                try:
-                    created_at = datetime.fromisoformat(version.created_at.replace("Z", "+00:00"))
-                except ValueError:
-                    created_at = None
-            db.add(
-                SkillVersion(
-                    skill_id=skill.id,
-                    version_number=version.number,
-                    content=version.content,
-                    description=version.description,
-                    compatibility=version.compatibility,
-                    author_id=None,
-                    commit_message="Imported from skill package",
-                    created_at=created_at or datetime.now(UTC),
-                )
+    """Give a skill the import just created the package's history, numbers and dates kept."""
+    for version in sorted(versions, key=lambda v: v.number):
+        created_at = None
+        if version.created_at:
+            try:
+                created_at = datetime.fromisoformat(version.created_at.replace("Z", "+00:00"))
+            except ValueError:
+                created_at = None
+        db.add(
+            SkillVersion(
+                skill_id=skill_id,
+                version_number=version.number,
+                content=version.content,
+                description=version.description,
+                compatibility=version.compatibility,
+                author_id=None,
+                commit_message="Imported from skill package",
+                created_at=created_at or datetime.now(UTC),
             )
-        await db.flush()
-    else:
-        await append_skill_versions(
-            db,
-            skill,
-            [(v.content, v.description, v.compatibility) for v in ordered],
-            author_id=author_id,
-            commit_message="Imported from skill package",
         )
-    await version_skill_if_changed(
-        db, skill, author_id=author_id, commit_message="Imported from skill package"
-    )
 
 
 async def _replace_skill_package_origins(
@@ -1573,13 +1548,9 @@ async def create_skill(
     await apply_user_share_fields(db, skill, body, partial=False)
     db.add(skill)
     await db.flush()
-    if skill.content is not None:
-        await create_skill_version(
-            db,
-            skill=skill,
-            author_id=user.id,
-            commit_message="Initial version",
-        )
+    await version_skill_if_changed(
+        db, skill, author_id=user.id, commit_message="Initial version"
+    )
 
     await log_audit(
         db,
@@ -1672,13 +1643,9 @@ async def upload_skill(
     )
     db.add(skill)
     await db.flush()
-    if skill.content is not None:
-        await create_skill_version(
-            db,
-            skill=skill,
-            author_id=user.id,
-            commit_message="Initial version",
-        )
+    await version_skill_if_changed(
+        db, skill, author_id=user.id, commit_message="Initial version"
+    )
 
     await log_audit(
         db,
@@ -3079,12 +3046,14 @@ async def _apply_package_import(
         skill_id=target_skill.id,
         resources=persisted_resources,
     )
-    await _write_package_versions(
-        db,
-        skill=target_skill,
-        created=created,
-        versions=parsed.versions,
-        author_id=user.id,
+    # A skill this import replaces keeps its history: the imported content is
+    # recorded as one new version, as a rollback is, so a number an evaluation
+    # run pinned keeps naming its content.
+    if created:
+        _insert_package_versions(db, skill_id=target_skill.id, versions=parsed.versions)
+        await db.flush()
+    await version_skill_if_changed(
+        db, target_skill, author_id=user.id, commit_message="Imported from skill package"
     )
 
     await log_audit(
