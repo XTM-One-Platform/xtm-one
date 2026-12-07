@@ -895,3 +895,68 @@ async def test_the_engine_stores_no_agent_memory_for_a_run_acting_as_no_one(monk
     """A Platform Health run nobody started."""
     _, store = await _engine_runs(monkeypatch, "schedule", runner=None)
     store.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_the_work_item_mark_backfill_runs_in_committed_batches_and_resumes():
+    """The items filed from a conversation are marked across several batches,
+    each committed on its own; the session's lock_timeout is put back; the
+    other items are left alone and a re-run is a no-op."""
+    import importlib.util
+    import os
+    from pathlib import Path
+
+    from sqlalchemy import text
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    path = (
+        Path(__file__).resolve().parents[1]
+        / "alembic"
+        / "versions"
+        / "p2607prvwrk01_add_work_item_carries_private_work.py"
+    )
+    spec = importlib.util.spec_from_file_location("backfill_p2607prvwrk01", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    engine = create_async_engine(
+        os.environ.get("DATABASE_URL", "postgresql+asyncpg://copilot:copilot@localhost:5432/copilot")
+    ).execution_options(isolation_level="AUTOCOMMIT")
+    try:
+        async with engine.connect() as conn:
+            await conn.execute(
+                text(
+                    "CREATE TEMP TABLE work_items ("
+                    " id uuid PRIMARY KEY, conversation_id uuid,"
+                    " carries_private_work boolean NOT NULL DEFAULT FALSE)"
+                )
+            )
+            for index in range(9):
+                await conn.execute(
+                    text("INSERT INTO work_items (id, conversation_id) VALUES (:i, :c)"),
+                    {"i": uuid.uuid4(), "c": uuid.uuid4() if index < 7 else None},
+                )
+            before = (await conn.execute(text("SHOW lock_timeout"))).scalar()
+
+            first = await conn.run_sync(module.backfill_in_batches, 2)
+            second = await conn.run_sync(module.backfill_in_batches, 2)
+
+            after = (await conn.execute(text("SHOW lock_timeout"))).scalar()
+            marked = (
+                await conn.execute(
+                    text("SELECT count(*) FROM work_items WHERE carries_private_work AND conversation_id IS NOT NULL")
+                )
+            ).scalar()
+            unmarked_others = (
+                await conn.execute(
+                    text("SELECT count(*) FROM work_items WHERE NOT carries_private_work AND conversation_id IS NULL")
+                )
+            ).scalar()
+            await conn.execute(text("DROP TABLE work_items"))
+        assert first == 7
+        assert second == 0
+        assert marked == 7
+        assert unmarked_others == 2
+        assert after == before
+    finally:
+        await engine.dispose()
