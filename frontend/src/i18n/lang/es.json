@@ -23663,5 +23663,21 @@
   "Before applying": "Antes de aplicar",
   "Applies beyond this case": "Se aplica más allá de este caso",
   "Not undone by reopening the case": "No se deshace al reabrir el caso",
-  "Answered in free text": "Respondida en texto libre"
+  "Answered in free text": "Respondida en texto libre",
+  "Severity {severity} below the policy minimum {minimum}": "Severidad {severity} por debajo del mínimo de la política {minimum}",
+  "Development or test dependency, not shipped with the product": "Dependencia de desarrollo o de prueba, no incluida en el producto",
+  "Becomes a case if its severity reaches {minimum}, it is known exploited or its EPSS reaches the policy minimum": "Se convierte en caso si su severidad alcanza {minimum}, si es explotada conocida o si su EPSS alcanza el mínimo de la política",
+  "Becomes a case if it is known exploited or critical": "Se convierte en caso si es explotada conocida o crítica",
+  "Test scope": "Ámbito de prueba",
+  "Runtime": "Ejecución",
+  "Vulnerability severity minimum": "Severidad mínima de las vulnerabilidades",
+  "Development dependency": "Dependencia de desarrollo",
+  "No severity minimum": "Sin severidad mínima",
+  "Watchlist unless known exploited or critical": "En observación salvo si es explotada conocida o crítica",
+  "Weighed as any dependency": "Tratada como cualquier dependencia",
+  "A code flaw or a new vulnerability below it goes to the watchlist. Recommended: High.": "Una falla de código o una nueva vulnerabilidad por debajo pasa a observación. Recomendado: Alto.",
+  "The severity the source gives a code flaw or a new vulnerability, else the one its CVSS gives: low, medium, high or critical. Example: High keeps a high Dependabot alert and watches a low one, whatever the criticality of its asset. A known exploited vulnerability, or one whose EPSS reaches the EPSS minimum, passes it. Read by the CTEM scope gate.": "La severidad que la fuente da a una falla de código o a una nueva vulnerabilidad, si no la que da su CVSS: baja, media, alta o crítica. Ejemplo: Alto mantiene una alerta Dependabot alta y pone en observación una baja, sea cual sea la criticidad de su activo. Una vulnerabilidad explotada conocida, o cuyo EPSS alcanza el mínimo EPSS, la supera. Leído por el filtro de alcance CTEM.",
+  "Development dependencies": "Dependencias de desarrollo",
+  "A flaw in a package the product does not ship.": "Una falla en un paquete que el producto no incluye.",
+  "A flaw in a development or test dependency, as the source names its scope. Watchlist: it waits on the watchlist unless it is known exploited or critical. Weighed as any dependency: it follows the other rules. Read by the CTEM scope gate.": "Una falla en una dependencia de desarrollo o de prueba, según el ámbito que nombra la fuente. En observación: espera en observación salvo si es explotada conocida o crítica. Tratada como cualquier dependencia: sigue las demás reglas. Leído por el filtro de alcance CTEM."
 }
