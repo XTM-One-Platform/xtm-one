@@ -388,6 +388,74 @@ def _format_code_scanning_alert(repo: str, number: int, alert: dict[str, Any]) -
     return lines
 
 
+_MAX_SECRET_LOCATIONS = 20
+_SECRET_VALIDITIES = ("active", "inactive", "unknown")
+# Fields of a secret scanning alert that hold the leaked value itself: dropped
+# before any formatting, so no tool output can ever carry the credential (#4121).
+_SECRET_VALUE_FIELDS = ("secret",)
+
+
+def _without_secret_value(alert: Any) -> dict[str, Any]:
+    if not isinstance(alert, dict):
+        return {}
+    return {key: value for key, value in alert.items() if key not in _SECRET_VALUE_FIELDS}
+
+
+def _format_secret_location(details: Any) -> str:
+    """``path:line @sha`` for a commit location, else the issue, PR or discussion URL."""
+    if not isinstance(details, dict) or not details:
+        return "location unknown"
+    if details.get("path"):
+        place = _format_location(details)
+        sha = str(details.get("commit_sha") or details.get("blob_sha") or "")[:8]
+        return f"{place} @{sha}" if sha else place
+    for key, value in details.items():
+        if key.endswith("_url") and key != "commit_url" and isinstance(value, str) and value:
+            return f"{key.removesuffix('_url').replace('_', ' ')} {value}"
+    return "location unknown"
+
+
+def _format_secret_alert_row(alert: dict[str, Any]) -> str:
+    alert = _without_secret_value(alert)
+    state = alert.get("state") or "?"
+    if alert.get("resolution"):
+        state += f" - {alert['resolution']}"
+        if alert.get("resolved_at"):
+            state += f" at {alert['resolved_at']}"
+    secret_type = alert.get("secret_type_display_name") or alert.get("secret_type") or "?"
+    return (
+        f"  #{alert.get('number')} {secret_type} [{state}] validity {alert.get('validity') or 'unknown'}; "
+        f"created {alert.get('created_at') or '?'}; first seen "
+        f"{_format_secret_location(alert.get('first_location_detected'))}"
+        + (f" - {alert['html_url']}" if alert.get("html_url") else "")
+    )
+
+
+def _format_secret_scanning_alert(repo: str, number: int, alert: dict[str, Any]) -> list[str]:
+    alert = _without_secret_value(alert)
+    secret_type = alert.get("secret_type_display_name") or alert.get("secret_type") or "?"
+    lines = [
+        f"Secret scanning alert #{number} in {repo}: {alert.get('state') or '?'}",
+        f"  Type: {secret_type} ({alert.get('secret_type') or '?'}); validity: {alert.get('validity') or 'unknown'}",
+        f"  Created: {alert.get('created_at') or '?'}; updated: {alert.get('updated_at') or '?'}",
+    ]
+    if alert.get("resolution") or alert.get("resolved_at"):
+        resolver = (alert.get("resolved_by") or {}).get("login") or "?"
+        comment = alert.get("resolution_comment") or ""
+        lines.append(
+            f"  Resolved: {alert.get('resolved_at') or '?'} by {resolver} ({alert.get('resolution') or 'no reason'})"
+            + (f": {_common._truncate(comment, 300)}" if comment else "")
+        )
+    if alert.get("push_protection_bypassed"):
+        bypasser = (alert.get("push_protection_bypassed_by") or {}).get("login") or "?"
+        lines.append(f"  Push protection bypassed: {alert.get('push_protection_bypassed_at') or '?'} by {bypasser}")
+    else:
+        lines.append("  Push protection bypassed: no")
+    if alert.get("html_url"):
+        lines.append(f"  URL: {alert['html_url']}")
+    return lines
+
+
 def register(
     headers: dict[str, str],
     executor: CallableToolExecutor,
@@ -557,17 +625,43 @@ def register(
                 )
             return "\n".join(lines)
 
-    async def list_github_secret_scanning_alerts(repo: str, state: str = "open", count: int = 20) -> str:
+    async def list_github_secret_scanning_alerts(
+        repo: str,
+        state: str = "open",
+        count: int = 20,
+        page: int = 1,
+        secret_type: str = "",
+        validity: str = "",
+        sort: str = "",
+        direction: str = "",
+    ) -> str:
         """List secret scanning alerts (leaked credentials/tokens detected in the repo).
 
-        Filter by state (open, resolved).
+        Filter by state (open, resolved), secret type and validity; ``page``
+        reads the next page. Each row carries validity, creation date and the
+        first location; the secret value itself is never returned.
         """
         owner, name, rerr = parse_repo(repo)
         if rerr:
             return rerr
-        params: dict[str, Any] = {"per_page": max(1, min(count, 30))}
+        page_number = max(1, _as_int(page, 1))
+        params: dict[str, Any] = {"per_page": max(1, min(_as_int(count, 20), 30)), "page": page_number}
         if state in ("open", "resolved"):
             params["state"] = state
+        if secret_type:
+            params["secret_type"] = secret_type
+        if validity:
+            if validity not in _SECRET_VALIDITIES:
+                return "Error: 'validity' must be active, inactive or unknown."
+            params["validity"] = validity
+        if sort:
+            if sort not in ("created", "updated"):
+                return "Error: 'sort' must be created or updated."
+            params["sort"] = sort
+        if direction:
+            if direction not in ("asc", "desc"):
+                return "Error: 'direction' must be asc or desc."
+            params["direction"] = direction
         async with egress_client(timeout=30) as client:
             resp, err = await _common.safe_request(
                 client,
@@ -582,17 +676,75 @@ def register(
                 if "not found" in err.lower():
                     return f"{err}\nHint: secret scanning may not be enabled for {repo}."
                 return err
-            alerts = resp.json()
+            alerts = [_without_secret_value(a) for a in (resp.json() or [])]
+            has_next, _cursor = _next_page(resp)
             if not alerts:
-                return f"No {state} secret scanning alerts in {repo}."
-            lines = [f"Secret scanning alerts in {repo} ({len(alerts)} {state}):"]
-            for a in alerts:
-                resolution = f" — {a.get('resolution')}" if a.get("resolution") else ""
+                return f"No {state} secret scanning alerts in {repo} (page {page_number})."
+            lines = [f"Secret scanning alerts in {repo} ({len(alerts)} {state}, page {page_number}):"]
+            lines.extend(_format_secret_alert_row(a) for a in alerts)
+            if has_next:
                 lines.append(
-                    f"  #{a.get('number')} {a.get('secret_type_display_name') or a.get('secret_type', '?')} "
-                    f"[{a.get('state', '?')}{resolution}] — {a.get('html_url', '')}"
+                    f"More alerts exist: call again with page={page_number + 1}; this page is not the whole list."
                 )
+            else:
+                lines.append("No next page: this is the last page.")
             return "\n".join(lines)
+
+    async def get_github_secret_scanning_alert(repo: str, alert_number: int, page: int = 1) -> str:
+        """Read one secret scanning alert by number, with its locations (bounded, paged).
+
+        The secret value itself is never returned.
+        """
+        owner, name, rerr = parse_repo(repo)
+        if rerr:
+            return rerr
+        number = _as_int(alert_number, 0)
+        if number < 1:
+            return "Error: 'alert_number' must be a positive alert number."
+        page_number = max(1, _as_int(page, 1))
+        alert_url = f"{_BASE_URL}/repos/{owner}/{name}/secret-scanning/alerts/{number}"
+        async with egress_client(timeout=30) as client:
+            resp, err = await _common.safe_request(
+                client,
+                "get",
+                alert_url,
+                _PROVIDER,
+                f"read secret scanning alert #{number} in {repo}",
+                headers=headers,
+            )
+            if err:
+                if "not found" in err.lower() or "404" in err:
+                    return (
+                        f"{err}\nSecret scanning alert #{number}: alert not found or secret scanning not enabled "
+                        f"for {repo}."
+                    )
+                return err
+            alert = _without_secret_value(resp.json())
+            loc_resp, loc_err = await _common.safe_request(
+                client,
+                "get",
+                f"{alert_url}/locations",
+                _PROVIDER,
+                f"list the locations of secret scanning alert #{number} in {repo}",
+                headers=headers,
+                params={"per_page": _MAX_SECRET_LOCATIONS, "page": page_number},
+            )
+        lines = _format_secret_scanning_alert(repo, number, alert)
+        lines.append(f"Locations (page {page_number}):")
+        if loc_err:
+            lines.append(f"  not read: {loc_err}")
+        else:
+            locations = loc_resp.json() or []
+            if not locations:
+                lines.append("  none")
+            for location in locations[:_MAX_SECRET_LOCATIONS]:
+                location = location if isinstance(location, dict) else {}
+                kind = location.get("type") or "?"
+                details = location.get("details")
+                lines.append(f"  {kind}: {_format_secret_location(details)}")
+            if len(locations) > _MAX_SECRET_LOCATIONS or _next_page(loc_resp)[0]:
+                lines.append(f"  More locations exist: call again with page={page_number + 1}.")
+        return _common._truncate("\n".join(lines), _MAX_ADVISORY_OUTPUT)
 
     async def list_github_repository_security_advisories(
         repo: str,
@@ -1120,6 +1272,7 @@ def register(
     executor.register("get_github_code_scanning_alert", get_github_code_scanning_alert)
     executor.register("list_github_dependabot_alerts", list_github_dependabot_alerts)
     executor.register("list_github_secret_scanning_alerts", list_github_secret_scanning_alerts)
+    executor.register("get_github_secret_scanning_alert", get_github_secret_scanning_alert)
     executor.register("list_github_repository_security_advisories", list_github_repository_security_advisories)
     executor.register("get_github_repository_security_advisory", get_github_repository_security_advisory)
     executor.register("report_github_private_vulnerability", report_github_private_vulnerability)
@@ -1243,8 +1396,9 @@ def register(
         ToolDefinition(
             name="list_github_secret_scanning_alerts",
             description=(
-                "List secret scanning alerts - leaked credentials/tokens detected in the repository. Shows the secret "
-                "type, state, and resolution. Filter by state (open, resolved)."
+                "List secret scanning alerts (leaked credentials) of a repository, paged: type, state, resolution, "
+                "validity, created_at and first location per row; never the secret value. Filter by state, type, "
+                "validity."
             ),
             input_schema={
                 "type": "object",
@@ -1252,8 +1406,31 @@ def register(
                     "repo": _repo,
                     "state": {"type": "string", "enum": ["open", "resolved"], "default": "open"},
                     "count": {"type": "integer", "description": "Number of alerts (max 30)", "default": 20},
+                    "page": {"type": "integer", "default": 1},
+                    "secret_type": {"type": "string", "description": "Secret types, comma-separated", "default": ""},
+                    "validity": {"type": "string", "enum": ["", *_SECRET_VALIDITIES], "default": ""},
+                    "sort": {"type": "string", "enum": ["", "created", "updated"], "default": ""},
+                    "direction": {"type": "string", "enum": ["", "asc", "desc"], "default": ""},
                 },
                 "required": ["repo"],
+            },
+            source=_SOURCE,
+            priority=0,
+        ),
+        ToolDefinition(
+            name="get_github_secret_scanning_alert",
+            description=(
+                "Read one secret scanning alert by number: state, type, validity, dates, resolution and resolver, "
+                "push protection bypass, and its locations (paged); never the secret value."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "repo": _repo,
+                    "alert_number": {"type": "integer"},
+                    "page": {"type": "integer", "description": "Page of locations", "default": 1},
+                },
+                "required": ["repo", "alert_number"],
             },
             source=_SOURCE,
             priority=0,

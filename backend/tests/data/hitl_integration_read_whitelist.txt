@@ -721,6 +721,7 @@ github:get_github_repository
 github:get_github_repository_security_advisory
 github:get_github_repository_tree
 github:get_github_ruleset
+github:get_github_secret_scanning_alert
 github:get_github_team
 github:get_github_user
 github:get_github_workflow_run
