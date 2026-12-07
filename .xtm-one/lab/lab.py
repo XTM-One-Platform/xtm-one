@@ -6240,6 +6240,23 @@ CTEM_SCREENS_RECOMPUTE_ATTEMPTS = 4
 #: The recompute's answers that mean "try again shortly": the per-user slot taken (429) or another
 #: recompute of the organization's cases running (409, #1953).
 CTEM_SCREENS_RECOMPUTE_BUSY = (": 429 ", ": 409 ")
+#: Seconds between two reads of the case list while it is rebuilt (503 "retry in 30 s"), and the reads (#4133):
+#: the fleet opt-in seed switches the CTEM loop on, which rebuilds the list right before the cases seed.
+CTEM_CASES_REBUILT_WAIT = 32
+CTEM_CASES_REBUILT_ATTEMPTS = 6
+
+
+def ctem_cases_list(token: str, sleep=time.sleep) -> dict | list:
+    """``GET /ctem-cases?vertical=cyber&limit=50``, read again while it answers 503 (the list being rebuilt)."""
+    for attempt in range(CTEM_CASES_REBUILT_ATTEMPTS):
+        try:
+            return api("GET", "/ctem-cases?vertical=cyber&limit=50", token)
+        except RuntimeError as exc:
+            if ": 503 " not in str(exc) or attempt == CTEM_CASES_REBUILT_ATTEMPTS - 1:
+                raise
+            log(f"CTEM case list being rebuilt (attempt {attempt + 1}): waiting {CTEM_CASES_REBUILT_WAIT}s")
+            sleep(CTEM_CASES_REBUILT_WAIT)
+    return {}
 
 
 def _ctem_screens_recompute(token: str, sleep=time.sleep) -> dict | list:
@@ -6262,12 +6279,12 @@ def _ctem_screens_recompute(token: str, sleep=time.sleep) -> dict | list:
             continue
         if not isinstance(answer, dict) or not answer.get("applied"):
             raise RuntimeError(f"the CTEM cases recompute answered {str(answer)[:300]}")
-        listed = api("GET", "/ctem-cases?vertical=cyber&limit=50", token)
+        listed = ctem_cases_list(token, sleep)
         cases = listed.get("cases") if isinstance(listed, dict) else None
         if cases and len(cases) >= 3:
             return listed
     if not listed:
-        listed = api("GET", "/ctem-cases?vertical=cyber&limit=50", token)
+        listed = ctem_cases_list(token, sleep)
     return listed
 
 
@@ -6285,7 +6302,7 @@ def seed_ctem_gates(token: str, base: str) -> dict[str, dict[str, str]]:
     has a case page.
     """
     admin = _created(api("GET", "/auth/me", token))
-    listed = api("GET", "/ctem-cases?vertical=cyber&limit=50", token)
+    listed = ctem_cases_list(token)
     cases = listed.get("cases") if isinstance(listed, dict) else None
     if not cases:
         raise RuntimeError(f"no CTEM case to seed the gates on: {str(listed)[:300]}")
