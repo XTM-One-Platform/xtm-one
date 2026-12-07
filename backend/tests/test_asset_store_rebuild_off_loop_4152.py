@@ -9,7 +9,6 @@ rows are flushed in chunks. No DB: the session is a fake that counts its flushes
 
 from __future__ import annotations
 
-import time
 import uuid
 from typing import Any
 
@@ -49,13 +48,26 @@ def test_the_hints_are_the_ones_the_list_scan_gave() -> None:
     assert records.weak_key_hints(by_value, canon, concerned) == _slow_hints(by_value, canon, concerned)
 
 
-def test_the_hints_of_a_large_organization_take_well_under_a_second() -> None:
-    by_value, canon, concerned = _fixture(4000, 40)
-    started = time.perf_counter()
+class _CountingCanon(dict[uuid.UUID, str]):
+    """A canonical-key map that counts its reads, so the cost is asserted without a wall clock."""
+
+    def __init__(self, *args: Any) -> None:
+        super().__init__(*args)
+        self.reads = 0
+
+    def get(self, key: Any, default: Any = None) -> Any:
+        self.reads += 1
+        return super().get(key, default)
+
+
+def test_the_hints_of_a_large_organization_read_each_holder_once_per_value() -> None:
+    # Deterministic guard (no timing, section 17): the holders of a value are ordered once, one
+    # canonical-key read per holder, never one sort of the other holders per holder (quadratic).
+    by_value, plain, concerned = _fixture(4000, 40)
+    canon = _CountingCanon(plain)
     hints = records.weak_key_hints(by_value, canon, concerned)
-    elapsed = time.perf_counter() - started
     assert sum(len(v) for v in hints.values()) > 0
-    assert elapsed < 1.0, f"weak_key_hints took {elapsed:.2f} s"
+    assert canon.reads == sum(len(holders) for holders in by_value.values())
 
 
 class _CountingSession:

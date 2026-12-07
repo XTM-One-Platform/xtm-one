@@ -1675,17 +1675,21 @@ def weak_key_hints(
 ) -> dict[uuid.UUID, list[dict[str, str]]]:
     """The weak-key hints of each *concerned* asset (pure, #4152): for every weak identifier value two or
     more assets hold, one ``{kind, value, with}`` per other holder, ordered by value then canonical key,
-    each hint once. A membership set replaces the list scan, so the cost is linear in the hints."""
+    each hint once. A membership set replaces the list scan and the holders of a value are ordered once
+    (one canonical-key read per holder), so the cost is linear in the hints."""
     hints: dict[uuid.UUID, list[dict[str, str]]] = {a: [] for a in concerned}
     seen: dict[uuid.UUID, set[tuple[str, str, str]]] = {a: set() for a in hints}
     for (kind, value), holders in sorted(by_value.items()):
+        ordered = sorted(((canon.get(a, ""), a) for a in holders), key=lambda pair: pair[0])
         for here in holders:
             bucket, keys = hints.setdefault(here, []), seen.setdefault(here, set())
-            for there in sorted(holders - {here}, key=lambda a: canon.get(a, "")):
-                key = (kind, value, canon.get(there, ""))
+            for with_key, there in ordered:
+                if there == here:
+                    continue
+                key = (kind, value, with_key)
                 if key not in keys:
                     keys.add(key)
-                    bucket.append({"kind": kind, "value": value, "with": key[2]})
+                    bucket.append({"kind": kind, "value": value, "with": with_key})
     return hints
 
 
