@@ -3008,6 +3008,32 @@ function outputTime(source, now) {
 // second, so a reading past it is a video on its way to its time, never the time the screen shows.
 const CLOCK_SLACK_S = 0.5;
 
+// Whether a playing video keeps pace with the wall clock, measured over at least CLOCK_PACE_WINDOW_MS: its time moved by
+// CLOCK_PACE_MIN of the wall time times its rate or more. A take that stood until its scene's cut moves 12 to 165 ms over
+// the first 300 to 390 ms after its play() (#3507, E2E 47779329420): read as the clock it held the playhead, and the
+// screen showed the same frame again at the boundary. Until it keeps pace, `clock` skips it and the wall clock carries.
+// A first reading, or one after a gap past CLOCK_PACE_RESET_MS (paused, off screen), starts a new window, not trusted.
+const CLOCK_PACE_MIN = 0.5;
+const CLOCK_PACE_WINDOW_MS = 120;
+const CLOCK_PACE_RESET_MS = 250;
+const clockPace = new WeakMap();
+function keepsPace(video, now) {
+  const pace = clockPace.get(video);
+  if (!pace || now - pace.seen > CLOCK_PACE_RESET_MS) {
+    clockPace.set(video, { at: now, time: video.currentTime, seen: now, ok: false });
+    return false;
+  }
+  pace.seen = now;
+  const wall = now - pace.at;
+  if (wall >= CLOCK_PACE_WINDOW_MS) {
+    const moved = (video.currentTime - pace.time) * 1000;
+    pace.ok = moved >= CLOCK_PACE_MIN * wall * (video.playbackRate || 1);
+    pace.at = now;
+    pace.time = video.currentTime;
+  }
+  return pace.ok;
+}
+
 // Whether the page still holds a video built into a scene: in the page, with a source. One taken out (`release`) loads
 // nothing any more, so the load gate and the picture hold never wait on it.
 function shownVideo(video) {
@@ -3575,6 +3601,7 @@ window.__xtm = {
       for (const source of (b ? b.sources : [])) {
         const video = source.video;
         if (!source.scene || !source.active || source.covers.length || video.paused || video.seeking || video.readyState < 2) continue;
+        if (!keepsPace(video, performance.now())) continue;
         const t = outputTime(source, S.T);
         if (Number.isFinite(t) && Math.abs(t - S.T) <= CLOCK_SLACK_S) return t;
       }
