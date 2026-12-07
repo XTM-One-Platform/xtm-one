@@ -27,12 +27,17 @@ const FOCUSABLE_ANCESTOR = "a[href],button,[tabindex]:not([tabindex='-1'])";
  *
  * `lines` clamps the text to 2 or 3 lines instead of one (a description preview on a
  * card): the cut is then measured on the height, and the tooltip names the whole text.
+ *
+ * `tip` names more than the text shows (#4148: a software's readable name, and what its
+ * source reported): the tooltip then opens whether the text is cut or not, and reads
+ * the text followed by `tip` on a second line.
  */
 const LINE_CLAMP = { 2: "line-clamp-2", 3: "line-clamp-3" } as const;
 
-export function TruncatedText({ text, className, lines }: { text: string; className?: string; lines?: 2 | 3 }) {
+export function TruncatedText({ text, className, lines, tip }: { text: string; className?: string; lines?: 2 | 3; tip?: string }) {
   const ref = useRef<HTMLSpanElement>(null);
-  const [cut, setCut] = useState(false);
+  const [measuredCut, setCut] = useState(false);
+  const cut = measuredCut || Boolean(tip);
   const [inFocusable, setInFocusable] = useState(false);
   const [open, setOpen] = useState(false);
   const [hostLines, setHostLines] = useState<string[] | null>(null);
@@ -121,7 +126,15 @@ export function TruncatedText({ text, className, lines }: { text: string; classN
                   {capTipText(line)}
                 </span>
               ))
-            : capTipText(text)}
+            : tip
+              ? (
+                  <>
+                    {capTipText(text)}
+                    <br />
+                    {capTipText(tip)}
+                  </>
+                )
+              : capTipText(text)}
         </TooltipContent>
       </Tooltip>
     </TooltipProvider>

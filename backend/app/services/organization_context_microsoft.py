@@ -198,22 +198,29 @@ def intune_device_row(device: dict[str, Any], *, include_owner: bool = False) ->
 
 
 def intune_software(apps: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Intune detected apps as software entries (``version`` ``unknown`` when Intune gives none)."""
+    """Intune detected apps as software entries (``version`` ``unknown`` when Intune gives none).
+
+    A Microsoft Store / MSIX app comes with its package signing certificate subject as publisher
+    and its package identity as name (#4148): both are read as the readable pair
+    (``software_names.normalize_software``), the reported strings kept as ``raw_vendor`` and
+    ``raw_product``.
+    """
+    from app.services.software_names import normalize_software
+
     out: dict[tuple[str, str, str], dict[str, Any]] = {}
     for app in apps:
-        product = _text(app.get("displayName"), 300)
-        if not product:
+        reported = _text(app.get("displayName"), 300)
+        if not reported:
             continue
         version = _text(app.get("version"), 100) or "unknown"
-        vendor = _text(app.get("publisher"), 200)
-        out.setdefault(
-            (vendor.lower(), product.lower(), version.lower()),
-            {
-                "vendor": vendor,
-                "product": product,
-                "version": version,
-            },
-        )
+        named = normalize_software(_text(app.get("publisher"), 200), reported)
+        vendor, product = named["vendor"][:200], named["product"][:300]
+        entry: dict[str, Any] = {"vendor": vendor, "product": product, "version": version}
+        if named["raw_vendor"]:
+            entry["raw_vendor"] = named["raw_vendor"]
+        if named["raw_product"]:
+            entry["raw_product"] = named["raw_product"]
+        out.setdefault((vendor.lower(), product.lower(), version.lower()), entry)
     return list(out.values())
 
 

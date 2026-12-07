@@ -54,6 +54,7 @@ from app.models.organization_asset import (
 )
 from app.services import ctem_product_identity as identity_match
 from app.services import organization_asset_identity as identity
+from app.services import software_names
 from app.services.ctem_case_versions import PUBLISHER_SUFFIXES, publisher_key
 
 logger = logging.getLogger(__name__)
@@ -135,12 +136,19 @@ def display_name(vendor: str, product: str) -> str:
     """``vendor product`` unless the product already starts with the vendor (``Microsoft Teams``).
 
     The vendor is also read without its company form (#4119): ``Google LLC`` and ``Google Chrome``
-    read ``Google Chrome``, never ``Google LLC Google Chrome``.
+    read ``Google Chrome``, never ``Google LLC Google Chrome``. A localised publisher that ends with
+    the product (#4148: ``Auteurs de Brave`` and ``Brave``) reads the product alone.
     """
     vendor, product = vendor.strip(), product.strip()
     publisher = publisher_key(vendor)
     folded = _key(product)
-    if not vendor or folded.startswith(_key(vendor)) or folded == publisher or folded.startswith(publisher + " "):
+    if (
+        not vendor
+        or folded.startswith(_key(vendor))
+        or folded == publisher
+        or folded.startswith(publisher + " ")
+        or (folded and publisher.endswith(" " + folded))
+    ):
         return product
     return f"{vendor} {product}"
 
@@ -376,7 +384,16 @@ def fold_stored_records(
     groups: dict[SoftwareKey, list[OrganizationSoftware]] = {}
     for soft in records:
         raw = (soft.vendor_key, soft.product_key, soft.ecosystem or "")
-        key = alias.get(raw) or (publisher_key(raw[0]), raw[1], raw[2])
+        key = alias.get(raw)
+        if key is None and soft.origin != "manual":
+            # A record stored with a certificate subject and a package identity (#4148) joins the
+            # record of the readable name the installations now write.
+            named = software_names.normalize_software(soft.vendor, soft.product)
+            if named["raw_vendor"]:
+                renamed = (_key(named["vendor"]), _key(named["product"]), raw[2])
+                key = alias.get(renamed) or (publisher_key(renamed[0]), renamed[1], renamed[2])
+        if key is None:
+            key = (publisher_key(raw[0]), raw[1], raw[2])
         groups.setdefault(key, []).append(soft)
     stored: dict[SoftwareKey, OrganizationSoftware] = {}
     twins: list[tuple[OrganizationSoftware, OrganizationSoftware]] = []
@@ -384,6 +401,7 @@ def fold_stored_records(
         group.sort(
             key=lambda s: (
                 s.origin != "manual",
+                s.product_key != key[1],
                 s.vendor_key != key[0],
                 not s.vendor_key,
                 getattr(s, "created_at", None) is None,
@@ -432,6 +450,40 @@ async def has_unfolded_publisher_record(db: AsyncSession, organization_id: uuid.
         .limit(1)
     )
     return vendorless.first() is not None
+
+
+#: A vendor key that is a certificate subject (``cn=microsoft corporation, o=...``), as PostgreSQL reads it.
+_CERTIFICATE_VENDOR_SQL = r"^\s*(cn|o|ou)\s*="
+
+
+async def has_certificate_publisher_record(db: AsyncSession, organization_id: uuid.UUID) -> bool:
+    """Whether an installation or synced software of *organization_id* has a certificate subject as vendor (#4148).
+
+    Intune reports a Store app's publisher as its signing certificate subject; a store built before
+    those were read as publishers rebuilds once, which renames the installations and merges the
+    records into the readable ones. Two bounded probes.
+    """
+    install = await db.execute(
+        select(OrganizationAssetSoftware.id)
+        .where(
+            OrganizationAssetSoftware.organization_id == organization_id,
+            OrganizationAssetSoftware.vendor_key.regexp_match(_CERTIFICATE_VENDOR_SQL),
+        )
+        .limit(1)
+    )
+    if install.first() is not None:
+        return True
+    soft = OrganizationSoftware
+    record = await db.execute(
+        select(soft.id)
+        .where(
+            soft.organization_id == organization_id,
+            soft.origin == "synced",
+            soft.vendor_key.regexp_match(_CERTIFICATE_VENDOR_SQL),
+        )
+        .limit(1)
+    )
+    return record.first() is not None
 
 
 async def sync_software(
@@ -504,6 +556,8 @@ async def sync_software(
     for key, soft in stored.items():
         if soft.origin != "manual" and soft.vendor_key != key[0][:200]:
             soft.vendor_key = key[0][:200]
+        if soft.origin != "manual" and soft.product_key != key[1][:200]:
+            soft.product_key = key[1][:200]
     _adopt_legacy_records(stored, rows)
     folded_types: dict[SoftwareKey, str] = {}
     for raw, declared in (types or {}).items():
