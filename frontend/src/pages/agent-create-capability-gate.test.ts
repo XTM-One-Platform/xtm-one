@@ -26,7 +26,7 @@ function sources(dir: string): string[] {
 
 describe("agent create actions follow agents.create", () => {
   const offering = sources(SRC)
-    .map((path) => ({ file: relative(SRC, path).replaceAll("\\", "/"), text: readFileSync(path, "utf8") }))
+    .map((path) => ({ file: relative(SRC, path).split("\\").join("/"), text: readFileSync(path, "utf8") }))
     .filter(({ file, text }) => text.includes('"/agents/new"') && !NOT_A_CREATE_ACTION.has(file));
 
   it("finds the surfaces it guards", () => {
