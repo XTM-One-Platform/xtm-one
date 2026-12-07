@@ -42,6 +42,9 @@ export function RoleDialog({ role, open, onOpenChange }: { role: Role | null; op
   const [form, setForm] = useState<RoleForm>(() => formOf(role));
   const [submitted, setSubmitted] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
+  // The role a first save created: a retry after its group assignment failed
+  // updates it instead of creating a second role of the same name.
+  const [created, setCreated] = useState<Role | null>(null);
   const locked = role?.builtin_key === "administrator";
   const saving = createRole.isPending || updateRole.isPending || setGroups.isPending;
   const nameError = submitted && !form.name.trim() ? t_i18n("Give the role a name.") : undefined;
@@ -62,8 +65,10 @@ export function RoleDialog({ role, open, onOpenChange }: { role: Role | null; op
     }
     const body = { name: form.name.trim(), description: form.description.trim() || null, capabilities: form.capabilities };
     try {
-      const saved = role ? await updateRole.mutateAsync({ id: role.id, ...body }) : await createRole.mutateAsync(body);
-      const before = [...(role?.group_ids ?? [])].sort().join(",");
+      const existing = role ?? created;
+      const saved = existing ? await updateRole.mutateAsync({ id: existing.id, ...body }) : await createRole.mutateAsync(body);
+      if (!existing) setCreated(saved);
+      const before = [...(existing?.group_ids ?? [])].sort().join(",");
       if ([...form.groupIds].sort().join(",") !== before) {
         await setGroups.mutateAsync({ id: saved.id, groupIds: form.groupIds });
       }

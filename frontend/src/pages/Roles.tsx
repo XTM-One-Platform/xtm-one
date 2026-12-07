@@ -157,7 +157,6 @@ export default function Roles() {
 
   return (
     <div className="space-y-6">
-      {ConfirmEl}
       <NavFamilyHeader
         to="/users-and-groups/roles"
         title="Roles"
@@ -171,6 +170,7 @@ export default function Roles() {
           </Button>
         }
       />
+      {ConfirmEl}
 
       <DataTable
         rows={roles}
