@@ -22,8 +22,8 @@ import { useFormatter } from "@/i18n";
 import {
   GATE_CARD_STATUS_LABEL,
   GATE_REASON_LABEL,
-  OPTION_FACT_LABEL,
   REMEDIATION_GATE,
+  freeTextAnswer,
   gateReason,
   latestGate,
   parseRemediationOption,
@@ -31,8 +31,10 @@ import {
   remediationOptionLines,
 } from "./case-gates";
 import { useHideEmptySection } from "./CaseSectionReason";
-import { GateDecisionAnchor, useGateDecisionItem } from "./CaseGateDecision";
+import { CaseGateApplyingNotice, GateDecisionAnchor, useCaseGateApplying, useGateDecisionItem } from "./CaseGateDecision";
 import { GateDecisionRecord, gateAnswererName, gateRecordOf } from "./GateDecisionRecord";
+import { recordGateAnswer } from "./gate-applying";
+import { RemediationOptionCards } from "./RemediationOptionCards";
 
 export function CaseRemediationDecision({
   caseId,
@@ -56,7 +58,14 @@ export function CaseRemediationDecision({
   // The decision item, by the record's own work item (#2464), the key only on an API that names none.
   const items = useGateDecisionItem(record, waiting, remediationDecisionKey(caseId));
   const item = items.item;
+  // The same post-answer status as every other gate of the case (#4126): driven by the case's runs.
+  const applying = useCaseGateApplying(record, waiting);
   const options = remediationOptionLines(history).map(parseRemediationOption);
+  // The option the decision chose, by the record (else the case event); a free-text answer chose none.
+  const decided = record ? record.status === "answered" || record.status === "passed_automatically" : gate?.to === "answered" || gate?.to === "passed_automatically";
+  const chosenRaw = record?.option?.key ?? (decided ? gate?.evidence : null) ?? null;
+  const chosenKey = chosenRaw && !freeTextAnswer(chosenRaw) ? chosenRaw : null;
+  const chosenLabel = chosenKey ? options.find((o) => o.key.toLowerCase() === chosenKey.toLowerCase())?.label ?? null : null;
   // Who answered: their directory name, else "a person", never the raw id.
   const who = gate?.to === "answered" ? ((gate.reason && personName?.(gate.reason)) || t_i18n("a person")) : null;
   const why = gate ? gateReason(gate.reason, gate.to) : null;
@@ -74,6 +83,8 @@ export function CaseRemediationDecision({
           <GateDecisionRecord
             record={record}
             byLabel={gateAnswererName(record, history, personName)}
+            optionLabel={chosenLabel}
+            applying={applying.phase}
             testId="ctem-case-remediation-record"
           />
         ) : !gate ? null : (
@@ -83,7 +94,13 @@ export function CaseRemediationDecision({
                 ? t_i18n("Decided by policy")
                 : t_i18n(GATE_CARD_STATUS_LABEL[gate.to as keyof typeof GATE_CARD_STATUS_LABEL])}
             </span>
-            {gate.evidence && <span>{t_i18n("Option {option}", { option: gate.evidence })}</span>}
+            {gate.evidence && (
+              <span>
+                {freeTextAnswer(gate.evidence)
+                  ? t_i18n("Answered in free text")
+                  : chosenLabel ?? t_i18n("Option {option}", { option: gate.evidence })}
+              </span>
+            )}
             {who && <span className="text-default-secondary">{t_i18n("by {name}", { name: who })}</span>}
             {why && (
               <span className="text-default-secondary" data-testid="ctem-case-remediation-why">
@@ -97,37 +114,29 @@ export function CaseRemediationDecision({
             )}
           </div>
         )}
-        {waiting && item && (
+        <CaseGateApplyingNotice workItemId={record?.work_item_id} applying={applying} testId="ctem-case-remediation" />
+        {waiting && !applying.applying && item && (
           <GateDecisionAnchor gate={REMEDIATION_GATE}>
             <WorkItemDecisionCard item={item} inCase canAnswer={mayAnswerCaseGate(item, user, Boolean(isAdmin))}
                 readOnlyNote={t_i18n("Only an administrator or a member of a group with View and decide can answer this decision.")}
                 onAnswered={items.refetch}
+                onAnswerSent={({ label }) => recordGateAnswer(item.id, label)}
               />
           </GateDecisionAnchor>
         )}
-        {waiting && !item && !items.isLoading && record?.decision_filed === false && (
+        {waiting && !applying.applying && !item && !items.isLoading && record?.decision_filed === false && (
           <p className="text-default-secondary" data-testid="ctem-case-remediation-not-filed">
             {t_i18n("No remediation decision was filed, so nobody can answer it yet. The fleet files it the next time it runs this case.")}
           </p>
         )}
-        {waiting && !item && !items.isLoading && record?.decision_filed !== false && (
+        {waiting && !applying.applying && !item && !items.isLoading && record?.decision_filed !== false && (
           <p className="text-default-secondary" data-testid="ctem-case-remediation-elsewhere">
             {t_i18n("A person decides it: the decision is in their Waiting for you list.")}
           </p>
         )}
-        {options.length > 0 && !item && (
-          <ul className="space-y-1 text-default-secondary" aria-label={t_i18n("Remediation options")}>
-            {options.map((option, index) => (
-              <li key={`${option.key}-${index}`} className="flex flex-wrap items-baseline gap-x-2">
-                <span className="text-default-primary">{option.key ? `${option.key}. ${option.label}` : option.label}</span>
-                {option.facts.map((fact) => (
-                  <span key={fact.kind}>
-                    {t_i18n("{label}: {value}", { label: t_i18n(OPTION_FACT_LABEL[fact.kind]), value: fact.value })}
-                  </span>
-                ))}
-              </li>
-            ))}
-          </ul>
+        {/* While a person can answer, the decision card lists the options; otherwise they read as cards, the chosen one marked. */}
+        {options.length > 0 && !(waiting && item && !applying.applying) && (
+          <RemediationOptionCards options={options} chosenKey={chosenKey} decided={decided} />
         )}
       </CardContent>
     </Card>

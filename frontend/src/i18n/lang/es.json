@@ -23658,5 +23658,10 @@
   "Create knowledge bases.": "Crear bases de conocimiento.",
   "Share an object with a group or with people.": "Compartir un objeto con un grupo o con personas.",
   "Chat with the agents shared with them.": "Chatear con los agentes compartidos con ellos.",
-  "Create personal API keys.": "Crear claves de API personales."
+  "Create personal API keys.": "Crear claves de API personales.",
+  "Not priced": "Sin cuantificar",
+  "Before applying": "Antes de aplicar",
+  "Applies beyond this case": "Se aplica más allá de este caso",
+  "Not undone by reopening the case": "No se deshace al reabrir el caso",
+  "Answered in free text": "Respondida en texto libre"
 }

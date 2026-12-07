@@ -23658,5 +23658,10 @@
   "Create knowledge bases.": "Create knowledge bases.",
   "Share an object with a group or with people.": "Share an object with a group or with people.",
   "Chat with the agents shared with them.": "Chat with the agents shared with them.",
-  "Create personal API keys.": "Create personal API keys."
+  "Create personal API keys.": "Create personal API keys.",
+  "Not priced": "Not priced",
+  "Before applying": "Before applying",
+  "Applies beyond this case": "Applies beyond this case",
+  "Not undone by reopening the case": "Not undone by reopening the case",
+  "Answered in free text": "Answered in free text"
 }
