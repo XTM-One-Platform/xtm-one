@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
 import { useToast } from "@/components/ui/toast";
+import { Tip } from "@/components/ui/tooltip";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { NavFamilyHeader } from "@/components/layout/NavFamilyHeader";
 import { RoleDialog } from "@/components/groups/RoleDialog";
@@ -107,7 +108,9 @@ export default function Roles() {
       cell: (r) => <TruncatedText text={groupsText(r) || "-"} className="max-w-[20rem] text-default-secondary" />,
       sortValue: (r) => r.group_ids.length,
       csv: (r) => groupsText(r),
-      hideBelow: "xl",
+      // Hidden under a 56rem table (1080 px screens), brought back from Columns: with group
+      // names the four columns needed 896 to 1008 px of an 850 px card (UX round 1 B2 on #4105).
+      hideBelow: "4xl",
       hideable: true,
     },
     {
@@ -115,16 +118,35 @@ export default function Roles() {
       header: "Actions",
       align: "right",
       cell: (r) => (
+        // Two 32 px icon buttons with their tooltip: the text buttons took 230 px in es at
+        // 1080 and pushed the table past its card (UX round 1 B2 on #4105).
         <span className="flex justify-end gap-1">
           {!r.platform_default && (
-            <Button variant="ghost" size="sm" onClick={() => makeDefault(r)} disabled={setDefault.isPending}>
-              {t_i18n("Make default")}
-            </Button>
+            <Tip content={t_i18n("Make default")} wrap="auto">
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-8 w-8"
+                aria-label={t_i18n("Make default")}
+                onClick={() => makeDefault(r)}
+                disabled={setDefault.isPending}
+              >
+                <Icon name="star" size={16} aria-hidden />
+              </Button>
+            </Tip>
           )}
           {!r.builtin_key && !r.platform_default && (
-            <Button variant="ghost" size="sm" className="text-feedback-error-primary hover:text-feedback-error-primary" onClick={() => void remove(r)}>
-              {t_i18n("Delete")}
-            </Button>
+            <Tip content={t_i18n("Delete")}>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-8 w-8 text-feedback-error-primary hover:text-feedback-error-primary"
+                aria-label={t_i18n("Delete")}
+                onClick={() => void remove(r)}
+              >
+                <Icon name="trash-2" size={16} aria-hidden />
+              </Button>
+            </Tip>
           )}
         </span>
       ),
