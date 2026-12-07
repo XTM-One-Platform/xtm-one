@@ -30,6 +30,7 @@ def _rows(attempts: int, count: int = 1) -> list[Any]:
             payload={},
             verified=True,
             attempts=attempts,
+            created_at=i,
         )
         for i in range(count)
     ]
@@ -113,3 +114,41 @@ async def test_one_drain_pass_shares_the_gate_reads(monkeypatch: pytest.MonkeyPa
     await inbox.drain_within(1.0)
     assert shared and shared[0] is not None
     assert gate_store._SHARED_READS.get() is None
+
+
+@pytest.mark.asyncio
+async def test_a_retried_older_update_never_wins_over_a_newer_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#4159 review: rows selected by attempts first are recorded oldest first, so coalesce keeps the newest."""
+    data = {"id": "indicator--1"}
+    older = SimpleNamespace(
+        id="old",
+        provider="opencti",
+        integration_id="i",
+        event_key="update",
+        payload={"data": data},
+        verified=True,
+        attempts=3,
+        created_at=1,
+    )
+    newer = SimpleNamespace(
+        id="new",
+        provider="opencti",
+        integration_id="i",
+        event_key="update",
+        payload={"data": data},
+        verified=True,
+        attempts=0,
+        created_at=2,
+    )
+    recorded: list[Any] = []
+
+    async def record(_provider: str, _integration_id: str, _event_key: str, payload: Any, **_k: Any) -> bool:
+        recorded.append(payload)
+        return True
+
+    # The SELECT orders by attempts first: the newer row (0 attempts) comes back before the older (3).
+    seen = _patch(monkeypatch, [newer, older], record)
+    counts = await inbox.drain(2)
+    assert counts["coalesced"] == 1 and counts["recorded"] == 1
+    assert seen["deleted"][0] == "old"
+    assert recorded == [newer.payload]

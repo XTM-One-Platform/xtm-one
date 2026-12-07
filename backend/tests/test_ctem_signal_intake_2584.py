@@ -214,7 +214,14 @@ async def test_a_batch_stops_at_its_deadline_row_by_row_and_leaves_the_rest(monk
 
     rows = [
         SimpleNamespace(
-            id=i, provider="openaev", integration_id="i", event_key="update", payload={}, verified=True, attempts=0
+            id=i,
+            provider="openaev",
+            integration_id="i",
+            event_key="update",
+            payload={},
+            verified=True,
+            attempts=0,
+            created_at=i,
         )
         for i in range(200)
     ]
@@ -252,7 +259,14 @@ async def test_a_drain_without_deadline_records_the_whole_batch(monkeypatch: Any
 
     rows = [
         SimpleNamespace(
-            id=i, provider="openaev", integration_id="i", event_key="update", payload={}, verified=True, attempts=0
+            id=i,
+            provider="openaev",
+            integration_id="i",
+            event_key="update",
+            payload={},
+            verified=True,
+            attempts=0,
+            created_at=i,
         )
         for i in range(5)
     ]

@@ -303,6 +303,7 @@ async def test_a_slow_recorder_is_left_for_a_retry_within_its_timeout(
             payload={},
             verified=True,
             attempts=attempts,
+            created_at=i,
         )
         for i in range(2)
     ]

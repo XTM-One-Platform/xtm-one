@@ -168,7 +168,10 @@ def coalesce(batch: list[tuple[Any, ...]]) -> tuple[list[tuple[Any, ...]], list[
 
 
 async def drain(limit: int = DRAIN_BATCH, *, deadline: float | None = None) -> dict[str, int]:
-    """Record up to *limit* waiting deliveries, oldest first; the counts recorded, retried and dropped.
+    """Record up to *limit* waiting deliveries; the counts recorded, retried and dropped.
+
+    The rows are selected by the fewest attempts, then the oldest (#4152), and recorded oldest
+    first, so :func:`coalesce` always keeps the latest update of an object.
 
     Rows are read with ``SKIP LOCKED`` so two pods never record one delivery twice, and
     each row is deleted in its own short transaction once recorded: no connection is
@@ -201,6 +204,9 @@ async def drain(limit: int = DRAIN_BATCH, *, deadline: float | None = None) -> d
         )
         if not rows:
             return counts
+        # #4159 review: only the selection reads the attempts first; the batch is put back oldest
+        # first, as coalesce() keeps the last delivery of an object and folds the earlier ones.
+        rows = sorted(rows, key=lambda row: row.created_at)
         ids = [row.id for row in rows]
         batch = [
             (row.id, row.provider, row.integration_id, row.event_key, row.payload, row.verified, row.attempts)
