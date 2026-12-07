@@ -2850,6 +2850,12 @@ function outputTime(source, now) {
 // second, so a reading past it is a video on its way to its time, never the time the screen shows.
 const CLOCK_SLACK_S = 0.5;
 
+// Whether the page still holds a video built into a scene: in the page, with a source. One taken out (`release`) loads
+// nothing any more, so the load gate and the picture hold never wait on it.
+function shownVideo(video) {
+  return video.isConnected && !!video.getAttribute('src');
+}
+
 // Whether a video holds its seconds `from` to `to` (a few hundredths of slack): buffered, or able to play through.
 function buffers(video, from, to) {
   if (to - from <= 0.15) return true;
@@ -3310,6 +3316,9 @@ window.__xtm = {
         if (!(source.scene || source.insert) || !source.active || source.covers.length) continue;
         // A lost video is reported (`onSourceLost`), never waited on: it would hold the clock for good.
         if (source.video.error) continue;
+        // Nor one the page no longer holds (`release`: its source taken away, readyState 0 and no error): it never
+        // loads again, and held the clock for good at a scene boundary of film 83ecc30d (#3507 reopen).
+        if (!shownVideo(source.video)) continue;
         if (source.video.seeking || source.video.readyState < 3) return true;
       }
     }
@@ -3327,6 +3336,8 @@ window.__xtm = {
       const b = S.built.get(i);
       if (!b) continue;
       for (const source of b.sources) {
+        // A video the page no longer holds never loads again: never waited on (`pictureWaits`).
+        if (!shownVideo(source.video)) continue;
         // An insert (`readAhead`) holds its first frames, up to PRIME_S, before the clock reaches its scene.
         if (source.insert) {
           if (!source.active && !buffers(source.video, source.first, source.first + Math.min(PRIME_S, to - from))) return false;

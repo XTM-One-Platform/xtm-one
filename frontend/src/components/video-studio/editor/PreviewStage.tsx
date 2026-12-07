@@ -119,6 +119,13 @@ const CUE_RETRY_MS = 2000;
  * again (#3507: a take that never got its data held the clock at a scene boundary until Play was pressed again).
  */
 export const PICTURE_HOLD_MAX_MS = 3000;
+/**
+ * How long a started playback may stand still, whatever holds it (the load gate, a picture hold, rebuffers in a row),
+ * before it plays on: the clock runs, and the gate stops it again only once every source has held its range. A hold
+ * on a source nothing loads any more never ends by itself (#3507 reopen, film 83ecc30d: Buffering for good at 2:28.1
+ * with every video of the page loaded and nothing in flight); a stand is a stall, never a dead end.
+ */
+export const STAND_MAX_MS = 10000;
 
 /** What the compositor page installs (`compositor_page.PAGE_JS`). */
 interface Compositor {
@@ -522,6 +529,13 @@ export function PreviewStage({
     // moves again, whatever the gate reads in between (its range is loaded, so the gate alone would clear it).
     let rebuffering = false;
     let repaintedAt = -Infinity;
+    // Since when the started playback stands still (null: it moves), across the gate's waits and the picture's holds.
+    let standingSince: number | null = null;
+    // Played on past a stand, until then (wall clock): neither the gate nor the picture holds the clock, unless every
+    // source holds again first. Bounded, so a link slower than the film stalls again rather than playing ahead of it.
+    let playingOnUntil = -Infinity;
+    // The playhead has moved since Play: the start buffer is waited for as long as it takes, a stand after it is not.
+    let started = false;
     const voices = voiceRefs.current;
     // The bed is the render's (its length, its fades): only its ducking is applied here, from the same envelope.
     const level = (t: number) => {
@@ -635,12 +649,32 @@ export function PreviewStage({
       for (const voice of voices.values()) voice.pause();
     };
     const at = (now: number) => from + ((now - startedAt) / 1000) * rate;
+    // A stand past STAND_MAX_MS: the clock runs from where it stands, said in the console with what held it.
+    const playOn = (now: number) => {
+      const ahead = START_AHEAD_S * Math.max(1, rate);
+      const picture = compositor.holds ? !compositor.holds(from, ahead) : false;
+      const held = picture ? "the picture's footage" : compositor.pictureWaits?.() ? "a video on screen" : "a narration or the soundtrack";
+      console.warn(
+        `The preview stood ${Math.round(now - (standingSince ?? now))} ms at ${from.toFixed(2)} s on ${held}: playing on.`,
+      );
+      standingSince = null;
+      heldSince = null;
+      rebuffering = false;
+      playingOnUntil = now + STAND_MAX_MS;
+      running = true;
+      startedAt = now;
+      expected = from;
+      compositor.setPlaying(true);
+      syncSounds(from);
+    };
     let frame = 0;
     const tick = (now: number) => {
       if (Math.abs(playhead.get() - expected) > 0.05) {
         // A seek: the gate reads the new place at once, and a bed that failed is tried again at once.
         retryBedRef.current();
         rebuffering = false;
+        standingSince = null;
+        playingOnUntil = -Infinity;
         from = playhead.get();
         startedAt = now;
         expected = from;
@@ -650,7 +684,9 @@ export function PreviewStage({
         gatedAt = now;
         const t = running ? at(now) : from;
         const lack = lacking(t, (running ? STARVED_AHEAD_S : START_AHEAD_S) * Math.max(1, rate));
-        if (running && lack) {
+        // Every source holds again: the gate and the picture govern the clock again.
+        if (!lack && !compositor.pictureWaits?.()) playingOnUntil = -Infinity;
+        if (running && lack && now >= playingOnUntil) {
           // Starved: the clock stops where it is, everything with it, until the gate holds START_AHEAD_S again.
           running = false;
           from = t;
@@ -664,9 +700,13 @@ export function PreviewStage({
           syncSounds(from);
         }
         if (!running && lack) {
-          cueSounds(from);
-          // The picture's video is sent to the playhead again too: a stand with nothing asked would never end.
-          repaintRef.current?.();
+          if (started) standingSince ??= now;
+          if (standingSince !== null && now - standingSince >= STAND_MAX_MS) playOn(now);
+          else {
+            cueSounds(from);
+            // The picture's video is sent to the playhead again too: a stand with nothing asked would never end.
+            repaintRef.current?.();
+          }
         }
         // A new bed loaded beside the one playing is sent where the playhead is, and takes over once it holds there.
         const incoming = pendingBed();
@@ -708,7 +748,14 @@ export function PreviewStage({
       }
       // A video on screen that cannot show its frame yet holds the clock and the sounds where they are: the
       // picture is never left behind them. It goes on by itself; this is no stop of the gate.
-      if (compositor.pictureWaits?.()) {
+      if (now >= playingOnUntil && compositor.pictureWaits?.()) {
+        if (started) standingSince ??= now;
+        if (standingSince !== null && now - standingSince >= STAND_MAX_MS) {
+          from = playhead.get();
+          playOn(now);
+          frame = requestAnimationFrame(tick);
+          return;
+        }
         from = playhead.get();
         startedAt = now;
         expected = from;
@@ -737,6 +784,8 @@ export function PreviewStage({
         return;
       }
       heldSince = null;
+      standingSince = null;
+      started = true;
       // The picture shows its frame and the playhead moves again: the rebuffer is over, the next gate tick clears it.
       rebuffering = false;
       // While a video plays, the picture is the clock: the playhead reads its time, so a picture that loads or
