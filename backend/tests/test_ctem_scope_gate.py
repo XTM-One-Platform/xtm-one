@@ -7,6 +7,7 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import date
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -42,7 +43,13 @@ def _profile(**policy) -> oc.OrganizationProfile:
     )
 
 
-def _facts(path="new_exposure", lens="outside", kind="asset", ref="https://SHOP.example.com:443/login", **evidence):
+def _facts(
+    path: str = "new_exposure",
+    lens: str = "outside",
+    kind: str = "asset",
+    ref: str = "https://SHOP.example.com:443/login",
+    **evidence: Any,
+) -> gate.SignalFacts:
     return gate.SignalFacts(
         trigger_path=path, lens=lens, subject_kind=kind, subject_ref=ref, source_provider="manual", evidence=evidence
     )
@@ -247,7 +254,7 @@ def test_cve_thresholds_route_to_the_watchlist_and_kev_passes_them():
     assert kev.outcome == "case" and kev.record["policy_checks"][0]["rule"] == "kev_always_in"
 
 
-def _cve(**evidence):
+def _cve(**evidence: Any) -> gate.SignalFacts:
     return _facts(
         path="new_vulnerability", lens="world", kind="vulnerability", ref="CVE-2026-21762", software="nginx", **evidence
     )
@@ -302,7 +309,10 @@ def test_2631_no_score_anywhere_is_held_for_validation_never_a_silent_pass():
 def test_2631_no_minimum_set_reads_nothing_and_holds_nothing():
     assert oc.PrioritizationPolicy().missing_score == "hold"
     assert gate.decide(_profile(), _cve(), today=TODAY).outcome == "case"
-    assert store._needs_scores(_profile(), _cve()) == []
+    # #4125: the default severity floor weighs KEV and CVSS on a vulnerability, so they are read.
+    assert store._needs_scores(_profile(), _cve()) == ["CVE-2026-21762"]
+    unweighed = _profile(vulnerability_severity_min="", dev_dependency="case")
+    assert store._needs_scores(unweighed, _cve()) == []
     assert store._needs_scores(_profile(cvss_min=7.0), _cve(cvss=8.8, epss=0.3)) == []
     assert store._needs_scores(_profile(cvss_min=7.0), _cve()) == ["CVE-2026-21762"]
 

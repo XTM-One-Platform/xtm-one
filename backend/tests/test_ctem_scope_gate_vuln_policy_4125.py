@@ -11,7 +11,9 @@ a case, whatever the asset's link basis.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date
+from typing import Any
 
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store
@@ -32,7 +34,7 @@ def _profile(**policy) -> oc.OrganizationProfile:
     )
 
 
-def _alert(path="code_flaw", **evidence):
+def _alert(path: str = "code_flaw", **evidence: Any) -> gate.SignalFacts:
     base = {"assets": ["991"], "affected_package": "minimatch", "event": "dependabot_alert.created"}
     return gate.SignalFacts(
         trigger_path=path,
@@ -201,3 +203,40 @@ def test_the_twelve_dependabot_shapes_of_7_dec_2026_regate_per_policy():
     for (severity, scope), code in shapes.items():
         decision = gate.decide(_profile(), _alert(severity=severity, scope=scope), today=TODAY)
         assert decision.record["reason_code"] == code, (severity, scope)
+
+
+def test_the_default_policy_reads_kev_and_cvss_for_a_dependabot_alert_without_a_score_minimum() -> None:
+    """Review of #4127: no ``cvss_min`` nor ``epss_min``, the floor and the scope check still need KEV."""
+    facts = _alert(severity="medium", scope="runtime", cve_id="CVE-2026-141514")
+    assert store._needs_scores(_profile(), facts) == ["CVE-2026-141514"]
+    assert store._needs_scores(_profile(vulnerability_severity_min=""), facts) == ["CVE-2026-141514"]
+
+
+def test_no_score_is_read_when_nothing_weighs_it() -> None:
+    facts = _alert(severity="medium", scope="runtime", cve_id="CVE-2026-141514")
+    off = _profile(vulnerability_severity_min="", dev_dependency="case")
+    assert store._needs_scores(off, facts) == []
+    exposure = gate.SignalFacts(
+        trigger_path="new_exposure",
+        lens="outside",
+        subject_kind="asset",
+        subject_ref="CVE-2026-141514",
+        source_provider="manual",
+        evidence={"assets": ["991"]},
+    )
+    assert store._needs_scores(_profile(), exposure) == []
+
+
+def test_a_kev_read_from_opencti_lifts_a_medium_or_dev_alert_into_a_case() -> None:
+    for scope in ("runtime", "development"):
+        facts = _alert(severity="medium", scope=scope, cve_id="CVE-2026-141514")
+        assert gate.decide(_profile(), facts, today=TODAY).outcome == "watchlist"
+        scored = replace(facts, cve_kev=True)
+        assert gate.decide(_profile(), scored, today=TODAY).outcome == "case", scope
+
+
+def test_a_cvss_read_from_opencti_sets_the_band_when_the_alert_names_no_severity() -> None:
+    facts = _alert(scope="runtime", cve_id="CVE-2026-141514")
+    decision = gate.decide(_profile(), replace(facts, cve_cvss=4.3), today=TODAY)
+    assert decision.record["reason_code"] == "below_severity_floor"
+    assert gate.decide(_profile(), replace(facts, cve_cvss=8.1), today=TODAY).outcome == "case"
