@@ -30,7 +30,7 @@ import logging
 import re
 import uuid
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import case, select
@@ -125,6 +125,9 @@ class LiveVersion:
     version: str
     last_seen_at: datetime
     instance: str | None = None
+    #: When a newer build replaced this one on a version-keyed entry (no ``instance_id``):
+    #: kept inside the window only to tell a flip (it is seen again) from an upgrade.
+    superseded_at: datetime | None = None
 
     @property
     def commit(self) -> str | None:
@@ -166,14 +169,27 @@ def _entries(stored: object, now: datetime) -> dict[str, LiveVersion]:
         if not version or seen is None or now - seen > LIVE_VERSION_WINDOW:
             continue
         instance = entry.get("instance")
-        live[key] = LiveVersion(version, seen, instance if isinstance(instance, str) and instance else None)
+        live[key] = LiveVersion(
+            version,
+            seen,
+            instance if isinstance(instance, str) and instance else None,
+            _seen(entry.get("superseded_at")),
+        )
     return live
 
 
-def live_versions(stored: object, now: datetime | None = None) -> list[LiveVersion]:
-    """The builds live at *now*, one per version (the latest sighting), newest first."""
+def live_versions(
+    stored: object, now: datetime | None = None, *, include_superseded: bool = False
+) -> list[LiveVersion]:
+    """The builds live at *now*, one per version (the latest sighting), newest first.
+
+    A superseded version-keyed entry is not live: a build replaced by a newer one is
+    live again only once it is seen again after it.
+    """
     by_version: dict[str, LiveVersion] = {}
     for entry in _entries(stored, now or datetime.now(UTC)).values():
+        if entry.superseded_at is not None and not include_superseded:
+            continue
         kept = by_version.get(entry.version)
         if kept is None or entry.last_seen_at > kept.last_seen_at:
             by_version[entry.version] = entry
@@ -181,9 +197,14 @@ def live_versions(stored: object, now: datetime | None = None) -> list[LiveVersi
 
 
 def version_live(stored: object, version: str | None, now: datetime | None = None) -> bool:
-    """Whether *version* was heartbeated inside the window, by any process of the module."""
+    """Whether *version* was heartbeated inside the window, by any process of the module.
+
+    A superseded build counts: without instance ids, the first heartbeat of an older
+    build seen again inside the window cannot be told from a second process still on
+    it, so it is compared as a flip (see :func:`compared_version`).
+    """
     wanted = _clean(version)
-    return bool(wanted) and any(e.version == wanted for e in live_versions(stored, now))
+    return bool(wanted) and any(e.version == wanted for e in live_versions(stored, now, include_superseded=True))
 
 
 def record_live_version(
@@ -192,13 +213,24 @@ def record_live_version(
     """The map to store after a heartbeat reporting *version*: a new dict, stale senders pruned.
 
     Keyed by the sender's *instance* id when the module sends one (a restarted process
-    replaces its own entry at once), else by the version (one entry per build).
+    replaces its own entry at once), else by the version (one entry per build). Without
+    an instance id, a version not seen inside the window is an upgrade: the other
+    version-keyed builds are marked superseded, so a single process moving from A to B
+    is not mixed. A superseded build seen again after the newer one is live again: two
+    processes alternating, which is what mixed means without instance ids.
     """
     live = _entries(stored, now)
     shown = _clean(version)
     sender = instance.strip()[:_MAX_SENDER] if isinstance(instance, str) and instance.strip() else None
     if shown:
         key = f"instance:{sender}" if sender else f"version:{shown}"
+        if not sender and key not in live:
+            live = {
+                other: replace(entry, superseded_at=entry.superseded_at or _aware(now))
+                if other.startswith("version:")
+                else entry
+                for other, entry in live.items()
+            }
         live[key] = LiveVersion(shown, _aware(now), sender)
     newest = sorted(live.items(), key=lambda item: item[1].last_seen_at, reverse=True)[:_MAX_LIVE_SENDERS]
     return {
@@ -206,6 +238,7 @@ def record_live_version(
             "version": entry.version,
             "last_seen_at": entry.last_seen_at.isoformat(),
             **({"instance": entry.instance} if entry.instance else {}),
+            **({"superseded_at": entry.superseded_at.isoformat()} if entry.superseded_at else {}),
         }
         for key, entry in newest
     }
@@ -216,7 +249,10 @@ def compared_version(stored: object, previous: str | None, version: str | None, 
 
     *previous* (the last heartbeat's) unless *version* is already live from another
     process of the module: then the heartbeat is a flip between two running builds,
-    not an upgrade, and is compared with itself (no change).
+    not an upgrade, and is compared with itself (no change). Known limit without an
+    ``instance_id``: a rollback to a build seen inside the window reads as a flip (no
+    restart, no ``integration.version.changed``) and the module reads mixed until the
+    newer build ages out of the window; a module that sends ``instance_id`` has neither.
     """
     if previous is not None and _clean(previous) != _clean(version) and version_live(stored, version, now):
         return version

@@ -78,6 +78,26 @@ def test_a_build_gone_past_the_window_drops_out() -> None:
     assert compared_version(stored, B, A, now) == B
 
 
+def test_a_single_process_upgrade_without_instance_id_is_not_mixed() -> None:
+    stored = record_live_version(None, A, T0)
+    stored = record_live_version(stored, B, T0 + BEAT)
+    now = T0 + BEAT
+    assert [entry.version for entry in live_versions(stored, now)] == [B]
+    assert compared_version(record_live_version(None, A, T0), A, B, now) == A
+    registered = RegisteredVersion("opencti", B, "active", T0, now, tuple(live_versions(stored, now)))
+    assert not registered.mixed
+    assert "Mixed builds" not in version_answer("OpenCTI", "v", B, registered)
+
+
+def test_a_superseded_build_seen_again_is_mixed() -> None:
+    stored = record_live_version(None, A, T0)
+    stored = record_live_version(stored, B, T0 + BEAT)
+    now = T0 + 2 * BEAT
+    assert compared_version(stored, B, A, now) == A
+    stored = record_live_version(stored, A, now)
+    assert {entry.version for entry in live_versions(stored, now)} == {A, B}
+
+
 def test_inside_the_window_edge() -> None:
     stored = record_live_version(None, A, T0)
     assert version_live(stored, A, T0 + LIVE_VERSION_WINDOW)

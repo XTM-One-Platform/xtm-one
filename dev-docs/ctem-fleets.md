@@ -67,7 +67,12 @@ optional `instance_id` the heartbeat sends, else by the version, pruned past
 (version, commit, instance, `last_seen_at`) and `mixed`, the version tools say
 "Mixed builds" with both, and a heartbeat whose version another process
 already reports live is a flip: it raises no `integration.version.changed`
-and stamps no restart (#4164).
+and stamps no restart (#4164). Without `instance_id`, a version not seen inside
+the window is an upgrade: the older version-keyed builds are marked
+`superseded_at` and leave `versions_live`, so a single-process upgrade is not
+mixed; a superseded build heartbeated again is live again (mixed). Known limit
+without `instance_id`: a rollback to a build seen inside the window reads as a
+flip and as mixed until the newer build ages out; `instance_id` removes it.
 The OpenCTI integration exposes notifier and trigger management
 (`manage_opencti_trigger`, `manage_opencti_notifier`) that S2 builds on; per
 the program brief, the OpenCTI integration event is a create / update / delete
