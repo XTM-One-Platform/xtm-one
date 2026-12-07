@@ -41,6 +41,7 @@ def _user(*, active: bool = True, title: str | None = "CISO") -> SimpleNamespace
         role="admin",
         is_active=active,
         hashed_password=None,
+        sso_provider=None,
         password_changed_at=None,
     )
 

@@ -24,6 +24,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 from sqlalchemy import inspect, select
@@ -169,15 +170,33 @@ async def _licensed(db: AsyncSession) -> bool:
         return True
 
 
+def signs_in_through_idp_only(user: User) -> bool:
+    """Whether *user* signs in only through an identity provider while one is
+    offered: an SSO account with no password, or one whose password was given
+    while the platform was unlicensed."""
+    return bool(user.sso_provider) and (not user.hashed_password or user.password_set_unlicensed_at is not None)
+
+
 async def password_is_idp_managed(db: AsyncSession, user: User) -> bool:
-    """Whether *user* signs in through an identity provider only, so no password is set or reset for them.
+    """Whether *user* signs in through an identity provider only: no password is
+    set, reset or accepted for them.
 
     Without a licence no provider is offered: such an account may then be given
-    a password, otherwise nothing would let its owner back in.
+    a password, otherwise nothing would let its owner back in. That password is
+    marked (:func:`note_password_set`) and refused again once licensed, so it
+    never outlives the unlicensed period.
     """
-    if not user.sso_provider or user.hashed_password:
+    if not signs_in_through_idp_only(user):
         return False
     return await _licensed(db)
+
+
+def note_password_set(user: User) -> None:
+    """Call before writing a password on *user*: a password given to an account
+    that signs in only through an identity provider (only possible unlicensed)
+    is marked, and stops working when the licence is back."""
+    if user.sso_provider and not user.hashed_password:
+        user.password_set_unlicensed_at = datetime.now(UTC)
 
 
 async def row_in_force(db: AsyncSession, row: SSOConfig) -> SSOConfig | SimpleNamespace:

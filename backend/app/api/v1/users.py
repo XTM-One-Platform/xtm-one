@@ -33,7 +33,7 @@ from app.api.v1.schemas.column_limits import column_length_validator
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.security import create_access_token, hash_password_async
-from app.core.sso_helpers import password_is_idp_managed
+from app.core.sso_helpers import note_password_set, password_is_idp_managed
 from app.core.utils import safe_uuid
 from app.integrations.granted_scopes import missing_scopes
 from app.models.agent import Agent
@@ -1673,6 +1673,7 @@ async def set_user_password(
         )
 
     validate_password(body.new_password)
+    note_password_set(user)
     user.hashed_password = await hash_password_async(body.new_password)
     user.password_changed_at = datetime.now(UTC)
     await db.flush()

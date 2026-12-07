@@ -31,7 +31,7 @@ from app.core.security import (
     verify_password_async,
 )
 from app.core.sessions import WebSession, record_activity
-from app.core.sso_helpers import password_is_idp_managed
+from app.core.sso_helpers import note_password_set, password_is_idp_managed, signs_in_through_idp_only
 from app.core.utils import format_exception_message
 from app.models.user import User
 from app.services import ctem_access, token_store
@@ -930,7 +930,7 @@ async def forgot_password(
     )
     user = result.scalar_one_or_none()
     if user is not None and user.is_active:
-        sso_only = bool(user.sso_provider) and not user.hashed_password
+        sso_only = signs_in_through_idp_only(user)
         background.add_task(_dispatch_password_reset, user.id, user.email, sso_only=sso_only)
 
     return {
@@ -1011,6 +1011,7 @@ async def reset_password(
             detail="This account uses SSO for authentication. Password reset is not available — please sign in via your identity provider.",
         )
 
+    note_password_set(user)
     user.hashed_password = await hash_password_async(body.new_password)
     user.password_changed_at = datetime.now(UTC)
     await db.flush()
@@ -1079,6 +1080,9 @@ async def login(
         not user
         or not user.hashed_password
         or not await verify_password_async(body.password, user.hashed_password)
+        # A password the account was given while unlicensed, refused once
+        # licensed: it signs in through its identity provider, as before.
+        or await password_is_idp_managed(db, user)
     ):
         raise HTTPException(status_code=401, detail="Invalid credentials")
     if not user.is_active:

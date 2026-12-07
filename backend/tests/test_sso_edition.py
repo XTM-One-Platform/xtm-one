@@ -138,13 +138,81 @@ async def test_without_a_licence_a_configuration_already_on_can_still_be_saved(m
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("licensed", "provider", "password", "managed"),
-    [(True, "saml", None, True), (False, "saml", None, False), (True, "saml", "hash", False), (True, None, None, False)],
+    ("licensed", "provider", "password", "marked", "managed"),
+    [
+        (True, "saml", None, False, True),
+        (False, "saml", None, False, False),
+        (True, "saml", "hash", False, False),
+        (True, None, None, False, False),
+        # A password given while unlicensed: refused again once licensed.
+        (True, "saml", "hash", True, True),
+        (False, "saml", "hash", True, False),
+        (True, None, "hash", True, False),
+    ],
+    ids=["sso-only", "sso-only-unlicensed", "hybrid", "local", "marked", "marked-unlicensed", "marked-no-provider"],
 )
-async def test_an_sso_only_account_may_be_given_a_password_without_a_licence(monkeypatch, licensed, provider, password, managed):
+async def test_an_sso_only_account_may_be_given_a_password_without_a_licence(
+    monkeypatch, licensed, provider, password, marked, managed
+):
+    from datetime import UTC, datetime
+
     _licence(monkeypatch, licensed)
-    user = SimpleNamespace(sso_provider=provider, hashed_password=password)
+    user = SimpleNamespace(
+        sso_provider=provider, hashed_password=password, password_set_unlicensed_at=datetime.now(UTC) if marked else None
+    )
     assert await sso_helpers.password_is_idp_managed(object(), user) is managed  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("provider", "password", "marked"),
+    [("saml", None, True), ("saml", "hash", False), (None, None, False)],
+    ids=["sso-only", "hybrid", "local"],
+)
+def test_only_a_password_given_to_an_sso_only_account_is_marked(provider, password, marked):
+    user = SimpleNamespace(sso_provider=provider, hashed_password=password, password_set_unlicensed_at=None)
+    sso_helpers.note_password_set(user)  # type: ignore[arg-type]
+    assert (user.password_set_unlicensed_at is not None) is marked
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("licensed", [True, False])
+async def test_a_password_given_without_a_licence_signs_in_only_while_unlicensed(monkeypatch, licensed):
+    from datetime import UTC, datetime
+    from unittest.mock import AsyncMock
+
+    _licence(monkeypatch, licensed)
+    user = SimpleNamespace(
+        sso_provider="saml", hashed_password="hash", password_set_unlicensed_at=datetime.now(UTC), is_active=True
+    )
+
+    class _PastTheCheckError(Exception):
+        pass
+
+    def _past(_user):
+        raise _PastTheCheckError
+
+    monkeypatch.setattr(auth, "enforce_rate_limit", AsyncMock())
+    monkeypatch.setattr(sso_helpers, "get_sso_config", AsyncMock(return_value=SimpleNamespace(local_auth_enabled=True)))
+    monkeypatch.setattr(auth, "verify_password_async", AsyncMock(return_value=True))
+    monkeypatch.setattr("app.services.mfa.challenge_required", _past)
+
+    attempt = auth.login(auth.LoginRequest(email="a@example.com", password="pw"), request=None, db=_Db(user))  # type: ignore[arg-type]
+    if licensed:
+        with pytest.raises(HTTPException) as refused:
+            await attempt
+        assert refused.value.status_code == 401
+        return
+    with pytest.raises(_PastTheCheckError):
+        await attempt
+
+
+def test_every_password_sign_in_refuses_a_password_the_identity_provider_manages():
+    """auth.login and the MCP authorize page: the two places a password signs in."""
+    root = Path(auth.__file__).parent
+    for name in ("auth.py", "mcp_oauth.py"):
+        source = (root / name).read_text()
+        assert "verify_password_async(" in source
+        assert "await password_is_idp_managed(db, user)" in source, name
 
 
 @pytest.mark.asyncio
@@ -249,7 +317,14 @@ async def test_forgot_password_answers_alike_however_the_account_signs_in(monkey
 
     monkeypatch.setattr("app.api.v1.platform.is_agentic_ai_licensed", _unread)
     monkeypatch.setattr(auth, "enforce_rate_limit", _no_rate_limit)
-    user = SimpleNamespace(id="u1", email="a@example.com", is_active=True, sso_provider=provider, hashed_password=password)
+    user = SimpleNamespace(
+        id="u1",
+        email="a@example.com",
+        is_active=True,
+        sso_provider=provider,
+        hashed_password=password,
+        password_set_unlicensed_at=None,
+    )
     tasks: list[tuple] = []
     background = SimpleNamespace(add_task=lambda *args, **kwargs: tasks.append((args, kwargs)))
 
