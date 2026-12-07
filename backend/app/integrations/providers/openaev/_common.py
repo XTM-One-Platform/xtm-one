@@ -630,6 +630,73 @@ _FULL_OUTPUT_PAYLOAD_FIELDS = (
 )
 
 
+#: Commands that leave an endpoint changed after the run (xtm-one #4108): a
+#: service, a scheduled task, an account added or enabled, a registry value.
+#: Small and conservative on purpose: a match without a cleanup command keeps
+#: the inject disabled, a miss changes nothing.
+_DESTRUCTIVE_COMMAND_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("sc create", re.compile(r"\bsc(?:\.exe)?\s+(?:\\\\\S+\s+)?create\b", re.IGNORECASE)),
+    ("schtasks /create", re.compile(r"\bschtasks(?:\.exe)?\b[^\n]*?\s/create\b", re.IGNORECASE)),
+    ("net user /add", re.compile(r"\bnet1?(?:\.exe)?\s+user\b[^\n]*?\s/add\b", re.IGNORECASE)),
+    ("net user /active:yes", re.compile(r"\bnet1?(?:\.exe)?\s+user\b[^\n]*?\s/active:yes\b", re.IGNORECASE)),
+    ("reg add", re.compile(r"\breg(?:\.exe)?\s+add\b", re.IGNORECASE)),
+    ("New-Service", re.compile(r"\bNew-Service\b", re.IGNORECASE)),
+    ("Set-LocalUser -Enabled", re.compile(r"\bSet-LocalUser\b[^\n]*?\s-Enabled\b", re.IGNORECASE)),
+    ("Enable-LocalUser", re.compile(r"\bEnable-LocalUser\b", re.IGNORECASE)),
+)
+
+
+def destructive_command_markers(command: str) -> list[str]:
+    """The destructive patterns *command* matches, in list order."""
+    text = command or ""
+    return [name for name, pattern in _DESTRUCTIVE_COMMAND_PATTERNS if pattern.search(text)]
+
+
+def destructive_without_cleanup(payload: Any) -> list[str]:
+    """The destructive patterns of a payload that carries no cleanup command.
+
+    Empty when the payload has a ``payload_cleanup_command``, runs no
+    destructive command, or is not a payload (a native contract).
+    """
+    if not isinstance(payload, dict):
+        return []
+    if str(payload.get("payload_cleanup_command") or "").strip():
+        return []
+    return destructive_command_markers(str(payload.get("command_content") or ""))
+
+
+async def read_contract_payload(
+    get_json: Callable[[str, str], Awaitable[tuple[Any, str | None]]],
+    contract_id: str,
+    contract: Any = None,
+    *,
+    full_record: bool = False,
+) -> tuple[dict[str, Any] | None, str | None]:
+    """The payload behind an injector contract, read for its command and cleanup.
+
+    *get_json(path, action)* answers ``(decoded JSON, error)``; *contract* is a
+    record already read (an inject row's embedded contract), else it is read;
+    *full_record* says it is the whole ``GET /api/injector_contracts/{id}``
+    answer, so a record without a payload is a native contract, never re-read.
+    Returns ``({}, None)`` for a native contract, ``(None, error)`` when it
+    cannot be read. A contract whose embedded payload lacks the command or
+    cleanup field is completed from ``GET /api/payloads/{id}``.
+    """
+    if not isinstance(contract, dict) or (not full_record and "injector_contract_payload" not in contract):
+        contract, err = await get_json(f"/api/injector_contracts/{contract_id}", "read injector contract payload")
+        if err or not isinstance(contract, dict):
+            return None, err or "no injector contract answered"
+    payload = contract.get("injector_contract_payload")
+    if not isinstance(payload, dict):
+        return {}, None
+    if not payload.get("payload_id") or ("command_content" in payload and "payload_cleanup_command" in payload):
+        return payload, None
+    full, err = await get_json(f"/api/payloads/{payload['payload_id']}", "read payload cleanup")
+    if err or not isinstance(full, dict):
+        return None, err or "no payload answered"
+    return full, None
+
+
 def _without_providing_filter(filter_group: dict | None) -> dict | None:
     """Drop producing-filter clauses; return None if no filters remain.
 
