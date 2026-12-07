@@ -34,6 +34,9 @@ PREVIEW_PAGE = 500
 PREVIEW_DEADLINE_SECONDS = 60.0
 #: The repository a case is counted under when none of its signals names one.
 NO_REPOSITORY = "(none)"
+#: The signal states the preview prefetches the OpenCTI reads of: the gated states and the
+#: ``case_opened`` rows bound to an open case, which the gate's own prefetch skips (#4144 review).
+PREVIEW_READ_STATES: tuple[str, ...] = (*store.GATED_STATES, "case_opened")
 
 
 async def _case_page(
@@ -147,7 +150,12 @@ async def preview(
     links = await store._primary_assets(db, organization_id)
     every = [row for case_id in case_ids for row in members.get(case_id, [])]
     await store.prepare_cve_reads(
-        db, every, profiles={organization_id: profile}, links={organization_id: links}, release=False
+        db,
+        every,
+        profiles={organization_id: profile},
+        links={organization_id: links},
+        release=False,
+        states=PREVIEW_READ_STATES,
     )
     today = (now or datetime.now(UTC)).date()
     by_reader: dict[uuid.UUID | None, gate.ScenarioIndex] = {}

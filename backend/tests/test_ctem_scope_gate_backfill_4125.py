@@ -163,6 +163,45 @@ async def test_the_deadline_answers_a_cursor_and_the_pages_cover_every_case_once
     assert len(world.decided) == len(set(world.decided)) == 7
 
 
+async def test_the_preview_prefetches_the_reads_of_its_case_opened_signals(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # #4144 review: the gate's prefetch skips the case_opened rows; the preview names them so the
+    # local decision reads the OpenCTI software and scores the live gate would read.
+    _case(world, ("watchlist", "below_severity_floor", "filigran/portal"))
+    seen: dict[str, Any] = {}
+
+    async def _prepare(_db: Any, rows: list[Any], **kw: Any) -> int:
+        seen["rows"] = [row.state for row in rows]
+        seen["states"] = kw.get("states")
+        return len(rows)
+
+    monkeypatch.setattr(store, "prepare_cve_reads", _prepare)
+    await _call(world)
+    assert seen["rows"] == ["case_opened"]
+    assert "case_opened" in seen["states"]
+    assert set(store.GATED_STATES) <= set(seen["states"])
+
+
+async def test_prepare_cve_reads_reads_case_opened_rows_only_when_named(monkeypatch: pytest.MonkeyPatch) -> None:
+    read: list[Any] = []
+
+    async def _remote(_db: Any, row: Any, *_a: Any, **_kw: Any) -> None:
+        read.append(row.id)
+
+    facts = gate.SignalFacts(trigger_path="new_vulnerability", lens="", subject_kind="", subject_ref="")
+    monkeypatch.setattr(store, "facts_of", lambda _row: facts)
+    monkeypatch.setattr(store, "_with_remote_software", _remote)
+    row: Any = SimpleNamespace(id="bound", organization_id=ORG, state="case_opened", decision={}, recorded_by=None)
+    db: Any = SimpleNamespace(info={}, in_nested_transaction=lambda: False)
+    await store.prepare_cve_reads(db, [row], profiles={ORG: None}, links={ORG: None}, release=False)
+    assert read == []
+    await store.prepare_cve_reads(
+        db, [row], profiles={ORG: None}, links={ORG: None}, release=False, states=backfill.PREVIEW_READ_STATES
+    )
+    assert read == ["bound"]
+
+
 async def test_a_bad_cursor_is_refused(world):
     with pytest.raises(ValueError, match="next_cursor"):
         await _call(world, cursor="not-a-uuid")
