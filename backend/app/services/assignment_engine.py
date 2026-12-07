@@ -6903,6 +6903,7 @@ async def execute_assignment_run(
                     db,
                     effective_user_id,
                     conversation_id=None,
+                    quota_user_id=str(quota_user_id) if quota_user_id else None,
                 )
                 composite.add_tools(di_defs, di_exec)
 

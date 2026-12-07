@@ -70,6 +70,17 @@ def test_every_charging_path_names_the_payer() -> None:
         assert _calls(APP / rel, "quota_payer"), rel
 
 
+def test_deep_investigation_tool_is_charged_to_the_payer() -> None:
+    """The deep_investigation tool of a run charges the run's payer, not the acting person."""
+    for rel in ("services/agent_chat.py", "services/assignment_engine.py"):
+        builds = _calls(APP / rel, "build_deep_investigation_tool")
+        assert builds, rel
+        for call in builds:
+            assert any(k.arg == "quota_user_id" for k in call.keywords), rel
+    turns = _calls(APP / "services/builtin_tools/investigation.py", "run_deep_investigation_turn")
+    assert turns and all(any(k.arg == "quota_user_id" for k in c.keywords) for c in turns)
+
+
 def test_run_agent_chat_charges_and_credits_the_same_payer() -> None:
     source = (APP / "services/agent_chat.py").read_text()
     assert "safe_uuid(user_id), db=db, agent_id=agent.id" not in source

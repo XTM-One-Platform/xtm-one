@@ -409,6 +409,25 @@ async def test_a_failure_before_the_run_exists_gives_the_charge_back(monkeypatch
 
 
 @pytest.mark.asyncio
+async def test_a_shared_agents_turn_is_charged_to_the_payer(monkeypatch, metering):
+    """#4093: the deep_investigation tool of a shared agent charges its owner,
+    and a refund gives the charge back to that same account."""
+    _install(monkeypatch, _source("A"))
+    _patch_querier(monkeypatch, {})
+    user, owner = uuid.uuid4(), uuid.uuid4()
+    await dic.run_deep_investigation_turn(_StubSession(), subject="x", user_id=user, quota_user_id=owner)
+    assert metering["checked"] == [owner]
+    assert metering["charged"] == [owner]
+
+    async def _broken(*_a, **_kw):
+        raise RuntimeError("database unavailable")
+
+    monkeypatch.setattr(dic, "run_deep_investigation_chat", _broken)
+    await dic.run_deep_investigation_turn(_StubSession(), subject="x", user_id=user, quota_user_id=owner)
+    assert metering["uncharged"] == [owner]
+
+
+@pytest.mark.asyncio
 async def test_a_refund_that_fails_does_not_replace_the_answer(monkeypatch, metering):
     from app.services import quota
 

@@ -5161,6 +5161,7 @@ async def run_agent_chat(
                 conversation_id=investigations_conversation_id or conversation_id,
                 on_event=on_event,
                 investigations_out=investigations_out,
+                quota_user_id=str(_quota_user_id) if _quota_user_id else None,
             )
             composite.add_tools(di_defs, di_exec)
 
