@@ -1712,20 +1712,13 @@ class NotionContext:
             self._sustained_counts.pop(resource_id, None)
             self._stale_next_probe.pop(resource_id, None)
             self._stale_counter_present.discard(resource_id)
-            confirm_reference_alive(
-                provider="notion", integration_id=self._integration_id, key=resource_id
-            )
-        redis_keys = [
-            f"{_STALE_REF_REDIS_KEY_PREFIX}{self._integration_id}:{resource_id}"
-            for resource_id in ids
-        ]
+            confirm_reference_alive(provider="notion", integration_id=self._integration_id, key=resource_id)
+        redis_keys = [f"{_STALE_REF_REDIS_KEY_PREFIX}{self._integration_id}:{resource_id}" for resource_id in ids]
         try:
             from app.core.redis import redis_client  # lazy import — keeps the test surface small
 
             r = await redis_client()
-            await asyncio.wait_for(
-                r.delete(*redis_keys), timeout=_STALE_REF_BUMP_TIMEOUT_SECS
-            )
+            await asyncio.wait_for(r.delete(*redis_keys), timeout=_STALE_REF_BUMP_TIMEOUT_SECS)
         except Exception as exc:
             logger.debug(
                 "Notion stale-ref counter clear after a listing failed for %d id(s): %s",
@@ -1818,8 +1811,7 @@ class NotionContext:
         recheck_hours = max(1, _STALE_REF_RECHECK_SECS // 3600)
         next_probe = self._stale_next_probe.get(resource_id)
         probe_when = (
-            f"the next live probe is allowed at "
-            f"{next_probe.strftime('%Y-%m-%dT%H:%M:%SZ')} (UTC)"
+            f"the next live probe is allowed at {next_probe.strftime('%Y-%m-%dT%H:%M:%SZ')} (UTC)"
             if next_probe is not None
             else f"a live probe runs within {recheck_hours} hour(s)"
         )

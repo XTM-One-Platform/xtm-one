@@ -1065,9 +1065,7 @@ def _shared_page() -> dict:
         "id": _SHARED_PAGE_ID,
         "url": f"https://www.notion.so/{_SHARED_PAGE_KEY_ID}",
         "parent": {"type": "workspace", "workspace": True},
-        "properties": {
-            "title": {"id": "title", "type": "title", "title": [{"plain_text": "Freshly shared"}]}
-        },
+        "properties": {"title": {"id": "title", "type": "title", "title": [{"plain_text": "Freshly shared"}]}},
     }
 
 
@@ -1106,8 +1104,9 @@ async def test_a_search_hit_lets_the_next_page_read_reach_the_api_and_deletes_th
     fake_redis = _make_fake_redis_at_count(_STALE_REF_WARN_THRESHOLD, ttl=fresh_ttl)
     live = _LiveNotion()
 
-    with patch("app.integrations.providers.notion._common.safe_request", new=live), patch(
-        "app.core.redis.redis_client", new_callable=AsyncMock, return_value=fake_redis
+    with (
+        patch("app.integrations.providers.notion._common.safe_request", new=live),
+        patch("app.core.redis.redis_client", new_callable=AsyncMock, return_value=fake_redis),
     ):
         handlers = _notion_handlers()
         before = _content(await handlers["get_notion_page"](page_id=_SHARED_PAGE_ID))
@@ -1130,13 +1129,12 @@ async def test_a_search_hit_lets_the_next_page_read_reach_the_api_and_deletes_th
 async def test_a_search_hit_on_a_page_unblocks_the_block_children_under_it():
     """The blocks under the page share its id: once search returned the page,
     list_notion_block_children on it is no longer suppressed."""
-    fake_redis = _make_fake_redis_at_count(
-        _STALE_REF_WARN_THRESHOLD, ttl=_STALE_REF_REDIS_TTL_SECS - 60
-    )
+    fake_redis = _make_fake_redis_at_count(_STALE_REF_WARN_THRESHOLD, ttl=_STALE_REF_REDIS_TTL_SECS - 60)
     live = _LiveNotion()
 
-    with patch("app.integrations.providers.notion._common.safe_request", new=live), patch(
-        "app.core.redis.redis_client", new_callable=AsyncMock, return_value=fake_redis
+    with (
+        patch("app.integrations.providers.notion._common.safe_request", new=live),
+        patch("app.core.redis.redis_client", new_callable=AsyncMock, return_value=fake_redis),
     ):
         handlers = _notion_handlers()
         before = _content(await handlers["list_notion_block_children"](block_id=_SHARED_PAGE_ID))
@@ -1176,14 +1174,11 @@ async def test_the_suppressed_error_names_the_utc_time_of_the_next_probe():
     from datetime import UTC, datetime, timedelta
 
     age = 600
-    fake_redis = _make_fake_redis_at_count(
-        _STALE_REF_WARN_THRESHOLD, ttl=_STALE_REF_REDIS_TTL_SECS - age
-    )
+    fake_redis = _make_fake_redis_at_count(_STALE_REF_WARN_THRESHOLD, ttl=_STALE_REF_REDIS_TTL_SECS - age)
     url = f"https://api.notion.com/v1/pages/{_SHARED_PAGE_ID}"
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request, patch(
-        "app.core.redis.redis_client", new_callable=AsyncMock, return_value=fake_redis
+    with (
+        patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request,
+        patch("app.core.redis.redis_client", new_callable=AsyncMock, return_value=fake_redis),
     ):
         ctx = NotionContext("token", integration_id=_INTEGRATION_ID)
         start = datetime.now(UTC)
