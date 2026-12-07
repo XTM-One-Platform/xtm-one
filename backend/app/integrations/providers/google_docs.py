@@ -68,6 +68,10 @@ _READ_MAX_THREADS = 50
 _OBJECT = "\ufffc"
 
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+#: A comment thread's id: Drive's own, or ``doco.<id>`` for a thread the Docs
+#: API created (``insertComment``), which Drive lists under either form.
+_COMMENT_ID_RE = re.compile(r"^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$")
+_DOCS_COMMENT_PREFIX = "doco."
 _URL_ID_RE = re.compile(r"/d/([A-Za-z0-9_-]+)")
 _URL_QUERY_ID_RE = re.compile(r"[?&]id=([A-Za-z0-9_-]+)")
 _WHEN_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})")
@@ -113,6 +117,22 @@ def parse_file_id(raw: Any) -> str | None:
         match = _URL_ID_RE.search(value) or _URL_QUERY_ID_RE.search(value)
         return match.group(1) if match else None
     return value if _ID_RE.fullmatch(value) else None
+
+
+def comment_id_forms(raw: Any) -> list[str]:
+    """The ids to try for the thread *raw* names, the form given first.
+
+    A thread the Docs API created is listed as ``doco.<id>`` but some Drive
+    calls know it by the bare id (or the reverse): the other form is the
+    fallback on a 404. Empty when *raw* is not a comment id.
+    """
+    value = str(raw or "").strip()
+    if not _COMMENT_ID_RE.fullmatch(value):
+        return []
+    if value.startswith(_DOCS_COMMENT_PREFIX):
+        bare = value[len(_DOCS_COMMENT_PREFIX) :]
+        return [value, bare] if _ID_RE.fullmatch(bare) else [value]
+    return [value, _DOCS_COMMENT_PREFIX + value] if _ID_RE.fullmatch(value) else [value]
 
 
 def bool_arg(value: Any, default: bool = False) -> bool:
@@ -202,6 +222,11 @@ def _error_reasons(resp: httpx.Response) -> set[str]:
 
 def _error_message(resp: httpx.Response | None) -> str:
     return str(_error_body(resp).get("message") or "") if resp is not None else ""
+
+
+def _revision_refused(resp: httpx.Response | None) -> bool:
+    """A batchUpdate refused because the Doc moved past its ``requiredRevisionId``."""
+    return resp is not None and resp.status_code == 400 and "revision" in _error_message(resp).lower()
 
 
 _API_NAMES = {"docs.googleapis.com": "Google Docs API", "sheets.googleapis.com": "Google Sheets API"}
@@ -779,6 +804,316 @@ def _plan_lines(plans: list[_Planned], changed: list[int] | None = None) -> list
 
 
 # ---------------------------------------------------------------------------
+# Formatting: paragraph styles, bullets, text styles, page breaks
+# ---------------------------------------------------------------------------
+
+_PARAGRAPH_STYLES = frozenset({"NORMAL_TEXT", "TITLE", "SUBTITLE", *(f"HEADING_{level}" for level in range(1, 7))})
+_BULLET_PRESETS = {
+    "bullet": "BULLET_DISC_CIRCLE_SQUARE",
+    "numbered": "NUMBERED_DECIMAL_ALPHA_ROMAN",
+    "checkbox": "BULLET_CHECKBOX",
+}
+_TEXT_STYLE_FLAGS = ("bold", "italic", "underline", "strikethrough")
+_HEX_COLOR_RE = re.compile(r"^#?([0-9A-Fa-f]{6})$")
+
+
+@dataclass(frozen=True)
+class _Target:
+    """What an operation applies to: exact text found in the body, or an index range."""
+
+    text: str = ""
+    match_case: bool = True
+    expected_count: int | None = None
+    start: int | None = None
+    end: int | None = None
+    tab_id: str = ""
+
+
+@dataclass(frozen=True)
+class _Format:
+    target: _Target
+    paragraph_style: str = ""
+    bullets: str = ""
+    text_style: dict[str, Any] = field(default_factory=dict)
+    text_fields: tuple[str, ...] = ()
+    page_break_before: bool = False
+
+
+@dataclass
+class _Located:
+    op: _Format
+    ranges: list[tuple[str, int, int]]
+    contexts: list[str]
+    problem: str | None
+
+
+def _int_or_none(value: Any) -> int | None:
+    if value in (None, ""):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return -1
+
+
+def _parse_text_style(raw: Any, index: int) -> tuple[dict[str, Any], tuple[str, ...], str | None]:
+    if raw in (None, "", {}):
+        return {}, (), None
+    if not isinstance(raw, dict):
+        return {}, (), f"Error: operation {index}'s text_style must be an object."
+    style: dict[str, Any] = {}
+    fields: list[str] = []
+    for flag in _TEXT_STYLE_FLAGS:
+        if raw.get(flag) is not None:
+            style[flag] = bool_arg(raw[flag])
+            fields.append(flag)
+    size = raw.get("font_size")
+    if size not in (None, ""):
+        try:
+            points = float(str(size))
+        except ValueError:
+            points = 0.0
+        if not 1 <= points <= 400:
+            return {}, (), f"Error: operation {index}'s font_size must be a number of points between 1 and 400."
+        style["fontSize"] = {"magnitude": points, "unit": "PT"}
+        fields.append("fontSize")
+    color = raw.get("color")
+    if color not in (None, ""):
+        match = _HEX_COLOR_RE.match(str(color).strip())
+        if not match:
+            return {}, (), f"Error: operation {index}'s color must be a hex colour such as #1A73E8."
+        rgb = match.group(1)
+        style["foregroundColor"] = {
+            "color": {
+                "rgbColor": {
+                    "red": int(rgb[0:2], 16) / 255,
+                    "green": int(rgb[2:4], 16) / 255,
+                    "blue": int(rgb[4:6], 16) / 255,
+                }
+            }
+        }
+        fields.append("foregroundColor")
+    unknown = set(raw) - {*_TEXT_STYLE_FLAGS, "font_size", "color"}
+    if unknown:
+        return (
+            {},
+            (),
+            (
+                f"Error: operation {index}'s text_style takes bold, italic, underline, strikethrough, "
+                f"font_size and color; unknown: {', '.join(sorted(unknown))}."
+            ),
+        )
+    return style, tuple(fields), None
+
+
+def _parse_target(raw: Any, index: int) -> tuple[_Target | None, str | None]:
+    if isinstance(raw, str):
+        raw = {"text": raw}
+    if not isinstance(raw, dict):
+        return None, f"Error: operation {index} needs a target: {{text}} or {{start_index, end_index}}."
+    text = raw.get("text")
+    start, end = _int_or_none(raw.get("start_index")), _int_or_none(raw.get("end_index"))
+    if isinstance(text, str) and text:
+        if start is not None or end is not None:
+            return None, f"Error: operation {index}'s target is text or a range, not both."
+        expected = _int_or_none(raw.get("expected_count"))
+        if expected is not None and expected < 1:
+            return None, f"Error: operation {index}'s expected_count must be a whole number of at least 1."
+        return _Target(text=text, match_case=bool_arg(raw.get("match_case"), True), expected_count=expected), None
+    if start is None or end is None or start < 1 or end <= start:
+        return None, (
+            f"Error: operation {index}'s target needs text (exact text of the Doc) or "
+            "start_index < end_index (1 or more)."
+        )
+    return _Target(start=start, end=end, tab_id=str(raw.get("tab_id") or "")), None
+
+
+def _parse_formats(raw: Any) -> tuple[list[_Format], str | None]:
+    value = raw
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return [], "Error: operations must be a list of {target, ...} objects."
+    if isinstance(value, dict):
+        value = [value]
+    if not isinstance(value, list) or not value:
+        return [], (
+            "Error: operations is required: a list of {target, paragraph_style, bullets, "
+            "text_style, page_break_before} objects."
+        )
+    if len(value) > _MAX_EDITS:
+        return [], f"Error: at most {_MAX_EDITS} operations per call ({len(value)} given)."
+    formats: list[_Format] = []
+    for index, item in enumerate(value, 1):
+        if not isinstance(item, dict):
+            return [], f"Error: operation {index} is not an object."
+        target, err = _parse_target(item.get("target"), index)
+        if err or target is None:
+            return [], err or f"Error: operation {index} needs a target."
+        style = str(item.get("paragraph_style") or "").strip().upper()
+        if style and style not in _PARAGRAPH_STYLES:
+            return [], (
+                f"Error: operation {index}'s paragraph_style must be one of {', '.join(sorted(_PARAGRAPH_STYLES))}."
+            )
+        bullets = str(item.get("bullets") or "").strip().lower()
+        if bullets and bullets not in (*_BULLET_PRESETS, "none"):
+            return [], f"Error: operation {index}'s bullets must be 'bullet', 'numbered', 'checkbox' or 'none'."
+        text_style, text_fields, err = _parse_text_style(item.get("text_style"), index)
+        if err:
+            return [], err
+        page_break = bool_arg(item.get("page_break_before"))
+        if not (style or bullets or text_fields or page_break):
+            return [], (
+                f"Error: operation {index} changes nothing: give paragraph_style, bullets, "
+                "text_style or page_break_before."
+            )
+        formats.append(_Format(target, style, bullets, text_style, text_fields, page_break))
+    return formats, None
+
+
+def _paragraph_starts(document: dict[str, Any]) -> dict[str, list[int]]:
+    """The start index of every body paragraph, per tab, in order."""
+    starts: dict[str, list[int]] = {}
+
+    def walk(elements: Any, into: list[int]) -> None:
+        for element in elements or []:
+            if not isinstance(element, dict):
+                continue
+            if "paragraph" in element:
+                into.append(int(element.get("startIndex", 0)))
+            elif "table" in element:
+                for row in (element["table"] or {}).get("tableRows") or []:
+                    for cell in row.get("tableCells") or []:
+                        walk(cell.get("content"), into)
+
+    for tab in _tabs(document):
+        tab_id = str((tab.get("tabProperties") or {}).get("tabId") or "")
+        found: list[int] = []
+        walk(((tab.get("documentTab") or {}).get("body") or {}).get("content"), found)
+        starts[tab_id] = sorted(found)
+    return starts
+
+
+def _locate(segments: list[DocSegment], formats: list[_Format]) -> list[_Located]:
+    """Each operation's ranges on the current text; nothing is applied yet."""
+    multi_tab = len({segment.tab_id for segment in segments}) > 1
+    tabs = {segment.tab_id for segment in segments}
+    located: list[_Located] = []
+    for op in formats:
+        target = op.target
+        if not target.text:
+            tab = target.tab_id or (segments[0].tab_id if segments else "")
+            problem = None if tab in tabs else f"no tab {target.tab_id} in the Doc"
+            located.append(
+                _Located(
+                    op, [(tab, target.start or 0, target.end or 0)], [f"indexes {target.start}-{target.end}"], problem
+                )
+            )
+            continue
+        ranges: list[tuple[str, int, int]] = []
+        contexts: list[str] = []
+        pattern = _pattern(target.text, target.match_case)
+        for segment in segments:
+            for match in pattern.finditer(segment.text):
+                ranges.append((segment.tab_id, segment.start_index(match.start()), segment.end_index(match.end())))
+                if len(contexts) < _MAX_CONTEXTS:
+                    contexts.append(
+                        f"{_where(segment, multi_tab)}: {_context(segment.text, match.start(), match.end())}"
+                    )
+        problem = None
+        if not ranges:
+            hints = near_matches([segment.text for segment in segments], target.text)
+            problem = "no match in the Doc's body"
+            if hints:
+                problem += "; its exact text is " + " or ".join(f'"{_short(h, 200)}"' for h in hints)
+        elif target.expected_count is not None and len(ranges) > target.expected_count:
+            problem = f"{len(ranges)} matches, more than expected_count={target.expected_count}"
+        located.append(_Located(op, ranges, contexts, problem))
+    return located
+
+
+def _format_requests(located: list[_Located], starts: dict[str, list[int]]) -> list[dict[str, Any]]:
+    """The batchUpdate requests: styles first, then what moves indexes, last index first."""
+    styles: list[dict[str, Any]] = []
+    shifting: list[tuple[int, int, dict[str, Any]]] = []
+    order = 0
+    for item in located:
+        op = item.op
+        for tab, start, end in item.ranges:
+            rng: dict[str, Any] = {"startIndex": start, "endIndex": end}
+            if tab:
+                rng["tabId"] = tab
+            if op.text_fields:
+                styles.append(
+                    {"updateTextStyle": {"range": rng, "textStyle": op.text_style, "fields": ",".join(op.text_fields)}}
+                )
+            if op.paragraph_style:
+                styles.append(
+                    {
+                        "updateParagraphStyle": {
+                            "range": rng,
+                            "paragraphStyle": {"namedStyleType": op.paragraph_style},
+                            "fields": "namedStyleType",
+                        }
+                    }
+                )
+            if op.bullets == "none":
+                styles.append({"deleteParagraphBullets": {"range": rng}})
+                # A plain paragraph: the indent the list gave it goes too.
+                styles.append(
+                    {
+                        "updateParagraphStyle": {
+                            "range": rng,
+                            "paragraphStyle": {},
+                            "fields": "indentStart,indentFirstLine",
+                        }
+                    }
+                )
+            elif op.bullets:
+                # Creating bullets may drop leading tabs: an index-moving request.
+                order += 1
+                shifting.append(
+                    (
+                        start,
+                        order,
+                        {"createParagraphBullets": {"range": rng, "bulletPreset": _BULLET_PRESETS[op.bullets]}},
+                    )
+                )
+            if op.page_break_before:
+                paragraph = [s for s in starts.get(tab, []) if s <= start]
+                location: dict[str, Any] = {"index": paragraph[-1] if paragraph else start}
+                if tab:
+                    location["tabId"] = tab
+                order += 1
+                shifting.append((location["index"], order, {"insertPageBreak": {"location": location}}))
+    shifting.sort(key=lambda entry: (-entry[0], entry[1]))
+    return styles + [request for _index, _order, request in shifting]
+
+
+def _format_lines(located: list[_Located]) -> list[str]:
+    lines: list[str] = []
+    for index, item in enumerate(located, 1):
+        op = item.op
+        what = [
+            *([f"paragraph_style {op.paragraph_style}"] if op.paragraph_style else []),
+            *([f"bullets {op.bullets}"] if op.bullets else []),
+            *(["text_style " + ", ".join(op.text_fields)] if op.text_fields else []),
+            *(["page break before"] if op.page_break_before else []),
+        ]
+        target = f'"{_short(op.target.text, 120)}"' if op.target.text else "range"
+        lines.append(f"{index}. {target}: {'; '.join(what)}")
+        if item.problem:
+            lines.append(f"   REFUSED: {item.problem}")
+            continue
+        lines.append(f"   {len(item.ranges)} match(es)")
+        lines.extend(f"   - {context}" for context in item.contexts)
+        if len(item.ranges) > len(item.contexts):
+            lines.append(f"   - ... and {len(item.ranges) - len(item.contexts)} more")
+    return lines
+
+
+# ---------------------------------------------------------------------------
 # The tools
 # ---------------------------------------------------------------------------
 
@@ -1009,10 +1344,20 @@ class GoogleDocTools:
             }
             if segment.tab_id:
                 anchor["tabId"] = segment.tab_id
-            resp, err = await self._batch_update(
-                client, fid, {"requests": [{"insertComment": {"content": text, "range": anchor}}]}
-            )
+            request: dict[str, Any] = {"requests": [{"insertComment": {"content": text, "range": anchor}}]}
+            if document.get("revisionId"):
+                # The range is the quote's on the revision it was found in: a Doc
+                # edited since would pin the comment to shifted text, so Google
+                # refuses the write instead.
+                request["writeControl"] = {"requiredRevisionId": str(document["revisionId"])}
+            resp, err = await self._batch_update(client, fid, request)
             if err:
+                if _revision_refused(resp):
+                    return (
+                        f"Error: {label} changed while the quote was being located, so nothing was "
+                        "posted (the comment would have landed on shifted text). Run "
+                        "add_google_doc_comment again: the quote is located on the current text."
+                    )
                 return failure(resp, err, action=action, label=label, need=_WRITE_DOC, role="a commenter")
         data = resp.json()
         if data.get("commentUpdateState") == "ALL_FAILED_UNKNOWN_REASON":
@@ -1058,9 +1403,13 @@ class GoogleDocTools:
         fid = parse_file_id(file_id)
         if fid is None:
             return _BAD_FILE_ID
-        cid = str(comment_id or "").strip()
-        if not _ID_RE.fullmatch(cid):
-            return "Error: comment_id is required: a comment's ID from list_google_doc_comments."
+        forms = comment_id_forms(comment_id)
+        if not forms:
+            return (
+                "Error: comment_id is required: a comment's ID as list_google_doc_comments or "
+                "add_google_doc_comment returned it (a 'doco.' prefix is accepted with or without)."
+            )
+        cid = forms[0]
         verb = str(action or "").strip().lower()
         if verb not in ("", "resolve", "reopen"):
             return "Error: action must be 'resolve', 'reopen', or empty for a plain reply."
@@ -1086,16 +1435,21 @@ class GoogleDocTools:
                 body["content"] = text
             if verb:
                 body["action"] = verb
-            resp, err = await safe_request(
-                client,
-                "post",
-                f"{_DRIVE_API}/files/{_path(fid)}/comments/{_path(cid)}/replies",
-                _PROVIDER,
-                "reply to a comment",
-                expected_statuses=set(),
-                params={"fields": "id,action,createdTime"},
-                json=body,
-            )
+            resp, err = None, None
+            for form in forms:
+                resp, err = await safe_request(
+                    client,
+                    "post",
+                    f"{_DRIVE_API}/files/{_path(fid)}/comments/{_path(form)}/replies",
+                    _PROVIDER,
+                    "reply to a comment",
+                    expected_statuses=set(),
+                    params={"fields": "id,action,createdTime"},
+                    json=body,
+                )
+                if not err or resp is None or resp.status_code != 404:
+                    cid = form
+                    break
             if err:
                 return failure(
                     resp,
@@ -1109,12 +1463,40 @@ class GoogleDocTools:
                         "threads with list_google_doc_comments."
                     ),
                 )
-        reply_id = resp.json().get("id", "")
+            reply_id = resp.json().get("id", "") if resp is not None else ""
+            state = await self._thread_state(client, fid, cid) if verb else None
+        check = ""
+        if verb and state is not None:
+            wanted = verb == "resolve"
+            if state == wanted:
+                check = " Read back: the thread is now " + ("resolved." if wanted else "open.")
+            else:
+                check = (
+                    " Warning: read back, the thread is still "
+                    + ("open" if wanted else "resolved")
+                    + "; Google kept the reply but not the status change."
+                )
         if not text:
             done = "Resolved" if verb == "resolve" else "Reopened"
-            return f"{done} comment {cid} on {label}." + _link(meta)
+            return f"{done} comment {cid} on {label}.{check}" + _link(meta)
         then = {"resolve": " and resolved the thread", "reopen": " and reopened the thread"}.get(verb, "")
-        return f"Replied to comment {cid} on {label}{then}. Reply ID: {reply_id}." + _link(meta)
+        return f"Replied to comment {cid} on {label}{then}. Reply ID: {reply_id}.{check}" + _link(meta)
+
+    async def _thread_state(self, client: AutoRefreshClient, fid: str, cid: str) -> bool | None:
+        """Whether thread *cid* reads as resolved now; ``None`` when Google does not say."""
+        resp, err = await safe_request(
+            client,
+            "get",
+            f"{_DRIVE_API}/files/{_path(fid)}/comments/{_path(cid)}",
+            _PROVIDER,
+            "read a comment",
+            expected_statuses=set(),
+            params={"fields": "id,resolved"},
+        )
+        if err or resp is None:
+            return None
+        resolved = resp.json().get("resolved")
+        return bool(resolved) if isinstance(resolved, bool) else None
 
     async def resolve_google_doc_comment(self, file_id: str, comment_id: str, reply: str = "") -> str:
         return await self.reply_google_doc_comment(file_id, comment_id, content=reply, action="resolve")
@@ -1199,7 +1581,7 @@ class GoogleDocTools:
                 client, fid, {"requests": requests, "writeControl": write_control}
             )
             if err:
-                if resp is not None and resp.status_code == 400 and "revision" in _error_message(resp).lower():
+                if _revision_refused(resp):
                     return (
                         f"Error: {label} changed since it was read, so nothing was applied. Run "
                         "edit_google_doc again to count the matches on its current text."
@@ -1231,6 +1613,72 @@ class GoogleDocTools:
             )
         return "\n".join(lines) + _link(meta)
 
+    # -- format_google_doc ----------------------------------------------------
+
+    async def format_google_doc(self, file_id: str, operations: Any = None, dry_run: bool = False) -> str:
+        fid = parse_file_id(file_id)
+        if fid is None:
+            return _BAD_FILE_ID
+        formats, err = _parse_formats(operations)
+        if err:
+            return err
+        rehearse = bool_arg(dry_run)
+        action = "read" if rehearse else "format"
+        async with self._client() as client:
+            meta, err = await self._file(client, fid, action)
+            if err or meta is None:
+                return err or f"Error: Google could not {action} file {fid}."
+            label = _label(meta, fid)
+            if meta.get("mimeType") != GOOGLE_DOC_MIME:
+                return (
+                    f"Error: format_google_doc formats a Google Doc, and {label} is a "
+                    f"{meta.get('mimeType') or 'non-Doc'} file. replace_google_doc_content turns "
+                    "a Word or HTML file into a Doc's content."
+                )
+            if not rehearse and (meta.get("capabilities") or {}).get("canEdit") is False:
+                return (
+                    f"Error: the connected Google account cannot edit {label}. Ask the file's "
+                    "owner to share it with that account as an editor."
+                )
+            missing = await self._scopes.missing(client, _READ_DOC if rehearse else _WRITE_DOC)
+            if missing:
+                return scope_error(missing, action, label)
+            document, resp, err = await self._document(client, fid, inline=True)
+            if document is None:
+                return failure(resp, err, action=action, label=label, need=_READ_DOC, role="an editor")
+            located = _locate(doc_segments(document, body_only=True), formats)
+            if any(item.problem for item in located):
+                return "\n".join(
+                    [
+                        f"Error: refused to format {label}; nothing was changed. Every target must "
+                        "match, and no more often than its expected_count:",
+                        *_format_lines(located),
+                    ]
+                )
+            if rehearse:
+                return "\n".join(
+                    [
+                        f"Dry run on {label}: nothing was changed. Each operation and its matches:",
+                        *_format_lines(located),
+                        "Run format_google_doc again with dry_run=false to apply them.",
+                    ]
+                )
+            body: dict[str, Any] = {"requests": _format_requests(located, _paragraph_starts(document))}
+            if document.get("revisionId"):
+                body["writeControl"] = {"requiredRevisionId": str(document["revisionId"])}
+            resp, err = await self._batch_update(client, fid, body)
+            if err:
+                if _revision_refused(resp):
+                    return (
+                        f"Error: {label} changed since it was read, so nothing was applied. Run "
+                        "format_google_doc again to locate the targets on its current text."
+                    )
+                return failure(resp, err, action=action, label=label, need=_WRITE_DOC, role="an editor")
+        total = sum(len(item.ranges) for item in located)
+        return "\n".join(
+            [f"Formatted {label}: {len(located)} operation(s) on {total} range(s).", *_format_lines(located)]
+        ) + _link(meta)
+
     # -- registration ---------------------------------------------------------
 
     def handlers(self) -> dict[str, Callable[..., Any]]:
@@ -1240,6 +1688,7 @@ class GoogleDocTools:
             "reply_google_doc_comment": self.reply_google_doc_comment,
             "resolve_google_doc_comment": self.resolve_google_doc_comment,
             "edit_google_doc": self.edit_google_doc,
+            "format_google_doc": self.format_google_doc,
         }
 
     @staticmethod
@@ -1424,6 +1873,71 @@ class GoogleDocTools:
                         },
                     },
                     "required": ["file_id", "edits"],
+                },
+                source=_SOURCE,
+                priority=1,
+            ),
+            ToolDefinition(
+                name="format_google_doc",
+                description=(
+                    "Change the structure and look of a Google Doc without touching its words: "
+                    "paragraph style (NORMAL_TEXT, TITLE, SUBTITLE, HEADING_1..6), bullets "
+                    "(bullet, numbered, checkbox, or none to turn list items back into plain "
+                    "paragraphs), text style (bold, italic, underline, strikethrough, font_size, "
+                    "color) and a page break before a paragraph. Each operation targets exact "
+                    "text of the body (every occurrence; a paragraph style or bullets apply to "
+                    "the paragraphs it touches) or an index range. Every target is located on "
+                    "the current revision first: one that matches nothing, or more often than "
+                    "its expected_count, refuses the whole call and nothing changes; the write "
+                    "is refused if the Doc changes meanwhile. Needs edit access. Pending "
+                    "suggestions cannot be accepted or rejected through Google's API."
+                ),
+                input_schema={
+                    "type": "object",
+                    "properties": {
+                        "file_id": file_id,
+                        "operations": {
+                            "type": "array",
+                            "description": "The formatting changes, applied together",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "target": {
+                                        "type": "object",
+                                        "description": "text (+ match_case, expected_count), or start_index, end_index (+ tab_id)",
+                                        "properties": {
+                                            "text": {"type": "string"},
+                                            "match_case": {"type": "boolean", "default": True},
+                                            "expected_count": {"type": "integer", "minimum": 1},
+                                            "start_index": {"type": "integer", "minimum": 1},
+                                            "end_index": {"type": "integer", "minimum": 2},
+                                            "tab_id": {"type": "string"},
+                                        },
+                                    },
+                                    "paragraph_style": {
+                                        "type": "string",
+                                        "enum": sorted(_PARAGRAPH_STYLES),
+                                    },
+                                    "bullets": {
+                                        "type": "string",
+                                        "enum": ["bullet", "numbered", "checkbox", "none"],
+                                    },
+                                    "text_style": {
+                                        "type": "object",
+                                        "description": "bold, italic, underline, strikethrough (booleans), font_size (pt), color (#RRGGBB)",
+                                    },
+                                    "page_break_before": {"type": "boolean", "default": False},
+                                },
+                                "required": ["target"],
+                            },
+                        },
+                        "dry_run": {
+                            "type": "boolean",
+                            "description": "Only show the matches, change nothing (default false)",
+                            "default": False,
+                        },
+                    },
+                    "required": ["file_id", "operations"],
                 },
                 source=_SOURCE,
                 priority=1,

@@ -50,6 +50,7 @@ from app.integrations.providers.google_docs import (
     GoogleDocTools,
     bool_arg,
     export_note,
+    parse_file_id,
 )
 from app.integrations.providers.google_sheets import SHEETS_SCOPE, GoogleSheetTools
 from app.services.branding import get_cached_branding
@@ -280,6 +281,41 @@ def _safe_mime(mime: str | None) -> str:
     """
     value = (mime or "").split(";", 1)[0].strip()
     return value if _MIME_TYPE_RE.match(value) else "application/octet-stream"
+
+
+_GOOGLE_SHEET_MIME = "application/vnd.google-apps.spreadsheet"
+_GOOGLE_SLIDES_MIME = "application/vnd.google-apps.presentation"
+# What Drive converts on import: a file's extension, its media type, the native
+# Google type it becomes.
+_DRIVE_IMPORTS: dict[str, tuple[str, str]] = {
+    ".docx": ("application/vnd.openxmlformats-officedocument.wordprocessingml.document", GOOGLE_DOC_MIME),
+    ".doc": ("application/msword", GOOGLE_DOC_MIME),
+    ".odt": ("application/vnd.oasis.opendocument.text", GOOGLE_DOC_MIME),
+    ".rtf": ("application/rtf", GOOGLE_DOC_MIME),
+    ".html": ("text/html", GOOGLE_DOC_MIME),
+    ".htm": ("text/html", GOOGLE_DOC_MIME),
+    ".txt": ("text/plain", GOOGLE_DOC_MIME),
+    ".md": ("text/markdown", GOOGLE_DOC_MIME),
+    ".xlsx": ("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", _GOOGLE_SHEET_MIME),
+    ".xls": ("application/vnd.ms-excel", _GOOGLE_SHEET_MIME),
+    ".ods": ("application/vnd.oasis.opendocument.spreadsheet", _GOOGLE_SHEET_MIME),
+    ".csv": ("text/csv", _GOOGLE_SHEET_MIME),
+    ".pptx": ("application/vnd.openxmlformats-officedocument.presentationml.presentation", _GOOGLE_SLIDES_MIME),
+    ".odp": ("application/vnd.oasis.opendocument.presentation", _GOOGLE_SLIDES_MIME),
+}
+
+
+def drive_import(name: str, mime: str | None) -> tuple[str, str] | None:
+    """``(media type, Google type)`` Drive converts *name* to, or ``None``."""
+    by_mime = {media: (media, target) for media, target in _DRIVE_IMPORTS.values()}
+    found = by_mime.get(_safe_mime(mime))
+    if found:
+        return found
+    lowered = (name or "").lower()
+    for extension, entry in _DRIVE_IMPORTS.items():
+        if lowered.endswith(extension):
+            return entry
+    return None
 
 
 def _drive_link_lines(meta: dict) -> list[str]:
@@ -531,7 +567,7 @@ def build_tools(
     signer = MailSigner(_kwargs.get("signature_fn"), _kwargs.get("signature_plan"))
     _mailbox: dict[str, str] = {}
 
-    def _client():
+    def _client() -> AutoRefreshClient:
         return AutoRefreshClient(headers, refresh_fn)
 
     docs = GoogleDocTools(headers, _client)
@@ -695,9 +731,15 @@ def build_tools(
         mime: str,
         parent_id: str = "",
         app_properties: dict[str, str] | None = None,
+        convert_to: str = "",
     ) -> tuple[dict | None, str | None]:
-        """Upload *data* to Drive (multipart, or resumable when large)."""
+        """Upload *data* to Drive (multipart, or resumable when large).
+
+        *convert_to* is a native Google type: Drive imports the file as one.
+        """
         metadata: dict[str, Any] = {"name": name}
+        if convert_to:
+            metadata["mimeType"] = convert_to
         if parent_id:
             metadata["parents"] = [parent_id]
         if app_properties:
@@ -2564,6 +2606,7 @@ def build_tools(
         file_id: str = "",
         folder_id: str = "",
         filename: str = "",
+        convert: bool = False,
         file_context: FileContext | None = None,
     ) -> str:
         """Upload a conversation file (attached, generated or downloaded) to Google Drive."""
@@ -2579,10 +2622,25 @@ def build_tools(
             )
         data, upload_name, mime = files[0]
         name = filename.strip() or upload_name
+        convert_to = ""
+        if bool_arg(convert):
+            imported = drive_import(upload_name, mime)
+            if imported is None:
+                return (
+                    "Error: convert=true turns a Word, OpenDocument, RTF, HTML, text, Excel, CSV "
+                    "or PowerPoint file into a Google Doc, Sheet or Slides deck; this file is none "
+                    "of those. Upload it without convert."
+                )
+            mime, convert_to = imported
+            # Drive names the native file as given: no .docx left on a Google Doc.
+            if not filename.strip() and "." in name:
+                name = name.rsplit(".", 1)[0]
         async with _client() as client:
-            item, err = await _upload_to_drive(client, data, name, mime, (folder_id or "").strip())
-            if err:
-                return err
+            item, err = await _upload_to_drive(
+                client, data, name, mime, (folder_id or "").strip(), convert_to=convert_to
+            )
+            if err or item is None:
+                return err or "Error: Google Drive returned no file; nothing was uploaded."
         # The name and Drive's links go in the quarantine block.
         return uploaded_file_answer(
             f"Uploaded file {file_id_list(file_id)[0]} ({kilobytes(len(data))}) to "
@@ -2590,6 +2648,79 @@ def build_tools(
             f"File ID: {item.get('id', '')}",
             target="Google Drive",
             filename=item.get("name") or name,
+            content_type=item.get("mimeType"),
+            details=_drive_link_lines(item),
+        )
+
+    async def replace_google_doc_content(
+        doc_id: str = "",
+        file_id: str = "",
+        file_context: FileContext | None = None,
+    ) -> str:
+        """Replace a Google Doc's whole content with a conversation file, converted by Drive."""
+        target = parse_file_id(doc_id)
+        if target is None:
+            return "Error: doc_id is required: the Google Doc's Drive file ID or its URL."
+        files, err = await _resolve_platform_files(file_id, file_context, max_total=_GOOGLE_MAX_FILE_BYTES)
+        if err:
+            return err
+        if not files:
+            return (
+                "Error: give file_id (a Word, OpenDocument, RTF, HTML or text file of this "
+                "conversation) or workspace_path (a file of the sandbox workspace)."
+            )
+        data, source_name, source_mime = files[0]
+        imported = drive_import(source_name, source_mime)
+        if imported is None or imported[1] != GOOGLE_DOC_MIME:
+            return (
+                "Error: the new content must be a Word (.docx, .doc), OpenDocument (.odt), RTF, "
+                "HTML or text file: Drive converts those into a Doc's content. Nothing was changed."
+            )
+        media = imported[0]
+        async with _client() as client:
+            resp, err = await safe_request(
+                client,
+                "get",
+                f"{_DRIVE_BASE_URL}/files/{_url_encode(target, safe='')}",
+                _PROVIDER,
+                "read file metadata",
+                headers=headers,
+                params={"fields": "id,name,mimeType,capabilities(canEdit)", "supportsAllDrives": "true"},
+            )
+            if err or resp is None:
+                return err or f"Error: Google could not read file {target}."
+            meta = resp.json()
+            if meta.get("mimeType") != GOOGLE_DOC_MIME:
+                return (
+                    f"Error: file {target} is a {meta.get('mimeType') or 'non-Doc'} file, not a "
+                    "Google Doc; nothing was changed. Upload the file with "
+                    "upload_google_drive_file(convert=true) to make a new Doc instead."
+                )
+            if (meta.get("capabilities") or {}).get("canEdit") is False:
+                return (
+                    f"Error: the connected Google account cannot edit file {target}. Ask its "
+                    "owner to share it with that account as an editor."
+                )
+            resp, err = await _multipart_upload(
+                client,
+                f"{_DRIVE_UPLOAD_URL}/files/{_url_encode(target, safe='')}?uploadType=multipart"
+                "&supportsAllDrives=true&fields=id,name,mimeType,modifiedTime,webViewLink",
+                {},
+                data,
+                media,
+                "replace the Doc's content",
+                method="patch",
+            )
+            if err or resp is None:
+                return err or f"Error: Google did not replace the content of {target}; nothing was changed."
+        item = resp.json()
+        return uploaded_file_answer(
+            f"Replaced the whole content of Google Doc {item.get('id') or target} with file "
+            f"{file_id_list(file_id)[0]} ({kilobytes(len(data))}), converted by Drive: same file "
+            "ID, sharing and comment threads (a comment whose passage was replaced keeps its "
+            "thread but may lose its highlight). Read it back with read_google_doc.",
+            target="Google Drive",
+            filename=item.get("name") or meta.get("name") or target,
             content_type=item.get("mimeType"),
             details=_drive_link_lines(item),
         )
@@ -3088,6 +3219,7 @@ def build_tools(
     executor.register("read_google_doc", read_google_doc)
     executor.register("download_google_drive_file", download_google_drive_file)
     executor.register("upload_google_drive_file", upload_google_drive_file)
+    executor.register("replace_google_doc_content", replace_google_doc_content)
     # Docs: comment threads, anchored comments, suggestions, edits
     for name, handler in docs.handlers().items():
         executor.register(name, handler)
@@ -3726,8 +3858,34 @@ def build_tools(
                         "description": "Optional filename override",
                         "default": "",
                     },
+                    "convert": {
+                        "type": "boolean",
+                        "description": "Import as a native Google Doc, Sheet or Slides (Word, HTML, text, Excel, CSV, PowerPoint)",
+                        "default": False,
+                    },
                 },
                 "required": [],
+            },
+            source="integration:google",
+            priority=2,
+            workspace_files=("file_id",),
+        ),
+        ToolDefinition(
+            name="replace_google_doc_content",
+            description="Replace the whole content of an existing Google Doc with a Word (.docx), OpenDocument, RTF, HTML or text file of this conversation, converted by Drive with its formatting (headings, lists, bold, tables). The Doc keeps its file ID, sharing and comment threads. Everything in the Doc is overwritten: read it first. For targeted changes use edit_google_doc or format_google_doc.",
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "doc_id": {
+                        "type": "string",
+                        "description": "The Google Doc's Drive file ID, or its URL",
+                    },
+                    "file_id": {
+                        "type": "string",
+                        "description": "Platform file id of the new content (.docx, .odt, .rtf, .html, .txt)",
+                    },
+                },
+                "required": ["doc_id"],
             },
             source="integration:google",
             priority=2,
