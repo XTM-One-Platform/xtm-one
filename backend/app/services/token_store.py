@@ -10,7 +10,7 @@ never reveals a usable token. The raw token is returned once at creation.
 Key layout:
     invite:{token_hash}   -> JSON {email, role, created_by_id, created_at, expires_at[, destination]}
     pwreset:{token_hash}  -> JSON {user_id, email, created_by_id, created_at, expires_at}
-    emailchange:{user_id} -> JSON {id, email, mac, created_at}
+    emailchange:{user_id} -> JSON {id, email, from, mac, created_at}
     emailchange-attempts:{id} -> wrong-code counter of that pending change
 """
 

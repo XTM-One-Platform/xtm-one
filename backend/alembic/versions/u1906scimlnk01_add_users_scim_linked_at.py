@@ -42,11 +42,34 @@ _TABLE = "users"
 _COLUMN = "scim_linked_at"
 _BATCH_SIZE = 500
 
+#: The test of ``app.core.json_sql.json_unparseable`` on ``a.details``, with the
+#: ``_UNREADABLE_PARAMS`` as its patterns (spelled here: a migration keeps meaning
+#: what it meant on the day it ran). A row it matches may abort a ``jsonb`` cast.
+_UNREADABLE = (
+    "((CAST(a.details AS text) ~ :refused_escape"
+    " AND regexp_replace(replace(CAST(a.details AS text), :escaped_backslash, '_'),"
+    " :surrogate_pair, '_', 'g') ~ :refused_escape)"
+    " OR CAST(a.details AS text) ~ :out_of_range_number)"
+)
+
+_UNREADABLE_PARAMS = {
+    "refused_escape": r"\\u(0000|[dD][89a-fA-F])",
+    "surrogate_pair": r"\\u[dD][89abAB][0-9a-fA-F]{2}\\u[dD][c-fC-F][0-9a-fA-F]{2}",
+    "escaped_backslash": "\\\\",
+    "out_of_range_number": (
+        r"(^|[:,\[])\s*-?([0-9]+(\.[0-9]+)?[eE][+-]?[0-9]{5}"
+        r"|([0-9]+\.)?[0-9]{250}[0-9]{250}[0-9]{250}[0-9]{250})"
+    ),
+}
+
 #: An account SCIM manages today: an externalId, or a SCIM write audited on it.
+#: A ``CASE``, not an ``AND``: an audit row PostgreSQL cannot parse is read as
+#: text and never reaches the cast, so it cannot abort the upgrade.
 SCIM_MANAGED = (
-    "u.scim_external_id IS NOT NULL OR EXISTS ("
+    "u.scim_external_id IS NOT NULL OR EXISTS ("  # noqa: S608 - constants only
     "SELECT 1 FROM audit_logs a WHERE a.entity_type = 'user' AND a.entity_id = u.id"
-    " AND CAST(a.details AS jsonb) -> 'scim_token_id' IS NOT NULL)"
+    f" AND CASE WHEN {_UNREADABLE} THEN CAST(a.details AS text) LIKE '%\"scim_token_id\"%'"
+    " ELSE CAST(a.details AS jsonb) -> 'scim_token_id' IS NOT NULL END)"
 )
 
 
@@ -73,7 +96,7 @@ def backfill_in_batches(conn, batch_size: int = _BATCH_SIZE) -> int:
                     "WHERE (CAST(:after AS uuid) IS NULL OR u.id > CAST(:after AS uuid)) AND u.id <= CAST(:last AS uuid) "
                     f"AND u.{_COLUMN} IS NULL AND ({SCIM_MANAGED})"
                 ),
-                {"after": after, "last": str(last)},
+                {"after": after, "last": str(last), **_UNREADABLE_PARAMS},
             )
             total += result.rowcount or 0
             after = str(last)

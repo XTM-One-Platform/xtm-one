@@ -23,7 +23,7 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 from fastapi import FastAPI
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
@@ -350,26 +350,49 @@ async def test_the_upgrade_stamps_the_accounts_scim_already_manages() -> None:
             by_external_id = _user("ext")
             by_external_id.scim_external_id = "ext-1"
             by_audit, untouched = _user("audited"), _user("local")
-            session.add_all([admin, by_external_id, by_audit, untouched])
+            by_unreadable_audit = _user("unreadable")
+            session.add_all([admin, by_external_id, by_audit, untouched, by_unreadable_audit])
             await session.flush()
-            session.add(
-                AuditLog(
-                    user_id=by_audit.id,
-                    user_email=by_audit.email,
+
+            def audit(user: User, details: dict) -> AuditLog:
+                return AuditLog(
+                    user_id=user.id,
+                    user_email=user.email,
                     action="update",
                     entity_type="user",
-                    entity_id=by_audit.id,
+                    entity_id=user.id,
                     summary="SCIM linked the existing account",
-                    details={"linked": True, "scim_token_id": str(uuid.uuid4())},
+                    details=details,
                 )
-            )
+
+            scim_write = audit(by_audit, {"linked": True, "scim_token_id": str(uuid.uuid4())})
+            # Rows written before the serializer kept a \u0000 escape out: a jsonb
+            # cast refuses them, and one of them must not abort the upgrade.
+            unreadable_scim_write = audit(by_unreadable_audit, {})
+            unreadable_other_write = audit(untouched, {})
+            session.add_all([scim_write, unreadable_scim_write, unreadable_other_write])
+            await session.flush()
+            for row, stored in (
+                (unreadable_scim_write, f'{{"scim_token_id": "{uuid.uuid4()}", "note": "a\\u0000b"}}'),
+                (unreadable_other_write, '{"note": "a\\u0000b"}'),
+            ):
+                await session.execute(
+                    text("UPDATE audit_logs SET details = CAST(:v AS json) WHERE id = :id"),
+                    {"v": stored, "id": row.id},
+                )
             await session.commit()
-            ids = {"ext": by_external_id.id, "audited": by_audit.id, "local": untouched.id, "admin": admin.id}
+            ids = {
+                "ext": by_external_id.id,
+                "audited": by_audit.id,
+                "unreadable": by_unreadable_audit.id,
+                "local": untouched.id,
+                "admin": admin.id,
+            }
         async with db.sessions() as session:
             conn = await session.connection()
             stamped = await conn.run_sync(lambda sync: migration.backfill_in_batches(sync, batch_size=1))
             again = await conn.run_sync(lambda sync: migration.backfill_in_batches(sync, batch_size=1))
             await session.commit()
-            assert (stamped, again) == (2, 0)
+            assert (stamped, again) == (3, 0)
             linked = {name: (await session.get(User, uid)).scim_linked_at is not None for name, uid in ids.items()}
-            assert linked == {"ext": True, "audited": True, "local": False, "admin": False}
+            assert linked == {"ext": True, "audited": True, "unreadable": True, "local": False, "admin": False}
