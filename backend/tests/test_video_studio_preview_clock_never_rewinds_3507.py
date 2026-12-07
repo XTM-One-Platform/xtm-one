@@ -59,7 +59,7 @@ const source = { scene, video, active: true, covers: [] };
 S.built.set(0, { sources: [source] });
 const out = {};
 // A take just set playing that barely moves (it stood until the cut): never the clock until it keeps pace.
-S.T = 74.12; now = 1000; video.currentTime = 20.02;
+S.T = 74.12; now = 1000; video.currentTime = 20.02; playedAt.set(video, 990);  // `drive` set it playing
 out.firstReading = clockOf();
 now = 1150; video.currentTime = 20.03;          // 10 ms over 150 ms of wall time
 out.stalled = clockOf();
@@ -71,10 +71,16 @@ out.notThere = clockOf();
 now = 1340; S.T = 74.12; video.currentTime = 20.03; // at its time
 out.there = clockOf();
 now = 2000; video.currentTime = 20.5;           // read again after a gap: a new window, not trusted yet
+playedAt.set(video, 1950);                       // set playing again (`drive`) just before
 out.afterGap = clockOf();
 now = 2130; video.currentTime = 20.65;          // keeps pace again: the loop case below is judged on its own
 clockOf();
-now = 2140; source.scene = looped; S.T = 13; video.currentTime = 1.2;  // a looping end back at its loop's start
+// A take slower than the wall clock (a throttled link) past CLOCK_START_MS: the clock again, the picture leads.
+now = 2600; S.T = 74.6; video.currentTime = 20.52;
+clockOf();
+now = 2750; S.T = 74.75; video.currentTime = 20.56; // 40 ms over 150 ms of wall time
+out.slowPastStart = clockOf();
+now = 2760; source.scene = looped; S.T = 13; video.currentTime = 1.2;  // a looping end back at its loop's start
 out.loop = clockOf();
 console.log(JSON.stringify(out));
 """,
@@ -88,6 +94,7 @@ console.log(JSON.stringify(out));
     assert got["stalled"] is None
     assert got["paced"] == pytest.approx(74.28)
     assert got["afterGap"] is None
+    assert got["slowPastStart"] == pytest.approx(74.66)
     assert got["notThere"] is None
     assert got["there"] == pytest.approx(74.13)
     assert got["loop"] is None
