@@ -9871,6 +9871,12 @@ time. So, in preview mode:
   (`__xtm.onSourceLost`); the editor plans again at once (`refreshPreview`).
   The music and the narrations keep the URL they play the same way, by their
   `key`, until it stops answering.
+- `__xtm.clockSources()` is a read-only diagnosis of the picture clock: each
+  video of a scene on screen, newest scene first, with what `clock()` weighs
+  (active, covered, paused, seeking, readyState, `off`: its output time minus
+  the frame drawn last). The E2E player-plays spec records it on each stall
+  (`stallEvents[].sources`, PLAYER-METRICS) to name which video the clock read
+  at a hold the page did not report (#3507).
 - While a video on screen cannot show its frame (`__xtm.pictureWaits`), the
   host holds its clock and draws the frame under the playhead again every
   gate tick, so the page drives that video again (its `play()`, its seek): a

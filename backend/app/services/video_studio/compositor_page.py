@@ -3335,6 +3335,31 @@ window.__xtm = {
     }
     return false;
   },
+  // Read-only diagnosis of `clock` (E2E PLAYER-METRICS, #3507): each video of a scene on screen, newest scene first,
+  // with what `clock` weighs: whether it is active, covered, paused, seeking, its readyState and how far its output
+  // time is from the frame drawn last (`off`, null when it maps to none). Changes nothing on the page.
+  clockSources() {
+    if (!S.media) return [];
+    const out = [];
+    for (const i of [...(S.active || [])].reverse()) {
+      const b = S.built.get(i);
+      for (const source of (b ? b.sources : [])) {
+        if (!source.scene) continue;
+        const video = source.video;
+        const t = outputTime(source, S.T);
+        out.push({
+          scene: i,
+          active: !!source.active,
+          covered: source.covers.length > 0,
+          paused: video.paused,
+          seeking: video.seeking,
+          ready: video.readyState,
+          off: Number.isFinite(t) ? Math.round((t - S.T) * 1000) / 1000 : null,
+        });
+      }
+    }
+    return out;
+  },
   // Whether the recordings and clips of output seconds `t` to `t + ahead` are loaded: each scene they span
   // built ahead (its video waiting on its first frame), and the part of its footage that plays buffered.
   holds(t, ahead) {
