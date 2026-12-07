@@ -592,6 +592,34 @@ async def test_a_doc_body_is_replaced_in_place_from_a_docx(api):
 
 
 @pytest.mark.asyncio
+async def test_a_large_doc_body_replacement_goes_through_a_resumable_session(api, monkeypatch):
+    monkeypatch.setattr(google, "_DRIVE_MULTIPART_MAX_BYTES", 4)
+    upload = f"/upload/drive/v3/files/{DOC_ID}"
+    session = "https://www.googleapis.com/upload/drive/v3/session-1"
+    api.on("PATCH", DRIVE, upload, _json({}, headers={"location": session}))
+    api.on(
+        "PUT",
+        DRIVE,
+        "/upload/drive/v3/session-1",
+        _json({"id": DOC_ID, "name": "Q3 plan", "mimeType": DOC_MIME, "webViewLink": _META["webViewLink"]}),
+    )
+    executor = _executor()
+    executor.file_context = _Files("final.docx", _DOCX)
+
+    result = await executor.execute_tool(
+        ToolCall(id="c", name="replace_google_doc_content", arguments={"doc_id": DOC_ID, "file_id": "f-1"})
+    )
+
+    assert not result.is_error, result.content
+    [opened] = api.sent("PATCH", upload)
+    assert opened.url.params["uploadType"] == "resumable"
+    assert opened.headers["X-Upload-Content-Type"] == _DOCX
+    [put] = api.sent("PUT", "/upload/drive/v3/session-1")
+    assert put.content == b"PK-docx-bytes"
+    assert not api.sent("POST", "/upload/drive/v3/files")
+
+
+@pytest.mark.asyncio
 async def test_a_body_replacement_refuses_a_file_drive_cannot_convert_to_a_doc(api):
     executor = _executor()
     executor.file_context = _Files("data.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")

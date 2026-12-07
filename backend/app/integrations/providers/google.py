@@ -671,12 +671,17 @@ def build_tools(
         data: bytes,
         mime: str,
         action: str,
+        *,
+        method: str = "post",
     ) -> tuple[httpx.Response | None, str | None]:
-        """A Google ``uploadType=resumable`` upload: open the session, send the bytes."""
+        """A Google ``uploadType=resumable`` upload: open the session, send the bytes.
+
+        *method* opens the session: ``post`` creates a file, ``patch`` updates one.
+        """
         media_type = _safe_mime(mime)
         init, err = await safe_request(
             client,
-            "post",
+            method,
             url,
             _PROVIDER,
             action,
@@ -2701,9 +2706,12 @@ def build_tools(
                     f"Error: the connected Google account cannot edit file {target}. Ask its "
                     "owner to share it with that account as an editor."
                 )
-            resp, err = await _multipart_upload(
+            # A large file goes through a resumable session, as _upload_to_drive does.
+            upload = _resumable_upload if len(data) > _DRIVE_MULTIPART_MAX_BYTES else _multipart_upload
+            upload_type = "resumable" if upload is _resumable_upload else "multipart"
+            resp, err = await upload(
                 client,
-                f"{_DRIVE_UPLOAD_URL}/files/{_url_encode(target, safe='')}?uploadType=multipart"
+                f"{_DRIVE_UPLOAD_URL}/files/{_url_encode(target, safe='')}?uploadType={upload_type}"
                 "&supportsAllDrives=true&fields=id,name,mimeType,modifiedTime,webViewLink",
                 {},
                 data,
