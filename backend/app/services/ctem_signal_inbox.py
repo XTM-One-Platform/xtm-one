@@ -35,10 +35,14 @@ MAX_ATTEMPTS = 5
 #: recorded 10,000 catch-up updates in about 50 minutes in the lab; about 1,100 rows fit in 20 s
 #: there, a third of the tick's window, so the scheduler's other steps keep theirs.
 DRAIN_BUDGET_SECONDS = 20.0
-#: #4063: how long one delivery may take to record before it is given back as a retry: under the
+#: #4063: how long one delivery may take to record before it is left for a retry: under the
 #: grace of the background passes, so one slow recorder never runs the pass into its cancellation.
-#: A timeout gives the claimed attempt back: it never counts toward :data:`MAX_ATTEMPTS`.
 RECORD_TIMEOUT_SECONDS = 5.0
+#: #4152: timeouts a delivery may take before it is dropped with a log line naming it. A timeout
+#: keeps its claimed attempt and the drain reads the fewest attempts first, so a delivery that is
+#: slow every time goes behind the others instead of heading every batch (on ctem.one four such
+#: deliveries took the whole budget of every pass and left 196 behind them, recorded never).
+MAX_SLOW_ATTEMPTS = 10
 
 
 async def accept(
@@ -185,7 +189,9 @@ async def drain(limit: int = DRAIN_BATCH, *, deadline: float | None = None) -> d
             (
                 await db.execute(
                     select(CtemSignalInbox)
-                    .order_by(CtemSignalInbox.created_at)
+                    # #4152: the fewest attempts first, so a delivery retried again and again never
+                    # heads every batch; oldest first among equals.
+                    .order_by(CtemSignalInbox.attempts, CtemSignalInbox.created_at)
                     .limit(limit)
                     .with_for_update(skip_locked=True)
                 )
@@ -221,8 +227,20 @@ async def drain(limit: int = DRAIN_BATCH, *, deadline: float | None = None) -> d
                 timeout=RECORD_TIMEOUT_SECONDS,
             )
         except TimeoutError:
-            # A slow recording is not a failed one: its attempt is given back, so a delivery that
-            # only took long is retried by the next pass and never dropped after MAX_ATTEMPTS.
+            # #4152: a slow recording keeps its attempt, so it goes behind the fresh deliveries of the
+            # next batch; past MAX_SLOW_ATTEMPTS it is dropped, never retried forever ahead of the rest.
+            if attempts + 1 >= MAX_SLOW_ATTEMPTS:
+                logger.error(
+                    "CTEM signal inbox: delivery %s (%s %s) dropped after %d attempts over %.0fs each",
+                    row_id,
+                    provider,
+                    event_key,
+                    attempts + 1,
+                    RECORD_TIMEOUT_SECONDS,
+                )
+                counts["dropped"] += 1
+                await _delete(row_id)
+                continue
             logger.warning(
                 "CTEM signal inbox: delivery %s (%s %s) took over %.0fs to record; left for a retry",
                 row_id,
@@ -230,7 +248,6 @@ async def drain(limit: int = DRAIN_BATCH, *, deadline: float | None = None) -> d
                 event_key,
                 RECORD_TIMEOUT_SECONDS,
             )
-            await _give_back([row_id])
             counts["retried"] += 1
             continue
         except Exception as exc:
@@ -263,16 +280,22 @@ async def drain_within(
     """
     import time
 
+    from app.services.ctem_scope_gate_store import shared_reads
+
     totals = {"recorded": 0, "retried": 0, "dropped": 0, "coalesced": 0, "deferred": 0}
     stop = deadline if deadline is not None else time.monotonic() + budget_seconds
-    while True:
-        counts = await drain(limit, deadline=stop)
-        for key, value in counts.items():
-            totals[key] = totals.get(key, 0) + value
-        handled = counts["recorded"] + counts["dropped"] + counts["coalesced"]
-        # Empty, or only retries left (a batch that recorded nothing): wait for the next pass.
-        if handled == 0 or counts.get("deferred") or time.monotonic() >= stop:
-            return totals
+    # #4152: each delivery records in its own session, so the scope gate rebuilt the organization's
+    # software profile and link index for every one (seconds each on a large inventory: every
+    # delivery ran past RECORD_TIMEOUT_SECONDS). One pass shares them, as the purge resync does (#3139).
+    with shared_reads():
+        while True:
+            counts = await drain(limit, deadline=stop)
+            for key, value in counts.items():
+                totals[key] = totals.get(key, 0) + value
+            handled = counts["recorded"] + counts["dropped"] + counts["coalesced"]
+            # Empty, or only retries left (a batch that recorded nothing): wait for the next pass.
+            if handled == 0 or counts.get("deferred") or time.monotonic() >= stop:
+                return totals
 
 
 #: Waiting deliveries past which a growing inbox is logged (#2584 point 4): a catch-up the drain does not keep up with.
