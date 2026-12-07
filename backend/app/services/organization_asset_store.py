@@ -768,10 +768,13 @@ async def ensure_built(db: AsyncSession, organization_id: uuid.UUID | None = Non
 
     org = await records.ensure_records(db, organization_id)
     if org is not None and (
-        await _unlinked_installation(db, org) or await software_store.has_legacy_package_record(db, org)
+        await _unlinked_installation(db, org)
+        or await software_store.has_legacy_package_record(db, org)
+        or await software_store.has_unfolded_publisher_record(db, org)
     ):
-        # A store built before software was an entity (#1495), or before a language package was
-        # keyed by its ecosystem (#3910): one rebuild links it and splits the mixed records.
+        # A store built before software was an entity (#1495), before a language package was
+        # keyed by its ecosystem (#3910), or before publishers were folded (#4119): one rebuild
+        # links it, splits the mixed records and merges the twins of one product.
         await records.rebuild_from_records(db, org)
     return org
 

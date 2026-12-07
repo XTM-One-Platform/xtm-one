@@ -542,7 +542,16 @@ at the end of every rebuild:
   of a language package (`npm`, `cargo`, `pypi`...; empty for any other software), so same-name packages of two
   ecosystems are two software, each with its own versions and asset counts. A record stored before the ecosystem
   was a key is split by the next rebuild (`ensure_built` probes for one). `get_software` takes `npm:tar` or a purl;
-  an ambiguous bare name answers its candidates. The CVE matcher still reads one entry per vendor and product,
+  an ambiguous bare name answers its candidates. The vendor key is the folded publisher (#4119,
+  `ctem_case_versions.publisher_key`): `Google LLC`, `Google, LLC` and `Google` are one software, and an empty
+  vendor joins the single record of the same product and ecosystem whose vendor is known (two publishers sharing
+  a product name stay two). Twins synced before the fold are merged by the next rebuild (`ensure_built` probes
+  with `has_unfolded_publisher_record`): a hand-typed record is kept first, else the one already keyed by the
+  folded publisher, its id, type and CPE override stay; the merged ids are logged (`twin->kept`), every
+  installation is relinked and nothing is lost, so a second run merges nothing. `get_software` by name reads
+  the shown name and the product together: several records answer as candidates, never one silently.
+  `search_software` ranks exact product or name, then whole word, prefix and contains, then asset count.
+  The CVE matcher still reads one entry per vendor and product,
   across ecosystems (`matcher_software` merges them). Type (`application`,
   `operating_system`, `library`, `firmware`, `container_image`, `saas`), product-level CPE 2.3 (version `*`) and
   its state (`override`, `reported`, `high`, `medium`, `low`, `unresolved`, the `resolve_cpe` rule: never guessed),
