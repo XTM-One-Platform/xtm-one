@@ -497,11 +497,11 @@ Every result stores `input_fingerprint`, whether or not its run reuses, except a
 
 - `agent_id` (a flow: `flow_id` and its version; an external subject: `external_subject` = its id, system prompt and temperature), `model_id`, `execution_mode` (default `full_loop`), the entry's input and its sorted file ids;
 - the run's `persona_version_number`, `prompt_versions`, `agent_config_versions`;
-- `full_loop` only: `kb_state` (each bound knowledge base's id, `revision`, `embedding_model`); `floored_max_iterations` when the chat floor raised the cap; `apply_prompt_guards` and `require_tool_approval` when on;
+- `full_loop` only: `kb_state` (each bound knowledge base's id, `revision`, `embedding_model`); the run's `skill_versions` when not empty; `floored_max_iterations` when the chat floor raised the cap; `apply_prompt_guards` and `require_tool_approval` when on;
 - a JSON producer only (`output_format == "json"`, an agent or a bare model declared JSON): the output schema (none for a bare model);
 - a placebo control arm only: `placebo` (`{arm, trial, placebo}`, the run's snapshot).
 
-Not inputs: scoring settings, scorer selection, the expected answer, the run's `skill_versions`. `kb_state` is read once per `full_loop` run, whether or not it reuses, so a reuse-off run's results are reused by a later reuse-on run while the bound knowledge bases are unchanged.
+Not inputs: scoring settings, scorer selection, the expected answer. `kb_state` is read once per `full_loop` run, whether or not it reuses, so a reuse-off run's results are reused by a later reuse-on run while the bound knowledge bases are unchanged.
 
 ### Candidates
 
