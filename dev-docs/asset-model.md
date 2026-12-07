@@ -573,6 +573,15 @@ code repository) and names its `software_version_id`; one store, no copy. A sync
 more is removed with its versions; a manual one stays. A store built before this change is linked by the next
 read (`ensure_built` finds an installation without a version and rebuilds once).
 
+**The upgrade rebuild never runs in a read (#4138).** When `ensure_built` finds a store an older release built
+(`needs_upgrade_rebuild`: an installation with no version, a mixed ecosystem record, an unfolded publisher), it
+schedules `schedule_upgrade_rebuild` and answers at once: the read serves what the store holds. The background
+task runs once per organization and process, in its own session, takes the organization lock with
+`pg_try_advisory_xact_lock` (held: another writer is at work, the next read retries), reads the probes again
+under the lock, rebuilds with a statement timeout of its own and commits, so a read never waits on the lock
+behind a whole-organization rebuild and a read that never commits can no longer roll it back.
+`rebuild_if_needed` runs the same rebuild in the caller's transaction (tests, maintenance).
+
 Reads (any signed-in user):
 
 - `GET /api/v1/organization-context/software?q=&type=&vendor=&source=&origin=&cpe_state=&unknown_version=&offset=&limit=`:

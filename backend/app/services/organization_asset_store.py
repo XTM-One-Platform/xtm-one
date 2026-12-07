@@ -30,6 +30,8 @@ Since #1543 the asset records are the source of the rows; the store is their can
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import re
 import uuid
 from collections.abc import Collection, Mapping, Sequence
@@ -55,6 +57,8 @@ from app.models.organization_asset_record import (
 )
 from app.models.organization_context import OrganizationContextVersion
 from app.services import organization_asset_identity as identity
+
+logger = logging.getLogger(__name__)
 
 #: The most rows a page answers; a larger ``limit`` is clamped.
 MAX_PAGE = 200
@@ -761,22 +765,109 @@ async def ensure_built(db: AsyncSession, organization_id: uuid.UUID | None = Non
     Since #1543 the records (``organization_asset_records``) are the source of
     truth and every row write refreshes its identity clusters itself: the first
     call for an organization imports its profile rows and builds the store
-    once, later calls cost one indexed probe.
+    once, later calls cost a few indexed probes.
+
+    A store an older release built (:func:`needs_upgrade_rebuild`) is rebuilt in the
+    background (:func:`schedule_upgrade_rebuild`), never in the caller's transaction
+    (#4138): a read answers what the store holds at once instead of waiting on the
+    organization lock behind a rebuild of the whole organization, and a read that
+    never commits can no longer roll the rebuild back and start it again.
     """
     from app.services import organization_asset_records as records
-    from app.services import organization_software_store as software_store
 
     org = await records.ensure_records(db, organization_id)
-    if org is not None and (
-        await _unlinked_installation(db, org)
-        or await software_store.has_legacy_package_record(db, org)
-        or await software_store.has_unfolded_publisher_record(db, org)
-    ):
-        # A store built before software was an entity (#1495), before a language package was
-        # keyed by its ecosystem (#3910), or before publishers were folded (#4119): one rebuild
-        # links it, splits the mixed records and merges the twins of one product.
-        await records.rebuild_from_records(db, org)
+    if org is not None and await needs_upgrade_rebuild(db, org):
+        schedule_upgrade_rebuild(org)
     return org
+
+
+async def needs_upgrade_rebuild(db: AsyncSession, organization_id: uuid.UUID) -> bool:
+    """Whether the store of *organization_id* was built by an older release and needs one rebuild.
+
+    A store built before software was an entity (#1495), before a language package was keyed by
+    its ecosystem (#3910), or before publishers were folded (#4119): one rebuild links it, splits
+    the mixed records and merges the twins of one product. A few bounded probes.
+    """
+    from app.services import organization_software_store as software_store
+
+    return (
+        await _unlinked_installation(db, organization_id)
+        or await software_store.has_legacy_package_record(db, organization_id)
+        or await software_store.has_unfolded_publisher_record(db, organization_id)
+    )
+
+
+async def rebuild_if_needed(db: AsyncSession, organization_id: uuid.UUID, *, wait: bool = True) -> bool:
+    """Run the upgrade rebuild of *organization_id* in *db* when one is needed; answer whether it ran.
+
+    Takes the organization lock first: with *wait* false, a lock another writer holds answers
+    ``False`` at once (that writer, or the next call, does it). The probes are read again under
+    the lock, so two callers never rebuild twice. The caller commits.
+    """
+    from app.services import organization_asset_records as records
+
+    if wait:
+        await records.lock_organization(db, organization_id)
+    elif not await records.try_lock_organization(db, organization_id):
+        return False
+    if not await needs_upgrade_rebuild(db, organization_id):
+        return False
+    await records.rebuild_from_records(db, organization_id, locked=True)
+    return True
+
+
+#: Organizations whose upgrade rebuild runs in this process (one task each).
+_UPGRADE_REBUILDS: dict[uuid.UUID, asyncio.Task[None]] = {}
+#: The statement timeout of the background rebuild's transaction: the web pool's 30 s is a read's
+#: budget, not a rebuild's (#4138).
+_UPGRADE_REBUILD_TIMEOUT_SQL = "SET LOCAL statement_timeout = '600s'"
+#: The longest a background rebuild runs before it is cancelled and rolled back (the next read retries).
+UPGRADE_REBUILD_SECONDS = 3600
+
+
+def schedule_upgrade_rebuild(organization_id: uuid.UUID) -> asyncio.Task[None] | None:
+    """Start the upgrade rebuild of *organization_id* in the background, once per process (#4138).
+
+    The task opens its own session, takes the organization lock without waiting, rebuilds
+    under a statement timeout of its own and commits, so the reads that scheduled it never
+    wait for it and never roll it back. Answers the task (``None`` without a running loop).
+    """
+    running = _UPGRADE_REBUILDS.get(organization_id)
+    if running is not None and not running.done():
+        return running
+    try:
+        task = asyncio.get_running_loop().create_task(
+            _upgrade_rebuild(organization_id), name=f"asset-store-upgrade-rebuild:{organization_id}"
+        )
+    except RuntimeError:
+        return None
+    _UPGRADE_REBUILDS[organization_id] = task
+    task.add_done_callback(lambda done: _forget_upgrade_rebuild(organization_id, done))
+    return task
+
+
+def _forget_upgrade_rebuild(organization_id: uuid.UUID, done: asyncio.Task[None]) -> None:
+    if _UPGRADE_REBUILDS.get(organization_id) is done:
+        del _UPGRADE_REBUILDS[organization_id]
+
+
+async def _upgrade_rebuild(organization_id: uuid.UUID) -> None:
+    from sqlalchemy import text
+
+    from app.core.database import async_session
+
+    try:
+        async with asyncio.timeout(UPGRADE_REBUILD_SECONDS), async_session() as db:
+            await db.execute(text(_UPGRADE_REBUILD_TIMEOUT_SQL))
+            if await rebuild_if_needed(db, organization_id, wait=False):
+                await db.commit()
+                logger.info("Asset store of %s rebuilt after an upgrade", organization_id)
+            else:
+                await db.rollback()
+    except Exception:
+        logger.warning(
+            "Asset store upgrade rebuild of %s failed; the next read retries", organization_id, exc_info=True
+        )
 
 
 async def _unlinked_installation(db: AsyncSession, organization_id: uuid.UUID) -> bool:
