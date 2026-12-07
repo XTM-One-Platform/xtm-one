@@ -88,12 +88,18 @@ def plan(fleets: dict[str, list[tuple[str, bool]]]) -> dict[str, str]:
     #9689). The order is the slugs', so a restarted lab plans the same states. Only the ON fleet is
     required: with fewer fleets than states (the single seeded CTEM loop of #2105) a state with no
     fleet left is not planned, and ``lab.py`` logs it as not seeded (#2261).
+
+    No fleet with a trackable automation (the CTEM loop's OpenCTI automations read the primary
+    profile, #4133): the first fleet with any automation is ON all the same, without the tracked
+    organizations (:func:`seed` answers ``tracked`` false, ``lab.py`` skips the run estimate read).
     """
     slugs = sorted(fleets)
     candidates = [s for s in ON_PREFERRED if s in fleets] + slugs
     on = next((s for s in candidates if any(t for _, t in fleets[s])), None)
     if on is None:
-        raise RuntimeError(f"no CTEM fleet has an OpenCTI automation that serves tracked organizations: {slugs}")
+        on = next((s for s in candidates if fleets[s]), None)
+    if on is None:
+        raise RuntimeError(f"no CTEM fleet has a fleet automation to switch on: {slugs}")
     rest = [s for s in slugs if s != on]
     partial = next((s for s in rest if len(fleets[s]) >= 2), None)
     paused = next((s for s in rest if s != partial and fleets[s]), None)
@@ -241,6 +247,7 @@ async def seed(admin_id: str, tracked: list[str]) -> dict:
         states = plan({s: [(str(a.id), trackable(a.trigger_config)) for a in rows] for s, rows in automations.items()})
         carried = extras(states)
         by_slug = {f.slug: f for f in fleets}
+        tracked_on = True
 
         def switch_on(assignment: Assignment) -> None:
             if not assignment.enabled:
@@ -259,11 +266,13 @@ async def seed(admin_id: str, tracked: list[str]) -> dict:
             elif state == "failing":
                 await seed_failed_run(db, AssignmentRun, admin, rows[0])
             if state == "on":
-                served = next(a for a in rows if trackable(a.trigger_config))
-                config = dict(served.trigger_config)
-                config["provision"] = {**config["provision"], "organizations": "tracked"}
-                served.trigger_config = config
-                by_slug[slug].organization_scope = {"mode": "monitored"}
+                served = next((a for a in rows if trackable(a.trigger_config)), None)
+                tracked_on = served is not None
+                if served is not None:
+                    config = dict(served.trigger_config)
+                    config["provision"] = {**config["provision"], "organizations": "tracked"}
+                    served.trigger_config = config
+                    by_slug[slug].organization_scope = {"mode": "monitored"}
             elif state == "partial":
                 switch_on(rows[0])
             elif state == "paused":
@@ -297,6 +306,8 @@ async def seed(admin_id: str, tracked: list[str]) -> dict:
                 "total": len(automations[slug]),
                 "enabled": sum(1 for a in automations[slug] if a.enabled),
                 "paused": sum(1 for a in automations[slug] if not a.enabled and a.paused_reason == PAUSE_REASON),
+                # False: the ON fleet serves no tracked organization (#4133), its run estimate is not read.
+                "tracked": state != "on" or tracked_on,
             }
             for slug, state in states.items()
         }
