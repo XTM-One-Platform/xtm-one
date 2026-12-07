@@ -124,6 +124,40 @@ async def test_a_synced_record_keeps_its_synced_fields_from_a_hand_write() -> No
     assert criticality == "very_high"
 
 
+async def test_a_bulk_update_sets_the_owner_on_every_record_in_one_write_and_the_asset_shows_it() -> None:
+    """#4129: one write for the selection; the owner set by hand on a synced record is the asset's owner."""
+    async with _database() as sessions, sessions() as session:
+        org = await _primary(session, [{**SYNCED, "owner": "IT"}])
+        synced = (await records.asset_rows(session, org, source="intune"))[0]
+        hand = await records.create_record(session, org, HAND, origin="form", actor="form:u")
+        await session.commit()
+        missing = uuid.uuid4()
+        written, refused = await records.update_records(
+            session, org, [synced.id, hand.id, missing], {"owner": "Customer Success"}, origin="form", actor="form:u"
+        )
+        await session.commit()
+        detail = await store.get_asset(session, org, synced.asset_id)
+        log = await records.changes(session, org, entity_id=hand.id)
+    assert sorted(r.owner for r in written) == ["Customer Success", "Customer Success"]
+    assert refused == [{"id": str(missing), "reason": "asset record not found"}]
+    assert detail is not None and detail["fields"]["owner"]["value"] == "Customer Success"
+    assert log[0]["after"] == {"owner": "Customer Success"}
+
+
+async def test_a_bulk_update_refuses_a_synced_field_per_record_and_writes_the_others() -> None:
+    async with _database() as sessions, sessions() as session:
+        org = await _primary(session, [SYNCED])
+        synced = (await records.asset_rows(session, org, source="intune"))[0]
+        hand = await records.create_record(session, org, HAND, origin="form", actor="form:u")
+        await session.commit()
+        written, refused = await records.update_records(
+            session, org, [synced.id, hand.id], {"serial": "SN-1"}, origin="form", actor="form:u"
+        )
+        await session.commit()
+    assert [r.id for r in written] == [hand.id]
+    assert [r["id"] for r in refused] == [str(synced.id)] and "kept in sync" in refused[0]["reason"]
+
+
 async def test_a_record_naming_a_missing_group_is_refused() -> None:
     async with _database() as sessions, sessions() as session:
         org = await _primary(session, [SYNCED])
