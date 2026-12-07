@@ -3982,6 +3982,7 @@ async def execute_evaluation_run(
                     prompt_versions=run.prompt_versions,
                     agent_config_versions=run.agent_config_versions,
                     kb_state=kb_state,
+                    skill_versions=run.skill_versions,
                     floored_max_iterations=run_floored_max_iterations,
                     apply_prompt_guards=run_apply_prompt_guards,
                     require_tool_approval=run_require_tool_approval,

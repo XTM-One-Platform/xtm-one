@@ -5094,6 +5094,7 @@ async def _refresh_stale_skills(db: AsyncSession) -> int:
     refreshed = 0
     failed = 0
     auth_failed = 0
+    fetched: list[AgentSkill] = []
     async with egress_client(timeout=30, follow_redirects=True) as client:
         for plan in plans:
             skill = plan.skill
@@ -5149,6 +5150,7 @@ async def _refresh_stale_skills(db: AsyncSession) -> int:
                     skill.license = meta["license"]
 
                 refreshed += 1
+                fetched.append(skill)
                 _SKILL_REFRESH_OUTCOMES.labels(
                     outcome="success", auth=plan.auth_label
                 ).inc()
@@ -5250,6 +5252,15 @@ async def _refresh_stale_skills(db: AsyncSession) -> int:
                 # Transient errors do not count toward the quarantine threshold.
                 skill.fetched_at = now - timedelta(hours=23)
                 failed += 1
+
+    # Versioned after the fetch loop, which runs without the pooled
+    # connection, so a refreshed body is what an evaluation run pins.
+    from app.services.skill_versioning import version_skill_if_changed
+
+    for skill in fetched:
+        await version_skill_if_changed(
+            db, skill, author_id=None, commit_message="Refreshed from URL"
+        )
 
     if refreshed or failed:
         await db.commit()

@@ -182,7 +182,7 @@ def _stub_common(monkeypatch, *, integration=None, credential=None):
         AsyncMock(return_value=credential if credential is not None else _credential()),
     )
     monkeypatch.setattr(agent_skills_mod, "log_audit", AsyncMock())
-    monkeypatch.setattr(agent_skills_mod, "create_skill_version", AsyncMock())
+    monkeypatch.setattr(agent_skills_mod, "version_skill_if_changed", AsyncMock())
     monkeypatch.setattr(agent_skills_mod, "handle_company_managed_toggle", AsyncMock())
     monkeypatch.setattr(agent_skills_mod, "apply_owner_transfer", AsyncMock())
 

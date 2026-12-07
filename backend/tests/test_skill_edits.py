@@ -136,7 +136,7 @@ def versions(monkeypatch):
     async def _fake_version(_db, skill, *, author_id, commit_message=None):
         written.append((skill.content, commit_message))
 
-    monkeypatch.setattr(skill_versioning, "create_skill_version", _fake_version)
+    monkeypatch.setattr(skill_versioning, "version_skill_if_changed", _fake_version)
     return written
 
 

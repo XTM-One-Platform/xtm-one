@@ -282,6 +282,23 @@ async def _lock(db: AsyncSession, organization_id: uuid.UUID) -> None:
     )
 
 
+async def lock_organization(db: AsyncSession, organization_id: uuid.UUID) -> None:
+    """Take the organization's write lock for the transaction of *db*, waiting for it."""
+    await _lock(db, organization_id)
+
+
+async def try_lock_organization(db: AsyncSession, organization_id: uuid.UUID) -> bool:
+    """Take the organization's write lock for the transaction of *db* if it is free; never wait (#4138)."""
+    return bool(
+        (
+            await db.execute(
+                text("SELECT pg_try_advisory_xact_lock(hashtext(:k))"),
+                {"k": f"organization_assets:{organization_id}"},
+            )
+        ).scalar()
+    )
+
+
 async def is_imported(db: AsyncSession, organization_id: uuid.UUID) -> bool:
     return (
         await db.execute(
