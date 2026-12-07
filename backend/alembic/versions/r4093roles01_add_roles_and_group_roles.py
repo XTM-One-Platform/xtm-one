@@ -138,8 +138,9 @@ def upgrade() -> None:
     for key, name, description, is_default in _BUILTINS:
         conn.execute(
             sa.text(
-                "INSERT INTO roles (id, name, description, capabilities, builtin_key, platform_default) "
-                "VALUES (:id, :name, :description, CAST(:caps AS json), :key, :is_default) "
+                "INSERT INTO roles (id, name, description, capabilities, builtin_key, platform_default, "
+                "created_at, updated_at) "
+                "VALUES (:id, :name, :description, CAST(:caps AS json), :key, :is_default, now(), now()) "
                 "ON CONFLICT DO NOTHING"
             ),
             {
