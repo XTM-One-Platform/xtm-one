@@ -2298,9 +2298,15 @@ async def run_agent_chat(
     # for observability.  A refunded run returns from the skip_llm branch
     # before any trace is opened, so the two can never disagree.
     _quota_out: dict = quota_out if quota_out is not None else {}
+    # The owner of a shared agent pays for its turns, not the person who
+    # uses it (#4093, ``quota.quota_payer``); every charge and credit of this
+    # turn below names the same payer.
+    from app.services.quota import quota_payer
+
+    _quota_user_id = quota_payer(agent, user_id)
     _quota_refusal, _quota_metered = await enforce_agentic_quota_ex(
         db,
-        user_id,
+        _quota_user_id,
         evaluation_mode=evaluation_mode,
         meter_quota=meter_quota,
         agent_id=str(agent.id),
@@ -2599,7 +2605,7 @@ async def run_agent_chat(
                 from app.services.quota import refund_agentic_usage
 
                 await refund_agentic_usage(
-                    safe_uuid(user_id), db=db, agent_id=agent.id
+                    safe_uuid(_quota_user_id), db=db, agent_id=agent.id
                 )
             except Exception:
                 logger.warning(
@@ -2735,7 +2741,7 @@ async def run_agent_chat(
                     # spends a slot of the agent's failure pool. A turn with no
                     # account (``None``) gets its platform-wide charge back.
                     await refund_agentic_usage_for_provider_outage(
-                        safe_uuid(user_id),
+                        safe_uuid(_quota_user_id),
                         agent.id,
                         db=db,
                         reason="LLM resolution failure",
@@ -3025,11 +3031,11 @@ async def run_agent_chat(
 
         if free or (exc is not None and is_provider_unavailable_error(exc)):
             await refund_agentic_usage_for_provider_outage(
-                safe_uuid(user_id), agent.id, db=db, reason=reason
+                safe_uuid(_quota_user_id), agent.id, db=db, reason=reason
             )
             return
         await refund_agentic_usage_for_failure(
-            safe_uuid(user_id), agent.id, db=db, reason=reason
+            safe_uuid(_quota_user_id), agent.id, db=db, reason=reason
         )
 
     all_kb_ids = list(dict.fromkeys((agent.knowledge_base_ids or []) + user_kb_ids))
@@ -5155,6 +5161,7 @@ async def run_agent_chat(
                 conversation_id=investigations_conversation_id or conversation_id,
                 on_event=on_event,
                 investigations_out=investigations_out,
+                quota_user_id=str(_quota_user_id) if _quota_user_id else None,
             )
             composite.add_tools(di_defs, di_exec)
 
