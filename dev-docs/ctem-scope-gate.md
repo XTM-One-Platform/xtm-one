@@ -40,6 +40,29 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   older one is left as it is and decided again at its next sighting. A signal
   it confirms opens its case at the next case sweep, grouped by case key,
   never one case per host.
+- After an inbound asset sync (#3509): an asset sync writes records, never a
+  profile version, so the pass above never sees it. A run of an inbound
+  `assets` sync that wrote asset rows, and the run after it, decides again the `to_validate` / `subject_unresolved` signals
+  of its own source (`source_provider` equal to the sync's source) last decided
+  before the run (`recheck_source_unmatched`, 100 per savepoint, halved on a
+  statement timeout, 50 batches per run at most, `ctem_source_rechecked` in the
+  run's result): an OpenAEV `asset_created` signal decided before the next
+  OpenAEV asset sync matches once that sync brings the asset in. Each batch runs
+  in its own savepoint, so a recheck error never rolls back the asset rows the
+  sync wrote; the primary organization lookup before the batches has its own
+  savepoint too. A signal the live listener decides while a run is between its
+  writes and its commit is taken by the next run of the same sync, which
+  rechecks even when it writes nothing (`source_recheck_due` reads
+  `rows_written` of this run and of `last_result`); two runs in a row that
+  write nothing never re-gate the backlog. A run that owes the recheck and
+  cannot complete it (a provider error, a failed recheck, an exception) records
+  `source_recheck_pending` on its `last_result`, so the obligation survives
+  until a run decides the backlog. Signals of another source are never read.
+- Identity keys (#3509): an evidence's `macs` (normalized, virtual-interface
+  prefixes ignored) and `external_references` match an inventory row's `mac`
+  and `external_id`, so a machine one source created (OpenAEV fed by Defender)
+  matches the row another source holds (Intune); a row matched that way is
+  never listed as a host not in the inventory. IPs are never an identity key.
 - From the Signals page, by the people who read the signals:
   `POST /api/v1/ctem-signals/triage` dismisses (state `discarded`, reason
   `dismissed_by_user`, kept out of every pass until restored), restores or
@@ -239,6 +262,8 @@ Then, in order, each check stops at the first that fails, with its reason:
 | criticality at or above `scope_min_criticality` | watchlist, the criticality and threshold named |
 
 All pass: outcome `case`, state `confirmed`, with a severity.
+
+#3164: the store (`ctem_scope_gate_store`) runs the pure, CPU-bound `gate.resolve` (through `resolve_off_loop`, for the CVE software, threat software and fixed-version checks) and `gate.decide` in a worker thread, never on the web event loop: on a large profile and inventory one resolve held the loop 2.5 s while the signal inbox pass recorded signals, and every concurrent read (cases list, case detail, posture) stalled with it.
 
 ### 3.1 Primary assets reached through the inventory (#1591, S3)
 

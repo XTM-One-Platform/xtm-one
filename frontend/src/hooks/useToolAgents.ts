@@ -62,7 +62,8 @@ export interface ToolAgents {
 
 /**
  * *job* is a suite id, or a suite and the function the job needs when the job
- * is one sub-area of a merged group (`{ suite: "platform", fn: "create_fleet" }`).
+ * is one sub-area of a merged group (`{ suite: "platform", fn: "create_fleet" }`),
+ * or the list of functions a workflow needs, all of them.
  * An entity storing a [DEPRECATED] former id of the suite carries it
  * (the registry's `aliases`).
  */

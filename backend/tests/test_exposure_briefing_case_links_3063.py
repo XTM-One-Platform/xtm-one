@@ -37,7 +37,7 @@ async def test_get_ctem_case_serves_the_case_page(monkeypatch: pytest.MonkeyPatc
     async def _places(_db: Any, _ids: Any) -> dict[str, Any]:
         return {}
 
-    async def _decisions(_case_id: str, *, user_id: str) -> list[dict[str, Any]]:
+    async def _decisions(_case_id: str, *, user_id: str, **_kwargs: Any) -> list[dict[str, Any]]:
         return []
 
     async def _scopes(_db: Any, _case: Any, _rendered: Any) -> None:
@@ -58,11 +58,13 @@ def test_the_prompt_links_a_case_finding_with_the_case_tool_url() -> None:
     assert "never composed and never on an OpenCTI or OpenAEV host" in text
     # "The platform base URL" named two hosts: it no longer appears anywhere in the prompt.
     assert "platform base URL" not in text
-    assert "from that product's base URL" in text
+    assert "never built from a base URL and an id" in text
+    assert "from that product's base URL" not in text
 
 
 def test_the_schema_tells_the_analyst_to_copy_the_case_url() -> None:
     item = _EXPOSURE_BRIEFING_SCHEMA["properties"]["key_findings"]["items"]
     description = " ".join(item["properties"]["source_ref"]["properties"]["url"]["description"].split())
-    assert "a CTEM case is the `url` the case tool returned, copied as is" in description
+    assert "the `link` or `url` a tool returned for it in this run, copied as is" in description
+    assert "CTEM case" in description
     assert "platform base URL" not in description

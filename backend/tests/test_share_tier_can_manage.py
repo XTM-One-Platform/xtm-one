@@ -445,12 +445,22 @@ _COMPANY_MANAGED_EXPECTATIONS = [
 ]
 
 
+def _personal_expectation(surface: _Surface, viewer: SimpleNamespace, expected: bool) -> bool:
+    """An admin the personal entity is not shared with manages it by role,
+    except an integration: the role reaches no one else's
+    (``helpers.admin_reaches_personal_rows``)."""
+    if viewer is ADMIN and surface.name == "integration":
+        return False
+    return expected
+
+
 @pytest.mark.parametrize("viewer, expected", _PERSONAL_EXPECTATIONS)
 @pytest.mark.parametrize("surface", SURFACES, ids=lambda s: s.name)
 def test_a_shared_entity_tells_each_viewer_whether_they_may_edit_it(
     surface: _Surface, viewer: SimpleNamespace, expected: bool
 ):
     entity = surface.make(**_sharing(company_managed=False))
+    expected = _personal_expectation(surface, viewer, expected)
 
     assert _flags(surface, viewer, entity) == (expected, expected)
 
@@ -503,7 +513,7 @@ def test_the_flag_is_the_answer_the_update_route_gives(
     shareable type, through its real update route.
     """
     entity = surface.make(**_sharing(company_managed=False))
-    assert _flags(surface, viewer, entity)[0] is expected
+    assert _flags(surface, viewer, entity)[0] is _personal_expectation(surface, viewer, expected)
 
     _assert_update_route_agrees(monkeypatch, surface, viewer, entity)
 

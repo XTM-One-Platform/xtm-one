@@ -103,3 +103,19 @@ export function flattenDefaultToolSets(sets: DefaultToolSets): string[] {
     ...new Set([...sets.builtin, ...sets.custom, ...sets.integration, ...sets.mcp, ...sets.kb]),
   ];
 }
+
+/**
+ * The rows of what an agent lends the person chatting with it, as the server
+ * answers it (`Agent.lent_integrations`: its owner's connected personal
+ * integrations it does not withhold, that the person cannot see), each named
+ * by *label* (provider, owner).
+ */
+export function lentIntegrations(
+  lent: { id: string; provider: string }[] | null | undefined,
+  ownerName: string | null | undefined,
+  label: (provider: string, owner: string | null) => string,
+): Integration[] {
+  return (lent ?? []).map(
+    ({ id, provider }) => ({ id, provider, name: label(provider, ownerName ?? null), status: "connected" }) as Integration,
+  );
+}

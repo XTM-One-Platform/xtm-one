@@ -840,3 +840,19 @@ def test_a_voiceover_naming_a_provider_type_speaks_on_its_first_usable_config(mo
     monkeypatch.setattr(router, "get_speech_provider", _refuse)
     with pytest.raises(voice.VoiceUnavailableError, match="shown as captions"):
         asyncio.run(voice.resolve(_Db([]), uuid.uuid4(), Voiceover()))
+
+
+def test_an_unreadable_gateway_never_hides_the_next_ones_speech_default(_gateway_speech, monkeypatch):
+    """#3777: the first gateway raising, the next one's default speaks; alone, its error stands."""
+    unreadable, marking = _config("filigran_gateway"), _config("filigran_gateway")
+
+    async def _cached(config):
+        if config is unreadable:
+            raise RuntimeError("The secret could not be read from its vault")
+        return _gateway_speech["gateway"]
+
+    monkeypatch.setattr(router, "_cached_provider", _cached)
+    target = asyncio.run(router.get_speech_provider(_Db([unreadable, marking])))
+    assert (target.config, target.model) == (marking, "gpt-4o-mini-tts")
+    with pytest.raises(RuntimeError, match="vault"):
+        asyncio.run(router.get_speech_provider(_Db([unreadable])))

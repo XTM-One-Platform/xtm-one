@@ -106,6 +106,11 @@ class Dataset(Base):
         Boolean, nullable=False, default=False, server_default=sa.false()
     )
 
+    # Where an imported dataset came from, ``None`` for any other: a GitHub import
+    # (#3420) records ``{kind: "github", repository, ref, commit, paths, license,
+    # script}`` (``github_dataset_import.import_source``). Set on import only.
+    import_source: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=None)
+
     # The latest ``DatasetVersion`` (``services/evaluation/dataset_versioning.py``);
     # 0 = never versioned.
     current_version: Mapped[int] = mapped_column(

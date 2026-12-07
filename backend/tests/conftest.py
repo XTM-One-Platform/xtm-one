@@ -292,6 +292,32 @@ def reap_loop_watchdogs() -> list[str]:
 
 
 @pytest.fixture(autouse=True)
+def _model_catalog_of_the_suite():
+    """The model catalog every test reads: the subset of LiteLLM's map the tests name.
+
+    Production reads it from GitHub (``app.llm.model_catalog``); here it is
+    installed before each test, so a test that installs another one (or none)
+    leaves no trace on the next.
+    """
+    from app.llm import model_catalog
+
+    model_catalog.install(_suite_catalog(), "suite-fixture")
+
+
+def _suite_catalog() -> dict:
+    global _SUITE_CATALOG
+    if _SUITE_CATALOG is None:
+        import json
+
+        path = Path(__file__).parent / "fixtures" / "model_catalog" / "litellm_subset.json"
+        _SUITE_CATALOG = json.loads(path.read_text(encoding="utf-8"))
+    return _SUITE_CATALOG
+
+
+_SUITE_CATALOG: dict | None = None
+
+
+@pytest.fixture(autouse=True)
 def _no_platform_event_dispatch(monkeypatch):
     """Keep platform event delivery out of the unit suite.
 
@@ -304,6 +330,11 @@ def _no_platform_event_dispatch(monkeypatch):
     from app.services import platform_events
 
     monkeypatch.setattr(platform_events, "_registered", True)
+    # A launch's window declaration (#3620) reads OpenAEV and the database: the OpenAEV fakes of the
+    # unit suite record every request, so it stays off unless the test of the window turns it on.
+    from app.services import ctem_validation_window
+
+    monkeypatch.setattr(ctem_validation_window, "ACTIVE", False)
     yield
 
 
@@ -352,6 +383,14 @@ def _ctem_exclusions_read_fresh() -> None:
     from app.services.ctem_signal_sources import forget_exclusions
 
     forget_exclusions()
+
+
+@pytest.fixture(autouse=True)
+def _gateway_rejections_forgotten() -> None:
+    """A gateway 401 in one test never holds off another test's listing (#3555)."""
+    from app.llm.gateway_provider import forget_listing_rejections
+
+    forget_listing_rejections()
 
 
 @pytest.fixture(autouse=True)
@@ -843,6 +882,28 @@ def _reset_attachment_cache():
 
 
 @pytest.fixture(autouse=True)
+def _forget_ctem_read_memos():
+    """Empty the per-worker memos of the CTEM reads around every test (#3164).
+
+    ``ctem_case_routing`` keeps the catch-up backlog order and ``ctem_metrics`` the
+    posture inputs stamp for a few seconds per worker; a test's fake database
+    would otherwise answer the next test's read.
+    """
+
+    def forget() -> None:
+        routing = sys.modules.get("app.services.ctem_case_routing")
+        if routing is not None:
+            routing._backlog_memo.clear()
+        metrics = sys.modules.get("app.api.v1.ctem_metrics")
+        if metrics is not None:
+            metrics._profile_stamp_memo.clear()
+
+    forget()
+    yield
+    forget()
+
+
+@pytest.fixture(autouse=True)
 def _no_inventory_group_reading(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep the inventory read behind an OpenAEV asset-group id out of the unit suite (#2714).
 
@@ -1071,3 +1132,12 @@ def evaluation_enabled(monkeypatch):
 
     monkeypatch.setattr(settings, "enabled_features", "EVALUATION")
     monkeypatch.setattr(settings, "platform_mode", "dev")
+
+
+@pytest.fixture
+def code_interpreter_enabled(monkeypatch):
+    """The code interpreter on, which the default test settings turn off: the tools
+    that run code in its sandbox (the GitHub dataset conversion) are offered only then."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "disable_code_interpreter", False)

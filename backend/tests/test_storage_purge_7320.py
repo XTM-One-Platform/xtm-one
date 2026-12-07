@@ -46,11 +46,11 @@ def test_a_dry_run_counts_the_old_stills_and_deletes_none(monkeypatch):
 
 
 def test_purge_reports_per_category_and_the_totals(monkeypatch):
-    async def check(_db, before, *, dry_run, limit):
+    async def check(_db, before, *, dry_run, limit, on_batch=None):
         assert before == NOW - timedelta(days=2) and dry_run and limit == 100
         return {"count": 3, "bytes": 300, "kept_in_use": 1, "objects_left": 0, "more": False}
 
-    async def stills(_before, *, dry_run, limit):
+    async def stills(_before, *, dry_run, limit, on_batch=None):
         return {"count": 4, "bytes": None, "more": True}
 
     monkeypatch.setattr(storage_purge, "_agent_check", check)
@@ -113,9 +113,10 @@ def test_a_non_admin_gets_403_and_nothing_runs(monkeypatch):
 
 def test_the_tool_is_a_dry_run_unless_told_otherwise_and_audits_a_real_purge(monkeypatch):
     handler, calls, audits, session = _tool(monkeypatch, admin=True)
-    answer = json.loads(asyncio.run(handler(older_than_days=0)))
+    # One category at most 1000 items runs in the call (#3406: larger purges run in the background).
+    answer = json.loads(asyncio.run(handler(older_than_days=0, categories=["agent_check"], limit=1000)))
     assert answer["dry_run"] is True and calls[-1]["dry_run"] is True and audits == [] and not session.committed
-    asyncio.run(handler(older_than_days=7, dry_run=False, categories=["agent_check"]))
+    asyncio.run(handler(older_than_days=7, dry_run=False, categories=["agent_check"], limit=500))
     assert calls[-1]["dry_run"] is False and calls[-1]["categories"] == ["agent_check"]
     assert audits and audits[0]["details"]["via"] == "purge_platform_storage" and session.committed
 

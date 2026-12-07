@@ -14,8 +14,8 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 */
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { workItemPath, workItemsPath } from "@/lib/task-routes";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { workItemPath } from "@/lib/task-routes";
 import {
   ListTodo, AlertTriangle, CheckCircle2, XCircle, Trash2, Eye,
   Clock, Hash, Circle, CircleDot, CircleDashed, Ban, CalendarClock, Hourglass, RotateCcw, User, History, GitPullRequest,
@@ -39,7 +39,6 @@ import { SelectionBox } from "@/components/ui/list-control-bar";
 import { OverflowMenu, type OverflowMenuItem } from "@/components/ui/overflow-menu";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Tip } from "@/components/ui/tooltip";
-import { useConfirm } from "@/components/ui/confirm-dialog";
 import { useToast } from "@/components/ui/toast";
 import { useAuth } from "@/hooks/useAuth";
 import { useTick } from "@/hooks/useTick";
@@ -54,8 +53,8 @@ import {
 } from "@/components/ui/operations-list";
 import { REFETCH_INTERVAL_STANDARD } from "@/lib/constants";
 import {
-  useWorkItems, useWorkItemCount, useStaleWorkItemCount, useDeleteWorkItem,
-  useBulkDeleteWorkItems, useRequeueWorkItem, useWorkItemGraph, useWorkItemOwners, useWorkItemStatusCounts, type WorkItemOrder,
+  useWorkItems, useWorkItemCount, useStaleWorkItemCount,
+  useBulkDeleteWorkItems, useWorkItemGraph, useWorkItemOwners, useWorkItemStatusCounts, type WorkItemOrder,
 } from "@/hooks/api/useWorkItemApi";
 import { WorkItemGraphView } from "@/components/work-items/WorkItemGraphView";
 import { WorkItemStatusFilter, statusParamOf, statusesFromParam } from "./WorkItemStatusFilter";
@@ -66,10 +65,11 @@ import {
   WorkItemAgent, WorkItemBlockers, WorkItemHoldingRunLink, WorkItemImpacts, WorkItemOriginLink, WorkItemPerson,
   WorkItemPickupBadge, WorkItemVisibilityBadge, WorkItemBlockedWhy, WorkItemNoReasonChip, pickupWording,
 } from "@/components/work-items/WorkItemContextParts";
-import { WorkItemCloseDialog, type WorkItemCloseMode } from "@/components/work-items/WorkItemCloseDialog";
+import { WorkItemCloseDialog } from "@/components/work-items/WorkItemCloseDialog";
+import { useWorkItemActions } from "@/components/work-items/useWorkItemActions";
 import { askPending, offersAskTheAgent, sendTarget, useAskTheAgent } from "@/components/work-items/WorkItemAskAgent";
-import { REQUEUE_EFFECT, STALE_REASON_LABELS, staleBadgeText } from "@/lib/work-item-effects";
-import { WorkItemDetailDialog, type WorkItemActions } from "@/components/work-items/WorkItemDetailDialog";
+import { STALE_REASON_LABELS, staleBadgeText } from "@/lib/work-item-effects";
+import { WorkItemDetailDialog } from "@/components/work-items/WorkItemDetailDialog";
 import { canChangeSchedule, formatInZone, isScheduledItem, viewerTimeZone } from "@/lib/scheduled-work-items";
 import { markdownSummary } from "@/lib/markdown-summary";
 import { formatList } from "@/lib/format-list";
@@ -166,11 +166,6 @@ function neighbourFocusTarget(next: string | null): HTMLElement | null {
   return rowFocusTarget(next ? rowElement(next) : null) ?? statusFilterFocusTarget();
 }
 
-/** A scheduled item that has not settled: cancelled, never deleted. */
-function isLiveScheduled(item: WorkItem): boolean {
-  return !!item.scheduled && ["open", "claimed", "in_progress"].includes(item.status);
-}
-
 const STATUS_ICON: Record<WorkItemStatus, { icon: React.ElementType; color: string }> = {
   open: { icon: Circle, color: "text-accent" },
   claimed: { icon: CircleDot, color: "text-filigran-ia-primary" },
@@ -246,7 +241,8 @@ const ACTIONS_COLUMN = "w-32 2xl:w-60";
  * every segment by default. `fleet` locks it on a fleet (its page's
  * Operations tab); elsewhere `?fleet=` narrows it to what a fleet's
  * home members own or created. `itemInPath`: the Tasks tab (#775), where one
- * item opens as its own path (`/tasks/work-items/<id>`) instead of `?item=`.
+ * item opens its own page (`/tasks/work-items/<id>`, #2471) instead of the
+ * dialog over the list (`?item=`) of a host page.
  */
 export default function WorkItemsTab({
   workspace,
@@ -284,10 +280,9 @@ export default function WorkItemsTab({
   // On a fleet's tab, an administrator may read Mine or All instead.
   const fleetScope = lockedFleet ? fleetListScope(searchParams.get("scope"), isAdmin) : "fleet";
   const fleet = fleetScope === "fleet" ? fleetParam : undefined;
-  // A row, or a run's "Scheduled" badge, opens one item's details: on Tasks its own path, on a host page `?item=`.
-  const { itemId: pathItemId } = useParams<{ itemId?: string }>();
+  // A row opens one item's details: on Tasks its own page, on a host page the dialog of `?item=`.
   const navigate = useNavigate();
-  const openId = itemInPath ? (pathItemId ?? null) : searchParams.get("item");
+  const openId = itemInPath ? null : searchParams.get("item");
   const page = table.page;
   const pageSize = table.pageSize;
   const debouncedSearch = useDebounce(search, 300);
@@ -524,23 +519,14 @@ export default function WorkItemsTab({
       ),
     [owners],
   );
-  const del = useDeleteWorkItem();
   const askAgent = useAskTheAgent();
-  const requeue = useRequeueWorkItem();
   const bulkDelete = useBulkDeleteWorkItems();
   const { toast } = useToast();
-  const [confirmNode, confirm] = useConfirm();
-  const [closing, setClosing] = useState<{ item: WorkItem; mode: WorkItemCloseMode } | null>(null);
-
-  const canManage = useCallback(
-    (item: WorkItem) => !item.is_company_managed || isAdmin,
-    [isAdmin],
-  );
-  // A scheduled item that has not settled is cancelled, never deleted.
-  const canDelete = useCallback(
-    (item: WorkItem) => canManage(item) && !isLiveScheduled(item),
-    [canManage],
-  );
+  const closeDetails = useCallback(() => updateParam("item", undefined), [updateParam]);
+  const leaveGone = useCallback((item: WorkItem) => {
+    if (openId === item.id) closeDetails();
+  }, [openId, closeDetails]);
+  const { actionsFor, canManage, canDelete, closing, setClosing, confirm, confirmNode } = useWorkItemActions(leaveGone);
   // Why a row has no selectable box: every row keeps the selection column, so
   // the list stays aligned whatever the item's kind. The reason names
   // a control the row really has: a running scheduled item has no Cancel.
@@ -600,53 +586,6 @@ export default function WorkItemsTab({
     (item: WorkItem) => (itemInPath ? navigate(workItemPath(item.id, searchParams)) : updateParam("item", item.id)),
     [itemInPath, navigate, searchParams, updateParam],
   );
-  const closeDetails = useCallback(
-    () => (itemInPath ? navigate(workItemsPath(searchParams), { replace: true }) : updateParam("item", undefined)),
-    [itemInPath, navigate, searchParams, updateParam],
-  );
-
-  const handleRequeue = useCallback(async (item: WorkItem) => {
-    try {
-      await requeue.mutateAsync(item.id);
-      if (openId === item.id) closeDetails();
-      toast({ title: t_i18n("Work item put back in the queue"), description: t_i18n(REQUEUE_EFFECT), variant: "success" });
-    } catch (e) {
-      toast({
-        title: t_i18n("Failed to update work item"),
-        description: e instanceof Error ? e.message : undefined,
-        variant: "error",
-      });
-    }
-  }, [requeue, openId, closeDetails, toast, t_i18n]);
-
-  const handleDelete = useCallback(async (item: WorkItem) => {
-    const ok = await confirm({
-      title: "Delete this work item?",
-      description: "It is removed for good, with its result and payload. To stop it and keep its trail, cancel it instead.",
-      confirmLabel: "Delete",
-      variant: "danger",
-    });
-    if (!ok) return;
-    try {
-      await del.mutateAsync(item.id);
-      if (openId === item.id) closeDetails();
-      toast({ title: t_i18n("Work item deleted"), variant: "success" });
-    } catch {
-      toast({ title: t_i18n("Failed to delete work item"), variant: "error" });
-    }
-  }, [confirm, del, openId, closeDetails, toast, t_i18n]);
-
-  const actionsFor = useCallback((item: WorkItem): WorkItemActions => {
-    if (!canManage(item)) return {};
-    return {
-      close: (target, mode) => setClosing({ item: target, mode }),
-      requeue: handleRequeue,
-      remove: canDelete(item) ? handleDelete : undefined,
-      answer: true,
-      busy: requeue.isPending || del.isPending,
-    };
-  }, [canManage, canDelete, handleRequeue, handleDelete, requeue.isPending, del.isPending]);
-
   const handleBulkDelete = async () => {
     const title = allMatchingSelected
       ? t_i18n("Delete {count, plural, one {# work item} other {# work items}} matching current filters?", { count: deletableMatchingCount })

@@ -72,7 +72,7 @@ def _row(**overrides) -> SimpleNamespace:
     [
         pytest.param(OWNER, False, True, id="owner"),
         pytest.param(TOKEN_OWNER, False, True, id="recorded_token_owner"),
-        pytest.param(EDITOR, True, True, id="admin"),
+        pytest.param(EDITOR, True, False, id="admin_on_a_personal_integration"),
         pytest.param(EDITOR, False, False, id="config_grantee"),
         pytest.param(None, False, False, id="nobody"),
     ],
@@ -80,6 +80,12 @@ def _row(**overrides) -> SimpleNamespace:
 def test_who_may_consent(actor, is_admin, expected):
     row = _row(oauth_token_owner_id=TOKEN_OWNER)
     assert may_consent_to_share(row, actor, is_admin=is_admin) is expected
+
+
+def test_an_admin_consents_for_a_company_managed_integration_only():
+    company = _row(is_company_managed=True, oauth_token_owner_id=TOKEN_OWNER)
+    assert may_consent_to_share(company, EDITOR, is_admin=True) is True
+    assert may_consent_to_share(company, EDITOR, is_admin=False) is False
 
 
 # ---------------------------------------------------------------------------
@@ -203,19 +209,46 @@ def test_rest_a_grantee_s_edit_saves_without_the_consent(monkeypatch, payload, t
     assert integ.access_token_enc == token
 
 
-@pytest.mark.parametrize("who", ["owner", "token_owner", "admin"])
+def _admin():
+    return SimpleNamespace(
+        id=EDITOR,
+        full_name="Admin",
+        role="admin",
+        is_admin=True,
+        oauth_share_dismissed_integration_ids=None,
+    )
+
+
+@pytest.mark.parametrize("who", ["owner", "token_owner"])
 def test_worked_on_main_the_account_holder_s_edit_records_the_consent(monkeypatch, who):
     actor = SimpleNamespace(
-        id={"owner": OWNER, "token_owner": TOKEN_OWNER, "admin": EDITOR}[who],
+        id={"owner": OWNER, "token_owner": TOKEN_OWNER}[who],
         full_name="Actor",
-        role="admin" if who == "admin" else "user",
-        is_admin=who == "admin",
+        role="user",
+        is_admin=False,
         oauth_share_dismissed_integration_ids=None,
     )
     integ = _shared_row(oauth_token_owner_id=TOKEN_OWNER)
     resp = _put(monkeypatch, actor, integ, {"name": "Renamed", "keep_oauth_credentials_on_share": True})
     assert resp.status_code == 200, resp.text
     assert integ.oauth_share_acknowledged is True
+
+
+def test_an_admin_s_edit_records_the_consent_on_a_company_managed_integration(monkeypatch):
+    integ = _shared_row(oauth_token_owner_id=TOKEN_OWNER, is_company_managed=True)
+    resp = _put(monkeypatch, _admin(), integ, {"name": "Renamed", "keep_oauth_credentials_on_share": True})
+    assert resp.status_code == 200, resp.text
+    assert integ.oauth_share_acknowledged is True
+
+
+def test_an_admin_with_a_config_share_lends_no_colleague_s_personal_account(monkeypatch):
+    """Shared at ``config`` with the admin's group, a personal integration is
+    the admin's to edit as any grantee's, never its owner's token to lend."""
+    integ = _shared_row(oauth_token_owner_id=TOKEN_OWNER)
+    resp = _put(monkeypatch, _admin(), integ, {"keep_oauth_credentials_on_share": True})
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["detail"] == SHARE_CONSENT_REFUSED_DETAIL
+    assert integ.oauth_share_acknowledged is False
 
 
 # ---------------------------------------------------------------------------

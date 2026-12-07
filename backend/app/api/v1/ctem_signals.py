@@ -792,6 +792,44 @@ async def resume_ctem_signal_resync(
     return {"job": job}
 
 
+class SignalRoutesResync(BaseModel):
+    """Resync chosen routes with no purge (#3217): the routes, their windows, the typed confirmation word."""
+
+    confirm: str = Field(max_length=40)
+    #: ``ROUTE_KEYS`` entries (``resync_routes`` of ``GET /purge``); every other route and pass is left out.
+    routes: list[str] = Field(min_length=1, max_length=32)
+    #: Per chosen route: ``{window, unit}`` as the purge dialog's ``resync_sources``; a route left out takes its default.
+    sources: dict[str, dict[str, Any]] | None = None
+
+
+@router.post("/resync", status_code=202)
+async def resync_ctem_signal_routes(
+    body: SignalRoutesResync,
+    admin: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Replay chosen routes now, deleting nothing (#3217), administrators only.
+
+    Each replayed entity is a sighting of its known signal (same dedupe key): evidence merged,
+    label refreshed, ``to_validate`` and ``watchlist`` rows decided again. 422 without the word or on
+    an unknown route or window, 409 while a purge or a resync runs. ``GET /purge`` follows the job.
+    """
+    _require_xtm_one()
+    from app.services import ctem_signal_purge as purge
+    from app.services import ctem_signal_resync
+
+    if body.confirm.strip() != purge.RESYNC_CONFIRM_WORD:
+        raise HTTPException(status_code=422, detail=f"Type {purge.RESYNC_CONFIRM_WORD} to confirm the resync")
+    try:
+        planned = purge.routes_plan(body.routes, body.sources)
+    except ctem_signal_resync.WindowError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    try:
+        job = await purge.start_routes_resync(admin, planned)
+    except purge.ResyncRefusedError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    return {"job": job}
+
+
 class SignalPurgeLockClear(BaseModel):
     """Clear the lock a dead purge job left behind (#3140): the typed confirmation word."""
 
@@ -889,6 +927,30 @@ async def reraise_attack_surface_baseline(
     pending = result.pop("pending", None)
     if pending is not None:
         await case_loop.publish_pending(pending)
+    return result
+
+
+class DependabotRename(BaseModel):
+    #: ``true`` (default) answers what the rename would change and writes nothing.
+    dry_run: bool = True
+
+
+@router.post("/dependabot/rename")
+async def rename_dependabot_signals(
+    body: DependabotRename,
+    db: AsyncSession = Depends(get_db),
+    _admin: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Name the Dependabot signals recorded by package alone as advisory, package and repository (#3530).
+
+    One-off repair, administrators, never run at startup: only the signal's name changes; its
+    reference, state, case and dates stay. Idempotent. ``dry_run`` answers the count and a sample.
+    """
+    _require_xtm_one()
+    from app.services.ctem_signal_listeners import rename_dependabot_signals as rename
+
+    result = await rename(db, await _organization_id(db), dry_run=body.dry_run)
+    await db.commit()
     return result
 
 

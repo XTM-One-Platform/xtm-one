@@ -46,12 +46,12 @@ naming the scene, the words and the change, on each recording scene:
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import logging
 import math
 import re
 import tempfile
+import time
 import uuid
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
@@ -462,6 +462,46 @@ async def _read_frames(
     return texts
 
 
+#: A frame whose read gave nothing (its take not downloaded, the model unreadable or failing) is not read again by
+#: this process for this long: every check otherwise downloaded its takes and called the model again (#3767).
+UNREAD_RETRY_SECONDS = 15 * 60.0
+_UNREAD: dict[str, float] = {}
+
+
+def _recently_unread(digest: str, *, now: float | None = None) -> bool:
+    now = time.monotonic() if now is None else now
+    for stale in [d for d, at in _UNREAD.items() if now - at > UNREAD_RETRY_SECONDS]:
+        del _UNREAD[stale]
+    return digest in _UNREAD
+
+
+async def _read_and_keep(
+    user_id: object, frames: dict[tuple[str, float], tuple[object, str]]
+) -> dict[tuple[str, float], str]:
+    """:func:`_read_frames`, each text kept under its frame's digest; a frame that gave nothing is remembered as
+    unread for :data:`UNREAD_RETRY_SECONDS` (:func:`_recently_unread`)."""
+    from app.services.video_studio import render_cache
+
+    try:
+        fresh = await _read_frames(user_id, frames)
+    except Exception as exc:  # advisory: retried after UNREAD_RETRY_SECONDS, never by every check
+        logger.warning("The frames of a demo were not read: %s", format_exception_message(exc) or type(exc).__name__)
+        fresh = {}
+    for key, text in fresh.items():
+        await render_cache.put_json(CACHE_KIND, frames[key][1], {"text": text})
+    unread = [digest for key, (_file, digest) in frames.items() if key not in fresh]
+    if unread:
+        now = time.monotonic()
+        _UNREAD.update(dict.fromkeys(unread, now))
+        logger.warning(
+            "%d of %d frame(s) of a demo gave no text; not read again for %.0f s",
+            len(unread),
+            len(frames),
+            UNREAD_RETRY_SECONDS,
+        )
+    return fresh
+
+
 async def frame_texts(
     user_id: object,
     spec: Any,
@@ -497,20 +537,23 @@ async def frame_texts(
             kept = await render_cache.get_json(CACHE_KIND, digest)
             if isinstance(kept, dict) and isinstance(kept.get("text"), str):
                 shown[key] = kept["text"]
-            elif read and len(missing) < MAX_FRAMES_READ:
+            elif read and len(missing) < MAX_FRAMES_READ and not _recently_unread(digest):
                 missing[key] = (files[key[0]], digest)
     except Exception as exc:  # advisory: the narration's other checks stand without the frames
         logger.info("The frames of a demo were not looked up: %s", format_exception_message(exc) or type(exc).__name__)
         return {}
     if missing:
+        batch = hashlib.sha256("".join(sorted(digest for _file, digest in missing.values())).encode()).hexdigest()
         try:
-            fresh = await asyncio.wait_for(_read_frames(user_id, missing), timeout=READ_TIMEOUT_SECONDS)
+            # Read to its end and kept when the check stops waiting: the next check finds the frames instead of
+            # missing them again (a read past the budget was otherwise cancelled before anything was kept).
+            fresh = await render_cache.made_once(
+                CACHE_KIND, batch, lambda: _read_and_keep(user_id, missing), timeout=READ_TIMEOUT_SECONDS
+            )
         except Exception as exc:  # the frames read before still count; these are read by the next check
             logger.info("The frames of a demo were not read: %s", format_exception_message(exc) or type(exc).__name__)
-            fresh = {}
-        for key, text in fresh.items():
-            shown[key] = text
-            await render_cache.put_json(CACHE_KIND, missing[key][1], {"text": text})
+            fresh = None
+        shown.update(fresh or {})
     return {
         scene_id: " ".join(shown[key] for key in items if key in shown)
         for scene_id, items in moments.items()

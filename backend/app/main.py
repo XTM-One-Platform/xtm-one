@@ -49,6 +49,7 @@ from app.api.v1 import (
     a2a_client,
     a2a_liaisons,
     a2a_server,
+    abliteration,
     activity,
     admin_objects,
     agent_accounts,
@@ -75,13 +76,16 @@ from app.api.v1 import (
     ctem_signals,
     custom_dashboards,
     custom_tool_sources,
+    custom_tool_versions,
     custom_tools,
     dashboard_public,
     dashboard_widget_packs,
     datasets,
+    decision_model,
     decisions,
     desktop_login,
     email_signatures,
+    evaluation_training,
     evaluations,
     extension,
     feedback_criteria,
@@ -115,6 +119,7 @@ from app.api.v1 import (
     mcp_platform,
     mcp_servers,
     mcp_xtm,
+    meragpt,
     metrics,
     mobile_devices,
     model_announcements,
@@ -124,6 +129,7 @@ from app.api.v1 import (
     openrouter,
     organization_context,
     organizations,
+    ovhcloud_ai_endpoints,
     panic,
     platform,
     platform_access_notices,
@@ -2128,6 +2134,15 @@ async def _do_all_startup_work() -> None:
         await refresh_vault_providers()
     except Exception:
         logger.exception("Could not read the vault providers at startup; the next refresh retries")
+    # The model catalog (LiteLLM's model map, read from GitHub by the scheduler)
+    # before traffic: the router classifies models and the agent loop sizes
+    # its budgets from it. The loop below keeps it current.
+    from app.llm.model_catalog import refresh_model_catalog
+
+    try:
+        await refresh_model_catalog()
+    except Exception:
+        logger.exception("Could not read the model catalog at startup; the next refresh retries")
     _security_options_refresh_task = asyncio.create_task(run_security_options_refresh_loop())
 
     # The IPv6 rate-limit key in use, a value stored in Settings > Access and security
@@ -2197,6 +2212,13 @@ async def _do_all_startup_work() -> None:
         logger.warning(
             "Custom tool sandbox startup check failed; continuing.", exc_info=True
         )
+
+    try:
+        from app.services._sandbox_selector import log_pooled_egress_at_startup
+
+        log_pooled_egress_at_startup()
+    except Exception:
+        logger.warning("Pooled sandbox egress notice failed; continuing.", exc_info=True)
 
     # Start the assignment scheduler
     _scheduler_task = asyncio.create_task(_autonomous_loop())
@@ -2937,7 +2959,7 @@ OPENAPI_TAGS: list[dict[str, str]] = [
     },
     {
         "name": "mcp-endpoint",
-        "description": "Expose Copilot agents as MCP tools via Streamable HTTP "
+        "description": "Expose XTM One agents as MCP tools via Streamable HTTP "
         "(JSON-RPC 2.0). Two modes: user-scoped and global.",
     },
     {
@@ -4413,9 +4435,21 @@ application.include_router(
 application.include_router(
     whatsapp_gateway_pairing.router, prefix="/api/v1/integrations", tags=["integrations"]
 )
+# The Abliteration console: /api/v1/integrations/{id}/abliteration/...
+application.include_router(
+    abliteration.router, prefix="/api/v1/integrations", tags=["integrations"]
+)
+# The MeraGPT console: /api/v1/integrations/{id}/meragpt/...
+application.include_router(
+    meragpt.router, prefix="/api/v1/integrations", tags=["integrations"]
+)
 # The OpenRouter console: /api/v1/integrations/{id}/openrouter/...
 application.include_router(
     openrouter.router, prefix="/api/v1/integrations", tags=["integrations"]
+)
+# The OVHcloud AI Endpoints console: /api/v1/integrations/{id}/ovhcloud-ai-endpoints/...
+application.include_router(
+    ovhcloud_ai_endpoints.router, prefix="/api/v1/integrations", tags=["integrations"]
 )
 # The Supabase database access probe: /api/v1/integrations/{id}/supabase/probe
 application.include_router(
@@ -4526,6 +4560,9 @@ application.include_router(
 )
 application.include_router(decisions.router, prefix="/api/v1/decisions", tags=["decisions"])
 application.include_router(
+    decision_model.router, prefix="/api/v1/decision-model", tags=["decision-model"]
+)
+application.include_router(
     shared_state.router, prefix="/api/v1/shared-state", tags=["shared-state"]
 )
 application.include_router(
@@ -4558,6 +4595,9 @@ application.include_router(
     custom_tools.router, prefix="/api/v1/custom-tools", tags=["custom-tools"]
 )
 application.include_router(
+    custom_tool_versions.router, prefix="/api/v1/custom-tools", tags=["custom-tools"]
+)
+application.include_router(
     custom_tool_sources.router,
     prefix="/api/v1/custom-tool-sources",
     tags=["custom-tool-sources"],
@@ -4573,6 +4613,13 @@ application.include_router(
     evaluations.router,
     prefix="/api/v1/evaluations",
     tags=["evaluations"],
+    dependencies=[Depends(require_evaluation)],
+    include_in_schema=evaluation_enabled(),
+)
+application.include_router(
+    evaluation_training.router,
+    prefix="/api/v1/evaluation-training",
+    tags=["evaluation-training"],
     dependencies=[Depends(require_evaluation)],
     include_in_schema=evaluation_enabled(),
 )
@@ -4785,6 +4832,15 @@ application.include_router(chat_commands.router, prefix="/api/v1/chat", tags=["c
 # ARCADE_ENABLED=false (router-level dependency).
 application.include_router(arcade.router, prefix="/api/v1/arcade", tags=["arcade"])
 application.include_router(ai.router, prefix="/api/v1/ai", tags=["ai"])
+# Fine-tuning (#3428): the runner-facing routes sit under /runners/training,
+# registered before the runner router so no `/{runner_id}` route reads them.
+application.include_router(
+    evaluation_training.runner_router,
+    prefix="/api/v1/runners/training",
+    tags=["evaluation-training"],
+    dependencies=[Depends(require_evaluation)],
+    include_in_schema=evaluation_enabled(),
+)
 application.include_router(runners.router, prefix="/api/v1/runners", tags=["runners"])
 application.include_router(panic.router, prefix="/api/v1/panic", tags=["panic"])
 # On-premise relays: every route 404s while relays are off.
@@ -5140,7 +5196,7 @@ async def health_ready():
 #
 # The index.html is patched once at import time so link-preview crawlers
 # (which don't execute JS) see the correct title, description, and OG tags
-# for the configured platform mode (XTM One vs Filigran Copilot).
+# for the configured platform mode (XTM One vs Filigran XTM One).
 # ---------------------------------------------------------------------------
 
 # ---------------------------------------------------------------------------

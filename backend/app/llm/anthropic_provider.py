@@ -63,7 +63,10 @@ from app.llm.model_limits import (
     resolve_provider_max_output_tokens,
 )
 from app.llm.system_prompt_split import split_system_prompt
-from app.llm.tool_markup_recovery import recover_leaked_tool_calls
+from app.llm.tool_markup_recovery import (
+    LeakedToolMarkupStream,
+    recover_leaked_tool_calls,
+)
 from app.tools.base import ToolCall, ToolDefinition
 
 logger = logging.getLogger(__name__)
@@ -1344,13 +1347,14 @@ class AnthropicProvider(BaseLLMProvider):
         # Recover a tool call the model serialised as text instead of returning
         # a structured ``tool_use`` block: a trailing, unquoted leak of declared
         # tools becomes a real call here, any other trailing leak is flagged
-        # for the loop to re-prompt (``app.llm.tool_markup_recovery``).
+        # for the loop to re-prompt; either way the markup leaves the answer
+        # (``app.llm.tool_markup_recovery``).
         leaked_unrecovered = False
         recovery = recover_leaked_tool_calls(content, tool_calls, tools)
         if recovery is not None:
+            content = recovery.content
             if recovery.tool_calls:
                 tool_calls = recovery.tool_calls
-                content = recovery.content
                 stop_reason = "tool_use"
             leaked_unrecovered = recovery.unrecovered
         return ChatResponse(
@@ -1440,6 +1444,9 @@ class AnthropicProvider(BaseLLMProvider):
         _joiner = _ThinkingBlockJoiner()
         _blocks = StreamedBlocks()
         _text_parts: list[str] = []
+        # A tool call the model writes as text is held back while it streams
+        # and dropped when the answer ends on it (``tool_markup_recovery``).
+        _markup = LeakedToolMarkupStream()
         _declined_details: object = None
         _was_declined = False
         # Retry transient errors on stream establishment only — nothing has
@@ -1501,7 +1508,9 @@ class AnthropicProvider(BaseLLMProvider):
                         text = getattr(delta, "text", "")
                         if text:
                             _text_parts.append(text)
-                            yield text
+                            shown = _markup.feed(text)
+                            if shown:
+                                yield shown
 
         # Surface token usage to the agentic loop (which reads
         # ``last_usage`` after the generator is exhausted) so streamed
@@ -1511,9 +1520,14 @@ class AnthropicProvider(BaseLLMProvider):
         self.last_trace_metadata = replay.report()
         if _was_declined:
             raise declined_error(model, _declined_details, self.last_usage)
-        self.last_provider_extra = replay.capture(
-            _blocks.layout(), "".join(_text_parts), None
-        )
+        answer = "".join(_text_parts)
+        leak = recover_leaked_tool_calls(answer, None, None)
+        if leak is not None:
+            answer = leak.content
+        self.last_provider_extra = replay.capture(_blocks.layout(), answer, None)
+        rest = _markup.finish(answer)
+        if rest:
+            yield rest
 
     # ------------------------------------------------------------------
     # chat_stream_with_tools (native streaming with tool-call detection)
@@ -1591,6 +1605,8 @@ class AnthropicProvider(BaseLLMProvider):
             usage_acc = _StreamUsageAccumulator(usage_sink)
             joiner = _ThinkingBlockJoiner()
             blocks = StreamedBlocks()
+            # Held back while it streams: a leak is recovered or dropped below.
+            markup = LeakedToolMarkupStream()
 
             async with await self._open_event_stream(request) as stream:
                 async for event in stream:
@@ -1623,8 +1639,10 @@ class AnthropicProvider(BaseLLMProvider):
                             if text:
                                 text_parts.append(text)
                                 if not has_tool_calls and on_token:
-                                    emitted = True
-                                    await on_token(text)
+                                    shown = markup.feed(text)
+                                    if shown:
+                                        emitted = True
+                                        await on_token(shown)
                         elif dtype == "input_json_delta":
                             if current_tool is not None:
                                 current_tool["arguments"].append(
@@ -1672,16 +1690,20 @@ class AnthropicProvider(BaseLLMProvider):
                 raise declined_error(model, declined_details, usage_acc.to_dict())
             content = "".join(text_parts)
             # Recover a tool call streamed as text (see the non-streaming path).
-            # The tokens were already delivered, so the recovered call is the
-            # correction: the loop runs it and the real output follows.
+            # Its markup was held back from ``on_token``: only the answer
+            # before it is delivered.
             leaked_unrecovered = False
             recovery = recover_leaked_tool_calls(content, tool_calls, tools)
             if recovery is not None:
+                content = recovery.content
                 if recovery.tool_calls:
                     tool_calls = recovery.tool_calls
-                    content = recovery.content
                     stop_reason = "tool_use"
                 leaked_unrecovered = recovery.unrecovered
+            rest = markup.finish(content)
+            if rest and on_token:
+                emitted = True
+                await on_token(rest)
             return ChatResponse(
                 content=content,
                 model=model,

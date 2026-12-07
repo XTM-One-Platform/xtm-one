@@ -60,7 +60,8 @@ def test_a_non_admin_turn_is_not_offered_the_admin_only_functions():
     assert {"create_agent", "update_agent", "list_runs", "get_agent_feedback"} <= offered
 
 
-@pytest.mark.usefixtures("evaluation_enabled")
+# The GitHub dataset conversion tools also need the code interpreter on (#3420).
+@pytest.mark.usefixtures("evaluation_enabled", "code_interpreter_enabled")
 def test_an_admin_turn_is_offered_them():
     offered = _offered(caller_is_admin=True)
     assert offered >= PLATFORM_ADMIN_FUNCTIONS

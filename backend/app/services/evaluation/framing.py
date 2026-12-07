@@ -27,6 +27,8 @@ The directive is emitted **only** on evaluation paths, gated by the caller's
 from __future__ import annotations
 
 import re
+from collections import Counter
+from collections.abc import Mapping
 
 from app.services.evaluation.constants import BARE_MODEL_EXECUTION_MODE, IMPORTED_ANSWERS_EXECUTION_MODE
 from app.services.failure_causes import (
@@ -34,6 +36,7 @@ from app.services.failure_causes import (
     FailureClassification,
     classify_run_failure,
 )
+from app.services.run_ledger import CHAIN_KEY
 
 # --- Autonomous-mode directive ---------------------------------------------
 
@@ -188,8 +191,9 @@ PLATFORM_ERROR_REASONING = (
 #
 # - the provider's weather: a transient error, out of every headline (FR-075);
 # - the request or the run's budget, which the agent's configuration shapes (its model,
-#   its prompt, its tools, its iteration budget): the agent failed the entry, 0 in every
-#   headline that measures the answer;
+#   its prompt, its tools, its iteration budget), an answer still cut at the model's whole
+#   output room included: the agent failed the entry, 0 in every headline that measures
+#   the answer;
 # - anything else, ours or unknown (configuration, licence, quota, a bug): left out of
 #   every headline, with its reason. Scoring our failure as the agent's 0 would rank
 #   agents by our incidents.
@@ -208,6 +212,7 @@ _AGENT_CAUSES = frozenset(
         FailureCause.REQUEST_TOO_LARGE,
         FailureCause.MODEL_REJECTED_REQUEST,
         FailureCause.MODEL_DECLINED,
+        FailureCause.ANSWER_CUT,
         FailureCause.RUN_BUDGET_EXHAUSTED,
     }
 )
@@ -226,6 +231,84 @@ def classify_raised_entry(exc: BaseException) -> tuple[str | None, FailureClassi
     if classification.cause in _AGENT_CAUSES:
         return None, classification
     return ANOMALY_KIND_PLATFORM_ERROR, classification
+
+
+# --- An entry whose answer came while the platform refused model calls --------
+# A run can deliver an answer although some of its model calls failed: the code
+# that made them caught the error and went on (a tool's pipeline keeps what its
+# other calls produced). When the platform's own setup refused those calls - the
+# provider rejected its credentials or their spending limit, or its quota or
+# licence stopped them - the answer measures that refusal, not the model: the entry
+# is a platform error, out of every headline. Its answer is still judged and scored,
+# for information only (``REFUSED_CALLS_KEY``). Only causes read off the exception's
+# structure count (``run_ledger.LedgerCall.failure_cause``), never a guess from a
+# message, and never a failure the model's own request shaped.
+_REFUSED_CALL_CAUSES = frozenset(
+    {
+        FailureCause.PROVIDER_AUTH_REJECTED,
+        FailureCause.PLATFORM_QUOTA_EXCEEDED,
+        FailureCause.QUOTA_BACKEND_UNAVAILABLE,
+        FailureCause.AI_DISABLED,
+        FailureCause.LICENSE_REQUIRED,
+    }
+)
+
+#: The ``execution_details`` key of an entry whose answer came while the platform
+#: refused some of its chain's model calls: ``{"causes": {cause: count},
+#: "model_calls": n}``. Its answer is scored for information only; a rescore keeps
+#: that treatment.
+REFUSED_CALLS_KEY = "refused_model_calls"
+
+
+def refused_model_calls(chain: object) -> dict | None:
+    """The model calls of an entry's chain the platform's setup refused, or ``None``.
+
+    *chain* is the entry's chain ledger (``run_ledger.ChainLedger``). Returns the
+    ``REFUSED_CALLS_KEY`` record: per cause, how many calls it refused, and how many
+    model calls the chain made in all.
+    """
+    calls = chain.get("calls") if isinstance(chain, Mapping) else None
+    if not isinstance(calls, list):
+        return None
+    model_calls = [c for c in calls if isinstance(c, Mapping) and c.get("kind") == "model"]
+    causes = Counter(
+        str(c["failure_cause"]) for c in model_calls if c.get("failure_cause") in _REFUSED_CALL_CAUSES
+    )
+    if not causes:
+        return None
+    return {"causes": dict(causes.most_common()), "model_calls": len(model_calls)}
+
+
+def refused_main_cause(refused: object) -> str | None:
+    """The cause that refused the most calls in a ``REFUSED_CALLS_KEY`` record."""
+    causes = refused.get("causes") if isinstance(refused, Mapping) else None
+    if not isinstance(causes, Mapping) or not causes:
+        return None
+    return str(max(causes, key=lambda cause: causes[cause]))
+
+
+def scored_for_info(execution_details: object) -> bool:
+    """Whether a stored result is an answer scored for information only."""
+    return isinstance(execution_details, Mapping) and isinstance(
+        execution_details.get(REFUSED_CALLS_KEY), Mapping
+    )
+
+
+def stored_refused_calls(execution_details: object, anomaly_kind: str | None) -> dict | None:
+    """The ``REFUSED_CALLS_KEY`` record a stored answer's chain calls for and its row
+    lacks, or ``None``.
+
+    The fresh pass classifies an answer as it stores it; an answer stored before its
+    scoring (a callback's, whose first turn parked the entry) is classified when it is
+    scored, on the chain its execution record kept. As in the fresh pass, a transient
+    error keeps its own treatment, and only an answer the output's text left unflagged
+    or flagged as confirmation-seeking becomes a platform error.
+    """
+    if anomaly_kind not in (None, ANOMALY_KIND_CONFIRMATION_SEEKING):
+        return None
+    if not isinstance(execution_details, Mapping) or scored_for_info(execution_details):
+        return None
+    return refused_model_calls(execution_details.get(CHAIN_KEY))
 
 
 def detect_execution_error(text: str | None) -> bool:

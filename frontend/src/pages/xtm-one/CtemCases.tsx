@@ -6,12 +6,12 @@
  * returns only the cases the caller sees at least one issue of, with counts
  * computed on those (#11613), so the chips never count a case the caller
  * cannot open. One full list (#1503): no state tabs and no "Act on this first"
- * band; quick filter chips above the table (`?state=` scope, `?c_q=` toggles),
+ * band; quick filter chips above the table (`?state=` scope, `?c_quick=` toggles),
  * open cases by default, so a case paused on a person shows on landing.
  * A List / Kanban switch (`/ctem/cases/kanban`) draws the same rows as status
  * columns, or CTEM phase columns when grouped by phase (CasesKanban).
  */
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useNow } from "@/hooks/useTick";
 import { caseDueFlags } from "./ctem/cases-due";
@@ -22,10 +22,13 @@ import {
   CASE_QUICK_FILTER_LABEL,
   CASE_SCOPES,
   CASE_TOGGLES,
+  CASE_TOGGLES_PARAM,
+  CASES_TABLE_URL_KEY,
   applyCaseQuickFilters,
   caseQuickFilterCount,
   caseWaitFacet,
   isStalledCase,
+  migrateLegacyCaseToggles,
   readCaseScope,
   readCaseToggles,
   writeCaseToggles,
@@ -35,6 +38,7 @@ import {
 } from "./ctem/cases-quick-filters";
 import { DateTimeCell } from "@/components/ui/date-time-cell";
 import { DataTable, type DataTableColumn, type DataTableGroupBy } from "@/components/ui/data-table";
+import { clearFilterParams } from "@/lib/data-table-state";
 import { caseGroupLabel, caseGroupRank, caseGroupValue, readCaseGroupBy, type CaseGroupBy } from "./ctem/cases-grouping";
 import { CasesGroupByPill } from "./ctem/CasesGroupByPill";
 import { CasesKanban } from "./ctem/CasesKanban";
@@ -53,6 +57,7 @@ import { CasesBulkActions } from "./ctem/CasesBulkActions";
 import { CasesDeleteAction } from "./ctem/CasesDeleteAction";
 import { CasesFreshness } from "./ctem/CasesFreshness";
 import { CaseOpeningOffEmptyState, CaseOpeningSwitch } from "./ctem/CaseOpeningSwitch";
+import { CASES_DEMO_PARAM, readShowDemo } from "./ctem/cases-demo-param";
 import { ListPageHeader } from "@/components/ui/list-page-header";
 import { useFormatter } from "@/i18n";
 import { formatCount } from "@/lib/number-format";
@@ -82,10 +87,13 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export default function CtemCases() {
   const { t_i18n, intl } = useFormatter();
-  const { data, isLoading, isError, refetch } = useCtemCases();
   const { data: me } = useMe();
   const { isAdmin } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
+  // The demo copies (#3475) by the hidden route alone (#3549): `?c_demo=1`, administrators only,
+  // no control on screen says they exist.
+  const showDemo = isAdmin && readShowDemo(searchParams.get(CASES_DEMO_PARAM));
+  const { data, isLoading, isError, refetch } = useCtemCases({ includeDemo: showDemo });
   const setParam = (key: string, value: string | null) =>
     setSearchParams(
       (prev) => {
@@ -99,7 +107,14 @@ export default function CtemCases() {
   // The scope is in the URL (`?state=`): the command center opens the list on a status, a saved view
   // (CasesViewsPill) sets it; absent, an unknown or a first-model value, it is the open cases.
   const scope = readCaseScope(searchParams.get("state"));
-  const toggles = readCaseToggles(searchParams.get("c_q"));
+  // A link or saved view made before #3319 carries the toggles in the table's search (`?c_q=critical_high`):
+  // read them from the migrated params at once, and rewrite the URL once so the search box stays empty.
+  const migrated = migrateLegacyCaseToggles(searchParams);
+  const migratedQuery = migrated?.toString() ?? null;
+  useEffect(() => {
+    if (migratedQuery !== null) setSearchParams(new URLSearchParams(migratedQuery), { replace: true });
+  }, [migratedQuery, setSearchParams]);
+  const toggles = readCaseToggles((migrated ?? searchParams).get(CASE_TOGGLES_PARAM));
   const [selected, setSelected] = useState<string[]>([]);
   const setScope = (next: CaseScope) => {
     setParam("state", next === "open" ? null : next);
@@ -107,7 +122,12 @@ export default function CtemCases() {
   };
   const flipToggle = (key: CaseToggle) => {
     const next = toggles.includes(key) ? toggles.filter((t) => t !== key) : [...toggles, key];
-    setParam("c_q", writeCaseToggles(next) || null);
+    setParam(CASE_TOGGLES_PARAM, writeCaseToggles(next) || null);
+    setSelected([]);
+  };
+  // "Clear all filters" clears the toggles with the table's search and column filters; the scope and sort stay.
+  const clearAll = () => {
+    setSearchParams((prev) => clearFilterParams(prev, [CASE_TOGGLES_PARAM], CASES_TABLE_URL_KEY), { replace: true });
     setSelected([]);
   };
   // The grouping is in the URL too (`?c_group=`), so a link keeps it.
@@ -182,6 +202,7 @@ export default function CtemCases() {
       // table never scrolls (#865 prod retest D2; UX round 1 on #897, B1).
       // 22rem at 1280 and up keeps every default column inside the container at 1728 in FR
       // (prod retest of #1182, gap ctem-cases-fr-columns-overflow).
+      // A demo copy reads exactly like a live case: no mark on its row (#3528).
       cell: (c) => <TruncatedText text={c.title} className="max-w-[15rem] min-[1280px]:max-w-[22rem] font-medium" />,
       sortValue: (c) => c.title.toLowerCase(),
       csv: (c) => c.title,
@@ -552,7 +573,9 @@ export default function CtemCases() {
           },
         ]}
         exportName="ctem-cases"
-        urlKey="c_"
+        urlKey={CASES_TABLE_URL_KEY}
+        toolbarFilterActive={toggles.length > 0}
+        onClearAll={clearAll}
         storageKey="ctem-cases"
         isLoading={isLoading && !data}
         isError={isError}

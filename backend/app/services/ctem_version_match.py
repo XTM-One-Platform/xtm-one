@@ -10,7 +10,9 @@ its blindness, so a person never approves tickets that assert hosts are
 vulnerable when nothing compared a version:
 
 - :func:`version_match`: the three facts (running, affected, fixed) and
-  ``blind`` when the running version or the affected range is unknown;
+  ``blind`` when the running version is unknown, or when neither an affected
+  range nor a comparison of the running versions with the fixed version
+  decides (#3245);
 - :func:`complete_ask`: a decision ask whose context carries the version match
   line, and, when blind, the plain statement and the "verify the running
   version, then upgrade" wording;
@@ -52,6 +54,12 @@ BLIND_ACTION = "Verify the running version before acting: the hosts are not know
 _LEGACY_BLIND_ACTION = "Verify the running version, then upgrade: the hosts are not known to be vulnerable."
 NO_AFFECTED = "unknown: OpenCTI holds no affected versions"
 UNKNOWN = "unknown"
+#: The proof lines of a card that is not blind for want of an affected range (#3245).
+BELOW_FIXED_LEAD = "Vulnerable by version:"
+NONE_BELOW_FIXED_LEAD = "Not below the fixed version:"
+EXPOSURE_LEAD = "Exposure proven:"
+#: The most exposure validations named on a card; the rest are counted.
+MAX_PROOFS = 2
 #: The most running versions named on the line; the rest are counted.
 MAX_LINE_VERSIONS = 3
 _MAX_CONTEXT_CHARS = 800
@@ -59,6 +67,37 @@ _MAX_CONTEXT_CHARS = 800
 
 def _clean(value: object) -> str:
     return " ".join(str(value or "").split())
+
+
+#: The products a validation provider is named by on a card (#3262).
+_PROVIDER_NAMES = {"openaev": "OpenAEV", "opencti": "OpenCTI", "opencrq": "OpenCRQ"}
+
+
+def _human_day(value: object) -> str:
+    """*value* (an ISO-8601 time) as a day a person reads, ``30 Nov 2026``; ``""`` when it is no date (#3262)."""
+    from datetime import datetime
+
+    text = _clean(value)
+    if not text:
+        return ""
+    try:
+        moment = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return ""
+    return f"{moment.day} {moment:%b %Y}"
+
+
+def _proof_name(proof: Mapping[str, Any]) -> str:
+    """A conclusive exposure validation as a person reads it: its product and its day (#3262).
+
+    Never its reference or its stored timestamp: both are ids or machine text the
+    card refuses; the case page lists the validations with their references.
+    """
+    provider = _clean(proof.get("provider"))
+    name = _PROVIDER_NAMES.get(provider.casefold(), provider)
+    day = _human_day(proof.get("at"))
+    parts = [f"by {name}" if name else "", f"on {day}" if day else ""]
+    return " ".join(part for part in parts if part)
 
 
 def _running_text(running: Mapping[str, Any] | None, product_label: str | None) -> tuple[str, bool]:
@@ -81,24 +120,50 @@ def _running_text(running: Mapping[str, Any] | None, product_label: str | None) 
     return text, True
 
 
+def _fixed_comparison(running: Mapping[str, Any] | None, fixed_known: bool) -> str | None:
+    """What the inventory's comparison with the fixed version decides (pure, #3245).
+
+    ``below``: an asset runs a version below the fixed release, so it is vulnerable to the
+    advisory that release fixes, whatever range OpenCTI holds. ``none_below``: every asset
+    compared runs the fixed release or later (none left uncompared, the fix verified on each
+    platform). ``None``: nothing compared, or a part of the assets not compared.
+    """
+    if not fixed_known or not running or "assets_below_fixed" not in running:
+        return None
+    if int(running.get("assets_below_fixed") or 0) > 0:
+        return "below"
+    if (
+        int(running.get("assets_on_fixed") or 0) > 0
+        and int(running.get("assets_not_comparable") or 0) == 0
+        and not running.get("platform_unverified")
+    ):
+        return "none_below"
+    return None
+
+
 def version_match(
     running: Mapping[str, Any] | None,
     *,
     product_label: str | None,
     fixed_version: str | None,
     affected: str | None = None,
+    validations: Any = None,
 ) -> dict[str, Any]:
     """The version match of an upgrade case (pure).
 
     *running* is ``ctem_case_versions.for_case``'s answer (``None`` when no
     asset runs the product); *affected* the range of affected versions a source
-    gave, else unknown. ``blind`` is true when the running version or the
-    affected range is unknown: the proposal is then made without matching.
+    gave, else unknown; *validations* the case's validation entries, whose
+    conclusive exposure checks are served as ``exposure_proofs`` (#3245).
+    ``blind`` is true when the running version is unknown, or when the affected
+    range is unknown and the running versions do not decide against the fixed
+    version (``fixed_comparison``, #3245): the proposal is then made without matching.
     """
     running_text, running_known = _running_text(running, product_label)
     affected_text = _clean(affected) or NO_AFFECTED
     fixed_text = _clean(fixed_version) or UNKNOWN
-    blind = not running_known or not _clean(affected)
+    comparison = _fixed_comparison(running, bool(_clean(fixed_version))) if running_known else None
+    blind = not running_known or (not _clean(affected) and comparison is None)
     match: dict[str, Any] = {
         "running": running_text,
         "affected": affected_text,
@@ -111,6 +176,11 @@ def version_match(
                 match[key] = int(running.get(key) or 0)
         if running.get("platform_unverified"):
             match["platform_unverified"] = True
+    if comparison is not None:
+        match["fixed_comparison"] = comparison
+    proofs = exposure_proofs(validations)
+    if proofs:
+        match["exposure_proofs"] = proofs
     return match
 
 
@@ -182,13 +252,34 @@ def validated_versions(validations: Any) -> list[dict[str, str]]:
     return rows
 
 
+def exposure_proofs(validations: Any) -> list[dict[str, str]]:
+    """The conclusive exposure validations of a case, newest first (pure, #3245).
+
+    An entry counts when ``evidence_type`` is exposure and ``conclusive`` is true: a read that
+    confirmed the case affected on the hosts (written ``failed``). Each row is
+    ``{provider, ref, at}``; an inconclusive read or a detection test proves nothing.
+    """
+    entries = [v for v in validations or () if isinstance(v, Mapping)]
+    return [
+        {"provider": _clean(e.get("provider")), "ref": _clean(e.get("ref")), "at": _clean(e.get("at"))}
+        for e in sorted(entries, key=lambda v: str(v.get("at") or ""), reverse=True)
+        if e.get("conclusive") is True and e.get("evidence_type") == "exposure" and e.get("result") == "failed"
+    ]
+
+
+VALIDATION_SOURCE = "validation"
+"""The source of a running version a conclusive validation read (#2980), as the case page lists it."""
+
+
 def with_validated_versions(running: Mapping[str, Any] | None, validations: Any) -> dict[str, Any] | None:
     """*running* (``ctem_case_versions.for_case``) completed with what conclusive validations read (pure, #2980).
 
     The inventory's answer is kept as is; the validated rows are served under ``validated``
     and, when the inventory knows no version, become ``versions`` (one per version, its asset
-    count, ``source`` ``validation``), so :func:`version_match` is no longer blind on the
-    running side. ``None`` stays ``None`` when no validation read a version.
+    count, ``sources`` ``["validation"]``), so :func:`version_match` is no longer blind on the
+    running side. Those rows and the totals keep the shape ``ctem_case_versions.for_case``
+    serves (``sources`` a list, ``version_count``, ``more_versions``): the case page reads
+    every row's ``sources`` (#3316). ``None`` stays ``None`` when no validation read a version.
     """
     read = validated_versions(validations)
     if not read:
@@ -201,9 +292,13 @@ def with_validated_versions(running: Mapping[str, Any] | None, validations: Any)
         for row in read:
             assets.setdefault(row["version"], set()).add(row["asset"] or f"{row['provider']}:{row['ref']}")
         out["versions"] = [
-            {"version": version, "asset_count": len(names), "source": "validation"} for version, names in assets.items()
+            {"version": version, "asset_count": len(names), "sources": [VALIDATION_SOURCE]}
+            for version, names in assets.items()
         ]
         out["asset_count"] = len({name for names in assets.values() for name in names})
+        out["version_count"] = len(out["versions"])
+        out["more_versions"] = 0
+        out["sources"] = [VALIDATION_SOURCE]
     return out
 
 
@@ -264,13 +359,44 @@ def blind_reasons(match: Mapping[str, Any]) -> list[str]:
     return reasons
 
 
+def _proof_lines(match: Mapping[str, Any]) -> list[str]:
+    """What proves or clears the exposure when the affected range is unknown (#3245)."""
+    lines: list[str] = []
+    fixed = match.get("fixed")
+    if str(match.get("affected") or "").startswith(UNKNOWN):
+        if match.get("fixed_comparison") == "below":
+            below = int(match.get("assets_below_fixed") or 0)
+            lines.append(
+                f"{BELOW_FIXED_LEAD} {below} asset(s) below the fixed version {fixed} per the asset inventory."
+            )
+        elif match.get("fixed_comparison") == "none_below":
+            lines.append(f"{NONE_BELOW_FIXED_LEAD} no asset below the fixed version {fixed} per the asset inventory.")
+    proofs = [p for p in match.get("exposure_proofs") or () if isinstance(p, Mapping)]
+    if proofs:
+        # Readable by construction (#3262): the product and the day, never the reference or the timestamp.
+        named = [name for name in (_proof_name(p) for p in proofs[:MAX_PROOFS]) if name]
+        more = len(proofs) - len(named)
+        noun = "validation" if len(proofs) == 1 else "validations"
+        tail = f", {more} more" if named and more > 0 else (f" ({len(proofs)})" if not named else "")
+        what = f" {', '.join(named)}" if named else ""
+        lines.append(f"{EXPOSURE_LEAD} conclusive exposure {noun}{what}{tail}.")
+    return lines
+
+
 def card_lines(match: Mapping[str, Any]) -> list[str]:
-    """The lines a card carries: the version match, and when blind the plain statement and the action wording."""
+    """The lines a card carries: the version match, its proof, and when blind the plain statement.
+
+    The action wording "the hosts are not known to be vulnerable" is never written when a
+    running version below the fix or a conclusive exposure validation proves them vulnerable
+    (#3245).
+    """
     lines = [f"{LINE_LEAD} running {match['running']}; affected {match['affected']}; fixed {match['fixed']}."]
+    lines.extend(_proof_lines(match))
     if match.get("blind"):
         reasons = blind_reasons(match) or ["versions not compared"]
         lines.append(f"{BLIND_LEAD} {', '.join(reasons)}.")
-        lines.append(BLIND_ACTION)
+        if not match.get("exposure_proofs"):
+            lines.append(BLIND_ACTION)
     return lines
 
 
@@ -329,8 +455,23 @@ async def match_for_case(db: AsyncSession, case: Any) -> dict[str, Any] | None:
 
     if getattr(case, "remediation_kind", None) != "upgrade":
         return None
+    validations = getattr(case, "validations", None)
     running = await case_versions.for_case(db, case)
-    return version_match(running, product_label=case.product_label, fixed_version=case.fixed_version)
+    if not running or not running.get("versions"):
+        # No asset reports the product: the case's own signals may name the running version (#3244).
+        running = await case_versions.signal_versions_for_case(db, case) or running
+    # #3485: a dependency case opened with no product label is named by the package its signals name.
+    label = (running or {}).get("product_label") or case.product_label
+    # The running versions a conclusive check read on the hosts complete the inventory's (#2980, #3245).
+    running = with_validated_versions(running, validations)
+    # No affected range here: the gate is written without a viewer's OpenCTI read; the comparison
+    # with the fixed version and the exposure validations decide instead (#3245).
+    return version_match(
+        running,
+        product_label=label,
+        fixed_version=case.fixed_version,
+        validations=validations,
+    )
 
 
 async def complete_gate_ask(

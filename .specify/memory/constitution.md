@@ -1,6 +1,15 @@
 <!--
 Sync Impact Report
 ==================
+Version change: 2.2.0 → 2.3.0
+Rationale for MINOR: the Security Requirements sandbox bullet is materially
+expanded: a sandbox from a Kubernetes Pool gets its default deny from the
+cluster, not the platform (#3781). No principle added, removed or renamed.
+Templates and commands: unchanged.
+
+-----------------------------------------------------------------------
+Sync Impact Report (2.2.0, retained)
+==================
 Version change: 2.1.0 → 2.2.0
 Rationale for MINOR: one new principle added (XII. Generic Mechanisms, No
 Workarounds); no existing principle is removed, renamed or redefined.
@@ -361,6 +370,11 @@ user memory.
   unless explicitly allow-listed, and module/import blocklists are treated
   as defense-in-depth, not as a complete security boundary on their own —
   document that distinction wherever a new sandbox surface is added.
+  A sandbox from a Kubernetes Pool (`OPENSANDBOX_K8S_POOL_NAMES`) carries no
+  per-sandbox policy (its pod is pre-created), so a deployment that pools a
+  key MUST deny egress in the cluster's network policy on that Pool's pods,
+  except what the Pool exists to reach; the platform logs the pooled keys at
+  startup. A direct fallback leaves the Pool's network.
   Similarly, MCP/agent tool exposure defaults to an explicit allow-list.
 - Security vulnerabilities are handled per `SECURITY.md`: private
   disclosure via GitHub Security Advisories only, no public issues/PRs for
@@ -482,4 +496,4 @@ and implementation guidance. They elaborate on these principles and MUST
 NOT contradict them; where they do, this document wins and the `AGENTS.md`
 is the file to fix.
 
-**Version**: 2.2.0 | **Ratified**: 2026-07-23 | **Last Amended**: 2026-10-03
+**Version**: 2.3.0 | **Ratified**: 2026-07-23 | **Last Amended**: 2026-12-04

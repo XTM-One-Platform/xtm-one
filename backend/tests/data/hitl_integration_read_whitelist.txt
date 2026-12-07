@@ -10,6 +10,13 @@
 # this lists what each WOULD contribute, which is what review needs to see.
 # No count in this header: it made every two tool PRs conflict on one line.
 
+abliteration:abliteration_get_account
+abliteration:abliteration_get_daily_costs
+abliteration:abliteration_get_daily_usage
+abliteration:abliteration_get_usage_by_model
+abliteration:abliteration_list_policies
+abliteration:abliteration_list_project_api_keys
+abliteration:abliteration_list_projects
 abusech:get_abusech_ioc
 abusech:list_abusech_recent_iocs
 abusech:list_abusech_recent_malware
@@ -680,6 +687,7 @@ github:get_github_branch_protection
 github:get_github_branch_rules
 github:get_github_check_runs
 github:get_github_ci_status
+github:get_github_code_scanning_alert
 github:get_github_commit
 github:get_github_commit_status
 github:get_github_engineering_metrics
@@ -1092,6 +1100,8 @@ mattermost:list_mattermost_reactions
 mattermost:list_mattermost_teams
 mattermost:list_mattermost_users
 mattermost:search_mattermost_channels
+meragpt:meragpt_get_usage_record
+meragpt:meragpt_list_models
 metabase:export_metabase_question
 metabase:get_metabase_database_metadata
 metabase:get_metabase_table_metadata
@@ -1334,6 +1344,7 @@ opencrq:get_opencrq_control_capability
 opencrq:get_opencrq_control_capability_history
 opencrq:get_opencrq_control_validation
 opencrq:get_opencrq_crq_run
+opencrq:get_opencrq_crq_run_changes
 opencrq:get_opencrq_crq_settings
 opencrq:get_opencrq_crq_what_if
 opencrq:get_opencrq_cve
@@ -1475,6 +1486,7 @@ ovhcloud:list_ovhcloud_private_cloud_vms
 ovhcloud:list_ovhcloud_private_clouds
 ovhcloud:list_ovhcloud_vps
 ovhcloud:list_ovhcloud_vracks
+ovhcloud_ai_endpoints:ovhcloud_ai_endpoints_list_models
 pagerduty:get_pagerduty_incident
 pagerduty:get_pagerduty_log_entry
 pagerduty:get_pagerduty_user

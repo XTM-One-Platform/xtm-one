@@ -488,6 +488,89 @@ async def test_download_with_a_key_mints_one_and_embeds_it(monkeypatch):
     assert session.calls == ["add", "flush", "commit"]
 
 
+def _connect_a_platform(monkeypatch) -> None:
+    """A connected platform, so a bridge target resolves and builds its tools."""
+    from app.api.v1 import mcp_platform
+
+    async def _enabled(_db):
+        return True
+
+    async def _registration(_db, _provider):
+        return SimpleNamespace()
+
+    async def _platform_tools(_db, _provider, _registration, _user):
+        return _tools(), None
+
+    async def _no_audit(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(mcp_platform, "_platform_mcp_enabled", _enabled)
+    monkeypatch.setattr(mcp_platform, "_get_active_registration", _registration)
+    monkeypatch.setattr(mcp_platform, "_build_platform_tools", _platform_tools)
+    monkeypatch.setattr("app.services.audit.log_audit", _no_audit)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("package_format", ["mcpb", "claude-code"])
+async def test_a_platform_target_downloads_with_a_key(monkeypatch, package_format):
+    """The key of a bridge package is named after its platform with an em dash.
+
+    Header values are latin-1, so echoing that name raw in
+    ``X-Api-Key-Created`` failed the response with a 500 for every platform
+    target, while the XTM One target (no label, no dash) worked.
+    """
+    from urllib.parse import unquote
+
+    from app.api.v1.platform import XtmMCPPackageRequest, download_xtm_mcp_package
+
+    _connect_a_platform(monkeypatch)
+    session = _OrderRecordingSession()
+
+    response = await download_xtm_mcp_package(
+        XtmMCPPackageRequest(format=package_format, include_key=True, target="opencti"),
+        _request(),
+        db=session,
+        user=_fake_user(),
+    )
+
+    assert response.status_code == 200
+    assert len(session.added) == 1
+    minted = session.added[0]
+    # The stored name stays readable; only its trip through the header is encoded.
+    assert "— OpenCTI" in minted.name
+    header = response.headers["x-api-key-created"]
+    header.encode("latin-1")
+    assert unquote(header) == minted.name
+    assert session.calls == ["add", "flush", "commit"]
+
+
+@pytest.mark.asyncio
+async def test_no_key_is_committed_when_the_response_cannot_be_built(monkeypatch):
+    """The key commits only once the response that delivers it exists.
+
+    Undoing the header encoding reproduces the original failure: building the
+    response raises, and the minted key must roll back with the request
+    rather than stay live in the user's profile, never delivered.
+    """
+    from app.api.v1 import platform
+    from app.api.v1.platform import XtmMCPPackageRequest, download_xtm_mcp_package
+
+    _connect_a_platform(monkeypatch)
+    monkeypatch.setattr(platform, "quote", lambda value, safe="": value)
+    session = _OrderRecordingSession()
+
+    with pytest.raises(UnicodeEncodeError):
+        await download_xtm_mcp_package(
+            XtmMCPPackageRequest(format="mcpb", include_key=True, target="opencti"),
+            _request(),
+            db=session,
+            user=_fake_user(),
+        )
+
+    assert len(session.added) == 1
+    assert "commit" not in session.calls
+
+
 # ── Platform bridge targets ──────────────────────────────────────────────────
 
 

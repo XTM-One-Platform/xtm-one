@@ -189,6 +189,7 @@ clicking it, or navigate by URL.
 | Prompt Detail | `/prompts/:id/:tab?` | `usePrompt`, `useUpdatePrompt`, `useDeletePrompt` |
 | Templates | `/templates`, `/templates/new`, `/templates/:id/:tab?` | `useTemplateContainers`, `useImportTemplateContainer`, `useCreateTemplateContainer`, `useTemplateContainer`, `useDeleteTemplateContainer`, `useDuplicateTemplateContainer`, `useExportTemplateContainer` |
 | Assignment Detail | `/agents/assignments/:id/:tab?` | `useAssignment`, `useUpdateAssignment`, `useAssignmentRuns`, `useTriggerAssignment`, `useIntegrations`, `useChannelBots` |
+| Work Item (full page, #2471; Back keeps the list's filters from its URL) | `/tasks/work-items/:itemId` | `useWorkItem`, `useCompleteWorkItem`, `useRequeueWorkItem`, `useDeleteWorkItem` |
 | Run Detail | `/operations/executions/:id` | `useAssignmentRunDetail`, `useDescendantRuns`, `useRespondToHumanInput`, `useDismissRun` |
 | Evaluations (admin) | `/evaluations`, `/evaluations/new`, `/evaluations/:id/:tab?`, `/evaluations/runs/:id`, `/evaluations/:evaluationId/compare` | `useEvaluations`, `useCreateEvaluation`, `useEvaluation`, `useEvaluationRuns`, `useTriggerEvaluation`, `useEvaluationRun`, `useMultipleEvaluationRuns` |
 | Datasets (admin) | `/evaluations/datasets`, `/evaluations/datasets/:id/:tab?` | `useDatasets`, `useCreateDataset`, `useImportDatasetZip`, `useDataset`, `useUpdateDataset`, `useDeleteDataset` |

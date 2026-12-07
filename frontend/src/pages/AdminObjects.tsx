@@ -18,6 +18,7 @@ import { Tip } from "@/components/ui/tooltip";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { useAdminObjects } from "@/hooks/api/useMiscApi";
 import { useUsers } from "@/hooks/api/useAuthApi";
+import { useAuth } from "@/hooks/useAuth";
 import { useRunnersEnabled } from "@/hooks/useDesktop";
 import { useFeatureFlag, useFeatureFlagResolved } from "@/hooks/useFeatureFlag";
 import { useCustomVariablesEnabled } from "@/hooks/usePlatformConfig";
@@ -56,7 +57,8 @@ const COLUMN_WIDTHS = {
 // replaced by the row's id) is a page whose loader keeps the admin bypass, so
 // the row always opens. A `null` route is a type with no page an admin can
 // open another person's object on: its rows are listed for oversight
-// and open nothing.
+// and open nothing. So is a colleague's personal integration: an admin opens
+// an integration only as any user would (`opensForAdmin`).
 const OBJECT_TYPE_CONFIG: Record<PlatformObjectType, { label: string; icon: React.ElementType; route: string | null }> = {
   agent: { label: "Agent", icon: Bot, route: "/agents/:id" },
   knowledge_base: { label: "Knowledge Base", icon: BookOpen, route: "/knowledge/:id" },
@@ -252,10 +254,21 @@ function ObjectOwner({ obj }: { obj: PlatformObjectItem }) {
   return <span className="text-default-secondary">-</span>;
 }
 
+/**
+ * Whether the admin's role opens the row. Not a colleague's personal
+ * integration: an admin reaches one only when it is shared with them, from
+ * their own Integrations page (`admin_reaches_personal_rows` in the backend).
+ */
+function opensForAdmin(obj: PlatformObjectItem, viewerId: string | undefined): boolean {
+  if (obj.object_type !== "integration") return true;
+  return obj.is_company_managed || (!!viewerId && obj.user_id === viewerId);
+}
+
 /** Where a row opens, with the way back to this page; `null` for a type with no admin page. */
-function objectRoute(obj: PlatformObjectItem): string | null {
+function objectRoute(obj: PlatformObjectItem, viewerId: string | undefined): string | null {
   const route = OBJECT_TYPE_CONFIG[obj.object_type]?.route;
-  return route ? route.replace(":id", encodeURIComponent(obj.id)) : null;
+  if (!route || !opensForAdmin(obj, viewerId)) return null;
+  return route.replace(":id", encodeURIComponent(obj.id));
 }
 
 /** The detail pages that read it (agents, machines) send the admin back HERE, not to a library page. */
@@ -264,6 +277,7 @@ const BACK_TO_OBJECTS = { backTo: "/objects", backLabel: "Back to Objects" };
 export default function AdminObjects() {
   const { t_i18n } = useFormatter();
   const navigate = useNavigate();
+  const { user: viewer } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const defaults = useMemo<DataTableDefaults>(
     () => ({ sort: DEFAULT_SORT, pageSize: storedPageSize(STORAGE_KEY, PAGE_SIZE) }),
@@ -492,10 +506,10 @@ export default function AdminObjects() {
         isError={isError}
         onRetry={() => void refetch()}
         onRowClick={(obj) => {
-          const route = objectRoute(obj);
+          const route = objectRoute(obj, viewer?.id);
           if (route) navigate(route, { state: BACK_TO_OBJECTS });
         }}
-        rowOpens={(obj) => objectRoute(obj) !== null}
+        rowOpens={(obj) => objectRoute(obj, viewer?.id) !== null}
         emptyLabel={t_i18n("There are no objects on the platform yet.")}
         noResultsLabel={t_i18n("No objects match the current filters.")}
         rowTestId="admin-object-row"

@@ -13,6 +13,8 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import pytest
+
 from app.models.organization_asset import OrganizationAssetSource
 from app.models.organization_asset_record import OrganizationAssetChange
 from app.services import organization_inventory_query as q
@@ -22,8 +24,11 @@ from tests.test_organization_inventory_query_postgres import (
     _database,
     _inventory,
     _statements,
-    pytestmark,  # noqa: F401 - the integration mark
 )
+
+# Spelled here, not imported: the integration job collects only the files that spell their marker
+# (tests/marked_files.py, checked by tests/test_marked_files.py).
+pytestmark = pytest.mark.integration
 
 
 async def _world(session: Any) -> dict[str, Any]:

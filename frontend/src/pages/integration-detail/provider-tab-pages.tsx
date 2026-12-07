@@ -34,3 +34,35 @@ export const OpenCrqVersionCard = lazy(() =>
 export const SupabaseDatabaseAccessTab = lazy(() =>
   import("./supabase/SupabaseDatabaseAccessTab").then((m) => ({ default: m.SupabaseDatabaseAccessTab })),
 );
+export const AbliterationUsageTab = lazy(() =>
+  import("./abliteration/AbliterationUsageTab").then((m) => ({ default: m.AbliterationUsageTab })),
+);
+export const AbliterationProjectsTab = lazy(() =>
+  import("./abliteration/AbliterationProjectsTab").then((m) => ({ default: m.AbliterationProjectsTab })),
+);
+export const AbliterationPoliciesTab = lazy(() =>
+  import("./abliteration/AbliterationPoliciesTab").then((m) => ({ default: m.AbliterationPoliciesTab })),
+);
+export const AbliterationModelsTab = lazy(() =>
+  import("./abliteration/AbliterationPoliciesTab").then((m) => ({ default: m.AbliterationModelsTab })),
+);
+export const AbliterationPlatformProviderCard = lazy(() =>
+  import("./abliteration/AbliterationPoliciesTab").then((m) => ({ default: m.AbliterationPlatformProviderCard })),
+);
+export const MeraGPTModelsTab = lazy(() =>
+  import("./meragpt/MeraGPTModelsTab").then((m) => ({ default: m.MeraGPTModelsTab })),
+);
+export const MeraGPTRequestsTab = lazy(() =>
+  import("./meragpt/MeraGPTRequestsTab").then((m) => ({ default: m.MeraGPTRequestsTab })),
+);
+export const MeraGPTPlatformProviderCard = lazy(() =>
+  import("./meragpt/MeraGPTModelsTab").then((m) => ({ default: m.MeraGPTPlatformProviderCard })),
+);
+export const OVHcloudAIEndpointsModelsTab = lazy(() =>
+  import("./ovhcloud-ai-endpoints/OVHcloudAIEndpointsModelsTab").then((m) => ({ default: m.OVHcloudAIEndpointsModelsTab })),
+);
+export const OVHcloudAIEndpointsPlatformProviderCard = lazy(() =>
+  import("./ovhcloud-ai-endpoints/OVHcloudAIEndpointsModelsTab").then((m) => ({
+    default: m.OVHcloudAIEndpointsPlatformProviderCard,
+  })),
+);

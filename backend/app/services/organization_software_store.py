@@ -890,6 +890,74 @@ async def matcher_software(
     ]
 
 
+def entry_count(keys: Iterable[Key], typed: Iterable[Mapping[str, Any]] = ()) -> int:
+    """``len(matcher_entries(software, typed))`` from the software's ``(vendor_key, product_key)`` alone (#3164).
+
+    *keys* are the stored keys in the order :func:`matcher_software` reads the software
+    (``name_key``, then ``id``): a vendor-less entry folds into the one entry of the same
+    product already seen, as :func:`matcher_entries` does, so the order counts. The count
+    never needs the versions, the CPE or the OS families, so the rows are never built.
+    """
+    seen: set[Key] = set()
+    by_product: dict[str, list[Key]] = {}
+
+    def add(vendor_key: str, product_key: str) -> None:
+        if not product_key:
+            return
+        key = (vendor_key, product_key)
+        if key not in seen and not vendor_key:
+            same = by_product.get(product_key) or []
+            key = same[0] if len(same) == 1 else key
+        if key in seen:
+            return
+        seen.add(key)
+        by_product.setdefault(product_key, []).append(key)
+
+    for vendor_key, product_key in keys:
+        add(vendor_key, product_key)
+    for row in typed:
+        add(_key(row.get("vendor")), _key(row.get("product")))
+    return len(seen)
+
+
+async def software_entry_keys(db: AsyncSession, organization_id: uuid.UUID) -> list[Key]:
+    """The ``(vendor_key, product_key)`` of every software, in :func:`matcher_software`'s order (#3164).
+
+    Two short columns instead of the five-column rows and their dictionaries: what
+    :func:`entry_count` reads to count the software of the fleet setup.
+    """
+    soft = OrganizationSoftware
+    rows = await db.execute(
+        select(soft.vendor_key, soft.product_key)
+        .where(soft.organization_id == organization_id)
+        .order_by(soft.name_key, soft.id)
+    )
+    return [(str(vendor or ""), str(product or "")) for vendor, product in rows.all()]
+
+
+async def software_with_product_count(db: AsyncSession, organization_id: uuid.UUID) -> int | None:
+    """``len(matcher_entries(matcher_software(...)))`` with no typed row, counted in SQL (#3164).
+
+    :func:`matcher_entries` keeps one entry per software with a product, and the store's
+    ``(vendor_key, product_key)`` is unique per organization, so the entries are the rows whose
+    product is not blank. The one exception is a software with no vendor, which the matcher may
+    fold into the one vendored software of the same product: when any software with a product
+    has no vendor, ``None`` says the caller counts the entries themselves. The fleet setup's
+    cold count read every row to count them (1 s on ctem.one).
+    """
+    soft = OrganizationSoftware
+    named = func.btrim(func.coalesce(soft.product, "")) != ""
+    vendorless = func.btrim(func.coalesce(soft.vendor, "")) == ""
+    total, without_vendor = (
+        await db.execute(
+            select(func.count(), func.count().filter(vendorless)).where(soft.organization_id == organization_id, named)
+        )
+    ).one()
+    if without_vendor:
+        return None
+    return int(total or 0)
+
+
 # ── Writes: an administrator's software (#1495, slice 1b) ──────────────
 
 

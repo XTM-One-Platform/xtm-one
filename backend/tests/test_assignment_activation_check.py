@@ -205,6 +205,84 @@ async def test_a_tool_the_agent_does_not_hold_skips_the_run_as_misconfigured() -
     assert "holds no tool" in (outcome.error or "") and "misconfigured" in outcome.summary
 
 
+async def test_a_missing_tool_of_an_integration_the_run_left_out_says_why() -> None:
+    executor = _executor(lambda: None)
+    executor.withhold_integrations({"github": "the acting user cannot see it"})
+    outcome = await run_activation_check({**CHECK, "tool": "github_search"}, executor)
+    assert not outcome.passed and outcome.misconfigured
+    assert '"github", because the acting user cannot see it' in (outcome.error or "")
+    assert "the acting user cannot see it" in outcome.summary
+
+
+
+def test_a_missing_tool_names_only_the_left_out_integrations_that_could_hold_it(monkeypatch) -> None:
+    from app.services import tool_scope_names
+    from app.services.assignment_activation_check import withheld_for_check
+
+    catalogs = {"github": frozenset({"github_search"}), "jira": frozenset({"jira_search"})}
+    monkeypatch.setattr(tool_scope_names, "provider_tool_names", catalogs.get)
+    github = {"provider": "github", "integration_id": "a", "reason": "integration_not_visible"}
+    jira = {"provider": "jira", "integration_id": "b", "reason": "integration_not_visible"}
+    custom = {"provider": "openapi_spec", "integration_id": "c", "reason": "integration_not_visible"}
+
+    assert withheld_for_check("github_search", [github, jira]) == [github]
+    assert withheld_for_check("github_serach", [github, jira]) == []
+    assert withheld_for_check("jira_search@a", [github, jira]) == [github]
+    # A provider whose tool names cannot be read may hold it.
+    assert withheld_for_check("anything", [custom]) == [custom]
+
+
+@pytest.mark.parametrize("built", [[], ["github_search"]], ids=["missing", "built"])
+async def test_the_check_names_skipped_integrations_only_when_its_tool_is_missing(monkeypatch, built) -> None:
+    from app.services import integration_tools, tool_scope_names
+
+    skipped = {"provider": "github", "integration_id": "a", "reason": "integration_not_visible"}
+    catalogs: list[str] = []
+
+    async def _resolve(_db, **_kwargs):
+        return ({"jira": str(uuid.uuid4())}, {}, [skipped])
+
+    async def _build(_db, _bindings, *, context=None, channel_bot_mode=False):
+        inner = CallableToolExecutor()
+        return [ToolDefinition(name=name, description="", source="integration:github") for name in built], inner
+
+    def _catalog(provider):
+        catalogs.append(provider)
+        return frozenset({"github_search"})
+
+    monkeypatch.setattr(assignment_engine, "resolve_run_integration_bindings", _resolve)
+    monkeypatch.setattr(integration_tools, "build_integration_tools", _build)
+    monkeypatch.setattr(tool_scope_names, "provider_tool_names", _catalog)
+    agent = SimpleNamespace(
+        id=uuid.uuid4(),
+        name="Watcher",
+        builtin_tool_ids=[],
+        builtin_allowed_tools=None,
+        is_company_managed=False,
+        integration_element_bindings=None,
+        integration_element_enforcement=None,
+        integration_read_only=None,
+        integration_signatures=None,
+        integration_live_writes=None,
+    )
+    run = SimpleNamespace(id=uuid.uuid4(), user_id=uuid.uuid4(), is_company_managed=False)
+    assignment = SimpleNamespace(
+        id=uuid.uuid4(),
+        name="Nightly",
+        integration_bindings=None,
+        integration_element_bindings=None,
+        integration_element_enforcement=None,
+    )
+
+    executor = await assignment_engine._activation_check_executor(
+        None, tool="github_search", run=run, agent=agent, assignment=assignment, effective_user_id=run.user_id
+    )
+
+    if built:
+        assert executor.withheld_integrations == {} and catalogs == []
+    else:
+        assert list(executor.withheld_integrations) == ["github"]
+
 async def test_a_target_the_tool_reports_missing_skips_the_run_as_misconfigured() -> None:
     async def _list(**_kwargs: object) -> ToolResult:
         return ToolResult(tool_call_id="", content="gone", structured={"healthy": None, "target_missing": True})

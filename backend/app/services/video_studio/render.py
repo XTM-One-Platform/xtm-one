@@ -149,6 +149,8 @@ from app.services.video_studio import (
     logos,
     motion_design,
     music_level,
+    narration_cues,
+    render_cache,
     render_checks,
     render_pace,
     render_retention,
@@ -159,6 +161,7 @@ from app.services.video_studio import (
     reuse_index,
     stabilise,
     stitch,
+    templates,
     text_backfill,
     themes,
     timeline,
@@ -193,6 +196,8 @@ WATCH_FILE = "frame-watch.json"
 PRESENCE_FILE = "presence-place.npz"
 #: ... and which footage frames its duplicate logo pass judged so far (:func:`_duplicate_logos`, issue #9404).
 DUPLICATE_LOGO_FILE = "duplicate-logo-place.json"
+#: ... and which windows of its voice-over its audio check transcribed so far (``audio_qc.HeardPlace``, issue #3452).
+HEARD_FILE = "heard-place.json"
 
 
 def _now() -> datetime:
@@ -287,6 +292,18 @@ DUPLICATE_LOGO_PLACE_FRAMES = 8
 DUPLICATE_LOGO_PLACE_SECONDS = 30.0
 #: The wall-clock seconds the copy of that place beside the render may take: a slow store costs that copy only.
 DUPLICATE_LOGO_PLACE_STORE_SECONDS = 30.0
+#: The duplicate logo pass reads this many footage samples at once at most, never more than the CPUs the worker
+#: gives it (:func:`_cpus`): each sample's matching runs in its own thread, the FFTs freeing the GIL (issue #3451),
+#: only while that pays on the worker (:class:`_SamplePace`).
+DUPLICATE_LOGO_WORKERS = 4
+#: Samples read together must each cost under this share of a sample read alone to stay read together: on a worker
+#: whose threads contend for its cores (the FFTs' own memory traffic, a CPU quota), four at once were measured slower
+#: than one at a time (#3451 reopened, about 1.5 s a sample on build 8bdeef1).
+DUPLICATE_LOGO_TOGETHER_GAIN = 0.8
+#: The first samples read alone before the pace is measured: the first ones transform the marks for the pass.
+DUPLICATE_LOGO_WARM_SAMPLES = 1
+#: A sampled step says its time left once this many samples were read at its own pace.
+SAMPLES_PACE_MIN = 2
 
 
 class ReadbackStalledError(Exception):
@@ -324,11 +341,30 @@ class ReadbackWhere:
     #: A step reading samples one by one (the duplicate logo pass): the sample it reads and how many it has.
     sample: int | None = None
     samples: int | None = None
+    #: The sample the step began counting from and when (monotonic): its pace, so its stage line says the time left.
+    samples_began: int | None = None
+    samples_began_at: float | None = None
 
     def at(self, step: str, now: float | None = None) -> None:
         self.step, self.frame, self.inserts, self.moved_at = step, None, (), None
         self.step_at = time.monotonic() if now is None else now
-        self.sample = self.samples = None
+        self.sample = self.samples = self.samples_began = self.samples_began_at = None
+
+    def count_samples(self, judged: int, total: int, now: float | None = None) -> None:
+        """The step reads *total* samples, *judged* of them already (a kept place): its pace is measured from here."""
+        self.sample, self.samples = judged, total
+        self.samples_began = judged
+        self.samples_began_at = time.monotonic() if now is None else now
+
+    def samples_left_seconds(self, now: float) -> float | None:
+        """The sampled step's time left at its own measured pace; ``None`` before :data:`SAMPLES_PACE_MIN` samples."""
+        if self.samples is None or self.sample is None or self.samples_began is None or self.samples_began_at is None:
+            return None
+        read = self.sample - self.samples_began
+        took = now - self.samples_began_at
+        if read < SAMPLES_PACE_MIN or took <= 0:
+            return None
+        return max(0, self.samples - self.sample) * took / read
 
     def moved(self, now: float) -> None:
         """The presence gate reached a new frame at *now*."""
@@ -373,6 +409,13 @@ class ReadbackWhere:
         said = f"{self.title}: {self.step}"
         if self.frame is None and self.samples:
             said += f", sample {min(self.sample or 0, self.samples):,} of {self.samples:,}"
+            left = self.samples_left_seconds(now)
+            if left is not None:
+                said += (
+                    f", about {max(1, math.ceil(left / 60))} min left"
+                    if left >= 60
+                    else f", about {max(1, math.ceil(left))} s left"
+                )
         if self.frame is None and self.step_at is not None:
             # No pace to measure outside the presence frames: how long the step has run, never an invented ETA.
             ran = max(0.0, now - self.step_at)
@@ -501,6 +544,16 @@ class _Media:
         self.served_voice: tuple[str, str] | None = None
         #: The narrations as written (``voice.lines_of``) and the lexicon they are said with.
         self.lines: list[voice.Line] = []
+        #: ``scene id -> its narration cues' texts`` of each recording scene said in cues (#3371): its one take is
+        #: measured cue by cue (``narration_cues.measured_lengths``) and laid with each cue on its step.
+        self.cue_texts: dict[str, list[str]] = {}
+        #: ``scene id -> the words heard in its cued take as the stem lays it`` (seconds of the laid take): what the
+        #: narration-to-screen check reads once each cue is moved onto its step (:func:`_cued_segment`).
+        self.cued_words: dict[str, tuple[tuple[str, float, float], ...]] = {}
+        #: ``scene id -> the words heard in its take as laid with its long post-comma silences kept to the beat``
+        #: (``comma_pause.tighten``, #3525; seconds of the laid take): the take ``voice_paths`` places and the plan is
+        #: timed on, so the stem lays these words with it.
+        self.paced_words: dict[str, tuple[tuple[str, float, float], ...]] = {}
         self.lexicon: Any = None
         #: ``scene id -> the digest of its narration as spoken`` (``reuse_index.voice_digests``).
         self.voice_digests: dict[str, str] = {}
@@ -577,6 +630,11 @@ async def _download_file(file_id: object, path: str) -> object:
     if row is not None:
         _downloaded(path, file_id)
     return row
+
+
+def _product_keys(images: dict[str, str]) -> list[str]:
+    """The keys of the product logos a brand card draws (``product/<n>``), in their order."""
+    return [key for key in images if key.startswith("product/")]
 
 
 async def _download_as(file_id: object, base: Path, default_suffix: str) -> tuple[str | None, object]:
@@ -841,6 +899,17 @@ async def _read_references(spec, user: User, template_id: str | None) -> dict:
                 )
             except Exception as exc:
                 found["palette_note"] = f"The template's palette could not be read: {format_exception_message(exc)}"
+        # The products a brand card lines up under its title: the template's own product logos.
+        found["product_logos"] = (
+            await templates.card_product_logos(
+                db,
+                template_id,
+                light=spec.theme.mode == "light",
+                skip_files=timeline.palette_marks(spec, found["palette"]).values(),
+            )
+            if template_id and templates.draws_brand_card(spec)
+            else []
+        )
         marks = timeline.brand_asset_files(spec, found["palette"])
         for key, part in timeline.insert_sources(spec).items():
             if part.kind != "asset":
@@ -1555,6 +1624,7 @@ async def _draw_figures(
     on_frame=None,
     video_id: str | None = None,
     window: tuple[float, float] | None = None,
+    render_id: str | None = None,
 ) -> None:
     """Draw every figure scene for the length the plan gives it, its build timed on its narration.
 
@@ -1567,7 +1637,8 @@ async def _draw_figures(
     (``figure_cache``); in a scene preview's *window* a neighbour's is
     drawn only for the frames the window shows (:func:`figure_span`). What
     each drawing did - its key, its frames drawn and taken - is kept on
-    *media* (``drawings``).
+    *media* (``drawings``). *render_id*, a whole render's: each figure is also kept as that render's own, so a
+    relaunch on the next release plays it instead of drawing it again (#3452).
     """
     from app.services.video_studio import figure_fit, speech_timing
 
@@ -1623,6 +1694,7 @@ async def _draw_figures(
                 drawing=media.drawings.setdefault(sid, figures.Drawing()),
                 captions=figures.scene_captions(plan, sid, float(at["start"])),
                 ease=ease,
+                render_id=render_id,
             )
         except figures.FigurePageError as exc:
             # A valid figure whose page failed twice on fresh pages (after a resume, across builds): the platform's
@@ -1645,6 +1717,7 @@ async def _gather_media(
     lines: list[voice.Line] | None = None,
     origin: str | None = None,
     keep: dict[str, dict] | None = None,
+    pinned: dict[str, dict[str, Any]] | None = None,
 ) -> _Media:
     """Download, render and speak what the spec references, with no database session open.
 
@@ -1655,6 +1728,9 @@ async def _gather_media(
     *origin*: the render, as a take that passes keeps it (``Speaker.origin``).
     *keep*: ``scene id -> the take a ready render played`` of each narration a
     splice does not re-check (``voice_check.place_kept``): placed as is.
+    *pinned*: ``scene id -> the take`` an earlier attempt of the same render and
+    revision placed (``render_segments.pinned_takes``): placed again while its
+    narration digest is the same, so a relaunch keeps every scene time (#3452).
     """
     from app.services.presentation_export import render_deck
 
@@ -1749,6 +1825,11 @@ async def _gather_media(
         final, _row = await _download_as(palette["mark_file_id"], workdir / "mark", ".png")
         if final:
             media.assets.images["mark"] = final
+    # The product logos a brand card lines up under its title, served as product/0, product/1...
+    for index, file_id in enumerate(refs.get("product_logos") or []):
+        final, _row = await _download_as(file_id, workdir / f"product-{index}", ".png")
+        if final:
+            media.assets.images[f"product/{len(_product_keys(media.assets.images))}"] = final
     # The pictures of the image overlays: a file, or a brand mark of the template by its role.
     media.plan.overlays_gathered = True
     for index, (key, file_id) in enumerate(timeline.overlay_file_ids(spec, palette).items()):
@@ -1780,6 +1861,11 @@ async def _gather_media(
 
     lines = voice.lines_of(spec) if lines is None else lines
     media.lines, media.lexicon = lines, refs["lexicon"]
+    media.cue_texts = {
+        scene.id or "": [cue.text for cue in scene.narration_cues]
+        for scene in spec.scenes
+        if scene.type == "recording" and scene.narration_cues
+    }
     if media.lexicon is not None:
         media.plan.captions = timeline.caption_texts(spec, media.lexicon)
     if refs["voice_note"]:
@@ -1802,6 +1888,8 @@ async def _gather_media(
         while index < len(lines):
             line = lines[index]
             kept = (keep or {}).get(line.scene_id) if fallen_to is None else None
+            if kept is None and fallen_to is None:
+                kept = _pinned_take(pinned, line.scene_id, media.voice_digests)
             spoken = (
                 await voice_check.place_kept(
                     line, kept, workdir=str(workdir), video_speed=voice.line_speed(line, spec.voiceover)
@@ -1834,7 +1922,7 @@ async def _gather_media(
                     )
                     index = 0
                     continue
-            _place_narration(media, spoken, forced=forced)
+            _place_narration(media, spoken, forced=forced, workdir=workdir)
             index += 1
             await progress(6 + int(6 * index / len(lines)), "Voice-over (spoken and heard back)")
         # Every render and scene preview says the narration language pinned and what the accent check compared
@@ -1845,6 +1933,22 @@ async def _gather_media(
         if accent and accent not in media.notes:
             media.notes.append(accent)
     return media
+
+
+def _pinnable(spoken: list[Any]) -> list[Any]:
+    """The narrations a relaunch may place again as pinned: those whose check passed in the video's own voice. One
+    that failed or fell back to another voice is spoken again, so the quality gate judges it as on the first attempt."""
+    return [s for s in spoken if s.status == voice_check.PASSED and not s.fallback and s.voice_change is None]
+
+
+def _pinned_take(
+    pinned: dict[str, dict[str, Any]] | None, scene_id: str, digests: dict[str, str]
+) -> dict[str, Any] | None:
+    """The take *pinned* for *scene_id* while it was spoken under the narration digest it has now; ``None`` else."""
+    take = (pinned or {}).get(scene_id)
+    if not take or not take.get("digest") or take.get("digest") != digests.get(scene_id):
+        return None
+    return take
 
 
 async def _narration_fallback(user_id: object, failed: Any) -> Any:
@@ -1871,18 +1975,53 @@ async def _narration_fallback(user_id: object, failed: Any) -> Any:
     return voice.detached(target)
 
 
-def _place_narration(media: _Media, spoken: voice_check.SpokenSegment, *, forced: bool) -> None:
+def _comma_paced(media: _Media, spoken: voice_check.SpokenSegment, workdir: Path) -> tuple[str, float]:
+    """The take of *spoken* to lay and its length (seconds): a copy in *workdir* with each silence its voice left
+    after a comma over the natural beat brought back to it (``comma_pause.tighten``, #3525), its heard words moved with
+    it into ``media.paced_words`` and each cut said in the render's notes; the take as it is when nothing is cut or it
+    cannot be read. Done BEFORE the timeline is planned on it, so the plan's voice length, the narration reveals, the
+    subtitles and the ducking windows follow the take the stem lays. The take in the voice cache is never changed."""
+    from app.services.video_studio import comma_pause
+
+    duration = spoken.duration or 0.0
+    text = next((line.text for line in media.lines if line.scene_id == spoken.scene_id), None)
+    words = spoken.heard_words
+    if not spoken.path or not text or not words:
+        return spoken.path or "", duration
+    try:
+        tightened = comma_pause.tighten(spoken.path, text, words, str(workdir / f"paced-{spoken.scene_id}.wav"))
+    except (OSError, ValueError) as exc:  # a take that cannot be read is laid as it is
+        logger.info("Narration %s not paced: %s", spoken.scene_id, format_exception_message(exc))
+        return spoken.path, duration
+    if tightened is None:
+        return spoken.path, duration
+    media.paced_words[spoken.scene_id] = tightened.words
+    media.notes.extend(s for s in (cut.sentence(spoken.scene_id) for cut in tightened.cuts) if s not in media.notes)
+    return tightened.path, max(0.0, duration - tightened.removed_seconds)
+
+
+def _place_narration(
+    media: _Media, spoken: voice_check.SpokenSegment, *, forced: bool, workdir: Path | None = None
+) -> None:
     """*spoken* as the render lays it: kept with its notes, its take placed when the render plays it.
 
     A narration that failed every attempt is placed only by a forced render, with its finding; one the closest voice
     of its speech model said is placed, with its finding too (:func:`_voice_findings`): a whole render stops
-    on it before drawing unless forced, a preview plays that voice.
+    on it before drawing unless forced, a preview plays that voice. With *workdir*, the take placed is the one with
+    its long post-comma silences kept to the beat (:func:`_comma_paced`), and the plan is timed on that take.
     """
     media.spoken.append(spoken)
     media.notes.extend(note for note in spoken.notes if note not in media.notes)
+    media.paced_words.pop(spoken.scene_id, None)
     if spoken.path and (spoken.status != voice_check.FAILED or forced):
-        media.plan.voices[spoken.scene_id] = timeline.VoiceMedia(spoken.duration or 0.0)
-        media.voice_paths[spoken.scene_id] = spoken.path
+        path, duration = (
+            _comma_paced(media, spoken, workdir) if workdir is not None else (spoken.path, spoken.duration or 0.0)
+        )
+        texts = media.cue_texts.get(spoken.scene_id)
+        measured = narration_cues.measured_cues(path, texts) if texts else None
+        cues, tails = measured if measured is not None else (None, None)
+        media.plan.voices[spoken.scene_id] = timeline.VoiceMedia(duration, cues, tails)
+        media.voice_paths[spoken.scene_id] = path
 
 
 def _voice_findings(
@@ -2024,6 +2163,69 @@ def narration_trims(stem: stitch.Stem | None, *, offset: float = 0.0, scene_id: 
     return out
 
 
+def _cued_segment(segment: stitch.Segment, plan: Any, media: _Media, workdir: Path) -> stitch.Segment:
+    """*segment* of a recording scene said in narration cues (#3371): its one take laid with silence before each cue
+    so each lands on its step (``narration_cues.retime``), its heard words moved with it; any other as it is. The take
+    in the voice cache is never changed: the laid copy is written in *workdir*."""
+    placed = plan.narration_cues.get(segment.scene_id)
+    texts = media.cue_texts.get(segment.scene_id)
+    if not placed or not texts or len(placed) != len(texts):
+        return segment
+    out = workdir / f"cued-{segment.scene_id}.wav"
+    shifts = narration_cues.retime(segment.path, texts, [cue.start for cue in placed], str(out))
+    if shifts is None:
+        return replace(segment, path=str(out))
+    bounds = narration_cues.cue_bounds(segment.path, texts) or []
+    words = (
+        narration_cues.shifted_words(segment.words, [first for first, _end in bounds], shifts)
+        if segment.words and bounds
+        else segment.words
+    )
+    if words:
+        media.cued_words[segment.scene_id] = words
+    return replace(segment, path=str(out), words=words)
+
+
+def sync_findings(
+    media: _Media, plan: Any, *, offset: float = 0.0, scene_id: str | None = None
+) -> list[render_checks.Finding]:
+    """An ``audio_mix`` warning (``data.cause`` ``narration_sync``) for each recording scene's words heard 1.5 s or
+    more away from the step whose element they name (#3371): each cue against its step, every other step label looked
+    for in the words its voice check heard, placed where the stem lays them. A preview judges its own scene."""
+    from app.services.video_studio.speech_timing import SpokenWord
+
+    findings: list[render_checks.Finding] = []
+    for spoken in media.spoken:
+        sid = spoken.scene_id
+        if (
+            (scene_id is not None and sid != scene_id)
+            or sid not in plan.step_windows
+            or sid not in plan.narration_starts
+        ):
+            continue
+        heard = media.cued_words.get(sid) or media.paced_words.get(sid) or spoken.heard_words
+        if not heard or sid not in media.voice_paths:
+            continue
+        start = plan.narration_starts[sid]
+        words = [SpokenWord(start + float(a), start + float(b), str(w).lower()) for w, a, b in heard]
+        for slip in narration_cues.sync_slips(
+            sid, words, plan.step_windows[sid], cues=plan.narration_cues.get(sid) or ()
+        ):
+            at = max(0.0, min(slip.spoken_at, slip.shown_at) - offset)
+            findings.append(
+                render_checks.Finding(
+                    render_checks.AUDIO_MIX,
+                    at,
+                    max(at, max(slip.spoken_at, slip.shown_at) - offset),
+                    sid,
+                    slip.sentence(),
+                    render_checks.WARN,
+                    {"cause": "narration_sync", **slip.as_dict()},
+                )
+            )
+    return findings
+
+
 async def build_stem(
     plan: Any, voice_paths: dict[str, str], workdir: Path, media: _Media | None = None
 ) -> stitch.Stem | None:
@@ -2038,6 +2240,8 @@ async def build_stem(
         for s in (media.spoken if media is not None else ())
         if s.heard_words and voice_paths.get(s.scene_id) == s.path
     }
+    # A take laid with its long post-comma silences kept to the beat (#3525) goes with the words moved with it.
+    words.update(media.paced_words if media is not None else {})
     segments = [
         stitch.Segment(
             scene_id,
@@ -2049,14 +2253,22 @@ async def build_stem(
         for scene_id, path in voice_paths.items()
         if scene_id in plan.narration_starts
     ]
+    if media is not None and plan.narration_cues:
+        segments = [_cued_segment(segment, plan, media, workdir) for segment in segments]
     if not segments:
         return None
     try:
-        return await asyncio.to_thread(
+        stem = await asyncio.to_thread(
             stitch.stitch, segments, duration=plan.duration, out_path=str(workdir / "voice-stem.wav")
         )
     except stitch.StitchError as exc:
         raise RuntimeError(f"The voice-over could not be laid out: {exc}") from None
+    # An overlap of 100 ms or less is absorbed, never a failure: said as a fact of the render.
+    if media is not None:
+        media.notes.extend(s for s in (a.sentence() for a in stem.absorbed) if s not in media.notes)
+    for absorbed in stem.absorbed:
+        logger.info("Voice-over laid out: %s", absorbed.sentence())
+    return stem
 
 
 async def _retake_drifted(
@@ -2094,12 +2306,24 @@ async def _retake_drifted(
                 f"({format_exception_message(exc)[:160]})."
             )
             continue
-        planned = before.duration or 0.0
-        fits = spoken.duration is not None and spoken.duration <= planned + 1e-3
-        if spoken.path is None or spoken.status != voice_check.PASSED or spoken.fallback or not fits:
+        # The time the plan gave the take it replaces: its laid length once its comma pauses were kept to the beat.
+        laid = media.plan.voices.get(scene)
+        planned = (laid.duration if laid is not None else before.duration) or 0.0
+        passed = spoken.path is not None and spoken.status == voice_check.PASSED and not spoken.fallback
+        # The fresh take is laid as every take is: its long post-comma silences kept to the beat (#3525), judged on
+        # that laid length, so a retake never brings back the mid-sentence pause the first take had paced away.
+        kept = media.paced_words.pop(scene, None)
+        noted = len(media.notes)
+        path, length = _comma_paced(media, spoken, folder) if passed else (spoken.path or "", spoken.duration or 0.0)
+        fits = spoken.duration is not None and length <= planned + 1e-3
+        if not passed or not fits:  # the take placed before stays, with its paced words and its notes alone
+            del media.notes[noted:]
+            media.paced_words.pop(scene, None)
+            if kept is not None:
+                media.paced_words[scene] = kept
             why = (
-                f"it lasts {spoken.duration:.2f} s, past the {planned:.2f} s planned"
-                if spoken.status == voice_check.PASSED and not spoken.fallback and spoken.path and not fits
+                f"it lasts {length:.2f} s, past the {planned:.2f} s planned"
+                if passed and not fits
                 else f"it did not pass its own check in the video's voice ({spoken.reason or spoken.status})"
             )
             media.notes.append(
@@ -2107,7 +2331,7 @@ async def _retake_drifted(
             )
             continue
         media.spoken[media.spoken.index(before)] = spoken
-        media.voice_paths[scene] = spoken.path
+        media.voice_paths[scene] = path
         media.notes.extend(note for note in spoken.notes if note not in media.notes)
         media.notes.append(
             f"Scene {scene}: its take said another scene's sentence instead of its own text; spoken again once, "
@@ -2143,6 +2367,7 @@ async def check_render(
     render_fps: float | None = None,
     scene_takes: dict | None = None,
     remix: Callable[[], Awaitable[stitch.Stem | None]] | None = None,
+    spec: Any = None,
 ) -> render_checks.Checks:
     """What the render sounds and looks like, heard and watched back: every finding timed in its MP4.
 
@@ -2202,6 +2427,7 @@ async def check_render(
         checks = render_checks.Checks(voice=[spoken.summary() for spoken in media.spoken])
         checks.findings.extend(_voice_findings(media, plan, offset=offset, span=span, scene_id=scene_id))
         checks.findings.extend(tail_findings(stem, offset=offset, span=span, scene_id=scene_id))
+        checks.findings.extend(sync_findings(media, plan, offset=offset, scene_id=scene_id))
         checks.narrations = narration_trims(stem, offset=offset, scene_id=scene_id)
         texts = {line.scene_id: line.text for line in media.lines}
         heard = {s.scene_id: s.heard_words for s in media.spoken if s.heard_words and s.scene_id in media.voice_paths}
@@ -2232,6 +2458,16 @@ async def check_render(
             if scene_id is None or spoken.scene_id == scene_id
             for wrong in spoken.unplayed_failures(played=spoken.scene_id in media.voice_paths)
         ]
+        # What the audio check transcribed is kept beside the render: a relaunch reads back each window whose sound
+        # it heard already, on any worker, and transcribes only the rest (issue #3452).
+        heard_place = None
+        if render_id is not None:
+            heard_path = Path(workdir) / HEARD_FILE
+            if await render_segments.restore_check_place(render_id, heard_path):
+                logger.info("Video render %s: the audio check's place taken back from the store", render_id)
+            heard_place = audio_qc.HeardPlace(
+                heard_path, functools.partial(render_segments.keep_check_place, render_id)
+            )
         try:
             audio = await audio_qc.check_audio(
                 final_path=final_path,
@@ -2247,6 +2483,7 @@ async def check_render(
                 known=known,
                 own=own,
                 heard=heard_so_far,
+                place=heard_place,
             )
             checks.audio = audio.as_summary()
             checks.pronunciation = audio_qc.with_attempts(audio.pronunciation, unplayed)
@@ -2265,13 +2502,31 @@ async def check_render(
     # A take that said another scene's sentence instead of its own text is spoken again once, like a narration that
     # failed its own check, then the sound is mixed and heard again (*remix*); a sentence written once and said twice
     # in its own scene is never retaken, and every finding of the second hearing stands.
+    # Everything a retake changes on *media*, kept so a remix that fails puts the placed takes back whole: their paths,
+    # their spoken records, the word times laid for them (paced and cued) and the notes written before the retake.
+    kept_paths, kept_spoken = dict(media.voice_paths), list(media.spoken)
+    kept_paced, kept_cued, kept_notes = dict(media.paced_words), dict(media.cued_words), list(media.notes)
     if (
         remix is not None
         and scene_id is None
         and audio_qc.drifted_takes(checks.findings)
         and await _retake_drifted(media, checks.findings, workdir=workdir, progress=progress)
     ):
-        stem = await remix()
+        try:
+            stem = await remix()
+        except RuntimeError as exc:
+            # The frames are drawn: a new take that no longer lays out never fails the render. The takes laid out
+            # before stay, the sound is mixed again with them, and their findings stand.
+            media.voice_paths.clear()
+            media.voice_paths.update(kept_paths)
+            media.spoken[:] = kept_spoken
+            media.paced_words.clear()
+            media.paced_words.update(kept_paced)
+            media.cued_words.clear()
+            media.cued_words.update(kept_cued)
+            media.notes[:] = kept_notes
+            media.notes.append(f"The narration spoken again was not placed: {format_exception_message(exc)[:300]}")
+            stem = await remix()
         checks = await hear(stem)
     bed_blocks: list[tuple[float, float]] | None = None
     if music is not None and music.volume > 0:
@@ -2306,6 +2561,10 @@ async def check_render(
         except Exception as exc:  # a measure that cannot run is said, never a failed render
             logger.warning("Music level of %s not measured: %s", final_path, format_exception_message(exc))
             checks.notes.append(f"The music's level was not measured ({format_exception_message(exc)[:160]}).")
+    # Dead air read on the plan this video was drawn from, its narrations as placed: the drawn preview says what the
+    # save says, never "all gates green" over a still picture with no voice (#3390 reopened).
+    if spec is not None:
+        checks.findings.extend(dead_air_findings(plan, media, spec, offset=offset, scene_id=scene_id))
     mix = MixInputs(final_path, stem, plan, media, span, scene_id, music, bed_blocks, speeds or {}, loop_at)
     if not watch:
         await _check_mix(checks, mix)
@@ -2317,7 +2576,7 @@ async def check_render(
             logger.info("Video render %s: the frozen-picture watch's place taken back from the store", render_id)
         checkpoint = frame_freeze.Checkpoint(
             place,
-            f"{watch_key}|{fps}|{size[0]}x{size[1]}|{offset}",
+            frame_freeze.checkpoint_key(watch_key, fps=fps, size=size, offset=offset),
             functools.partial(render_segments.keep_check_place, render_id) if render_id is not None else None,
         )
     try:
@@ -2423,6 +2682,51 @@ async def check_render(
     return checks
 
 
+def dead_air_findings(
+    plan: Any, media: Any, spec: Any, *, offset: float = 0.0, scene_id: str | None = None
+) -> list[render_checks.Finding]:
+    """A ``dead_air`` failure for each recording scene of the drawn *plan* (*scene_id* alone for a scene preview)
+    holding a still picture with no narration over it past ``pace.DEAD_AIR_SECONDS``: ``pace.report`` on the plan the
+    video was drawn from, its narrations and cues as placed, timed in the MP4 (*offset*: where it starts in the plan).
+    Never raises: a plan it cannot read has none."""
+    from app.services.video_studio import pace
+
+    try:
+        takes = getattr(getattr(media, "plan", None), "takes", None) or {}
+        report = pace.report(
+            plan.document,
+            takes,
+            dict(getattr(plan, "narration_spans", None) or {}),
+            spec,
+            dict(getattr(plan, "narration_cues", None) or {}),
+        )
+    except Exception as exc:  # a reading that cannot run is no finding
+        logger.info("Dead air not read on the drawn plan: %s", format_exception_message(exc))
+        return []
+    starts = {
+        str(scene.get("id") or ""): float(scene.get("start") or 0.0)
+        for scene in plan.document.get("scenes") or []
+        if isinstance(scene, dict)
+    }
+    found = []
+    for sid, words, data in report.dead_air():
+        if scene_id is not None and sid != scene_id:
+            continue
+        at = starts.get(sid, 0.0) + float(data.get("from") or 0.0) - offset
+        found.append(
+            render_checks.Finding(
+                render_checks.DEAD_AIR,
+                max(0.0, at),
+                max(0.0, at + float(data.get("seconds") or 0.0)),
+                sid,
+                f"Scene {sid}: {words}.",
+                render_checks.FAIL,
+                dict(data),
+            )
+        )
+    return found
+
+
 async def _loop_point(bed: music_tracks.Bed, source_path: str | None) -> tuple[float, float, float] | None:
     """Where a looping bed made from a file repeats: ``encoder.bed_repeat`` of its source, the repeat lag
     (the crossfade included), the bed's second the repeat enters at and its first second heard clean in the repeat;
@@ -2475,7 +2779,11 @@ async def _check_mix(checks: render_checks.Checks, mix: MixInputs) -> None:
             if spans:
                 samples = audio_qc._from_f32(await encoder.decode_mono(mix.stem.path, rate=audio_qc.ANALYSIS_RATE))
                 texts = {line.scene_id: line.text for line in mix.media.lines}
-                paces = mix_check.narration_pace(samples, audio_qc.ANALYSIS_RATE, spans, texts, mix.speeds)
+                # A scene said in cues is paced cue by cue, the silence laid between its cues left out (#3387).
+                cued = {
+                    sid: cues for sid, cues in (getattr(mix.plan, "narration_cues", None) or {}).items() if sid in spans
+                }
+                paces = mix_check.narration_pace(samples, audio_qc.ANALYSIS_RATE, spans, texts, mix.speeds, cues=cued)
         music_end = loop = None
         if mix.music is not None and mix.bed_blocks:
             gain = 20.0 * math.log10(mix.music.volume) if mix.music.volume > 0 else -120.0
@@ -2537,6 +2845,10 @@ def scene_window(effective: dict, scene_id: str, full: dict) -> tuple[dict, int]
     the window reaches its start or its end. A music file or an AI track
     starts where it plays at that point of the whole video (*full*: the whole
     video's planned document); a built-in score is composed for the window.
+    A score (``music.cues``) keeps the cue playing where the window starts,
+    re-anchored on the window's first scene and started where it plays at that
+    point of the whole video, and the cues that start inside the window
+    (:func:`window_cues`).
     """
     scenes = list(effective.get("scenes") or [])
     ids = [scene.get("id") for scene in scenes]
@@ -2552,12 +2864,50 @@ def scene_window(effective: dict, scene_id: str, full: dict) -> tuple[dict, int]
         window["fade_out"] = False
     music = window.get("music")
     planned = {scene.get("id"): scene for scene in full.get("scenes") or []}
-    if isinstance(music, dict) and (music.get("music_id") or music.get("file_id")) and first > 0:
+    if isinstance(music, dict) and music.get("cues"):
+        music["cues"] = window_cues(music["cues"], ids, first, end, planned)
+    elif isinstance(music, dict) and (music.get("music_id") or music.get("file_id")) and first > 0:
         offset = float((planned.get(ids[first]) or {}).get("start") or 0.0)
         music["start"] = round(min(600.0, float(music.get("start") or 0.0) + offset), 3)
         if music.get("ending") == "natural":
             music["ending"] = "fade"
     return window, index - first
+
+
+def window_cues(cues: list, ids: list, first: int, end: int, planned: dict) -> list:
+    """The music cues of a scene preview's window ``ids[first:end]``, resolved on the whole video first.
+
+    The cue playing where the window starts (the last cue whose scene comes at
+    or before the window's first scene; the first cue plays from the video's
+    start whatever scene it names) is re-anchored on the window's first scene,
+    a music file or an AI track started where it plays at that point of the
+    whole video (*planned*: the whole video's planned scenes by id). The cues
+    whose scene is inside the window follow as written; the cues before and
+    after it are left out. So the window plays the same bars at the same
+    place as the whole render, and never names a scene it does not hold.
+    """
+    order = {scene_id: position for position, scene_id in enumerate(ids)}
+    listed = [cue for cue in cues if isinstance(cue, dict) and cue.get("from_scene") in order]
+    if not listed:
+        return copy.deepcopy([cue for cue in cues if isinstance(cue, dict)])
+    playing = 0
+    for number, cue in enumerate(listed):
+        if order[cue["from_scene"]] <= first:
+            playing = number
+    kept = [copy.deepcopy(listed[playing])]
+    kept += [copy.deepcopy(cue) for cue in listed[playing + 1 :] if first < order[cue["from_scene"]] < end]
+    opening = kept[0]
+    if first > 0:
+        began = 0.0 if playing == 0 else float((planned.get(listed[playing]["from_scene"]) or {}).get("start") or 0.0)
+        into = max(float((planned.get(ids[first]) or {}).get("start") or 0.0) - began, 0.0)
+        if not opening.get("track"):
+            opening["start"] = round(min(600.0, float(opening.get("start") or 0.0) + into), 3)
+        # Already playing (or crossfading in) in the whole video: no fade from silence where the window opens.
+        opening["fade_in"] = 0.0
+    opening["from_scene"] = ids[first]
+    if end < len(ids) and kept[-1].get("ending") == "natural":
+        kept[-1]["ending"] = "fade"
+    return kept
 
 
 def window_times(document: dict, target: int) -> tuple[float, float, float, float]:
@@ -2817,6 +3167,155 @@ class DuplicateLogoPlace:
             )
 
 
+class _SamplePace:
+    """How many samples the duplicate logo pass reads at once (issue #3451 reopened): the first
+    :data:`DUPLICATE_LOGO_WARM_SAMPLES` alone, then one more alone, its time the pace of a sample read alone, then a
+    batch of *most* together; the batches stay that size only when each of their samples costs under
+    :data:`DUPLICATE_LOGO_TOGETHER_GAIN` of one read alone, else the pass reads one at a time."""
+
+    def __init__(self, most: int) -> None:
+        self.most = max(1, int(most))
+        self.workers = 1
+        self.warm = DUPLICATE_LOGO_WARM_SAMPLES
+        self.alone: float | None = None
+        self.together: float | None = None
+
+    def took(self, count: int, seconds: float) -> None:
+        """A batch of *count* samples read in *seconds* of wall clock."""
+        if self.most == 1 or self.together is not None or count < 1:
+            return
+        each = seconds / count
+        if self.warm > 0:
+            self.warm -= count
+            return
+        if self.alone is None:
+            self.alone = each
+            self.workers = self.most
+            return
+        if count < self.most:
+            return  # the last, shorter batch says nothing of the pace of a full one
+        self.together = each
+        self.workers = self.most if each < self.alone * DUPLICATE_LOGO_TOGETHER_GAIN else 1
+        logger.info(
+            "Duplicate logo pass: %.2f s a sample alone, %.2f s a sample %d at once: reads %d at a time",
+            self.alone,
+            each,
+            self.most,
+            self.workers,
+        )
+
+
+@dataclass
+class _LogoReading:
+    """What the duplicate logo pass read on one footage sample: the brand places kept (the watermark among them on a
+    watermarked scene), whether the watermark showed, and the places :func:`logos.confirmed_places` cleared."""
+
+    places: list[Any]
+    watermark_seen: bool
+    cleared: list[Any]
+
+
+#: The verdicts of the duplicate logo pass are kept on the worker's disk per sample frame (its pixels, the marks and
+#: how it was read), in this folder of ``render_cache.ROOT``, gone with its sweep: a frame drawn the same by a later
+#: render or preview of the video on this worker (its segments kept or taken over) is not matched again (issue #3451).
+DUPLICATE_LOGO_CACHE_KIND = "duplicate-logo"
+#: Bump when what a verdict holds or how it is read changes: older verdicts are then never read.
+DUPLICATE_LOGO_CACHE_VERSION = 1
+
+
+def _marks_digest(marks: dict[str, Any]) -> str:
+    """A digest of the template's brand marks (``role -> RGBA``): a verdict is reused only for the same marks."""
+    digest = hashlib.sha256()
+    for role in sorted(marks):
+        mark = marks[role]
+        digest.update(role.encode("utf-8"))
+        if mark is not None:
+            rgba = mark.convert("RGBA")
+            digest.update(f"{rgba.width}x{rgba.height}".encode())
+            digest.update(rgba.tobytes())
+    return digest.hexdigest()
+
+
+def _logo_cache_file(frame: Any, marks_key: str, how: object) -> Path:
+    digest = hashlib.sha256()
+    digest.update(json.dumps([DUPLICATE_LOGO_CACHE_VERSION, marks_key, how], default=str).encode("utf-8"))
+    digest.update(f"{frame.width}x{frame.height}".encode())
+    digest.update(frame.tobytes())
+    return render_cache.ROOT / DUPLICATE_LOGO_CACHE_KIND / f"{digest.hexdigest()}.json"
+
+
+def _cached_reading(path: Path) -> _LogoReading | None:
+    try:
+        kept = json.loads(path.read_text(encoding="utf-8"))
+        reading = _LogoReading(
+            places=[(str(role), tuple(float(v) for v in box), float(score)) for role, box, score in kept["places"]],
+            watermark_seen=bool(kept["watermark_seen"]),
+            cleared=[
+                (str(role), tuple(float(v) for v in box), float(score), float(inside), bool(over))
+                for role, box, score, inside, over in kept["cleared"]
+            ],
+        )
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    with contextlib.suppress(OSError):
+        os.utime(path)
+    return reading
+
+
+def _keep_reading(path: Path, reading: _LogoReading) -> None:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        partial = path.with_name(f"{path.name}.{uuid.uuid4().hex}.part")
+        partial.write_text(
+            json.dumps(
+                {"places": reading.places, "watermark_seen": reading.watermark_seen, "cleared": reading.cleared}
+            ),
+            encoding="utf-8",
+        )
+        os.replace(partial, path)
+    except (OSError, TypeError, ValueError) as exc:  # best effort: the next pass reads that frame again
+        logger.debug("Duplicate logo verdict not kept in %s: %s", path, exc)
+
+
+def _read_logo_sample(
+    picture_path: str,
+    marks: dict[str, Any],
+    marks_key: str,
+    *,
+    templates: logos.MarkTemplates | None = None,
+    watermarked: bool,
+    drawn_mark: Any,
+    corner: str,
+    design_height: float,
+    regions: list[Any] | None,
+) -> _LogoReading:
+    """One footage sample of the duplicate logo pass read off its picture (in a thread): the brand marks over the
+    whole frame (``logos.brand_marks_on``), the corner watermark where the page draws it on a *watermarked* scene, and,
+    past one place, each confirmed on its own box. A frame read the same way before is taken from the worker's cache
+    (:data:`DUPLICATE_LOGO_CACHE_KIND`)."""
+    from PIL import Image
+
+    with Image.open(picture_path) as picture:
+        frame = picture.convert("RGB")
+    how = [watermarked, corner, design_height, regions]
+    cache = _logo_cache_file(frame, marks_key, how)
+    cached = _cached_reading(cache)
+    if cached is not None:
+        return cached
+    places = logos.brand_marks_on(frame, marks, templates=templates)
+    seen = False
+    if watermarked:
+        mark_place = logos.watermark_on(frame, drawn_mark, corner, design_height=design_height)
+        seen = mark_place is not None
+        places = logos.with_watermark(places, mark_place)
+    cleared: list[Any] = []
+    if len(places) > 1:
+        places, cleared = logos.confirmed_places(frame, marks, places, regions)
+    reading = _LogoReading(places=list(places), watermark_seen=seen, cleared=list(cleared))
+    _keep_reading(cache, reading)
+    return reading
+
+
 def duplicate_logo_key(video_key: str, frames: list[int]) -> str:
     """The key a duplicate logo place is kept under: the video's (*video_key*) and the footage frames it reads."""
     said = json.dumps([video_key, [int(frame) for frame in frames]])
@@ -2933,9 +3432,58 @@ async def _duplicate_logos(
     design_height = float(document.get("height") or 1080)
     judged = len(wanted) - len(todo)
     if where is not None:
-        # The frames are extracted: the step's clock keeps running from its start, the samples now count.
-        where.sample, where.samples = judged, len(wanted)
+        # The frames are extracted: the step's clock keeps running from its start, the samples now count, its pace
+        # measured from here (the time left on its stage line).
+        where.count_samples(judged, len(wanted))
     last_kept, kept_at = judged, time.monotonic()
+    # A scene the page can never draw a brand mark over (watermark off, no brand overlay, not a brand card) yields no
+    # finding, only the note of its footage's own marks: its first sample says it, the others are not read (#3451).
+    brandless = {
+        id(scene)
+        for scene, _at in wanted.values()
+        if not logos.page_draws_brand(document, scene, overlay=None) and not _brand_overlay_windows(scene)
+    }
+    first_of: dict[int, int] = {}
+    for number in sorted(wanted):
+        first_of.setdefault(id(wanted[number][0]), number)
+    marks_key = _marks_digest(marks)
+    readings: dict[int, _LogoReading] = {}
+    # The marks transformed at each size once for the whole pass, not once a sample (#3451 reopened).
+    templates = logos.MarkTemplates()
+    pace = _SamplePace(max(1, min(DUPLICATE_LOGO_WORKERS, resources.cpu_budget())))
+
+    def wanted_read(number: int) -> bool:
+        scene = wanted[number][0]
+        if number not in pictures or scene.get("id") in said:
+            return False
+        return id(scene) not in brandless or first_of[id(scene)] == number
+
+    async def read_ahead(start: int) -> None:
+        """The next samples from *start* of *todo* read at once, one thread each, as many as :class:`_SamplePace`
+        finds pays on this worker."""
+        batch = [number for number in todo[start:] if number not in readings and wanted_read(number)][: pace.workers]
+        if not batch:
+            return
+        began = time.monotonic()
+        got = await asyncio.gather(
+            *(
+                asyncio.to_thread(
+                    _read_logo_sample,
+                    pictures[number],
+                    marks,
+                    marks_key,
+                    templates=templates,
+                    watermarked=logos.scene_watermarked(document, wanted[number][0]) and drawn_mark is not None,
+                    drawn_mark=drawn_mark,
+                    corner=corner,
+                    design_height=design_height,
+                    regions=kept_by_shot.get(shots.get(wanted[number][0].get("id") or "") or ""),
+                )
+                for number in batch
+            )
+        )
+        pace.took(len(batch), time.monotonic() - began)
+        readings.update(zip(batch, got, strict=True))
 
     async def keep(next_frame: int) -> None:
         if place is None:
@@ -2952,7 +3500,7 @@ async def _duplicate_logos(
         if place.save(key, state):
             await place.store()
 
-    for number in todo:
+    for position, number in enumerate(todo):
         if number not in pictures:
             continue
         if place is not None and (
@@ -2965,24 +3513,21 @@ async def _duplicate_logos(
         if where is not None:
             where.sample = (where.sample or 0) + 1
         scene, at = wanted[number]
-        if scene.get("id") in said:
+        if not wanted_read(number):
             continue
-        with Image.open(pictures[number]) as picture:
-            frame = picture.convert("RGB")
-        places = await asyncio.to_thread(logos.brand_marks_on, frame, marks)
+        if number not in readings:
+            await read_ahead(position)
+        reading = readings.pop(number)
+        places = reading.places
         watermarked = logos.scene_watermarked(document, scene)
         if watermarked and drawn_mark is not None:
             read_marked.add(scene.get("id"))
-            mark_place = await asyncio.to_thread(
-                logos.watermark_on, frame, drawn_mark, corner, design_height=design_height
-            )
-            if mark_place is not None:
+            if reading.watermark_seen:
                 seen_mark.add(scene.get("id"))
-            places = logos.with_watermark(places, mark_place)
         shot = shots.get(scene.get("id") or "")
         regions = kept_by_shot.get(shot or "")
-        if len(places) > 1:
-            places, cleared = await asyncio.to_thread(logos.confirmed_places, frame, marks, places, regions)
+        if reading.cleared:
+            cleared = reading.cleared
             loop_notes.extend(
                 f"The duplicate logo check left out a place of scene {scene.get('id')}"
                 + (" over a region its AI shot keeps from its start picture" if over_kept else "")
@@ -3019,6 +3564,8 @@ async def _duplicate_logos(
         said.add(scene.get("id"))
         # Named by its frame (one finding a frame at most): a resumed pass never writes over a kept one's proof.
         target = workdir / f"duplicate-logo-{number}.jpg"
+        with Image.open(pictures[number]) as picture:
+            frame = picture.convert("RGB")
         target.write_bytes(logos.boxed_frame_jpeg(frame, [tuple(box) for box in finding.data["boxes"]]))
         shown.append((finding, str(target)))
         shown_at.append(number)
@@ -4068,6 +4615,10 @@ async def _run_render(
         if splice is not None and spliced_from is not None
         else None
     )
+    # A whole render places again the takes its first attempt pinned: a relaunch on another worker plans every
+    # narration at the same length, so the segments it stored keep their digest (#3452).
+    whole_render = render_id is not None and not scene_id and keep is None
+    pinned = await render_segments.pinned_takes(render_id, revision) if whole_render else None
     try:
         async with _stage(render_id, "media", report, timings):
             media = await _gather_media(
@@ -4080,7 +4631,12 @@ async def _run_render(
                 lines=lines,
                 origin=origin,
                 keep=keep,
+                pinned=pinned,
             )
+        if whole_render:
+            placed_takes = voice_recheck.takes_of(_pinnable(media.spoken), media.voice_paths, media.voice_digests)
+            if placed_takes != pinned:
+                await render_segments.pin_takes(render_id, revision, placed_takes)
         media.notes[:0] = applied.notes
         theme = themes.build_theme(
             mode=spec.theme.mode,
@@ -4092,6 +4648,7 @@ async def _run_render(
             text_color=spec.theme.text_color,
             has_logo="logo" in media.assets.images,
             has_mark="mark" in media.assets.images,
+            products=len(_product_keys(media.assets.images)),
             motion=spec.theme.motion,
         )
         plan = timeline.plan(spec, media.plan, fps=fps, theme=theme)
@@ -4112,6 +4669,7 @@ async def _run_render(
                     on_frame=frame_done,
                     video_id=video_id,
                     window=window_times(plan.document, target)[:2] if target is not None else None,
+                    render_id=render_id if whole_render else None,
                 )
             figure_seconds = time.monotonic() - figures_began
             plan = timeline.plan(spec, media.plan, fps=fps, theme=theme)
@@ -4245,7 +4803,13 @@ async def _run_render(
                 resumed_said = True
                 from app.services.video_studio.render_process import record_resumed_from
 
-                await record_resumed_from(render_id, tracker.kept)
+                # Where the attempt's time to its first frame went: each stage it ran again, and the rest
+                # (plans, segments restored, digest) as one figure, so a slow relaunch reads by stage (#3452).
+                before = dict(timings)
+                before["other"] = max(0.0, time.monotonic() - began - sum(before.values()))
+                await record_resumed_from(
+                    render_id, tracker.kept, total=tracker.total, fps=float(fps or 0), stages=before
+                )
             stage = tracker.status(percent)
             if watch is not None:
                 await watch.observe(tracker)
@@ -4282,6 +4846,11 @@ async def _run_render(
             frame_range or (0, int(plan.document["frames"])),
             media.assets,
         )
+        # A whole render's encoded video is kept beside it: a relaunch past the encode on another worker takes it
+        # back instead of downloading every segment and joining them again (issue #3452).
+        keeps_encoded = frame_range is None and not scene_id
+        if keeps_encoded and await render_segments.restore_encoded(render_id, encoded_as, Path(workdir)):
+            logger.info("Video render %s: the video an attempt before encoded taken back from the store", render_id)
         encoded = await asyncio.to_thread(compositor.encoded_video, workdir, encoded_as)
         # A splice whose frames are drawn from exactly what its ready render's were: that render's MP4, never drawn.
         spliced = (
@@ -4369,6 +4938,8 @@ async def _run_render(
                     media.notes.insert(0, kept_resume_line(resumed_from, fps))
             if encoded is None and spliced is None:
                 await asyncio.to_thread(compositor.keep_encoded, workdir, encoded_as, video_path, drawn, audits)
+                if keeps_encoded:
+                    await render_segments.keep_encoded(render_id, Path(workdir))
         if splice is not None:
             media.notes.insert(
                 0,
@@ -4566,6 +5137,7 @@ async def _run_render(
                 else None,
                 # A whole render retakes a narration that said another scene's sentence once, before it fails on it.
                 remix=remix if times is None and spliced_from is None else None,
+                spec=spec,
             )
         # The frame of each brightness dip at its darkest and of each double image at its strongest blend,
         # stored with its finding (``_store_proofs``).

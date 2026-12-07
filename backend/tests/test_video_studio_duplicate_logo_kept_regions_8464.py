@@ -116,7 +116,7 @@ def _run(
 
     monkeypatch.setattr(render.encoder, "extract_frames", extract_frames)
     # The whole-frame search is pinned to what it answers on such a frame: this test is about the kept region.
-    monkeypatch.setattr(render.logos, "brand_marks_on", lambda frame, marks: _places())
+    monkeypatch.setattr(render.logos, "brand_marks_on", lambda frame, marks, **_kept: _places())
     clip = SimpleNamespace(id="s1", type="clip", clip_id="c1")
     media = SimpleNamespace(
         assets=SimpleNamespace(images={"logo": str(logo_path)}), kept_regions={"c1": regions} if regions else {}

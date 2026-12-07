@@ -44,15 +44,15 @@ from app.llm.base import (
     ChatMessage,
     ContextOverflowError,
     StreamUsageSink,
+    add_usage,
     count_llm_retries,
 )
 from app.llm.cut_answers import (
+    AnswerStillCutError,
     StreamStopReason,
     answer_was_cut,
-    chat_retrying_a_cut,
-    cut_retry_budget,
-    still_cut,
 )
+from app.llm.model_limits import resolve_provider_answer_budget
 from app.models.agent import Agent
 from app.models.agent_config_version import AgentConfigVersion
 from app.models.dataset import Dataset, DatasetEntry, EvaluationDataset
@@ -73,6 +73,7 @@ from app.models.prompt_version import PromptVersion
 from app.models.skill_version import SkillVersion
 from app.services.element_scope import agent_run_scope
 from app.services.evaluation.aggregation import (
+    LeftOutEntry,
     compute_performance_headlines,
     compute_quality_headline,
     counts_in_headlines,
@@ -106,11 +107,16 @@ from app.services.evaluation.framing import (
     ANOMALY_KIND_TRANSIENT_ERROR,
     EXECUTION_ERROR_REASONING,
     PLATFORM_ERROR_REASONING,
+    REFUSED_CALLS_KEY,
     classify_execution_anomaly,
     classify_raised_entry,
     detect_confirmation_seeking,
     detect_execution_error,
     fallback_input_prompt,
+    refused_main_cause,
+    refused_model_calls,
+    scored_for_info,
+    stored_refused_calls,
 )
 from app.services.evaluation.metric_package import (
     RETRY_COUNT_KEY,
@@ -142,7 +148,7 @@ from app.services.evaluation_continuation import (
     ConversationContinuationService,
     fail_orphaned_episodes,
 )
-from app.services.failure_causes import FailureClassification
+from app.services.failure_causes import FailureCause, FailureClassification, classify_run_failure
 from app.services.integration_credentials import normalize_acting_user_id
 from app.services.prompt_versioning import DEFAULT_PERSONA_SNAPSHOT_MARKER
 from app.services.run_ledger import (
@@ -159,10 +165,6 @@ from app.services.run_ledger import (
 
 logger = logging.getLogger(__name__)
 
-# Output budget of an LLM-only evaluation answer; an answer cut at it is
-# retried once with twice the room and otherwise fails the case.
-_LLM_ONLY_MAX_TOKENS = 4096
-
 # A crash-path log line must stay bounded: an evaluation matrix can carry
 # hundreds of runs, and the count above it is the number that matters.
 _ABANDONED_LOG_SAMPLE = 20
@@ -178,11 +180,14 @@ if TYPE_CHECKING:
 async def _execution_deadline(
     db: AsyncSession, evaluation_id: str, *, waves: int = 1
 ) -> datetime:
-    """Wall-clock deadline for an evaluation's orchestration execution.
+    """First wall-clock deadline for an evaluation's orchestration execution.
 
-    The evaluation's own budget (``timeout_seconds`` covers the whole job)
-    plus a grace margin, so the reconciler does not fall back to the generic
-    10-minute ``worker_job_timeout`` and dead-letter a long evaluation.
+    The evaluation's idle budget (``timeout_seconds``: how long it may go
+    without finishing an entry) plus a grace margin, so the reconciler does
+    not fall back to the generic 10-minute ``worker_job_timeout``. Every
+    entry a run finishes moves it out again (:func:`_push_deadline_on_progress`):
+    it bounds an evaluation that stopped progressing, never the length of one
+    that keeps finishing entries.
 
     A missing evaluation row (deleted since the caller's lookup) gets
     ``now + orchestration_grace_seconds``, never ``None``: no deadline would
@@ -205,6 +210,50 @@ async def _execution_deadline(
         seconds=(evaluation.timeout_seconds or 3600) * max(waves, 1)
         + settings.orchestration_grace_seconds
     )
+
+
+async def _push_deadline_on_progress(lease: "RunLease | None", idle_seconds: int | None) -> None:
+    """Move the execution's deadline out to a whole idle budget from now: one of its entries just finished.
+
+    The deadline stops an evaluation that no longer progresses, not one that
+    is long: a launch whose runs keep finishing entries runs to its end
+    whatever its size, while one where nothing finishes for
+    ``timeout_seconds`` is dead-lettered (its runs failed, resumable with
+    :func:`resume_failed_runs`). Each finished entry gives
+    ``timeout_seconds`` plus the grace from now; never moves the deadline in.
+
+    In a session of its own, after the entry's commit: the end-of-entry
+    transaction holds the run lock, and the execution is always locked
+    before the run. Best effort: a failure keeps the deadline it had and is
+    logged, never raised; a lease lost meanwhile is the next entry's check.
+    """
+    if lease is None:
+        return
+    from datetime import timedelta
+
+    from app.core.config import settings
+    from app.core.database import async_session
+    from app.services.orchestration_engine import extend_deadline
+    from app.services.orchestration_reconciler import follow_deadline
+
+    target = datetime.now(UTC) + timedelta(
+        seconds=(idle_seconds or 3600) + settings.orchestration_grace_seconds
+    )
+    try:
+        async with async_session() as session:
+            deadline_at = await extend_deadline(
+                session, execution_id=lease[0], worker_id=lease[1], deadline_at=target
+            )
+            await session.commit()
+    except Exception as exc:
+        logger.warning(
+            "Evaluation execution %s: deadline not moved out after a finished entry: %s",
+            lease[0],
+            format_exception_message(exc),
+        )
+        return
+    if deadline_at is not None:
+        follow_deadline(lease[0], deadline_at)
 
 
 async def stage_evaluation_execution(
@@ -275,6 +324,68 @@ async def enqueue_evaluation(
         await session.commit()
 
     await notify_orchestration_wake()
+
+
+async def resume_failed_runs(
+    db: AsyncSession, evaluation_id: str, run_ids: Sequence[uuid.UUID]
+) -> tuple[list[EvaluationRun], "OrchestrationExecution | None"]:
+    """Put the failed runs among *run_ids* back to ``pending`` under one new execution, to finish their entries.
+
+    A failed run keeps what it did: every result stays and its entry is
+    skipped, the run keeps its ``started_at`` and the settings it was stamped
+    with, as a run resumed after a worker stop (:func:`_settled_entries`).
+    Every entry without a result runs again: the episodes of those entries
+    (the one an abandoned execution cut, a callback that failed or timed
+    out) are deleted. ``error``, ``completed_at`` and ``duration_seconds`` are
+    cleared; the run's end writes them again.
+
+    Runs are locked first (run, then episode, the global order), so a run no
+    longer ``failed`` by then (a resume clicked twice) is left alone. Answers
+    ``(the runs resumed, the execution staged for them)``, ``([], None)`` when
+    none was failed. Flushes, never commits: the caller commits and wakes the
+    reconciler, as with :func:`stage_evaluation_execution`.
+    """
+    eid = uuid.UUID(str(evaluation_id))
+    locked = (
+        await db.execute(
+            select(EvaluationRun)
+            .where(EvaluationRun.evaluation_id == eid, EvaluationRun.id.in_(list(run_ids)))
+            .order_by(EvaluationRun.id)
+            .with_for_update()
+        )
+    ).scalars().all()
+    runs = [run for run in locked if run.status == "failed"]
+    if not runs:
+        return [], None
+    resumed_ids = [run.id for run in runs]
+    has_result = (
+        select(EvaluationResult.id)
+        .where(
+            EvaluationResult.run_id == EvaluationEpisode.run_id,
+            EvaluationResult.entry_id == EvaluationEpisode.entry_id,
+        )
+        .exists()
+    )
+    await db.execute(
+        delete(EvaluationEpisode).where(
+            EvaluationEpisode.run_id.in_(resumed_ids), ~has_result
+        )
+    )
+    execution = await stage_evaluation_execution(db, str(eid))
+    for run in runs:
+        run.status = "pending"
+        run.error = None
+        run.completed_at = None
+        run.duration_seconds = None
+        run.owner_execution_id = execution.id
+    await db.flush()
+    logger.info(
+        "Evaluation %s: %d failed run(s) resumed from their finished entries under execution %s",
+        eid,
+        len(runs),
+        execution.id,
+    )
+    return runs, execution
 
 
 #: The rescore payload key holding each run's status before the rescore set it ``"running"``:
@@ -927,25 +1038,6 @@ async def _get_evaluator_llm(
 def _ms(start: float, end: float) -> int:
     """Convert perf_counter delta to milliseconds."""
     return round((end - start) * 1000)
-
-
-def _is_count(value: object) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
-
-
-def _add_usage(total: dict, usage: dict | None) -> None:
-    """Fold one request's usage into *total*: counts added, a breakdown map
-    (``prompt_tokens_details``, ...) added key by key, anything else the latest."""
-    for key, value in (usage or {}).items():
-        before = total.get(key)
-        if isinstance(value, dict) and isinstance(before, dict):
-            merged = dict(before)
-            _add_usage(merged, value)
-            total[key] = merged
-        elif _is_count(value) and _is_count(before):
-            total[key] = before + value
-        else:
-            total[key] = value
 
 
 def _build_judge_trace(
@@ -2271,9 +2363,12 @@ async def _single_model_call(
 
     Returns ``(text, trace_ids, ttft_ms, local_traces)``: the model's raw text,
     ``local_traces`` the in-process timeline (the trace rows behind
-    ``trace_ids`` are flushed asynchronously and may not be queryable yet). An
-    answer cut at the budget is asked once more with the model's output
-    ceiling; one still cut raises, as a failed provider call does.
+    ``trace_ids`` are flushed asynchronously and may not be queryable yet). The
+    answer is the deliverable: it is asked for with the model's whole output
+    room (``resolve_provider_answer_budget``, the agentic loop's ``max_tokens``),
+    so a long one is generated once. One cut there raises
+    :class:`AnswerStillCutError`, which the entry's classification reads as the
+    agent's failure (``answer_cut``).
     """
     from app.services.langfuse_tracing import (
         end_trace as _lf_end,
@@ -2304,44 +2399,38 @@ async def _single_model_call(
         },
     )
 
-    # What each request reported: every one is billed, a cut one too. The
-    # streamed call's comes from its own sink: the provider instance is
-    # cached and shared, so its ``last_usage`` could be another entry's.
+    answer_budget = resolve_provider_answer_budget(llm, model_id)
+
+    # What each request reported: a stream that failed and its fallback are
+    # both billed. The streamed call's comes from its own sink: the provider
+    # instance is cached and shared, so its ``last_usage`` could be another
+    # entry's.
     usages: list[dict] = []
     stream_usage = StreamUsageSink()
-    answered = 0
-
-    async def _chat(max_tokens: int):
-        nonlocal answered
-        response = await llm.chat(
-            messages=messages,
-            model=model_id,
-            temperature=temperature,
-            max_tokens=max_tokens,
-        )
-        answered += 1
-        if response.usage:
-            usages.append(response.usage)
-        return response
 
     def _usage() -> dict | None:
-        # One request's usage goes to the trace as it came; a retry's is
+        # One request's usage goes to the trace as it came; a second one's is
         # added to it.
         if len(usages) < 2:
             return usages[0] if usages else None
         total: dict = {}
         for usage in usages:
-            _add_usage(total, usage)
+            total = add_usage(total, usage)
         return total
 
-    def _still_cut() -> RuntimeError:
-        # A cut answer is not scored as the agent's answer: the case fails as
-        # it does when the provider call fails.
-        error = still_cut(label)
-        _lf_end(trace_ctx, error=str(error), usage=_usage())
+    def _still_cut() -> AnswerStillCutError:
+        # A cut answer is not scored as the agent's answer: the case fails,
+        # classified ``answer_cut`` - the agent's failure, scored 0, never a
+        # platform error. The trace carries the cause the entry is read with.
+        error = AnswerStillCutError(
+            f"{label} answer cut at max_tokens={answer_budget}, the model's whole output room"
+        )
+        logger.warning("%s", error)
+        _lf_end(trace_ctx, error=str(error), usage=_usage(), failure=classify_run_failure(error))
         return error
 
-    # Streamed to measure the real time to first token.
+    # Streamed to measure the real time to first token, and because an answer
+    # that long can outlive a request silent until its end.
     t0 = time.perf_counter()
     ttft_ms: int | None = None
     chunks: list[str] = []
@@ -2353,7 +2442,7 @@ async def _single_model_call(
             messages=messages,
             model=model_id,
             temperature=temperature,
-            max_tokens=_LLM_ONLY_MAX_TOKENS,
+            max_tokens=answer_budget,
             usage_sink=stream_usage,
         ):
             if ttft_ms is None:
@@ -2364,20 +2453,25 @@ async def _single_model_call(
     except Exception:
         # Non-streaming fallback. A stream that failed after reporting usage
         # was billed for it (Anthropic reports the input at
-        # ``message_start``), so it counts before the fallback's requests.
+        # ``message_start``), so it counts before the fallback's request.
         if partial := stream_usage.take():
             usages.append(partial)
         try:
-            response, cut = await chat_retrying_a_cut(
-                llm, model_id, _LLM_ONLY_MAX_TOKENS, _chat, label=f"Evaluation ({label})"
+            response = await llm.chat(
+                messages=messages,
+                model=model_id,
+                temperature=temperature,
+                max_tokens=answer_budget,
             )
         except BaseException as exc:
-            if answered or usages:
-                # The fallback failed or was cancelled after a billed
-                # request: the failed stream's, or the first of a cut answer.
+            if usages:
+                # The fallback failed or was cancelled after the failed
+                # stream was billed.
                 _lf_end(trace_ctx, error=format_exception_message(exc), usage=_usage())
             raise
-        if cut:
+        if response.usage:
+            usages.append(response.usage)
+        if answer_was_cut(response):
             raise _still_cut() from None
         duration_ms = _ms(t0, time.perf_counter())
         _lf_end(trace_ctx, output=response.content, usage=_usage(), model=response.model)
@@ -2396,25 +2490,10 @@ async def _single_model_call(
         return response.content or "", trace_ids, None, local_traces
     else:
         output = "".join(chunks)
-        streamed = stream_usage.take()
-        if streamed:
-            usages.insert(0, streamed)
+        if streamed := stream_usage.take():
+            usages.append(streamed)
         if stream_stop.was_cut():
-            # Still answering: the retry runs while the trace is current too.
-            budget = cut_retry_budget(
-                llm, model_id, _LLM_ONLY_MAX_TOKENS, label=f"Evaluation ({label})"
-            )
-            if budget is None:
-                raise _still_cut()
-            try:
-                retry = await _chat(budget)
-            except BaseException as exc:
-                # The cut stream was still billed: its failure is recorded.
-                _lf_end(trace_ctx, error=format_exception_message(exc), usage=_usage())
-                raise
-            if answer_was_cut(retry):
-                raise _still_cut()
-            output = retry.content or ""
+            raise _still_cut()
     finally:
         if _trace_token is not None:
             with contextlib.suppress(Exception):
@@ -2514,8 +2593,12 @@ async def _execute_agent_full_loop(
     # Time to first token runs from the agent call, as the latency does:
     # the turn's setup counts, and it never exceeds the latency.
     called_at = time.perf_counter()
+    from app.llm.provider_access import pinned_models
+
     try:
-        with scope:
+        # Served by the models it names, and so is what it starts: a flow or an
+        # assignment it runs carries the pin to its worker.
+        with scope, pinned_models():
             output, _ = await run_agent_chat(
                 db,
                 eval_user_id,
@@ -3779,8 +3862,9 @@ async def execute_evaluation_run(
             else None
         )
 
-        # A flow subject's runs share the evaluation's timeout (#8257).
-        flow_deadline = time.monotonic() + float(evaluation.timeout_seconds or 3600)
+        # The evaluation's idle budget: how long it may go without finishing an
+        # entry. Read once: a failed entry's rollback expires ``evaluation``.
+        idle_seconds = int(evaluation.timeout_seconds or 3600)
         for entry_idx, _entry in enumerate(entries, 1):
             entry_record = entry_records[entry_idx - 1]
             entry_id = entry_record["id"]
@@ -3941,9 +4025,9 @@ async def execute_evaluation_run(
                             entry_id=entry_id,
                             input_prompt=input_prompt,
                             owner_id=evaluation.user_id,
-                            # What is left of the evaluation's timeout, never a
-                            # full one per entry: the execution's deadline is one.
-                            timeout_seconds=max(flow_deadline - time.monotonic(), 1.0),
+                            # One idle budget per entry: past it, the execution's
+                            # deadline would end the evaluation anyway.
+                            timeout_seconds=float(idle_seconds),
                             is_cancelled=lambda: _evaluation_run_cancelled_out_of_band(db, run_uuid),
                             case_ref=sandbox_case_ref(run_uuid, entry_id),
                         )
@@ -4103,8 +4187,9 @@ async def execute_evaluation_run(
                 # with the ``json.*``/``stix.*`` quality keys.
                 try:
                     # In-memory timeline first, for the same flush race.
+                    # A reused entry's source spans answer for a timeline without usage.
                     perf_token_usage = await _resolve_agent_token_usage(
-                        db, agent_local_traces, agent_trace_ids
+                        db, agent_local_traces, agent_trace_ids or reused_trace_ids
                     )
                     perf_chain = (
                         await _chain_inputs(
@@ -4222,6 +4307,7 @@ async def execute_evaluation_run(
                     )
                     run.completed_entries = completed_result.scalar() or 0
                     await db.commit()
+                    await _push_deadline_on_progress(lease, idle_seconds)
                     continue
 
                 # The in-memory timeline, for the same flush race; the rescore and
@@ -4258,6 +4344,20 @@ async def execute_evaluation_run(
                 anomaly_subtype, anomaly_reason = classify_execution_anomaly(
                     agent_output, exec_mode
                 )
+                # An answer that came while the platform refused some of its
+                # chain's model calls (a rejected key, a spent limit) measures
+                # the refusal, not the model: a platform error, out of every
+                # headline. Still judged and scored, for information only. A
+                # transient error surfaced as the output keeps its own treatment.
+                refused_calls = (
+                    refused_model_calls(entry_chain)
+                    if anomaly_subtype != ANOMALY_KIND_TRANSIENT_ERROR
+                    else None
+                )
+                if refused_calls is not None:
+                    anomaly_subtype = ANOMALY_KIND_PLATFORM_ERROR
+                    refused_cause = refused_main_cause(refused_calls) or FailureCause.UNKNOWN.value
+                    platform_errors[refused_cause] = platform_errors.get(refused_cause, 0) + 1
 
                 judge_t0 = time.perf_counter()
                 if anomaly_subtype == ANOMALY_KIND_TRANSIENT_ERROR:
@@ -4449,6 +4549,8 @@ async def execute_evaluation_run(
                 record_extracted_prediction(execution_details, scored_extraction)
                 if sandbox_report is not None:
                     execution_details[SANDBOX_KEY] = sandbox_report
+                if refused_calls is not None:
+                    execution_details[REFUSED_CALLS_KEY] = refused_calls
 
                 eval_result_obj = EvaluationResult(
                     id=uuid.uuid4(),
@@ -4626,6 +4728,8 @@ async def execute_evaluation_run(
             else:
                 run.completed_entries = entry_idx
             await db.commit()
+            # A finished entry is progress: the evaluation's deadline moves out.
+            await _push_deadline_on_progress(lease, idle_seconds)
 
         # AFTER the loop too: the in-loop probe runs at the TOP of each
         # iteration, so it never sees a cancel landing during the LAST entry.
@@ -4939,22 +5043,24 @@ async def _compute_run_headlines(
         # Overall Quality: `None` when nothing contributed, never 0.0. Its
         # coverage counts an entry our failure left out, so the headline says
         # it was computed over fewer entries, and why.
+        # A platform error is left out under its own reason, whatever its metrics say:
+        # an answer scored for information only has scored metrics that count nowhere.
         quality_headline = await compute_quality_headline(
             db,
             run.id,
             eval_row,
             [
-                e.execution_details.get("metric_results")
-                if isinstance(e.execution_details, dict)
-                else None
-                for e in [
-                    *entries,
-                    *(
-                        e
-                        for e in all_entries
-                        if e.execution_anomaly_kind == ANOMALY_KIND_PLATFORM_ERROR
-                    ),
-                ]
+                *(
+                    e.execution_details.get("metric_results")
+                    if isinstance(e.execution_details, dict)
+                    else None
+                    for e in entries
+                ),
+                *(
+                    LeftOutEntry(ANOMALY_KIND_PLATFORM_ERROR)
+                    for e in all_entries
+                    if e.execution_anomaly_kind == ANOMALY_KIND_PLATFORM_ERROR
+                ),
             ],
         )
         run.quality_score = quality_headline.value
@@ -5291,10 +5397,25 @@ async def score_stored_result(
                 # An anomaly skips the judge, so it is never a judge
                 # failure: clear a stale flag, as the fresh path never sets it.
                 r.is_judge_failure = False
+    # An answer stored before it was scored (a resumed callback's) was never classified
+    # on its chain: its refused model calls make it a platform error, as in the fresh
+    # pass, judged and scored for information only.
+    refused_calls = stored_refused_calls(r.execution_details, r_subtype) if raised is None else None
+    if refused_calls is not None:
+        r_subtype = ANOMALY_KIND_PLATFORM_ERROR
+        r.execution_anomaly_kind = r_subtype
+        r.execution_details = {**(r.execution_details or {}), REFUSED_CALLS_KEY: refused_calls}
+        _log_platform_errors(run, {refused_main_cause(refused_calls) or FailureCause.UNKNOWN.value: 1})
     # Transient-error entries stay zeroed, unjudged and excluded. Confirmation-seeking
     # and non-anomaly rows go on to the recompute below. A resumed answer is new: like a
     # fresh one, it is left unjudged but still gets its quality and metric rows.
-    unjudged_anomaly = r_subtype is not None and r_subtype != ANOMALY_KIND_CONFIRMATION_SEEKING
+    # An answer scored for information only (``scored_for_info``) is judged and scored as
+    # any answer: only its place in the headlines differs, and that stays.
+    unjudged_anomaly = (
+        r_subtype is not None
+        and r_subtype != ANOMALY_KIND_CONFIRMATION_SEEKING
+        and not scored_for_info(r.execution_details)
+    )
     if unjudged_anomaly and is_reused:
         return
     # The entry the result was scored against: snapshot first, else live.

@@ -93,6 +93,8 @@ _FLEET_FACTORY_VALUES: dict[str, Any] = {
 _MEMBER_FACTORY_VALUES: dict[str, Any] = {"context_inclusion": None, "organization_scope": None}
 
 #: Customer-layer agent fields reset by value (the seeded bindings are recomputed apart).
+#: ``integration_withholding`` is not one: clearing it would lend the owner's
+#: integrations again without the owner.
 _AGENT_FACTORY_VALUES: dict[str, Any] = {
     "integration_lending": None,
     "integration_allowed_tools": None,
@@ -251,7 +253,6 @@ async def _reset_agent(
         changed = True
         if apply:
             agent.integration_bindings = target
-    removed += _binding_count((agent.integration_lending or {}).get("integration_ids"))
     kbs = [str(k) for k in agent.knowledge_base_ids or []]
     kept_kbs = [k for k in kbs if k in kb_ids] + sorted(kb_ids - set(kbs))
     skills = [str(s) for s in agent.skill_ids or []]

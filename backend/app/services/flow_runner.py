@@ -85,6 +85,7 @@ from app.core.scopes import (
     COORDINATION_SCOPES,
 )
 from app.core.utils import format_exception_message, parse_delay, safe_uuid
+from app.integrations.base import RUN_CONTEXT_LOST
 from app.models.flow import Flow
 from app.models.flow_run import (
     FLOW_CALL_MAX_DEPTH,
@@ -351,15 +352,39 @@ def _json_object(text: str) -> dict | None:
     return parsed if isinstance(parsed, dict) else None
 
 
-def flow_integration_context(user_id: Any) -> dict[str, Any]:
+def flow_integration_context(user_id: Any, run_scope: dict[str, str] | None = None) -> dict[str, Any]:
     """The context a flow step builds its integration tools with.
 
     The person the run acts as: an integration whose people each connect their
     own account acts with theirs. Autonomous: a step asks nobody during the
     run, so a write that waits for a person (OpenCTI's knowledge draft) is
     provisioned the way an assignment's is, never answered with a question.
+
+    *run_scope* is the run's own scope dict: a provider reads the context its
+    writes go to from it and mirrors it back, so every step of the run writes
+    into the same one (an OpenCTI draft) until a step chooses another.
     """
-    return {"source": "flow", "credential_user_id": str(user_id), "autonomous": True}
+    context: dict[str, Any] = {"source": "flow", "credential_user_id": str(user_id), "autonomous": True}
+    if run_scope is not None:
+        context["scope_headers"] = run_scope
+    return context
+
+
+def lost_context_error(before: str | None, run_scope: dict[str, str], failed: bool, answer: str) -> str | None:
+    """Why a step fails over the run's write context, or None.
+
+    A step fails when it lost that context (*before* is what the scope already
+    marked as lost when it started), or when it answered an error while the
+    context is lost: an answered error would otherwise only warn, and the run
+    would end as if its changes had been made.
+    """
+    lost = run_scope.get(RUN_CONTEXT_LOST)
+    if not lost or (lost == before and not failed):
+        return None
+    return (
+        f"The context this run writes into ({lost}) is no longer available, and "
+        f"nothing is written outside it. {answer}"
+    )
 
 
 def operation_data(result: Any) -> dict[str, Any]:
@@ -532,6 +557,9 @@ def wired_capabilities(
         "skills": [],
         "knowledge_bases": [],
         "output_schema": None,
+        # Why the wired Structured output holds no usable schema, when one
+        # is wired and does not: the agent node fails rather than run free.
+        "output_schema_problem": None,
         "memory": None,
         "guardrails": None,
     }
@@ -557,9 +585,18 @@ def wired_capabilities(
         # Singular settings — the FIRST wired one wins (validator warns on
         # a second), mirroring structured output.
         if handle == "output" and source_kind == "capability.structured_output":
-            schema = source_config.get("schema")
-            if isinstance(schema, dict) and wired["output_schema"] is None:
-                wired["output_schema"] = schema
+            # The first wired schema is the agent's contract, usable or not:
+            # one the run cannot hold the agent to (text that is not JSON, a
+            # list, an invalid JSON Schema, nothing) is reported, never
+            # skipped for a later one or for the agent's own format.
+            if wired["output_schema"] is None and wired["output_schema_problem"] is None:
+                from app.services.output_format import output_schema_problem
+
+                schema, problem = output_schema_problem(source_config.get("schema"))
+                if schema is not None:
+                    wired["output_schema"] = schema
+                else:
+                    wired["output_schema_problem"] = problem or "it is empty"
             continue
         if handle == "memory" and source_kind == "capability.memory":
             if wired["memory"] is None:
@@ -1036,6 +1073,9 @@ class FlowWalker:
         self.state.setdefault("vars_tainted", [])
         self.state.setdefault("node_counters", {})
         self.state.setdefault("untrusted", [])
+        # What the run's writes go into (a provider's draft), kept across its
+        # steps; a `flow.call` child starts in its caller's.
+        self.state.setdefault("run_scope", dict((run.trigger_context or {}).get("run_scope") or {}))
         # Run attachments (trigger_payload["files"]), loaded once per burst.
         self._trigger_files_cache: list | None = None
         self._renderer: _Renderer | None = None
@@ -2190,6 +2230,16 @@ class FlowWalker:
         # REPLACE (chat-session semantics), so the union is built here; None
         # when nothing is wired keeps the agent's behaviour byte-identical.
         wired = self._wired_capabilities(node["id"])
+        if wired["output_schema_problem"]:
+            # Run without it, the agent would answer in its own format and
+            # every `{{node.fields.*}}` downstream would render empty.
+            return _NodeResult(
+                error=(
+                    "The Structured output wired into this agent has no usable "
+                    f"JSON Schema: {wired['output_schema_problem']}. The agent was "
+                    "not run: fix the schema and run the flow again."
+                )
+            )
 
         def _union(own: list | None, extra: list[str]) -> list[str] | None:
             if not extra:
@@ -2365,6 +2415,9 @@ class FlowWalker:
             session_work_item_workspace_id=work_item_workspace_id,
             session_workspace_id=session_workspace_id,
             flow_run_id=str(self.run.id),
+            # The agent works in the run's write context; the turn keeps its own
+            # copy, so a context the agent opens stays its own.
+            scope_headers=self.state.get("run_scope") or None,
             session_workset=session_workset,
             session_tools_from_flow=True,
             budget_overrides=budget_overrides,
@@ -4304,14 +4357,18 @@ class FlowWalker:
         schema = config.get("arguments_schema")
         if isinstance(schema, dict) and schema:
             arguments = coerce_tool_arguments(schema, arguments)
+        run_scope = dict(self.state.get("run_scope") or {})
         try:
             result_text = await _call_tool_by_name(
                 self.db, self.user, tool_name, arguments,
                 scope=await self._flow_tool_scope(),
                 pin=tool_pin(config).get(tool_name),
+                run_scope=run_scope,
             )
         except ToolResolutionError as exc:
             return _NodeResult(error=str(exc))
+        finally:
+            self.state["run_scope"] = run_scope
         if result_text is None:
             return _NodeResult(error=unavailable_tool_message(tool_name))
         # `arguments` is deliberately NOT published here. In LLM mode it is
@@ -4390,16 +4447,19 @@ class FlowWalker:
         if chosen is not None and isinstance(chosen.input_schema, dict):
             arguments = coerce_tool_arguments(chosen.input_schema, arguments)
 
+        run_scope = dict(self.state.get("run_scope") or {})
         try:
             result_text = (
                 await run_offered_tool(
-                    self.db, self.user, chosen, arguments, scope=scope
+                    self.db, self.user, chosen, arguments, scope=scope, run_scope=run_scope
                 )
                 if chosen is not None
                 else None
             )
         except ToolResolutionError as exc:
             return _NodeResult(error=str(exc))
+        finally:
+            self.state["run_scope"] = run_scope
         if result_text is None:
             # The model chose from a list we resolved a moment ago, so this is
             # a genuine disappearance (a tool deleted mid-run), not a bad pick.
@@ -4718,6 +4778,8 @@ class FlowWalker:
         if integration is None:
             return _NodeResult(error="The configured integration no longer exists.")
 
+        run_scope = dict(self.state.get("run_scope") or {})
+        lost_before = run_scope.get(RUN_CONTEXT_LOST)
         definitions, executor = await build_integration_tools(
             self.db,
             ToolBindings(
@@ -4725,7 +4787,7 @@ class FlowWalker:
                 basis=BindingBasis.UNCHECKED,
                 reason="a flow Integration node: checked on save only",
             ),
-            context=flow_integration_context(self.user.id),
+            context=flow_integration_context(self.user.id, run_scope),
         )
         known = {d.name for d in definitions}
         if operation not in known:
@@ -4754,7 +4816,10 @@ class FlowWalker:
                 arguments=arguments,
             )
         )
+        self.state["run_scope"] = run_scope
         text = _to_text(result.content)
+        if lost := lost_context_error(lost_before, run_scope, result.is_error, text):
+            return _NodeResult(error=lost)
         if result.is_error and (
             not result.error_returned
             or config.get("fail_on_error_result") in (True, "true")
@@ -4864,6 +4929,7 @@ class FlowWalker:
                     or args_tainted
                     or self.run.trigger_type in UNTRUSTED_TRIGGER_TYPES,
                     **({"budget_overrides": child_budget} if child_budget else {}),
+                    **({"run_scope": dict(self.state["run_scope"])} if self.state.get("run_scope") else {}),
                     **self._sandbox_child_context(),
                 },
                 user_id=self.user.id,
@@ -6009,6 +6075,10 @@ class ToolResolutionError(Exception):
     error."""
 
 
+class RunContextLostError(ToolResolutionError):
+    """The tool ran into the loss of the context the run writes into."""
+
+
 class AmbiguousToolNameError(ToolResolutionError):
     """A tool name that designates more than one custom tool."""
 
@@ -6324,6 +6394,7 @@ async def run_offered_tool(
     arguments: dict,
     *,
     scope: CustomToolScope,
+    run_scope: dict[str, str] | None = None,
 ) -> str | None:
     """Run the tool *definition* offered the model (``resolve_callable_definitions``).
 
@@ -6334,7 +6405,7 @@ async def run_offered_tool(
     """
     if definition.source != "custom":
         return await _call_tool_by_name(
-            db, user, definition.name, arguments, scope=scope
+            db, user, definition.name, arguments, scope=scope, run_scope=run_scope
         )
     from app.models.custom_tool import CustomTool
 
@@ -6365,6 +6436,7 @@ async def _call_tool_by_name(
     *,
     scope: CustomToolScope,
     pin: str | None = None,
+    run_scope: dict[str, str] | None = None,
 ) -> str | None:
     """Resolve *tool_name* across built-ins, custom tools and integrations.
 
@@ -6419,13 +6491,17 @@ async def _call_tool_by_name(
         definitions, executor = await build_integration_tools(
             db,
             ToolBindings(bindings, basis=BindingBasis.CALLER_CHECKED, reason="the caller's own integrations"),
-            context=flow_integration_context(user.id),
+            context=flow_integration_context(user.id, run_scope),
         )
         if any(d.name == tool_name for d in definitions):
+            lost_before = (run_scope or {}).get(RUN_CONTEXT_LOST)
             result = await executor.execute_tool(
                 ToolCall(id="flow", name=tool_name, arguments=arguments)
             )
-            return _to_text(result.content)
+            text = _to_text(result.content)
+            if run_scope is not None and (lost := lost_context_error(lost_before, run_scope, result.is_error, text)):
+                raise RunContextLostError(lost)
+            return text
     return None
 
 
@@ -6542,8 +6618,13 @@ async def create_flow_run(
     is added: the backstop of every trigger path, for an owner deactivated
     after its query picked the flow. An automatic caller catches it and undoes
     what it did for this run (stamp, seen event, claim, debounce window).
+
+    A run created inside ``pinned_models`` (an evaluation's flow run, a flow
+    one of its nodes or agents calls) carries the pin, which its bursts
+    reopen (``orchestration_adapters.flow``).
     """
     from app.core.config import settings
+    from app.llm.provider_access import with_models_pin
     from app.services import orchestration_engine as engine
     from app.services.assignment_pause import refuse_flow_if_owner_deactivated
 
@@ -6557,7 +6638,7 @@ async def create_flow_run(
         status=FLOW_RUN_STATUS_PENDING,
         trigger_type=trigger_type,
         trigger_payload=trigger_payload,
-        trigger_context=trigger_context,
+        trigger_context=with_models_pin(trigger_context),
         depth=depth,
         parent_run_id=parent_run_id,
         parent_node_id=parent_node_id,

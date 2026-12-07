@@ -144,6 +144,12 @@
     "crqIndicators.getRunWithScores",
     "tenants.getTenants"
   ],
+  "get_opencrq_crq_run_changes": [
+    "aleChangeExplain.getRunChangeGroup",
+    "aleChangeExplain.getRunChanges",
+    "crqIndicators.getRunHistory",
+    "tenants.getTenants"
+  ],
   "get_opencrq_crq_settings": [
     "crqIndicatorSettings.getCrqIndicatorSettings",
     "tenants.getTenants"

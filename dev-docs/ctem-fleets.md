@@ -2501,6 +2501,23 @@ owner and no ask. `create_work_item` warns an agent with no work-item inbox
 that creates such an item (`_NO_OWNER_NO_INBOX_WARNING`,
 `work_item_context.agent_has_work_item_inbox`).
 
+Staged work reaches the live data (#3256): the OpenCTI integration stages every
+write of the desk in a draft, so the standing case, a hunt package and a
+detection set live only in a draft until a person validates it. Every draft a
+run created or extended gets one `needs_human` item keyed
+`opencti:pir-desk:approval:draft:<draft id>` (`DRAFT_APPROVAL_PREFIX`), read
+first and created with dedupe so a draft is asked about once, and counted in
+`approval_items`; `opencti:pir-desk:state` stores the draft id next to the case
+id of each PIR. Every desk prompt starts with the case check (`_CASE_CHECK`):
+the stored draft is read with `get_opencti_draft_info` and the case in the
+live data; a validated draft keeps the live case and clears the draft id; a
+draft gone with no live case clears both ids, names the loss in
+`missing_context` and files one `opencti:pir-desk:approval:lost:<draft id>`
+item (`LOST_CASE_PREFIX`) instead of a silent rebuild. Both prefixes sit under
+`APPROVAL_PREFIX`, so `Gate answered` applies the answer (validate the draft
+with `apply_opencti_draft` when the run offers it, else say it must be
+validated in OpenCTI; discard; rebuild or leave a lost case).
+
 PIR criteria: today's PIRs carry sectors and regions; the personas use any
 other criteria type a PIR carries and never require one, so the fleet gets
 richer when the Q1 2027 PIR types ship without a code change.
@@ -2542,6 +2559,15 @@ gets a drafted rule; the others get a remediation naming the log source or
 the collector. The findings data model and the logging validation are read
 when the connected OpenAEV exposes them and never required. A gap closes on
 a re-test result only, never on a remediation marked done.
+
+The weekly report checks each open gap against its live work items (#3764):
+the Coverage Reporter holds the work-item reads only (`builtin_allowed_tools`
+`work_items: [list_work_items, get_work_item]`, `REPORTER_WORK_ITEM_READS`),
+never a create, update, claim or complete, and its report lists apart the
+gaps with a live remediation item (`open_gaps`), the gaps whose item is
+cancelled or done without a passing re-test (`gaps_item_not_live`) and the
+gaps with no item (`gaps_without_item`). An existing tenant receives the
+scope at the next seed sync (`seed._sync_agent_fields`).
 
 Tests: `tests/test_openaev_detection_desk_fleet.py`.
 
@@ -2758,6 +2784,13 @@ one CTEM module registered; one filled ecosystem slot of the loop fleet; the
 loop fleet seeded, for gates and preview; every automation on, for enable),
 else `todo`. The Modules step names what the loop loses without each module.
 Nothing is enabled before the enable step, which calls `POST /fleets/{id}/enable`.
+Its tech stack count (`organization_context.software_count`) is one SQL count of
+the Software entities with a product when the profile has no typed row and every
+such entity has a vendor (`organization_software_store.software_with_product_count`,
+#3164); otherwise `organization_software_store.entry_count` folds the stored
+`(vendor_key, product_key)` of each software and the typed rows as the matcher
+entries would (`software_entry_keys`, two columns in the matcher's order), never
+loading the software rows (8,012 rows took 10.6 s cold on ctem.one, #3164).
 
 Frontend: `components/fleets/CtemLoopSetupDialog.tsx` opens in place (no
 navigation) from the entries below. It opens on
@@ -2768,6 +2801,17 @@ Settings > Organization in setup mode, Ecosystem embeds
 the fleet setup wizard on its "Run as and automations" step (dry-run plan, run
 estimate, Confirm; see "One guided setup for every fleet" below). The step order, copy
 and fact readers are pure functions in `components/fleets/ctem-loop-setup.ts`.
+
+One integration on several capabilities (#3241): a binding is stored per provider
+on the member agent (`integration_bindings[provider]`), so an integration typed
+for several capabilities (Defender XDR: EDR / XDR, SIEM, Vulnerability scanner)
+is bound for every capability of the members it reaches at once. The card
+therefore never reads a second pick of it as an unbind: a removal that would
+also clear other capabilities of the same members asks first ("Remove X from Y
+too?", Remove or Keep it), a choice some reachable members still lack reads
+unchecked on a Partial row and a pick writes it on all of them, and the
+`PUT /fleets/{id}/capabilities/{capability}` answer replaces the cached slots
+at once so the next pick never toggles against a list from before the write.
 
 The end (slice 4): after the last step the dialog shows "The CTEM loop is set
 up" with two actions. "Send a test signal" records one signal through the real

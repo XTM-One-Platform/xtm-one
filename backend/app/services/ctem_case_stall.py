@@ -118,6 +118,8 @@ async def sweep_stalled(
                 select(CtemCase)
                 .where(
                     CtemCase.state.in_(OPEN_STATES),
+                    # A demo case never stalls (#3475).
+                    CtemCase.demo.is_(False),
                     CtemCase.updated_at <= cutoff,
                     ~recent,
                     ~_waits_on_someone(cast(CtemCase.id, String)),

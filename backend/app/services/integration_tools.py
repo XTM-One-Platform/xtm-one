@@ -48,6 +48,7 @@ from app.core.platform_identity import (
 from app.core.security import decrypt_json, decrypt_value, encrypt_value
 from app.integrations import entra_token_errors
 from app.integrations.http import format_http_error, format_network_error
+from app.integrations.providers.abliteration import build_tools as abliteration_tools
 from app.integrations.providers.abusech import build_tools as abusech_tools
 from app.integrations.providers.abuseipdb import build_tools as abuseipdb_tools
 from app.integrations.providers.aikido import build_tools as aikido_tools
@@ -122,6 +123,7 @@ from app.integrations.providers.lmstudio import (
 )
 from app.integrations.providers.logrhythm import build_tools as logrhythm_tools
 from app.integrations.providers.mattermost import build_tools as mattermost_tools
+from app.integrations.providers.meragpt import build_tools as meragpt_tools
 from app.integrations.providers.metabase import build_tools as metabase_tools
 from app.integrations.providers.microsoft import build_tools as microsoft_tools
 from app.integrations.providers.misp import build_tools as misp_tools
@@ -145,6 +147,7 @@ from app.integrations.providers.opencrq import build_tools as opencrq_tools
 from app.integrations.providers.opencrq.procedure_manifest import PROBE, Manifest, ProbeLater
 from app.integrations.providers.opencti import build_tools as opencti_tools
 from app.integrations.providers.ovhcloud import build_tools as ovhcloud_tools
+from app.integrations.providers.ovhcloud_ai_endpoints import build_tools as ovhcloud_ai_endpoints_tools
 from app.integrations.providers.pagerduty import build_tools as pagerduty_tools
 from app.integrations.providers.pennylane import build_tools as pennylane_tools
 from app.integrations.providers.perk import build_tools as perk_tools
@@ -1082,10 +1085,16 @@ PROVIDER_TOOLS = {
     "gti": gti_tools,
     "sumologic": sumologic_tools,
     "splunk": splunk_tools,
+    # The Abliteration organization behind its console and shipped dashboard: read tools only.
+    "abliteration": abliteration_tools,
     "abuseipdb": abuseipdb_tools,
     "abusech": abusech_tools,
     "ransomware_live": ransomware_live_tools,
     "lmstudio": lmstudio_tools,
+    # The MeraGPT catalog and requests behind its console and shipped dashboard: read tools only.
+    "meragpt": meragpt_tools,
+    # The OVHcloud AI Endpoints catalog behind its console and shipped dashboard: a read tool only.
+    "ovhcloud_ai_endpoints": ovhcloud_ai_endpoints_tools,
     "misp": misp_tools,
     "mitre_atlas": mitre_atlas_tools,
     "mitre_attack": mitre_attack_tools,
@@ -5850,18 +5859,19 @@ async def shadow_invisible_bindings(
 ) -> list[str]:
     """Drop fixed integration bindings the *acting user* is not allowed to see.
 
-    *lent_ids* (``integration_credentials.lent_integration_ids`` of the agent)
-    and *lent_owner_id* (the agent's owner) keep the bindings the agent lends:
-    an integration among *lent_ids* that still belongs to *lent_owner_id* and
-    is not ``per_user`` stays bound for this run, whatever the acting user can
-    see - the owner chose to lend it through this agent only. Nothing else
-    changes: the integration stays out of the acting user's own list.
+    *lent_ids* (``integration_credentials.lent_integration_ids`` of the agent:
+    what it binds, less what its owner withholds) and *lent_owner_id* (the
+    agent's owner) keep the bindings the agent lends: an integration among
+    *lent_ids* that still belongs to *lent_owner_id* and is not ``per_user``
+    stays bound for this run, whatever the acting user can see - sharing the
+    agent lends it, through this agent only. Nothing else changes: the
+    integration stays out of the acting user's own list.
 
-    A shared agent (group-shared or company-managed) must never run a bound
-    integration using **another user's personal credentials**. An integration
-    is usable by the acting user only when it is visible to them — own +
-    group-shared + company-managed — the exact rule the REST API enforces via
-    ``user_visible_filter``.
+    Any other binding is usable by the acting user only when it is visible to
+    them - own + group-shared + company-managed - the exact rule the REST API
+    enforces via ``user_visible_filter``: a withheld integration, or one the
+    owner holds through someone else's share, never runs with credentials the
+    acting user was not given.
 
     Any binding whose integration is NOT visible to *acting_user_id* is removed
     from ``effective_bindings`` and ``binding_origin_map`` (both mutated in
@@ -6124,6 +6134,7 @@ async def resolve_agent_integration_bindings(
     company_automation: bool = False,
     scope_headers: dict[str, str] | None = None,
     inherited_template_picks: Mapping[str, str] | None = None,
+    for_no_one: bool = False,
 ) -> AgentIntegrationBindings:
     """THE resolution of *agent*'s integration bindings for *acting_user_id*.
 
@@ -6134,17 +6145,21 @@ async def resolve_agent_integration_bindings(
        (``integration_credentials.drop_orphaned_bindings``);
     2. for anyone but the owner, minus the ones they may not use
        (:func:`shadow_invisible_bindings`), the integrations the agent lends
-       (``integration_credentials.lent_integration_ids``) kept;
+       (``integration_credentials.lent_ids_for``: all of its owner's own,
+       less the ones withheld, to someone it is shared with) kept;
     3. the template bindings, plus the providers step 2 dropped, resolved to
        the person's own integrations (:func:`template_candidate_filter`),
        the account a spawning run picked first when still eligible
        (*inherited_template_picks*, ``{provider: integration id}``).
 
     *acting_user_id* ``None`` or not a UUID: no one to check against, so the
-    run is the owner's own (steps 2 and 3 skipped), as an anonymous chat turn.
+    run is the owner's own (steps 2 and 3 skipped), as an anonymous chat turn;
+    with *for_no_one* (a turn a run with no person hands the agent) it is not:
+    step 2 judges the bindings for ``integration_credentials.NO_ONE``, who is
+    lent nothing, and step 3 resolves company-wide integrations only.
     """
     from app.api.v1.helpers import get_user_group_ids
-    from app.services.integration_credentials import drop_orphaned_bindings, lent_integration_ids
+    from app.services.integration_credentials import NO_ONE, drop_orphaned_bindings, lent_ids_for
     from app.services.integration_user_credentials import connected_for_clause
 
     bindings = flatten_bindings(getattr(agent, "integration_bindings", None) or {})
@@ -6153,19 +6168,21 @@ async def resolve_agent_integration_bindings(
     await drop_orphaned_bindings(db, agent, bindings, origins, withheld=dropped)
 
     acting_uuid = normalize_acting_user_id(acting_user_id)
-    if acting_uuid is None:
+    if acting_uuid is None and not for_no_one:
         return AgentIntegrationBindings(bindings, origins, dropped)
 
     shadowed: list[str] = []
-    if bindings and acting_uuid != normalize_acting_user_id(getattr(agent, "user_id", None)):
+    judged_as = acting_uuid or NO_ONE
+    if bindings and judged_as != normalize_acting_user_id(getattr(agent, "user_id", None)):
+        acting_groups = await get_user_group_ids(db, acting_uuid) if acting_uuid else []
         shadowed = await shadow_invisible_bindings(
             db,
             bindings,
             origins,
-            acting_user_id=str(acting_uuid),
-            user_group_ids=await get_user_group_ids(db, acting_uuid),
+            acting_user_id=str(judged_as),
+            user_group_ids=acting_groups,
             withheld=dropped,
-            lent_ids=lent_integration_ids(agent),
+            lent_ids=await lent_ids_for(db, agent, acting_uuid, acting_groups) if acting_uuid else set(),
             lent_owner_id=getattr(agent, "user_id", None),
         )
 
@@ -6255,6 +6272,38 @@ def prebuilt_tools_refusal(
     return None
 
 
+def _pinned_candidates(pinned: Mapping[str, str]) -> dict[str, uuid.UUID]:
+    """*pinned* ``{provider: integration id}`` with the ids that parse as UUIDs."""
+    candidates: dict[str, uuid.UUID] = {}
+    for provider, integration_id in pinned.items():
+        try:
+            candidates[provider] = uuid.UUID(str(integration_id))
+        except (TypeError, ValueError):
+            continue
+    return candidates
+
+
+async def usable_pinned_integrations(
+    db: AsyncSession, pinned: Mapping[str, str], *, acting_user_id: str
+) -> set[tuple[str, uuid.UUID]]:
+    """The ``(provider, integration id)`` of *pinned* the acting user may see
+    and whose token they may use: the pins :func:`pin_bindings` binds."""
+    candidates = _pinned_candidates(pinned)
+    if not candidates:
+        return set()
+    from app.api.v1.helpers import get_user_group_ids, user_visible_filter
+
+    acting = uuid.UUID(acting_user_id)
+    rows = await db.execute(
+        select(Integration.id, Integration.provider).where(
+            Integration.id.in_(list(candidates.values())),
+            user_visible_filter(Integration, acting, await get_user_group_ids(db, acting)),
+            oauth_credentials_usable_clause(acting),
+        )
+    )
+    return {(row.provider, row.id) for row in rows.all()}
+
+
 async def pin_bindings(
     db: AsyncSession,
     effective_bindings: dict[str, str],
@@ -6263,6 +6312,8 @@ async def pin_bindings(
     *,
     acting_user_id: str,
     used_providers: tuple[str, ...] | list[str] = (),
+    usable: set[tuple[str, uuid.UUID]] | None = None,
+    log_refused: bool = True,
 ) -> list[str]:
     """Bind each pinned provider to its pinned integration first (both maps mutated in place).
 
@@ -6287,9 +6338,11 @@ async def pin_bindings(
     one account).
 
     The pinned integration must be one the acting user may see and whose token
-    they may use, the rule every binding follows. One that is not drops the
+    they may use, the rule every binding follows (:func:`usable_pinned_integrations`,
+    or *usable* when the turn already read it). One that is not drops the
     provider's tools instead - the kept direct bindings included: never another
-    account of that provider in its place.
+    account of that provider in its place - and is logged unless *log_refused*
+    is false (a turn applying its pins a second time).
 
     Returns the providers bound to their pinned integration.
     """
@@ -6299,25 +6352,9 @@ async def pin_bindings(
     wanted = {provider: integration_id for provider, integration_id in pinned.items() if provider in used}
     if not wanted:
         return []
-    from app.api.v1.helpers import get_user_group_ids, user_visible_filter
-
-    acting = uuid.UUID(acting_user_id)
-    candidates: dict[str, uuid.UUID] = {}
-    for provider, integration_id in wanted.items():
-        try:
-            candidates[provider] = uuid.UUID(str(integration_id))
-        except (TypeError, ValueError):
-            continue
-    usable: set[tuple[str, uuid.UUID]] = set()
-    if candidates:
-        rows = await db.execute(
-            select(Integration.id, Integration.provider).where(
-                Integration.id.in_(list(candidates.values())),
-                user_visible_filter(Integration, acting, await get_user_group_ids(db, acting)),
-                oauth_credentials_usable_clause(acting),
-            )
-        )
-        usable = {(row.provider, row.id) for row in rows.all()}
+    candidates = _pinned_candidates(wanted)
+    if usable is None:
+        usable = await usable_pinned_integrations(db, wanted, acting_user_id=acting_user_id)
     bound: list[str] = []
     for provider in wanted:
         integration_id = candidates.get(provider)
@@ -6343,7 +6380,7 @@ async def pin_bindings(
                 effective_bindings[key] = other
                 binding_origin_map[key] = origin
             bound.append(provider)
-        else:
+        elif log_refused:
             logger.warning(
                 "Pinned %s integration %s is not usable by user %s: its tools are withheld",
                 provider,

@@ -147,6 +147,26 @@ def test_a_feature_gated_node_follows_its_flag(monkeypatch, enabled):
     assert gated.isdisjoint(kinds) is not enabled
 
 
+@pytest.mark.parametrize("off", [True, False], ids=["switched-off", "switched-on"])
+def test_a_switched_off_node_is_listed_with_its_reason(monkeypatch, off):
+    from app.core.config import settings
+    from app.services.flow_access import available_node_kinds, unavailable_node_kinds
+
+    monkeypatch.setattr("app.services.flow_access.security_option", lambda _name: off)
+    monkeypatch.setattr(settings, "runners_enabled", not off)
+    monkeypatch.setattr("app.core.feature_flags.is_feature_enabled", lambda _flag: False)
+
+    unavailable = {nk["kind"]: nk["unavailable_reason"] for nk in unavailable_node_kinds()}
+    expected = {
+        "util.code": "code_interpreter_disabled",
+        "action.script": "custom_tools_disabled",
+        "action.runner_command": "runners_disabled",
+    }
+    # A feature whose flag is off is not listed: it is not announced.
+    assert unavailable == (expected if off else {})
+    assert unavailable.keys().isdisjoint(nk["kind"] for nk in available_node_kinds())
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("enabled", [True, False], ids=["switches-on", "switches-off"])
 async def test_the_tool_node_offers_the_new_suites_only_with_their_switch(monkeypatch, enabled):

@@ -584,7 +584,7 @@ async def route_open_cases(db: AsyncSession, *, now: Any, actor: str = "system",
         (
             await db.execute(
                 select(CtemCase)
-                .where(CtemCase.state.in_(OPEN_STATES), ~by_person, ~routed)
+                .where(CtemCase.state.in_(OPEN_STATES), CtemCase.demo.is_(False), ~by_person, ~routed)
                 .order_by(CtemCase.created_at.asc())
                 .limit(limit)
             )

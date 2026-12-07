@@ -5,6 +5,7 @@ import {
   bootstrap,
   cellIndex,
   comparisonEligibility,
+  forInfoPairs,
   pairedChange,
   pairedCounts,
   perEntryMean,
@@ -79,6 +80,28 @@ test("runs are read on the entries both evaluations share", () => {
   assert.equal(perEntryMean(cells, "ra", "seconds", ["k1", "k2"]), 20);
 });
 
+test("an answer scored for information only is paired apart and never pooled", () => {
+  const forInfo: EvaluationComparison = {
+    ...comparison,
+    cells: [
+      ...comparison.cells,
+      // rb's k2: a platform error whose answer still came, its figures under for_info.
+      {
+        run_id: "rb", entry_key: "k2", result_id: "w", counted: false, anomaly: "platform_error", metrics: {}, cost: null, seconds: 8,
+        for_info: { metrics: { m: [0, 2] }, judge_score: 40, cause: "provider_auth_rejected" },
+      },
+    ],
+  };
+  const cells = cellIndex(forInfo);
+  assert.deepEqual(runCounts(cells, "rb", "m", ["k1", "k2"]), [[2, 2]]);
+  assert.deepEqual(pairedCounts(cells, "ra", "rb", "m", ["k1", "k2"]).keys, ["k1"]);
+  assert.deepEqual(forInfoPairs(cells, "ra", "rb", "m", ["k1", "k2"]), [
+    { key: "k2", before: { counts: [2, 2], forInfo: false }, after: { counts: [0, 2], forInfo: true } },
+  ]);
+  // A counted pair is never repeated as a for-info one.
+  assert.deepEqual(forInfoPairs(cellIndex(comparison), "ra", "rb", "m", ["k1", "k2"]), []);
+});
+
 test("only two to four evaluations of one family can be compared", () => {
   const stix = { family: "STIX_BUNDLE" };
   assert.equal(comparisonEligibility([stix]).canCompare, false);
@@ -104,4 +127,33 @@ test("Bundle F1 pools the objects and the relationships of a STIX cell, listed f
   assert.deepEqual(out.cells[0].metrics["stix.bundle_f1"], [20, 68]);
   assert.deepEqual(out.cells[0].counts?.["stix.bundle_f1"], [10, 24, 24]);
   assert.equal(withDerivedMetrics(comparison), comparison);
+});
+
+test("Bundle F1 is derived for an answer scored for information only too", async () => {
+  const { withDerivedMetrics } = await import("./evaluation-compare.ts");
+  const parts = { "stix.entity_prf": [14, 41] as [number, number], "stix.relationship_prf": [6, 27] as [number, number] };
+  const stix: EvaluationComparison = {
+    ...comparison,
+    family: "STIX_BUNDLE",
+    metrics: [
+      { key: "stix.entity_prf", label: "Entity F1", direction: "higher_is_better" },
+      { key: "stix.relationship_prf", label: "Relationship F1", direction: "higher_is_better" },
+    ],
+    cells: [
+      { ...comparison.cells[0], metrics: parts },
+      // rb's k1: a platform error whose bundle still came, its figures under for_info only.
+      {
+        ...comparison.cells[2], counted: false, anomaly: "platform_error", metrics: {},
+        for_info: { metrics: { "stix.entity_prf": [4, 41], "stix.relationship_prf": [1, 27] }, counts: { "stix.entity_prf": [2, 3, 15], "stix.relationship_prf": [1, 1, 20] }, judge_score: 30 },
+      },
+    ],
+  };
+  const out = withDerivedMetrics(stix);
+  assert.equal(out.cells[1].metrics["stix.bundle_f1"], undefined);
+  assert.deepEqual(out.cells[1].for_info?.metrics["stix.bundle_f1"], [5, 68]);
+  assert.deepEqual(out.cells[1].for_info?.counts?.["stix.bundle_f1"], [3, 4, 35]);
+  assert.equal(out.cells[1].for_info?.judge_score, 30);
+  assert.deepEqual(forInfoPairs(cellIndex(out), "ra", "rb", "stix.bundle_f1", ["k1"]), [
+    { key: "k1", before: { counts: [20, 68], forInfo: false }, after: { counts: [5, 68], forInfo: true } },
+  ]);
 });

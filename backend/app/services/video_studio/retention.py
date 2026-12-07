@@ -45,8 +45,9 @@ names, wherever it names them (a screen insert's source, a backdrop, an image
 scene, an overlay, a figure's pictures, the logo, the music), what the shots it
 plays are made from (``VideoClip.source_refs``: a start frame, the recording or
 shot it was cut from, reference images, ingredients) and theirs in turn, and
-what its ready renders drew (``VideoRender.asset_refs``: a revision the spec
-moved on from). Every write of a video indexes it (the model's mapper event);
+what the ready renders it plays or keeps drew (``VideoRender.asset_refs``: a
+revision the spec moved on from; :func:`pinning_renders`, a superseded render
+pins nothing). Every write of a video indexes it (the model's mapper event);
 a shot whose sources change indexes the videos naming it again
 (:func:`reindex_users_of`); a video indexed by an older rule is indexed again
 by the sweep (:func:`index_stale_refs`). :func:`uses_media` is the one
@@ -145,6 +146,8 @@ def retention_fields(row: VideoTake | VideoClip, *, in_use: bool = False) -> dic
         "last_used_at": row.last_used_at.isoformat() if row.last_used_at else None,
         "expired_at": row.expired_at.isoformat() if row.expired_at else None,
         "expires_at": due.isoformat() if due else None,
+        #: A throwaway (``video_studio.temporary``): when the temporary sweep deletes it unless a video keeps it.
+        "temporary_until": row.expires_at.isoformat() if getattr(row, "expires_at", None) else None,
     }
 
 
@@ -190,23 +193,50 @@ def named_by_a_video(model: type[VideoTake] | type[VideoClip], kind: str):
 _Indexing = Generator[Any, list, list[str]]
 
 
-def _indexing(spec: dict, project_id: object) -> _Indexing:
+def pinning_renders(rows: Iterable[tuple], current_render_id: object = None) -> list:
+    """The ``asset_refs`` of the ready whole renders whose sources a video still needs, among *rows*.
+
+    *rows* are ``(id, quality, created_at, keep, asset_refs)`` of the video's ready whole renders. A render pins what
+    it drew while the video plays it or may be asked to play it again without a new render: its current render
+    (*current_render_id*, what its cards and its public link play), its newest ready render of each quality
+    (``render_retention.latest_ready_of``) and a render a manager kept. A superseded render keeps its own MP4 under
+    the render retention, but its sources are no longer in use: one video rendered after every round of edits
+    would otherwise pin every recording it ever drew for the 30 days a superseded render is kept.
+    """
+    floor = datetime.min.replace(tzinfo=UTC)
+    current = str(current_render_id) if current_render_id is not None else None
+    newest: dict[str, tuple] = {}
+    for row in rows:
+        best = newest.get(row[1])
+        if best is None or (row[2] or floor, str(row[0])) > (best[2] or floor, str(best[0])):
+            newest[row[1]] = row
+    latest = {str(row[0]) for row in newest.values()}
+    return [
+        row[4]
+        for row in rows
+        if row[4] and (str(row[0]) == current or str(row[0]) in latest or bool(row[3]))
+    ]
+
+
+def _indexing(spec: dict, project_id: object, current_render_id: object = None) -> _Indexing:
     """The reference index of one video (:func:`media_index`), as the statements it reads: send back their rows.
 
     One rule for the mapper event, which reads on the flush's connection
     (:func:`media_index`), and for the sweep, which reads on a session
-    (:func:`media_index_async`).
+    (:func:`media_index_async`). *current_render_id*: the video's current render (``latest_render_id``).
     """
     from app.services.video_studio.clips import source_refs
 
     keys = set(asset_refs(spec))
     if project_id is not None:
-        drawn = yield select(VideoRender.asset_refs).where(
+        drawn = yield select(
+            VideoRender.id, VideoRender.quality, VideoRender.created_at, VideoRender.keep, VideoRender.asset_refs
+        ).where(
             VideoRender.project_id == project_id,
             VideoRender.status == JOB_READY,
-            VideoRender.asset_refs.is_not(None),
+            VideoRender.scene_id.is_(None),
         )
-        for (refs,) in drawn:
+        for refs in pinning_renders(list(drawn), current_render_id):
             keys.update(key for key in refs or [] if isinstance(key, str))
     walked: set[str] = set()
     shots = {key for key in keys if key.startswith("clip:")}
@@ -227,15 +257,15 @@ def _indexing(spec: dict, project_id: object) -> _Indexing:
     return sorted(keys)
 
 
-def media_index(connection: Any, spec: dict, project_id: object = None) -> list[str]:
+def media_index(connection: Any, spec: dict, project_id: object = None, current_render_id: object = None) -> list[str]:
     """Every medium the video *project_id* needs, as ``asset_refs`` keys, read on a sync *connection*.
 
-    What its *spec* names (``spec.asset_refs``), what its ready renders drew
-    and, shot by shot, what the AI shots among them are made from
-    (:data:`MAX_SOURCE_DEPTH` deep). The model's mapper event writes it on
+    What its *spec* names (``spec.asset_refs``), what the renders it plays or keeps drew (:func:`pinning_renders`;
+    *current_render_id* is its ``latest_render_id``) and, shot by shot, what the AI shots among them are made from
+    (:data:`MAX_SOURCE_DEPTH` deep). Its earlier revisions pin nothing. The model's mapper event writes it on
     every flush of the video.
     """
-    steps = _indexing(spec, project_id)
+    steps = _indexing(spec, project_id, current_render_id)
     try:
         statement = next(steps)
         while True:
@@ -244,9 +274,11 @@ def media_index(connection: Any, spec: dict, project_id: object = None) -> list[
         return done.value
 
 
-async def media_index_async(db: AsyncSession, spec: dict, project_id: object = None) -> list[str]:
+async def media_index_async(
+    db: AsyncSession, spec: dict, project_id: object = None, current_render_id: object = None
+) -> list[str]:
     """:func:`media_index` read on a session."""
-    steps = _indexing(spec, project_id)
+    steps = _indexing(spec, project_id, current_render_id)
     try:
         statement = next(steps)
         while True:
@@ -263,13 +295,15 @@ def reindex_users_of(connection: Any, key: str) -> int:
     those. Their ``updated_at`` is kept: indexing a video is not an edit.
     """
     table = VideoProject.__table__
-    rows = connection.execute(select(VideoProject.id, VideoProject.spec).where(uses_media([key]))).all()
-    for project_id, spec in rows:
+    rows = connection.execute(
+        select(VideoProject.id, VideoProject.spec, VideoProject.latest_render_id).where(uses_media([key]))
+    ).all()
+    for project_id, spec, current in rows:
         connection.execute(
             update(table)
             .where(table.c.id == project_id)
             .values(
-                asset_refs=media_index(connection, dict(spec or {}), project_id),
+                asset_refs=media_index(connection, dict(spec or {}), project_id, current),
                 asset_refs_version=ASSET_REFS_VERSION,
                 updated_at=table.c.updated_at,
             )
@@ -278,7 +312,8 @@ def reindex_users_of(connection: Any, key: str) -> int:
 
 
 def mark_for_reindex(project: VideoProject) -> None:
-    """Have the next flush of *project* index it again: a render of it became ready (what it drew is needed)."""
+    """Have the next flush of *project* index it again: a render of it became ready, current or kept, or stopped
+    being one (what it drew is needed, or no longer)."""
     from sqlalchemy.exc import InvalidRequestError
     from sqlalchemy.orm.attributes import flag_modified
 
@@ -349,13 +384,17 @@ async def index_stale_refs(db: AsyncSession, batch: int = SWEEP_BATCH, *, batche
     """
     indexed = 0
     for _ in range(max(1, batches)):
-        rows = (await db.execute(select(VideoProject.id, VideoProject.spec).where(_stale()).limit(batch))).all()
-        for project_id, spec in rows:
+        rows = (
+            await db.execute(
+                select(VideoProject.id, VideoProject.spec, VideoProject.latest_render_id).where(_stale()).limit(batch)
+            )
+        ).all()
+        for project_id, spec, current in rows:
             await db.execute(
                 update(VideoProject)
                 .where(VideoProject.id == project_id)
                 .values(
-                    asset_refs=await media_index_async(db, dict(spec or {}), project_id),
+                    asset_refs=await media_index_async(db, dict(spec or {}), project_id, current),
                     asset_refs_version=ASSET_REFS_VERSION,
                     updated_at=VideoProject.updated_at,
                 )
@@ -401,8 +440,44 @@ async def _purge_failed(db: AsyncSession, now: datetime, batch: int) -> tuple[in
     return purged, files
 
 
+def unplaced_recordings(owner_id: uuid.UUID | None, older_than: datetime):
+    """SQL: the ready recordings no video places, not kept, made and last used before *older_than*, oldest first;
+    *owner_id* narrows them to one person's (``None``: everyone's, the sweep)."""
+    query = select(VideoTake).where(
+        VideoTake.status == JOB_READY,
+        VideoTake.keep.is_(False),
+        VideoTake.created_at < older_than,
+        or_(VideoTake.last_used_at.is_(None), VideoTake.last_used_at < older_than),
+        ~named_by_a_video(VideoTake, "take"),
+    )
+    if owner_id is not None:
+        query = query.where(VideoTake.user_id == owner_id)
+    return query.order_by(VideoTake.created_at, VideoTake.id)
+
+
+async def _purge_unplaced(db: AsyncSession, now: datetime, batch: int) -> tuple[int, list]:
+    """Delete the recordings no video places past ``video_studio_unplaced_recording_hours``: ``(count, files)``.
+
+    The takes an agent rejected while it iterated on a scene: row and files go,
+    as a deletion from the library does. A recording a repair is made from, or
+    one a video names by the time it is read, stays.
+    """
+    hours = settings.video_studio_unplaced_recording_hours
+    if hours <= 0:
+        return 0, []
+    from app.services.video_studio import library
+
+    rows = (await db.execute(unplaced_recordings(None, now - timedelta(hours=hours)).limit(batch))).scalars().all()
+    if not rows:
+        return 0, []
+    repairing = await repaired_now(db)
+    doomed = [row for row in rows if str(row.id) not in repairing and not await _referenced(db, row.id, "take")]
+    return len(doomed), await library.remove_media(db, [("take", row) for row in doomed])
+
+
 async def sweep(db: AsyncSession, *, now: datetime | None = None, batch: int = SWEEP_BATCH) -> dict[str, int]:
-    """Purge failed media, expire the media past retention; ``{"purged", "expired", "in_use"}``. Commits.
+    """Purge failed media and unplaced recordings, expire the media past retention;
+    ``{"purged", "unplaced", "expired", "in_use"}``. Commits.
 
     ``in_use`` counts the media past their period that a video still uses:
     stamped now, never expired.
@@ -414,7 +489,9 @@ async def sweep(db: AsyncSession, *, now: datetime | None = None, batch: int = S
     now = now or _now()
     await index_stale_refs(db, batch)
     purged, files = await _purge_failed(db, now, batch)
-    counts = {"purged": purged, "expired": 0, "in_use": 0}
+    unplaced, unplaced_files = await _purge_unplaced(db, now, batch)
+    files.extend(unplaced_files)
+    counts = {"purged": purged, "unplaced": unplaced, "expired": 0, "in_use": 0}
     if used_days <= 0 and unused_days <= 0:
         await db.commit()
         if files:

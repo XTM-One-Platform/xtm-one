@@ -5,7 +5,7 @@
 
   APP_NAME is resolved by the script from:
     1. PLATFORM_NAME env var  (trimmed, if not blank)
-    2. PLATFORM_MODE=copilot or dev  →  "Filigran Copilot"
+    2. PLATFORM_MODE=copilot or dev  →  "Filigran XTM One"
     3. Otherwise (xtm_one or ai_disabled)  →  "XTM One"
 
   Development manifest — Vite dev server on https://localhost:3100.

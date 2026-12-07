@@ -57,6 +57,7 @@ import { emptyChatProviders } from "@/pages/settings/emptyChatProviders";
 import { PronunciationLexiconSection } from "@/pages/settings/PronunciationLexiconSection";
 import { HealthSection } from "@/pages/settings/HealthSection";
 import { RenderRetentionSection } from "@/pages/settings/RenderRetentionSection";
+import { EmptyDefaultNote } from "@/pages/settings/EmptyDefaultNote";
 import { FallbackModelSummary } from "@/pages/settings/FallbackModelSummary";
 import { ImageModelSummary } from "@/pages/settings/ImageModelSummary";
 import { SpeechGenerationSection } from "@/pages/settings/SpeechGenerationSection";
@@ -314,7 +315,15 @@ function SettingsPage() {
     isFetching: refreshingImageModels,
     refetch: refetchImageModels,
   } = useAvailableImageModels();
-  const { data: mediaModelsInUse } = useMediaModelsInUse(!!gaConfig && (!gaConfig.image_model || !gaConfig.fallback_model));
+  const { data: mediaModelsInUse } = useMediaModelsInUse(
+    !!gaConfig &&
+      (!gaConfig.agent_default_model ||
+        !gaConfig.embedding_model ||
+        !gaConfig.image_model ||
+        !gaConfig.fallback_model ||
+        !gaConfig.image_fallback_model),
+  );
+  const chatInUse = !gaConfig?.agent_default_model ? mediaModelsInUse?.chat ?? null : null;
   const testEmbeddingModel = useTestEmbeddingModel();
   const { data: gaIntegrations } = useIntegrations();
   const { data: gaMcpServers } = useMCPServers();
@@ -484,7 +493,7 @@ function SettingsPage() {
   );
   const allowedProvidersByMode: Record<AddProviderMode, string[]> = {
     reasoning: addableProviderKeys.filter((provider) => !SINGLE_CAPABILITY_PROVIDERS[provider]),
-    embedding: ["openai", "gemini", "azure_openai", "mistral", "bedrock", "ollama", "custom_openai", "litellm", "openrouter", "tei"],
+    embedding: ["openai", "gemini", "azure_openai", "mistral", "bedrock", "ollama", "custom_openai", "litellm", "openrouter", "ovhcloud_ai_endpoints", "tei"],
     image: ["openai", "gemini", "azure_openai"],
     all: addableProviderKeys,
   };
@@ -1142,11 +1151,17 @@ function SettingsPage() {
                       <p className="content-base font-medium">
                         {gaConfig?.agent_default_model
                           ? agentModelLabel(gaConfig.agent_default_model, gaConfig.agent_default_provider_id, gaConfig.agent_default_provider)
-                          : t_i18n("None")}
+                          : chatInUse
+                            ? agentModelLabel(chatInUse.model, chatInUse.provider_id ?? null, chatInUse.provider)
+                            : t_i18n("None")}
                       </p>
                       <p className="content-caption text-default-secondary">{t_i18n("Active default agent LLM model")}</p>
+                      {!gaConfig?.agent_default_model && !chatInUse ? (
+                        <EmptyDefaultNote state={mediaModelsInUse?.states?.chat} features={t_i18n("agents and chat")} />
+                      ) : null}
                     </div>
                   </div>
+                  {chatInUse ? <Badge variant="secondary" className="content-caption">{t_i18n("Automatic")}</Badge> : null}
                 </div>
                 {isAdmin && (
                   <ModelAnnouncementPanel
@@ -1348,10 +1363,13 @@ function SettingsPage() {
               <div className="space-y-3">
                 <FallbackModelSummary
                   model={gaConfig?.fallback_model}
+                  providerId={gaConfig?.fallback_provider_id}
+                  models={reasoningModels}
                   savedProvider={gaConfig?.fallback_model ? configuredModelProvider(gaConfig.fallback_model, gaConfig.fallback_provider_id) : null}
                   inUse={mediaModelsInUse?.fallback}
                   providers={providers}
                   icon={<LifeBuoy className="h-4 w-4 text-feedback-success-primary" />}
+                  state={mediaModelsInUse?.states?.fallback}
                 />
                 {fallbackEditing && (
                   <>
@@ -1418,7 +1436,8 @@ function SettingsPage() {
               const hasEmbeddingModels = (availableEmbeddingModels ?? []).length > 0;
               const hasConfiguredEmbeddingProvider = !!selectedEmbeddingProvider || !!gaConfig?.embedding_provider;
               const embeddingProviderName = activeEmbeddingProviderKey ? (PROVIDER_DISPLAY_NAMES[activeEmbeddingProviderKey] || activeEmbeddingProviderKey) : null;
-              const currentEmbeddingModel = gaConfig?.embedding_model || "—";
+              const embeddingInUse = !gaConfig?.embedding_model ? mediaModelsInUse?.embedding ?? null : null;
+              const currentEmbeddingModel = gaConfig?.embedding_model || embeddingInUse?.model || "—";
               return hasEmbeddingModels || hasConfiguredEmbeddingProvider ? (
                 <div className="space-y-3">
                   <div className="flex items-center justify-between rounded-sm bg-elevation-default p-3.5">
@@ -1431,8 +1450,16 @@ function SettingsPage() {
                           {currentEmbeddingModel === "—" ? t_i18n("Provider default model") : currentEmbeddingModel}
                         </p>
                         <p className="content-compact text-default-secondary">
-                          {embeddingProviderName ? t_i18n("Embedding Provider: {provider}", { provider: embeddingProviderName }) : t_i18n("Embedding provider configured")}
+                          {embeddingInUse
+                            ? t_i18n("Embedding Provider: {provider}", { provider: providerDisplayName(embeddingInUse.provider, embeddingInUse.provider_id ?? null, providers) })
+                            : embeddingProviderName ? t_i18n("Embedding Provider: {provider}", { provider: embeddingProviderName }) : t_i18n("Embedding provider configured")}
                         </p>
+                        {!gaConfig?.embedding_model && !embeddingInUse ? (
+                          <EmptyDefaultNote
+                            state={mediaModelsInUse?.states?.embedding}
+                            features={t_i18n("knowledge base embedding and semantic search")}
+                          />
+                        ) : null}
                       </div>
                     </div>
                     <Badge variant="secondary" className="shrink-0 ml-3">
@@ -1765,15 +1792,22 @@ function SettingsPage() {
                 <div className="space-y-3">
                   <ImageModelSummary
                     model={gaConfig?.image_model}
+                    providerId={gaConfig?.image_provider_id}
+                    provider={gaConfig?.image_provider}
+                    models={availableImageModels}
                     providerName={imageProviderName}
                     inUse={mediaModelsInUse?.image}
                     providers={providers}
+                    state={mediaModelsInUse?.states?.image}
                   >
                     <MediaFallbackSummary
                       model={gaConfig?.image_fallback_model}
                       providerId={gaConfig?.image_fallback_provider_id}
                       providers={providers}
                       models={availableImageModels ?? []}
+                      inUse={mediaModelsInUse?.image_fallback}
+                      state={mediaModelsInUse?.states?.image_fallback}
+                      features={t_i18n("image generation failover")}
                     />
                   </ImageModelSummary>
                   {imageEditing && (
@@ -2009,6 +2043,15 @@ function SettingsPage() {
                   {newProvider === "openrouter" && (
                     <p className="content-caption text-feedback-success-primary/80">{t_i18n("OpenRouter provides access to hundreds of models (Claude, GPT, Gemini, Llama, Mistral, etc.) through a single API key.")}</p>
                   )}
+                  {newProvider === "abliteration" && (
+                    <p className="content-caption text-default-secondary">{t_i18n("Enter an Abliteration Project API key (ak_...): the Admin API key does not run models.")}</p>
+                  )}
+                  {newProvider === "meragpt" && (
+                    <p className="content-caption text-default-secondary">{t_i18n("Enter a MeraGPT API key (mg-live-...). Its small task models chat without tools; its decision model serves the flows' Classify nodes.")}</p>
+                  )}
+                  {newProvider === "ovhcloud_ai_endpoints" && (
+                    <p className="content-caption text-default-secondary">{t_i18n("Enter an OVHcloud AI Endpoints API key (Public Cloud project > AI Endpoints > API keys). Open models and embedding models hosted by OVHcloud in Europe.")}</p>
+                  )}
                   {newProvider === "custom_openai" && (
                     <p className="content-caption text-default-secondary">{t_i18n("Works with vLLM, TGI, LocalAI, LM Studio, and any OpenAI-compatible endpoint.")}</p>
                   )}
@@ -2194,6 +2237,8 @@ function SettingsPage() {
                         newProvider === "elevenlabs" ? "sk_..." :
                         newProvider === "kling" ? "api-key-kling-..." :
                         newProvider === "runway" ? "key_..." :
+                        newProvider === "abliteration" ? "ak_..." :
+                        newProvider === "meragpt" ? "mg-live-..." :
                         newProvider === "seedance" ? t_i18n("ModelArk API key") :
                         isVertexProvider ? '{"type": "service_account", ...}' :
                         "sk-..."

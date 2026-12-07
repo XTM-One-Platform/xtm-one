@@ -53,6 +53,7 @@ import app.models.custom_dashboard
 import app.models.custom_integration_definition
 import app.models.custom_tool
 import app.models.custom_tool_source
+import app.models.custom_tool_version
 import app.models.dashboard_widget_pack
 import app.models.dataset
 import app.models.dataset_version
@@ -97,6 +98,7 @@ import app.models.mcp_server
 import app.models.mcp_server_user_credential
 import app.models.memory_consolidation
 import app.models.mobile_device
+import app.models.model_catalog
 import app.models.model_catalog_announcement
 import app.models.notification_read_state
 import app.models.nova_rule
@@ -137,6 +139,7 @@ import app.models.support_code
 import app.models.task
 import app.models.template_container
 import app.models.tool_approval
+import app.models.training
 import app.models.user
 import app.models.user_deactivation
 import app.models.variable

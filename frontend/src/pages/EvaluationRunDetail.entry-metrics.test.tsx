@@ -216,3 +216,30 @@ describe("an entry's metrics", () => {
     expect(screen.getByText("Relationship F1")).toBeTruthy();
   });
 });
+
+describe("a run's costs where cost data is hidden", () => {
+  beforeEach(() => get.mockReset());
+
+  it("read --$ in the Metrics panel and on an entry, never N/A or a dash", async () => {
+    const user = userEvent.setup();
+    // As the API serves a masked cost: no value.
+    const cost = { key: "performance.cost.llm", half: "performance", unit: "currency" } as const;
+    serve([{ ...cost, value: null as unknown as number }]);
+    const served = get.getMockImplementation() as typeof api.get;
+    get.mockImplementation((async (path: string) => {
+      if (path === "/auth/config") return { cost_data_available: false };
+      if (String(path).endsWith("/metrics/aggregate")) {
+        return { run_id: "run-1", aggregates: [{ ...cost, mean: null, p50: null, p95: null, min: null, max: null, count: 1 }] };
+      }
+      return served(path);
+    }) as typeof api.get);
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: /Metrics/ }));
+    const table = await screen.findByRole("table");
+    expect(within(table).getAllByText("--$")).toHaveLength(5);
+
+    await openEntry(user);
+    await waitFor(() => expect(screen.getAllByText("--$")).toHaveLength(6));
+  });
+});

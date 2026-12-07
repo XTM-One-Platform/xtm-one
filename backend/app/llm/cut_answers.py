@@ -11,8 +11,12 @@ cut one as if it were complete. It checks with
 through :func:`chat_retrying_a_cut` with the budget
 :func:`app.llm.model_limits.retry_output_budget` allows - twice its own, capped
 at the model's output ceiling - and an answer still cut takes the path the
-caller already takes when the call fails, or, where a person edits the text
-before anything is kept, is handed back flagged as cut.
+caller already takes when the call fails (:class:`AnswerStillCutError` where
+that path is an exception), or, where a person edits the text before anything is
+kept, is handed back flagged as cut. A call whose answer is itself the
+deliverable has no smaller budget to retry from: it asks for the model's whole
+output room at once (:func:`app.llm.model_limits.resolve_provider_answer_budget`)
+and raises :class:`AnswerStillCutError` on an answer cut there.
 
 A decision read from the first token of an answer - a routing number, a yes or
 a no - is complete once that token is there, whatever a cut takes off after it:
@@ -35,6 +39,16 @@ from app.llm.model_limits import retry_output_budget
 logger = logging.getLogger(__name__)
 
 CUT_STOP_REASON = "max_tokens"
+
+
+class AnswerStillCutError(RuntimeError):
+    """An answer still cut at ``max_tokens`` with all the room it gets: after
+    its retry, or at the model's whole output room.
+
+    The model was reached and answered: the answer is longer than the room it
+    was given. ``failure_causes`` reads it as ``ANSWER_CUT``, a request-shaped
+    cause, never as an unattributed failure.
+    """
 
 
 def answer_was_cut(response: object) -> bool:
@@ -67,17 +81,17 @@ class StreamStopReason:
         return reason == CUT_STOP_REASON
 
 
-def still_cut(label: str) -> RuntimeError:
+def still_cut(label: str) -> AnswerStillCutError:
     """What a caller whose failed-call path is an exception raises for an
     answer still cut after the retry."""
-    return RuntimeError(f"{label} answer still cut at max_tokens after a retry")
+    return AnswerStillCutError(f"{label} answer still cut at max_tokens after a retry")
 
 
 def cut_retry_budget(llm: object, model: str | None, max_tokens: int, *, label: str) -> int | None:
     """The budget to ask an answer cut at *max_tokens* again with, logged.
 
-    ``None`` when the model's output ceiling leaves no more room than
-    *max_tokens*: the retry would be the same request.
+    Twice *max_tokens* capped at the model's ceiling. ``None`` when that ceiling
+    leaves no more room than *max_tokens*: the retry would be the same request.
     """
     budget = retry_output_budget(llm, model, max_tokens)
     if budget <= max_tokens:
@@ -114,10 +128,11 @@ async def chat_retrying_a_cut[R](
     *call* performs the caller's own request with the budget it is given, so
     the caller keeps its messages, tracing and timeouts. Returns the last
     response and whether it is still cut. A cut answer *decided* accepts is
-    used as it is. No retry is made when the model's output ceiling leaves no
-    more room than *max_tokens*: it would be the same request. An exception
-    from either call propagates: the caller's failed-call path handles it as it
-    always has.
+    used as it is. The retry's budget is :func:`cut_retry_budget`'s. No retry is
+    made when the model's output ceiling leaves no more room than *max_tokens*:
+    it would be the same request. An
+    exception from either call propagates: the caller's failed-call path
+    handles it as it always has.
     """
     response = await call(max_tokens)
     if not _cut_and_undecided(response, decided):

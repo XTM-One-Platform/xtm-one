@@ -82,6 +82,8 @@ const EvaluationRunDetail = lazyWithRetry(() => import("@/pages/EvaluationRunDet
 const EvaluationRunCompare = lazyWithRetry(() => import("@/pages/EvaluationRunCompare"));
 const EvaluationCompare = lazyWithRetry(() => import("@/pages/EvaluationCompare"));
 const EvaluationBundleReview = lazyWithRetry(() => import("@/pages/EvaluationBundleReview"));
+const EvaluationTraining = lazyWithRetry(() => import("@/pages/EvaluationTraining"));
+const EvaluationTrainingJob = lazyWithRetry(() => import("@/pages/EvaluationTrainingJob"));
 const NewEvaluation = lazyWithRetry(() => import("@/pages/NewEvaluation"));
 const Datasets = lazyWithRetry(() => import("@/pages/Datasets"));
 const DatasetDetail = lazyWithRetry(() => import("@/pages/DatasetDetail"));
@@ -103,6 +105,7 @@ const WorkspaceProject = lazyWithRetry(() => import("@/pages/WorkspaceProject"))
 const KnowledgeDocuments = lazyWithRetry(() => import("@/pages/KnowledgeDocuments"));
 const Operations = lazyWithRetry(() => import("@/pages/Operations"));
 const RunDetail = lazyWithRetry(() => import("@/pages/RunDetail"));
+const WorkItemDetail = lazyWithRetry(() => import("@/pages/WorkItemDetail"));
 const AssignmentDetail = lazyWithRetry(() => import("@/pages/AssignmentDetail"));
 const Intents = lazyWithRetry(() => import("@/pages/Intents"));
 const Traces = lazyWithRetry(() => import("@/pages/Traces"));
@@ -734,6 +737,8 @@ export default function App() {
         {/* Static one-segment paths, above `/evaluations/:id/:tab?` which would read them as an id. */}
         <Route path="/evaluations/compare/:tab?" element={<FeatureFlagGate flag="EVALUATION"><AdminRoute><Page><EvaluationCompare /></Page></AdminRoute></FeatureFlagGate>} />
         <Route path="/evaluations/review/:view?" element={<FeatureFlagGate flag="EVALUATION"><AdminRoute><Page><EvaluationBundleReview /></Page></AdminRoute></FeatureFlagGate>} />
+        <Route path="/evaluations/training/jobs/:id" element={<FeatureFlagGate flag="EVALUATION"><AdminRoute><Page><EvaluationTrainingJob /></Page></AdminRoute></FeatureFlagGate>} />
+        <Route path="/evaluations/training/:tab?" element={<FeatureFlagGate flag="EVALUATION"><AdminRoute><Page><EvaluationTraining /></Page></AdminRoute></FeatureFlagGate>} />
         <Route path="/evaluations/runs/:id" element={<FeatureFlagGate flag="EVALUATION"><AdminRoute><Page><EvaluationRunDetail /></Page></AdminRoute></FeatureFlagGate>} />
         <Route path="/evaluations/:evaluationId/compare" element={<FeatureFlagGate flag="EVALUATION"><AdminRoute><Page><EvaluationRunCompare /></Page></AdminRoute></FeatureFlagGate>} />
         <Route path="/evaluations/:id/:tab?" element={<FeatureFlagGate flag="EVALUATION"><AdminRoute><Page><EvaluationDetail /></Page></AdminRoute></FeatureFlagGate>} />
@@ -770,7 +775,7 @@ export default function App() {
             No alias serves the former paths: every link is built by lib/task-routes.ts. */}
         <Route path="/tasks" element={<Page><Tasks /></Page>} />
         <Route path="/tasks/work-items" element={<Page><Tasks /></Page>} />
-        <Route path="/tasks/work-items/:itemId" element={<Page><Tasks /></Page>} />
+        <Route path="/tasks/work-items/:itemId" element={<Page><WorkItemDetail /></Page>} />
         {/* The methodology (#9836 R7b): every user, both modes, linked from every "How this is computed". */}
         <Route path="/tasks/value/methodology" element={<Page><ValueMethodology /></Page>} />
         {/* The Value report (#9836 R5b): every user, both modes; it shows the Community Edition upgrade path itself. */}

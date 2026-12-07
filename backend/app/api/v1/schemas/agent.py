@@ -378,6 +378,10 @@ class AgentResponse(BaseModel):
     #: tiers included, so the UI never offers an edit the API refuses.
     #: A built-in stays read-only in XTM One mode whatever this says.
     can_manage: bool = False
+    #: Whether the REQUESTING user may give it to another user
+    #: (``helpers.can_transfer_ownership``: its owner or an administrator,
+    #: never a built-in, never a company-managed agent for a non-admin).
+    can_transfer: bool = False
     #: Why NOBODY may edit it, administrators included, in any mode: set for an
     #: agent of the built-in Platform Health fleet (``HEALTH_READ_ONLY_REFUSAL``),
     #: ``None`` otherwise. The UI hides every write control (integrations and
@@ -391,8 +395,18 @@ class AgentResponse(BaseModel):
     fleet: AgentFleetRef | None = None
     tags: list[str] = []
     integration_bindings: dict[str, list[str]] | None = None
-    #: ``Agent.integration_lending``: {integration_ids, set_by, set_at}.
-    integration_lending: dict | None = None
+    #: ``Agent.integration_withholding``: {integration_ids, set_by, set_at},
+    #: the owner's integrations it does not lend to the people it is shared with.
+    integration_withholding: dict | None = None
+    #: What it lends the requesting viewer in a chat ({id, provider}, never the
+    #: name): its owner's connected personal integrations it binds and does
+    #: not withhold, that the viewer cannot see. ``None`` on list responses.
+    lent_integrations: list[dict] | None = None
+    #: The integrations it binds that exist and the requesting viewer cannot
+    #: see ({id, provider}, never the name): the overview lists them by
+    #: provider. An id naming no integration is not one. ``None`` on list
+    #: responses.
+    hidden_integration_bindings: list[dict] | None = None
     #: The owner's personal integrations this shared agent binds that not every
     #: one of its groups and people gets otherwise ({id, name, provider}), for a
     #: viewer who may edit it: an editor cannot read the owner's rows.
@@ -454,7 +468,7 @@ class AgentResponse(BaseModel):
     llm_model: str | None = None
     # "routing" = run on the platform routing model, ignoring the three fields
     # above (``app.llm.agent_model``). NULL = the agent's own fields.
-    llm_model_source: Literal["routing"] | None = None
+    llm_model_source: Literal["routing", "decision"] | None = None
     temperature: float | None = None
     reasoning_effort: str | None = None
     # Organization summary in the system prompt (#11533): inherit | always | off.
@@ -490,6 +504,9 @@ class AgentResponse(BaseModel):
     web_token: str | None = None
     web_suggested_prompts: list[str] | None = None
     web_uploads_enabled: bool = False
+    #: The agent's MCP servers a visitor of the public widget may call
+    #: (``services/widget_mcp_servers.py``).
+    web_mcp_server_ids: list[str] = []
     assignment_count: int = 0
     chat_query_count: int = 0
     created_at: str
@@ -506,6 +523,25 @@ class DuplicateAgentResponse(AgentResponse):
 
     warnings: list[str] = []
     memory_entries_copied: int = 0
+
+
+class TransferAgentRequest(BaseModel):
+    """Give an agent to another user (``POST /agents/{id}/transfer``)."""
+
+    #: The new owner, an active user.
+    user_id: str = Field(min_length=1, max_length=64)
+    #: Keep a ``config`` grant (edit, no chats) for the former owner.
+    keep_access: bool = False
+
+
+class TransferAgentResponse(BaseModel):
+    """Who owns the agent now; ``transferred`` false when it already did."""
+
+    agent_id: str
+    owner_id: str
+    owner_name: str | None = None
+    transferred: bool
+    keep_access: bool
 
 
 class CreateAgentRequest(BaseModel):
@@ -570,7 +606,7 @@ class CreateAgentRequest(BaseModel):
     llm_model: str | None = None
     # "routing" = run on the platform routing model, ignoring the three fields
     # above (``app.llm.agent_model``). NULL = the agent's own fields.
-    llm_model_source: Literal["routing"] | None = None
+    llm_model_source: Literal["routing", "decision"] | None = None
     temperature: float | None = None
     reasoning_effort: str | None = None
     # Organization summary in the system prompt (#11533): inherit | always | off.
@@ -689,21 +725,27 @@ class CreateAgentRequest(BaseModel):
 
 
 def _refuse_routing_with_own_model[B: BaseModel](body: B) -> B:
-    """A body putting the agent on the routing model names no model of its own.
+    """A body putting the agent on a model source names no model of its own.
 
-    The routing source keeps the agent's own model empty, so a model sent with
-    it would be validated, then dropped without a word: a 422 instead. Null and
-    empty values are not a model; the source left out of an update keeps the
-    stored one, which a model picked alone replaces.
+    The routing and decision sources keep the agent's own model empty, so a
+    model sent with one would be validated, then dropped without a word: a 422
+    instead. Null and empty values are not a model; the source left out of an
+    update keeps the stored one, which a model picked alone replaces.
     """
-    if getattr(body, "llm_model_source", None) != LLM_MODEL_SOURCE_ROUTING:
+    source = getattr(body, "llm_model_source", None)
+    if not source:
         return body
     own = [name for name in _OWN_MODEL_FIELDS if getattr(body, name, None)]
     if own:
+        where = (
+            "the platform routing model"
+            if source == LLM_MODEL_SOURCE_ROUTING
+            else "a decision model (config.decision.model, or the platform's)"
+        )
         raise ValueError(
-            "llm_model_source 'routing' runs the agent on the platform routing "
-            f"model, which keeps no model of its own: leave {', '.join(own)} "
-            "empty, or leave llm_model_source out to pick the agent's own model."
+            f"llm_model_source '{source}' runs the agent on {where}, which keeps "
+            f"no model of its own: leave {', '.join(own)} empty, or leave "
+            "llm_model_source out to pick the agent's own model."
         )
     return body
 
@@ -766,10 +808,11 @@ class UpdateAgentRequest(BaseModel):
     access_restricted: bool | None = None
     tags: list[str] | None = None
     integration_bindings: dict[str, list[str]] | None = None
-    #: The owner's personal integrations this agent lends to the people it is
-    #: shared with (used through this agent only); ``[]`` lends nothing.
-    #: Owner only, each id bound by the agent.
-    lent_integration_ids: list[str] | None = None
+    #: The integrations this agent withholds from the people it is shared with
+    #: (it lends every other one it binds, through this agent only); ``[]``
+    #: withholds nothing. Each id bound by the agent; lending one again is the
+    #: owner's alone.
+    withheld_integration_ids: list[str] | None = None
     integration_template_bindings: list[str] | None = None
     mcp_server_ids: list[str] | None = None
     custom_tool_ids: list[str] | None = None
@@ -809,7 +852,7 @@ class UpdateAgentRequest(BaseModel):
     llm_model: str | None = None
     # "routing" = run on the platform routing model, ignoring the three fields
     # above (``app.llm.agent_model``). NULL = the agent's own fields.
-    llm_model_source: Literal["routing"] | None = None
+    llm_model_source: Literal["routing", "decision"] | None = None
     temperature: float | None = None
     reasoning_effort: str | None = None
     # Organization summary in the system prompt (#11533): inherit | always | off.
@@ -844,6 +887,9 @@ class UpdateAgentRequest(BaseModel):
     web_enabled: bool | None = None
     web_suggested_prompts: list[str] | None = None
     web_uploads_enabled: bool | None = None
+    #: Replaces the list; each one must be an MCP server of the agent with no
+    #: credential (``services/widget_mcp_servers.py``), else a 400.
+    web_mcp_server_ids: list[str] | None = None
     commit_message: str | None = Field(default=None, max_length=500)
 
     _fit_columns = column_length_validator(Agent, *_AGENT_COLUMN_FIELDS)

@@ -78,10 +78,17 @@ def test_no_asset_reports_the_product_and_no_affected_range_is_blind() -> None:
     assert "upgrade" not in lines[2]  # the recommended option may be another treatment (#2174)
 
 
-def test_running_versions_known_but_no_affected_range_is_still_blind() -> None:
-    match = matching.version_match(_KNOWN, product_label="Example BI", fixed_version="0.50.3")
+def test_running_versions_known_but_no_affected_range_and_no_comparison_is_still_blind() -> None:
+    """No fixed version to compare with: the affected range alone would decide, and it is unknown."""
+    match = matching.version_match(_KNOWN, product_label="Example BI", fixed_version=None)
     assert match["blind"] is True
     assert matching.blind_reasons(match) == ["affected range unknown"]
+
+
+def test_assets_below_the_fixed_version_decide_without_an_affected_range() -> None:
+    """#3245: a version below the fixed release is vulnerable to the advisory it fixes."""
+    match = matching.version_match(_KNOWN, product_label="Example BI", fixed_version="0.50.3")
+    assert match["blind"] is False and match["fixed_comparison"] == "below"
 
 
 def test_assets_with_no_version_reported_count_as_unknown() -> None:

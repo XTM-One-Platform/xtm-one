@@ -108,6 +108,7 @@ and a recording slowed under 0.7x to last as long as its narration
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import math
@@ -214,8 +215,24 @@ QUALITY_CHECK_CACHE_TTL_SECS = 900
 #: or more is excused even when both neighbours draw edges of their own, and a run of double frames inside a span of
 #: excused frames is no finding (issue #3136 reopened). 66: a render frame repeating the one before it (a 30 fps take
 #: in a 60 fps render) is no neighbour of a ``double_image`` read: each frame is judged against the distinct pictures
-#: around it, so a move's first frame is no mix (issue #3204).
-QUALITY_REPORT_VERSION = 66
+#: around it, so a move's first frame is no mix (issue #3204). 67: a frame read as a mix that one neighbour moved by a
+#: shift and a push explains better, a slow drift that shifts as well as pushes, and a change inside a small box (a
+#: caption pill fading over a still page) are one picture, never a ``double_image`` (issue #3204 reopened). 68: each
+#: frame read as a ``double_image`` on the grey copy is read again at the render's own size, and one as sharp as its
+#: neighbours where they differ is one picture moved a fraction of a pixel, excused (issue #3204 reopened again). 69:
+#: a render's frame watch resumed from a checkpoint kept by another version of the checks starts again, and a double
+#: image restored with no neighbours kept is read again at full size too (issue #3204, fresh render resumed). 70: a
+#: frame whose neighbours differ only inside a small box (one caption giving way to the next over a held picture) is
+#: an overlay, never a ``double_image``, on the grey copy and at full size (issue #3204, caption changeover). 71: a
+#: recording scene's narration naming a step's element 1.5 s or more before or after it shows, ``narration_sync``, and
+#: a narration cue that cannot land on its step, issue #3371. 72: a recording scene holding a still picture with no
+#: narration over it for more than 2 s, ``dead_air``, blocking, issue #3390. 73: a scroll or wheel step whose page
+#: drew under 20 fps past 0.3 s, ``stalled_scroll``, blocking, issue #3390. 74: a recording scene showing the
+#: application's warning or error notice, ``app_notice``, blocking, issue #3390. 75: a recording scene showing a
+#: content its video forbids (``quality.forbid``), ``forbidden_content``, blocking, issue #3390. 76: a recording
+#: scene's narration cues laying a silence inside a sentence, ``mid_sentence_pause``, blocking, issue #3503.
+#: 77: a held picture dimming under a fading highlight read as one picture, not a ``double_image`` (issue #3533, H4).
+QUALITY_REPORT_VERSION = 77
 #: Findings shown to the agent per check - the worst first; the rest are counted.
 MAX_REPORTED_FINDINGS = 8
 #: A scene's text scaled below this to fit is dense, below the second
@@ -302,6 +319,12 @@ FindingKind = Literal[
     "insert_capture_floor",
     "synthesised_transition",
     "accent_drift",
+    "narration_sync",
+    "dead_air",
+    "stalled_scroll",
+    "app_notice",
+    "forbidden_content",
+    "mid_sentence_pause",
 ]
 #: ``overloaded`` is a frame the audience cannot read, ``dense`` one they read
 #: with difficulty; ``advisory`` reads fine and could be better.
@@ -1004,10 +1027,20 @@ class ContentFacts:
     #: ``scene id -> what its frames show`` while its narration is said (``demo_grammar.frame_texts``): the
     #: labels a demo's narration may read off its screen.
     frame_text: dict = field(default_factory=dict)
+    #: ``scene id -> [narration_cues.StepWindow]`` of each recording scene as planned, and ``scene id ->
+    #: [narration_cues.PlacedCue]`` of each said in cues, seconds of the video: what ``narration_sync`` reads (#3371).
+    steps: dict = field(default_factory=dict)
+    cued: dict = field(default_factory=dict)
     #: ``clip id -> reference_drift.Drift`` of each AI shot whose kept frames drifted from one of the video's
     #: references its scene names in ``consistency`` (``reference_drift.drifts_of``): a shot read against none,
     #: or whose frames could not be read, is absent.
     reference_drifts: dict[str, list] = field(default_factory=dict)
+    #: ``take id -> (video file id, the selectors its script hid)`` of each ready recording a scene plays: what the
+    #: video's forbidden contents are checked against (``forbidden_content``, #3390).
+    take_files: dict[str, object] = field(default_factory=dict)
+    take_hides: dict[str, list] = field(default_factory=dict)
+    #: The forbidden texts read on the recording scenes' frames (``forbidden_content.read``).
+    forbidden: object | None = None
 
 
 _CORNERS = ("top left", "top right", "bottom right", "bottom left")
@@ -1141,12 +1174,47 @@ def _footage_known(scene, facts: ContentFacts) -> bool:
     return shot is not None and shot.status not in _SHOT_GONE and shot.status not in _SHOT_MAKING
 
 
+def _overrun_where(scene: Any, planned: dict[str, Any], facts: ContentFacts) -> str:
+    """Where a recording's narration outlasts its footage, for a retake scripted step by step (issue #3533, H7):
+    the first narration cue still said once the footage's last frame holds, by how many seconds the voice runs past
+    it, and the last step the take shows; empty when the scene is not said in placed cues."""
+    cued = list(facts.cued.get(scene.id or "") or ())
+    if not cued or not planned.get("time_map"):
+        return ""
+    # The footage's last frame starts holding there, seconds of the video (the flat end of its time map).
+    footage_end = float(planned.get("start") or 0.0) + float(planned["time_map"][-1][0]) - held_seconds(planned)
+    over = [cue for cue in cued if float(cue.end) - float(cue.tail or 0.0) > footage_end + 0.05]
+    if not over:
+        return ""
+    first = over[0]
+    # The seconds the named cue itself runs past the footage, not the latest overrunning cue's.
+    past = float(first.end) - float(first.tail or 0.0) - footage_end
+    text = str(first.text or "")
+    said = text if len(text) <= 60 else text[:57] + "..."
+    tied = f", tied to step {first.step}" if first.step is not None else ""
+    windows = sorted(facts.steps.get(scene.id or "") or (), key=lambda window: (window.start, window.step))
+    if windows:
+        last = windows[-1]
+        named = f' ("{last.label}")' if last.label else ""
+        after = f"its last step, step {last.step}{named}"
+        fix = f"record a step after step {last.step} for the rest of it to show, or end that cue sooner"
+    else:
+        after = "its last step"
+        fix = "record a step after its last one for the rest of it to show, or end that cue sooner"
+    return (
+        f'. Where: narration cue {first.index + 1} ("{said}"{tied}) is still said {past:.1f} s after the footage '
+        f"ends on {after}: {fix}"
+    )
+
+
 def _held_frame(scene, planned: dict, facts: ContentFacts, held: float) -> str | None:
-    """The ``held_frame`` words for *scene*, or ``None`` while its footage's length is only estimated."""
+    """The ``held_frame`` words for *scene*, or ``None`` while its footage's length is only estimated. A recording
+    said in narration cues also gets where its narration overruns (:func:`_overrun_where`)."""
     slower = _speed_fix(scene, planned, facts)
     if scene.type == "recording":
         if scene.take_id not in facts.ready_takes:
             return None
+        where = _overrun_where(scene, planned, facts)
         if scene.fit == "auto":
             # The save slowed it as far as a fit plays it: what is left is the footage's or the narration's.
             from app.services.video_studio.recording_fit import SLOWEST_FIT_SPEED
@@ -1156,17 +1224,17 @@ def _held_frame(scene, planned: dict, facts: ContentFacts, held: float) -> str |
                     f"its recording ends about {held:.1f} s before its narration does (its narration is longer, as "
                     "spoken, than when the video was saved): the video's next save slows it to fit (fit: auto), or "
                     "record more of the flow, or shorten the narration"
-                )
+                ) + where
             return (
                 f"its recording ends about {held:.1f} s before its narration does, even with its pauses played slower "
                 f"and at speed {scene.speed:g} (fit: auto slows it to {SLOWEST_FIT_SPEED:g} at most): its last frame "
                 "holds, drifting in - record more of the flow, or shorten the narration"
-            )
+            ) + where
         return (
             f"its recording ends about {held:.1f} s before its narration does, even with its pauses played slower: "
             "its last frame holds, drifting in - record more of the flow, slow it "
             f"({slower or 'speed'}), or shorten the narration"
-        )
+        ) + where
     # An upload is probed at render: its length is not known here.
     shot = facts.shots.get(scene.clip_id or "") if scene.type == "clip" else None
     if shot is None or shot.status in _SHOT_GONE or shot.status in _SHOT_MAKING:
@@ -1372,7 +1440,10 @@ LOADING_SPAN_TOLERANCE_SECONDS = 0.3
 def _loading_overlap(scene, take) -> tuple[float, list, float] | None:
     """What recording *scene* plays of *take*'s page still loading (``page_settle.loading_spans``), read on the
     scene's own time map (its trim, its speed, its idle handling): ``(output seconds, the spans it meets, the last
-    second of the take they reach)``; ``None`` under :data:`LOADING_SPAN_TOLERANCE_SECONDS`."""
+    second of the take they reach)``; ``None`` under :data:`LOADING_SPAN_TOLERANCE_SECONDS`. A click's own navigation
+    (``LoadingSpan.navigation``: its page settled within ``page_settle.NAVIGATION_SETTLE_SECONDS``) the scene plays
+    whole - from before the click to past the settled page - is moving between screens, not a page left loading: it
+    is not counted. One the scene starts or ends inside still is."""
     from app.services.video_studio.page_settle import loading_spans
     from app.services.video_studio.spec import IdleCompression
     from app.services.video_studio.timeline import build_time_map, kept_end, map_inverse
@@ -1384,6 +1455,12 @@ def _loading_overlap(scene, take) -> tuple[float, list, float] | None:
     start = float(getattr(scene, "trim_start", 0.0) or 0.0)
     end = kept_end(take, scene)
     end = float(take.duration) if end is None else min(float(end), float(take.duration))
+    # A navigation the scene plays from its click to its settled page is the move between screens.
+    navigations = [span for span in spans if span.navigation]
+    played = [span for span in navigations if span.start >= start and span.end <= end]
+    spans = [span for span in spans if not any(span.start >= n.start and span.end <= n.end for n in played)]
+    if not spans:
+        return None
     points = build_time_map(
         duration=float(take.duration),
         trim_start=start,
@@ -1393,6 +1470,7 @@ def _loading_overlap(scene, take) -> tuple[float, list, float] | None:
         idle_threshold=idle.threshold,
         idle_speed=idle.speed,
         events=take.events,
+        keep_tail=float(getattr(scene, "keep_tail_seconds", None) or 0.0),
     )
     # Spans merged first, so two logs of one stretch (the click to its settle, the wait's own) count once.
     merged: list[list[float]] = []
@@ -1447,6 +1525,28 @@ def _occluded_words(measured: dict | None, trim_end: float | None) -> tuple[str,
     return message, data
 
 
+def narration_sync_slips(spec: Any, facts: ContentFacts) -> list:
+    """Each recording scene's narration words said 1.5 s or more away from the step whose element they name
+    (``narration_cues.sync_slips``): each cue against its step, every other step label looked for in the words. The
+    words are paced over each narration's (else each cue's) planned span, as the save knows them; the render judges the
+    words its voice check heard (:func:`render.sync_findings`)."""
+    from app.services.video_studio import narration_cues, speech_timing
+
+    slips = []
+    for scene in spec.scenes:
+        sid = scene.id or ""
+        if scene.type != "recording" or not scene.narration or sid not in facts.steps or sid not in facts.narration:
+            continue
+        cued = facts.cued.get(sid) or []
+        if cued:
+            words = [w for cue in cued for w in speech_timing.paced_words(cue.text, cue.start, cue.end - cue.start)]
+        else:
+            start, end = facts.narration[sid]
+            words = speech_timing.paced_words(scene.narration, start, end - start)
+        slips.extend(narration_cues.sync_slips(sid, words, facts.steps[sid], cues=cued))
+    return slips
+
+
 def content_findings(spec, document: dict, facts: ContentFacts, authored: dict | None) -> list[QualityFinding]:
     """Findings about the pictures and the sound of the effective *spec*, planned as *document* (no browser).
 
@@ -1454,6 +1554,7 @@ def content_findings(spec, document: dict, facts: ContentFacts, authored: dict |
     Each finding names the scene and the change that fixes it.
     """
     from app.services.video_studio.frame_freeze import FROZEN_SECONDS
+    from app.services.video_studio.quality_dismiss import Dismissed
     from app.services.video_studio.spec import design_size
     from app.services.video_studio.timeline import narration_speed
 
@@ -1461,6 +1562,8 @@ def content_findings(spec, document: dict, facts: ContentFacts, authored: dict |
     planned_at = {scene.get("id"): index for index, scene in enumerate(scenes.planned)}
     frame = design_size(spec.format.aspect_ratio)
     findings: list[QualityFinding] = []
+    # The advisories the author dismissed, their scene unchanged since (issue #3357): never a dense or overloaded one.
+    dismissed = Dismissed(authored)
 
     def add(
         scene_id: str | None,
@@ -1472,7 +1575,7 @@ def content_findings(spec, document: dict, facts: ContentFacts, authored: dict |
         insert: str | None = None,
         data: dict | None = None,
     ) -> None:
-        if scene_id in planned_at:
+        if scene_id in planned_at and not dismissed.hides(scene_id, kind, severity):
             findings.append(
                 scenes.finding(
                     planned_at[scene_id], kind, severity, message, content=True, clip_id=clip_id, insert=insert, data=data
@@ -1997,6 +2100,61 @@ def content_findings(spec, document: dict, facts: ContentFacts, authored: dict |
                 insert=insert,
                 data={"transitions": made[:12]},
             )
+        # A scroll or wheel step the page itself drew under 20 fps past 0.3 s: it moves, stops, then jumps on screen
+        # whatever the capture kept - blocking at save and at preview, the step and its time named (#3390, scope 9).
+        from app.services.video_studio.scroll_pacing import STALLED_SCROLL_FPS, stalled_scrolls
+
+        if stalled := _shown_stretches(spec, scene_id, take, insert, stalled_scrolls(take.events)):
+            shown_scene = next((s for s in spec.scenes if s.id == scene_id), None) if insert is None else None
+            offset = float(getattr(shown_scene, "trim_start", 0.0) or 0.0)
+            said = "; ".join(
+                f"step {item['step']} at {item['t'][0] - offset:.1f}-{item['t'][1] - offset:.1f} s of the scene "
+                f"(take {item['t'][0]:.1f}-{item['t'][1]:.1f} s), the page drew {item['drew']:g} fps"
+                for item in stalled[:6]
+            )
+            add(
+                scene_id,
+                "stalled_scroll",
+                "dense",
+                f"take {take_id[:8]} scrolls with its page drawing under {STALLED_SCROLL_FPS:g} fps on {where}: {said}; "
+                "the scroll moves, stops, then jumps. Fix: record it again with the scroll action, start on the page "
+                "already scrolled, or record at fps 60",
+                insert=insert,
+                data={"scrolls": stalled[:12]},
+            )
+        # The application's own warning or error notice on screen: blocking at save and at preview, the step, its
+        # time in the scene and the notice's box named (#3390, slice 3).
+        from app.services.video_studio.app_notices import notice_stretches, notice_words
+
+        shown_notices = notice_stretches(take.events, float(getattr(take, "duration", 0) or 0) or None)
+        if noticed := _shown_stretches(spec, scene_id, take, insert, shown_notices):
+            shown_scene = next((s for s in spec.scenes if s.id == scene_id), None) if insert is None else None
+            offset = float(getattr(shown_scene, "trim_start", 0.0) or 0.0)
+            add(
+                scene_id,
+                "app_notice",
+                "dense",
+                f"take {take_id[:8]} shows the application's own notice on {where}: "
+                f"{notice_words(noticed[:6], offset)}. Fix: record it again on a browser profile with "
+                "hide_app_notices, hide the notice's selector, or trim the scene past it",
+                insert=insert,
+                data={"notices": noticed[:12]},
+            )
+        # A selector the video forbids its take did not hide (``quality.forbid``, #3390, slice 4): blocking.
+        if insert is None and take_id in facts.take_hides:
+            from app.services.video_studio import forbidden_content
+
+            if unhidden := forbidden_content.unhidden_selectors(spec, scene_id, facts.take_hides[take_id]):
+                add(
+                    scene_id,
+                    "forbidden_content",
+                    "dense",
+                    f"take {take_id[:8]} may show content the video forbids on {where}: "
+                    f"{forbidden_content.hit_words(unhidden)}. Fix: record it again with this video's video_id "
+                    "(record_browser_demo hides its forbidden selectors) or add them to the take's hide",
+                    insert=insert,
+                    data={"selectors": [hit.selector for hit in unhidden]},
+                )
         # An animation it captured under 20 fps: said once, on the first scene showing that stretch.
         if take_id not in capture_said and (lows := _shown_lows(spec, scene_id, take, insert)):
             capture_said.add(take_id)
@@ -2046,9 +2204,16 @@ def content_findings(spec, document: dict, facts: ContentFacts, authored: dict |
             )
     from app.services.video_studio import pace
 
-    pacing = pace.report(document, facts.takes, facts.narration, spec)
+    pacing = pace.report(document, facts.takes, facts.narration, spec, facts.cued)
     for scene_id, words in pacing.flagged():
         add(scene_id, "pace", "advisory", words)
+    # A still picture with no narration over it past 2 s: dead air, blocking (#3390). A narrated scene whose voice
+    # take was not measured is not judged on the reading pace (``dead_air_unmeasured``): the answer would change with
+    # what the voice cache answered at that call, never with the scene (#3390 reopened).
+    unmeasured = set(dead_air_unmeasured(spec, facts))
+    for scene_id, words, data in pacing.dead_air():
+        if scene_id not in unmeasured:
+            add(scene_id, "dead_air", "dense", words, data=data)
     # A demo told as a product manager tells it: what its narration reads off the screen, a camera moving for
     # effect, a recording slowed to its narration.
     from app.services.video_studio import demo_grammar
@@ -2056,6 +2221,27 @@ def content_findings(spec, document: dict, facts: ContentFacts, authored: dict |
     known = demo_grammar.known_names(spec, facts.template)
     for advice in demo_grammar.advise(spec, document, facts.takes, facts.narration, facts.frame_text, known):
         add(advice.scene_id, advice.kind, "advisory", advice.words)
+    # A recording's narration naming what is not on screen yet, or no longer (#3371): its words against its steps.
+    for slip in narration_sync_slips(spec, facts):
+        add(slip.scene_id, "narration_sync", "dense", slip.sentence(), data=slip.as_dict())
+    from app.services.video_studio.narration_cues import overrun_notes
+
+    for sid, placed in facts.cued.items():
+        for cue, words in zip([c for c in placed if c.overrun > 0], overrun_notes(sid, placed), strict=False):
+            add(sid, "narration_sync", "dense", words.split(": ", 1)[1], data={"overrun": cue.as_dict()})
+    # A sentence split over cues on different steps, laid with silence in its middle: the voice stops mid-sentence
+    # while the picture moves on, refused before drawing (#3503).
+    from app.services.video_studio import pause_check
+
+    for sid, placed in facts.cued.items():
+        for pause in pause_check.planned_pauses(sid, placed):
+            add(
+                sid,
+                "mid_sentence_pause",
+                "dense",
+                pause.message("planned cue times", scene=False),
+                data=pause.as_dict(),
+            )
 
     from app.services.video_studio import music as music_tracks
 
@@ -2133,6 +2319,23 @@ def content_findings(spec, document: dict, facts: ContentFacts, authored: dict |
             add(scene.id, "brand_repeated", "dense", words)
     for scene_id, words in _doubled_pages(spec, scenes.planned):
         add(scene_id, "doubled_ui", "dense", words)
+    # A text the video forbids read on a recording scene's frames (``quality.forbid``, #3390, slice 4): blocking,
+    # the second of the scene and the box named, so removed content cannot come back with a new take.
+    hits = list(getattr(facts.forbidden, "hits", None) or [])
+    for scene in spec.scenes:
+        if scene.type != "recording" or not (shown_hits := [hit for hit in hits if hit.scene_id == scene.id]):
+            continue
+        from app.services.video_studio import forbidden_content
+
+        add(
+            scene.id,
+            "forbidden_content",
+            "dense",
+            f"take {scene.take_id[:8]} shows content the video forbids on scene {scene.id}: "
+            f"{forbidden_content.hit_words(shown_hits[:6], float(scene.trim_start or 0.0))}. Fix: record it again "
+            "without it (hide its selector), or trim the scene past it",
+            data={"texts": [{"text": hit.text, "at": hit.at, "box": hit.box} for hit in shown_hits[:12]]},
+        )
     return _worst_first(findings)
 
 
@@ -2314,6 +2517,9 @@ async def content_facts(db, spec, user) -> ContentFacts:
         if take is not None and take.status == JOB_READY:
             facts.ready_takes.add(take_id)
             facts.takes[take_id] = take_media(take)
+            if take.file_id:
+                facts.take_files[take_id] = take.file_id
+            facts.take_hides[take_id] = list((take.script or {}).get("hide") or [])
     # A track asked to play once that ends early, and an AI track the video outgrew: its length is read.
     plays_ai_track = spec.music is not None and (spec.music.source or ("", ""))[0] == "music"
     if spec.music is not None and spec.music.enabled and (not spec.music.loop or plays_ai_track):
@@ -2572,6 +2778,22 @@ async def _figure_fits(db, user, applied, plan) -> dict:
         return {}
 
 
+def dead_air_unmeasured(spec: Any, facts: ContentFacts) -> list[str]:
+    """The recording scenes whose narration is spoken but whose voice take was not measured (``facts.spoken``): their
+    dead air is read on the drawn preview instead, never on a paced estimate (#3390 reopened)."""
+    if not getattr(getattr(spec, "voiceover", None), "enabled", False):
+        return []
+    return [
+        scene.id
+        for scene in spec.scenes
+        if scene.id and scene.type == "recording" and scene.narration and scene.id not in (facts.spoken or {})
+    ]
+
+
+#: How an unchecked line of the forbidden texts starts: the render gate holds on it (#3390 reopened).
+FORBIDDEN_UNCHECKED = "the forbidden texts"
+
+
 class ContentReport(NamedTuple):
     """What :func:`check_content` read of the saved video: its findings, what the video declares unchecked, and what
     is said of it as a whole (its pace)."""
@@ -2633,10 +2855,11 @@ async def check_content(
         async with async_session() as db:
             project = await db.get(VideoProject, project_id)
             user = await db.get(User, user_id)
+            # An early exit judged nothing: said as not judged, never read as clean content (#3540 review).
             if project is None or user is None:
-                return ContentReport([])
+                return ContentReport([], (f"{CONTENT_NOT_JUDGED}: the video is no longer there",))
             if expected_revision is not None and project.revision != expected_revision:
-                return ContentReport([])
+                return ContentReport([], (f"{CONTENT_NOT_JUDGED}: the video changed while it was checked",))
             applied = await (
                 projects.effective_spec(db, project, user)
                 if authored is None
@@ -2650,6 +2873,7 @@ async def check_content(
             facts = await content_facts(db, spec, user)
             facts.spoken = spoken
             facts.narration = dict(plan.narration_spans)
+            facts.steps, facts.cued = dict(plan.step_windows), dict(plan.narration_cues)
             facts.rendered_seconds = await projects.rendered_seconds(db, project)
             # Read back as the save measured them (``render_cache``): a shot made again since is measured now.
             from app.services.video_studio import insert_bezels, insert_legibility, render_checks
@@ -2680,9 +2904,42 @@ async def check_content(
             demo_grammar.known_names(spec, facts.template),
             read=read_frames,
         )
+        # The texts the video forbids, read by OCR on its recording scenes' frames (#3390, slice 4); a frame not
+        # read is said as unchecked, never taken as clean.
+        from app.services.video_studio import forbidden_content
+
+        try:
+            facts.forbidden = await asyncio.wait_for(
+                forbidden_content.read(spec, facts.takes, facts.take_files), timeout=forbidden_content.READ_SECONDS
+            )
+        except TimeoutError:
+            facts.forbidden = None
+            unchecked = (*unchecked, f"{FORBIDDEN_UNCHECKED}: frames not all read within the save's check")
+        unread = list(getattr(facts.forbidden, "unread", None) or [])
+        if unread:
+            unchecked = (*unchecked, *(f"{FORBIDDEN_UNCHECKED} on {words}" for words in unread))
+        if waiting := dead_air_unmeasured(spec, facts):
+            unchecked = (
+                *unchecked,
+                *(
+                    f"dead air on scene `{sid}`: its narration not spoken yet, read on its drawn preview"
+                    for sid in waiting
+                ),
+            )
+        if facts.forbidden is None or unread:
+            # The frames this save could not read are read in the background, into the cache the next check reads;
+            # the render gate holds meanwhile (``render_checks._quality_reasons``, #3390 reopened).
+            # Only the scenes this save left unread (every one on a timeout), each once: a save of another scene
+            # never restarts them (#3471).
+            forbidden_content.read_later(
+                spec,
+                facts.takes,
+                facts.take_files,
+                None if facts.forbidden is None else getattr(facts.forbidden, "unread_scenes", None),
+            )
         # A take that kept no text check is read here for invented lettering, never passed in silence.
         backfilled = await backfill_text_checks(user_id, facts)
-        said = pace.report(plan.document, facts.takes, facts.narration, spec).summary()
+        said = pace.report(plan.document, facts.takes, facts.narration, spec, facts.cued).summary()
         # A beat_sync video whose music lands nothing on a beat: said at the save, not first by the render - as
         # a finding when it can land none at all, as a note while its AI track is being made. A narration
         # placed with a fallback take, with its fix.
@@ -2708,10 +2965,82 @@ async def check_content(
         return ContentReport(found, unchecked, notes)
     except Exception as exc:
         logger.warning("Video content check of %s skipped: %s", project_id, format_exception_message(exc))
-        return ContentReport([])
+        return ContentReport([], (f"{CONTENT_NOT_JUDGED}: the check stopped on an error",))
 
 
 # ── Running the check ────────────────────────────────────────────────────
+
+#: How a line of the checks a content check left unjudged starts (#3390 reopened): said, never a finding.
+CONTENT_NOT_JUDGED = "the content checks (forbidden texts, dead air, pace, narration, frame texts, accent)"
+
+#: ``key -> task`` of the content checks still running past a save's bound, one per (video, user, revision, mode).
+_CONTENT_LATER: dict[str, asyncio.Task[ContentReport]] = {}
+
+
+def _content_key(project_id: uuid.UUID, user_id: uuid.UUID, revision: int | None, measure: bool) -> str:
+    return f"video:content:v{QUALITY_REPORT_VERSION}:{project_id}:{user_id}:{revision}:{int(measure)}"
+
+
+def unjudged_content(timeout: float, *, kept: bool) -> ContentReport:
+    """The content report of a check that did not finish within *timeout* seconds: no finding, every content check
+    named not judged, and the forbidden texts said unread (``FORBIDDEN_UNCHECKED``) so the render gate refuses until the
+    check finishes in the background (*kept*: it runs on and its report is read by the next check). Never empty: a
+    timed-out check never passes as clean (#3390 reopened)."""
+    later = "still read in the background; check again in a minute" if kept else "read by the next save"
+    return ContentReport(
+        [],
+        (
+            f"{FORBIDDEN_UNCHECKED}: the content check did not finish within {timeout:.0f} s, {later}",
+            f"{CONTENT_NOT_JUDGED}: not finished within {timeout:.0f} s, no finding read on this check",
+        ),
+    )
+
+
+async def _content_within(
+    project_id: uuid.UUID, user_id: uuid.UUID, *, expected_revision: int | None, measure: bool, timeout: float
+) -> ContentReport:
+    """:func:`check_content` read fresh within *timeout*; past it, the check runs on in the background and keeps its
+    report for the revision (:func:`_remember_report`), which a later check that times out again reads instead of
+    saying it unjudged. Without a revision nothing is kept: it is said unjudged (:func:`unjudged_content`)."""
+    key = _content_key(project_id, user_id, expected_revision, measure) if expected_revision is not None else None
+    task = _CONTENT_LATER.get(key) if key is not None else None
+    if task is None or task.done():
+        task = asyncio.ensure_future(
+            check_content(project_id, user_id, expected_revision=expected_revision, music=measure, read_frames=measure)
+        )
+    try:
+        return await asyncio.wait_for(asyncio.shield(task), timeout=timeout)
+    except TimeoutError:
+        logger.info("Video content check of %s did not finish within %.0fs", project_id, timeout)
+    if key is None:
+        task.cancel()
+        return unjudged_content(timeout, kept=False)
+    if _CONTENT_LATER.get(key) is not task:
+        _CONTENT_LATER[key] = task
+        task.add_done_callback(lambda done: _keep_content_later(key, done))
+    unjudged = unjudged_content(timeout, kept=True)
+    kept = await _cached_report(key)
+    if kept is not None:
+        # The kept report says what was found, never that the current media is clean: a shot regenerated under the
+        # same revision is read by the fresh check alone, so the unread refusal stands until it finishes.
+        return ContentReport(list(kept.findings), (*unjudged.unchecked, *kept.unchecked), tuple(kept.notes))
+    return unjudged
+
+
+def _keep_content_later(key: str, task: asyncio.Task[ContentReport]) -> None:
+    """Keep the report of a content check finished in the background for the next check (never raises)."""
+    if _CONTENT_LATER.get(key) is task:
+        _CONTENT_LATER.pop(key, None)
+    if task.cancelled() or task.exception() is not None:
+        return
+    content = task.result()
+    report = QualityReport(
+        scene_count=0, findings=tuple(content.findings), unchecked=tuple(content.unchecked), notes=tuple(content.notes)
+    )
+    try:
+        asyncio.get_running_loop().create_task(_remember_report(key, report))
+    except RuntimeError:  # no loop: the next check reads afresh
+        return
 
 
 def _cache_key(project_id: uuid.UUID, user_id: uuid.UUID, revision: int) -> str:
@@ -2802,14 +3131,9 @@ async def check_video_quality(
     """
     if not quality_check_enabled():
         return QualityReport(scene_count=0, skipped="disabled")
-    try:
-        content = await asyncio.wait_for(
-            check_content(project_id, user_id, expected_revision=expected_revision, music=measure, read_frames=measure),
-            timeout=timeout,
-        )
-    except TimeoutError:
-        logger.info("Video content check of %s did not finish within %.0fs", project_id, timeout)
-        content = ContentReport([])
+    content = await _content_within(
+        project_id, user_id, expected_revision=expected_revision, measure=measure, timeout=timeout
+    )
     layout = await _layout_report(
         project_id,
         user_id,
@@ -2939,8 +3263,84 @@ def _findings_text(report: QualityReport) -> str:
         lines.append(f"- {_where(finding)} ({finding.severity}): {finding.message}")
     hidden = len(report.findings) - MAX_REPORTED_FINDINGS
     if hidden > 0:
-        lines.append(f"- ...and {hidden} more; fix the above, save, and the next check lists the rest.")
+        lines.append(
+            f"- ...and {hidden} more; get_video(fields=['findings']) lists every one without saving, or fix the "
+            "above, save, and the next check lists the rest."
+        )
     return "\n".join(lines)
+
+
+def finding_id(finding: QualityFinding, occurrence: int = 0) -> str:
+    """A short, stable id of *finding*: the same finding on the same scene reads the same id from check to check.
+
+    *occurrence* tells identical findings of one report apart (two equal overlays too short to read on one scene):
+    the first keeps the plain id, the n-th repeat (in report order, which is deterministic) hashes its index too."""
+    parts: list[object] = [finding.kind, finding.scene_id, finding.severity, finding.label, finding.message]
+    if occurrence:
+        parts.append(occurrence)
+    return hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:10]
+
+
+def _moment(value: object) -> float | None:
+    return float(value) if isinstance(value, int | float) and not isinstance(value, bool) else None
+
+
+def _finding_at(finding: QualityFinding) -> float | None:
+    """The moment *finding* measured, wherever its producer stored it: ``at``, ``at_seconds`` or ``start``, the
+    ``from`` of a still stretch (``dead_air``), the first start of its ``spans`` (``scene_loading_span``) or of its
+    ``transitions`` (``synthesised_transition``, each ``{t: [start, end]}``). None when it measured no moment
+    (issue #3533, H6: a finding stating a moment in its message lists it as ``at N.Ns``)."""
+    data = finding.data if isinstance(finding.data, dict) else {}
+    for key in ("at", "at_seconds", "start", "from"):
+        if (value := _moment(data.get(key))) is not None:
+            return value
+    spans = data.get("spans")
+    if (
+        isinstance(spans, list)
+        and spans
+        and isinstance(spans[0], list | tuple)
+        and spans[0]
+        and (value := _moment(spans[0][0])) is not None
+    ):
+        return value
+    transitions = data.get("transitions")
+    if isinstance(transitions, list) and transitions and isinstance(transitions[0], dict):
+        span = transitions[0].get("t")
+        if isinstance(span, list | tuple) and span and (value := _moment(span[0])) is not None:
+            return value
+    return None
+
+
+def format_findings_listing(report: QualityReport) -> str:
+    """Every current finding of *report*, none left out, for ``get_video(fields=['findings'])``: read only, nothing
+    saved and nothing dismissed. One line each: its id, the scene (index and id), its kind, its severity, the moment
+    it is at when the check measured one, and what is wrong with what to change (issue #3533, H6)."""
+    if report.skipped == "disabled":
+        return "Quality findings: the quality check is switched off on this deployment."
+    head = "Quality findings"
+    if report.skipped:
+        head += f" (the layout was not measured: {report.skipped})"
+    not_judged = "".join(f"\nNot judged (no finding read): {item}" for item in report.unchecked)
+    if not report.findings:
+        if report.skipped:
+            if any(item.startswith(CONTENT_NOT_JUDGED) for item in report.unchecked):
+                # Neither the layout nor the content checks were judged (#3540 review): never read as clean.
+                return f"Quality findings: none read, the quality check was skipped: {report.skipped}.{not_judged}"
+            # The content checks ran; only the layout was not measured. A partial or ambient unchecked line (insert
+            # legibility, frames not all read) is listed under it, never read as the whole content unjudged (#3540).
+            return f"{head}: none in the content checks.{not_judged}"
+        return f"{head}: none.{not_judged}"
+    lines = [f"{head}: {len(report.findings)}, worst first (read only: nothing saved, nothing dismissed):"]
+    seen: dict[str, int] = {}
+    for finding in report.findings:
+        at = _finding_at(finding)
+        when = f" at {at:.1f}s" if at is not None else ""
+        base = finding_id(finding)
+        occurrence = seen.get(base, 0)
+        seen[base] = occurrence + 1
+        fid = finding_id(finding, occurrence)
+        lines.append(f"- [{fid}] {_where(finding)}, {finding.kind} ({finding.severity}){when}: {finding.message}")
+    return "\n".join(lines) + not_judged
 
 
 __all__ = [
@@ -2957,7 +3357,9 @@ __all__ = [
     "content_findings",
     "document_findings",
     "estimated_narrations",
+    "finding_id",
     "findings_from_audit",
+    "format_findings_listing",
     "format_quality_report",
     "measure_document",
     "quality_check_enabled",

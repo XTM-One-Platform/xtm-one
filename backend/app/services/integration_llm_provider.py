@@ -3,7 +3,10 @@
 """A platform LLM provider fed from an integration - the one linking mechanism.
 
 Some integrations hold what a platform LLM provider runs on: an OpenRouter
-account (``services/openrouter_llm_provider.py``), an LM Studio server
+account (``services/openrouter_llm_provider.py``), an Abliteration project
+(``services/abliteration_llm_provider.py``), a MeraGPT account
+(``services/meragpt_llm_provider.py``), an OVHcloud AI Endpoints key
+(``services/ovhcloud_ai_endpoints_llm_provider.py``), an LM Studio server
 (``services/lmstudio_llm_provider.py``). Their console creates
 the provider from the integration, or adopts one already configured, then picks
 the models it offers. The config records the integration
@@ -13,7 +16,9 @@ through its own lifecycle hook.
 
 A feed (:class:`IntegrationFeed`) says which integration provider feeds which
 LLM provider, why an integration may not feed it, and what credential the
-config stores. Only a company-managed integration may feed the platform: the
+config stores. A feed whose config holds a copy of the integration's
+credential keeps it in step with :func:`credential_follower`, its
+``on_update`` lifecycle hook. Only a company-managed integration may feed the platform: the
 provider is shared by every user, and a personal integration is its owner's.
 Deleting the integration unlinks the config at the database level
 (``ON DELETE SET NULL``). An env-seeded config is never adopted: the boot seed
@@ -32,17 +37,19 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.security import encrypt_value
+from app.core.security import decrypt_stored_value, encrypt_value
 from app.llm.model_limits import is_model_id, reported_context_window
 from app.models.integration import Integration
 from app.models.llm_config import LLMProviderConfig
 from app.services.audit import log_audit
 from app.services.llm_provider_deletion import lock_provider_configs
+from app.services.vault import reference_problem
 
 if TYPE_CHECKING:
     from fastapi import Request
 
     from app.api.v1.schemas.settings import LLMProviderResponse
+    from app.integrations.lifecycle import IntegrationUpdate, UpdateHook
     from app.models.user import User
 
 logger = logging.getLogger(__name__)
@@ -76,6 +83,32 @@ class IntegrationFeed:
     #: The environment variable an env-seeded config of this provider reads,
     #: for the message refusing to adopt one.
     env_variable: str | None = None
+    #: The integration's credential as stored now, or ``None`` when it has
+    #: none: the copy :func:`credential_follower` keeps the configs in step
+    #: with. ``None`` for a feed whose config holds no copy (LM Studio).
+    current_credential: Callable[[Integration], str | None] | None = None
+
+
+def stored_api_key(integration: Integration) -> str:
+    """The integration's API key as stored, for a config to hold the same: a vault reference stays one.
+
+    The config resolves it where it is used, like any referenced key; a
+    reference its provider no longer admits is refused here rather than on
+    every call.
+    """
+    stored = current_api_key(integration)
+    if stored is None:
+        raise LinkRefusedError("The integration has no API key to feed the provider with.")
+    if problem := reference_problem(stored):
+        raise LinkRefusedError(f"The integration's API key cannot feed the provider: {problem}", status=422)
+    return stored
+
+
+def current_api_key(integration: Integration) -> str | None:
+    """The integration's API key (``api_key_enc``) as stored, or ``None`` when it has none."""
+    if not integration.api_key_enc:
+        return None
+    return decrypt_stored_value(integration.api_key_enc) or None
 
 
 def link_refusal(feed: IntegrationFeed, integration: Integration) -> str | None:
@@ -306,6 +339,79 @@ def merged_context_windows(
     if not added:
         return None
     return windows
+
+
+def _holds_credential(config: LLMProviderConfig, credential: str) -> bool:
+    """Whether ``config`` already stores ``credential`` (both compared as stored, a reference as one).
+
+    A stored key that no longer decrypts (a rotated encryption key, a corrupted
+    row) holds nothing usable: it is replaced like any other key, so the edit
+    that repairs the link is never refused because of it.
+    """
+    try:
+        return decrypt_stored_value(config.api_key_enc) == credential
+    except Exception:
+        logger.warning("LLM provider config %s: stored API key unreadable, replacing it", config.id)
+        return False
+
+
+def credential_follower(feed: IntegrationFeed) -> UpdateHook:
+    """The ``on_update`` hook carrying an edit of a ``feed`` integration over to the configs it feeds.
+
+    A replaced credential is copied into each of them (a vault reference as
+    the reference, never resolved into the config); an integration that is no
+    longer company-managed stops feeding them (its credential, and whoever may
+    now edit it, are no longer the platform's to use) and they keep the
+    credential they hold; one left without a credential leaves them theirs.
+    """
+    if feed.current_credential is None:
+        raise ValueError(f"The {feed.label} feed holds no copy of the integration's credential.")
+    current_credential = feed.current_credential
+
+    async def on_update(db: AsyncSession, integration: Integration, update: IntegrationUpdate) -> None:
+        configs = await linked_configs(db, integration.id)
+        if not configs:
+            return
+        if not integration.is_company_managed:
+            for config in configs:
+                config.source_integration_id = None
+            logger.warning(
+                "%s integration %s is no longer company-managed: unlinked %d LLM "
+                "provider config(s), which keep the credential they hold",
+                feed.label,
+                integration.id,
+                len(configs),
+            )
+            return
+        credential = current_credential(integration)
+        if credential is None:
+            logger.warning(
+                "%s integration %s has no credential any more: the LLM provider keeps the one it holds",
+                feed.label,
+                integration.id,
+            )
+            return
+        replaced = [config for config in configs if not _holds_credential(config, credential)]
+        for config in replaced:
+            config.api_key_enc = encrypt_value(credential)
+            await log_audit(
+                db,
+                user=update.actor,
+                action="update",
+                entity_type="llm_provider",
+                entity_id=config.id,
+                entity_name=config.display_name or config.provider,
+                summary=(
+                    f"Replaced the API key of LLM provider '{config.provider}' with the new key "
+                    f"of integration '{integration.name}'"
+                ),
+                details={"source_integration_id": str(integration.id)},
+                request=update.request,
+            )
+        if replaced:
+            update.after_commit.add(drop_provider_cache)
+
+    return on_update
 
 
 async def drop_provider_cache() -> None:

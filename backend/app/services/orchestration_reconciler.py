@@ -681,7 +681,7 @@ async def reconciler_loop(draining: asyncio.Event | None = None) -> None:
         # Before its last word: a worker that hears it takes the work back at once, so
         # nothing of this worker may still write to it then. One deadline for both waits, so
         # the same tasks are not waited on twice past the shutdown headroom.
-        stop_by = time.monotonic() + LEASE_LOSS_STOP_WAIT_SECONDS
+        stop_by = time.monotonic() + stop_wait_seconds()
         await _stop_lease_loss_work(timeout=LEASE_LOSS_STOP_WAIT_SECONDS)
         # Let in-flight execution tasks finish their commit on shutdown.
         if _execution_tasks:
@@ -691,6 +691,36 @@ async def reconciler_loop(draining: asyncio.Event | None = None) -> None:
         await run_to_completion(
             worker_presence.publish(worker_id, state=worker_presence.STATE_STOPPED, signal=stop_signal())
         )
+
+
+#: What a stopping worker keeps of its termination grace after its last word: its own teardown.
+STOP_TEARDOWN_SECONDS = 5.0
+#: Kubernetes' termination grace when the deployment gives none (``WORKER_TERMINATION_GRACE_SECONDS`` 0).
+DEFAULT_TERMINATION_GRACE_SECONDS = 30
+
+
+def stop_wait_seconds() -> float:
+    """How long a stopping worker waits, in all, for its executions in flight before it says it stopped.
+
+    :data:`LEASE_LOSS_STOP_WAIT_SECONDS`, or longer when an adapter with work in flight here asks for it
+    (``stop_hand_back_seconds``: a Video Studio render closing and storing its open segments before it hands itself
+    back), never past what the termination grace leaves from the stop (``WORKER_TERMINATION_GRACE_SECONDS``, less
+    :data:`STOP_TEARDOWN_SECONDS`). The worker's last word makes it gone, and a running worker takes back at once
+    what it still holds: a render taken back before its hand-back stored its segments resumes without them.
+    """
+    asked = 0.0
+    for name in list(_inflight_by_adapter):
+        try:
+            asked = max(asked, float(getattr(get_adapter(name), "stop_hand_back_seconds", 0.0) or 0.0))
+        except Exception:  # noqa: S112 - a slot that is no adapter (the delegation reserve) asks for nothing
+            continue
+    if asked <= LEASE_LOSS_STOP_WAIT_SECONDS:
+        return LEASE_LOSS_STOP_WAIT_SECONDS
+    grace = settings.worker_termination_grace_seconds or DEFAULT_TERMINATION_GRACE_SECONDS
+    began = _stop_asked_at
+    spent = time.monotonic() - began if began is not None else 0.0
+    left = grace - spent - STOP_TEARDOWN_SECONDS
+    return max(LEASE_LOSS_STOP_WAIT_SECONDS, min(asked, left))
 
 
 async def _stop_lease_loss_work(timeout: float = LEASE_LOSS_STOP_WAIT_SECONDS) -> None:

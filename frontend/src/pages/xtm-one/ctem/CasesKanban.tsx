@@ -58,6 +58,7 @@ function KanbanCard({ c, by, now, ownerName, draggable }: { c: CtemCaseSummary; 
         to={`/ctem/cases/${c.id}`}
         className="flex min-w-0 flex-col gap-1.5 p-2.5 hover:bg-elevation-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
       >
+        {/* A demo copy reads exactly like a live case: no mark on its card (#3528). */}
         <TruncatedText text={c.title} className="content-base font-medium" />
         <span className="flex min-w-0 flex-wrap items-center gap-2 content-caption text-default-secondary">
           <CaseUrgencyChip severity={c.severity} priority={c.priority} />

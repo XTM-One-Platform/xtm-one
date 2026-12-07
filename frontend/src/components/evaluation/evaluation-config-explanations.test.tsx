@@ -105,7 +105,7 @@ describe("EvaluationSettingsCard explanations", () => {
     renderWithProviders(<EvaluationSettingsCard {...settingsProps()} />);
 
     const tip = await tooltipByKeyboard(user, screen.getByRole("img", { name: "What the execution timeout covers" }));
-    expect(tip).toContain("all its runs together");
+    expect(tip).toContain("without finishing an entry");
     expect(tip).not.toContain("callback");
   });
 

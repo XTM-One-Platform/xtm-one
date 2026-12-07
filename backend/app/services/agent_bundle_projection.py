@@ -93,8 +93,8 @@ async def bindable_ids(
     to an audience (``access_restricted``) the installer is not in is not
     theirs to use, and a run uses a bound integration, server or tool without
     re-checking who owns the agent. The installer's three-tier visibility
-    decides, through the shared predicate (an admin sees everything, as
-    everywhere else); the caller copies, recreates or drops the rest.
+    decides, through the shared predicate (an admin sees every company-managed
+    row, as everywhere else); the caller copies, recreates or drops the rest.
     """
     uuids = safe_uuids([str(i) for i in (raw_ids or []) if i])
     if not uuids:

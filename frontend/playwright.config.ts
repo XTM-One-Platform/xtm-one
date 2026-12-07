@@ -7,7 +7,7 @@ dotenv.config({ path: '.env.e2e', override: false });
 
 // `E2E_SHARD=<index>/<total>` runs one CI job's share of each project's spec
 // files (tests_e2e/shards.ts); unset, every project runs every file.
-const coreShard = shardMatch(E2E_DIR, ['a2a', 'evaluation', 'opencti']);
+const coreShard = shardMatch(E2E_DIR, ['a2a', 'evaluation', 'opencti', 'video-studio']);
 const a2aShard = shardMatch(path.join(E2E_DIR, 'a2a'));
 
 /**
@@ -62,7 +62,7 @@ export default defineConfig({
       // On the PROJECT, not the top level: a project-level `testIgnore`
       // replaces the top-level one rather than merging with it, so a top-level
       // entry here would be silently overridden.
-      testIgnore: [/opencti\/.*\.spec\.ts/, /a2a\//, /evaluation\//],
+      testIgnore: [/opencti\/.*\.spec\.ts/, /a2a\//, /evaluation\//, /video-studio\//],
       ...(coreShard ? { testMatch: coreShard } : {}),
       use: {
         ...devices['Desktop Chrome'],
@@ -76,6 +76,17 @@ export default defineConfig({
       // .github/workflows/e2e.yml. Against any other stack, reach for `--project=core`.
       name: 'evaluation',
       testDir: './tests_e2e/evaluation',
+      use: {
+        ...devices['Desktop Chrome'],
+        storageState: 'tests_e2e/.auth/user.json',
+      },
+      dependencies: ['setup'],
+    },
+    {
+      // Video Studio runs only with `VIDEO_STUDIO` on (its routes answer 403
+      // otherwise): the `video-studio` job of .github/workflows/e2e.yml turns it on.
+      name: 'video-studio',
+      testDir: './tests_e2e/video-studio',
       use: {
         ...devices['Desktop Chrome'],
         storageState: 'tests_e2e/.auth/user.json',

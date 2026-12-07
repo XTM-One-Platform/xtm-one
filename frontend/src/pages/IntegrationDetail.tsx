@@ -30,6 +30,7 @@ import { ReadOnlyBadge } from "@/components/ui/read-only-badge";
 import { canAuthorizeIntegration, canManageEntity, cn, isEntityShared, lendsConnectedAccount } from "@/lib/utils";
 import { Tip } from "@/components/ui/tooltip";
 import { useFormatter } from "@/i18n";
+import { oauthErrorDescription } from "@/lib/oauth-redirect";
 import { DetailTabs } from "@/components/ui/detail-tabs";
 import { EntityHeaderMoreActions, EntityHeaderWideOnly, EntityPageHeader } from "@/components/ui/entity-page-header";
 import { INTEGRATION_STATUS, INTEGRATION_PROVIDER_NAMES, displayedIntegrationStatus } from "@/lib/constants";
@@ -58,7 +59,8 @@ export default function IntegrationDetail() {
   const { toast } = useToast();
   const { t_i18n } = useFormatter();
 
-  // The admin scope: an admin opens a colleague's integration from Objects or an agent.
+  // The admin scope: an admin opens every company-managed integration, and a
+  // colleague's personal one only when it is shared with them, like anyone.
   const { data: integrations, isLoading } = useIntegrations({ scope: "all" });
   const { data: catalog } = useProviderCatalog("integration");
   const { data: authConfig } = useAuthConfig();
@@ -92,7 +94,7 @@ export default function IntegrationDetail() {
         }
         : {
           title: t_i18n("OAuth failed"),
-          description: t_i18n("The authorization could not be completed. Check the OAuth configuration, then try again."),
+          description: oauthErrorDescription(searchParams.get("error"), t_i18n),
           variant: "error",
         },
     );

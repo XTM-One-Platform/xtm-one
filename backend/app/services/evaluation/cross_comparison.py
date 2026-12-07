@@ -25,7 +25,9 @@ compared and to compare it:
 * the entries, paired across evaluations when the family's scorer reads their expected
   answers as the same ground truth (:func:`reference_key`);
 * per run and entry, the stored counts of the family's pooled quality metrics (micro
-  figures add them up), the LLM cost and the duration.
+  figures add them up), the LLM cost and the duration;
+* for an entry the platform's refusals left out although an answer came
+  (``framing.REFUSED_CALLS_KEY``), the same figures under ``for_info``: shown, never pooled.
 
 Statistics (pooled values, intervals, ranks) are the page's: it re-pools them for whatever
 subset of entries it shows. Results are counted as a run's headlines count them
@@ -57,8 +59,10 @@ from app.models.evaluation import (
 )
 from app.models.evaluation_metric import EvaluationMetric
 from app.models.flow import Flow
-from app.services.evaluation.aggregation import counts_in_headlines
+from app.services.evaluation.aggregation import LLM_COST_KEY, counts_in_headlines
 from app.services.evaluation.answer_facts import is_unreadable, judge_score, metric_counts, setup_of
+from app.services.evaluation.cost_visibility import served_value
+from app.services.evaluation.framing import REFUSED_CALLS_KEY, refused_main_cause
 from app.services.evaluation.metric_package import (
     is_pooled_key,
     metric_direction,
@@ -72,7 +76,7 @@ from app.services.evaluation.subjects import subject_id
 MAX_COMPARED_EVALUATIONS = 4
 #: The completed runs offered per evaluation for the run picker, newest first.
 RUN_CHOICES_PER_EVALUATION = 50
-COST_KEY = "performance.cost.llm"
+COST_KEY = LLM_COST_KEY
 _ENTRY_LABEL_CHARS = 120
 
 
@@ -267,6 +271,7 @@ async def compare_evaluations(
                 EvaluationResult.execution_anomaly_kind, EvaluationResult.is_judge_failure,
                 EvaluationResult.duration_seconds, EvaluationResult.score,
                 EvaluationResult.execution_details["metric_results"],
+                EvaluationResult.execution_details[REFUSED_CALLS_KEY],
                 DatasetVersionEntry.entry_id, DatasetVersionEntry.position, DatasetVersionEntry.description,
                 DatasetVersionEntry.input_prompt, DatasetVersionEntry.expected_answer, DatasetVersionEntry.file_ids,
                 DatasetEntry.position, DatasetEntry.description, DatasetEntry.input_prompt,
@@ -285,7 +290,7 @@ async def compare_evaluations(
     cells: list[dict[str, Any]] = []
     result_ids: list[uuid.UUID] = []
     for row in results:
-        (rid, run_id, live_id, anomaly, judge_failed, seconds, score, metric_results,
+        (rid, run_id, live_id, anomaly, judge_failed, seconds, score, metric_results, refused,
          v_entry, v_pos, v_desc, v_prompt, v_expected, v_files,
          l_pos, l_desc, l_prompt, l_expected, l_files) = row
         snapshot = v_expected is not None
@@ -315,16 +320,21 @@ async def compare_evaluations(
         if entry["label"] is None:
             entry["label"] = _label(v_desc if snapshot else l_desc, v_prompt if snapshot else l_prompt, member["position"])
         result_ids.append(rid)
+        counted = counts_in_headlines(_Counted(anomaly, bool(judge_failed)))
         cells.append({
             "run_id": str(run_id), "entry_key": key, "result_id": str(rid),
-            "counted": counts_in_headlines(_Counted(anomaly, bool(judge_failed))),
+            "counted": counted,
             "anomaly": anomaly, "metrics": {}, "cost": None, "seconds": seconds,  # agent time
             # tp / fp / fn of the metrics that report them, for precision and recall.
-            "counts": metric_counts(metric_results, prf_keys) if counts_in_headlines(_Counted(anomaly, bool(judge_failed))) else {},
+            "counts": metric_counts(metric_results, prf_keys) if counted else {},
             "unreadable": is_unreadable(metric_results),
             "judge_score": judge_score(
                 score, scorer_selection=run_by_id[run_id].scorer_selection,
                 is_judge_failure=bool(judge_failed), anomaly=anomaly,
+            ),
+            "for_info": _for_info(
+                refused, counted, metric_results, prf_keys, score,
+                scorer_selection=run_by_id[run_id].scorer_selection, judge_failed=bool(judge_failed),
             ),
         })
 
@@ -340,9 +350,13 @@ async def compare_evaluations(
         for rid, key, value, numerator, denominator in rows.all():
             cell = by_result[str(rid)]
             if key == COST_KEY:
-                cell["cost"] = value
-            elif cell["counted"] and numerator is not None and denominator is not None:
+                cell["cost"] = served_value(key, value)
+            elif numerator is None or denominator is None:
+                continue
+            elif cell["counted"]:
                 cell["metrics"][key] = [numerator, denominator]
+            elif cell["for_info"] is not None:
+                cell["for_info"]["metrics"][key] = [numerator, denominator]
 
     subjects = await _subjects(db, evaluations)
     datasets = await _datasets(db, evaluations)
@@ -396,6 +410,36 @@ async def compare_evaluations(
             for v in entries.values()
         ],
         "cells": cells,
+    }
+
+
+def _for_info(
+    refused: object,
+    counted: bool,
+    metric_results: object,
+    prf_keys: tuple[str, ...],
+    score: float | None,
+    *,
+    scorer_selection: list[str] | None,
+    judge_failed: bool,
+) -> dict[str, Any] | None:
+    """The figures of an answer scored for information only, or ``None``.
+
+    An entry the platform's refused model calls left out (``REFUSED_CALLS_KEY``) still
+    delivered an answer, judged and scored as any other: its pooled metrics (filled from
+    the metric rows by the caller), counts and judge score, and the cause that refused
+    the most calls. The page shows them beside the counted figures and pools none.
+    """
+    cause = refused_main_cause(refused)
+    if counted or cause is None:
+        return None
+    return {
+        "metrics": {},
+        "counts": metric_counts(metric_results, prf_keys),
+        "judge_score": judge_score(
+            score, scorer_selection=scorer_selection, is_judge_failure=judge_failed, anomaly=None,
+        ),
+        "cause": cause,
     }
 
 

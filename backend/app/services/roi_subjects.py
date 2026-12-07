@@ -117,6 +117,9 @@ async def declaration_default(db: AsyncSession, subject_type: str, sid: uuid.UUI
     it wins over the seeded ``x-xtm-roi`` (resolution order of design 3.2), the
     seed sync never touches it, and ``DELETE`` resets the agent to this default.
     """
+    if subject_type == roi_records.SUBJECT_FLEET:
+        # The built-in CTEM loop fleet counts its decided cases by type out of the box (#3251).
+        return await roi_records.builtin_fleet_declaration(db, sid)
     if subject_type != roi_records.SUBJECT_AGENT:
         return None
     from app.agents.builtin_roi_units import BUILTIN_ROI_UNITS

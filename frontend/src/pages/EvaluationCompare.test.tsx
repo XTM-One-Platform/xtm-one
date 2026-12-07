@@ -192,6 +192,18 @@ describe("EvaluationCompare", () => {
     expect(await screen.findByText("at /evaluations/review?run=rb")).toBeInTheDocument();
   });
 
+  it("reads --$ for every cost where cost data is hidden", async () => {
+    const served = get.getMockImplementation() as typeof api.get;
+    get.mockImplementation(((path: string) =>
+      path === "/auth/config" ? Promise.resolve({ cost_data_available: false }) : served(path)) as typeof api.get);
+    renderPage();
+    const row = await screen.findByRole("row", { name: /^Grounded default/ });
+    expect(row).toHaveTextContent("--$");
+    expect(row).not.toHaveTextContent("$0.30");
+    expect(screen.getByText("Cost · time per entry").nextElementSibling).toHaveTextContent("--$");
+    expect(screen.queryByText("no cost reported")).not.toBeInTheDocument();
+  });
+
   it("exports the ranking as CSV and says where it went", async () => {
     renderPage();
     fireEvent.click(await screen.findByRole("button", { name: /Export CSV/ }));

@@ -72,6 +72,13 @@ class _Asgi:
         return any(m["type"] == "http.response.body" and not m.get("more_body") for m in self.messages)
 
 
+# A guard against a hung send only, never the measure of a slow one: on a
+# cold, loaded xdist worker the path to ``turn_started`` alone outlasted 5 s
+# and cut a send that was running (merge-group CI run 46748216592, #3380).
+# Same rule as ``_TURN_START_HANG_GUARD_SECONDS`` in test_chat_web_steering.py.
+_RESPONSE_HANG_GUARD_SECONDS = 60.0
+
+
 async def _wait_until(predicate, timeout: float = 3.0) -> bool:
     deadline = asyncio.get_running_loop().time() + timeout
     while asyncio.get_running_loop().time() < deadline:
@@ -410,7 +417,7 @@ async def test_a_runtime_error_that_is_not_a_client_gone_is_a_failure_the_client
     asgi = _Asgi()
     _connection, response = _stream(web_env, {"content": "hello"})
     with caplog.at_level("ERROR", logger=chat_module.logger.name):
-        await asyncio.wait_for(response({"type": "http"}, asgi.receive, asgi.send), 5)
+        await asyncio.wait_for(response({"type": "http"}, asgi.receive, asgi.send), _RESPONSE_HANG_GUARD_SECONDS)
 
     # Before the turn started: an HTTP error the client is told by, not a 200 stream.
     start = next(m for m in asgi.messages if m["type"] == "http.response.start")
@@ -426,7 +433,7 @@ async def test_the_stream_carries_the_turn_frames_and_ends_with_the_turn(web_env
 
     _patch_general_chat(monkeypatch, _run)
     _connection, response = _stream(web_env, {"content": "hello"})
-    await asyncio.wait_for(response({"type": "http"}, asgi.receive, asgi.send), 5)
+    await asyncio.wait_for(response({"type": "http"}, asgi.receive, asgi.send), _RESPONSE_HANG_GUARD_SECONDS)
 
     types = [f["type"] for f in asgi.frames]
     assert types[0] == "thinking"
@@ -549,7 +556,7 @@ async def test_a_send_that_fails_before_its_turn_is_an_http_error_naming_no_inte
 
     monkeypatch.setattr(chat_module, "resolve_account_rejection", _fails)
     _connection, response = _stream(web_env, {"content": "hello"})
-    await asyncio.wait_for(response({"type": "http"}, asgi.receive, asgi.send), 5)
+    await asyncio.wait_for(response({"type": "http"}, asgi.receive, asgi.send), _RESPONSE_HANG_GUARD_SECONDS)
 
     start = next(m for m in asgi.messages if m["type"] == "http.response.start")
     body = b"".join(m.get("body") or b"" for m in asgi.messages if m["type"] == "http.response.body").decode()
@@ -576,7 +583,7 @@ async def test_a_send_that_fails_after_its_turn_started_ends_on_a_sentence_namin
     monkeypatch.setattr(chat_module, "store_message", _store_fails)
     _patch_general_chat(monkeypatch, _run)
     _connection, response = _stream(web_env, {"content": "hello"})
-    await asyncio.wait_for(response({"type": "http"}, asgi.receive, asgi.send), 5)
+    await asyncio.wait_for(response({"type": "http"}, asgi.receive, asgi.send), _RESPONSE_HANG_GUARD_SECONDS)
 
     errors = [f for f in asgi.frames if f["type"] == "error"]
     assert errors, "the send did not end on its error"
@@ -786,7 +793,7 @@ async def test_a_stop_sent_before_the_send_took_the_lock_ends_its_turn_as_it_sta
 
     asgi = _Asgi()
     _connection, response = _stream(web_env, {"content": "long job"}, origin="tab-1")
-    await asyncio.wait_for(response({"type": "http"}, asgi.receive, asgi.send), 5)
+    await asyncio.wait_for(response({"type": "http"}, asgi.receive, asgi.send), _RESPONSE_HANG_GUARD_SECONDS)
 
     assert seen == [True]
     types = [f["type"] for f in asgi.frames]
@@ -805,7 +812,7 @@ async def test_a_stop_with_no_send_on_its_way_keeps_nothing_and_the_next_send_ru
 
     asgi = _Asgi()
     _connection, response = _stream(web_env, {"content": "next question"}, origin="tab-1")
-    await asyncio.wait_for(response({"type": "http"}, asgi.receive, asgi.send), 5)
+    await asyncio.wait_for(response({"type": "http"}, asgi.receive, asgi.send), _RESPONSE_HANG_GUARD_SECONDS)
 
     assert seen == [False]
     assert asgi.frames[-1]["type"] == "done"
@@ -826,7 +833,7 @@ async def test_a_stop_kept_for_another_tab_does_not_stop_this_turn(web_env, monk
 
     asgi = _Asgi()
     _connection, response = _stream(web_env, {"content": "long job"}, origin="tab-1")
-    await asyncio.wait_for(response({"type": "http"}, asgi.receive, asgi.send), 5)
+    await asyncio.wait_for(response({"type": "http"}, asgi.receive, asgi.send), _RESPONSE_HANG_GUARD_SECONDS)
 
     assert seen == [False]
     assert asgi.frames[-1]["type"] == "done"
@@ -842,7 +849,7 @@ async def test_a_kept_stop_is_short_lived_and_an_expired_one_stops_nothing(web_e
 
     asgi = _Asgi()
     _connection, response = _stream(web_env, {"content": "long job"}, origin="tab-1")
-    await asyncio.wait_for(response({"type": "http"}, asgi.receive, asgi.send), 5)
+    await asyncio.wait_for(response({"type": "http"}, asgi.receive, asgi.send), _RESPONSE_HANG_GUARD_SECONDS)
 
     assert seen == [False]
     assert asgi.frames[-1]["type"] == "done"
@@ -861,7 +868,7 @@ async def test_a_folded_send_drops_its_kept_stop_without_stopping_the_turn_it_jo
     monkeypatch.setattr(chat_turn_stream, "relay_turn_frames", _relay)
     asgi = _Asgi()
     _connection, response = _stream(web_env, {"content": "and this too"}, origin="tab-1")
-    await asyncio.wait_for(response({"type": "http"}, asgi.receive, asgi.send), 5)
+    await asyncio.wait_for(response({"type": "http"}, asgi.receive, asgi.send), _RESPONSE_HANG_GUARD_SECONDS)
 
     # The turn it folded into is another's: the kept Stop does not stop it, and
     # with no turn of its own to wait for, it would stop the tab's next send.
@@ -987,7 +994,7 @@ async def test_a_send_folded_into_a_running_turn_relays_it_to_its_end(web_env, m
     monkeypatch.setattr(chat_turn_stream, "relay_turn_frames", _relay)
     asgi = _Asgi()
     _connection, response = _stream(web_env, {"content": "and this too"}, origin="tab-2")
-    await asyncio.wait_for(response({"type": "http"}, asgi.receive, asgi.send), 5)
+    await asyncio.wait_for(response({"type": "http"}, asgi.receive, asgi.send), _RESPONSE_HANG_GUARD_SECONDS)
 
     types = [(f["type"], f.get("content")) for f in asgi.frames]
     assert ("folded_into_active_turn", None) in types
@@ -1044,7 +1051,7 @@ async def test_a_session_that_ends_closes_the_stream_and_not_the_turn(web_env, m
 
     _patch_general_chat(monkeypatch, _run)
     _connection, response = _stream(web_env, {"content": "hello"})
-    await asyncio.wait_for(response({"type": "http"}, asgi.receive, asgi.send), 5)
+    await asyncio.wait_for(response({"type": "http"}, asgi.receive, asgi.send), _RESPONSE_HANG_GUARD_SECONDS)
 
     assert _assistant_answers(web_env) == ["stored anyway"]
     expired = [f for f in asgi.frames if f["type"] == "session_expired"]

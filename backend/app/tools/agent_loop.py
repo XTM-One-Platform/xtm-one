@@ -430,13 +430,20 @@ def _compute_context_budget(context_window: int) -> tuple[int, int]:
 
 
 def _executor_withheld(executor: object) -> dict[str, str]:
-    """The functions *executor* withholds from this turn (``CompositeToolExecutor.withhold``).
+    """The functions *executor* withholds from this turn, name -> reason.
 
-    Read off a scoped or bare composite alike; any other executor withholds
-    nothing.
+    Those it withholds (``CompositeToolExecutor.withhold``) and those a
+    sub-executor refuses by name (``CallableToolExecutor.refuse``: a write tool
+    of a read-only binding), so ``load_tools`` names a refused tool withheld with
+    its reason, never "unknown" (#3610); a ``withhold`` reason wins. Read off a
+    scoped or bare composite alike; any other executor withholds nothing.
     """
+    reasons = getattr(executor, "refusal_reasons", None)
+    merged = dict(reasons) if isinstance(reasons, Mapping) else {}
     withheld = getattr(executor, "withheld", None)
-    return dict(withheld) if isinstance(withheld, Mapping) else {}
+    if isinstance(withheld, Mapping):
+        merged.update(withheld)
+    return merged
 
 
 def _executor_withheld_integrations(executor: object) -> dict[str, str]:
@@ -744,16 +751,13 @@ def _resolve_effective_max_tokens(llm: BaseLLMProvider, model: str | None) -> in
     default model so per-model overrides / snapshot / family limits still
     apply to the effective model instead of falling straight through to the
     provider flat default. Mirrors the failover clamp
-    (:meth:`FailoverLLMProvider._resolve_max_tokens_limit`).
+    (:meth:`FailoverLLMProvider._resolve_max_tokens_limit`). The rule is
+    :func:`app.llm.model_limits.resolve_provider_answer_budget`, which an
+    evaluation's single model call asks with too.
     """
-    from app.llm.model_limits import resolve_effective_max_output_tokens
+    from app.llm.model_limits import resolve_provider_answer_budget
 
-    resolved_model = model or getattr(llm, "default_model", None)
-    return resolve_effective_max_output_tokens(
-        model=resolved_model,
-        overrides=getattr(llm, "max_output_tokens_overrides", None),
-        provider_default=getattr(llm, "max_output_tokens", None),
-    )
+    return resolve_provider_answer_budget(llm, model)
 
 
 # ---------------------------------------------------------------------------
@@ -3289,10 +3293,10 @@ def _end_aborted_generation(
     that returned settled it, so no call is counted twice. With nothing
     reported (a non-streamed call, a stream stopped before its provider's
     first usage event) the span closes with the error alone, as before -
-    unless the model declined (``ModelDeclinedError``): a decline is billed,
-    and the error carries what it consumed. A call a failover fallback was
-    serving is closed, and its usage recorded, under that fallback's model,
-    which the wrapper noted on the sink.
+    unless the model declined (``ModelDeclinedError``, or legs of an exhausted
+    failover): a decline is billed, and the error carries what it consumed. A
+    call a failover fallback was serving is closed, and its usage recorded,
+    under that fallback's model, which the wrapper noted on the sink.
     """
     served_model = getattr(usage_sink, "served_model", None)
     if not (isinstance(served_model, str) and served_model):
@@ -3300,6 +3304,16 @@ def _end_aborted_generation(
     usage = usage_sink.take() if usage_sink is not None else {}
     if not usage and isinstance(error, ModelDeclinedError):
         usage = dict(error.usage)
+    elif not usage:
+        from app.llm.router import AllProvidersFailedError
+
+        if isinstance(error, AllProvidersFailedError):  # its declined legs, unstreamed
+            usage = dict(error.declined_usage)
+    if served_model is None and (parts := _lf_usage_parts(usage)):
+        # Only declined legs, all one model's: closed under the model that consumed it.
+        models = {part_model for part_model, _ in parts}
+        if len(models) == 1:
+            served_model = models.pop()
     if gen_ctx is not None:
         close_kwargs: dict[str, Any] = {"usage": usage} if usage else {}
         if served_model:
@@ -4875,6 +4889,9 @@ UNFINISHED_STOP_REASONS: frozenset[str] = frozenset(
         # The answer is still off its output schema after the corrective
         # re-prompt (structured_output.SCHEMA_VIOLATION_STOP_REASON, #2765).
         "schema_violation",
+        # The JSON answer only parsed after a repair that dropped part of it
+        # (structured_output.OUTPUT_INVALID_STOP_REASON, #3376).
+        "output_invalid",
     }
 )
 
@@ -4921,6 +4938,21 @@ def _with_limit_stop(response: ChatResponse, limit_stop: str | None) -> ChatResp
     if limit_stop is not None and response.stop_reason in (None, "end_turn"):
         response.stop_reason = limit_stop
     return response
+
+
+def _forced_failure_stop(failure: str | None, wall_clock_deadline: float | None) -> str | None:
+    """The unfinished stop reason of a forced final answer whose model call never answered (#3379).
+
+    A synthesis that timed out or errored left the run with the timeout notice
+    and a digest, never a composed answer: it must not end on ``end_turn``. The
+    wall clock caps that call when the run has one, so its timeout is the
+    deadline; otherwise, and on an error, the model call never answered.
+    """
+    if failure is None:
+        return None
+    if failure == "timeout" and wall_clock_deadline is not None:
+        return DEADLINE_STOP_REASON
+    return "timeout"
 
 
 def _budget_exhausted_text(violation: BudgetViolation, digest: str | None) -> str:
@@ -19582,4 +19614,7 @@ async def run_agent_loop(
 
     _record_forced_usage(forced_response)
     forced_response.usage = accumulated_usage
-    return _with_limit_stop(forced_response, _limit_stop)
+    return _with_limit_stop(
+        forced_response,
+        _limit_stop or _forced_failure_stop(forced_call_failure, wall_clock_deadline),
+    )

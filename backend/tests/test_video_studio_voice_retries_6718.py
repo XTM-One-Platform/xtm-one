@@ -165,7 +165,12 @@ def test_f65_a_term_one_take_failed_on_is_named_beside_the_take_kept(pipeline, m
 
     monkeypatch.setattr(audio_qc, "check_audio", heard)
     monkeypatch.setattr(frame_freeze, "check_frames", watched)
-    plan = SimpleNamespace(narration_starts={"st-demo": 0.5}, document={"scenes": [{"id": "st-demo", "start": 0.0}]})
+    plan = SimpleNamespace(
+        narration_starts={"st-demo": 0.5},
+        step_windows={},
+        narration_cues={},
+        document={"scenes": [{"id": "st-demo", "start": 0.0}]},
+    )
     checks = asyncio.run(
         render.check_render(
             final_path=str(tmp_path / "render.mp4"),

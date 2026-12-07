@@ -147,7 +147,7 @@ async def test_the_probe_follows_the_manage_rule_and_offers_the_choices(monkeypa
                 str(target.id), body or SupabaseProbeRequest(), user=user, db=session
             )
 
-        for user in (owner, admin, editor):
+        for user in (owner, editor):
             response = await _probe(user)
             payload = response.model_dump(by_alias=True)
             assert [project["ref"] for project in payload["projects"]] == [_REF]
@@ -164,9 +164,11 @@ async def test_the_probe_follows_the_manage_rule_and_offers_the_choices(monkeypa
         assert fakes.logins[-1] == ("agent_reader", "stored-password", _REF)
 
         # A read-only grantee sees the integration, not its database: 403. A
-        # stranger does not see it at all, nor is another provider probed: 404.
+        # stranger, or an admin it is not shared with, does not see it at all,
+        # nor is another provider probed: 404.
         assert await _status(_probe(reader)) == 403
         assert await _status(_probe(stranger)) == 404
+        assert await _status(_probe(admin)) == 404
         assert await _status(_probe(owner, target=other)) == 404
         logins = len(fakes.logins)
 

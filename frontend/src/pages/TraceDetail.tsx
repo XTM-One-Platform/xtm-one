@@ -34,7 +34,8 @@ import {
 import { BACKEND_FETCH_LIMIT } from "@/lib/constants";
 import { isTraceScopeId } from "@/lib/trace-links";
 import RouteNotFound from "@/pages/RouteNotFound";
-import { exactCompactCost, formatCompactCost, formatShortDateTime } from "@/lib/utils";
+import { exactCompactCost, formatCompactCost } from "@/lib/utils";
+import { UserTime } from "@/components/ui/user-time";
 import { exactCount, formatCount } from "@/lib/number-format";
 import { useFormatter } from "@/i18n";
 
@@ -192,8 +193,14 @@ export default function TraceDetail() {
               {t_i18n("{count, plural, one {# platform action} other {# platform actions}}", { count: quotaActionsConsumed })}
             </Badge>
           ) : null}
-          <Badge variant="outline">{t_i18n("Started: {date}", { date: formatShortDateTime(trace.started_at) })}</Badge>
-          {trace.ended_at ? <Badge variant="outline">{t_i18n("Ended: {date}", { date: formatShortDateTime(trace.ended_at) })}</Badge> : null}
+          <Badge variant="outline">
+            {intl.formatMessage({ id: "Started: {date}", defaultMessage: "Started: {date}" }, { date: <UserTime value={trace.started_at} testId="trace-started-at" /> })}
+          </Badge>
+          {trace.ended_at ? (
+            <Badge variant="outline">
+              {intl.formatMessage({ id: "Ended: {date}", defaultMessage: "Ended: {date}" }, { date: <UserTime value={trace.ended_at} testId="trace-ended-at" /> })}
+            </Badge>
+          ) : null}
         </div>
 
         {activeSessionId ? (

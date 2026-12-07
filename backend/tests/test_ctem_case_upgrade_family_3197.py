@@ -10,6 +10,7 @@ keeps the earliest SLA.
 
 from __future__ import annotations
 
+import contextlib
 import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -70,6 +71,10 @@ class _Session:
 
     async def flush(self) -> None:
         return None
+
+    def begin_nested(self) -> contextlib.AbstractAsyncContextManager[None]:
+        """A savepoint that keeps nothing apart: the fake has no transaction."""
+        return contextlib.nullcontext()
 
     async def execute(self, _statement: object, *_a: object, **_k: object) -> SimpleNamespace:
         cases = list(self.cases)

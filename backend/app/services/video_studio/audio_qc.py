@@ -80,9 +80,13 @@ Three checks, in code (invariant 16), each finding with its time in the MP4:
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import io
+import json
 import logging
 import math
+import os
 import re
 import wave
 from collections import Counter
@@ -387,6 +391,97 @@ async def transcribe_window(
         words = [HeardWord(t, start + i * step, start + (i + 1) * step) for i, t in enumerate(text)]
     language = getattr(result, "language", None) or None
     return HeardWindow(narration.scene_id, start, end, language, _segments(result, words, start), getattr(result, "model", None))
+
+
+#: The wall-clock seconds the copy of the audio check's place beside the render may take: a slow store costs that copy.
+HEARD_PLACE_STORE_SECONDS = 30.0
+#: Bump when what a kept window holds or how it is keyed changes: older places are then never read.
+HEARD_PLACE_VERSION = 1
+
+
+def window_key(
+    samples: np.ndarray, narration: Narration, window: tuple[float, float], model: str | None, rate: int = ANALYSIS_RATE
+) -> str:
+    """What one transcribed window is kept under (:class:`HeardPlace`): the very sound sent (*narration* alone in
+    *window* of *samples*), where it sits and the model that hears it. The same sound heard by the same model is the
+    same transcript, whatever attempt or worker sends it (#3452)."""
+    digest = hashlib.sha256()
+    digest.update(
+        json.dumps(
+            [HEARD_PLACE_VERSION, narration.scene_id, round(window[0], 4), round(window[1], 4), model, rate]
+        ).encode("utf-8")
+    )
+    digest.update(np.ascontiguousarray(_alone(samples, narration, window, rate), dtype=np.float32).tobytes())
+    return digest.hexdigest()
+
+
+def _window_record(heard: HeardWindow) -> dict[str, Any]:
+    return {
+        "scene_id": heard.scene_id,
+        "start": heard.start,
+        "end": heard.end,
+        "language": heard.language,
+        "model": heard.model,
+        "segments": [[text, [[w.text, w.start, w.end] for w in words]] for text, words in heard.segments],
+    }
+
+
+def _window_of(record: dict[str, Any]) -> HeardWindow:
+    return HeardWindow(
+        str(record["scene_id"]),
+        float(record["start"]),
+        float(record["end"]),
+        record.get("language") or None,
+        tuple(
+            (str(text), tuple(HeardWord(str(w), float(s), float(e)) for w, s, e in words))
+            for text, words in record["segments"]
+        ),
+        record.get("model") or None,
+    )
+
+
+@dataclass(frozen=True)
+class HeardPlace:
+    """Where the audio check keeps each window it transcribed (#3452), like the duplicate logo pass's place: a
+    relaunch reads back every window whose sound is the same (:func:`window_key`) and transcribes only the rest.
+    *stored* is called with :attr:`path` after each narration heard: the render keeps it beside itself, so an attempt
+    on another worker - a deploy replaced this one and its disk - goes on from there too. Best effort."""
+
+    path: Path
+    stored: Callable[[Path], Awaitable[None]] | None = None
+
+    def load(self) -> dict[str, HeardWindow]:
+        """``window key -> window`` kept (:meth:`save`); none for none, another version's or unreadable."""
+        try:
+            kept = json.loads(self.path.read_text(encoding="utf-8"))
+            if not isinstance(kept, dict) or kept.get("version") != HEARD_PLACE_VERSION:
+                return {}
+            return {str(key): _window_of(record) for key, record in (kept.get("windows") or {}).items()}
+        except (OSError, ValueError, KeyError, TypeError):
+            return {}
+
+    def save(self, windows: Mapping[str, HeardWindow]) -> bool:
+        """Write *windows* whole, then over the last place: a process stopped mid-write leaves the place before."""
+        partial = self.path.with_name(self.path.name + ".part")
+        try:
+            record = {"version": HEARD_PLACE_VERSION, "windows": {key: _window_record(w) for key, w in windows.items()}}
+            partial.write_text(json.dumps(record), encoding="utf-8")
+            os.replace(partial, self.path)
+            return True
+        except (OSError, TypeError, ValueError) as exc:
+            logger.warning("Audio check: its place not kept in %s: %s", self.path, exc)
+            return False
+
+    async def store(self) -> None:
+        """Hand the place just kept to :attr:`stored`, bounded: a slow or failing store costs that copy only."""
+        if self.stored is None or not self.path.is_file():
+            return
+        try:
+            await asyncio.wait_for(self.stored(self.path), HEARD_PLACE_STORE_SECONDS)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # best effort: the next narration stores it again
+            logger.info("Audio check: its place not stored beside the render: %s", format_exception_message(exc))
 
 
 @dataclass(frozen=True)
@@ -1086,6 +1181,37 @@ def with_attempts(section: dict, takes: Sequence[tuple[str, Sequence[dict]]]) ->
 # ── The check ─────────────────────────────────────────────────────────────
 
 
+def mid_sentence_pauses(
+    heard: Mapping[str, Sequence[Any]],
+    narrations: Sequence[Narration],
+    voiced: Sequence[tuple[float, float]] | None = None,
+) -> list[Finding]:
+    """A failing ``mid_sentence_pause`` for each silence the voice made inside a sentence of its narration, past its
+    limit (``pause_check.heard_pauses``): *heard* are each narration's words with their times, the MP4's seconds
+    (#3503); *voiced* the voice stem's voiced runs on the same clock, where each silence is measured (the word times
+    of a speech-to-text overstate it, #3524)."""
+    from app.services.video_studio import pause_check
+
+    findings: list[Finding] = []
+    for narration in narrations:
+        for pause in pause_check.heard_pauses(
+            narration.scene_id, narration.text, heard.get(narration.scene_id, ()), voiced
+        ):
+            findings.append(
+                Finding(
+                    pause_check.KIND,
+                    pause.at,
+                    pause.at + pause.seconds,
+                    narration.scene_id,
+                    pause.message(f"heard at {clock(pause.at)}"),
+                    FAIL,
+                    pause.as_dict(),
+                    fix=pause_check.FIX,
+                )
+            )
+    return findings
+
+
 @dataclass
 class AudioCheck:
     status: str
@@ -1132,6 +1258,7 @@ async def check_audio(
     known: Mapping[str, HeardTake] | None = None,
     own: Mapping[str, OwnCheck] | None = None,
     heard: Callable[[int, int], Awaitable[None]] | None = None,
+    place: HeardPlace | None = None,
 ) -> AudioCheck:
     """The rendered sound heard back: the final AAC demuxed and decoded, the voice stem transcribed.
 
@@ -1150,6 +1277,10 @@ async def check_audio(
     *heard* ``(narrations heard, narrations)`` is told before the first
     window is transcribed and after each narration: the render's
     progress through its check. What it raises stops the check.
+    *place* (:class:`HeardPlace`): each window transcribed is kept there after
+    its narration, and a window whose sound an attempt before heard already is
+    read back, never sent again: a relaunch in the check loses one narration
+    at most (#3452).
     """
     from app.services.video_studio import encoder, pronunciation_check
     from app.services.video_studio.speech_timing import voiced_runs
@@ -1218,9 +1349,18 @@ async def check_audio(
 
         transcribed: list[HeardWindow] = []
         failed: Exception | None = None
+        model = getattr(transcriber, "model", None)
+        kept_windows = await asyncio.to_thread(place.load) if place is not None else {}
+        taken_back = 0
         await tell(len(settled))
         for index, narration in enumerate(pending):
+            fresh = False
             for window in windows[narration.scene_id]:
+                key = window_key(heard_voice, narration, window, model) if place is not None else ""
+                if key in kept_windows:
+                    transcribed.append(kept_windows[key])
+                    taken_back += 1
+                    continue
                 try:
                     got = await transcribe_window(transcriber, heard_voice, narration, window)
                 except Exception as exc:  # the speech-to-text failing is not the render failing
@@ -1228,8 +1368,13 @@ async def check_audio(
                     break
                 if got is not None:
                     transcribed.append(got)
+                    if place is not None:
+                        kept_windows[key] = got
+                        fresh = True
             if failed is not None:
                 break
+            if fresh and place is not None and await asyncio.to_thread(place.save, kept_windows):
+                await place.store()
             await tell(len(settled) + index + 1)
         if failed is not None:
             check.notes.append(f"The voice-over could not be transcribed ({format_exception_message(failed)[:200]}).")
@@ -1254,6 +1399,7 @@ async def check_audio(
             check.findings.extend(brand)
             every_word = sorted((w for words in kept.heard.values() for w in words), key=lambda w: (w.start, w.end))
             check.findings.extend(repeated_sentences(timed_tokens(every_word), narrations))
+            check.findings.extend(mid_sentence_pauses(kept.heard, narrations, voiced))
             facts: dict[str, Any] = {}
             if kept.hallucinated:
                 facts["hallucinated"] = {
@@ -1280,6 +1426,8 @@ async def check_audio(
                     # and the narrations heard already whose take the voice no longer plays as it was heard.
                     "reused_transcripts": len(reused),
                     "transcribed_parts": len(transcribed),
+                    # The windows an attempt before transcribed, read back from the check's place (#3452).
+                    **({"taken_back_parts": taken_back} if taken_back else {}),
                     **({"changed_since_heard": changed} if changed else {}),
                     # What was heard and never graded: written where nobody speaks, outside every narration's span.
                     **facts,

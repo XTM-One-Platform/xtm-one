@@ -146,11 +146,13 @@ _READ_ONLY_TRACES = frozenset(
 # ``get_user_default_agents`` reads each person's own default chat agent.
 # ``list_oauth_defaults`` reads which providers have an admin OAuth default
 # (booleans, never a value); its upsert and delete siblings stay gated.
+# ``get_platform_storage_report`` lists the object store and counts it (#3405).
 _READ_ONLY_PLATFORM_INSIGHTS = frozenset(
     {
         "get_platform_ai_settings",
         "get_platform_overview",
         "get_platform_release_history",
+        "get_platform_storage_report",
         "get_user_default_agents",
         "list_oauth_defaults",
         "list_platform_sessions",

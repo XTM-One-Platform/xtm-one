@@ -5145,6 +5145,14 @@ async def receive_assignment_webhook(
                     integration_id=str(integration_id),
                     verified=_signed_with_webhook_secret(integration.extra_config_enc),
                 )
+                # #3509: a created asset's hostname, MACs and external reference, so it matches
+                # the inventory row another source holds before the next OpenAEV asset sync.
+                await ctem_openaev_events.stamp_asset_facts(
+                    event_key,
+                    payload,
+                    integration_id=str(integration_id),
+                    verified=_signed_with_webhook_secret(integration.extra_config_enc),
+                )
             # A change in exposure the CTEM loop listens to (#826): a provisioned
             # OpenCTI trigger delivers here; the signal is recorded once per object,
             # from a delivery verified against a configured webhook secret only.

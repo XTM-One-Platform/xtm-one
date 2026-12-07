@@ -1248,7 +1248,13 @@ async def build_image_generation_tool(
         if not is_fallback_failure(failure):
             return None
         async with _own_session() as fb_db:
-            found = await resolve_fallback(fb_db, IMAGE, user_id=user_id, failed_model=img_model)
+            found = await resolve_fallback(
+                fb_db,
+                IMAGE,
+                user_id=user_id,
+                failed_model=img_model,
+                failed_provider_id=getattr(img_provider, "provider_config_id", None),
+            )
         if found is None:
             return None
         _choice, (fb_provider, fb_model) = found

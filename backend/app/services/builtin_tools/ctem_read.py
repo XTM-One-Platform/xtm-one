@@ -171,6 +171,9 @@ def build_case_read(*, user_id: str, agent_id: str) -> tuple[ToolDefinition, Any
                         db, case_id, wanted, primary.id
                     )
                 case, rows, events = found
+                if getattr(case, "demo", False) and not getattr(user, "is_admin", False):
+                    # A demo copy (#3475) is read by administrators alone, as the case tools and the API.
+                    return f"No case {case_id}."
                 # This case's members only (#2092): never a whole view build on the call during a drain.
                 members = [f"{r.source}:{r.external_id}" for r in rows]
                 view = await view_of.viewer_view(db, str(scope), vertical, members=members)

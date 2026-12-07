@@ -104,6 +104,10 @@ When `Publish` is on, the agent gets Teams tools: send a message or an adaptive 
 
 Chat and group chat messaging is not governed by channel whitelists — those cover teams and channels. Long answers are split automatically, and images are delivered as separate cards because Teams rejects an activity carrying both text and attachments.
 
+The bot's text messages are sent in the Bot Framework extended Markdown mode (`extendedmarkdown`), so Teams shows headings, tables and code blocks as the agent wrote them. A message holding two or more `$` signs or HTML outside code is sent in the default Markdown mode instead, because the extended mode reads `$...$` as a formula and does not render HTML; there, headings show as bold lines and tables as bullet lists. In both, an image stays in the text only when it comes from the media host of an integration and is not already shown in its own card; any other image appears as its description or as a link.
+
+That covers the bot's replies. In a message posted as a Microsoft account (a Teams message tool of the Microsoft integration, or an agent account's reply), an image from the media host of an integration, such as a GIPHY GIF, is shown in an Adaptive Card below the text, at most four per message; any other image appears as its description only, and its address is not sent. For a GIF with its title, attribution and link, see the [GIF card](../../usage/resources/integrations.md#gif-card-for-teams).
+
 ## Pasted XTM One links
 
 A link to an assignment run (`<your XTM One address>/operations/executions/<id>`) pasted in a Teams chat or channel turns into a card. The manifest declares it in `composeExtensions` with a `link` message handler whose `domains` is your XTM One host, the same host as `validDomains`; the `Setup Guide` template includes it.

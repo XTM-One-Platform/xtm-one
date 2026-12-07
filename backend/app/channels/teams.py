@@ -85,7 +85,7 @@ from app.services.integration_notification_auth import (
     log_rate_limited,
     verification_required,
 )
-from app.services.teams_format import markdown_to_teams_text
+from app.services.teams_format import teams_bot_text_fields
 from app.services.vault import reveal_field, reveal_json_field
 
 logger = logging.getLogger(__name__)
@@ -192,12 +192,14 @@ class TeamsChannel(BaseChannel):
         """
         activities: list[dict[str, Any]] = []
 
-        activities.extend(self._build_card_or_text_activities(message))
+        images = message.metadata.get("embedded_images", [])
+        card_urls = {image["public_url"] for image in images}
+        activities.extend(self._build_card_or_text_activities(message, card_urls))
 
         # Deliver embedded images as standalone hero-card activities so
         # Teams renders them natively — never combined with a text activity
         # (see the multiple-skype-activities constraint above).
-        for img_info in message.metadata.get("embedded_images", []):
+        for img_info in images:
             img_activity: dict[str, Any] = {
                 "type": "message",
                 "attachments": [
@@ -219,7 +221,7 @@ class TeamsChannel(BaseChannel):
         return activities
 
     def _build_card_or_text_activities(
-        self, message: OutboundMessage
+        self, message: OutboundMessage, card_urls: set[str]
     ) -> list[dict[str, Any]]:
         """Build the main body activities (Adaptive Card or chunked text)."""
         activity: dict[str, Any] = {"type": "message"}
@@ -268,7 +270,7 @@ class TeamsChannel(BaseChannel):
             if card_markdown:
                 # Display-only card downgraded to Markdown text — falls
                 # through to the chunked-text path below.
-                return self._text_activities(card_markdown)
+                return self._text_activities(card_markdown, card_urls)
 
             activity["attachments"] = [
                 {
@@ -290,25 +292,24 @@ class TeamsChannel(BaseChannel):
 
         if not message.text:
             return []
-        return self._text_activities(message.text)
+        return self._text_activities(message.text, card_urls)
 
-    def _text_activities(self, text: str) -> list[dict[str, Any]]:
+    def _text_activities(self, text: str, card_urls: set[str]) -> list[dict[str, Any]]:
         """Build one or more text activities from *text*, chunked to the cap.
 
         Teams rejects activities above ~28k characters with HTTP 400, so a
         long agent reply is split into multiple messages (code-fence-aware,
-        prefers paragraph boundaries).  Bot Framework renders ``text`` as
-        Markdown but not headings or tables, so each chunk is normalized via
-        :func:`markdown_to_teams_text` (headings downgrade to bold, GFM
-        tables become record lines).
+        prefers paragraph boundaries).  Each chunk gets its text and
+        ``textFormat`` from :func:`teams_bot_text_fields`; an image of
+        *card_urls* is left to its card, and a chunk that held nothing else
+        sends no activity.
         """
         activities: list[dict[str, Any]] = []
         for chunk in chunk_message(text, max_chars=CHANNEL_MAX_CHARS["teams"]):
-            activity: dict[str, Any] = {
-                "type": "message",
-                "text": markdown_to_teams_text(chunk),
-                "textFormat": "markdown",
-            }
+            fields = teams_bot_text_fields(chunk, card_urls=card_urls)
+            if not fields["text"]:
+                continue
+            activity: dict[str, Any] = {"type": "message", **fields}
             if self.bot_id:
                 activity["from"] = {"id": self.bot_id}
             activities.append(activity)

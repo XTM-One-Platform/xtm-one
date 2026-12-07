@@ -90,7 +90,7 @@ import httpcore
 import httpx
 
 from app.core.destination_policy import IPAddress, forbidden_address_reason
-from app.core.egress import current_route
+from app.core.egress import current_route, host_proxy, host_proxy_mounts
 from app.core.pinned_request import pinned_client, resolve_pinned_address, send_pinned
 from app.core.pinned_transport import PolicyRefusal
 from app.core.utils import format_exception_message
@@ -700,6 +700,15 @@ def validate_outbound_url(url: str, *, allow_private: bool = False) -> str:
             raise ValueError("URL must not carry credentials")
         return urlunparse((scheme, parsed.netloc, parsed.path, parsed.params, parsed.query, parsed.fragment))
 
+    if allow_private and host_proxy(hostname) is not None:
+        # A host the operator sends through its own proxy (OUTBOUND_HOST_PROXIES):
+        # the proxy resolves and connects, so its name may be in no DNS the
+        # platform sees. Only under the operator-network policy: the public-only
+        # callers (web_fetch, the browser) connect by themselves, never through it.
+        if parsed.username is not None or parsed.password is not None:
+            raise ValueError("URL must not carry credentials")
+        return urlunparse((scheme, parsed.netloc, parsed.path, parsed.params, parsed.query, parsed.fragment))
+
     if not allow_private:
         # The same resolution and policy `fetch_and_extract` pins its
         # requests to. A caller that connects by name afterwards (the
@@ -943,6 +952,9 @@ def guarded_client_options(
     ranges admitted; loopback, link-local and metadata still refused) even
     when *allow_private* is False. The caller's own *event_hooks* go in the
     returned ``event_hooks``, ahead of the check above.
+
+    The hosts of ``OUTBOUND_HOST_PROXIES`` go through their own proxy, with
+    *verify* too (:func:`app.core.egress.host_proxy_mounts`).
     """
     private_origins = tuple(private_origins)
     transport = guarded_transport(
@@ -950,12 +962,13 @@ def guarded_client_options(
     )
     options: dict[str, object] = {"transport": transport}
     hooks = {name: list(callbacks) for name, callbacks in (event_hooks or {}).items()}
+    mounts: dict[str, httpx.AsyncBaseTransport | None] = {}
     proxies = _environment_proxies()
     if proxies:
         # A client given a transport ignores the environment's proxies: they
         # are mounted here, and the patterns NO_PROXY exempts (``None``) fall
         # back to the pinned transport.
-        options["mounts"] = {
+        mounts = {
             pattern: None
             if proxy is None
             else httpx.AsyncHTTPTransport(proxy=proxy, verify=verify, limits=limits or httpx.Limits())
@@ -964,6 +977,9 @@ def guarded_client_options(
         hooks.setdefault("request", []).append(
             _destination_check(allow_private=allow_private, private_origins=private_origins)
         )
+    mounts.update(host_proxy_mounts(verify=verify, limits=limits))
+    if mounts:
+        options["mounts"] = mounts
     if hooks:
         options["event_hooks"] = hooks
     return options

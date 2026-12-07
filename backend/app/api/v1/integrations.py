@@ -50,8 +50,11 @@ import app.integrations.providers.lmstudio
 import app.integrations.providers.nova
 import app.integrations.providers.oauth_a2a
 import app.integrations.providers.openapi
+import app.services.abliteration_llm_provider
 import app.services.lmstudio_llm_provider
-import app.services.openrouter_llm_provider  # noqa: F401
+import app.services.meragpt_llm_provider
+import app.services.openrouter_llm_provider
+import app.services.ovhcloud_ai_endpoints_llm_provider  # noqa: F401
 from app.api.deps import (
     AfterCommit,
     get_current_user,
@@ -905,6 +908,7 @@ async def list_provider_catalog(
 
     # Build tool metadata from provider tool builders
     provider_tools = build_provider_tools()
+    from app.services.dashboard_integration_packs import shipped_summary
 
     custom_rows = await _load_custom_catalog_rows(db)
     custom_disabled: set[str] = {
@@ -1013,6 +1017,7 @@ async def list_provider_catalog(
                 extra_field_inputs=val.get("extra_field_inputs"),
                 description=val.get("description"),
                 logo=val.get("logo"),
+                shipped_dashboard=shipped_summary(key),
                 integration_types=val.get("integration_types", []),
                 available_events=[
                     ProviderEvent(**e) for e in val.get("available_events", [])

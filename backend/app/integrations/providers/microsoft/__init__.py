@@ -29,7 +29,7 @@ SharePoint and To Do for the signed-in user. Split by domain (mirrors the
 * ``tasks``          - Microsoft To Do.
 * ``teams_channels`` - teams, channels, channel messages and members.
 * ``teams_chats``    - chats and chat messages.
-* ``teams_chat_members`` - the members of an existing chat: list, add, remove.
+* ``teams_chat_members`` - an existing chat: its members (list, add, remove) and its topic.
  * ``teams_members``  - the members of a team or a private / shared channel: add, remove.
 * ``meetings``       - online meetings, attendance, recordings, AI insights.
 * ``transcripts``    - meeting transcripts, and the transcripts embedded in

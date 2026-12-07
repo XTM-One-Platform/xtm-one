@@ -549,6 +549,8 @@ def browser_options(options: dict | None) -> dict:
         "color_scheme": opts.get("color_scheme") if opts.get("color_scheme") in ("light", "dark") else None,
         "locale": str(opts.get("locale") or "en-US")[:20],
         "timezone": str(opts.get("timezone") or "UTC")[:60],
+        # The application's warning and error notices hidden in every take (``video_studio.app_notices``, #3390).
+        "hide_app_notices": "true" if str(opts.get("hide_app_notices") or "").lower() in ("true", "1") else "",
     }
 
 

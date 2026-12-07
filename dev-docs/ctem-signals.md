@@ -90,17 +90,25 @@ first time (no test evidence yet)" (`ctem_control_measurement.is_never_measured`
 
 First measurements are rolled up (#3202): a `never_measured` signal does not
 open a case of its own. It keys on its group (`ctem_case_loop.first_measurement_fix`,
-key `restore_control:first_measurement/<group>`), the group being the first
-primary asset its scope reaches, else the OpenCRQ risk scenario its evidence
-names, else its scope's first risk scenario, else `unscoped`. One case per group,
+key `restore_control:first_measurement/<group>`), the group being the OpenCRQ
+risk scenario its evidence names, else its scope's first risk scenario, else the
+first primary asset its scope reaches that is not the asset itself, else
+`unscoped`. The scenario comes first: a supporting asset registered as its own
+primary asset (a repository, a CI workflow) otherwise made a group of one, and a
+resync still opened one case per asset. One case per group,
 titled "Measure N assets of <group> for the first time (no test evidence yet)";
 each asset is a signal member, and a joining signal adds an asset and moves N.
 The evidence health pass closes the member of an asset OpenCRQ now reads in any
 state but `never_measured` (`close_first_measured`; an asset the pass did not
 read stays open); the last member closed resolves the case on a passing
 `first_measurement` validation reference, otherwise N is recounted. The sweep
-folds the per-asset first-measurement cases opened before the roll-up into their
-group's case (`merge_first_measurement_cases`, a system `merge` event, idempotent).
+folds the per-asset first-measurement cases opened before the roll-up, and the
+roll-ups keyed on another group than the one their signals name today while still
+`new` with no ticket, into their group's case (`merge_first_measurement_cases`, a
+system `merge` event, idempotent; a case a person triaged is kept). Administrators
+run the same fold at once with `POST /api/v1/ctem-cases/first-measurements/repair`
+(`{"dry_run": true}` by default answers `before`, `merged` and `after` and writes
+nothing).
 `expired` and `attested_only` keep one case per asset (`restore_control:asset/<asset>`).
 
 A caller may name another lens than the default (a `has` relationship is the
@@ -127,14 +135,23 @@ validation of kind `rescan` (`ctem_case_loop.close_signal_members`).
 
 An asset the inventory retires closes its cases too
 (ctem-autoresolve-archived-asset, `ctem_case_asset_retire.close_retired_asset_cases`,
-run by the scheduled case sweep): a signal member whose `asset` subject names
-inventory records that are all `inactive` (an archived repository, a retired
-host), or a record of that name the change log shows deleted, is closed with the
-evidence `asset archived` or `asset removed`. A case whose every open member is
-such a signal resolves `not_exposed` with that evidence, raises
-`ctem_case.resolved` and cancels its open `ctem:<gate>:<case id>` decision items.
-A subject the inventory never held (an outside-lens hostname) is never retired,
-and a case with a source issue or one live asset left keeps its state.
+run by the scheduled case sweep), on a lifecycle fact only (#3802): a signal
+member whose `asset` subject names inventory records that all carry a lifecycle
+tag (`archived`, `retired`, `decommissioned`: an archived repository), with no
+record of the same canonical asset alive in another source, or a record of that
+name the change log shows deleted, is closed with the evidence `asset archived`
+or `asset removed`. A source's activity status (`inactive`, `stale`,
+`agentless`: OpenAEV's `asset_status`, agent not seen) never retires an asset:
+for a blind spot that inactivity is the finding. A case whose every open member
+is such a signal resolves `not_exposed` with that evidence, the record id, source
+and status read named in its history, raises `ctem_case.resolved` and cancels its
+open `ctem:<gate>:<case id>` decision items, unless an open gate of the case
+waits for a person at the owning fleet's autonomy level (`full_gates`): then the
+close is proposed once as a case note and the person decides. A subject the
+inventory never held (an outside-lens hostname) is never retired, and a case
+with a source issue or one live asset left keeps its state. The same pass first
+reopens a case it closed `asset archived` under the earlier activity-status rule
+when its records carry no lifecycle fact (`reopen_misretired_cases`).
 
 A GitHub Dependabot alert (#1331, slice 2 of the code repository sources) is
 a path 3 signal keyed `<repository id>:<alert number>` (alert numbers restart
@@ -146,6 +163,17 @@ a first patched version the case is an upgrade in that repository, keyed
 `upgrade:<repository>/<package>@<version>` and titled "Upgrade <package> to
 <version> in <repository>". `fixed`, `dismissed` and `auto_dismissed` close its
 members as Aikido's `issue.closed` does. Read-only: nothing is written to GitHub.
+The signal's reference is the package; its label reads `<advisory>: <package> in
+<repository>` (the CVE id, else the GHSA id, else no prefix; the repository by its
+name), so alerts on one package read one row each (`dependabot_signal_name`,
+#3530). The label is a display name: the evidence carries `display_label: true`
+and the scope gate (`ctem_scope_gate.signal_cve_ids`) reads no CVE id out of such a
+label, so the gate's inputs are those of the package-named signal. The signals
+recorded under the package alone are renamed by an administrator's one-off
+`POST /api/v1/ctem-signals/dependabot/rename` (`dry_run` true by default answers
+the count and a sample): only the label and that flag change, a signal whose label
+moved since it was read is left to its newer name, a second run renames nothing,
+nothing runs it at startup.
 
 A GitLab dependency vulnerability (#1331, slice 3) comes with the GitLab asset
 source, not from a webhook: the project's dependency list
@@ -404,7 +432,10 @@ user or a listener recorded under the same (guessable) key; it gets its own
 row, and the reconcile step merges what several recorders saw. A sighting of
 a known key by the same recorder moves `last_seen_at` to the later of the stored value and its own time, adds
 one to `seen_count`, merges its evidence into the stored one (#2543,
-`merge_evidence`, the stored row read under a row lock) and keeps its label;
+`merge_evidence`, the stored row read under a row lock) and takes the
+sighting's label when it carries one (`subject_label` is the incoming label, the
+stored one only when the sighting has none), so a label a source corrected
+reaches the row on its next sighting (#3217; a case title is never rewritten);
 recorder, state, decision and case stay as the first sighting and the next
 steps left them. The merge takes the latest sighting's facts, except that the
 PIR matches (`pir`) are merged by PIR id with the highest `score_at_delivery`
@@ -588,6 +619,8 @@ once (`adopted_from`).
 ## 4quater. The inventory evaluation of path 6 (#2642)
 
 `services/ctem_inventory_staleness.py` evaluates the inventory records of the primary organization as they stand: a record whose `last_seen_at` is older than `attack_surface.stale_after_days` (14 by default) is `unseen`, a record whose `sync_id` names a sync that no longer exists is `orphaned`. A record of a sync whose last run failed or that paused itself is withheld and counted (`withheld_sync_failed`): its age is the sync's failure. Each finding is recorded through `record_signal` (source `xtm_one:pass`, dedupe `stale_asset:xtm_one:<detail>:<record id>`). It runs daily on the autonomous tick (Redis slot `ctem:inventory-staleness:pass`) and once in the resync step of a purge (`resync_passes`); the source is always on and can be taken off the path like any other.
+
+On the background loop the evaluation honours the pass deadline (#3578): records are handled in batches of 100, each batch's findings recorded, committed and published, then a keyset cursor is kept (`ctem:inventory-staleness:cursor`: organization, the run's `at`, last record id, counts so far, the inputs it was judged on: `stale_after_days`, the ids of every sync and the ids of the failed syncs; 2 days). A cursor whose inputs differ from the current ones is dropped and the run starts again from the first record, so one run never mixes two thresholds, and a sync deleted with its rows left (which turns them into orphans) restarts the run too. A run that reaches the deadline stops between two batches, answers `complete: false, deferred: true` and gives the daily slot back, so the next cycle resumes from the cursor with the same `at` and counts (`resumed` counts the cycles). The slot is kept, the cursor cleared and the outcome kept only once the cursor reaches the end. A run that fails or is cancelled past its budget (`asyncio.CancelledError`) also gives the slot back. The purge resync and `run_ctem_pass` pass no deadline: they evaluate the whole inventory from the first record.
 
 The last outcome is kept (`ctem:inventory-staleness:last`, 30 days). `GET /ctem-signals/paths` answers, on every path that is on with no signal in 30 days, `silent_reason` `{code, detail, evaluation?}`: `never_evaluated`, `no_asset_past_threshold`, `upstream_sync_failed` or `inventory_truncated` (the inventory holds more records than one evaluation reads, 100,000 in pages of 5,000 keyed on the record id; the outcome counts them as `truncated`) for path 6, `listener_never_fired` for a path no source ever fed.
 
@@ -890,7 +923,12 @@ order:
      `GET /api/findings/{id}` read with the owner's credential,
      `ctem_openaev_events.stamp_finding_facts`; a CVE value is named once in the
      label; `finding_value` is carried and stored for a host, IP or URL type only:
-     a `credentials` value is the secret, never stored nor named in the label); skipped with its reason when that source is
+     a `credentials` value is the secret, never stored nor named in the label; #3509:
+     a live `asset_created` delivery (path 7) gets the asset's `asset_name`, `asset_hostname`,
+     `asset_mac_addresses` and `asset_external_reference` from one `GET /api/endpoints/{id}`
+     read (else `/api/assets/{id}`), `ctem_openaev_events.stamp_asset_facts`, which
+     `_openaev_signal` carries as `assets` / `hostnames` / `macs` / `external_references`
+     evidence, never the IPs); skipped with its reason when that source is
      off on path 5, a refused read is one error line naming the integration and
      "the purge starter's credential" (#3157) and the other routes go on; like
      the GitHub and Aikido routes it reads as the administrator who started the
@@ -1028,6 +1066,29 @@ stopped stays readable in `resumes` (`error`, `cancelled` for a restart,
 `interrupted`, `not_reached`, the routes run). A resume cut again ends `failed`
 with the union of the finished routes in `counts.paths`, so it resumes again on
 what is left.
+
+**Resync chosen routes, no purge (#3217).** After a fix to how a route's
+deliveries are parsed or decided ships, the signals already recorded keep their
+old evidence and decision until they are seen again. `POST
+/api/v1/ctem-signals/resync` `{routes, sources?, confirm}` (administrators; the
+tool `resume_ctem_signal_resync` with `routes` instead of `job_id`,
+`always_ask`) replays those routes now and deletes nothing: the word `RESYNC`
+(422), `routes` one or more `ROUTE_KEYS` entries (422 on an unknown one),
+`sources` `{route: {window, unit}}` for a chosen route only, as the purge dialog
+(`ctem_signal_purge.routes_plan`: every other route and pass is in `skip`).
+`start_routes_resync` takes the job lock (409 `BUSY_DETAIL` while a purge or a
+resync runs, and a purge is refused while it runs) and runs `run_routes_resync`
+in the background as a job with `kind` `resync` and `routes`, read by `GET
+/purge` as any job: steps `pause` and `purge` `skipped`, no held signal raised
+again, intake live, the heartbeat as in a purge, the refused signals replayed
+at the end. Each replayed entity is a sighting of its known signal (same dedupe
+key, no new row): evidence merged, label refreshed, and a `to_validate` or
+`watchlist` row decided again by the gate (`RE_DECIDED_ON_SIGHTING`), so a
+`subject_unresolved` finding whose host the inventory now holds turns
+`in_scope`. `steps.resync.counts` adds `before`, `after` and `moved`: the
+signals by `state/reason_code` before and after the replay, and their change.
+One `audit_logs` row with action `resync_routes` (actor, routes, counts). Such a
+job is never resumable (it deleted nothing): run the resync again.
 
 **A lock left by an older build (#3140).** A job lock or pause valued `1` was
 written by a build before #3129: it has no liveness key. It is read live only

@@ -643,17 +643,22 @@ async def _decoded(path: str, workdir: Path, name: str, *, rate: int, channels: 
     raw = workdir / f"{name}.f32"
     await encoder.decode_pcm(path, str(raw), rate=rate, channels=channels)
     try:
-        return np.fromfile(raw, dtype="<f4").reshape(-1, channels)
+        # Off the event loop: a long take is hundreds of MiB read from disk.
+        samples = await asyncio.to_thread(np.fromfile, raw, dtype="<f4")
+        return samples.reshape(-1, channels)
     finally:
         raw.unlink(missing_ok=True)
 
 
 async def _written(samples: Any, out_path: str, workdir: Path, *, rate: int, codec: str) -> None:
     """*samples* ``[frames, channels]`` written as a WAV at *rate*, its samples as *codec*."""
+    import numpy as np
+
     from app.services.video_studio import encoder
 
     raw = workdir / f"{Path(out_path).stem}.f32"
-    samples.astype("<f4").tofile(raw)
+    # No copy of samples already little-endian float32, written off the event loop.
+    await asyncio.to_thread(np.asarray(samples, dtype="<f4").tofile, raw)
     try:
         await encoder.encode_pcm(str(raw), out_path, rate=rate, channels=int(samples.shape[1]), codec=codec)
     finally:
@@ -1067,6 +1072,15 @@ class Bed:
 
     def digest(self) -> str:
         raw = json.dumps({"v": BED_VERSION, **self.claims()}, sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+    def cache_key(self, file_id: object | None) -> str:
+        """The prepared bed's cache key: the digest and the file the bed is read from, so an AI track composed
+        again in place (a refit keeps its music id, not its file) is never served the earlier take. A built-in
+        track reads no file and keeps its digest."""
+        if not file_id:
+            return self.digest()
+        raw = json.dumps({"bed": self.digest(), "file": str(file_id)}, separators=(",", ":"))
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
     def score_cues(self):
@@ -1547,6 +1561,28 @@ class ScoreBed:
             )
         return cls(duration=round(float(duration), 2), cues=tuple(beds))
 
+    @classmethod
+    def from_claims(cls, data: dict[str, Any]) -> ScoreBed:
+        return cls(
+            duration=float(data["duration"]),
+            cues=tuple(
+                CueBed(
+                    kind=str(c["kind"]),
+                    ref=str(c["ref"]),
+                    at=float(c["at"]),
+                    length=float(c["length"]),
+                    crossfade=float(c.get("crossfade", 0.0)),
+                    crossfade_out=float(c.get("crossfade_out", 0.0)),
+                    start=float(c.get("start", 0.0)),
+                    loop=bool(c.get("loop", True)),
+                    ending=str(c.get("ending", "fade")),
+                    fade_in=float(c.get("fade_in", 0.0)),
+                    fade_out=float(c.get("fade_out", 0.0)),
+                )
+                for c in data["cues"]
+            ),
+        )
+
     def claims(self) -> dict[str, Any]:
         return {"kind": self.kind, "duration": self.duration, "cues": [asdict(cue) for cue in self.cues]}
 
@@ -1566,43 +1602,67 @@ class ScoreBed:
         return ", ".join(f"cue {i + 1} {cue.at:.0f}-{cue.until:.0f} s" for i, cue in enumerate(self.cues))
 
 
-def cue_envelope(cue: CueBed, rate: int = SCORE_RATE) -> Any:
-    """The gain a cue's samples are multiplied by in the score: equal-power in over its crossfade, out over the
-    next cue's, 1 between - so two cues crossfading sum to the level of either."""
+#: Frames a cue is shaped and added in at once (:func:`place_cue`): about 8 MiB of stereo float32, so joining a
+#: score never holds more than its bed and one cue's samples, never a whole-length gain or product beside them.
+_JOIN_CHUNK_FRAMES = 1 << 20
+#: Scores joined at once per process: each holds its whole bed in memory while its cues are added.
+_JOINING = asyncio.Semaphore(1)
+
+
+def _cue_gain(cue: CueBed, rate: int, start: int, stop: int, dtype: Any = None) -> Any:
+    """Frames *start* to *stop* of :func:`cue_envelope`, computed for that range alone."""
     import numpy as np
 
     count = max(round(cue.length * rate), 0)
-    gain = np.ones(count, dtype=np.float64)
+    stop = min(stop, count)
+    start = min(start, stop)
+    gain = np.ones(stop - start, dtype=dtype or np.float64)
     fade_in = min(round(cue.crossfade * rate), count)
-    if fade_in:
-        phase = (np.arange(fade_in, dtype=np.float64) + 0.5) / fade_in * (np.pi / 2)
-        gain[:fade_in] *= np.sin(phase)
+    if fade_in and start < fade_in:
+        hi = min(stop, fade_in)
+        phase = (np.arange(start, hi, dtype=np.float64) + 0.5) / fade_in * (np.pi / 2)
+        gain[: hi - start] *= np.sin(phase)
     fade_out = min(round(cue.crossfade_out * rate), count)
-    if fade_out:
-        phase = (np.arange(fade_out, dtype=np.float64) + 0.5) / fade_out * (np.pi / 2)
-        gain[count - fade_out :] *= np.cos(phase)
+    if fade_out and stop > count - fade_out:
+        first = count - fade_out
+        lo = max(start, first)
+        phase = (np.arange(lo - first, stop - first, dtype=np.float64) + 0.5) / fade_out * (np.pi / 2)
+        gain[lo - start :] *= np.cos(phase)
     return gain
+
+
+def cue_envelope(cue: CueBed, rate: int = SCORE_RATE) -> Any:
+    """The gain a cue's samples are multiplied by in the score: equal-power in over its crossfade, out over the
+    next cue's, 1 between - so two cues crossfading sum to the level of either."""
+    return _cue_gain(cue, rate, 0, max(round(cue.length * rate), 0))
+
+
+def place_cue(out: Any, cue: CueBed, part: Any, rate: int = SCORE_RATE) -> None:
+    """Add *part* (a cue's samples, ``[frames, channels]``) into the bed *out* at the cue's first sample, shaped by
+    :func:`cue_envelope`, :data:`_JOIN_CHUNK_FRAMES` at a time and in place."""
+    import numpy as np
+
+    begin = round(cue.at * rate)
+    channels = out.shape[1]
+    count = min(len(part), max(round(cue.length * rate), 0), max(len(out) - begin, 0))
+    for lo in range(0, max(count, 0), _JOIN_CHUNK_FRAMES):
+        hi = min(lo + _JOIN_CHUNK_FRAMES, count)
+        samples = part[lo:hi]
+        if samples.shape[1] != channels:
+            samples = np.repeat(samples[:, :1], channels, axis=1)
+        out[begin + lo : begin + hi] += samples * _cue_gain(cue, rate, lo, hi, np.float32)[:, None]
 
 
 def join_cues(score: ScoreBed, parts: list[Any], rate: int = SCORE_RATE) -> Any:
     """The score's bed from each cue's samples (``[frames, channels]`` float, its cue's length): each placed at its
-    cue's first sample, shaped by :func:`cue_envelope`, summed, exactly the score's duration."""
+    cue's first sample, shaped by :func:`cue_envelope`, summed, exactly the score's duration (float32)."""
     import numpy as np
 
-    total = round(score.duration * rate)
     channels = max((part.shape[1] for part in parts if len(part)), default=2)
-    out = np.zeros((total, channels), dtype=np.float64)
+    out = np.zeros((round(score.duration * rate), channels), dtype=np.float32)
     for cue, part in zip(score.cues, parts, strict=True):
-        begin = round(cue.at * rate)
-        gain = cue_envelope(cue, rate)
-        count = min(len(part), len(gain), max(total - begin, 0))
-        if count <= 0:
-            continue
-        samples = part[:count]
-        if samples.shape[1] != channels:
-            samples = np.repeat(samples[:, :1], channels, axis=1)
-        out[begin : begin + count] += samples * gain[:count, None]
-    return out.astype(np.float32)
+        place_cue(out, cue, part, rate)
+    return out
 
 
 async def make_score_bed(
@@ -1614,20 +1674,40 @@ async def make_score_bed(
     workdir: Path,
 ) -> list[str]:
     """Prepare *score* as a 48 kHz float WAV at the reference loudness: each cue fitted to its range as a single
-    bed is (:func:`make_bed`), then joined with its crossfades (:func:`join_cues`). Returns the render's notes.
+    bed is (:func:`make_bed`), then added into the bed with its crossfades (:func:`place_cue`, as
+    :func:`join_cues`). Returns the render's notes.
 
     The joined bed is cached under :meth:`ScoreBed.cache_key`: the files the cues are read from (*file_ids*, one
     per cue) are part of it, so a cue's AI track composed again is heard on the next render.
-    """
-    import numpy as np
 
+    One score is joined at a time per process (:data:`_JOINING`), its cues added one by one off the event loop: the
+    process holds the bed and one cue, never every cue at once (a 20-minute score held several GiB that way).
+    """
     from app.services.video_studio import render_cache
 
     key = score.cache_key(file_ids)
     if await render_cache.get_file("beds", key, out_path, suffix=".wav"):
         return []
+    async with _JOINING:
+        if await render_cache.get_file("beds", key, out_path, suffix=".wav"):
+            return []
+        try:
+            notes = await _joined_score(score, out_path, source_paths=source_paths, workdir=workdir)
+        finally:
+            from app.services.video_studio import resources
+
+            await asyncio.to_thread(resources.release_freed_memory)
+    await render_cache.put_file("beds", key, out_path, suffix=".wav")
+    notes.append(f"Music: a score of {len(score.cues)} cues ({score.ranges_words()}).")
+    return notes
+
+
+async def _joined_score(score: ScoreBed, out_path: str, *, source_paths: list[str | None], workdir: Path) -> list[str]:
+    """The body of :func:`make_score_bed`: each cue made, decoded and added into the bed, the bed written."""
+    import numpy as np
+
     notes: list[str] = []
-    parts: list[Any] = []
+    out = np.zeros((round(score.duration * SCORE_RATE), 2), dtype=np.float32)
     for index, (cue, source) in enumerate(zip(score.cues, source_paths, strict=True)):
         bed = Bed(
             kind=cue.kind,
@@ -1642,18 +1722,16 @@ async def make_score_bed(
         path = str(workdir / f"cue-{index}.wav")
         if cue.kind != "track" and not source:
             notes.append(f"Music cue {index + 1}: its file is gone, the cue is silent.")
-            parts.append(np.zeros((0, 2), dtype=np.float32))
             continue
         made = await make_bed(bed, path, source_path=source, workdir=workdir)
         notes.extend(
             f"Music cue {index + 1}: {note[len('Music: ') :] if note.startswith('Music: ') else note}" for note in made
         )
-        parts.append(await _decoded(path, workdir, f"cue-{index}", rate=SCORE_RATE, channels=2))
+        part = await _decoded(path, workdir, f"cue-{index}", rate=SCORE_RATE, channels=2)
         Path(path).unlink(missing_ok=True)
-    joined = join_cues(score, parts)
-    await _written(joined, out_path, workdir, rate=SCORE_RATE, codec="pcm_f32le")
-    await render_cache.put_file("beds", key, out_path, suffix=".wav")
-    notes.append(f"Music: a score of {len(score.cues)} cues ({score.ranges_words()}).")
+        await asyncio.to_thread(place_cue, out, cue, part, SCORE_RATE)
+        del part
+    await _written(out, out_path, workdir, rate=SCORE_RATE, codec="pcm_f32le")
     return notes
 
 
@@ -1669,13 +1747,46 @@ def score_record(score: ScoreBed, file_ids: list[object | None]) -> dict[str, An
     return {"kind": "score", "ref": score.digest()[:16], "cues": cues}
 
 
-async def source_file_id(db: Any, bed: Bed) -> object | None:
-    """The file a bed is made from (``None`` for a built-in track); ``RuntimeError`` when it cannot play."""
+def scene_starts(plan: Any) -> dict[str, float]:
+    """``scene id -> seconds`` of a plan's scenes: where a score's cues are placed."""
+    return {str(s.get("id")): float(s["start"]) for s in plan.document.get("scenes") or [] if s.get("id")}
+
+
+def bed_from_claims(data: dict[str, Any]) -> Bed | ScoreBed:
+    """The bed a music token names: a :class:`ScoreBed` for a score, else a :class:`Bed`."""
+    return ScoreBed.from_claims(data) if data.get("kind") == ScoreBed.kind else Bed.from_claims(data)
+
+
+async def source_file_id(db: Any, bed: Bed | ScoreBed) -> Any:
+    """The file a bed is made from (``None`` for a built-in track); for a score, the list of its cues' files.
+    ``RuntimeError`` when it cannot play."""
+    if isinstance(bed, ScoreBed):
+        return [await source_file_id(db, Bed(kind=cue.kind, ref=cue.ref, duration=cue.length)) for cue in bed.cues]
     if bed.kind == "track":
         return None
     if bed.kind == "music":
         return await ready_file(db, bed.ref)
     return uuid.UUID(bed.ref)
+
+
+async def prepare_bed_wav(bed: Bed | ScoreBed, file_id: Any, out_path: str, *, workdir: Path) -> list[str]:
+    """*bed* as the render's 48 kHz WAV at *out_path*, its source file(s) (*file_id*, a list for a score) read
+    into *workdir* first; ``RuntimeError`` when a file is gone. Returns the render's notes."""
+    from app.services.video_studio import assets
+
+    async def _read(one: object | None, name: str) -> str | None:
+        if one is None:
+            return None
+        path = str(workdir / name)
+        if await assets.download_file(one, path) is None:
+            raise RuntimeError("The music's file is gone.")
+        return path
+
+    if isinstance(bed, ScoreBed):
+        file_ids = list(file_id or [None] * len(bed.cues))
+        paths = [await _read(one, f"cue-source-{index}") for index, one in enumerate(file_ids)]
+        return await make_score_bed(bed, out_path, source_paths=paths, file_ids=file_ids, workdir=workdir)
+    return await make_bed(bed, out_path, source_path=await _read(file_id, "source"), workdir=workdir)
 
 
 def _cached(digest: str) -> Path:
@@ -1697,11 +1808,47 @@ def _trim_cache() -> None:
         total -= size
 
 
-async def preview_bed(bed: Bed, file_id: object | None) -> Path:
-    """The bed as the editor and the library play it (AAC), prepared once per digest and kept on disk."""
-    from app.services.video_studio import assets, encoder
+#: The ``render_cache`` kind the editor's AAC beds are kept under, so every worker serves the one prepared once.
+PREVIEW_BED_KIND = "preview-beds"
 
-    digest = bed.digest()
+#: The beds being prepared ahead of their first request (kept referenced until they end).
+_WARMING: dict[str, asyncio.Task[Path | None]] = {}
+
+
+def warm_preview_bed(bed: Bed, file_id: object | None) -> None:
+    """Start preparing *bed* now, when the editor's preview is planned, so a long composition runs before the
+    ``<audio>`` asks for it instead of inside that one request (which a rollout's graceful drain cuts as a 503).
+
+    A bed already on disk, or already being prepared, starts nothing; a failure is logged and left to the request,
+    which prepares it again.
+    """
+    digest = bed.cache_key(file_id)
+    if _cached(digest).exists() or digest in _WARMING or digest in _LOCKS:
+        return
+
+    async def _warm() -> Path | None:
+        try:
+            return await preview_bed(bed, file_id)
+        except Exception:  # the request prepares it again and says why
+            logger.warning("The music bed %s could not be prepared ahead of its request.", digest[:12], exc_info=True)
+            return None
+        finally:
+            _WARMING.pop(digest, None)
+
+    _WARMING[digest] = asyncio.create_task(_warm())
+
+
+async def preview_bed(bed: Bed, file_id: object | None) -> Path:
+    """The bed as the editor and the library play it (AAC), prepared once per digest and source file and kept on
+    disk and in the object store (``render_cache`` kind :data:`PREVIEW_BED_KIND`).
+
+    The store is what any worker reads first: a bed prepared by the worker that planned the preview (or by an
+    earlier play) is served by the worker that answers the ``<audio>`` request in the time of one download,
+    never composed again there (#3507: a cold worker composed a 20-minute bed for 55 s inside the request).
+    """
+    from app.services.video_studio import encoder, render_cache
+
+    digest = bed.cache_key(file_id)
     target = _cached(digest)
     if target.exists():
         os.utime(target, (time.time(), time.time()))
@@ -1711,17 +1858,17 @@ async def preview_bed(bed: Bed, file_id: object | None) -> Path:
         if target.exists():
             return target
         _CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        if await render_cache.get_file(PREVIEW_BED_KIND, digest, str(target), suffix=".m4a"):
+            _LOCKS.pop(digest, None)
+            _trim_cache()
+            return target
         workdir = Path(tempfile.mkdtemp(prefix="xtm-bed-"))
         try:
-            source = None
-            if file_id is not None:
-                source = str(workdir / "source")
-                if await assets.download_file(file_id, source) is None:
-                    raise RuntimeError("The music's file is gone.")
             wav = str(workdir / "bed.wav")
-            await make_bed(bed, wav, source_path=source, workdir=workdir)
+            await prepare_bed_wav(bed, file_id, wav, workdir=workdir)
             partial = workdir / "bed.m4a"
             await encoder.encode_preview_bed(wav, str(partial))
+            await render_cache.put_file(PREVIEW_BED_KIND, digest, str(partial), suffix=".m4a")
             shutil.move(str(partial), target)
         finally:
             shutil.rmtree(workdir, ignore_errors=True)

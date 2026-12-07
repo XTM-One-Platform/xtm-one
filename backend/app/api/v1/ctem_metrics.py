@@ -22,7 +22,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -51,6 +51,7 @@ from app.services.ctem_verticals import (
     STAGE_FACTS,
     normalize_vertical,
 )
+from app.services.readable_ids import scrub_prose
 
 logger = logging.getLogger(__name__)
 
@@ -580,18 +581,47 @@ async def _profile_stamp(db: AsyncSession | None) -> str | None:
     # Memoized for _PROFILE_STAMP_TTL seconds per worker (#3164): the stamp reads every asset
     # record and software of the store, seconds on a large estate, and every posture read
     # asked for it. A change to the inputs still rebuilds the posture, within that window.
+    # Past the window the held stamp is served and recomputed in the background (one at a
+    # time per worker, on its own session): only the first read of a worker waits on it
+    # (stamp 440 ms of a 2,032 ms cached posture read on ctem.one, 1 Dec 2026).
     now = time.monotonic()
     held = _profile_stamp_memo.get("stamp")
-    if held is not None and now - held[0] < _PROFILE_STAMP_TTL:
+    if held is not None:
+        if now - held[0] >= _PROFILE_STAMP_TTL:
+            _schedule_profile_stamp_refresh()
         return held[1]
     stamp = await posture_inputs_stamp(db)
     _profile_stamp_memo["stamp"] = (now, stamp)
     return stamp
 
 
-#: How long a worker reuses the posture inputs stamp (#3164).
+#: How long a worker serves the posture inputs stamp before recomputing it (#3164).
 _PROFILE_STAMP_TTL = 60.0
 _profile_stamp_memo: dict[str, tuple[float, str | None]] = {}
+_profile_stamp_tasks: set[asyncio.Task[None]] = set()
+
+
+def _schedule_profile_stamp_refresh() -> None:
+    """Recompute the held posture inputs stamp in the background, one refresh at a time (#3164)."""
+    if _profile_stamp_tasks:
+        return
+    task = asyncio.create_task(_refresh_profile_stamp())
+    _profile_stamp_tasks.add(task)
+    task.add_done_callback(_profile_stamp_tasks.discard)
+
+
+async def _refresh_profile_stamp() -> None:
+    """Recompute the posture inputs stamp on its own session; a failure keeps the held stamp."""
+    from app.services.ctem_posture_inputs import posture_inputs_stamp
+
+    started = time.monotonic()
+    try:
+        async with async_session() as db:
+            stamp = await posture_inputs_stamp(db)
+    except Exception as exc:  # the held stamp stays; the next read past the window retries
+        logger.info("CTEM posture inputs stamp refresh failed: %s", exc)
+        return
+    _profile_stamp_memo["stamp"] = (started, stamp)
 
 
 def _cached_is_fresh(payload: Any, *, profile_stamp: str | None) -> bool:
@@ -764,6 +794,7 @@ async def _refresh_posture_bg(user_id: str, vertical: str, profile_stamp: str | 
 
 @router.get("/posture")
 async def ctem_posture(
+    response: Response,
     vertical: str | None = Query(default=None),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
@@ -779,29 +810,44 @@ async def ctem_posture(
     first build runs (it does not gate its render on the load) and swaps in the
     live data when it lands - so the user is never shown a blank screen, and a
     REFRESH keeps the existing live data on screen (the cached value stays until
-    the rebuild replaces it). ``/sync`` forces a rebuild.
+    the rebuild replaces it). ``/sync`` forces a rebuild. The ``Server-Timing``
+    header names the time of each phase and whether the cache answered (#3164).
     """
+    from app.services import ctem_cases_view as timing
+
     _require_xtm_one()
     vertical = _resolve_vertical(user, vertical)
+    phases = timing.start_timing()
 
     posture_key, _ = _posture_cache_keys(user.id, vertical)
-    client = await _redis_or_none()
-
-    cached = await _cache_get_json(client, posture_key)
+    async with timing.timed("cache"):
+        client = await _redis_or_none()
+        cached = await _cache_get_json(client, posture_key)
     if cached is not None:
-        profile_stamp = await _profile_stamp(db)
+        timing.mark("cache", "hit")
+        async with timing.timed("stamp"):
+            profile_stamp = await _profile_stamp(db)
         stale = not _cached_is_fresh(cached, profile_stamp=profile_stamp)
         if stale:
             # Stale-while-revalidate: serve the cached copy instantly and refresh
             # in the background so the user never waits on a live collection.
             # An older shape (#11662) or another organization profile version
             # is stale too: it is served this once.
+            timing.mark("cache", "stale")
             _schedule_posture_refresh(str(user.id), vertical, profile_stamp)
-        return {**await _with_context(db, cached), "refreshing": _posture_refreshing(posture_key, stale=stale)}
+        async with timing.timed("context"):
+            body = {**await _with_context(db, cached), "refreshing": _posture_refreshing(posture_key, stale=stale)}
+        response.headers["Server-Timing"] = timing.server_timing(phases)
+        return body
 
+    timing.mark("cache", "miss")
     logger.info("CTEM posture: cache miss — building live %s for user %s", vertical, user.id)
-    payload, _ = await _build_and_cache(db, user, vertical, client)
-    return {**await _with_context(db, payload), "refreshing": False}
+    async with timing.timed("build"):
+        payload, _ = await _build_and_cache(db, user, vertical, client)
+    async with timing.timed("context"):
+        body = {**await _with_context(db, payload), "refreshing": False}
+    response.headers["Server-Timing"] = timing.server_timing(phases)
+    return body
 
 
 def _posture_refreshing(posture_key: str, *, stale: bool) -> bool:
@@ -1059,7 +1105,8 @@ def _parse_briefing(raw: str | None) -> dict | None:
     """Parse the briefing JSON from a run's result_summary (fence-tolerant).
 
     The organization-context info line is dropped from the prose: the page
-    shows it once, as its banner.
+    shows it once, as its banner. Internal ids ("case 96ba1fe7") are dropped
+    from every prose field (#3577): the page names things, links stay.
     """
     if not raw:
         return None
@@ -1072,7 +1119,7 @@ def _parse_briefing(raw: str | None) -> dict | None:
         data = json.loads(text)
     except (json.JSONDecodeError, TypeError):
         return None
-    return _strip_brief_notice(data) if isinstance(data, dict) else None
+    return scrub_prose(_strip_brief_notice(data)) if isinstance(data, dict) else None
 
 
 def _assessment_is_stale(generated_at: datetime | None, now: datetime | None = None) -> bool:
@@ -1795,6 +1842,19 @@ async def ctem_briefing(
     }
 
 
+def _generation_paused(assignment: Assignment, agent: Agent) -> dict[str, str] | None:
+    """The answer of a refresh whose generator cannot run, or ``None``.
+
+    A paused fleet (``paused_reason`` "fleet_pause") or a disabled analyst is an
+    expected state, not a server failure: the refresh answers ``paused`` with
+    the reason, the card keeps the stored artifact, and nothing is triggered.
+    """
+    if assignment.enabled and agent.enabled:
+        return None
+    reason = getattr(assignment, "paused_reason", None) if not assignment.enabled else None
+    return {"status": "paused", "reason": reason or "disabled"}
+
+
 @router.post("/briefing/refresh")
 async def refresh_my_briefing(
     vertical: str | None = Query(default=None),
@@ -1834,6 +1894,10 @@ async def refresh_my_briefing(
     ).scalar_one_or_none()
     if not assignment:
         raise HTTPException(status_code=404, detail="Briefing assignment not available")
+
+    paused = _generation_paused(assignment, agent)
+    if paused is not None:
+        return paused
 
     if await _user_has_active_briefing_run(db, agent.id, user.id, vertical):
         return {"status": "generating"}
@@ -1996,6 +2060,10 @@ async def refresh_stage_assessment(
     ).scalar_one_or_none()
     if not assignment:
         raise HTTPException(status_code=404, detail="Stage assignment not available")
+
+    paused = _generation_paused(assignment, agent)
+    if paused is not None:
+        return paused
 
     if await _user_has_active_briefing_run(db, agent.id, user.id, vertical):
         return {"status": "generating"}

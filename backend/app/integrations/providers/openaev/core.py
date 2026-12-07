@@ -1821,7 +1821,8 @@ def register_core(
                         "type": "string",
                         "description": (
                             'FilterGroup JSON on Asset model keys, e.g. {"mode":"and","filters":'
-                            '[{"key":"asset_status","operator":"eq","values":["ACTIVE"]}]}'
+                            '[{"key":"asset_status","operator":"eq","values":["ACTIVE"]}]}. '
+                            'A filter\'s values are OR-ed (any of); its own "mode":"and" requires all.'
                         ),
                     },
                 },

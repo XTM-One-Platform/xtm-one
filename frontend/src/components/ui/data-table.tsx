@@ -828,7 +828,9 @@ function DataTableView<T>({
         state.filters,
       )
     : [];
-  const narrowing = !!state.search.trim() || !!search?.value.trim() || filterCount > 0;
+  // A toolbar filter the page draws (a Status pill, a quick toggle) narrows the list too: no row
+  // under it is "no match", never the empty state (UX round 1 on #3324, B1).
+  const narrowing = !!state.search.trim() || !!search?.value.trim() || filterCount > 0 || toolbarFilterActive;
   // "Clear all filters" shows when a filter or the page's own search narrows the list
   // (standard v2: a search, tag or pill; never the scope alone, UX round 1 on #10920, B2).
   // The table's own search and a toolbar filter count too (UX round 1 on #1004, B1).
@@ -1846,17 +1848,28 @@ function FilterOptionList({
   );
 }
 
-function ColumnsPill({
+/** The "Columns" pill: one toggle per column. Also drawn above a table that is not a
+ *  `DataTable` (an evaluation's Activity runs), so both choose columns alike. */
+export function ColumnsPill({
   columns,
   hidden,
   onToggle,
   iconOnly = false,
+  countHidden = true,
+  note,
+  readOnly = false,
 }: {
   columns: { key: string; label: string }[];
   hidden: string[];
   onToggle: (key: string) => void;
   /** The icon alone, its name in a tooltip and kept as the accessible name (a narrow table). */
   iconOnly?: boolean;
+  /** Whether the pill counts the hidden columns: off where most are hidden by default. */
+  countHidden?: boolean;
+  /** A line under the columns: who a pick is kept for, or why none can be made. */
+  note?: ReactNode;
+  /** The panel shows the columns without letting the viewer change them. */
+  readOnly?: boolean;
 }) {
   const { t_i18n } = useFormatter();
   const [open, setOpen] = useState(false);
@@ -1869,7 +1882,7 @@ function ColumnsPill({
       label={iconOnly ? <span className="sr-only">{label}</span> : label}
       open={open}
       className={TOOLBAR_CONTROL_HEIGHT}
-      count={hidden.filter((key) => columns.some((column) => column.key === key)).length}
+      count={countHidden ? hidden.filter((key) => columns.some((column) => column.key === key)).length : 0}
       onClick={() => setOpen(!open)}
     />
   );
@@ -1885,14 +1898,16 @@ function ColumnsPill({
                 type="button"
                 key={column.key}
                 aria-pressed={shown}
+                disabled={readOnly}
                 onClick={() => onToggle(column.key)}
-                className="flex w-full items-center gap-2 rounded-sm px-2.5 py-1.5 text-left content-compact hover:bg-elevation-hover"
+                className="flex w-full items-center gap-2 rounded-sm px-2.5 py-1.5 text-left content-compact enabled:hover:bg-elevation-hover disabled:cursor-not-allowed disabled:opacity-60"
               >
                 <span className="min-w-0 flex-1 truncate">{column.label}</span>
                 {shown && <Check className="h-3.5 w-3.5 shrink-0" aria-hidden />}
               </button>
             );
           })}
+          {note && <p className="mt-1 border-t border-elevation-subtle-soft px-2.5 pt-1.5 pb-1 content-caption text-default-secondary">{note}</p>}
         </FilterPillPanel>
       )}
     </div>

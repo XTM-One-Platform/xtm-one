@@ -42,6 +42,7 @@ import { usePreviewVideo, useSaveVideoSpec } from "@/hooks/api/useVideoStudioApi
 import type { VideoPreview, VideoProject } from "@/types";
 
 import {
+  adoptDismissalSignatures,
   ensureSceneIds,
   historyInit,
   historyPush,
@@ -146,6 +147,13 @@ export function useVideoEditor(project: VideoProject | undefined, { preview: pre
     try {
       const saved = await saveSpec(draft as unknown as Record<string, unknown>);
       baseRevision.current = Math.max(baseRevision.current ?? 0, saved.revision);
+      // The save signed each new dismissal: the draft adopts the signatures (no undo step), so the next save sends
+      // them back and a later scene edit brings the advisory back instead of renewing the dismissal.
+      setHistory((h) => {
+        if (!h) return h;
+        const present = adoptDismissalSignatures(h.present, saved.spec);
+        return present === h.present ? h : { ...h, present };
+      });
       setProblems([]);
       // An edit made while the save was on its way is still to save.
       setStatus((current) => (current === "saving" ? "saved" : current));

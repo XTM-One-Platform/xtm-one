@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -596,10 +597,57 @@ async def payload_version_refusal(
     return ""
 
 
-async def _contract_field_keys(base_url: str, headers: dict[str, str], contract_id: str) -> set[str] | None:
-    """The content keys an injector contract accepts, ``None`` when unreadable."""
+async def _read_contract(base_url: str, headers: dict[str, str], contract_id: str) -> dict[str, Any] | None:
+    """The injector contract *contract_id* as OpenAEV answers it, ``None`` when unreadable."""
     resp, err = await _api(base_url, headers, "get", f"/api/injector_contracts/{contract_id}", "read injector contract")
     contract = resp.json() if not err and resp is not None else None
+    return contract if isinstance(contract, dict) else None
+
+
+#: The title OpenAEV gives the disabled inject it writes for a technique (or a
+#: vulnerability) no payload covers when it builds a scenario from a security
+#: coverage: "[T1572] Placeholder - Windows x86_64" or "[CVE-...] Placeholder"
+#: (InjectAssistantService.formatTitle).
+_PLACEHOLDER_TITLE = re.compile(r"^\[(?P<ref>[^\]]+)\] Placeholder(?: - .*)?$")
+
+
+async def placeholder_naming(
+    base_url: str, headers: dict[str, str], stored: Any, new_contract: str, changes: dict[str, Any]
+) -> dict[str, Any]:
+    """Title, description and enabled flag of a placeholder moved onto *new_contract*.
+
+    A placeholder keeps its OpenAEV title, its "not covered" description and its
+    disabled flag through a copy, so a scenario completed with real actions
+    still reads "[T1572] Placeholder - Windows x86_64" (#3364). Once a real
+    contract covers it, the inject is named the way OpenAEV names its own
+    generated injects, "[T1572]" then the contract's English label, and enabled. A field the
+    caller passes wins; an inject that is not a placeholder, or a contract
+    with no readable label, is left as stored (an empty answer).
+    """
+    if not isinstance(stored, dict) or not new_contract:
+        return {}
+    match = _PLACEHOLDER_TITLE.match(str(stored.get("inject_title") or "").strip())
+    if match is None:
+        return {}
+    contract = await _read_contract(base_url, headers, new_contract)
+    labels = contract.get("injector_contract_labels") if contract else None
+    label = str(labels.get("en") or "").strip() if isinstance(labels, dict) else ""
+    if not label:
+        return {}
+    ref = match.group("ref")
+    naming: dict[str, Any] = {}
+    if not changes.get("inject_title"):
+        naming["inject_title"] = f"[{ref}] {label}"
+    if not changes.get("inject_description"):
+        naming["inject_description"] = f"Covers {ref} with the action {label}."
+    if "inject_enabled" not in changes:
+        naming["inject_enabled"] = True
+    return naming
+
+
+async def _contract_field_keys(base_url: str, headers: dict[str, str], contract_id: str) -> set[str] | None:
+    """The content keys an injector contract accepts, ``None`` when unreadable."""
+    contract = await _read_contract(base_url, headers, contract_id)
     content = contract.get("injector_contract_content") if isinstance(contract, dict) else None
     if isinstance(content, str):
         try:
@@ -706,6 +754,8 @@ async def replace_inject(
     old_contract = _contract_id(stored.get("inject_injector_contract")) if isinstance(stored, dict) else ""
     if old_contract and old_contract == new_contract:
         return f"Inject {inject_id} already runs contract {new_contract}: nothing to replace. Nothing was written."
+    renamed = await placeholder_naming(base_url, headers, stored, new_contract, changes)
+    changes = {**changes, **renamed}
     body, refusal = stored_inject_input(stored, changes)
     if refusal:
         return refusal
@@ -740,10 +790,15 @@ async def replace_inject(
         "disable replaced inject",
         json={"inject_enabled": False},
     )
+    kept = (
+        "teams, assets, asset groups, tags, delay and parent chain; the placeholder is named after "
+        "the action that covers it and enabled"
+        if renamed
+        else "title, description, teams, assets, asset groups, tags, delay and parent chain"
+    )
     lines = [
         f"Replaced inject {inject_id} with {new_id} '{created.get('inject_title')}' on contract "
-        f"{new_contract}: same title, description, teams, assets, asset groups, tags, delay and "
-        "parent chain.",
+        f"{new_contract}: same {kept}.",
         "Children rewired to the new inject: " + (", ".join(rewired) if rewired else "none") + ".",
     ]
     if failed:
@@ -982,6 +1037,9 @@ def register(
                     )
                     if refusal:
                         return refusal
+                    body.update(
+                        await placeholder_naming(base_url, headers, stored, body["inject_injector_contract"], body)
+                    )
                 body, refusal = stored_inject_input(stored, body)
                 if refusal:
                     return refusal

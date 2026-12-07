@@ -139,7 +139,7 @@ async def _paced_opening(_deadline: float) -> None:
 async def _case_sweep(deadline: float) -> None:
     """#857: open the waiting cases, escalate SLA breaches; #1505 profile recheck first; #1390, #2451 after."""
     from app.core.database import async_session
-    from app.services import ctem_case_loop, ctem_decision_groups, ctem_scope_gate_store
+    from app.services import ctem_case_loop, ctem_cases_store, ctem_decision_groups, ctem_scope_gate_store
     from app.services.coordination_retention import effective_coordination_retention
     from app.services.ctem_case_routing import catch_up
 
@@ -158,6 +158,10 @@ async def _case_sweep(deadline: float) -> None:
         await db.commit()
         await ctem_case_loop.publish_pending(pending)
         counts["caught_up"] = await catch_up()
+        # #3560: the work a close before #3337/#3563 left open on a closed case ends, once.
+        counts["orphans_closed"] = await ctem_cases_store.cancel_orphaned_close_work(db)
+        # #3589: the evidence requests a close after #3337 left open with no item to select the case.
+        counts["evidence_requests_closed"] = await ctem_cases_store.answer_orphaned_evidence_requests(db)
         counts["decisions_grouped"] = await ctem_decision_groups.consolidate(db)
         # #2816: group cards left with deleted cases by an earlier delete heal here.
         counts["groups_pruned"] = await ctem_decision_groups.prune_open_groups(db)
@@ -204,15 +208,15 @@ async def _evidence_health(_deadline: float) -> None:
             logger.info("CTEM evidence health pass: %s", counts)
 
 
-async def _inventory_evaluation(_deadline: float) -> None:
-    """#2642: path 6 on the inventory as it stands, daily."""
+async def _inventory_evaluation(deadline: float) -> None:
+    """#2642: path 6 on the inventory as it stands, daily; #3578: stopped at the deadline, resumed next cycle."""
     from app.core.database import async_session
     from app.services import ctem_inventory_staleness
 
     if await _paused():
         return
     async with async_session() as db:
-        counts = await ctem_inventory_staleness.scheduled_pass(db)
+        counts = await ctem_inventory_staleness.scheduled_pass(db, deadline=deadline)
         if counts:
             logger.info("CTEM inventory evaluation: %s", counts)
 

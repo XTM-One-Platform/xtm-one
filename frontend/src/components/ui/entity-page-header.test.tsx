@@ -33,6 +33,7 @@ const PAGES_ON_THE_SHARED_HEADER = [
   "src/pages/TemplateDetail.tsx",
   "src/pages/UserDetail.tsx",
   "src/pages/RunnerDetail.tsx",
+  "src/pages/WorkItemDetail.tsx",
   "src/pages/RelayGroupDetail.tsx",
   "src/pages/EvaluationDetail.tsx",
   "src/pages/DatasetDetail.tsx",

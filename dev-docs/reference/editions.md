@@ -27,7 +27,7 @@ The header is a `#` block in Python, shell and PowerShell and a `/* */` block in
 
 ## Third-party files and package manifests
 
-A file copied or adapted from another owner (vendored schemas, a price table, a skill pack, customer and partner logos) is neither EE nor CE: it stays under its owner's license or terms. It is listed under `third_party`, never gets the header, and the `copyright.md` of its directory names it after the notice. Its license text and origin go in a `NOTICE` file next to it (`seed_data/NOTICE-cti-pack.md`, `seed_data/NOTICE-model-prices.md`, `agentschema/schemas/NOTICE.md`).
+A file copied or adapted from another owner (vendored schemas, a price table, a skill pack, customer and partner logos) is neither EE nor CE: it stays under its owner's license or terms. It is listed under `third_party`, never gets the header, and the `copyright.md` of its directory names it after the notice. Its license text and origin go in a `NOTICE` file next to it (`seed_data/NOTICE-cti-pack.md`, `agentschema/schemas/NOTICE.md`).
 
 A package manifest under an EE glob declares the EE license as `LicenseRef-XTM-One-Enterprise-Edition`, the SPDX form of a license that is not on the SPDX list: the `license` of a `Cargo.toml` or a `package.json` and the `org.opencontainers.image.licenses` label of a `Dockerfile`. `--fix` rewrites a declaration that says otherwise; a manifest that declares no license is left as it is.
 

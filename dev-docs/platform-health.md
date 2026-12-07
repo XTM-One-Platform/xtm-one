@@ -44,7 +44,7 @@ These rules win over anything below.
   This replaces the Concierge `scope_mode = "all"`.
 - Migration: an agent or flow whose `concierge_improvement_opt_in` is true keeps an
   enrolment (an owner's explicit choice); nothing else is enrolled. The migration logs the
-  count per table; the count on Filigran Copilot is read on the slice S1 PR from the live
+  count per table; the count on Filigran XTM One is read on the slice S1 PR from the live
   database by the deploying admin, not guessed here.
 - Conversation-content reads (memory consolidation, quality diagnosis) stay a **second,
   separate opt-in** inside an enrolled agent, with the user opt-out kept
@@ -1132,7 +1132,7 @@ module's own objects, and generic integration health.
 | `data_volume_growth` | objects created in the last 24 h, platform-wide, vs the 7-day daily mean | under 25% of the mean warn, 0 with a non-zero mean fail |
 | `data_freshness` | the newest object creation and update times, platform-wide | no object created or updated for 24 h on a platform with a non-zero 7-day mean fail |
 | `data_completeness` | the module's own objects without author or without marking, as a share of all objects (`get_opencti_data_completeness`, #2997); relationships whose source or target no longer exists cannot occur (OpenCTI deletes them with the element, `elDeleteElements` -> `getRelationsToRemove`), so that part is judged by design and not read | over 5% warn, over 20% fail |
-| `platform_errors` | platform error log entries and error rate of the last 24 h (activity and audit errors) vs the 7-day mean | rate over 2 x the mean warn, over 5 x fail |
+| `platform_errors` | platform error log entries and error rate of the last 24 h (activity and audit errors) vs the 7-day mean | at least 3 and rate over 2 x the mean warn, at least 5 and over 5 x fail (absolute floor, #3370) |
 | `works_in_error` | works in error in the last 24 h, counted platform-wide, never per source | over 10% of the works warn, over 30% fail |
 
 **OpenAEV** (`health-module-checks`, section OpenAEV):
@@ -1147,7 +1147,7 @@ module's own objects, and generic integration health.
 | `data_volume_growth` | simulations, scenarios, assets and findings created in the last 7 days vs the 4-week weekly mean | under 25% of the mean warn |
 | `data_completeness` | scenarios with no inject, simulations with no target, assets in no asset group (dynamic groups resolved by their filter), injects with no expectation (`get_openaev_data_health`, from OpenAEV's health data endpoint, #2997) | over 10% warn, over 30% fail; an OpenAEV without the endpoint: `not_run` |
 | `data_consistency` | assets duplicated by hostname or by IP: groups and assets involved (`get_openaev_data_health`, #2997) | any duplicate warn |
-| `platform_errors` | platform error log entries and failed internal jobs in the last 24 h, platform-wide | rate over 2 x the 7-day mean warn, over 5 x fail |
+| `platform_errors` | platform error log entries and failed internal jobs in the last 24 h, platform-wide | at least 3 and rate over 2 x the 7-day mean warn, at least 5 and over 5 x fail (absolute floor, #3370) |
 | `module_link` | the configured link to the Filigran module it reads (OpenCTI): configured and its last call, recorded by OpenAEV in memory since it last started (`get_openaev_data_health`, #2997) | configured and last call failed fail |
 
 **OpenCRQ** (`health-module-checks`, section OpenCRQ):
@@ -1155,12 +1155,12 @@ module's own objects, and generic integration health.
 | Check | Reads | Fail / warn (defaults) |
 |---|---|---|
 | `platform_version` | platform version vs the version XTM One supports (`SUPPORTED_MINIMUM`, below) | behind the supported range fail |
-| `jobs_state` | jobs failed or stuck, platform-wide | any failed in 24 h warn, running over 6 h fail |
+| `jobs_state` | jobs failed or stuck, platform-wide; a dead-lettered kind a later succeeded run of the same kind supersedes is not counted (`get_opencrq_platform_health`, #3370; every page of the 24 h dead-lettered runs is read, up to 10 pages of 50, and a listing cut short or a recovery read refused answers "at least N, incomplete", so that part is not run) | any kind not superseded in 24 h warn, running over 6 h fail |
 | `crq_run_fresh` | CRQ run history: last successful run and its age | over 7 days warn, 30 days fail, none fail |
 | `scenario_inputs` | risk scenarios missing a TEF input or a financial profile | any warn, over 25% fail |
 | `data_completeness` | risk scenarios never scored, or scored before their inputs last changed | any warn, over 25% fail |
 | `data_volume_growth` | risk scenarios and CRQ runs created in the last 30 days vs the previous 30 | 0 after a non-zero month warn |
-| `platform_errors` | failed internal jobs and platform error entries in the last 24 h, platform-wide | rate over 2 x the 7-day mean warn, over 5 x fail |
+| `platform_errors` | failed internal jobs and platform error entries in the last 24 h, platform-wide | at least 3 and rate over 2 x the 7-day mean warn, at least 5 and over 5 x fail (absolute floor, #3370) |
 | `module_link` | the configured links to the Filigran modules it reads (OpenCTI, OpenAEV): configured and last successful call | configured and failing fail |
 
 The supported range is XTM One's knowledge, not the module's (#2997): no module API

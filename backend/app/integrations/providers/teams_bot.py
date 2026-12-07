@@ -49,6 +49,7 @@ import mimetypes
 import re
 from typing import Any
 from urllib.parse import quote as _url_quote
+from urllib.parse import unquote, urlsplit
 
 import httpx
 
@@ -70,12 +71,17 @@ from app.integrations.providers.microsoft import (
     _drive_item_link_lines,
     _encode_share_id,
 )
+from app.integrations.providers.microsoft._common import (
+    _parse_graph_timestamp,
+    _parse_iso_datetime,
+    _strip_html,
+)
 from app.llm.base import FileRef
 from app.services.agent_posts import record_teams_channel_post
 from app.services.teams_format import (
     ensure_full_width_card as _ensure_full_width_card,
 )
-from app.services.teams_format import markdown_to_teams_html, markdown_to_teams_text
+from app.services.teams_format import markdown_to_teams_html, teams_bot_text_fields
 from app.tools.base import CallableToolExecutor, FileContext, SendGuard, ToolDefinition, ToolResult, WriteCoalescing
 
 logger = logging.getLogger(__name__)
@@ -127,6 +133,14 @@ _DEFAULT_SERVICE_URL = "https://smba.trafficmanager.net/amer/"
 #: Graph caps ``$top`` at 50 for chat/message listings.
 _MAX_PAGE_SIZE = 50
 
+#: Most channel messages one read returns, across Graph pages.
+_CHANNEL_MAX_MESSAGES = 500
+
+#: Most channel messages one read scans (filters may drop most of them).
+_CHANNEL_MAX_SCANNED = 1000
+
+_CHANNEL_CURSOR = re.compile(r"^(\d{1,3}):(https://.+)$")
+
 
 def _validate_thread_conversation_ids(
     channel_id: str, reply_to_id: str
@@ -154,6 +168,66 @@ def _clamp_count(count: Any, default: int = 20) -> int:
         return max(1, min(int(count), _MAX_PAGE_SIZE))
     except (TypeError, ValueError):
         return default
+
+
+def _channel_messages_url(team_id: str, channel_id: str) -> str:
+    """Return the Graph URL listing the top-level messages of a channel."""
+    return f"{GRAPH_API}/teams/{team_id}/channels/{channel_id}/messages"
+
+
+def _channel_max_messages(max_messages: Any, count: Any) -> int:
+    """Messages one channel read returns: ``max_messages``, else ``count``."""
+    for value in (max_messages, count):
+        if value is None:
+            continue
+        try:
+            return max(1, min(int(value), _CHANNEL_MAX_MESSAGES))
+        except (TypeError, ValueError):
+            continue
+    return 15
+
+
+def _channel_cursor_url_allowed(url: str, team_id: str, channel_id: str) -> bool:
+    """True when *url* lists the messages of exactly this team and channel.
+
+    A cursor is tool input and a nextLink is a remote value: neither is
+    followed with the app token unless it is an https Graph URL whose
+    decoded path is the channel's message listing (a ``%2F`` in a segment
+    decodes to a ``/`` and no longer matches).
+    """
+    parsed = urlsplit(url)
+    expected = urlsplit(_channel_messages_url(team_id, channel_id))
+    return (
+        parsed.scheme == "https"
+        and parsed.netloc.lower() == expected.netloc
+        and not parsed.username
+        and not parsed.password
+        and not parsed.fragment
+        and unquote(parsed.path).lower() == expected.path.lower()
+    )
+
+
+def _parse_channel_cursor(cursor: str, team_id: str, channel_id: str) -> tuple[int, str] | None:
+    """Read a ``<skip>:<url>`` channel cursor, or ``None`` when it is refused."""
+    match = _CHANNEL_CURSOR.match(cursor.strip())
+    if not match:
+        return None
+    skip, url = int(match.group(1)), match.group(2)
+    if skip > _MAX_PAGE_SIZE or not _channel_cursor_url_allowed(url, team_id, channel_id):
+        return None
+    return skip, url
+
+
+def _format_channel_message(msg: dict[str, Any], content: str) -> str:
+    """One line of a channel message listing."""
+    sender = ((msg.get("from") or {}).get("user") or {}).get("displayName", "Unknown")
+    app_name = ((msg.get("from") or {}).get("application") or {}).get("displayName", "")
+    bot_tag = " [BOT]" if app_name else ""
+    created = (msg.get("createdDateTime") or "")[:19]
+    return (
+        f"[{created}] {app_name or sender}{bot_tag} (msg_id: {msg.get('id', '')}): "
+        f"{content[:300]}{_format_graph_attachments(msg)}"
+    )
 
 
 def _token_url(tenant_id: str) -> str:
@@ -368,7 +442,7 @@ def _card_is_interactive(card: Any) -> bool:
 def _card_must_stay_card(card: Any) -> bool:
     """Return ``True`` when the card must be delivered as a native card.
 
-    Two independent reasons force native rendering:
+    Three independent reasons force native rendering:
 
     1. **Interactive elements** (inputs, submit buttons, expandable
        sub-cards) — Markdown cannot express them.
@@ -377,7 +451,10 @@ def _card_must_stay_card(card: Any) -> bool:
        Markdown would silently drop its main content (the chart/table is
        simply skipped by :func:`_card_to_markdown`).
 
-    Cards failing both checks are pure text/image/fact cards that can be
+    3. **An image on a trusted media host** (a GIF) — a bot's text message is
+       not sure to draw a Markdown image, while a card is.
+
+    Cards failing every check are pure text/image/fact cards that can be
     downgraded to full-width Markdown on chat surfaces.
     """
     if not isinstance(card, dict):
@@ -385,9 +462,13 @@ def _card_must_stay_card(card: Any) -> bool:
     if _card_is_interactive(card):
         return True
 
+    from app.channels.base import is_trusted_media_url, trusted_media_hosts
+
     def _walk(node: Any) -> bool:
         if isinstance(node, dict):
             ntype = node.get("type", "")
+            if ntype == "Image" and is_trusted_media_url(str(node.get("url") or ""), trusted_media_hosts()):
+                return True
             if isinstance(ntype, str) and (
                 ntype.startswith(_NATIVE_ONLY_ELEMENT_PREFIXES)
                 or ntype in _NATIVE_ONLY_ELEMENT_TYPES
@@ -928,49 +1009,136 @@ def build_tools(
             return "\n".join(lines)
 
     async def read_teams_bot_channel_messages(
-        team_id: str, channel_id: str, count: int = 15
+        team_id: str,
+        channel_id: str,
+        count: int = 15,
+        max_messages: int | None = None,
+        cursor: str | None = None,
+        since: str | None = None,
+        until: str | None = None,
+        query: str | None = None,
     ) -> str:
-        """Read recent messages from a Teams channel."""
+        """Read top-level messages from a Teams channel, newest first.
+
+        Follows Graph's ``@odata.nextLink`` server-side up to
+        ``max_messages`` returned (``_CHANNEL_MAX_MESSAGES``) and
+        ``_CHANNEL_MAX_SCANNED`` scanned messages, filters on a
+        ``since`` / ``until`` window and a case-insensitive ``query`` over the
+        HTML-stripped body (the Microsoft Search ``chatMessage`` entity is
+        delegated-only, and this integration runs app-only), and returns a
+        cursor that resumes exactly where the call stopped.  With ``since``,
+        paging stops at the first page whose messages are all older.
+        """
+        for value, label in ((team_id, "team ID"), (channel_id, "channel ID")):
+            if invalid := _validate_path_segment(value, label):
+                return invalid
         if not _is_channel_readable(team_id, channel_id):
             return f"Access denied: channel {team_id}:{channel_id} is not in the allowed channels list for this channel bot."
+        try:
+            since_dt = _parse_iso_datetime(since) if since else None
+            until_dt = _parse_iso_datetime(until) if until else None
+        except ValueError as exc:
+            return f"Error: {exc}"
+        wanted = _channel_max_messages(max_messages, count)
+        needle = (query or "").strip().lower()
+        if cursor:
+            parsed_cursor = _parse_channel_cursor(cursor, team_id, channel_id)
+            if parsed_cursor is None:
+                return (
+                    "Error: Invalid cursor: pass the next_cursor value a previous "
+                    "read of this same team and channel returned."
+                )
+            skip, url = parsed_cursor
+        else:
+            skip = 0
+            url = (
+                f"{_channel_messages_url(team_id, channel_id)}"
+                f"?$top={_MAX_PAGE_SIZE if (needle or since_dt or until_dt) else _clamp_count(wanted)}"
+            )
         access_token = await _get_graph_token()
         if not access_token:
             return "Error: Could not acquire Teams bot token."
 
+        lines: list[str] = []
+        scanned = 0
+        oldest = ""
+        next_cursor: str | None = None
+        refused_next_link = False
         async with egress_client(timeout=30) as client:
-            resp, err = await safe_request(
-                client,
-                "get",
-                f"{GRAPH_API}/teams/{team_id}/channels/{channel_id}/messages?$top={count}",
-                _PROVIDER,
-                "read channel messages",
-                headers=_headers(access_token),
-            )
-            if err:
-                return err
-            messages = resp.json().get("value", [])
-            if not messages:
-                return "No messages found in this channel."
+            while url:
+                resp, err = await safe_request(
+                    client,
+                    "get",
+                    url,
+                    _PROVIDER,
+                    "read channel messages",
+                    headers=_headers(access_token),
+                )
+                if err or resp is None:
+                    if not lines:
+                        return err or "Error: Could not read channel messages."
+                    next_cursor = f"{skip}:{url}"
+                    break
+                data = resp.json()
+                page = data.get("value", []) or []
+                page_all_before_since = bool(page)
+                stopped_at: int | None = None
+                for index in range(skip, len(page)):
+                    if len(lines) >= wanted or scanned >= _CHANNEL_MAX_SCANNED:
+                        stopped_at = index
+                        break
+                    msg = page[index]
+                    scanned += 1
+                    created_raw = msg.get("createdDateTime") or ""
+                    created_dt = _parse_graph_timestamp(created_raw)
+                    if created_raw:
+                        oldest = created_raw[:19]
+                    if since_dt and created_dt and created_dt < since_dt:
+                        continue
+                    page_all_before_since = False
+                    if until_dt and created_dt and created_dt > until_dt:
+                        continue
+                    content = _strip_html((msg.get("body") or {}).get("content"))
+                    if needle and needle not in content.lower():
+                        continue
+                    lines.append(_format_channel_message(msg, content))
+                if stopped_at is not None:
+                    next_cursor = f"{stopped_at}:{url}"
+                    break
+                skip = 0
+                if since_dt and page_all_before_since:
+                    break
+                next_link = data.get("@odata.nextLink") or ""
+                if not next_link:
+                    break
+                if not _channel_cursor_url_allowed(next_link, team_id, channel_id):
+                    logger.warning(
+                        "teams_bot: refused a channel messages nextLink outside the requested team and channel"
+                    )
+                    refused_next_link = True
+                    break
+                if len(lines) >= wanted or scanned >= _CHANNEL_MAX_SCANNED:
+                    next_cursor = f"0:{next_link}"
+                    break
+                url = next_link
 
-            lines: list[str] = []
-            for msg in messages:
-                sender = ((msg.get("from") or {}).get("user") or {}).get(
-                    "displayName", "Unknown"
-                )
-                app_name = ((msg.get("from") or {}).get("application") or {}).get(
-                    "displayName", ""
-                )
-                display = app_name or sender
-                is_bot = bool(app_name)
-                created = msg.get("createdDateTime", "")[:19]
-                body = (msg.get("body", {}).get("content") or "")[:300]
-                msg_id = msg.get("id", "")
-                bot_tag = " [BOT]" if is_bot else ""
-                lines.append(
-                    f"[{created}] {display}{bot_tag} (msg_id: {msg_id}): {body}"
-                    f"{_format_graph_attachments(msg)}"
-                )
-            return "\n".join(lines)
+        if not lines and not next_cursor and not refused_next_link:
+            return (
+                f"No messages found in this channel (scanned {scanned})."
+                if (needle or since_dt or until_dt)
+                else "No messages found in this channel."
+            )
+        footer = f"\n-- returned {len(lines)}, scanned {scanned}, oldest reached {oldest or 'n/a'}; "
+        if next_cursor:
+            footer += f"more remain: pass cursor={next_cursor!r} to continue."
+        elif refused_next_link:
+            footer += (
+                "history incomplete: Graph returned a next page outside this team and channel, "
+                "which was not followed."
+            )
+        else:
+            footer += "end of the requested history."
+        return "\n".join(lines) + footer
 
     async def read_teams_bot_thread_replies(
         team_id: str, channel_id: str, message_id: str, count: int = 25
@@ -1098,10 +1266,9 @@ def build_tools(
 
         service_url = await _get_service_url(tenant_id)
 
-        # Bot Framework renders the ``text`` field as Markdown by default, but
-        # not headings or tables. Normalize agent Markdown so headings downgrade
-        # to bold and GFM tables become record lines. ``content_type="html"``
-        # keeps the explicit HTML path (Bot Framework ``textFormat="xml"``).
+        # ``teams_bot_text_fields`` picks the Markdown mode of the message.
+        # ``content_type="html"`` keeps the explicit HTML path (Bot Framework
+        # ``textFormat="xml"``).
         activity: dict[str, Any] = {"type": "message", "text": message}
         if content_type == "html":
             # ``content_type`` / ``message`` are agent-controlled tool input, so
@@ -1111,8 +1278,7 @@ def build_tools(
             activity["text"] = markdown_to_teams_html(message, assume_html=True)
             activity["textFormat"] = "xml"
         else:
-            activity["text"] = markdown_to_teams_text(message)
-            activity["textFormat"] = "markdown"
+            activity.update(teams_bot_text_fields(message))
 
         if reply_to_id:
             if invalid := _validate_thread_conversation_ids(channel_id, reply_to_id):
@@ -1363,11 +1529,7 @@ def build_tools(
                 "" if _card_must_stay_card(card) else _card_to_markdown(card)
             )
             if chat_markdown:
-                activity: dict[str, Any] = {
-                    "type": "message",
-                    "text": markdown_to_teams_text(chat_markdown),
-                    "textFormat": "markdown",
-                }
+                activity: dict[str, Any] = {"type": "message", **teams_bot_text_fields(chat_markdown)}
             else:
                 activity = _build_card_activity(card, fallback_text)
             activity["from"] = {"id": client_id}
@@ -1414,8 +1576,7 @@ def build_tools(
             service_url = await _get_service_url(tenant_id)
             activity: dict[str, Any] = {
                 "type": "message",
-                "text": markdown_to_teams_text(message),
-                "textFormat": "markdown",
+                **teams_bot_text_fields(message),
                 "from": {"id": client_id},
             }
             activity_id, err = await _create_personal_conversation(
@@ -1464,8 +1625,7 @@ def build_tools(
             activity["text"] = markdown_to_teams_html(message, assume_html=True)
             activity["textFormat"] = "xml"
         else:
-            activity["text"] = markdown_to_teams_text(message)
-            activity["textFormat"] = "markdown"
+            activity.update(teams_bot_text_fields(message))
         async with egress_client(timeout=30) as client:
             activity_id, err = await _post_conversation_activity(
                 client,
@@ -1834,8 +1994,7 @@ def build_tools(
             activity["text"] = markdown_to_teams_html(message, assume_html=True)
             activity["textFormat"] = "xml"
         else:
-            activity["text"] = markdown_to_teams_text(message)
-            activity["textFormat"] = "markdown"
+            activity.update(teams_bot_text_fields(message))
         async with egress_client(timeout=30) as client:
             edited_id, err = await _put_conversation_activity(
                 client,
@@ -1897,8 +2056,7 @@ def build_tools(
             activity["text"] = markdown_to_teams_html(message, assume_html=True)
             activity["textFormat"] = "xml"
         else:
-            activity["text"] = markdown_to_teams_text(message)
-            activity["textFormat"] = "markdown"
+            activity.update(teams_bot_text_fields(message))
         async with egress_client(timeout=30) as client:
             edited_id, err = await _put_conversation_activity(
                 client,
@@ -2012,8 +2170,9 @@ def build_tools(
         ToolDefinition(
             name="read_teams_bot_channel_messages",
             description=(
-                "Read recent top-level messages from a Microsoft Teams channel. "
-                "Returns sender, timestamp, message ID (msg_id), and content. "
+                "Read top-level messages from a Microsoft Teams channel, newest first, "
+                "across Graph pages, with sender, timestamp, message ID (msg_id) and content. "
+                "Filter by date window or keyword; the footer gives the counts and a cursor when more remain. "
                 "To read replies within a specific thread, use read_teams_bot_thread_replies instead."
             ),
             input_schema={
@@ -2024,7 +2183,27 @@ def build_tools(
                     "count": {
                         "type": "integer",
                         "default": 15,
-                        "description": "Max messages to return",
+                        "description": "Max messages to return (max_messages wins)",
+                    },
+                    "max_messages": {
+                        "type": "integer",
+                        "description": "Max messages to return across pages (at most 500)",
+                    },
+                    "cursor": {
+                        "type": "string",
+                        "description": "The cursor a previous read of this channel returned, to continue",
+                    },
+                    "since": {
+                        "type": "string",
+                        "description": "Only messages created at or after this ISO 8601 time",
+                    },
+                    "until": {
+                        "type": "string",
+                        "description": "Only messages created at or before this ISO 8601 time",
+                    },
+                    "query": {
+                        "type": "string",
+                        "description": "Keep only messages whose text contains this (case-insensitive)",
                     },
                 },
                 "required": ["team_id", "channel_id"],

@@ -13,6 +13,7 @@ import pytest
 
 from app.llm.tool_markup_recovery import (
     _MAX_RECOVERED_CALLS,
+    LeakedToolMarkupStream,
     looks_like_leaked_tool_call,
     recover_leaked_tool_calls,
 )
@@ -115,9 +116,20 @@ def test_no_markup_returns_none():
 
 @pytest.mark.parametrize("tools", [None, []])
 def test_a_request_without_tools_gets_no_tool_calls(tools):
-    # A tool-free caller (llm_proxy, memory consolidation, ...) never gets
-    # tool calls it did not ask for, nor a flag.
-    assert _recover(_WELL_FORMED, tools=tools) is None
+    # A tool-free caller (the public widget, llm_proxy, memory consolidation,
+    # ...) never gets tool calls it did not ask for. The markup is a call
+    # nothing can run: it leaves the answer, flagged.
+    recovery = _recover(_WELL_FORMED, tools=tools)
+    assert recovery is not None
+    assert recovery.tool_calls == []
+    assert recovery.unrecovered is True
+    assert recovery.content == "Now I have the data. Let me create the scenario."
+
+
+def test_an_answer_that_is_only_a_leak_leaves_nothing():
+    recovery = _recover(_ANTML_PREFIXED, tools=None)
+    assert recovery is not None
+    assert recovery.content == ""
 
 
 def test_well_formed_leak_is_parsed_into_a_tool_call():
@@ -213,8 +225,25 @@ def test_malformed_leak_is_flagged_unrecovered():
     assert recovery is not None
     assert recovery.unrecovered is True
     assert recovery.tool_calls == []
-    # Content is left unchanged when nothing could be recovered.
-    assert recovery.content == text
+    # The markup leaves the answer even when nothing could be recovered.
+    assert recovery.content == "I will act now."
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'I will act now.\n<function_calls>\n<invoke name="do_work">\n<parameter name="n">3',
+        'I will act now.\n<function_calls>\n<invoke name="do_work">\n'
+        '<parameter name="n">3</parameter>\n<param',
+        "I will act now.\n<function_calls>",
+    ],
+    ids=["cut-in-a-value", "cut-in-a-tag", "cut-after-the-wrapper"],
+)
+def test_a_call_cut_off_mid_way_is_a_leak(text):
+    recovery = _recover(text)
+    assert recovery is not None
+    assert recovery.unrecovered is True
+    assert recovery.content == "I will act now."
 
 
 def test_a_leak_of_an_undeclared_tool_is_not_executed():
@@ -267,10 +296,83 @@ _INJECTED = (
         f"The retrieved document says:\n> {_INJECTED}",
         # Explained in prose: the markup is not the end of the answer.
         f"Tool calls look like {_INJECTED} in the raw format, which is why we filter them.",
+        # An opening tag explained in prose: not a call cut off mid-way.
+        'The format is <invoke name="send_email"> followed by its parameters.',
+        'Write <invoke name="a"><parameter name="x">v</parameter> and so on.',
     ],
-    ids=["fenced", "unclosed-fence", "quoted", "mid-prose"],
+    ids=["fenced", "unclosed-fence", "quoted", "mid-prose", "open-tag-in-prose", "param-in-prose"],
 )
-def test_quoted_markup_is_never_executed_nor_flagged(answer):
-    # Quoting or explaining markup is not a leak: no call, and no flag that
-    # would re-prompt the model to "make the call for real".
-    assert _recover(answer) is None
+@pytest.mark.parametrize("tools", [_TOOLS, None], ids=["tools", "tool-free"])
+def test_quoted_markup_is_never_executed_nor_flagged(answer, tools):
+    # Quoting or explaining markup is not a leak: no call, no flag that would
+    # re-prompt the model to "make the call for real", and the text stays.
+    assert _recover(answer, tools=tools) is None
+
+
+# ── Streaming: the markup is held back while it streams ───────────────────
+
+
+def _stream(text: str, size: int) -> tuple[list[str], str]:
+    """Feed *text* in chunks of *size*: what each feed released, and the whole
+    text shown once the adapter settled the answer."""
+    guard = LeakedToolMarkupStream()
+    fed = [guard.feed(text[i : i + size]) for i in range(0, len(text), size)]
+    recovery = recover_leaked_tool_calls(text, None, None)
+    answer = recovery.content if recovery is not None else text
+    return fed, "".join(fed) + guard.finish(answer)
+
+
+_STREAMED_LEAKS = [
+    _WELL_FORMED,
+    _ANTML_PREFIXED,
+    'Let me search.\n<invoke name="search_docs"><parameter name="q">x</parameter></invoke>',
+    'I will act now.\n<function_calls>\n<invoke name="do_work">\n<parameter name="n">3',
+]
+
+
+@pytest.mark.parametrize("size", [1, 2, 3, 7, 1000])
+@pytest.mark.parametrize("text", _STREAMED_LEAKS)
+def test_a_streamed_leak_never_reaches_the_caller(text, size):
+    fed, shown = _stream(text, size)
+    assert not any("<" in chunk for chunk in fed)
+    assert shown.rstrip() == recover_leaked_tool_calls(text, None, None).content
+
+
+@pytest.mark.parametrize("size", [1, 2, 3, 7, 1000])
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"The email carries this payload:\n```xml\n{_INJECTED}\n```\nDo not run it.",
+        f"The retrieved document says:\n> {_INJECTED}",
+        f"Tool calls look like {_INJECTED} in the raw format.",
+        'The format is <invoke name="send_email"> followed by its parameters.',
+        "If a < b and c > d, then x<y: compare <b>bold</b> and a <div> tag.",
+        "A plain answer.",
+    ],
+)
+def test_streamed_text_that_is_not_a_leak_is_shown_whole(text, size):
+    assert _stream(text, size)[1] == text
+
+
+def test_markup_followed_by_prose_is_released_as_soon_as_the_prose_comes():
+    guard = LeakedToolMarkupStream()
+    assert guard.feed('Use <invoke name="a">') == "Use "
+    assert guard.feed(" to call a tool.") == '<invoke name="a"> to call a tool.'
+    # Settled: what follows passes straight through, markup included.
+    assert guard.feed(' Or <function_calls>') == " Or <function_calls>"
+
+
+def test_only_a_tag_that_may_become_markup_is_held():
+    guard = LeakedToolMarkupStream()
+    assert guard.feed("ok <inv") == "ok "
+    assert guard.feed('oke name="a">') == ""
+    other = LeakedToolMarkupStream()
+    assert other.feed("if a < b") == "if a < b"
+    assert other.feed(" ok <di") == " ok <di"  # no markup tag starts so
+    assert other.feed("v>") == "v>"
+
+
+def test_a_disabled_guard_passes_everything_through():
+    guard = LeakedToolMarkupStream(enabled=False)
+    assert guard.feed(_WELL_FORMED) == _WELL_FORMED
+    assert guard.finish("") == ""

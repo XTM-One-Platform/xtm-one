@@ -36,7 +36,13 @@ from app.api.v1 import chat_web_stream
 from app.core.database import get_db
 from app.services import chat_turn_guard, chat_turn_stream, chat_web_transport
 from app.services.chat_messages import sent_message_text
-from tests.test_chat_web_sse_transport import _Asgi, _stream, _wait_until, web_env  # noqa: F401 - fixtures
+from tests.test_chat_web_sse_transport import (  # noqa: F401 - fixtures
+    _RESPONSE_HANG_GUARD_SECONDS,
+    _Asgi,
+    _stream,
+    _wait_until,
+    web_env,
+)
 from tests.test_chat_web_steering import (  # noqa: F401 - fixtures
     _FakeSession,
     _patch_general_chat,
@@ -1111,7 +1117,7 @@ async def test_a_send_of_files_alone_runs_its_turn_on_the_request_to_read_them(w
     _patch_general_chat(monkeypatch, _run)
     asgi = _Asgi()
     _connection, response = _stream(web_env, {"content": "", "file_ids": ["f1", "f2"]})
-    await asyncio.wait_for(response({"type": "http"}, asgi.receive, asgi.send), 5)
+    await asyncio.wait_for(response({"type": "http"}, asgi.receive, asgi.send), _RESPONSE_HANG_GUARD_SECONDS)
 
     assert _start_message(asgi)["status"] == 200
     assert asked and asked[0].startswith("Please analyze the attached 2 files.")
@@ -1220,7 +1226,7 @@ async def test_a_withdrawn_steer_and_its_resend_cost_one_send(web_env, monkeypat
     assert isinstance(answer, HTTPException) and answer.status_code == 409
     asgi = _Asgi()
     _connection, response = _stream(web_env, {"content": "also the logs"})
-    await asyncio.wait_for(response({"type": "http"}, asgi.receive, asgi.send), 5)
+    await asyncio.wait_for(response({"type": "http"}, asgi.receive, asgi.send), _RESPONSE_HANG_GUARD_SECONDS)
 
     assert "turn_started" in [f["type"] for f in asgi.frames]
     assert web_env.fake_rl.store[bucket] == 1
@@ -1383,7 +1389,7 @@ async def test_a_send_refused_before_its_turn_is_an_http_error(web_env, monkeypa
     await web_env.fake_kv.set(kept, "1")
     asgi = _Asgi()
     _connection, response = _stream(web_env, {"content": content}, origin="tab-1")
-    await asyncio.wait_for(response({"type": "http"}, asgi.receive, asgi.send), 5)
+    await asyncio.wait_for(response({"type": "http"}, asgi.receive, asgi.send), _RESPONSE_HANG_GUARD_SECONDS)
 
     start = _start_message(asgi)
     headers = dict(start["headers"])
@@ -1431,7 +1437,7 @@ async def test_a_send_refused_after_a_slow_pre_turn_phase_is_still_an_http_error
     _connection, response = _stream(web_env, {"content": "hello"})
     limiter.app = response
     scope = {"type": "http", "method": "POST", "path": "/api/v1/web/chat/messages", "headers": []}
-    await asyncio.wait_for(limiter(scope, asgi.receive, asgi.send), 5)
+    await asyncio.wait_for(limiter(scope, asgi.receive, asgi.send), _RESPONSE_HANG_GUARD_SECONDS)
 
     start = _start_message(asgi)
     assert start["status"] == status
@@ -1449,7 +1455,7 @@ async def test_a_failure_once_the_turn_runs_stays_a_frame(web_env, monkeypatch):
     _patch_general_chat(monkeypatch, _run)
     asgi = _Asgi()
     _connection, response = _stream(web_env, {"content": "hello"})
-    await asyncio.wait_for(response({"type": "http"}, asgi.receive, asgi.send), 5)
+    await asyncio.wait_for(response({"type": "http"}, asgi.receive, asgi.send), _RESPONSE_HANG_GUARD_SECONDS)
 
     assert _start_message(asgi)["status"] == 200
     types = [f["type"] for f in asgi.frames]
@@ -1517,7 +1523,7 @@ async def test_the_message_stream_keeps_alive_one_interval_after_its_last_frame(
 
     _patch_general_chat(monkeypatch, _run)
     _connection, response = _stream(web_env, {"content": "hello"})
-    await asyncio.wait_for(response({"type": "http"}, asgi.receive, _send), 5)
+    await asyncio.wait_for(response({"type": "http"}, asgi.receive, _send), _RESPONSE_HANG_GUARD_SECONDS)
 
     keepalives = [i for i, (_t, body) in enumerate(writes) if body == chat_web_transport.SSE_KEEPALIVE]
     assert len(keepalives) >= 2

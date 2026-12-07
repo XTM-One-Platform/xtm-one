@@ -92,15 +92,17 @@ class JobStatus:
 HOURLY_MAINTENANCE = Job("hourly_maintenance", timedelta(hours=1), timedelta(minutes=15))
 #: A retention pass that stopped at its cap: one bounded pass per tick until empty.
 RETENTION_DRAIN = Job("retention_drain", timedelta(0), timedelta(minutes=5))
+#: The Video Studio throwaways past their expiry (``video_studio.temporary``, #3409).
+TEMPORARY_SWEEP = Job("video_temporary_sweep", timedelta(minutes=5), timedelta(minutes=5))
 #: The check for stale URL-based skills.
 SKILL_REFRESH = Job("skill_refresh", timedelta(hours=1), timedelta(minutes=15))
 #: The AI adoption metrics sync.
 AI_METRICS_SYNC = Job("ai_metrics_sync", timedelta(hours=1), timedelta(minutes=15))
 
 
-def model_prices_git_sync(minutes: int) -> Job:
-    """The model prices git sync, at the cadence its setting gives."""
-    return Job("model_prices_git_sync", timedelta(minutes=max(1, int(minutes))), timedelta(minutes=10))
+def model_catalog_sync(minutes: int) -> Job:
+    """The model catalog read from its GitHub file (and its prices, when enabled), at the cadence its setting gives."""
+    return Job("model_catalog_sync", timedelta(minutes=max(1, int(minutes))), timedelta(minutes=10))
 
 
 #: Per-process memory used when Redis cannot be read.

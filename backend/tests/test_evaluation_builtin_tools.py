@@ -10,7 +10,7 @@ from fastapi import HTTPException
 import app.services.builtin_tools.evaluations as evaluations_module
 from app.tools.base import ToolCall
 
-pytestmark = pytest.mark.usefixtures("evaluation_enabled")  # evaluation is off by default
+pytestmark = pytest.mark.usefixtures("evaluation_enabled", "code_interpreter_enabled")  # evaluation is off by default
 
 _ALL_TOOL_NAMES = {
     "list_evaluations",
@@ -21,6 +21,11 @@ _ALL_TOOL_NAMES = {
     "get_placebo_comparison",
     "compare_evaluation_runs",
     "get_agent_feedback",
+    # The GitHub dataset import (#3420, tests/test_github_dataset_tools.py).
+    "inspect_github_repository",
+    "read_github_file",
+    "preview_github_dataset_conversion",
+    "import_github_dataset",
 }
 
 

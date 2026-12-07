@@ -1501,8 +1501,10 @@ def can_manage_as(
     The one manage rule, for code paths that carry ``user_id`` + ``is_admin``
     rather than a ``User`` row (the tool builders, which run as the acting
     user): a company-managed entity is managed by admins only; a personal one
-    by its creator, an admin, or a ``config`` / ``config_with_chats`` grantee.
-    An agent of the Platform Health fleet is managed by nobody, admins included
+    by its creator, an admin, or a ``config`` / ``config_with_chats`` grantee -
+    an admin only where the model lets the role reach personal rows
+    (:func:`admin_reaches_personal_rows`: not an integration, which an admin
+    edits like anyone else). An agent of the Platform Health fleet is managed by nobody, admins included
     (``services.health.read_only``): the seed rewrites it on every boot.
     """
     from app.services.health.read_only import is_health_agent
@@ -1511,7 +1513,9 @@ def can_manage_as(
         return False
     if entity.is_company_managed:
         return is_admin
-    if is_admin or (user_id is not None and entity.user_id == user_id):
+    if user_id is not None and entity.user_id == user_id:
+        return True
+    if is_admin and admin_reaches_personal_rows(entity):
         return True
     perm = get_effective_permission(entity, user_id, user_group_ids)
     return perm is not None and perm in SHARE_PERMISSIONS_CONFIG
@@ -1525,7 +1529,8 @@ def can_manage(
     """Return True if the user may edit/delete the entity.
 
     Company-managed entities can only be managed by admins.
-    Personal entities can be managed by the creator, an admin, or anyone
+    Personal entities can be managed by the creator, an admin (not of a
+    personal integration: :func:`admin_reaches_personal_rows`), or anyone
     holding a ``config`` / ``config_with_chats`` grant — whether that grant
     names them directly or reaches them through a group. ``read_only``
     grantees can see but NOT edit.
@@ -1798,6 +1803,47 @@ def require_run_access(
         raise HTTPException(status_code=404, detail="Run not found")
 
 
+def run_transcript_readable(run: AssignmentRun, user_id: uuid.UUID, *, is_admin: bool) -> bool:
+    """Whether a viewer may read a run's tool calls and tool results.
+
+    A company-managed run is visible to every user (``run_visible_filter``)
+    but executes as its run-as user (``user_id``), who may be an
+    administrator: its tool results can carry objects the viewer's own
+    identity cannot read. The transcript of a company-managed run is therefore
+    returned whole only to an administrator and to its run-as user; any other
+    viewer gets the steps without their arguments and results (#3494, #3495).
+    A personal run is unchanged: only its owner or an administrator can open
+    it (``run_visible_filter``).
+    """
+    if is_admin or not run.is_company_managed:
+        return True
+    return run.user_id is not None and run.user_id == user_id
+
+
+def redact_run_steps(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The agentic steps of a run as a viewer without transcript access sees them.
+
+    Tool calls keep their id and name, lose their arguments and the text the
+    model wrote alongside them; tool results are dropped; the final response
+    is kept. Every tool-call step is marked ``redacted``.
+    """
+    shown: list[dict[str, Any]] = []
+    for step in steps:
+        kind = step.get("type")
+        if kind == "tool_result":
+            continue
+        if kind == "tool_calls":
+            calls = [
+                {"id": call.get("id", ""), "name": call.get("name", ""), "arguments": {}}
+                for call in step.get("tool_calls") or []
+                if isinstance(call, dict)
+            ]
+            shown.append({"type": "tool_calls", "content": "", "tool_calls": calls, "redacted": True})
+            continue
+        shown.append(step)
+    return shown
+
+
 def continuing_run_is_company_managed(
     source_is_company_managed: bool | None,
     *,
@@ -2004,6 +2050,66 @@ async def resolve_company_managed_owner_id(
     return row.scalar_one_or_none()
 
 
+def may_transfer_owner(actor: User, entity: Any, *, allow_owner: bool) -> bool:
+    """Whether *actor* may give *entity* to another user.
+
+    An admin always may. With *allow_owner*, so may the current owner of a
+    personal (not company-managed) entity. Served as ``can_transfer`` so the
+    frontend never re-spells it.
+    """
+    if actor.is_admin:
+        return True
+    if not allow_owner or getattr(entity, "is_company_managed", False):
+        return False
+    owner = getattr(entity, "user_id", None)
+    return owner is not None and _canonical_uuid(owner) == _canonical_uuid(actor.id)
+
+
+def can_transfer_ownership(actor: User, entity: Any) -> bool:
+    """What ``can_transfer`` serves: the transfer endpoints accept *actor*.
+
+    :func:`may_transfer_owner` with the owner allowed, minus what no one gives
+    away: a built-in (the seed owns it).
+    """
+    if getattr(entity, "is_builtin", False):
+        return False
+    return may_transfer_owner(actor, entity, allow_owner=True)
+
+
+async def keep_former_owner_access(
+    db: AsyncSession,
+    entity: Any,
+    former_owner_id: uuid.UUID | None,
+    *,
+    keep: bool,
+) -> None:
+    """After an owner transfer, re-normalise the per-user grants for the new owner.
+
+    A grant naming the new owner confers nothing any more and is dropped. Any
+    grant already naming the former owner (a stale one, from before they owned
+    it) is dropped too; with *keep* alone they get a ``config`` grant (edit, no
+    chats), so the person who built the entity can still maintain it.
+    """
+    ids = [str(u) for u in (getattr(entity, "shared_user_ids", None) or [])]
+    permissions = dict(getattr(entity, "shared_user_permissions", None) or {})
+    former = _canonical_uuid(former_owner_id) if former_owner_id else None
+    if former:
+        ids = [u for u in ids if _canonical_uuid(u) != former]
+        permissions = {key: value for key, value in permissions.items() if _canonical_uuid(key) != former}
+    if keep and former and former != _canonical_uuid(entity.user_id):
+        ids.append(former)
+        permissions[former] = SHARE_PERMISSION_CONFIG
+    entity.shared_user_ids, entity.shared_user_permissions = await normalize_user_grants(
+        db,
+        ids,
+        permissions,
+        # Every id but the former owner was already stored; the former owner
+        # is active, having just made the request.
+        existing_ids=ids,
+        owner_id=entity.user_id,
+    )
+
+
 async def apply_owner_transfer(
     db: AsyncSession,
     *,
@@ -2013,8 +2119,10 @@ async def apply_owner_transfer(
     entity_type: str,
     entity_name: str,
     request: Request | None = None,
+    allow_owner: bool = False,
 ) -> bool:
-    """Admin-only owner (``user_id``) transfer for an ownable entity.
+    """Owner (``user_id``) transfer for an ownable entity: admins, and with
+    *allow_owner* the current owner of a personal entity.
 
     Reassigns ``entity.user_id`` to *new_owner_id* and records a dedicated
     ``transfer_ownership`` audit entry. Shared by every ownable entity's update
@@ -2022,12 +2130,18 @@ async def apply_owner_transfer(
     prompts, agent skills) so the admin-only contract and validation can never
     drift between them.
 
+    The update endpoints keep it admin-only. The dedicated transfer endpoints
+    (``POST /agents/{id}/transfer``, ``POST /fleets/{id}/transfer``) pass
+    *allow_owner*: the person who owns a personal entity may give it away. A
+    ``config`` grantee never may (it manages the entity, it does not own it),
+    nor the owner of a company-managed entity, which administrators govern.
+
     A no-op returning ``False`` when *new_owner_id* is ``None`` or already the
     current owner. Returns ``True`` when the owner was reassigned (so callers
     can cascade — e.g. agents mirror the owner onto their assignments).
 
     Raises :class:`HTTPException`:
-      * 403 when *actor* is not an admin and attempts a real transfer — checked
+      * 403 when *actor* may not transfer and attempts a real transfer — checked
         BEFORE UUID validation, so a non-admin never sees a 422 (which would
         leak that the owner field is processed for them),
       * 422 when an admin supplies a *new_owner_id* that is not a valid UUID,
@@ -2050,10 +2164,14 @@ async def apply_owner_transfer(
     # ``user_id`` for non-admins, but re-saving the current owner must not 403).
     if new_uuid is not None and entity.user_id == new_uuid:
         return False
-    if not actor.is_admin:
+    if not may_transfer_owner(actor, entity, allow_owner=allow_owner):
         raise HTTPException(
             status_code=403,
-            detail="Only admins can change the owner of an entity",
+            detail=(
+                "Only the owner or an admin can transfer this entity"
+                if allow_owner
+                else "Only admins can change the owner of an entity"
+            ),
         )
     if parse_error is not None:
         # Admin supplied a malformed UUID — surface the precise 422.
@@ -3020,7 +3138,10 @@ async def get_user_integration(
 ) -> Integration:
     """Load an Integration visible to the user, or raise 404.
 
-    When *is_admin* is ``True``, visibility checks are bypassed. *lock* holds
+    *is_admin* opens every company-managed integration, ``access_restricted``
+    ones included, and no one else's personal integration: an admin reads
+    those as any user does, theirs or shared with them
+    (:func:`admin_reaches_personal_rows`). *lock* holds
     the row ``FOR UPDATE`` until the caller's commit and reads it afresh, for
     a write validated against what it stores.
     """
@@ -3047,8 +3168,8 @@ async def integration_visible_filter(db: AsyncSession, user_id: Any):
 
     Loads the user's groups and role, so a company-managed integration narrowed
     with ``access_restricted`` stays visible to its grantees and admins only;
-    an admin sees every integration, as :func:`user_visible_filter`
-    has it. With no (or an unparseable) user id: :func:`caller_visible_filter`
+    an admin sees no one else's personal integration unless it is shared with
+    them, as :func:`user_visible_filter` has it. With no (or an unparseable) user id: :func:`caller_visible_filter`
     for a caller with no account - an anonymous caller holds no grant.
     """
     uid = user_id if isinstance(user_id, uuid.UUID) else safe_uuid(user_id)
@@ -3414,7 +3535,10 @@ def user_visible_filter[T: VisibilityQueryable](
     When *is_admin* is ``True``, all entities are visible (no filtering).
     Admins deliberately bypass ``access_restricted`` too: it scopes an entity
     to an audience, it is not a way to keep platform administrators out of
-    data they can already reach through the admin surfaces.
+    data they can already reach through the admin surfaces. A model that keeps
+    personal rows from the role (:func:`admin_reaches_personal_rows`, an
+    integration) gives an admin the three tiers plus every company-managed
+    row instead.
 
     When *user_group_ids* is provided (non-empty), also includes entities
     shared with any of those groups via ``shared_group_ids``.
@@ -3437,14 +3561,16 @@ def user_visible_filter[T: VisibilityQueryable](
     checking which of the two it is.
     """
     internal = hidden_rows_excluded(model_cls)
-    if is_admin:
+    if is_admin and admin_reaches_personal_rows(model_cls):
         from sqlalchemy import true as sa_true
 
         return internal if internal is not None else sa_true()
 
     conditions = [
         model_cls.user_id == user_id,
-        _company_managed_visible(model_cls),
+        # An admin who does not reach personal rows still has every
+        # company-managed one, ``access_restricted`` included.
+        model_cls.is_company_managed.is_(True) if is_admin else _company_managed_visible(model_cls),
         _shared_user_ids_contains(model_cls, user_id),
     ]
     if user_group_ids:
@@ -3467,15 +3593,19 @@ def visible_to_user_column_clause(model_cls: type[VisibilityQueryable], user_id_
     row not narrowed by ``access_restricted``, a per-person grant, a grant to
     one of the person's groups - correlated to *user_id_column* instead of bound
     to one id. A model declaring a ``visibility_parent`` is not supported.
+    The administrator tier covers company-managed rows only on a model that
+    keeps personal rows from the role (:func:`admin_reaches_personal_rows`).
     """
     from sqlalchemy import exists
 
+    admin_reach = [] if admin_reaches_personal_rows(model_cls) else [model_cls.is_company_managed.is_(True)]
     return or_(
         and_(
             # Correlated explicitly, as the group tier is: nested under another
             # subquery, auto-correlation would add the table of
             # *user_id_column* to this FROM and match any administrator.
             exists().where(User.id == user_id_column, User.role == "admin").correlate_except(User),
+            *admin_reach,
             *([hidden] if (hidden := hidden_rows_excluded(model_cls)) is not None else []),
         ),
         shared_with_user_column_clause(model_cls, user_id_column),
@@ -3512,6 +3642,29 @@ def shared_with_user_column_clause(model_cls: type[VisibilityQueryable], user_id
     if (hidden := hidden_rows_excluded(model_cls)) is not None:
         return and_(hidden, visible)
     return visible
+
+
+def admin_reaches_personal_rows(model_or_entity: Any) -> bool:
+    """Whether the admin role alone opens and edits another person's personal
+    rows of this model (an entity or its class). True unless the model sets
+    ``admin_reaches_personal_rows = False``: an integration, whose
+    credentials are its owner's, is reached by an admin only as by any other
+    user (own, shared with them, company-managed). :func:`user_visible_filter`
+    and :func:`can_manage_as` read it, so every list, detail route and write
+    gate follows."""
+    model_cls = model_or_entity if isinstance(model_or_entity, type) else type(model_or_entity)
+    return getattr(model_cls, "admin_reaches_personal_rows", True) is not False
+
+
+def integration_account_holder(user: Any, integration: Any) -> bool:
+    """Whether *user* holds the provider account behind *integration*: an admin
+    for a company-managed one, its owner otherwise. A provider console's
+    account writes (keys, spend limits, models on the server) are the holder's;
+    a ``config`` grantee manages the integration without holding its account,
+    and the admin role holds no personal account."""
+    if integration.is_company_managed:
+        return bool(user.is_admin)
+    return bool(integration.user_id == user.id)
 
 
 def visibility_parent(model_cls: Any) -> tuple[Any, Any] | None:
@@ -3584,8 +3737,10 @@ def user_visible_query[T: VisibilityQueryable](
 #: ``visible`` (the default) is the library set: own, shared with the caller
 #: and company-managed rows, for every caller, admins included - what
 #: the library pages and the pickers list. ``all`` is every row the caller may
-#: open by id: the whole platform for an admin, the same library set for anyone
-#: else, so asking for it never widens a non-admin's reach. The detail pages
+#: open by id: the whole platform for an admin (minus the personal rows of a
+#: model that keeps them from the role, :func:`admin_reaches_personal_rows`),
+#: the same library set for anyone else, so asking for it never widens a
+#: non-admin's reach. The detail pages
 #: read ``all`` to show what an entity links to (an agent's integrations and
 #: runs, the agents using a knowledge base), so an admin sees there every row
 #: the detail routes already open for them.

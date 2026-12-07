@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import time
 import uuid
 from collections.abc import Iterable, MutableMapping
 from dataclasses import dataclass
@@ -362,7 +363,7 @@ async def plan_catch_up_asks(
         (
             await db.execute(
                 select(CtemCase)
-                .where(CtemCase.state.in_(OPEN_STATES))
+                .where(CtemCase.state.in_(OPEN_STATES), CtemCase.demo.is_(False))
                 .order_by(CtemCase.severity.asc().nulls_last(), CtemCase.sla_due_at.asc().nulls_last())
                 .limit(SCAN_MAX)
             )
@@ -430,7 +431,7 @@ async def catch_up_places(
     if not wanted:
         return {}
     try:
-        backlog = await plan_catch_up_asks(db, limit=SCAN_MAX, now=now)
+        backlog = await _backlog_order(db, now=now)
     except Exception:
         logger.warning("CTEM case catch-up backlog unreadable; the case read answers without it", exc_info=True)
         return {}
@@ -438,8 +439,7 @@ async def catch_up_places(
 
     every = sweep_seconds()
     places: dict[str, dict[str, Any]] = {}
-    for index, (case, _owner, attempt) in enumerate(backlog):
-        cid = str(case.id)
+    for index, (cid, attempt) in enumerate(backlog):
         if cid in wanted:
             places[cid] = {
                 "position": index + 1,
@@ -450,6 +450,30 @@ async def catch_up_places(
                 "asked_before": attempt,
             }
     return places
+
+
+#: How long a worker reuses the catch-up backlog order for the case reads (#3164).
+BACKLOG_READ_TTL_SECONDS = 20.0
+_backlog_memo: dict[str, tuple[float, list[tuple[str, int]]]] = {}
+
+
+async def _backlog_order(db: AsyncSession, *, now: datetime | None = None) -> list[tuple[str, int]]:
+    """The catch-up backlog as ``(case id, asks made)``, most urgent first, for a case read (#3164).
+
+    Reading it walks every open case, its asks and the case automation runs (145 to
+    400 ms on a 7k-signal deployment), on every list read. A worker reuses the order
+    for :data:`BACKLOG_READ_TTL_SECONDS`: the backlog moves on the scheduled sweep
+    (hourly by default) and on an ask, so a place read a few seconds late is still
+    the place. A read with its own *now* (a test, a pass) is never memoized.
+    """
+    if now is None:
+        held = _backlog_memo.get("order")
+        if held is not None and time.monotonic() - held[0] < BACKLOG_READ_TTL_SECONDS:
+            return held[1]
+    order = [(str(case.id), attempt) for case, _owner, attempt in await plan_catch_up_asks(db, limit=SCAN_MAX, now=now)]
+    if now is None:
+        _backlog_memo["order"] = (time.monotonic(), order)
+    return order
 
 
 async def asks_spent(db: AsyncSession, case_ids: Iterable[object]) -> set[str]:
@@ -472,7 +496,9 @@ async def asks_spent(db: AsyncSession, case_ids: Iterable[object]) -> set[str]:
             (
                 await db.execute(
                     select(CtemCase).where(
-                        CtemCase.id.in_([uuid.UUID(cid) for cid in sorted(wanted)]), CtemCase.state.in_(OPEN_STATES)
+                        CtemCase.id.in_([uuid.UUID(cid) for cid in sorted(wanted)]),
+                        CtemCase.state.in_(OPEN_STATES),
+                        CtemCase.demo.is_(False),
                     )
                 )
             )

@@ -24,7 +24,7 @@ import uuid
 import zipfile
 from collections.abc import Iterable
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, cast
 
@@ -71,6 +71,7 @@ from app.api.v1.helpers import (
 from app.api.v1.schemas.evaluation import (
     EVALUATION_EXECUTION_MODES,
     EVALUATION_RUN_MODES,
+    MAX_ACTIVITY_COLUMNS,
     AddAgentsRequest,
     AgentTagsResponse,
     AlwaysAskToolsResponse,
@@ -82,6 +83,7 @@ from app.api.v1.schemas.evaluation import (
     CreateExternalSubjectRequest,
     EvaluationChartResponse,
     EvaluationComparisonResponse,
+    EvaluationCostSummaryResponse,
     EvaluationDetailResponse,
     EvaluationFamilyConflict,
     EvaluationPackage,
@@ -116,6 +118,7 @@ from app.api.v1.schemas.evaluation import (
     RescoreResponse,
     ResumeEvaluationEpisodeRequest,
     ResumeEvaluationEpisodeResponse,
+    ResumeEvaluationRunsRequest,
     RunDiffResponse,
     RunMetricsAggregateResponse,
     RunParamsResponse,
@@ -132,6 +135,7 @@ from app.api.v1.schemas.evaluation import (
 )
 from app.api.v1.schemas.settings import AvailableModelItem
 from app.core.archive_reading import ArchiveBudget, ArchiveTooLargeError
+from app.core.config import settings as app_settings
 from app.core.database import get_db
 from app.core.security import UnusableSecretError, timing_safe_str_eq
 from app.core.utils import build_content_disposition, fit_copy_name, format_exception_message, safe_uuid
@@ -152,9 +156,20 @@ from app.models.evaluation_metric import EvaluationMetric
 from app.models.flow import Flow
 from app.models.user import User
 from app.services.audit import log_audit
-from app.services.evaluation.aggregation import counts_in_headlines
+from app.services.evaluation.aggregation import (
+    counts_in_headlines,
+    evaluation_llm_cost,
+    run_llm_costs,
+    run_quality_figures,
+)
 from app.services.evaluation.bundle_review import BundleReviewRefusedError, load_bundle_review, load_bundle_reviews
 from app.services.evaluation.constants import IMPORTED_ANSWERS_EXECUTION_MODE, IMPORTED_ANSWERS_NOT_RUN
+from app.services.evaluation.cost_visibility import (
+    cost_data_masked,
+    served_aggregate,
+    served_execution_details,
+    served_value,
+)
 from app.services.evaluation.cross_comparison import ComparisonRefusedError, compare_evaluations
 from app.services.evaluation.dataset_family_compatibility import (
     check_family_compatibility,
@@ -638,6 +653,7 @@ async def _build_evaluation_response(
         "reuse_default": evaluation.reuse_default,
         "overall_quality_metrics": evaluation.overall_quality_metrics,
         "overall_performance_metrics": evaluation.overall_performance_metrics,
+        "activity_columns": evaluation.activity_columns,
         "placebo_config": evaluation.placebo_config,
         "tags": evaluation.tags or None,
         "agent_ids": [a["id"] for a in agents],
@@ -1536,7 +1552,7 @@ async def get_result_metrics(
         response.append(
             {
                 "key": k,
-                "value": v,
+                "value": served_value(k, v),
                 "half": _metric_half(k),
                 "unit": metric_unit(k),
                 "shown_on_entry": view.shown,
@@ -1570,7 +1586,7 @@ async def get_run_metrics_aggregate(
                 "unit": metric_unit(k),
                 "pooled": is_pooled_key(k),
                 "macro": is_macro_key(k),
-                **v,
+                **served_aggregate(k, v),
             }
             for k, v in sorted(aggregates.items())
         ],
@@ -1579,6 +1595,10 @@ async def get_run_metrics_aggregate(
 
 # The warning reads one evaluation's agents; each costs a few queries.
 MAX_ALWAYS_ASK_AGENT_IDS = 50
+
+# The quality metrics a runs list reads at most: every column the Activity tab
+# keeps, a derived one (STIX Bundle F1) asked through its two parts.
+MAX_RUN_LIST_METRIC_KEYS = 2 * MAX_ACTIVITY_COLUMNS
 
 
 @router.get("/always-ask-tools", response_model=AlwaysAskToolsResponse)
@@ -1953,8 +1973,8 @@ async def get_run(
             "is_execution_anomaly": r.execution_anomaly_kind is not None,
             "execution_anomaly_kind": r.execution_anomaly_kind,
             "is_judge_failure": bool(r.is_judge_failure),
-            "execution_details": _truncate_execution_details_for_response(
-                r.execution_details
+            "execution_details": served_execution_details(
+                _truncate_execution_details_for_response(r.execution_details)
             ),
             "created_at": r.created_at.isoformat(),
         }
@@ -2971,6 +2991,8 @@ async def list_evaluation_available_models(
     user's evaluation would be offered models its save refuses (a run's model is
     decided on the owner's providers).
     """
+    from app.api.v1.settings import _mark_retirements
+    from app.llm.identity import set_llm_caller
     from app.llm.router import get_available_models, is_chat_capable_model
     from app.services.evaluation_engine import evaluation_owner_id, owner_model_routing
 
@@ -2979,11 +3001,15 @@ async def list_evaluation_available_models(
         db, user.id, evaluation_id, user_group_ids, is_admin=user.is_admin
     )
     routing = await owner_model_routing(db, evaluation_owner_id(evaluation))
-    return [
-        AvailableModelItem(**m)
-        for m in await get_available_models(db, routing=routing)
-        if is_chat_capable_model(m.get("model"))
-    ]
+    set_llm_caller(user.id, user.email)
+    return await _mark_retirements(
+        db,
+        [
+            AvailableModelItem(**m)
+            for m in await get_available_models(db, routing=routing)
+            if is_chat_capable_model(m.get("model"))
+        ],
+    )
 
 
 @router.get("/agents/all")
@@ -4192,6 +4218,10 @@ async def update_evaluation(
     ):
         if field in changed:
             setattr(evaluation, field, getattr(body, field))
+    # The Activity tab's columns name the old family's metrics: a new family
+    # shows its own defaults, unless this update picks the columns too.
+    if evaluation.family != composition_before[2] and "activity_columns" not in changed:
+        evaluation.activity_columns = None
     if body.trigger_config is not None:
         evaluation.trigger_config = _trigger_config_after(body.trigger_config, evaluation.trigger_config)
     await apply_group_share_fields(
@@ -5089,8 +5119,6 @@ def _refuse_imported_runs(runs: list[EvaluationRun] | tuple[EvaluationRun, ...])
 
 def _launch_concurrency(evaluation: Evaluation) -> int:
     """Runs one execution dispatches at once: what a placebo comparison's deadline scales by."""
-    from app.core.config import settings as app_settings
-
     return 1 if evaluation.run_mode == "sequential" else app_settings.evaluation_max_concurrent_runs
 
 
@@ -5566,6 +5594,107 @@ async def trigger_evaluation_from_runs(
     ]
 
 
+@router.post("/{evaluation_id}/resume-runs", response_model=list[EvaluationRunResponse])
+async def resume_evaluation_runs(
+    evaluation_id: str,
+    body: ResumeEvaluationRunsRequest,
+    user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    _ai_gate: None = Depends(require_ai_enabled),
+):
+    """Finish failed runs where they stopped (``resume_failed_runs``).
+
+    Unlike "Re-run full", no run is created: each failed run goes back to
+    ``pending`` under one new execution, keeps its results, and runs only the
+    entries left without one, with the versions and settings it started
+    with. A run that is no longer failed is left as it is; ``409`` when none
+    of the selected runs is.
+    """
+    user_group_ids = await get_user_group_ids(db, user.id)
+    evaluation = await _get_user_evaluation(
+        db, user.id, evaluation_id, user_group_ids, is_admin=user.is_admin
+    )
+    await _require_launchable(db, evaluation)
+
+    run_ids = list(
+        dict.fromkeys(str(parse_uuid(rid, label="Run ID")) for rid in body.run_ids or [])
+    )
+    if not run_ids:
+        raise HTTPException(status_code=400, detail="No runs selected")
+    selected = (
+        await db.execute(
+            select(EvaluationRun).where(
+                EvaluationRun.evaluation_id == evaluation.id,
+                EvaluationRun.id.in_([uuid.UUID(rid) for rid in run_ids]),
+            )
+        )
+    ).scalars().all()
+    by_id = {str(run.id): run for run in selected}
+    missing = [rid for rid in run_ids if rid not in by_id]
+    if missing:
+        raise HTTPException(
+            status_code=404,
+            detail="Run(s) not found in this evaluation: " + ", ".join(missing),
+        )
+    failed = [run for run in selected if run.status == "failed"]
+    if not failed:
+        raise HTTPException(status_code=409, detail="None of the selected runs is failed")
+    _refuse_comparison_runs(failed)
+    _refuse_imported_runs(failed)
+    await _require_runs_subjects_visible(db, evaluation, failed)
+    try:
+        await check_runs_served(
+            db,
+            evaluation,
+            [
+                (run.agent_id or external_subject_of(run), run.model_id, run.is_default_model)
+                for run in failed
+            ],
+        )
+    except LaunchRefusedError as refused:
+        raise _http_refusal(refused) from None
+
+    # A run resumes on its own versions, which must still resolve, as for a replay.
+    from app.services.evaluation_engine import (
+        batch_compute_run_replayability,
+        resume_failed_runs,
+    )
+
+    missing_snapshots = await batch_compute_run_replayability(db, failed)
+    missing_by_run = [
+        f"{run.id} ({', '.join(gone)})"
+        for run in failed
+        if (gone := missing_snapshots.get(run.id))
+    ]
+    if missing_by_run:
+        raise HTTPException(
+            status_code=409,
+            detail="Resume impossible: missing version snapshots for run(s) "
+            + "; ".join(missing_by_run),
+        )
+
+    resumed, _execution = await resume_failed_runs(
+        db, str(evaluation.id), [run.id for run in failed]
+    )
+    if not resumed:
+        # Resumed by another request between the read above and the lock.
+        raise HTTPException(status_code=409, detail="None of the selected runs is failed")
+    await log_audit(
+        db,
+        user=user,
+        action="trigger",
+        entity_type="evaluation",
+        entity_id=str(evaluation.id),
+        entity_name=evaluation.name,
+        summary=f"Resumed {len(resumed)} failed run(s) from their finished entries",
+    )
+    await db.commit()
+    from app.services.orchestration_engine import notify_orchestration_wake
+
+    await notify_orchestration_wake()
+    return [await _build_run_response(db, run, missing_snapshots=[]) for run in resumed]
+
+
 @router.post(
     "/{evaluation_id}/rescore-from-runs",
     response_model=RescoreFromRunsResponse,
@@ -5781,6 +5910,9 @@ async def list_runs(
     limit: int = Query(20, ge=1, le=100),
     offset: int = Query(0, ge=0),
     exclude_comparisons: bool = Query(False),
+    # `Annotated`, so a direct call (the tests) reads a real default, not the `Query` marker.
+    metric_keys: Annotated[list[str] | None, Query(max_length=MAX_RUN_LIST_METRIC_KEYS)] = None,
+    include_cost: Annotated[bool, Query()] = False,
     user: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ):
@@ -5788,6 +5920,14 @@ async def list_runs(
 
     ``exclude_comparisons`` leaves a placebo comparison's runs out: the
     Overview ranks configurations, and a comparison's trials would fill its page.
+
+    ``metric_keys`` adds each completed run's own figure on those quality metrics
+    (``metric_values``, ``metric_counts``: :func:`run_quality_figures`), the columns
+    the Activity tab shows; any other key is ignored.
+
+    ``include_cost`` adds each finished run's estimated LLM cost (``llm_cost``,
+    :func:`run_llm_costs`), the Activity tab's Cost column; none is served where
+    ``OBSERVABILITY_COST_DATA_ENABLED`` is off.
     """
     user_group_ids = await get_user_group_ids(db, user.id)
     await _get_user_evaluation(
@@ -5821,16 +5961,62 @@ async def list_runs(
     missing_by_run = await batch_compute_run_replayability(db, runs)
     held_reasons = await _held_reasons_for(db, runs)
     run_modes = await load_run_modes(db, runs)
-    return [
-        await _build_run_response(
+    # Completed runs only: a running one's figures are partial, and its row shows none.
+    figures = (
+        await run_quality_figures(
+            db, [r.id for r in runs if r.status == "completed"], metric_keys
+        )
+        if metric_keys
+        else {}
+    )
+    # A failed or cancelled run spent what its entries record; one still going is partial.
+    costs = (
+        await run_llm_costs(
+            db, [r.id for r in runs if r.status in ("completed", "failed", "cancelled")]
+        )
+        if include_cost and not cost_data_masked()
+        else {}
+    )
+    responses = []
+    for r in runs:
+        response = await _build_run_response(
             db,
             r,
             missing_snapshots=missing_by_run.get(r.id, []),
             held_reasons=held_reasons,
             run_modes=run_modes,
         )
-        for r in runs
-    ]
+        run_figures = figures.get(r.id, {})
+        response["metric_values"] = {key: figure.value for key, figure in run_figures.items()}
+        response["metric_counts"] = {
+            key: list(figure.counts) for key, figure in run_figures.items() if figure.counts is not None
+        }
+        cost = costs.get(r.id)
+        response["llm_cost"] = asdict(cost) if cost else None
+        responses.append(response)
+    return responses
+
+
+@router.get("/{evaluation_id}/cost-summary", response_model=EvaluationCostSummaryResponse)
+async def get_cost_summary(
+    evaluation_id: str,
+    user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """The Overview's cost cards (:func:`evaluation_llm_cost`): the estimated LLM cost of
+    every finished run, the judge left out, as the Activity tab's Cost column adds it
+    up, and the last finished batch's against the one before. Nothing is read where
+    ``OBSERVABILITY_COST_DATA_ENABLED`` is off.
+    """
+    user_group_ids = await get_user_group_ids(db, user.id)
+    await _get_user_evaluation(
+        db, user.id, evaluation_id, user_group_ids, is_admin=user.is_admin
+    )
+    if cost_data_masked():
+        return {"masked": True, "total": None, "runs": 0, "last_batch": None, "previous_batch": None}
+    eid = parse_path_id(evaluation_id, not_found_detail="Evaluation not found")
+    summary = await evaluation_llm_cost(db, eid)
+    return {"masked": False, **asdict(summary)}
 
 
 # ---------------------------------------------------------------------------

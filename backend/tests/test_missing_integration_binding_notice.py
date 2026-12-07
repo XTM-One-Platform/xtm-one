@@ -58,6 +58,23 @@ def test_format_missing_integration_notice_markdown_and_html():
     assert html_notice.startswith("<p><strong>Tool Availability Notice:</strong>")
 
 
+def test_the_notice_says_why_each_binding_was_skipped():
+    from app.services.integration_credentials import INTEGRATION_NOT_VISIBLE_REASON, OWNER_LOST_ACCESS_REASON
+
+    missing = [
+        {"provider": "github", "integration_id": "a", "reason": INTEGRATION_NOT_VISIBLE_REASON},
+        {"provider": "jira", "integration_id": "b", "reason": OWNER_LOST_ACCESS_REASON},
+        {"provider": "notion", "integration_id": "c", "reason": "something_new"},
+    ]
+
+    notice = _format_missing_integration_notice(missing, "markdown")
+
+    assert "github (a): not lent to the person the run acts for" in notice
+    assert "jira (b): the agent's owner no longer has access to it" in notice
+    # A reason the run cannot word is left out, never guessed.
+    assert "notion (c)." in notice
+
+
 def test_format_missing_integration_notice_empty_and_blank_entries():
     assert _format_missing_integration_notice([], "markdown") == ""
     # Entries that sanitize down to nothing fall back to "unknown".
@@ -111,3 +128,21 @@ def test_format_missing_integration_prompt_note():
     assert '"not\\"ion"' in note
 
     assert _format_missing_integration_prompt_note([]) == ""
+
+
+def test_every_reason_a_run_skips_a_binding_for_is_worded_both_ways():
+    """The tool gate's sentence and the run notice's few words: a new reason
+    added to one map and not the other fails here."""
+    from app.services import integration_credentials
+
+    reasons = {
+        value
+        for name, value in vars(integration_credentials).items()
+        if name.endswith("_REASON") and isinstance(value, str)
+    }
+    assert reasons
+    for reason in reasons:
+        assert integration_credentials.run_notice_reason(reason), reason
+        assert integration_credentials.unavailable_integration_reasons(
+            [{"provider": "github", "reason": reason}]
+        ), reason

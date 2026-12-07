@@ -46,6 +46,7 @@ from urllib.parse import quote as _url_encode
 
 from app.core.egress import egress_route
 from app.integrations.file_delivery import FetchError, fetch_file
+from app.integrations.providers.microsoft._cards import build_chat_message
 from app.integrations.providers.microsoft._drive import _encode_drive_filename, _encode_share_id
 from app.integrations.providers.microsoft._teams import (
     _hosted_content_refs,
@@ -82,7 +83,7 @@ from app.services.agent_accounts.providers.microsoft_graph import (
 from app.services.agent_accounts.rules import ListeningPlan
 from app.services.agent_accounts.teams_mentions import may_mention, members_of, resolve_reply_mentions
 from app.services.reaction_feedback import PlatformReaction
-from app.services.teams_format import MentionPlacementError, build_graph_chat_body
+from app.services.teams_format import MentionPlacementError
 from app.services.teams_late_reply import RECENT_MESSAGES, message_to_quote, with_quote
 
 logger = logging.getLogger(__name__)
@@ -846,7 +847,7 @@ class MicrosoftTeamsProvider(MicrosoftGraphProvider):
         kept in ``session.delivery`` for the pipeline to record.
         """
         if not may_mention(text):
-            return {"body": build_graph_chat_body(text)}
+            return build_chat_message(text)[0]
         try:
             members = members_of(await self._members(session, route), session.account_external_id or "")
         except ProviderError as exc:
@@ -855,19 +856,19 @@ class MicrosoftTeamsProvider(MicrosoftGraphProvider):
         resolved = resolve_reply_mentions(text, members)
         session.delivery.update(resolved.report())
         if not resolved.mentions:
-            return {"body": build_graph_chat_body(text)}
+            return build_chat_message(text)[0]
         try:
-            body = build_graph_chat_body(
+            message = build_chat_message(
                 resolved.text, mention_texts=[mention.display_name for mention in resolved.mentions]
-            )
+            )[0]
         except MentionPlacementError as exc:
             logger.info("The mentions of a Teams reply were left as text: %s", exc)
             session.delivery.update(
                 mentions_resolved=[], mentions_unresolved=[f"@{m.display_name}" for m in resolved.mentions]
             )
-            return {"body": build_graph_chat_body(text)}
+            return build_chat_message(text)[0]
         return {
-            "body": body,
+            **message,
             "mentions": [mention.graph_entry(index) for index, mention in enumerate(resolved.mentions)],
         }
 
@@ -1020,7 +1021,7 @@ class MicrosoftTeamsProvider(MicrosoftGraphProvider):
         payload = {
             **message,
             "body": {"contentType": "html", "content": message["body"]["content"] + tags},
-            "attachments": attachments,
+            "attachments": [*(message.get("attachments") or []), *attachments],
         }
         quoted = await self._late_reply_quote(session, route)
         if quoted is not None:

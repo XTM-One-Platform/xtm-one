@@ -151,7 +151,8 @@ async def _add(session, provider: str, columns: dict) -> Integration:
         ("outsider", {"unrestricted", "outsider_own"}),
         ("member", {"unrestricted", "to_group"}),
         ("grantee", {"unrestricted", "to_grantee"}),
-        ("admin", {"unrestricted", "to_group", "to_grantee", "outsider_own"}),
+        # Every company-managed row, and no colleague's unshared personal one.
+        ("admin", {"unrestricted", "to_group", "to_grantee"}),
         (None, {"unrestricted"}),
     ],
 )

@@ -128,7 +128,7 @@
           <ul>
             <li>Run shell commands &amp; read, write and list files</li>
             <li>Capture genuine full-desktop screenshots</li>
-            <li>Control a real, authenticated browser</li>
+            <li>Control a real browser</li>
           </ul>
           <p class="capabilities-note">
             Within this machine's permission model, with approvals in the chat, every
@@ -170,13 +170,28 @@
           </button>
         </div>
 
-        <label class="field">
+        <div class="toggle-row">
+          <div>
+            <p class="toggle-label">Use a browser I started</p>
+            <p class="toggle-hint">
+              Off: agents drive a browser the runner opens on a profile of its own, with no
+              DevTools port; sign in there once and it stays signed in. On: they drive the browser
+              you started at the DevTools URL below, whose port any program on this machine can
+              reach.
+            </p>
+          </div>
+          <button id="toggle-attach-browser" class="switch" role="switch" aria-checked="false">
+            <span class="switch-thumb"></span>
+          </button>
+        </div>
+
+        <label id="cdp-field" class="field" hidden>
           <span class="field-label">Browser CDP endpoint</span>
           <div class="inline">
             <input id="cdp-url" type="text" spellcheck="false" placeholder="http://127.0.0.1:9222" />
             <button id="btn-save-cdp" class="btn btn-outline">Save</button>
           </div>
-          <span class="field-hint">Where agents drive a real browser over the DevTools Protocol.</span>
+          <span class="field-hint">The DevTools URL of the browser you started.</span>
         </label>
 
         <div class="danger">

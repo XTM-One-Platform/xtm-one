@@ -3128,6 +3128,52 @@ def page_limited_kept(entry: Any) -> bool:
     )
 
 
+def held_swap_kept(entry: Any) -> bool:
+    """Whether a paced transition is a content swap held then cut at the page's own pace, kept under the synthesised
+    gate (#3372 retest): its keyframes a few held states and nothing moving (``held_states``,
+    ``transition_pacing.held_steps``: a placeholder, then the list), held, never blended, delivered at the
+    screencast's rate with the worker's quota holding nothing back over it (``screencast_rate``, ``quota_held_back``
+    measured and 0) and no starved window overlapping it. A starved capture or an unread quota is no proof the page
+    paused on its own: still said."""
+    return (
+        isinstance(entry, dict)
+        and bool(entry.get("held_states"))
+        and bool(entry.get("held_not_blended"))
+        and isinstance(entry.get("quota_held_back"), int | float)
+        and float(entry["quota_held_back"]) <= 0.0
+        and not entry.get("starved_window")
+    )
+
+
+def changes_page(event: Any) -> bool:
+    """Whether a step moved the browser to another page: its ``url`` once played differs from ``url_before``, or it
+    opened a tab (``tab_opened``), as ``timeline`` reads a navigation (#2856)."""
+    if not isinstance(event, dict):
+        return False
+    before, after = event.get("url_before"), event.get("url")
+    return bool(before and after and after != before) or bool(event.get("tab_opened"))
+
+
+def navigation_load_kept(entry: Any, event: Any) -> bool:
+    """Whether a paced transition is the load of the page its step navigated to, kept under the synthesised gate
+    (#3372, second retest: the old page, a blank one, a growing loader, the new page settling, seven or eight pictures
+    where :func:`held_swap_kept` reads three at most): its step changed the page (:func:`changes_page`), every frame of
+    it one the browser painted, held, never blended (``held_not_blended``), the worker's quota holding nothing back over
+    it (``quota_held_back`` measured and 0) and no starved window overlapping it. Only motion drawn from keyframes is
+    judged; a blended window, a starved capture, an unread quota, or a window whose canvas copy shows the capture kept
+    fewer frames than the page drew (``page_drew``: capture short) is still said."""
+    return (
+        isinstance(entry, dict)
+        and "scroller" not in entry
+        and entry.get("page_drew") is None
+        and changes_page(event)
+        and bool(entry.get("held_not_blended"))
+        and isinstance(entry.get("quota_held_back"), int | float)
+        and float(entry["quota_held_back"]) <= 0.0
+        and not entry.get("starved_window")
+    )
+
+
 def mark_quota(
     events: Sequence[dict[str, Any]] | None,
     held_back: Any,
@@ -3230,7 +3276,10 @@ def synthesised_transitions(events: Sequence[dict] | None, *, fps: float) -> lis
     :data:`SYNTHESISED_SHARE_MAX` drawn from keyframes rather than captured: ``{step, t, painted, share, held}``, one
     each - ``share`` the frames not painted by the page (``1 - painted / fps``), ``held`` the frames held, not
     blended (a discrete change cut in, or a zoom whose keyframes were not registered). A transition held then cut is
-    said whatever its painted rate. A discrete change cut with no state between (``discrete``,
+    said whatever its painted rate, unless its keyframes are a few held states the page delivered with the quota
+    holding nothing back (:func:`held_swap_kept`, #3372: a list replacing its placeholder), or the held load of the
+    page its step navigated to (:func:`navigation_load_kept`, #3372). A discrete change cut with
+    no state between (``discrete``,
     ``transition_pacing.discrete_cut``: an icon swapped) moved nothing between its two pictures: never said. Nor is a
     transition the page itself drew under the rate, held at its own frames, its quota holding nothing back there
     (:func:`page_limited_kept`, #10970): page-limited, no recorder could capture more."""
@@ -3244,7 +3293,13 @@ def synthesised_transitions(events: Sequence[dict] | None, *, fps: float) -> lis
         for entry in [*(event.get("scrolls") or []), *(event.get("motion") or [])]:
             if not (isinstance(entry, dict) and entry.get("paced") and counts(entry)) or entry.get("discrete"):
                 continue
-            if one_repaint(entry) or page_limited_kept(entry) or probe_kept(entry):
+            if (
+                one_repaint(entry)
+                or page_limited_kept(entry)
+                or probe_kept(entry)
+                or held_swap_kept(entry)
+                or navigation_load_kept(entry, event)
+            ):
                 continue
             painted = float(entry.get("painted") or 0.0)
             share = round(max(0.0, 1.0 - painted / rate), 4)
@@ -3270,6 +3325,41 @@ def synthesised_transitions(events: Sequence[dict] | None, *, fps: float) -> lis
                     "canvas": entry.get("scroller") == "canvas",
                     "cause": refused_cause(entry),
                 }
+            )
+    return found
+
+
+#: A scroll or wheel step whose page drew under this rate for longer than :data:`STALLED_SCROLL_SECONDS` plays as a
+#: scroll that moves, stops, then jumps (the frames between drawn from two keyframes or held): a blocking
+#: ``stalled_scroll`` finding where a scene shows it (issue #3390, scope 9).
+STALLED_SCROLL_FPS = 20.0
+STALLED_SCROLL_SECONDS = 0.3
+#: The steps that scroll the page.
+SCROLL_ACTIONS = frozenset({"scroll", "wheel"})
+
+
+def stalled_scrolls(events: Sequence[dict] | None) -> list[dict]:
+    """The paced scrolls of a take's scroll and wheel steps the page itself drew under :data:`STALLED_SCROLL_FPS`
+    over more than :data:`STALLED_SCROLL_SECONDS`: ``{step, t, drew}``, one each - *drew* the frames a second the page
+    produced over it (``page_limited`` or ``page_drew``). Whatever the capture kept, such a scroll is not smooth on
+    screen: the save check and the scene preview refuse a scene showing it (#3390)."""
+    found: list[dict] = []
+    for event in events or []:
+        if not isinstance(event, dict) or event.get("action") not in SCROLL_ACTIONS:
+            continue
+        for entry in event.get("scrolls") or []:
+            if not isinstance(entry, dict) or not entry.get("paced") or entry.get("discrete"):
+                continue
+            drew = next(
+                (float(entry[key]) for key in ("page_limited", "page_drew") if isinstance(entry.get(key), int | float)),
+                None,
+            )
+            if drew is None or drew >= STALLED_SCROLL_FPS:
+                continue
+            if (span := _window(entry.get("t"))) is None or span[1] - span[0] <= STALLED_SCROLL_SECONDS + 1e-6:
+                continue
+            found.append(
+                {"step": event.get("step"), "t": [round(span[0], 3), round(span[1], 3)], "drew": round(drew, 1)}
             )
     return found
 

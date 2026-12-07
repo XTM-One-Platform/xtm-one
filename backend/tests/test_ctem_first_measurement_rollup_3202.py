@@ -58,19 +58,38 @@ def _signal(
     )
 
 
+def _without_scenario(signal: CtemSignal) -> CtemSignal:
+    """*signal* with no risk scenario in its evidence or scope, its primary asset sources kept."""
+    decision = dict(signal.decision or {})
+    scope = dict(decision.get("scope") or {})
+    decision["scope"] = {"sources": scope.get("sources") or []}
+    signal.decision = decision
+    signal.evidence = {"state": "never_measured"}
+    return signal
+
+
 # --- The fix a signal asks for (pure) ------------------------------------------
 
 
-def test_a_never_measured_signal_keys_on_its_primary_asset_else_its_scenario() -> None:
-    by_primary = loop.fix_of(_signal("a1", primary="Customer SaaS"))
-    assert by_primary.key == "restore_control:first_measurement/customer saas"
-    assert by_primary.title == "Measure 1 asset of Customer SaaS for the first time (no test evidence yet)"
-    by_scenario = loop.fix_of(_signal("a2", scenario="Ransomware"))
+def test_a_never_measured_signal_keys_on_its_scenario_else_its_primary_asset() -> None:
+    """#3202 reopened: the scenario groups first; a primary asset only when no scenario is named."""
+    by_scenario = loop.fix_of(_signal("a1", scenario="Ransomware", primary="Customer SaaS"))
     assert by_scenario.key == "restore_control:first_measurement/ransomware"
+    assert by_scenario.title == "Measure 1 asset of Ransomware for the first time (no test evidence yet)"
+    assert (
+        loop.fix_of(_without_scenario(_signal("a2", primary="Customer SaaS"))).key
+        == "restore_control:first_measurement/customer saas"
+    )
     unscoped = _signal("a3")
     unscoped.evidence = {"state": "never_measured"}
     unscoped.decision = {"outcome": "case", "scope": {}}
     assert loop.fix_of(unscoped).key == "restore_control:first_measurement/unscoped"
+
+
+def test_an_asset_that_is_its_own_primary_asset_never_makes_a_group_of_one() -> None:
+    """#3202 reopened: a repository or workflow registered as its own primary asset grouped alone."""
+    signal = _without_scenario(_signal("a1", primary="host-a1"))
+    assert loop.fix_of(signal).key == "restore_control:first_measurement/unscoped"
 
 
 @pytest.mark.parametrize(
@@ -171,6 +190,76 @@ async def test_hundreds_of_never_measured_assets_open_one_case_per_group() -> No
         for signal in signals:
             assert await loop.open_from_signal(session, signal, now=NOW) is None
         assert len(await _open_cases(session, org_id)) == 4
+
+
+#: The fixture of the PR body (#3202 reopened): 500 never-measured assets, each its own primary
+#: asset (no shared group), spread over three risk scenarios.
+UNGROUPED_ASSETS = 500
+UNGROUPED_SCENARIOS = ("Product source code and release pipeline", "Customer SaaS", "Data theft")
+
+
+def _ungrouped(n: int) -> CtemSignal:
+    return _signal(f"a{n}", scenario=UNGROUPED_SCENARIOS[n % 3], primary=f"host-a{n}")
+
+
+@pytest.mark.integration
+@pytest.mark.usefixtures("_quiet")
+async def test_five_hundred_ungrouped_assets_open_one_case_per_scenario() -> None:
+    async with _database() as sessions, sessions() as session:
+        org_id = await _org(session)
+        await _open_all(session, org_id, [_ungrouped(n) for n in range(UNGROUPED_ASSETS)])
+        cases = await _open_cases(session, org_id)
+        # Before the fix: 500 cases, one per asset (its own primary asset named the group).
+        assert len(cases) == len(UNGROUPED_SCENARIOS)
+        assert sum(int(c.title.split()[1]) for c in cases) == UNGROUPED_ASSETS
+
+
+@pytest.mark.integration
+@pytest.mark.usefixtures("_quiet")
+async def test_the_groups_of_one_already_open_fold_into_their_scenario_case() -> None:
+    """#3202 reopened: the repair folds the untouched roll-ups of one asset; a triaged one stays."""
+    async with _database() as sessions, sessions() as session:
+        org_id = await _org(session)
+        signals = [_ungrouped(n) for n in range(UNGROUPED_ASSETS)]
+        for n, signal in enumerate(signals):
+            signal.organization_id = org_id
+            signal.state = "case_opened"
+            # The cases #3206 opened: a roll-up of one, keyed and titled on the asset itself.
+            case = CtemCase(
+                id=uuid.uuid4(),
+                organization_id=org_id,
+                vertical="cyber",
+                title=loop.first_measurement_title(signal.subject_ref, 1),
+                remediation_kind="restore_control",
+                keys=[loop.first_measurement_key(signal.subject_ref)],
+                pinned_issues=[],
+                state="analyzing" if n == 0 else "new",
+                state_since=NOW,
+                trigger_path="control_decay",
+                risk_scenario_ids=[],
+                severity="P3",
+                sla_due_at=NOW + timedelta(days=30),
+                tickets=[],
+                validations=[],
+                validation_plan=False,
+                created_at=NOW + timedelta(seconds=n),
+            )
+            session.add(case)
+            await session.flush()
+            signal.case_id = case.id
+            session.add(signal)
+            session.add(CtemCaseIssue(case_id=case.id, source="signal", external_id=str(signal.id), open=True))
+        await session.flush()
+        assert len(await _open_cases(session, org_id)) == UNGROUPED_ASSETS
+        merged = await loop.merge_first_measurement_cases(session, vertical="cyber", events=None, now=NOW)
+        await session.flush()
+        cases = await _open_cases(session, org_id)
+        # After: one case per scenario, plus the one a person triaged (kept as it is).
+        assert merged == UNGROUPED_ASSETS - 1 - len(UNGROUPED_SCENARIOS)
+        assert len(cases) == len(UNGROUPED_SCENARIOS) + 1
+        keys = sorted(k for c in cases for k in c.keys if c.state == "new")
+        assert keys == sorted(loop.first_measurement_key(s) for s in UNGROUPED_SCENARIOS)
+        assert await loop.merge_first_measurement_cases(session, vertical="cyber", events=None, now=NOW) == 0
 
 
 @pytest.mark.integration

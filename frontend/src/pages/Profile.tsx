@@ -26,7 +26,7 @@ import { useAvailableModels, useGeneralAssistantConfig, useMyMemory, usePurgeMyM
 import type { UserMemoryAgent } from "@/hooks/api/useSettingsApi";
 import { useIntegrations } from "@/hooks/api/useIntegrationApi";
 import { PlatformMCPServerList, usePlatformMCPServerList } from "@/components/ui/platform-mcp-server-list";
-import { XtmMcpPackageDownload } from "@/components/ui/xtm-mcp-package-download";
+import { XtmMcpPackageDownload, useMcpPackageTargets } from "@/components/ui/xtm-mcp-package-download";
 import { useMCPServers } from "@/hooks/api/useMCPServerApi";
 import { useCustomTools } from "@/hooks/api/useCustomToolApi";
 import { useBindableKnowledgeBases } from "@/hooks/api/useKnowledgeBaseApi";
@@ -770,6 +770,11 @@ function ChannelBotsSection() {
     );
   };
 
+  const staleDefaultId =
+    agents && user.default_agent_id && !chatAgents.some((a) => a.id === user.default_agent_id)
+      ? user.default_agent_id
+      : null;
+
   const defaultAgentCard = (
     <Card>
       <CardHeader className="pb-3">
@@ -786,7 +791,11 @@ function ChannelBotsSection() {
           aria-label={t_i18n("Default Chat Agent")}
           className="max-w-xs"
           options={chatAgents.map((a) => agentSelectOption(a))}
-          pinned={[{ value: "__general__", label: t_i18n("General Assistant"), icon: <Sparkles className="h-3.5 w-3.5 text-accent" /> }]}
+          pinned={[
+            { value: "__general__", label: t_i18n("General Assistant"), icon: <Sparkles className="h-3.5 w-3.5 text-accent" /> },
+            // A stored default the list no longer holds keeps a name to show.
+            ...(staleDefaultId ? [{ value: staleDefaultId, label: t_i18n("Unavailable agent") }] : []),
+          ]}
           value={user.default_agent_id || "__general__"}
           onValueChange={(v) => setDefaultAgent(v === "__general__" ? "" : v)}
           placeholder={t_i18n("Search agents...")}
@@ -1555,6 +1564,7 @@ function MCPEndpointProfileSection() {
   // appears once an administrator has actually turned it on — advertising an
   // endpoint that answers 403 would send users to a dead URL.
   const showXtmMcpCard = Boolean(xtmServer?.enabled);
+  const hasPackageTargets = useMcpPackageTargets().length > 0;
 
   const handleCopyXtmUrl = () => {
     if (!xtmServer) return;
@@ -1771,6 +1781,16 @@ function MCPEndpointProfileSection() {
                 <code className="content-caption">&lt;your-api-key&gt;</code> {t_i18n("with one of your API keys.")}
               </p>
             </div>
+            {/* The platform tools card offers these packages when its server
+                is on; with it off, a connected platform is still installable. */}
+            {!showXtmMcpCard && hasPackageTargets && (
+              <div className="space-y-2 border-t border-elevation-subtle-soft pt-4">
+                <label className="content-compact font-medium text-default-secondary">
+                  {t_i18n("Install in your client")}
+                </label>
+                <XtmMcpPackageDownload apiKeyCount={mcpKeys.length} />
+              </div>
+            )}
           </CardContent>
         </Card>
       )}

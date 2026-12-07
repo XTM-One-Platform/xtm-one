@@ -115,6 +115,8 @@ export interface CtemCaseSummary {
   opened_by?: CtemCaseOpenedBy;
   /** The trigger paths of the signals behind the case this reader sees, [] for none (#2556): the Signal type filter. */
   signal_types?: string[];
+  /** A demo copy (#3475): listed only under the hidden route `?c_demo=1` (#3549), outside the loop. */
+  demo?: boolean;
   /** Products that did not answer this read: their issues show without details. */
   details_unavailable: string[];
   /** The loop (#857): how the case started, its severity and SLA, its proof. */
@@ -443,8 +445,8 @@ export interface CtemCaseRunningVersion {
   /** The version string, or "unknown" when a source reports the product without one. */
   version: string;
   asset_count: number;
-  /** The sources that report it: an integration (intune, defender), a product (openaev), sbom, csv, manual, api. */
-  sources: string[];
+  /** The sources that report it: an integration (intune, defender), a product (openaev), sbom, csv, manual, api, validation (a conclusive validation read it, #2980). Read as possibly absent (#3316). */
+  sources?: string[];
   /** Against the fixed version, when one is known. */
   status?: "below_fixed" | "fixed" | "not_comparable";
   /** The asset's os_family (#1572); null when the inventory does not know it. */
@@ -726,16 +728,26 @@ export const CTEM_CASES_PAGE = 200;
  * {@link CTEM_CASES_PAGE}. The first page's counts by state cover every case of the read (the
  * hooks pass no state, owner or priority filter), so their sum is the total; the other pages are
  * read in parallel, one round trip more for every 200 cases, never one after the other. A case
- * seen on two pages (a recompute between two reads) is kept once.
+ * seen on two pages (a recompute between two reads) is kept once. The demo copies (#3475) are
+ * listed but in no count, so a read with `include_demo=true` whose last page comes back full goes
+ * on reading, one page at a time, until a page comes back shorter than {@link CTEM_CASES_PAGE}; a
+ * read without it stops at the counted total.
  */
 export async function readAllCtemCases(query = ""): Promise<CtemCaseList> {
   const path = (offset: number) => `/ctem-cases?limit=${CTEM_CASES_PAGE}&offset=${offset}${query ? `&${query}` : ""}`;
   const first = await api.get<CtemCaseList>(path(0));
   const total = Object.values(first.counts ?? {}).reduce((sum, n) => sum + (n ?? 0), 0);
-  if (first.cases.length < CTEM_CASES_PAGE || total <= CTEM_CASES_PAGE) return first;
+  const withDemo = query.includes("include_demo=true");
+  if (first.cases.length < CTEM_CASES_PAGE || (!withDemo && total <= CTEM_CASES_PAGE)) return first;
   const offsets: number[] = [];
   for (let offset = CTEM_CASES_PAGE; offset < total; offset += CTEM_CASES_PAGE) offsets.push(offset);
   const rest = await Promise.all(offsets.map((offset) => api.get<CtemCaseList>(path(offset))));
+  // Rows past the counts (the demo copies): read on until a page is short.
+  let next = CTEM_CASES_PAGE * (offsets.length + 1);
+  while (withDemo && (rest.length ? rest[rest.length - 1] : first).cases.length >= CTEM_CASES_PAGE) {
+    rest.push(await api.get<CtemCaseList>(path(next)));
+    next += CTEM_CASES_PAGE;
+  }
   const seen = new Set<string>();
   const cases: CtemCaseSummary[] = [];
   for (const page of [first, ...rest]) {
@@ -768,10 +780,14 @@ export function useCtemCases(options?: {
    * Merge dialog (#1986), never on open; a list already in the cache shows at once.
    */
   enabled?: boolean;
+  /** Administrators' hidden route `?c_demo=1` (#3475, #3549): the demo copies join the list. */
+  includeDemo?: boolean;
 }) {
+  const includeDemo = options?.includeDemo === true;
   return useQuery<CtemCaseList>({
-    queryKey: CTEM_CASE_LIST_KEY,
-    queryFn: () => readAllCtemCases(),
+    // The default list keeps its key (other pages read it from the cache); the demo list has its own.
+    queryKey: includeDemo ? [...CTEM_CASE_LIST_KEY, "demo"] : CTEM_CASE_LIST_KEY,
+    queryFn: () => readAllCtemCases(includeDemo ? "include_demo=true" : ""),
     enabled: options?.enabled ?? true,
     retry: ctemCasesRetry,
     refetchInterval: (query) => ctemCasesPollInterval(query.state.status, query.state.error),

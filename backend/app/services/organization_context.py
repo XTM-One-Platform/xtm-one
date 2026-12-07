@@ -1647,15 +1647,23 @@ async def software_count(db: AsyncSession, row: OrganizationContextVersion | Non
 
     if row is None:
         return 0
-    profile = parse_profile(row.profile)
+    # Parsed once per saved version on this worker (#3164): the setup screen reads it on every load.
+    profile = cached_profile(row)
     if row.organization_id is None:
         return len(profile.software)
-    # The count reads neither the versions nor the OS families (one entry per vendor and product).
-    software = await software_store.matcher_software(db, row.organization_id, versions=False, os_families=False)
-    if not software:
+    if not profile.software:
+        # No typed row to fold in (#3164): one entry per stored software with a product, counted
+        # in the database (the store's vendor and product key is unique), never every row loaded.
+        counted = await software_store.software_with_product_count(db, row.organization_id)
+        if counted is not None:
+            return counted
+    # One entry per vendor and product (#3164): the count reads the two stored keys of each software,
+    # never its rows, versions or OS families (8,012 software rows took 10.6 s cold on ctem.one).
+    keys = await software_store.software_entry_keys(db, row.organization_id)
+    if not keys:
         return len(profile.software)
-    typed = [{"vendor": e.vendor, "product": e.product, "cpe": e.cpe, "version": e.version} for e in profile.software]
-    return len(await asyncio.to_thread(software_store.matcher_entries, software, typed))
+    typed = [{"vendor": e.vendor, "product": e.product} for e in profile.software]
+    return await asyncio.to_thread(software_store.entry_count, keys, typed)
 
 
 async def context_missing_fields(

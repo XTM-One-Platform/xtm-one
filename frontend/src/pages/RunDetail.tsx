@@ -57,6 +57,7 @@ import {
 } from "lucide-react";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { Tip } from "@/components/ui/tooltip";
+import { UserTime } from "@/components/ui/user-time";
 import { ChatMarkdown } from "@/components/chat/ChatMarkdown";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -533,8 +534,10 @@ function parseFlexibleTimestamp(value: unknown): Date | null {
 
 // Callers must pass a non-null, non-empty value (the tile loop skips
 // null/undefined/"" before calling), so no null/undefined guard is needed here.
+const TIMESTAMP_META_KEYS = new Set(["triggered_at", "scheduled_at", "occurred_at"]);
+
 function formatMetaValue(key: string, value: unknown): string {
-  if (key === "triggered_at" || key === "scheduled_at" || key === "occurred_at") {
+  if (TIMESTAMP_META_KEYS.has(key)) {
     const d = parseFlexibleTimestamp(value);
     return d ? formatDateTime(d.toISOString()) : String(value);
   }
@@ -576,6 +579,8 @@ interface MetaTile {
   label: string;
   icon: React.ElementType;
   value: string;
+  /** The instant `value` shows, when it is a time: drawn through `UserTime`. */
+  at?: string;
   subtitle?: string;
 }
 
@@ -686,12 +691,13 @@ function RunOverviewCard({ run }: { run: AssignmentRunDetail }) {
 
   // ── Build one unified, uniform tile list: run timeline + trigger metadata ──
   const tiles: MetaTile[] = [
-    { key: "created", label: "Created", icon: Calendar, value: formatDateTime(run.created_at) },
+    { key: "created", label: "Created", icon: Calendar, value: formatDateTime(run.created_at), at: run.created_at },
     {
       key: "started",
       label: "Started",
       icon: Zap,
       value: run.started_at ? formatDateTime(run.started_at) : t_i18n("Waiting…"),
+      at: run.started_at ?? undefined,
     },
     {
       key: "completed",
@@ -702,6 +708,7 @@ function RunOverviewCard({ run }: { run: AssignmentRunDetail }) {
         : isRunning
           ? t_i18n("In progress…")
           : t_i18n("Pending"),
+      at: run.completed_at ?? undefined,
       subtitle: duration !== null ? t_i18n("Duration: {duration}", { duration: formatDurationShort(duration) }) : undefined,
     },
   ];
@@ -722,6 +729,7 @@ function RunOverviewCard({ run }: { run: AssignmentRunDetail }) {
       label: KEY_LABELS[key] || key,
       icon: KEY_ICONS[key] || Link2,
       value: typeof val === "boolean" ? t_i18n(val ? "Yes" : "No") : formatMetaValue(key, val),
+      at: TIMESTAMP_META_KEYS.has(key) ? parseFlexibleTimestamp(val)?.toISOString() : undefined,
     });
   }
 
@@ -783,9 +791,15 @@ function RunOverviewCard({ run }: { run: AssignmentRunDetail }) {
                     {t_i18n(tile.label)}
                   </span>
                 </div>
-                <Tip content={tile.value}>
-                  <p className="content-compact text-default-secondary truncate">{tile.value}</p>
-                </Tip>
+                {tile.at ? (
+                  <p className="content-compact text-default-secondary truncate">
+                    <UserTime value={tile.at}>{tile.value}</UserTime>
+                  </p>
+                ) : (
+                  <Tip content={tile.value}>
+                    <p className="content-compact text-default-secondary truncate">{tile.value}</p>
+                  </Tip>
+                )}
                 {tile.subtitle && (
                   <p className="content-caption text-default-secondary mt-0.5">{tile.subtitle}</p>
                 )}

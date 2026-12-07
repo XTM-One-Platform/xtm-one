@@ -6,6 +6,11 @@ the detail routes, and the views reached from an entity, which the detail pages
 read with ``?scope=all`` - the whole platform for an admin, the library set for
 anyone else. These tests pin both halves on the helpers, the list endpoints,
 the run feeds and the run actions.
+
+Integrations are the exception (``helpers.admin_reaches_personal_rows``): an
+admin reaches one as any user does, theirs, shared with them or company-managed,
+the last ``access_restricted`` included. The routes are run against PostgreSQL
+in ``test_integration_admin_reach_postgres.py``.
 """
 
 from __future__ import annotations
@@ -18,6 +23,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.dialects import postgresql
 
 from app.api import deps
@@ -26,6 +32,8 @@ from app.api.v1 import assignments as assignments_api
 from app.api.v1 import helpers
 from app.api.v1.helpers import list_scope_admin_bypass, require_run_access
 from app.core.database import get_db
+from app.models.agent import Agent
+from app.models.integration import Integration
 
 _APP = Path(__file__).resolve().parents[1] / "app"
 
@@ -390,3 +398,80 @@ def test_the_assignment_lists_across_agents_take_the_admin_bypass():
 
 def test_helpers_keep_one_scope_vocabulary():
     assert helpers.EntityListScope.__args__ == ("visible", "all")
+
+
+# ---------------------------------------------------------------------------
+# Integrations: the admin role reaches no one else's personal integration
+# ---------------------------------------------------------------------------
+
+
+def test_only_integrations_keep_personal_rows_from_the_admin_role():
+    assert helpers.admin_reaches_personal_rows(Integration) is False
+    assert helpers.admin_reaches_personal_rows(Integration(name="x", provider="github")) is False
+    assert helpers.admin_reaches_personal_rows(Agent) is True
+
+
+def test_an_admin_sees_integrations_on_the_three_tiers_plus_every_company_managed_one():
+    """Own, shared with them, and company-managed with no ``access_restricted``
+    narrowing: an admin keeps every company-managed integration. Any other
+    entity keeps the bypass."""
+    admin = uuid.uuid4()
+    where = _where(
+        select(Integration).where(
+            helpers.user_visible_filter(Integration, admin, [str(uuid.uuid4())], is_admin=True)
+        )
+    )
+    assert "integrations.user_id =" in where
+    assert "integrations.shared_user_ids" in where
+    assert "integrations.shared_group_ids" in where
+    assert "integrations.is_company_managed is true" in where
+    assert "access_restricted" not in where
+
+    member = _where(
+        select(Integration).where(helpers.user_visible_filter(Integration, admin, [], is_admin=False))
+    )
+    assert "integrations.access_restricted is not true" in member
+
+    agents = _where(select(Agent).where(helpers.user_visible_filter(Agent, admin, [], is_admin=True)))
+    assert "agents.user_id" not in agents
+
+
+def test_the_background_visibility_clause_holds_an_admin_to_the_same_integrations():
+    clause = str(
+        helpers.visible_to_user_column_clause(Integration, Integration.user_id).compile(
+            dialect=postgresql.dialect()
+        )
+    ).lower()
+    admin_tier = clause.split("users.role")[1]
+    assert "integrations.is_company_managed is true" in admin_tier
+
+
+def _integration(owner, *, company=False, grants=None):
+    grants = grants or {}
+    return Integration(
+        name="x",
+        provider="github",
+        user_id=owner,
+        is_company_managed=company,
+        shared_user_ids=list(grants),
+        shared_user_permissions=grants,
+        shared_group_ids=[],
+    )
+
+
+@pytest.mark.parametrize("admin", [True, False], ids=["admin", "member"])
+@pytest.mark.parametrize(
+    ("grant", "expected"),
+    [(None, False), ("read_only", False), ("config", True), ("config_with_chats", True)],
+)
+def test_an_admin_edits_a_personal_integration_only_as_its_grantee(admin, grant, expected):
+    viewer = uuid.uuid4()
+    entity = _integration(uuid.uuid4(), grants={str(viewer): grant} if grant else None)
+    assert helpers.can_manage_as(viewer, admin, entity, []) is expected
+
+
+def test_an_admin_edits_every_company_managed_integration_and_their_own():
+    admin = uuid.uuid4()
+    assert helpers.can_manage_as(admin, True, _integration(uuid.uuid4(), company=True), []) is True
+    assert helpers.can_manage_as(admin, False, _integration(uuid.uuid4(), company=True), []) is False
+    assert helpers.can_manage_as(admin, True, _integration(admin), []) is True

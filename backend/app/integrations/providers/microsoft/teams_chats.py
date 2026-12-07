@@ -10,11 +10,10 @@ from typing import Any
 from app.integrations.http import format_entity_list
 from app.services import chat_reply_guard
 from app.services.teams_chat_posts import REPLY_GUARD_CHANNEL, chat_conversation_key, record_teams_chat_post
-from app.services.teams_format import build_graph_chat_body
 from app.services.teams_late_reply import RECENT_MESSAGES, message_to_quote, with_quote
 from app.tools.base import CallableToolExecutor, SendGuard, ToolDefinition, WriteCoalescing, WriteReadBack
 
-from ._cards import card_note, card_schema, card_sent_note, nothing_to_post, parse_card
+from ._cards import build_chat_message, card_note, card_schema, card_sent_note, nothing_to_post, parse_card
 from ._common import (
     _BASE_URL,
     _PROVIDER,
@@ -729,7 +728,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                     f"{_BASE_URL}/me/chats/{_teams_segment(chat_id)}/messages",
                     _PROVIDER,
                     "send initial message",
-                    json={"body": build_graph_chat_body(message)},
+                    json=build_chat_message(message)[0],
                 )
                 if not msg_err:
                     result += " Initial message sent."

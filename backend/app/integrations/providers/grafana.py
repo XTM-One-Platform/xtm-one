@@ -465,52 +465,85 @@ def _headers(api_key: str) -> dict[str, str]:
     }
 
 
-def _format_table(data: dict, max_rows: int = _MAX_ROWS) -> str:
+#: Rows rendered across every series of one run_grafana_query answer; a
+#: grouped query (sum by (namespace) ...) answers one frame per series.
+_MAX_TOTAL_ROWS = 500
+
+
+def _frame_labels(fields: list[dict[str, Any]]) -> dict[str, str]:
+    """The series labels of one data frame, read from its fields' ``labels``."""
+    labels: dict[str, str] = {}
+    for field in fields:
+        for key, value in (field.get("labels") or {}).items():
+            labels.setdefault(str(key), str(value))
+    return labels
+
+
+def _series_heading(frame: dict[str, Any], fields: list[dict[str, Any]]) -> str:
+    labels = _frame_labels(fields)
+    if labels:
+        return "{" + ", ".join(f'{k}="{v}"' for k, v in sorted(labels.items())) + "}"
+    name = (frame.get("schema") or {}).get("name")
+    return str(name) if name else ""
+
+
+def _format_table(data: dict, max_rows: int = _MAX_ROWS, max_total_rows: int = _MAX_TOTAL_ROWS) -> str:
+    """Render a /api/ds/query answer: every frame of every query, one block
+    per series headed by its labels, ``max_rows`` per block and
+    ``max_total_rows`` in all (the rest counted)."""
     rows = data.get("results", {})
     if not rows:
         return "Query returned no results."
 
     lines: list[str] = []
+    total_rendered = 0
+    left_out_series = 0
     for ref_id, result in rows.items():
-        frame = result.get("frames", [])
-        if not frame:
+        frames = result.get("frames", [])
+        if not frames:
             lines.append(f"[{ref_id}] No data returned.")
             continue
 
-        # Grafana 10+ frame format
-        schema = frame[0].get("schema", {})
-        fields = schema.get("fields", [])
-        cols = [f.get("name", "?") for f in fields]
+        cols: list[str] = []
+        rendered_series = 0
+        for frame in frames:
+            fields = (frame.get("schema") or {}).get("fields") or []
+            if fields:
+                cols = [f.get("name", "?") for f in fields]
+            values = (frame.get("data") or {}).get("values") or []
+            if not values or not cols:
+                continue
+            # Rotate columns -> rows (Grafana 10+ frame format).
+            n_rows = max(len(col) for col in values)
+            data_rows = [[col[i] if i < len(col) else None for col in values[: len(cols)]] for i in range(n_rows)]
+            if not data_rows:
+                continue
+            if total_rendered >= max_total_rows:
+                left_out_series += 1
+                continue
+            rendered_series += 1
+            heading = _series_heading(frame, fields)
+            label = f" {heading}" if heading else ""
+            lines.append(f"[{ref_id}]{label} Results ({len(data_rows)} rows):")
+            header = " | ".join(cols)
+            lines.append(header)
+            lines.append("-" * len(header))
+            cap = min(max_rows, max_total_rows - total_rendered)
+            for row in data_rows[:cap]:
+                lines.append(" | ".join(str(v) if v is not None else "" for v in row))
+            total_rendered += min(cap, len(data_rows))
+            if len(data_rows) > cap:
+                lines.append(f"... ({len(data_rows) - cap} more rows)")
+            lines.append("")
 
-        data_rows: list[list[Any]] = []
-        for f in frame:
-            values = f.get("data", {}).get("values", [])
-            if values:
-                # Rotate columns → rows
-                n_cols = len(cols)
-                rotated: list[list[Any]] = [[] for _ in range(n_cols)]
-                for col_vals in values:
-                    for i, v in enumerate(col_vals):
-                        if i < n_cols:
-                            rotated[i].append(v)
-                data_rows = rotated
-                break
-
-        if not data_rows:
+        if rendered_series == 0 and not left_out_series:
             lines.append(f"[{ref_id}] No rows in result.")
-            continue
 
-        header = " | ".join(cols)
-        sep = "-" * len(header)
-        lines.append(f"[{ref_id}] Results ({len(data_rows)} rows):")
-        lines.append(header)
-        lines.append(sep)
-        for row in data_rows[:max_rows]:
-            lines.append(" | ".join(str(v) if v is not None else "" for v in row))
-        if len(data_rows) > max_rows:
-            lines.append(f"... ({len(data_rows) - max_rows} more rows)")
-        lines.append("")
-
+    if left_out_series:
+        lines.append(
+            f"... ({left_out_series} more series left out past {max_total_rows} rows; "
+            "narrow the query or the time range)"
+        )
     return "\n".join(lines).strip()
 
 
@@ -694,6 +727,84 @@ def build_tools(
     base_url = base_url.rstrip("/")
     headers = _headers(api_key)
     persist_file_fn = _kwargs.get("persist_file_fn")
+
+    # ── Datasource proxy by uid ──────────────────────────────────────────────
+    # The numeric-id proxy route /api/datasources/proxy/{id}/... is deprecated
+    # since Grafana 9 and answers 404 on Grafana 13 (#3260): every proxy read
+    # goes through /api/datasources/proxy/uid/{uid}/..., the uid taken as given
+    # or resolved once from the numeric id; the numeric route is tried only
+    # when the uid route answers 404 (an older Grafana).
+    datasource_uids: dict[int, str] = {}
+
+    async def _datasource_uid(client: httpx.AsyncClient, datasource_id: int) -> str:
+        if datasource_id in datasource_uids:
+            return datasource_uids[datasource_id]
+        resp, err = await _grafana_request(
+            client,
+            "get",
+            f"{base_url}/api/datasources",
+            _PROVIDER,
+            "list data sources",
+            headers=headers,
+        )
+        if err or resp is None:
+            return ""
+        try:
+            listed = resp.json()
+        except ValueError:
+            return ""
+        if not isinstance(listed, list):
+            return ""
+        for ds in listed:
+            if isinstance(ds, dict) and ds.get("id") is not None and ds.get("uid"):
+                datasource_uids[int(ds["id"])] = str(ds["uid"])
+        return datasource_uids.get(datasource_id, "")
+
+    async def _datasource_proxy_get(
+        client: httpx.AsyncClient,
+        datasource_id: int,
+        datasource_uid: str,
+        path: str,
+        action: str,
+        params: dict[str, Any],
+    ) -> tuple[httpx.Response | None, str | None]:
+        """GET ``path`` (e.g. ``loki/api/v1/labels``) through the datasource
+        proxy. The failed response comes back with its error, so a caller can
+        read the status; a 404 names the route it was answered on."""
+        uid = datasource_uid or await _datasource_uid(client, datasource_id)
+        routes: list[str] = []
+        if uid:
+            routes.append(f"/api/datasources/proxy/uid/{quote(uid, safe='')}/{path}")
+        if datasource_id > 0:
+            routes.append(f"/api/datasources/proxy/{datasource_id}/{path}")
+        resp: httpx.Response | None = None
+        err: str | None = None
+        for route in routes:
+            resp, err = await _grafana_request(
+                client,
+                "get",
+                f"{base_url}{route}",
+                _PROVIDER,
+                action,
+                headers=headers,
+                params=params,
+                expected_statuses=set(),
+            )
+            if not err:
+                return resp, None
+            if resp is None or resp.status_code != 404:
+                return resp, err
+        if err and resp is not None and resp.status_code == 404:
+            err = f"{err} Route: {' then '.join(r.split('?')[0] for r in routes)}."
+        return resp, err
+
+    def _missing_datasource(datasource_id: int, datasource_uid: str, discover: str) -> str | None:
+        if datasource_uid or datasource_id > 0:
+            return None
+        return (
+            "Error: a datasource identifier is required. Call "
+            f"{discover} and pass datasource_uid (preferred) or datasource_id (> 0)."
+        )
 
     # ── 1. Organization & User ───────────────────────────────────────────────
 
@@ -1094,7 +1205,8 @@ def build_tools(
 
     # ── 5b. Loki (via datasource proxy) ─────────────────────────────────────
     # The Grafana datasource proxy forwards requests through Grafana's auth
-    # layer directly to the underlying Loki instance, using its numeric ID.
+    # layer directly to the underlying Loki instance, by uid
+    # (_datasource_proxy_get).
     # Workflow: discover_loki_datasource → (optionally) get_loki_labels /
     #           get_loki_label_values / get_loki_series → query_loki_logs
 
@@ -1102,8 +1214,8 @@ def build_tools(
         """Find all Loki datasources configured in Grafana.
 
         Always call this first before using any other Loki tool — it returns
-        the numeric datasource ID required by query_loki_logs, get_loki_labels,
-        get_loki_label_values, and get_loki_series.
+        the datasource UID (preferred) and numeric ID that query_loki_logs,
+        get_loki_labels, get_loki_label_values and get_loki_series take.
         """
         async with egress_client(timeout=_TIMEOUT_READ) as client:
             loki_sources = await _find_datasources_by_type(
@@ -1123,14 +1235,16 @@ def build_tools(
                 f"| Default: {ds.get('isDefault', False)}"
             )
         lines.append(
-            "\nUse the numeric ID with: query_loki_logs, get_loki_labels, "
-            "get_loki_label_values, get_loki_series."
+            "\nPass the UID (datasource_uid, preferred) or the numeric ID "
+            "(datasource_id) to: query_loki_logs, get_loki_labels, "
+            "get_loki_label_values, get_loki_series, get_loki_log_stats."
         )
         return "\n".join(lines)
 
     async def query_loki_logs(
-        datasource_id: int,
         expr: str,
+        datasource_id: int = 0,
+        datasource_uid: str = "",
         start: str = "now-1h",
         end: str = "now",
         limit: int = 100,
@@ -1144,7 +1258,8 @@ def build_tools(
              available label selectors.
           3. Call this tool with a LogQL expression.
 
-        datasource_id: numeric ID from discover_loki_datasource (required).
+        datasource_uid / datasource_id: the Loki datasource from
+            discover_loki_datasource (one of them; the uid is preferred).
         expr: LogQL query, e.g. '{job="backend"} |= "error" | json'.
               Must include a stream selector in braces: {label="value"}.
         start/end: time range — relative ('now-1h', 'now-30m', 'now-2d')
@@ -1155,6 +1270,8 @@ def build_tools(
         The answer is bounded: a line past 2,000 characters is cut and the whole
         output stops at 40,000, the rest counted (_format_loki_logs).
         """
+        if missing := _missing_datasource(datasource_id, datasource_uid, "discover_loki_datasource"):
+            return missing
         start_ns = _parse_time_to_ns(start)
         end_ns = _parse_time_to_ns(end)
         params: dict[str, Any] = {
@@ -1164,23 +1281,18 @@ def build_tools(
             "limit": min(limit, 1000),
             "direction": direction,
         }
-        proxy_url = (
-            f"{base_url}/api/datasources/proxy/{datasource_id}/loki/api/v1/query_range"
-        )
 
         started = time.monotonic()
         async with egress_client(timeout=_TIMEOUT_QUERY) as client:
-            # expected_statuses=set(): the failed response comes back so a
-            # server error names its upstream cause (_loki_server_error).
-            resp, err = await _grafana_request(
+            # The failed response comes back so a server error names its
+            # upstream cause (_loki_server_error).
+            resp, err = await _datasource_proxy_get(
                 client,
-                "get",
-                proxy_url,
-                _PROVIDER,
+                datasource_id,
+                datasource_uid,
+                "loki/api/v1/query_range",
                 "query Loki logs",
-                headers=headers,
-                params=params,
-                expected_statuses=set(),
+                params,
             )
             if err:
                 elapsed_ms = int((time.monotonic() - started) * 1000)
@@ -1188,7 +1300,8 @@ def build_tools(
             return _format_loki_logs(resp.json())
 
     async def get_loki_labels(
-        datasource_id: int,
+        datasource_id: int = 0,
+        datasource_uid: str = "",
         start: str = "now-6h",
         end: str = "now",
     ) -> str:
@@ -1198,25 +1311,19 @@ def build_tools(
         available before writing a LogQL query. Use the returned label names
         with get_loki_label_values to find valid values.
 
-        datasource_id: numeric ID from discover_loki_datasource.
+        datasource_uid / datasource_id: the Loki datasource from
+            discover_loki_datasource (one of them; the uid is preferred).
         start/end: time range to restrict label discovery (default last 6 hours).
         """
+        if missing := _missing_datasource(datasource_id, datasource_uid, "discover_loki_datasource"):
+            return missing
         start_ns = _parse_time_to_ns(start)
         end_ns = _parse_time_to_ns(end)
-        proxy_url = (
-            f"{base_url}/api/datasources/proxy/{datasource_id}/loki/api/v1/labels"
-        )
         params: dict[str, Any] = {"start": str(start_ns), "end": str(end_ns)}
 
         async with egress_client(timeout=_TIMEOUT_READ) as client:
-            resp, err = await _grafana_request(
-                client,
-                "get",
-                proxy_url,
-                _PROVIDER,
-                "get Loki labels",
-                headers=headers,
-                params=params,
+            resp, err = await _datasource_proxy_get(
+                client, datasource_id, datasource_uid, "loki/api/v1/labels", "get Loki labels", params
             )
             if err:
                 return err
@@ -1231,8 +1338,9 @@ def build_tools(
         )
 
     async def get_loki_label_values(
-        datasource_id: int,
         label: str,
+        datasource_id: int = 0,
+        datasource_uid: str = "",
         start: str = "now-6h",
         end: str = "now",
     ) -> str:
@@ -1241,27 +1349,25 @@ def build_tools(
         Use this after get_loki_labels to discover what values a label can have,
         so you can build precise LogQL stream selectors like '{job="backend"}'.
 
-        datasource_id: numeric ID from discover_loki_datasource.
+        datasource_uid / datasource_id: the Loki datasource from
+            discover_loki_datasource (one of them; the uid is preferred).
         label: the label name to inspect (e.g. 'job', 'namespace', 'container').
         start/end: time range to restrict value discovery (default last 6 hours).
         """
+        if missing := _missing_datasource(datasource_id, datasource_uid, "discover_loki_datasource"):
+            return missing
         start_ns = _parse_time_to_ns(start)
         end_ns = _parse_time_to_ns(end)
-        proxy_url = (
-            f"{base_url}/api/datasources/proxy/{datasource_id}"
-            f"/loki/api/v1/label/{label}/values"
-        )
         params: dict[str, Any] = {"start": str(start_ns), "end": str(end_ns)}
 
         async with egress_client(timeout=_TIMEOUT_READ) as client:
-            resp, err = await _grafana_request(
+            resp, err = await _datasource_proxy_get(
                 client,
-                "get",
-                proxy_url,
-                _PROVIDER,
+                datasource_id,
+                datasource_uid,
+                f"loki/api/v1/label/{quote(label, safe='')}/values",
                 f"get Loki label values for '{label}'",
-                headers=headers,
-                params=params,
+                params,
             )
             if err:
                 return err
@@ -1276,7 +1382,8 @@ def build_tools(
         )
 
     async def get_loki_series(
-        datasource_id: int,
+        datasource_id: int = 0,
+        datasource_uid: str = "",
         match: str = "{}",
         start: str = "now-6h",
         end: str = "now",
@@ -1287,16 +1394,16 @@ def build_tools(
         than get_loki_labels — returns actual stream fingerprints (all label=value
         pairs together).
 
-        datasource_id: numeric ID from discover_loki_datasource.
+        datasource_uid / datasource_id: the Loki datasource from
+            discover_loki_datasource (one of them; the uid is preferred).
         match: LogQL stream selector to filter results, e.g. '{namespace="prod"}'.
                Use '{}' (default) to list all streams.
         start/end: time range (default last 6 hours).
         """
+        if missing := _missing_datasource(datasource_id, datasource_uid, "discover_loki_datasource"):
+            return missing
         start_ns = _parse_time_to_ns(start)
         end_ns = _parse_time_to_ns(end)
-        proxy_url = (
-            f"{base_url}/api/datasources/proxy/{datasource_id}/loki/api/v1/series"
-        )
         params: dict[str, Any] = {
             "match[]": match,
             "start": str(start_ns),
@@ -1304,14 +1411,8 @@ def build_tools(
         }
 
         async with egress_client(timeout=_TIMEOUT_READ) as client:
-            resp, err = await _grafana_request(
-                client,
-                "get",
-                proxy_url,
-                _PROVIDER,
-                "get Loki series",
-                headers=headers,
-                params=params,
+            resp, err = await _datasource_proxy_get(
+                client, datasource_id, datasource_uid, "loki/api/v1/series", "get Loki series", params
             )
             if err:
                 return err
@@ -1328,8 +1429,9 @@ def build_tools(
         return "\n".join(lines)
 
     async def get_loki_log_stats(
-        datasource_id: int,
         query: str,
+        datasource_id: int = 0,
+        datasource_uid: str = "",
         start: str = "now-1h",
         end: str = "now",
     ) -> str:
@@ -1340,17 +1442,16 @@ def build_tools(
         Use this before query_loki_logs to gauge how much data exists and whether
         a query will return useful results.
 
-        datasource_id: numeric ID from discover_loki_datasource.
+        datasource_uid / datasource_id: the Loki datasource from
+            discover_loki_datasource (one of them; the uid is preferred).
         query: LogQL stream selector, e.g. '{job="backend"}'. Filter expressions
                like '|= "error"' are NOT supported here — use only label selectors.
         start/end: time range (default last 1 hour).
         """
+        if missing := _missing_datasource(datasource_id, datasource_uid, "discover_loki_datasource"):
+            return missing
         start_ns = _parse_time_to_ns(start)
         end_ns = _parse_time_to_ns(end)
-        proxy_url = (
-            f"{base_url}/api/datasources/proxy/{datasource_id}"
-            "/loki/api/v1/index/stats"
-        )
         params: dict[str, Any] = {
             "query": query,
             "start": str(start_ns),
@@ -1358,14 +1459,8 @@ def build_tools(
         }
 
         async with egress_client(timeout=_TIMEOUT_READ) as client:
-            resp, err = await _grafana_request(
-                client,
-                "get",
-                proxy_url,
-                _PROVIDER,
-                "get Loki log stats",
-                headers=headers,
-                params=params,
+            resp, err = await _datasource_proxy_get(
+                client, datasource_id, datasource_uid, "loki/api/v1/index/stats", "get Loki log stats", params
             )
             if err:
                 if "404" in err or "not found" in err.lower():
@@ -1394,8 +1489,8 @@ def build_tools(
         """Find all Prometheus datasources configured in Grafana.
 
         Returns the numeric ID, UID, name, and URL for each Prometheus
-        datasource.  The numeric ID is required by get_prometheus_metric_names
-        and get_prometheus_label_values.  Always call this first.
+        datasource; get_prometheus_metric_names and get_prometheus_label_values
+        take the UID (preferred) or the ID.  Always call this first.
         """
         async with egress_client(timeout=_TIMEOUT_READ) as client:
             datasources = await _find_datasources_by_type(
@@ -1410,22 +1505,29 @@ def build_tools(
                 f"  Name: {ds['name']}\n"
                 f"  URL:  {ds['url']}"
             )
+        lines.append(
+            "\nPass the UID (datasource_uid, preferred) or the numeric ID "
+            "(datasource_id) to: get_prometheus_metric_names, get_prometheus_label_values."
+        )
         return "\n".join(lines)
 
     async def get_prometheus_metric_names(
-        datasource_id: int,
+        datasource_id: int = 0,
+        datasource_uid: str = "",
         match: str = "",
         start: str = "now-6h",
         end: str = "now",
     ) -> str:
         """List metric names available in a Prometheus datasource.
 
-        datasource_id: numeric Prometheus datasource ID from
-                       discover_prometheus_datasource.
+        datasource_uid / datasource_id: the Prometheus datasource from
+            discover_prometheus_datasource (one of them; the uid is preferred).
         match: optional PromQL series selector to limit results
                (e.g. '{job="backend"}').  Leave empty to list all metrics.
         start/end: time range for the query (default last 6 hours).
         """
+        if missing := _missing_datasource(datasource_id, datasource_uid, "discover_prometheus_datasource"):
+            return missing
         start_ns = _parse_time_to_ns(start)
         end_ns = _parse_time_to_ns(end)
         # Convert ns → seconds for Prometheus HTTP API
@@ -1437,14 +1539,13 @@ def build_tools(
             params["match[]"] = match
 
         async with egress_client(timeout=_TIMEOUT_READ) as client:
-            resp, err = await _grafana_request(
+            resp, err = await _datasource_proxy_get(
                 client,
-                "get",
-                f"{base_url}/api/datasources/proxy/{datasource_id}/api/v1/label/__name__/values",
-                _PROVIDER,
+                datasource_id,
+                datasource_uid,
+                "api/v1/label/__name__/values",
                 "get Prometheus metric names",
-                headers=headers,
-                params=params,
+                params,
             )
             if err:
                 return err
@@ -1463,22 +1564,25 @@ def build_tools(
         return summary + ":\n" + "\n".join(f"  {n}" for n in preview)
 
     async def get_prometheus_label_values(
-        datasource_id: int,
         label: str,
+        datasource_id: int = 0,
+        datasource_uid: str = "",
         match: str = "",
         start: str = "now-6h",
         end: str = "now",
     ) -> str:
         """Get all values for a specific Prometheus label.
 
-        datasource_id: numeric Prometheus datasource ID from
-                       discover_prometheus_datasource.
+        datasource_uid / datasource_id: the Prometheus datasource from
+            discover_prometheus_datasource (one of them; the uid is preferred).
         label: the label name whose values you want
                (e.g. 'job', 'instance', 'namespace').
         match: optional PromQL series selector to narrow the search
                (e.g. '{__name__="up"}').
         start/end: time range for label value discovery (default last 6 hours).
         """
+        if missing := _missing_datasource(datasource_id, datasource_uid, "discover_prometheus_datasource"):
+            return missing
         start_ns = _parse_time_to_ns(start)
         end_ns = _parse_time_to_ns(end)
         start_s = str(start_ns // 1_000_000_000)
@@ -1489,14 +1593,13 @@ def build_tools(
             params["match[]"] = match
 
         async with egress_client(timeout=_TIMEOUT_READ) as client:
-            resp, err = await _grafana_request(
+            resp, err = await _datasource_proxy_get(
                 client,
-                "get",
-                f"{base_url}/api/datasources/proxy/{datasource_id}/api/v1/label/{label}/values",
-                _PROVIDER,
+                datasource_id,
+                datasource_uid,
+                f"api/v1/label/{quote(label, safe='')}/values",
                 f"get Prometheus label values for '{label}'",
-                headers=headers,
-                params=params,
+                params,
             )
             if err:
                 return err
@@ -1857,7 +1960,7 @@ def build_tools(
         matchers: str,
         comment: str,
         duration: str = "2h",
-        created_by: str = "Copilot Agent",
+        created_by: str = "XTM One Agent",
     ) -> str:
         """Create an Alertmanager silence to suppress matching alert notifications.
 
@@ -1869,7 +1972,7 @@ def build_tools(
                   All matchers are AND-ed (the alert must match ALL of them).
         comment: reason for the silence (required — shown in Grafana UI).
         duration: how long to silence — '30m', '2h', '1d', '7d' (default '2h').
-        created_by: author label (default 'Copilot Agent').
+        created_by: author label (default 'XTM One Agent').
         """
         # Parse duration into seconds
         dur_match = re.match(r"^(\d+)([smhd])$", duration.strip())
@@ -2456,8 +2559,9 @@ def build_tools(
             description=(
                 "Find all Loki datasources configured in Grafana and return their numeric ID, UID, and URL. "
                 "Always call this first before using any other Loki tool. "
-                "The numeric ID is required by: query_loki_logs, get_loki_labels, "
-                "get_loki_label_values, get_loki_series."
+                "Every Loki tool (query_loki_logs, get_loki_labels, get_loki_label_values, "
+                "get_loki_series, get_loki_log_stats) takes the UID as datasource_uid "
+                "(preferred) or the numeric ID as datasource_id."
             ),
             input_schema={"type": "object", "properties": {}},
             source="integration:grafana",
@@ -2474,11 +2578,15 @@ def build_tools(
             ),
             input_schema={
                 "type": "object",
-                "required": ["datasource_id", "expr"],
+                "required": ["expr"],
                 "properties": {
+                    "datasource_uid": {
+                        "type": "string",
+                        "description": "Loki datasource UID from discover_loki_datasource (preferred; one of datasource_uid or datasource_id is required).",
+                    },
                     "datasource_id": {
                         "type": "integer",
-                        "description": "Numeric Loki datasource ID from discover_loki_datasource.",
+                        "description": "Numeric Loki datasource ID from discover_loki_datasource (used when no datasource_uid is given).",
                     },
                     "expr": {
                         "type": "string",
@@ -2518,11 +2626,15 @@ def build_tools(
             ),
             input_schema={
                 "type": "object",
-                "required": ["datasource_id"],
+                "required": [],
                 "properties": {
+                    "datasource_uid": {
+                        "type": "string",
+                        "description": "Loki datasource UID from discover_loki_datasource (preferred; one of datasource_uid or datasource_id is required).",
+                    },
                     "datasource_id": {
                         "type": "integer",
-                        "description": "Numeric Loki datasource ID from discover_loki_datasource.",
+                        "description": "Numeric Loki datasource ID from discover_loki_datasource (used when no datasource_uid is given).",
                     },
                     "start": {
                         "type": "string",
@@ -2546,11 +2658,15 @@ def build_tools(
             ),
             input_schema={
                 "type": "object",
-                "required": ["datasource_id", "label"],
+                "required": ["label"],
                 "properties": {
+                    "datasource_uid": {
+                        "type": "string",
+                        "description": "Loki datasource UID from discover_loki_datasource (preferred; one of datasource_uid or datasource_id is required).",
+                    },
                     "datasource_id": {
                         "type": "integer",
-                        "description": "Numeric Loki datasource ID from discover_loki_datasource.",
+                        "description": "Numeric Loki datasource ID from discover_loki_datasource (used when no datasource_uid is given).",
                     },
                     "label": {
                         "type": "string",
@@ -2580,11 +2696,15 @@ def build_tools(
             ),
             input_schema={
                 "type": "object",
-                "required": ["datasource_id"],
+                "required": [],
                 "properties": {
+                    "datasource_uid": {
+                        "type": "string",
+                        "description": "Loki datasource UID from discover_loki_datasource (preferred; one of datasource_uid or datasource_id is required).",
+                    },
                     "datasource_id": {
                         "type": "integer",
-                        "description": "Numeric Loki datasource ID from discover_loki_datasource.",
+                        "description": "Numeric Loki datasource ID from discover_loki_datasource (used when no datasource_uid is given).",
                     },
                     "match": {
                         "type": "string",
@@ -2614,11 +2734,15 @@ def build_tools(
             ),
             input_schema={
                 "type": "object",
-                "required": ["datasource_id", "query"],
+                "required": ["query"],
                 "properties": {
+                    "datasource_uid": {
+                        "type": "string",
+                        "description": "Loki datasource UID from discover_loki_datasource (preferred; one of datasource_uid or datasource_id is required).",
+                    },
                     "datasource_id": {
                         "type": "integer",
-                        "description": "Numeric Loki datasource ID from discover_loki_datasource.",
+                        "description": "Numeric Loki datasource ID from discover_loki_datasource (used when no datasource_uid is given).",
                     },
                     "query": {
                         "type": "string",
@@ -2643,7 +2767,7 @@ def build_tools(
             description=(
                 "Find all Prometheus datasources configured in Grafana and return their numeric ID, UID, name, and URL. "
                 "Always call this first before using get_prometheus_metric_names or get_prometheus_label_values. "
-                "The numeric ID is required by those tools."
+                "Those tools take the UID as datasource_uid (preferred) or the numeric ID as datasource_id."
             ),
             input_schema={"type": "object", "properties": {}},
             source="integration:grafana",
@@ -2657,11 +2781,15 @@ def build_tools(
             ),
             input_schema={
                 "type": "object",
-                "required": ["datasource_id"],
+                "required": [],
                 "properties": {
+                    "datasource_uid": {
+                        "type": "string",
+                        "description": "Prometheus datasource UID from discover_prometheus_datasource (preferred; one of datasource_uid or datasource_id is required).",
+                    },
                     "datasource_id": {
                         "type": "integer",
-                        "description": "Numeric Prometheus datasource ID from discover_prometheus_datasource.",
+                        "description": "Numeric Prometheus datasource ID from discover_prometheus_datasource (used when no datasource_uid is given).",
                     },
                     "match": {
                         "type": "string",
@@ -2691,11 +2819,15 @@ def build_tools(
             ),
             input_schema={
                 "type": "object",
-                "required": ["datasource_id", "label"],
+                "required": ["label"],
                 "properties": {
+                    "datasource_uid": {
+                        "type": "string",
+                        "description": "Prometheus datasource UID from discover_prometheus_datasource (preferred; one of datasource_uid or datasource_id is required).",
+                    },
                     "datasource_id": {
                         "type": "integer",
-                        "description": "Numeric Prometheus datasource ID from discover_prometheus_datasource.",
+                        "description": "Numeric Prometheus datasource ID from discover_prometheus_datasource (used when no datasource_uid is given).",
                     },
                     "label": {
                         "type": "string",
@@ -2895,8 +3027,8 @@ def build_tools(
                     },
                     "created_by": {
                         "type": "string",
-                        "default": "Copilot Agent",
-                        "description": "Author label for the silence (default 'Copilot Agent').",
+                        "default": "XTM One Agent",
+                        "description": "Author label for the silence (default 'XTM One Agent').",
                     },
                 },
             },

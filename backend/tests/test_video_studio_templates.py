@@ -166,13 +166,14 @@ def test_a_brand_video_reads_its_decks_palette(video, deck):
     assert _entry(video)["theme_config"] == _entry(deck)["theme_config"]
 
 
-def test_the_filigran_videos_keep_their_palette_through_the_deck_redesign():
-    """The Filigran Brand Deck moved to the PPT Design System tokens;
-    the video templates are out of that scope and keep the palette they had,
-    declared once for every Filigran video."""
+def test_the_filigran_videos_wear_the_brand_decks_palette():
+    """Sam, 2 Dec 2026 (#3434): the Filigran videos stick to the Filigran
+    Brand Deck colours, read from the deck, declared once for every Filigran
+    video; only the accent gradient differs (brand blue to cyan)."""
     palette = _entry("filigran-video")["theme_config"]
-    assert palette["background"] == "#070d18" and palette["accent"] == "#42caff"
-    assert palette != _entry("filigran-brand")["theme_config"]
+    deck = _entry("filigran-brand")["theme_config"]
+    assert palette["background"] == deck["background"] == "#0a0c1c" and palette["accent"] == deck["accent"]
+    assert palette == {**deck, "gradient_from": deck["chart_3"], "gradient_to": deck["accent"]}
     for slug in ("filigran-brand-film",):
         assert _entry(slug)["theme_config"] == palette, slug
 

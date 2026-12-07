@@ -50,13 +50,14 @@ from __future__ import annotations
 import logging
 import math
 import uuid
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 
-from sqlalchemy import ColumnElement, and_, or_, select
+from sqlalchemy import ColumnElement, and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.evaluation import Evaluation, EvaluationResult
+from app.models.evaluation import Evaluation, EvaluationResult, EvaluationRun
 from app.models.evaluation_metric import EvaluationMetric
 from app.services.evaluation.framing import ANOMALY_KIND_CONFIRMATION_SEEKING
 from app.services.evaluation.metric_package import (
@@ -117,6 +118,10 @@ _QUALITY_MAX = 100.0
 
 _SCORE_SCALE = 100.0
 
+#: The estimated cost (USD) of one entry's agent LLM calls, the judge's left out. An
+#: entry whose model has no price has no row, never a 0.
+LLM_COST_KEY = "performance.cost.llm"
+
 
 def counts_in_headlines(result: object) -> bool:
     """Whether a result is one a run's headlines are computed from.
@@ -158,6 +163,9 @@ class AggregatedMetric:
     value: float
     entry_count: int
     direction: str | None
+    # A pooled metric's summed numerator and denominator, the value's own counts: a
+    # page adds two metrics' counts up into one (STIX Bundle F1). ``None`` otherwise.
+    counts: tuple[float, float] | None = None
 
 
 @dataclass(frozen=True)
@@ -203,6 +211,15 @@ class EntryCoverage:
 
     def as_detail(self) -> dict[str, object]:
         return {"entries": self.entries, "counted": self.counted, "left_out": dict(self.left_out)}
+
+
+@dataclass(frozen=True)
+class LeftOutEntry:
+    """An entry :func:`entry_coverage` counts as left out for *reason*, whatever its
+    metrics say: a platform error whose delivered answer was scored for information only
+    has scored metrics that no headline reads."""
+
+    reason: str
 
 
 # --- Stage 1: reduce across data entries -----------------------------------------------
@@ -260,8 +277,11 @@ async def aggregate_metrics_by_run(
     db: AsyncSession,
     run_ids: Sequence[uuid.UUID],
     penalty_factor: float = 0.5,
+    keys: Collection[str] | None = None,
 ) -> dict[uuid.UUID, dict[str, AggregatedMetric]]:
     """Stage 1 for **several** runs in one round trip.
+
+    *keys* reads those metrics only (every one when ``None``).
 
     Overall Performance is comparative, so every completed run is rescored on each run
     completion. A per-run fetch would cost O(R) queries per completion, serialized on one
@@ -304,6 +324,7 @@ async def aggregate_metrics_by_run(
                 EvaluationMetric.run_id.in_(run_ids),
                 EvaluationMetric.value.isnot(None),
                 result_counts_in_headlines(),
+                *([EvaluationMetric.key.in_(list(keys))] if keys is not None else []),
             )
         )
     ).all()
@@ -361,15 +382,200 @@ async def aggregate_run_metrics(
     return (await aggregate_metrics_by_run(db, [run_id], penalty_factor))[run_id]
 
 
+async def run_quality_figures(
+    db: AsyncSession,
+    run_ids: Sequence[uuid.UUID],
+    keys: Collection[str],
+) -> dict[uuid.UUID, dict[str, AggregatedMetric]]:
+    """Each run's own figure on the given quality metrics, for the Activity columns.
+
+    Stage 1 as the headline reads it (pooled, macro, or the entries' mean, over the
+    entries that count in headlines) but without the spread penalty: a column names a
+    metric, so it states what the run measured, not what it put into Overall Quality.
+    A key that is not a quality metric is left out; one the run has no value for yields
+    no entry.
+    """
+    quality_keys = sorted({key for key in keys if is_quality_key(key)})
+    if not quality_keys or not run_ids:
+        return {run_id: {} for run_id in run_ids}
+    return await aggregate_metrics_by_run(db, run_ids, penalty_factor=0.0, keys=quality_keys)
+
+
+@dataclass(frozen=True)
+class RunLlmCost:
+    """One run's estimated LLM cost over the entries its scores count.
+
+    ``total`` is ``None`` when none of them has a recorded cost, never ``0``;
+    ``priced_entries`` below ``entries`` says it adds up only part of them.
+    """
+
+    total: float | None
+    priced_entries: int
+    entries: int
+
+
+async def run_llm_costs(
+    db: AsyncSession, run_ids: Sequence[uuid.UUID]
+) -> dict[uuid.UUID, RunLlmCost]:
+    """Each run's :data:`LLM_COST_KEY` added up, for the Activity tab's Cost column.
+
+    A sum, where Stage 1 would average it. Over the entries that count in headlines
+    (:func:`result_counts_in_headlines`), as the comparison's leaderboard adds it up.
+    Every requested run gets an entry.
+    """
+    if not run_ids:
+        return {}
+    rows = await db.execute(
+        select(
+            EvaluationResult.run_id,
+            func.count(EvaluationResult.id),
+            func.count(EvaluationMetric.value),
+            func.sum(EvaluationMetric.value),
+        )
+        # (result_id, key) is unique: the join never counts an entry twice.
+        .outerjoin(
+            EvaluationMetric,
+            and_(
+                EvaluationMetric.result_id == EvaluationResult.id,
+                EvaluationMetric.key == LLM_COST_KEY,
+            ),
+        )
+        .where(EvaluationResult.run_id.in_(run_ids), result_counts_in_headlines())
+        .group_by(EvaluationResult.run_id)
+    )
+    found = {
+        run_id: RunLlmCost(None if total is None else float(total), priced, entries)
+        for run_id, entries, priced, total in rows.all()
+    }
+    return {run_id: found.get(run_id, RunLlmCost(None, 0, 0)) for run_id in run_ids}
+
+
+#: A run in one of these has spent all it will: its cost is final.
+FINISHED_RUN_STATUSES = frozenset({"completed", "failed", "cancelled"})
+
+
+@dataclass(frozen=True)
+class CostRun:
+    """What the cost summary reads of a run: when and why it started, and where it is."""
+
+    id: uuid.UUID
+    created_at: datetime
+    trigger_reason: str
+    status: str
+
+
+@dataclass(frozen=True)
+class BatchLlmCost:
+    """One batch's runs, as the Activity tab lists them together, and their cost added up."""
+
+    started_at: datetime
+    trigger_reason: str
+    runs: int
+    cost: RunLlmCost
+
+
+@dataclass(frozen=True)
+class EvaluationLlmCost:
+    """An evaluation's cost over its finished runs, and its last two finished batches'.
+
+    ``previous_batch`` is the batch finished before ``last_batch``, the reference its
+    trend reads against; either is ``None`` when the evaluation has no such batch.
+    """
+
+    total: RunLlmCost
+    runs: int
+    last_batch: BatchLlmCost | None
+    previous_batch: BatchLlmCost | None
+
+
+def add_up_costs(costs: Collection[RunLlmCost]) -> RunLlmCost:
+    """Runs' costs added up: ``None`` when none of them has a total, never ``0``."""
+    totals = [cost.total for cost in costs if cost.total is not None]
+    return RunLlmCost(
+        total=sum(totals) if totals else None,
+        priced_entries=sum(cost.priced_entries for cost in costs),
+        entries=sum(cost.entries for cost in costs),
+    )
+
+
+def batch_key(run: CostRun) -> tuple[datetime, str]:
+    """The Activity tab's grouping: runs started in the same minute for the same reason."""
+    return run.created_at.replace(second=0, microsecond=0), run.trigger_reason
+
+
+def summarize_evaluation_costs(
+    runs: Sequence[CostRun], costs: dict[uuid.UUID, RunLlmCost]
+) -> EvaluationLlmCost:
+    """The total over the finished runs, and the last two batches none of whose runs is
+    still going: a batch still running has spent only part of what it will, and read
+    against a finished one its trend would always fall."""
+    finished = [run for run in runs if run.status in FINISHED_RUN_STATUSES]
+    total = add_up_costs([costs.get(run.id, RunLlmCost(None, 0, 0)) for run in finished])
+    batches: dict[tuple[datetime, str], list[CostRun]] = {}
+    for run in runs:
+        batches.setdefault(batch_key(run), []).append(run)
+    closed = [
+        BatchLlmCost(
+            started_at=min(run.created_at for run in members),
+            trigger_reason=key[1],
+            runs=len(members),
+            cost=add_up_costs([costs.get(run.id, RunLlmCost(None, 0, 0)) for run in members]),
+        )
+        # Newest first by each batch's latest run, the order the Activity tab lists them in.
+        for key, members in sorted(
+            batches.items(), key=lambda item: max(run.created_at for run in item[1]), reverse=True
+        )
+        if all(run.status in FINISHED_RUN_STATUSES for run in members)
+    ]
+    return EvaluationLlmCost(
+        total=total,
+        runs=len(finished),
+        last_batch=closed[0] if closed else None,
+        previous_batch=closed[1] if len(closed) > 1 else None,
+    )
+
+
+#: Run ids per cost query: well under the driver's bound on a statement's parameters.
+_COST_QUERY_CHUNK = 5000
+
+
+async def evaluation_llm_cost(db: AsyncSession, evaluation_id: uuid.UUID) -> EvaluationLlmCost:
+    """:func:`summarize_evaluation_costs` over every run of the evaluation, placebo
+    comparison runs included: they spent as much as any other."""
+    rows = await db.execute(
+        select(
+            EvaluationRun.id,
+            EvaluationRun.created_at,
+            EvaluationRun.trigger_reason,
+            EvaluationRun.status,
+        ).where(EvaluationRun.evaluation_id == evaluation_id)
+    )
+    runs = [CostRun(*row) for row in rows.all()]
+    finished_ids = [run.id for run in runs if run.status in FINISHED_RUN_STATUSES]
+    costs: dict[uuid.UUID, RunLlmCost] = {}
+    for start in range(0, len(finished_ids), _COST_QUERY_CHUNK):
+        costs.update(await run_llm_costs(db, finished_ids[start : start + _COST_QUERY_CHUNK]))
+    return summarize_evaluation_costs(runs, costs)
+
+
+def _pooled_counts(
+    entry_counts: list[tuple[float, float] | None] | None, entries: int
+) -> tuple[float, float] | None:
+    """The run's summed numerator and denominator, or ``None`` when an entry lacks its counts."""
+    pairs = [c for c in entry_counts or [] if c is not None]
+    if not pairs or len(pairs) != entries:
+        return None
+    return sum(n for n, _ in pairs), sum(d for _, d in pairs)
+
+
 def _pool(
     entry_counts: list[tuple[float, float] | None] | None, entries: int, *, quality: bool
 ) -> float | None:
     """The run's pooled ratio, or ``None`` when it cannot be stated."""
-    pairs = [c for c in entry_counts or [] if c is not None]
-    if not pairs or len(pairs) != entries:
+    totals = _pooled_counts(entry_counts, entries)
+    if totals is None:
         return None
-    numerator = sum(n for n, _ in pairs)
-    denominator = sum(d for _, d in pairs)
+    numerator, denominator = totals
     if denominator <= 0:
         # Every entry 0 of 0 (counts are never negative). A quality score's is an empty
         # answer, correct, so the run reads full; never a rate's: 0 errors of 0
@@ -453,6 +659,7 @@ def reduce_grouped_metrics(
             # higher-is-better. A wrong guess inverts the headline (the slowest, most
             # expensive run ranks first), which is worse than reporting nothing.
             continue
+        totals: tuple[float, float] | None = None
         if is_pooled_key(key) or is_macro_key(key):
             if is_macro_key(key):
                 entry_counts: list | None = class_counts.get(key) if class_counts else None
@@ -460,6 +667,7 @@ def reduce_grouped_metrics(
             else:
                 entry_counts = counts.get(key) if counts else None
                 pooled = _pool(entry_counts, len(values), quality=quality)
+                totals = _pooled_counts(entry_counts, len(values))
             if pooled is None:
                 # Not a warning: every run recorded without counts lands here. This
                 # tells the logs why the metric left the headline.
@@ -489,6 +697,7 @@ def reduce_grouped_metrics(
             value=value,
             entry_count=len(values),
             direction=direction,
+            counts=totals,
         )
     return aggregated
 
@@ -1005,17 +1214,21 @@ def entry_coverage(
     """How many entries the mean considers, how many it covers, and why the others are
     left out.
 
-    *entry_metric_results* holds each considered entry's ``metric_results``. An entry is
-    covered when every one of *keys* scored on it. One that is not counts under the reason
-    its first unscored metric gives, the reason stored with an ``unavailable`` or
-    ``skipped`` outcome, or ``NOT_MEASURED`` when none was stored (an entry whose run
-    failed). ``None`` without *keys*: no headline to cover.
+    *entry_metric_results* holds each considered entry's ``metric_results``, or a
+    :class:`LeftOutEntry` for an entry left out whatever it scored. An entry is covered
+    when every one of *keys* scored on it. One that is not counts under the reason its
+    first unscored metric gives, the reason stored with an ``unavailable`` or ``skipped``
+    outcome, or ``NOT_MEASURED`` when none was stored (an entry whose run failed).
+    ``None`` without *keys*: no headline to cover.
     """
     if not keys:
         return None
     counted = 0
     left_out: dict[str, int] = {}
     for results in entry_metric_results:
+        if isinstance(results, LeftOutEntry):
+            left_out[results.reason] = left_out.get(results.reason, 0) + 1
+            continue
         outcomes = results if isinstance(results, dict) else {}
         reason = next(
             (_left_out_reason(outcomes.get(key)) for key in keys if not _scored(outcomes.get(key))),

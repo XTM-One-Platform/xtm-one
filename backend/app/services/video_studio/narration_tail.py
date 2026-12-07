@@ -25,8 +25,10 @@ never changed):
   ceiling only, #3149), and stops at the first gap of
   :data:`GAP_SECONDS` without it; anything after the gap (a leaked onset, which comes after a pause) is dropped, and
   so is a breath or a hiss too quiet to be speech. A take whose words are not known, or whose first or last heard
-  word is not its text's, is kept from its first voiced frame to its last instead (the voiced frames: energy under
-  2.5 kHz, :func:`voiced_frames`), never inside a heard word.
+  word is not its text's, is kept from its first voiced frame instead (the voiced frames: energy under 2.5 kHz,
+  :func:`voiced_frames`), never inside a heard word; past its last voiced frame it keeps the same speech energy as
+  past a heard last word, across the same closure (#3205: a final "s", "t" or "k" is unvoiced, and a take whose
+  words are not known would lose it).
 * **Faded** (:func:`shape`): equal-power, in over :data:`FADE_IN_SECONDS`, out over :data:`FADE_OUT_SECONDS`, each
   outside the word's kept release, never inside it.
 * **Gated** (:func:`tail_bursts`): on the stem as placed, a burst of the high band (2.5-10 kHz) at least
@@ -233,7 +235,8 @@ def kept_span(
     up to a :data:`GAP_SECONDS` gap, at most :data:`WORD_CEILING_SECONDS` after the last word and
     :data:`WORD_REACH_SECONDS` before the first) and the fade past it, by the heard
     *words* (``(token, start, end)`` in the take's seconds); by its voiced frames where a heard edge word is not
-    *text*'s or no word is known. Never inside a heard word; the whole take when nothing in it is voiced.
+    *text*'s or no word is known, the tail then followed past the last voiced frame by the same speech energy and
+    closure rule (#3205). Never inside a heard word; the whole take when nothing in it is voiced.
     """
     total = len(samples)
     levels = band_levels(samples, rate)
@@ -246,9 +249,12 @@ def kept_span(
     heard = _heard(words)
     written = _tokens(text)
     voiced_start, voiced_end = first_voiced * hop / rate, (last_voiced + 1) * hop / rate
-    # An edge timed by a heard word of the text follows its speech energy, voiced or not; an edge read off the voiced
-    # frames (no word known, or not the text's) follows voiced energy only.
-    head_sound = tail_sound = voiced
+    # An edge timed by a heard word of the text follows its speech energy, voiced or not; a first edge read off the
+    # voiced frames (no word known, or not the text's) follows voiced energy only. The tail always follows the speech
+    # energy (#3205): a last word whose time is not known ends on an unvoiced "s", "t" or "k" all the same, and the
+    # closure rule below still drops a leaked onset after a pause.
+    head_sound = voiced
+    tail_sound = sounding
     if heard:
         start, end = float(heard[0][1]), float(heard[-1][2])
         if not written or heard[0][0] != written[0]:
@@ -257,8 +263,6 @@ def kept_span(
             head_sound = sounding
         if not written or heard[-1][0] != written[-1]:
             end = max(end, voiced_end)
-        else:
-            tail_sound = sounding
     else:
         start, end = voiced_start, voiced_end
     # Past the last word as heard: the speech energy contiguous with it, voiced or a final sibilant or plosive (a

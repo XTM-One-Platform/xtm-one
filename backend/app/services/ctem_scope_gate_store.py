@@ -587,7 +587,7 @@ async def _with_cve_software(
     from app.services import ctem_cve_software
 
     cves = gate.signal_cve_ids(facts.subject_ref, facts.subject_label, facts.evidence)
-    if not cves or gate.resolve(profile, facts, primary_assets).resolved:
+    if not cves or (await resolve_off_loop(profile, facts, primary_assets)).resolved:
         return facts
     if not remote:
         fallback = _session_hit(db, ("fallback_reader",))
@@ -638,7 +638,7 @@ async def _with_threat_software(
     from app.services import ctem_cve_software, ctem_threat_software
 
     threat_id = threat_opencti_id(facts)
-    if not threat_id or gate.resolve(profile, facts, primary_assets).resolved:
+    if not threat_id or (await resolve_off_loop(profile, facts, primary_assets)).resolved:
         return facts
     if not remote:
         fallback = _session_hit(db, ("fallback_reader",))
@@ -663,7 +663,18 @@ async def _with_threat_software(
     return replace(facts, threat_software=tuple(found), threat_lookup=how)
 
 
-def _needs_fixes(profile: Any, facts: gate.SignalFacts, primary_assets: Any) -> list[str]:
+async def resolve_off_loop(profile: Any, facts: gate.SignalFacts, primary_assets: Any) -> gate.Resolution:
+    """:func:`ctem_scope_gate.resolve` in a worker thread (#3164).
+
+    The resolve is pure and CPU-bound: matching a signal's software references against a
+    large profile and inventory index held the web event loop 2.5 s and more per call while
+    the signal inbox pass ran (ctem.one e45ec92, loop watchdog), and every concurrent read
+    (cases list, case detail, posture) stalled with it. The thread hands the loop back.
+    """
+    return await asyncio.to_thread(gate.resolve, profile, facts, primary_assets)
+
+
+async def _needs_fixes(profile: Any, facts: gate.SignalFacts, primary_assets: Any) -> list[str]:
     """#2829: the CVEs whose fixed version OpenCTI is read for, ``[]`` when none is needed.
 
     Only a version-checked signal (``new_vulnerability``) naming a CVE, whose evidence carries
@@ -673,7 +684,7 @@ def _needs_fixes(profile: Any, facts: gate.SignalFacts, primary_assets: Any) -> 
     if facts.trigger_path not in gate.VERSION_PATHS or gate.evidence_branch_fixes(facts.evidence):
         return []
     cves = gate.signal_cve_ids(facts.subject_ref, facts.subject_label, facts.evidence)
-    if not cves or not gate.version_not_verified(facts, gate.resolve(profile, facts, primary_assets)):
+    if not cves or not gate.version_not_verified(facts, await resolve_off_loop(profile, facts, primary_assets)):
         return []
     return cves
 
@@ -698,7 +709,7 @@ async def _with_cve_fixes(
     """
     from app.services import ctem_cve_software
 
-    cves = _needs_fixes(profile, facts, primary_assets)
+    cves = await _needs_fixes(profile, facts, primary_assets)
     if not cves:
         return facts
 
@@ -1031,13 +1042,18 @@ async def evaluate(
     facts = facts_of(row)
     if isinstance(facts, gate.SignalFacts):
         facts = await _with_remote_software(db, row, facts, profile, primary_assets, remote=remote_reads)
-    decision = gate.decide(
-        profile,
-        facts,
-        related=await related_signals(db, row),
-        scenarios=scenarios,
-        primary_assets=primary_assets,
-        today=at.date(),
+    related = await related_signals(db, row)
+    # Pure and CPU-bound like the resolve it runs (#3164): decided in a worker thread, never on the web loop.
+    decision = await asyncio.to_thread(
+        partial(
+            gate.decide,
+            profile,
+            facts,
+            related=related,
+            scenarios=scenarios,
+            primary_assets=primary_assets,
+            today=at.date(),
+        )
     )
     decision.record["decided_at"] = at.isoformat()
     _count_lookup_attempts(decision.record, row.decision)
@@ -1608,6 +1624,51 @@ async def recheck_held(
     """
     rows = await _held_for_recheck(db, organization_id=organization_id, since=since, batch=batch)
     return await _decide_again(db, rows, now=now, prefetched=prefetched)
+
+
+async def recheck_source_unmatched(
+    db: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    source: str,
+    since: datetime,
+    now: datetime | None = None,
+    batch: int = RECHECK_BATCH,
+) -> dict[str, int]:
+    """#3509: the unmatched signals of *source* decided before an asset sync of that source wrote, decided again.
+
+    An asset sync writes asset records, never a profile version, so :func:`recheck_parked` never
+    sees it: a signal a source recorded about an asset it had just created (an OpenAEV
+    ``asset_created``) stayed "not in your inventory" after the next sync of that same source
+    brought the asset in. Run by every inbound ``assets`` sync run of *source*, in the caller's
+    savepoint (a signal decided while an earlier run was uncommitted is taken by the next): every
+    ``to_validate`` / ``subject_unresolved`` signal whose ``source_provider`` is *source*, last
+    decided before *since*, is decided again, *batch* per call, oldest first. Signals of another
+    source are never read. Idempotent: a decided signal's ``updated_at`` moves past *since*.
+    The caller (a sync run, which commits its own writes at its end) commits: the OpenCTI reads
+    are taken with ``release=False`` (#2781), never a commit here, and each row is decided in
+    its own savepoint.
+    """
+    rows = list(
+        (
+            await db.execute(
+                select(CtemSignal)
+                .where(
+                    CtemSignal.organization_id == organization_id,
+                    CtemSignal.source_provider == source,
+                    CtemSignal.state == "to_validate",
+                    CtemSignal.updated_at < since,
+                    CtemSignal.decision["reason_code"].as_string() == "subject_unresolved",
+                )
+                .order_by(CtemSignal.updated_at)
+                .limit(max(1, int(batch)))
+            )
+        ).scalars()
+    )
+    if not rows:
+        return {}
+    await prepare_cve_reads(db, rows, release=False)
+    return await _decide_again(db, rows, now=now, isolate=True, prefetched=True)
 
 
 async def _held_for_recheck(

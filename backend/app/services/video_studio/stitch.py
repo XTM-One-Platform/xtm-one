@@ -71,6 +71,9 @@ EDGE_FADE_SECONDS = 0.010
 KAISER_BETA = 9.0
 #: Lags at which a span repeating the one before it is a duplicated frame, in seconds.
 DUPLICATE_LAGS = (0.05, 0.30)
+#: An overlap of two narrations this short or shorter is absorbed: the later one waits for the earlier one to end
+#: (:func:`lay_out`), inside the voice-to-picture sync limit; a longer one stays a planning defect, refused.
+ABSORBED_OVERLAP_SECONDS = 0.100
 #: Samples of silence written at once.
 _SILENCE_BLOCK = 1 << 16
 _FLOAT_TAG = 3
@@ -78,6 +81,52 @@ _FLOAT_TAG = 3
 
 class StitchError(ValueError):
     """Two narrations that would overlap, or a segment that cannot be read; ``str()`` names the scenes."""
+
+
+@dataclass(frozen=True, slots=True)
+class Absorbed:
+    """An overlap :func:`lay_out` absorbed: *scene_id*'s narration waits *seconds* for *previous*'s to end."""
+
+    previous: str
+    scene_id: str
+    seconds: float
+
+    def sentence(self) -> str:
+        return (
+            f"Scene {self.scene_id}'s narration starts {self.seconds * 1000:.0f} ms later than planned: scene "
+            f"{self.previous}'s narration lasts that much past it (absorbed, at most "
+            f"{ABSORBED_OVERLAP_SECONDS * 1000:.0f} ms)."
+        )
+
+
+def lay_out(
+    spans: Iterable[tuple[str, float, int]], *, rate: int = MIX_RATE, absorb: float = ABSORBED_OVERLAP_SECONDS
+) -> tuple[dict[str, int], tuple[Absorbed, ...]]:
+    """Where each narration goes on the stem, before a sample is written: ``(scene id -> first sample, absorbed)``.
+
+    *spans* are ``(scene id, planned start in seconds, length in samples at *rate*)``. A narration that would start
+    before the previous one ended by *absorb* seconds or less starts when it ends (:class:`Absorbed`); by more, the
+    whole lay-out is refused (:class:`StitchError`, both scenes and the overlap named). Pure: the render runs it
+    before drawing a frame and the stem is laid with it.
+    """
+    firsts: dict[str, int] = {}
+    absorbed: list[Absorbed] = []
+    cursor, previous = 0, None
+    for scene_id, start, length in sorted(spans, key=lambda s: (s[1], s[0])):
+        first = max(0, round(start * rate))
+        if previous is not None and first < cursor:
+            overlap = (cursor - first) / rate
+            if overlap > absorb + 1e-9:
+                raise StitchError(
+                    f"Scene {scene_id}'s narration starts at {start:.3f} s, {overlap * 1000:.0f} ms "
+                    f"before scene {previous}'s ends: two narrations never overlap - the scene before must last "
+                    "as long as its narration."
+                )
+            absorbed.append(Absorbed(previous, scene_id, round(overlap, 4)))
+            first = cursor
+        firsts[scene_id] = first
+        cursor, previous = first + max(0, int(length)), scene_id
+    return firsts, tuple(absorbed)
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,6 +170,8 @@ class Stem:
     #: Its samples.
     length: int
     placements: tuple[Placement, ...]
+    #: The overlaps of at most :data:`ABSORBED_OVERLAP_SECONDS` the lay-out absorbed (:func:`lay_out`).
+    absorbed: tuple[Absorbed, ...] = ()
 
     @property
     def duration(self) -> float:
@@ -234,28 +285,25 @@ def _placed(
 def stitch(segments: Iterable[Segment], *, duration: float, out_path: str, rate: int = MIX_RATE) -> Stem:
     """The voice stem of a video lasting *duration* seconds: each segment on its sample, faded, never overlapping.
 
-    Raises :class:`StitchError` when a segment would start before the
-    previous one ended: the planner extends a scene to its narration, so an
-    overlap is a planning defect, never something to cut or crossfade.
+    Every segment is read and shaped first, then laid out (:func:`lay_out`) before a sample is written: an overlap
+    of :data:`ABSORBED_OVERLAP_SECONDS` or less is absorbed (the later narration waits, :attr:`Stem.absorbed`); a
+    longer one raises :class:`StitchError` - the planner extends a scene to its narration, so it is a planning
+    defect, never something to cut or crossfade.
     """
     ordered = sorted(segments, key=lambda s: (s.start, s.scene_id))
     total = max(0, round(duration * rate))
     placements: list[Placement] = []
+    shaped = []
+    for segment in ordered:
+        samples, source_rate = read_segment(segment.path)
+        shaped.append((segment, int(source_rate), *_placed(segment, resample(samples, source_rate, rate), rate)))
+    firsts, absorbed = lay_out(((s.scene_id, s.start, len(placed)) for s, _r, placed, *_ in shaped), rate=rate)
     out = _FloatWav(out_path, rate)
     try:
-        cursor, previous = 0, None
-        for segment in ordered:
-            samples, source_rate = read_segment(segment.path)
+        cursor = 0
+        for segment, source_rate, placed, kept, tail, trim in shaped:
             resampled = source_rate != rate
-            placed, kept, tail, trim = _placed(segment, resample(samples, source_rate, rate), rate)
-            first = max(0, round(segment.start * rate))
-            if first < cursor:
-                overlap = (cursor - first) / rate
-                raise StitchError(
-                    f"Scene {segment.scene_id}'s narration starts at {segment.start:.3f} s, {overlap * 1000:.0f} ms "
-                    f"before scene {previous}'s ends: two narrations never overlap - the scene before must last "
-                    "as long as its narration."
-                )
+            first = firsts[segment.scene_id]
             out.silence(first - cursor)
             out.write(placed)
             cursor = first + len(placed)
@@ -264,18 +312,17 @@ def stitch(segments: Iterable[Segment], *, duration: float, out_path: str, rate:
                     segment.scene_id,
                     first,
                     cursor,
-                    int(source_rate),
+                    source_rate,
                     resampled,
                     kept,
                     tuple(replace(b, start=b.start + first / rate, end=b.end + first / rate) for b in tail),
                     trim,
                 )
             )
-            previous = segment.scene_id
         out.silence(total - cursor)
     finally:
         out.close()
-    return Stem(out_path, rate, max(total, cursor), tuple(placements))
+    return Stem(out_path, rate, max(total, cursor), tuple(placements), absorbed)
 
 
 # ── Measures ──────────────────────────────────────────────────────────────

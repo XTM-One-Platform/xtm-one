@@ -1645,6 +1645,10 @@ async def place_kept(line: Any, take: Mapping, *, workdir: str, video_speed: flo
         attempt.object_name, attempt.speed = name, _speed_of(take)
         attempt.reframed = tuple(str(term) for term in take.get("reframed") or [] if isinstance(term, str))
         attempt.mechanism = str(take["mechanism"]) if take.get("mechanism") else None
+    if attempt.words is None and take.get("words_digest") and take.get("words_digest") == take_digest(path):
+        # Its record no longer places it (a newer check placed another take, or it was another voice's): the words
+        # the render heard in it still time its last word, for the very sound they were heard in (#3205).
+        attempt.words, attempt.heard_digest = _record_words(dict(take)), str(take["words_digest"])
     notes = []
     if attempt.speed is not None:
         notes.append(_slower_note(line.scene_id, attempt.speed, video_speed))

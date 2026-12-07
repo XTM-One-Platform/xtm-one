@@ -690,14 +690,30 @@ def test_the_stem_is_built_from_the_plans_narration_starts(tmp_path):
     assert stem.placements[0].first == round(0.35 * 48000)
 
 
-def test_two_overlapping_narrations_fail_the_render_never_mix(tmp_path):
-    plan = SimpleNamespace(narration_starts={"a": 0.0, "b": 0.05}, duration=3.0)
-    path = tmp_path / "v.wav"
-    pcm = (np.full(4800, 0.1) * 32767).astype("<i2").tobytes()
+def _voice(path, seconds):
+    pcm = (np.full(round(seconds * 48000), 0.1) * 32767).astype("<i2").tobytes()
     header = b"RIFF" + struct.pack("<I", 36 + len(pcm)) + b"WAVE"
     path.write_bytes(header + b"fmt " + struct.pack("<IHHIIHH", 16, 1, 1, 48000, 96000, 2, 16) + b"data" + struct.pack("<I", len(pcm)) + pcm)
+    return str(path)
+
+
+def test_a_short_narration_overlap_is_absorbed_never_mixed(tmp_path):
+    """50 ms of overlap (at most 100 ms): the later narration waits for the earlier one, logged, never a failure."""
+    plan = SimpleNamespace(narration_starts={"a": 0.0, "b": 0.05}, duration=3.0)
+    voice = _voice(tmp_path / "v.wav", 0.1)
+    stem = asyncio.run(render.build_stem(plan, {"a": voice, "b": voice}, tmp_path))
+    assert isinstance(stem, stitch.Stem)
+    assert [(a.previous, a.scene_id) for a in stem.absorbed] == [("a", "b")]
+    first = {p.scene_id: p.first for p in stem.placements}
+    assert first["b"] > round(0.05 * 48000)
+
+
+def test_two_overlapping_narrations_fail_the_render_never_mix(tmp_path):
+    """Past 100 ms of overlap the stem is refused, naming both scenes."""
+    plan = SimpleNamespace(narration_starts={"a": 0.0, "b": 0.05}, duration=3.0)
+    voice = _voice(tmp_path / "v.wav", 0.5)
     with pytest.raises(RuntimeError, match="never overlap"):
-        asyncio.run(render.build_stem(plan, {"a": str(path), "b": str(path)}, tmp_path))
+        asyncio.run(render.build_stem(plan, {"a": voice, "b": voice}, tmp_path))
 
 
 def test_the_editor_labels_every_finding_kind_a_render_stores():

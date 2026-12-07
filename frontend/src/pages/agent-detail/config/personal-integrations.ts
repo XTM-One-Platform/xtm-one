@@ -15,10 +15,10 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 
 import type { Integration } from "@/types";
 
-/** The owner's choice stored on the agent (`Agent.integration_lending`). */
-export interface IntegrationLending {
+/** The owner's choice stored on the agent (`Agent.integration_withholding`). */
+export interface IntegrationWithholding {
   integration_ids: string[];
-  set_by: string;
+  set_by: string | null;
   set_at: string;
 }
 
@@ -76,12 +76,11 @@ export function bannerPersonalIntegrations(
 }
 
 /**
- * Lent when the owner chose to lend every one of them: binding a new
- * personal integration brings the full banner back until the owner chooses
- * again (the backend drops an unbound id from the lending by itself).
+ * The ids among *ids* the agent withholds from the people it is shared with;
+ * every other one is lent (the backend drops an unbound id from the
+ * withholding by itself).
  */
-export function lendsAll(lending: IntegrationLending | null | undefined, ids: string[]): boolean {
-  if (!lending?.integration_ids?.length || ids.length === 0) return false;
-  const lent = new Set(lending.integration_ids);
-  return ids.every((id) => lent.has(id));
+export function withheldAmong(withholding: IntegrationWithholding | null | undefined, ids: string[]): Set<string> {
+  const withheld = new Set(withholding?.integration_ids ?? []);
+  return new Set(ids.filter((id) => withheld.has(id)));
 }

@@ -30,7 +30,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::task;
 use tracing::warn;
 
-use crate::capabilities::{files, jobs, shell};
+use crate::capabilities::{files, jobs, shell, training};
 #[cfg(feature = "desktop")]
 use crate::capabilities::{input, screenshot};
 use crate::host_facts;
@@ -43,22 +43,27 @@ pub struct Executor {
     /// and captures must never overlap. Held for the execution only, not for
     /// the result upload that follows, which may retry for a while.
     turn: Arc<Semaphore>,
-    #[cfg(feature = "browser")]
-    cdp_url: String,
+    /// The trainer driver, wired by the daemon (it needs the API client).
+    training: Option<Arc<training::Training>>,
     #[cfg(feature = "browser")]
     browser: crate::capabilities::browser::BrowserController,
 }
 
 impl Executor {
-    pub fn new(_cdp_url: String, default_timeout: u64) -> Self {
+    pub fn new(_browser: crate::config::BrowserTarget, default_timeout: u64) -> Self {
         Self {
             default_timeout,
             turn: Arc::new(Semaphore::new(1)),
+            training: None,
             #[cfg(feature = "browser")]
-            cdp_url: _cdp_url,
-            #[cfg(feature = "browser")]
-            browser: crate::capabilities::browser::BrowserController::new(),
+            browser: crate::capabilities::browser::BrowserController::new(_browser),
         }
+    }
+
+    /// Serve the `training` command kind through `training`.
+    pub fn with_training(mut self, training: Arc<training::Training>) -> Self {
+        self.training = Some(training);
+        self
     }
 
     pub async fn run(&self, cmd: &Command) -> CommandOutcome {
@@ -117,6 +122,10 @@ impl Executor {
             "shell_job" => jobs::handle(&payload).await,
             "host_facts" => CommandOutcome::completed(host_facts::collect_json().await),
             "browser_control" => self.browser_control(&payload).await,
+            "training" => match &self.training {
+                Some(training) => training.handle(&payload).await,
+                None => CommandOutcome::failed("training is not available on this runner"),
+            },
             other => CommandOutcome::failed(format!("unsupported command kind '{other}'")),
         }
     }
@@ -157,7 +166,7 @@ impl Executor {
 
     #[cfg(feature = "browser")]
     async fn browser_control(&self, payload: &serde_json::Value) -> CommandOutcome {
-        self.browser.execute(&self.cdp_url, payload).await
+        self.browser.execute(payload).await
     }
 
     #[cfg(not(feature = "browser"))]
@@ -224,9 +233,17 @@ mod tests {
         }
     }
 
+    /// A browser target these tests never drive.
+    fn attach_nowhere() -> crate::config::BrowserTarget {
+        crate::config::BrowserTarget {
+            profiles_dir: std::env::temp_dir().join("xtm-runner-executor-tests"),
+            attach_url: Some(String::new()),
+        }
+    }
+
     #[tokio::test]
     async fn a_command_waits_for_the_one_running_and_gives_its_turn_back_when_done() {
-        let executor = Executor::new(String::new(), 5);
+        let executor = Executor::new(attach_nowhere(), 5);
         // Another command is running on this machine, delivered over another
         // connection maybe: the next one does not start.
         let running = executor.turn.try_acquire().unwrap();
@@ -264,7 +281,7 @@ mod tests {
     async fn the_wait_for_the_turn_counts_against_the_ceiling() {
         // The platform's lease starts at delivery: a command still queued when
         // its ceiling (budget + 30 s) ends must not run past it.
-        let executor = Executor::new(String::new(), 5);
+        let executor = Executor::new(attach_nowhere(), 5);
         let _running = executor.turn.try_acquire().unwrap();
         let started = tokio::time::Instant::now();
         let outcome = executor.run(&inert_command()).await;
