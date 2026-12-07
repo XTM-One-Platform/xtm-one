@@ -44,6 +44,9 @@ was read from, so one read tells a fleet orchestrator everything the seeded
 * ``answered_decision_unapplied``: an open, unclaimed item a person answered
   :data:`UNAPPLIED_AFTER` ago or more that nothing applied, its owner having no
   enabled automation taking it (:mod:`app.services.work_item_answer_consumers`, #3127).
+* ``ask_inbox_unclaimed``: an open, unclaimed item a person's Re-check, It's solved
+  or Do it sent to its owner's inbox :data:`UNAPPLIED_AFTER` ago or more, nothing
+  having moved on it since: no inbox took it (#4111).
 * ``decision_card_not_readable``: an open item waiting for a person whose ask
   is missing, incomplete or holds ids and timestamps
   (:func:`app.services.work_item_ask_backfill.card_unreadable`, #776).
@@ -136,6 +139,7 @@ FINDING_FIX: dict[str, str] = {
     "decision_past_due": FIX_REMIND,
     "not_picked_up": FIX_OWNER,
     "answered_decision_unapplied": FIX_OWNER,
+    "ask_inbox_unclaimed": FIX_OWNER,
     "blocked_without_blocker": FIX_OWNER,
     "decision_card_not_readable": FIX_OWNER,
     "decision_unseen": FIX_REMIND,
@@ -170,6 +174,10 @@ FINDING_ADVICE: dict[str, str] = {
     "answered_decision_unapplied": (
         "A person answered and nothing applied it: enable the owner's fleet or its Gate answered listener "
         "(the answer is applied once, at the enable), or hand the item to an agent whose inbox takes it."
+    ),
+    "ask_inbox_unclaimed": (
+        "A person's ask reopened the item for its owner's inbox and no inbox took it: enable the inbox, widen "
+        "its correlation prefix or priority to take the item, or send the ask again once it does."
     ),
     "blocked_without_blocker": (
         "Give it an owner and a blocker the platform releases (blocked_on, blocked_on_refs), or park it for a "
@@ -676,6 +684,16 @@ async def _work_item_findings(
                 unapplied,
             )
         )
+    asked = await _asked_unclaimed(db, scope, now)
+    if asked:
+        out.append(
+            _finding(
+                "ask_inbox_unclaimed",
+                f"{len(asked)} item(s) a person sent to their owner's inbox "
+                f"{int(UNAPPLIED_AFTER.total_seconds() // 60)} minutes ago or more that no inbox took",
+                asked,
+            )
+        )
     blocked = (
         await db.execute(
             select(
@@ -866,6 +884,47 @@ async def _answered_unapplied(db: AsyncSession, scope: Any, now: datetime) -> li
         )
     ).all()
     return [wid for wid, payload, last in rows if unapplied_answer(payload, last_activity_at=last)]
+
+
+def ask_left_unclaimed(payload: Any, *, last_activity_at: datetime | None, now: datetime) -> bool:
+    """Whether an ask sent through the inbox (``payload._ask.via`` "inbox") waits since
+    :data:`UNAPPLIED_AFTER` or more with nothing moved on the item since (#4111)."""
+    sent = (payload or {}).get("_ask") if isinstance(payload, dict) else None
+    if not isinstance(sent, dict) or sent.get("via") != "inbox":
+        return False
+    try:
+        at = datetime.fromisoformat(str(sent.get("at")))
+    except ValueError:
+        return False
+    if at.tzinfo is None:
+        at = at.replace(tzinfo=UTC)
+    if now - at < UNAPPLIED_AFTER:
+        return False
+    if last_activity_at is None:
+        return True
+    last = last_activity_at if last_activity_at.tzinfo else last_activity_at.replace(tzinfo=UTC)
+    return last <= at + timedelta(seconds=1)
+
+
+async def _asked_unclaimed(db: AsyncSession, scope: Any, now: datetime) -> list[uuid.UUID]:
+    """Open, unclaimed items an ask sent to their owner's inbox that no inbox took (#4111)."""
+    from app.models.work_item import WorkItem
+
+    rows = (
+        await db.execute(
+            select(WorkItem.id, WorkItem.payload, WorkItem.last_activity_at)
+            .where(
+                scope,
+                WorkItem.status == "open",
+                WorkItem.claimed_by_agent_id.is_(None),
+                WorkItem.action_mode.is_(None),
+                WorkItem.last_activity_at < now - UNAPPLIED_AFTER,
+            )
+            .order_by(WorkItem.created_at.desc())
+            .limit(NOT_PICKED_UP_SCAN)
+        )
+    ).all()
+    return [wid for wid, payload, last in rows if ask_left_unclaimed(payload, last_activity_at=last, now=now)]
 
 
 async def _work_item_listeners(db: AsyncSession, owners: set[uuid.UUID]) -> dict[uuid.UUID, list[Any]]:
