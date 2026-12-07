@@ -663,6 +663,14 @@ class PrioritizationPolicy(BaseModel):
     analyst_review_label: str = Field(default="", max_length=100)
     #: CTEM-29: the scope criticality of an identity of an owned domain (a leaked credential, path 10).
     identity_criticality: Literal["low", "medium", "high", "critical"] = "high"
+    #: #4125: the vulnerability severity a code flaw or a new vulnerability needs to open a case (the
+    #: source's severity, else the one its CVSS gives), whatever the asset's criticality: below it the
+    #: signal goes to the watchlist, unless it is in CISA KEV (``kev_always_in``) or its EPSS reaches
+    #: ``epss_min``. Empty: no floor.
+    vulnerability_severity_min: Literal["", "low", "medium", "high", "critical"] = "high"
+    #: #4125: a flaw in a development or test dependency goes to the watchlist (``watchlist``) unless it is
+    #: in CISA KEV or critical; ``case`` weighs it as any other dependency.
+    dev_dependency: Literal["watchlist", "case"] = "watchlist"
 
     @model_validator(mode="before")
     @classmethod
@@ -688,6 +696,8 @@ RECOMMENDED_POLICY: dict[str, Any] = {
     "kev_always_in": True,
     "internet_exposure_required": False,
     "min_primary_asset_criticality": "",
+    "vulnerability_severity_min": "high",
+    "dev_dependency": "watchlist",
 }
 
 
@@ -1437,6 +1447,8 @@ POLICY_SETTABLE_PATHS: tuple[str, ...] = (
     "prioritization_policy.pir_min_score_threat",
     "prioritization_policy.relevance_min_score_threat",
     "prioritization_policy.identity_criticality",
+    "prioritization_policy.vulnerability_severity_min",
+    "prioritization_policy.dev_dependency",
 )
 
 #: The settable paths beyond the contract fields whose provenance a save keeps too (#1773): what an

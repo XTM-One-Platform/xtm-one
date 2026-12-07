@@ -256,6 +256,8 @@ Then, in order, each check stops at the first that fails, with its reason:
 |---|---|
 | An unexpired accepted risk on the subject, a CVE or a product (and its scope) | watchlist, owner and expiry named |
 | CVE-bearing signal: `kev_always_in` and a KEV flag pass; else `cvss_min`, `epss_min`, each score read from the evidence, then the vulnerability in OpenCTI, then the recorder's OpenCRQ CVE knowledge base for a score OpenCTI lacks (#2966: the check records its `source`, `reconcile.score_lookup_opencrq` how that read went); a score read nowhere follows `missing_score` | watchlist, the score and minimum named |
+| #4125, `code_flaw` and `new_vulnerability` only, skipped when a test proved the exposure: `dev_dependency` (a `development`, `dev` or `test` dependency scope, read from `evidence.scope`) passes only when KEV (`kev_always_in`) or critical | watchlist, reason `dev_dependency` |
+| #4125, same paths: `vulnerability_severity_min`, the flaw's severity (the source's word, `moderate` read as `medium`, else the CVSS v3 band) at or above the floor; KEV or an EPSS at or above `epss_min` lifts it; a severity read nowhere is not held (the check notes "no severity read") | watchlist, reason `below_severity_floor`, the severity and floor named |
 | `internet_exposure_required`: an internet-facing asset, or the outside lens | watchlist |
 | `min_primary_asset_criticality` | watchlist |
 | `require_risk_scenario`: a risk scenario holds the subject | watchlist, or "OpenCRQ not read" with why |
@@ -309,6 +311,10 @@ severity; the case step sets the case's due date from it.
 | `scope_min_criticality` | `high` | The threshold X, on the primary-asset scale `low` to `critical` |
 | `require_risk_scenario` | `false` | A case also needs an OpenCRQ risk scenario; off so the loop works without OpenCRQ |
 | `sla_hours.p1`, `.p2`, `.p3` | 24, 72, 720 | Hours to fix a case of each severity |
+| `vulnerability_severity_min` | `high` | #4125: the flaw severity a code flaw or new vulnerability needs to open a case, whatever the asset (empty: no floor) |
+| `dev_dependency` | `watchlist` | #4125: a development or test dependency goes to the watchlist unless KEV or critical (`case`: weighed as any dependency) |
+
+#4125: the asset's criticality, and the basis of its primary asset link (inferred by a rule or proven), no longer lift a low or medium flaw into a case: the flaw checks run before the scope threshold. A Dependabot or repository advisory signal names its CVE as `evidence.cve_id` only (its label is a display name, #3530): `score_cve_ids` reads it for the score checks and the store's score read (`inputs.score_cves`), so `cvss_min` and `epss_min` weigh dependency alerts too. The store reads the scores of a code flaw or a new vulnerability whenever `vulnerability_severity_min` is set or `dev_dependency` is `watchlist`, with no score minimum set: the KEV lift and the CVSS band of both checks come from OpenCTI when the evidence lacks them.
 
 The existing fields (`cvss_min`, `epss_min`, `kev_always_in`,
 `internet_exposure_required`, `min_primary_asset_criticality`, `exclusions`,
