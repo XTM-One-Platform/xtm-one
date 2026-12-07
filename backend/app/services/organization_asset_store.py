@@ -173,6 +173,10 @@ async def rebuild_from_profile(db: AsyncSession, organization_id: uuid.UUID | No
     return await records.rebuild_from_records(db, org)
 
 
+#: Canonical assets :func:`write_canonical` builds between two flushes (#4152).
+WRITE_CHUNK = 200
+
+
 async def write_canonical(
     db: AsyncSession,
     organization_id: uuid.UUID,
@@ -185,9 +189,15 @@ async def write_canonical(
 
     The caller deleted the assets they replace. An asset whose canonical key is in
     *known* keeps that id. Answers the asset id of every source record written.
+
+    Flushed every :data:`WRITE_CHUNK` assets (#4152): a whole-organization rebuild built and
+    flushed every row in one turn of the event loop (2-5 s of a web worker held, its health
+    probe answering 503); each chunk's flush hands the loop back.
     """
     held: dict[identity.RecordRef, uuid.UUID] = {}
-    for thing in things:
+    for position, thing in enumerate(things):
+        if position and position % WRITE_CHUNK == 0:
+            await db.flush()
         asset = OrganizationAsset(
             id=known.get(thing["canonical_key"]) or uuid.uuid4(),
             organization_id=organization_id,
