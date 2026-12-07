@@ -5410,6 +5410,13 @@ async def execute_assignment_run(
         # from before an assignment always carried its owner) is metered too,
         # against the platform-wide tiers alone.
         effective_user_id = _acting_identity(run.user_id, agent)
+        # The agentic charge of the run goes to the agent's owner when the
+        # agent is shared with the person it acts for (#4093,
+        # ``quota.quota_payer``); every charge, record and credit below names
+        # that payer, the run itself still acts as ``effective_user_id``.
+        from app.services.quota import quota_payer
+
+        quota_user_id = quota_payer(agent, effective_user_id)
         # Every AI call of the run is for that person, those with no user of
         # their own included (memory, compaction, embeddings): their LLM
         # provider exclusions hold. The adapter scopes the binding.
@@ -5481,17 +5488,17 @@ async def execute_assignment_run(
                     outage = await quota_store_outage()
                     if outage is not None:
                         raise outage
-                await check_agentic_quota(db, effective_user_id)
+                await check_agentic_quota(db, quota_user_id)
                 charging = True
                 await increment_agentic_usage(
-                    effective_user_id,
+                    quota_user_id,
                     db=db,
                     agent_id=agent.id,
                 )
                 _quota_trace_meta = {
                     "quota_actions_consumed": 1,
                     "quota_reason": (
-                        "charged" if effective_user_id else "charged_no_account"
+                        "charged" if quota_user_id else "charged_no_account"
                     ),
                 }
                 # Record the charge DURABLY, on the run itself. The failure
@@ -5616,7 +5623,7 @@ async def execute_assignment_run(
             run,
             charge_id=charge_id,
             attempt=attempt,
-            user_id=effective_user_id,
+            user_id=quota_user_id,
             expected=replaceable_charge,
             epoch=charge_epoch,
         ):
@@ -5628,7 +5635,7 @@ async def execute_assignment_run(
                 run_id,
             )
             try:
-                await refund_agentic_usage(effective_user_id, db=db, agent_id=agent.id)
+                await refund_agentic_usage(quota_user_id, db=db, agent_id=agent.id)
             except Exception:
                 logger.warning(
                     "Assignment run %s: could not give back the charge of a "
@@ -6345,7 +6352,7 @@ async def execute_assignment_run(
                     # use the run's charged/owning user so those dispatches
                     # stay metered instead of silently bypassing the check.
                     quota_user_id=(
-                        str(effective_user_id) if effective_user_id else None
+                        str(quota_user_id) if quota_user_id else None
                     ),
                     assignment_run_id=str(run.id),
                 )
@@ -6853,7 +6860,7 @@ async def execute_assignment_run(
                     # See the matching comment on the load_custom_tools call
                     # above — company-managed runs still need the combined
                     # quota check charged to the run's owning user.
-                    quota_user_id=str(effective_user_id) if effective_user_id else "",
+                    quota_user_id=str(quota_user_id) if quota_user_id else "",
                     assignment_run_id=str(run.id),
                     image_sink=code_images,
                 )
@@ -10084,7 +10091,7 @@ async def execute_assignment_run(
                 _pool_report: dict = {}
                 if _free_credit:
                     _refunded = await refund_agentic_usage_for_provider_outage(
-                        effective_user_id,
+                        quota_user_id,
                         agent.id,
                         db=db,
                         reason=f"assignment run {run_id}",
@@ -10092,7 +10099,7 @@ async def execute_assignment_run(
                     )
                 else:
                     _refunded = await refund_agentic_usage_for_failure(
-                        effective_user_id,
+                        quota_user_id,
                         agent.id,
                         db=db,
                         reason=f"assignment run {run_id}",
@@ -11694,8 +11701,10 @@ async def _drop_delivery_over_quota(
         or getattr(assignment, "user_id", None)
         or getattr(agent, "user_id", None)
     )
+    from app.services.quota import quota_payer
+
     try:
-        await check_agentic_quota(db, user_id)
+        await check_agentic_quota(db, quota_payer(agent, user_id))
         return False
     except QuotaExceededError as qe:
         error = str(qe)

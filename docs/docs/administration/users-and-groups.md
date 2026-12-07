@@ -113,6 +113,8 @@ What to know before you start:
 
 The `Quotas` tab sets limits for this person alone, above their groups' limits and the platform default. For agentic executions (chat messages and assignment runs), set a limit per period, turn on `Unlimited` to lift it, or clear it to inherit from the person's groups or the platform. The platform-wide quota still applies as a hard cap, and a limit cannot exceed what the license allows.
 
+**Who pays for a shared agent.** The runs of an agent are charged to its owner, whoever starts them: a chat turn, an assignment run, a delegated task, a channel turn, a browser extension task or an A2A task of an agent owned by A and shared with B, started by B, counts against A's quota and A's group budgets, and B's counters do not move. A company-managed agent keeps the earlier rule: the person who uses it pays. A run with no account behind it (a public widget visitor, an anonymous channel sender) counts against the platform-wide quota alone.
+
 The tab also shows the person's current usage. `Reset usage` sets their counters back to zero, and is recorded in the audit log. See [Quotas](settings.md#quotas) for how the limits combine.
 
 Quotas need an activated license or a registered Enterprise Edition platform.
