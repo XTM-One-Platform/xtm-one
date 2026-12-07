@@ -181,10 +181,11 @@ class IntegrationAuthGuard:
             tools = ", ".join(self._failures[name]["tools"])
             lines.append(f"- {name}: forbidden (403) on {tools}; its other reads succeeded.")
         lines.append("- Readable: " + (", ".join(cov["readable"]) if cov["readable"] else "none") + ".")
-        # A platform-managed token the platform could not refresh is nobody's to
-        # re-authorize: the run is retried (#4147).
-        by_hand = [name for name in cov["rejected"] + cov["forbidden"] if name not in self._refresh_failed]
-        if by_hand or cov["partial"]:
+        # A platform-managed token the platform could not refresh (a 401 after a
+        # re-mint) is nobody's to re-authorize: the run is retried (#4147). A 403
+        # is a permission failure whatever the re-mint did, and keeps its wording.
+        by_hand = [name for name in cov["rejected"] if name not in self._refresh_failed]
+        if by_hand or cov["forbidden"] or cov["partial"]:
             lines.append("Re-authorize the integration(s) above, then run it again before relying on it.")
         else:
             lines.append(

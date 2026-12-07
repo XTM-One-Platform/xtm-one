@@ -234,6 +234,18 @@ def test_the_coverage_notice_of_a_refresh_failure_never_says_re_authorize() -> N
     assert "Re-authorize" in static.coverage_notice()
 
 
+def test_a_403_after_a_remint_keeps_the_re_authorize_wording() -> None:
+    """A permission failure is not a refresh failure, even when the client re-minted first."""
+    for tools in (["t1", "t2", "t3"], ["t1"]):
+        guard = IntegrationAuthGuard()
+        guard.note_call("opencti")
+        if len(tools) == 1:
+            guard.note_answer("opencti")
+        for tool in tools:
+            guard.record("opencti", tool, "Error: 403 Forbidden", after_refresh=True)
+        assert "Re-authorize" in guard.coverage_notice()
+
+
 def test_no_opencti_tool_copies_the_shared_headers_into_a_plain_dict() -> None:
     """Guard: a ``{**headers, ...}`` copy drops the re-minter; use ``with_draft`` (#4147)."""
     provider = Path(knowledge.__file__).parent
