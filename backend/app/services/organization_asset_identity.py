@@ -519,7 +519,8 @@ SUBCATEGORY_PRECEDENCE: dict[str, dict[str, tuple[str, ...]]] = {
 }
 #: Fields a person sets on a synced thing (local enrichment, #1134): a hand record's value wins; without one, the
 #: value kept on the synced record is shown (#1367: the person's edit of a synced asset lives there).
-DEFAULT_LOCAL_FIELDS: frozenset[str] = frozenset({"environment", "group", "description", "business_service"})
+#: ``owner`` is one (#4129): a person names the owner of a synced asset, and no source's precedence hides it.
+DEFAULT_LOCAL_FIELDS: frozenset[str] = frozenset({"environment", "group", "description", "business_service", "owner"})
 #: Values that say nothing: never shown over a value another source knows.
 _EMPTY: tuple[Any, ...] = (None, "", "unknown", [], {})
 

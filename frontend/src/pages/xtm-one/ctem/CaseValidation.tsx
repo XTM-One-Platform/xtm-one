@@ -23,7 +23,8 @@ import { GATE_CARD_STATUS_LABEL, latestGate } from "./case-gates";
 import { PROVIDER_NAMES } from "./case-loop";
 import { VALIDATION_GATE, autoPassReason, chosenOptionLabel, latestValidations, validationDecisionKey } from "./case-validation";
 import { CaseSectionReason, useHideEmptySection } from "./CaseSectionReason";
-import { GateDecisionAnchor, useGateDecisionItem } from "./CaseGateDecision";
+import { CaseGateApplyingNotice, GateDecisionAnchor, useCaseGateApplying, useGateDecisionItem } from "./CaseGateDecision";
+import { recordGateAnswer } from "./gate-applying";
 import { CASE_FACT_ICON, CASE_SECTION_ICON, CaseCardTitleText, CaseIcon } from "./case-icons";
 import { GateDecisionRecord, gateAnswererName, gateRecordOf } from "./GateDecisionRecord";
 import { ToneBadge, type HotTone } from "@/components/ui/tone-badge";
@@ -107,6 +108,8 @@ export function CaseValidation({
   // The open decision while it waits, by the record's own work item (#2464), the
   // key only on an API that names none; the closed one once answered (its option labels).
   const open = useGateDecisionItem(record, waiting, validationDecisionKey(caseId));
+  // The same post-answer status as every other gate of the case (#4126).
+  const applying = useCaseGateApplying(record, waiting);
   const items = useWorkItems({ correlation_key: validationDecisionKey(caseId), open_only: false, limit: 1 }, answered && !!gate?.evidence);
   const item = open.item;
   const chosen = answered ? chosenOptionLabel(items.data?.[0], gate?.evidence) : null;
@@ -157,9 +160,11 @@ export function CaseValidation({
           <GateDecisionRecord
             record={record}
             byLabel={gateAnswererName(record, history, personName)}
+            applying={applying.phase}
             testId="ctem-case-validation-record"
           />
         )}
+        <CaseGateApplyingNotice workItemId={record?.work_item_id} applying={applying} testId="ctem-case-validation" />
         {gate && !record && (
           <div className="flex flex-wrap items-baseline gap-x-2" data-testid="ctem-case-validation-gate">
             <span className="font-medium">
@@ -181,20 +186,21 @@ export function CaseValidation({
             )}
           </div>
         )}
-        {waiting && item && (
+        {waiting && !applying.applying && item && (
           <GateDecisionAnchor gate={VALIDATION_GATE}>
             <WorkItemDecisionCard item={item} inCase canAnswer={mayAnswerCaseGate(item, user, Boolean(isAdmin))}
                 readOnlyNote={t_i18n("Only an administrator or a member of a group with View and decide can answer this decision.")}
                 onAnswered={open.refetch}
+                onAnswerSent={({ label }) => recordGateAnswer(item.id, label)}
               />
           </GateDecisionAnchor>
         )}
-        {waiting && !item && !open.isLoading && record?.decision_filed === false && (
+        {waiting && !applying.applying && !item && !open.isLoading && record?.decision_filed === false && (
           <p className="text-default-secondary" data-testid="ctem-case-validation-not-filed">
             {t_i18n("No validation decision was filed, so nobody can answer it yet. The fleet files it the next time it runs this case.")}
           </p>
         )}
-        {waiting && !item && !open.isLoading && record?.decision_filed !== false && (
+        {waiting && !applying.applying && !item && !open.isLoading && record?.decision_filed !== false && (
           <p className="text-default-secondary" data-testid="ctem-case-validation-elsewhere">
             {t_i18n("The validation waits for a person: the decision is in their Waiting for you list.")}
           </p>

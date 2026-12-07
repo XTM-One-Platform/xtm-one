@@ -86,6 +86,44 @@ export function useGateDecisionItem(
   };
 }
 
+/**
+ * Where an answered gate stands on this page (#2746), read once for its record's chip and its notice so they
+ * never disagree; every gate section reads it, so an answer reads "being applied", "not applied" or applied on
+ * every decision type alike, from the case's runs, never from the option chosen (#4126).
+ */
+export function useCaseGateApplying(record: CtemCaseGateRecord | null, waiting: boolean) {
+  const answer = useGateAnswerState(record, waiting);
+  const state = useGateApplyingState(waiting && !!record?.work_item_id, answer);
+  const phase = state?.phase ?? null;
+  const workItemId = record?.work_item_id ?? null;
+  useEffect(() => {
+    recordGatePhase(workItemId, phase);
+  }, [workItemId, phase]);
+  // Kept for the collapse once the loop applied it: the notice folds away instead of jumping.
+  const lastState = useRef<GateApplying | null>(null);
+  if (state) lastState.current = state;
+  const notice = useCollapseOut(!!state);
+  return { state, phase, applying: !!state, notice, shown: state ?? lastState.current };
+}
+
+/** The notice of `useCaseGateApplying` under a gate's record, collapsing once the case reads the gate applied. */
+export function CaseGateApplyingNotice({
+  workItemId,
+  applying,
+  testId,
+}: {
+  workItemId: string | null | undefined;
+  applying: ReturnType<typeof useCaseGateApplying>;
+  testId: string;
+}) {
+  if (!applying.notice.render || !workItemId) return null;
+  return (
+    <CollapseFrame closing={applying.notice.closing} testId={`${testId}-applying-frame`}>
+      <GateApplyingNotice workItemId={workItemId} state={applying.shown} testId={`${testId}-applying`} />
+    </CollapseFrame>
+  );
+}
+
 /** The in-page anchor of a gate's decision card, one per gate key. */
 function gateDecisionAnchorId(gate: string): string {
   return `ctem-gate-decision-${gate.replace(/[^a-z0-9]+/gi, "-")}`;
@@ -140,19 +178,9 @@ export function CaseGateDecision({
   const { user, isAdmin } = useAuth();
   const waiting = record.status === "waiting";
   const { item, isLoading, refetch } = useGateDecisionItem(record, waiting);
-  const answer = useGateAnswerState(record, waiting);
   // One read of the phase for the chip and the notice, so they never disagree (UX round 1 on #2757, B1).
-  const applyingState = useGateApplyingState(waiting && !!record.work_item_id, answer);
-  const applying = !!applyingState;
-  // The same phase for the waiting card's title as for this gate's chip and notice (UX round 3 on #2757, B1).
-  const phase = applyingState?.phase ?? null;
-  useEffect(() => {
-    recordGatePhase(record.work_item_id, phase);
-  }, [record.work_item_id, phase]);
-  // Kept for the collapse once the loop applied it: the notice folds away instead of jumping.
-  const lastState = useRef<GateApplying | null>(null);
-  if (applyingState) lastState.current = applyingState;
-  const notice = useCollapseOut(applying);
+  const gateApplying = useCaseGateApplying(record, waiting);
+  const applying = gateApplying.applying;
 
   return (
     <div className="flex min-w-0 flex-col gap-3" data-testid={testId} data-gate={record.key}>
@@ -160,14 +188,10 @@ export function CaseGateDecision({
         record={record}
         title={titled ? (record.title || t_i18n(GATE_LABEL[record.key] ?? "Gate")) : undefined}
         byLabel={gateAnswererName(record, history, personName)}
-        applying={applyingState?.phase ?? null}
+        applying={gateApplying.phase}
         testId={`${testId}-record`}
       />
-      {notice.render && record.work_item_id && (
-        <CollapseFrame closing={notice.closing} testId={`${testId}-applying-frame`}>
-          <GateApplyingNotice workItemId={record.work_item_id} state={applyingState ?? lastState.current} testId={`${testId}-applying`} />
-        </CollapseFrame>
-      )}
+      <CaseGateApplyingNotice workItemId={record.work_item_id} applying={gateApplying} testId={testId} />
       {waiting && !applying && item && (
         <GateDecisionAnchor gate={record.key}>
           <WorkItemDecisionCard

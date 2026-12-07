@@ -394,6 +394,10 @@ and `asset_groups` into row writes (`apply_profile_lists`). Row API, administrat
   optional): the record; 409 on a stale `If-Match`, 422 when a hand write changes a field a sync owns (#1367).
 - `DELETE /api/v1/organization-context/assets/records/{id}` (`If-Match` optional): 204.
 - `POST /api/v1/organization-context/assets/bulk-delete` `{ids}` (at most 1,000): `{removed}`.
+- `POST /api/v1/organization-context/assets/bulk-update` `{ids, patch}` (at most 1,000, #4129): the same fields set
+  on every record in one write (one lock, one cluster refresh): `{written, refused: [{id, reason}], records}`; a
+  record whose sync owns a field of the patch is refused alone, the others are written. `owner` is a local field
+  (`DEFAULT_LOCAL_FIELDS`): the owner a person sets on a synced record is the asset's owner.
 - `POST /api/v1/organization-context/assets/records/batch` `{rows}` (at most 10,000, matched on
   `(source, external_id)`): `{created, updated, removed, unchanged}`; a row equal to its record is not written.
 - `POST`, `PATCH /{id}`, `DELETE /{id}` on `/api/v1/organization-context/asset-groups`: the same for groups; a

@@ -172,7 +172,26 @@ describe("GateDecisionRecord", () => {
     expect(screen.getByTestId("ctem-gate-record-option").querySelector("dd")?.textContent).toBe("Reject the package");
   });
 
-  it("draws the record as Asked, Decided and Then steps with chips and a meaning (#1679)", () => {
+  it("answers in free text: never 'Option free text', the words quoted, no option meaning (#4126)", () => {
+    render(<GateDecisionRecord record={rec({ option: { key: "free text: Defender executor runs the injects, no OpenAEV agent needed", label: null }, comment: null })} />);
+    expect(screen.getByTestId("ctem-gate-record-free-text").textContent).toBe("Answered in free text");
+    expect(screen.getByTestId("ctem-gate-record-comment").querySelector("blockquote")?.textContent).toBe(
+      "Defender executor runs the injects, no OpenAEV agent needed",
+    );
+    expect(screen.queryByText(/Option free text/)).toBeNull();
+    expect(screen.queryByText(/^free text:/)).toBeNull();
+    expect(screen.getByTestId("ctem-gate-record").getAttribute("data-chip")).toBe("answered");
+  });
+
+  it("keeps the explaining sentences for waiting, expired and cancelled only (#4126)", () => {
+    const { unmount } = render(<GateDecisionRecord record={rec({})} />);
+    expect(screen.queryByTestId("ctem-gate-record-explain")).toBeNull();
+    unmount();
+    render(<GateDecisionRecord record={rec({ status: "cancelled", option: null, answered_at: null, answered_by: null })} />);
+    expect(screen.getByTestId("ctem-gate-record-meaning").textContent).toContain("withdrawn");
+  });
+
+  it("draws the record as Asked, Decided and Then steps with chips (#1679)", () => {
     render(<GateDecisionRecord record={rec({})} />);
     expect(screen.getByTestId("ctem-gate-record-step-asked")).toBeTruthy();
     expect(screen.getByTestId("ctem-gate-record-step-decided")).toBeTruthy();
@@ -180,7 +199,6 @@ describe("GateDecisionRecord", () => {
     // The asking agent is an info chip, never the green design-system link.
     expect(screen.getByTestId("ctem-gate-record-asked-by").querySelector("[data-tone]")?.getAttribute("data-tone")).toBe("blue");
     expect(screen.getByTestId("ctem-gate-record-by").querySelector("[data-tone]")).toBeTruthy();
-    expect(screen.getByTestId("ctem-gate-record-meaning").textContent).toContain("A person answered");
     expect(screen.getByTestId("ctem-gate-record-comment").querySelector("blockquote")).toBeTruthy();
   });
 

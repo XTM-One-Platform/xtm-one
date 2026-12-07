@@ -25,7 +25,8 @@ import { useAuth } from "@/hooks/useAuth";
 import { useFormatter } from "@/i18n";
 import { safeExternalUrl } from "@/lib/utils";
 import { GATE_CARD_STATUS_LABEL, latestGate } from "./case-gates";
-import { GateDecisionAnchor, useGateDecisionItem } from "./CaseGateDecision";
+import { CaseGateApplyingNotice, GateDecisionAnchor, useCaseGateApplying, useGateDecisionItem } from "./CaseGateDecision";
+import { recordGateAnswer } from "./gate-applying";
 import { REVIEW_GATE, REVIEW_STAGE_LABEL, reviewAnswerer, reviewDecisionKey, reviewStage } from "./case-review";
 import { CaseSectionReason, useHideEmptySection } from "./CaseSectionReason";
 import { GateDecisionRecord, gateAnswererName, gateRecordOf } from "./GateDecisionRecord";
@@ -53,6 +54,8 @@ export function CaseAnalystReview({
   const waiting = record ? record.status === "waiting" : gate?.to === "waited";
   // The decision item, by the record's own work item (#2464), the key only on an API that names none.
   const items = useGateDecisionItem(record, waiting, reviewDecisionKey(caseId));
+  // The same post-answer status as every other gate of the case (#4126).
+  const applying = useCaseGateApplying(record, waiting);
   const item = items.item;
   const stage = reviewStage(pkg);
   const href = pkg && !pkg.restricted ? safeExternalUrl(pkg.url ?? undefined) : undefined;
@@ -132,9 +135,11 @@ export function CaseAnalystReview({
           <GateDecisionRecord
             record={record}
             byLabel={record.answered_by?.name ? null : (gateAnswererName(record, history, personName) ?? who)}
+            applying={applying.phase}
             testId="ctem-case-analyst-review-record"
           />
         )}
+        <CaseGateApplyingNotice workItemId={record?.work_item_id} applying={applying} testId="ctem-case-analyst-review" />
         {gate && !record && (
           <div className="flex flex-wrap items-baseline gap-x-2" data-testid="ctem-case-analyst-review-gate">
             <span className="font-medium">
@@ -153,20 +158,21 @@ export function CaseAnalystReview({
             )}
           </div>
         )}
-        {waiting && item && (
+        {waiting && !applying.applying && item && (
           <GateDecisionAnchor gate={REVIEW_GATE}>
             <WorkItemDecisionCard item={item} inCase canAnswer={mayAnswerCaseGate(item, user, Boolean(isAdmin))}
                 readOnlyNote={t_i18n("Only an administrator or a member of a group with View and decide can answer this decision.")}
                 onAnswered={items.refetch}
+                onAnswerSent={({ label }) => recordGateAnswer(item.id, label)}
               />
           </GateDecisionAnchor>
         )}
-        {waiting && !item && !items.isLoading && record?.decision_filed === false && (
+        {waiting && !applying.applying && !item && !items.isLoading && record?.decision_filed === false && (
           <p className="text-default-secondary" data-testid="ctem-case-analyst-review-not-filed">
             {t_i18n("No review decision was filed, so nobody can answer it yet. The fleet files it the next time it runs this case, or an analyst sets the review label on the Grouping in OpenCTI.")}
           </p>
         )}
-        {waiting && !item && !items.isLoading && record?.decision_filed !== false && (
+        {waiting && !applying.applying && !item && !items.isLoading && record?.decision_filed !== false && (
           <p className="text-default-secondary" data-testid="ctem-case-analyst-review-elsewhere">
             {t_i18n("The review waits for an analyst: the decision is in their Waiting for you list, or they set the review label on the Grouping in OpenCTI.")}
           </p>
