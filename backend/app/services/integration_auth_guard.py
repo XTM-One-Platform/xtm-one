@@ -37,7 +37,7 @@ import json
 import re
 from typing import Any
 
-from app.integrations.http import TOKEN_REFRESH_OUTCOMES
+from app.integrations.http import FORCE_TOKEN_REMINT, TOKEN_REFRESH_OUTCOMES
 from app.tools.base import ToolCall, ToolDefinition, ToolResult, is_auth_failure_result
 
 #: Prefix of ``ToolDefinition.source`` for an integration tool.
@@ -266,11 +266,23 @@ class AuthGuardedExecutor:
     Everything but ``execute_tool`` is the inner executor's (``refusals``,
     ``on_composite``, ``file_context``, the delegation bookkeeping), so the
     composite and the run's teardown see the same executor as before.
+
+    An integration whose token the platform re-mints (a tool whose ``entity_id``
+    is among the inner executor's ``remintable`` ids) is not refused on a 401
+    its call answered with no re-mint attempted: the call is sent once more with
+    a forced re-mint (:data:`FORCE_TOKEN_REMINT`, taken by the provider's
+    proactive refresh), and only a failure of that retry is recorded, as a
+    credential that could not be refreshed (#4165). A 403 is never retried.
     """
 
     def __init__(self, inner: Any, definitions: list[ToolDefinition], guard: IntegrationAuthGuard) -> None:
         self.__dict__["_inner"] = inner
         self.__dict__["_guard"] = guard
+        remintable = frozenset(getattr(inner, "remintable", None) or ())
+        #: Tools whose integration's token the platform re-mints (#4165).
+        self.__dict__["_remintable"] = frozenset(
+            d.name for d in definitions if d.entity_id is not None and str(d.entity_id) in remintable
+        )
         self.__dict__["_integration_of"] = {
             d.name: d.source[len(INTEGRATION_SOURCE_PREFIX) :]
             for d in definitions
@@ -334,11 +346,43 @@ class AuthGuardedExecutor:
         finally:
             TOKEN_REFRESH_OUTCOMES.reset(token)
         content = result.content if isinstance(result.content, str) else ""
-        if content and is_auth_failure_result(content):
+        failed = bool(content) and is_auth_failure_result(content)
+        if (
+            failed
+            and not refreshes
+            and call.name in self._remintable
+            and auth_failure_status(content) == STATUS_REJECTED
+        ):
+            # A platform-minted token that expired on a call that never tried
+            # to re-mint it: re-mint once and send the call again before the
+            # integration is refused for the run (#4165).
+            result = await self._retry_with_remint(call)
+            content = result.content if isinstance(result.content, str) else ""
+            failed = bool(content) and is_auth_failure_result(content)
+            # Still refused after the re-mint (or the re-mint failed): the
+            # platform could not refresh its own token, nobody has to
+            # re-authorize anything.
+            refreshes = ["forced"]
+        if failed:
             guard.record(integration, call.name, content, after_refresh=bool(refreshes))
             # Recorded on the run (integration_auth_failures, coverage notice):
             # the loop files its friction already disposed of (#2204).
             result.auth_failure_recorded = f"{integration} {guard.failures_of(integration)}"
         else:
             guard.note_answer(integration)
+        return result
+
+    async def _retry_with_remint(self, call: ToolCall) -> ToolResult:
+        """Send *call* once more, its token re-minted first (#4165).
+
+        The forced re-mint is taken by the first proactive refresh the retry
+        makes (:func:`app.integrations.http.ensure_fresh_token`).
+        """
+        outcomes = TOKEN_REFRESH_OUTCOMES.set([])
+        forced = FORCE_TOKEN_REMINT.set([True])
+        try:
+            result: ToolResult = await self._inner.execute_tool(call)
+        finally:
+            FORCE_TOKEN_REMINT.reset(forced)
+            TOKEN_REFRESH_OUTCOMES.reset(outcomes)
         return result
