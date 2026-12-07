@@ -144,6 +144,8 @@ async def _stale_store(session: AsyncSession) -> uuid.UUID:
     ).scalar_one()
     kept.vendor_key = "google llc"
     await session.commit()
+    # An older release wrote the record: this process never saw the store clean (#4162).
+    store._CLEAN_SINCE.pop(org, None)
     return org
 
 
