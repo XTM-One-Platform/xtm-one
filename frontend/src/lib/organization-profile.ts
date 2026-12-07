@@ -441,6 +441,10 @@ export interface PrioritizationPolicy {
   pir_min_score_threat?: number;
   /** #2798: the relevance score (0 to 100) from which a threat is relevant; below it the case closes at scoping. Backend default 50. */
   relevance_min_score_threat?: number;
+  /** #4125: the severity a code flaw or a new vulnerability needs to open a case (source word, else its CVSS band); "" is no floor. Backend default "high". */
+  vulnerability_severity_min?: "" | "low" | "medium" | "high" | "critical";
+  /** #4125: a flaw in a development or test dependency goes to the watchlist ("watchlist", backend default) or is weighed as any other ("case"). */
+  dev_dependency?: "watchlist" | "case";
 }
 
 /** A case ticket status, as the backend stores it on `case.tickets` (ctem_case_loop.TICKET_STATUSES). */

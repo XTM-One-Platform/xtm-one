@@ -16,7 +16,7 @@ import { MemoryRouter } from "react-router-dom";
 import type { CtemSignal } from "@/hooks/api/useCtemSignalsApi";
 import { api } from "@/lib/api";
 import { renderWithProviders } from "@/testing/providers";
-import { decisionInputs } from "./DecisionReason";
+import { decisionInputs, decisionSentence } from "./DecisionReason";
 import { SignalTraceBody } from "./SignalLoopTrace";
 
 vi.mock("@/lib/api", async (importOriginal) => ({
@@ -189,6 +189,64 @@ describe("loop trace v2 (#1979)", () => {
     expect(step.getAttribute("data-passed")).toBe("false");
     expect(step).toHaveTextContent("5.3 < 7");
     expect(step).toHaveTextContent("Failed");
+  });
+
+  it("lists the vulnerability checks of a code flaw in words, the failed severity floor with its reason (#4125)", async () => {
+    await renderTrace({
+      ...signal,
+      state: "watchlist",
+      decision: {
+        ...signal.decision,
+        outcome: "watchlist",
+        reason_code: "below_severity_floor",
+        reason_params: { severity: "low", minimum: "high" },
+        policy_checks: [
+          { rule: "dev_dependency", value: "runtime", threshold: "runtime", passed: true },
+          { rule: "vulnerability_severity_min", value: "low", threshold: "high", passed: false },
+        ],
+      },
+    });
+    const funnel = screen.getByTestId("ctem-policy-funnel");
+    const steps = within(funnel).getAllByRole("listitem");
+    expect(steps.map((s) => s.getAttribute("data-rule"))).toEqual(["dev_dependency", "vulnerability_severity_min", "outcome"]);
+    expect(steps[0]).toHaveTextContent("Development dependency");
+    expect(steps[0]).toHaveTextContent("Runtime");
+    expect(steps[0]).not.toHaveTextContent("≥");
+    expect(steps[1]).toHaveTextContent("Vulnerability severity minimum");
+    // The test provider draws catalog ids: the severity keys (UX r1 B1), "Low" / "High" in the en catalog.
+    expect(steps[1]).toHaveTextContent("Low (severity) < High (severity)");
+    expect(steps[1]).not.toHaveTextContent("vulnerability_severity_min");
+    expect(within(funnel).getByTestId("ctem-policy-funnel-outcome")).toHaveTextContent("Severity Low (severity) below the policy minimum High (severity)");
+  });
+
+  it("translates a vulnerability severity with the severity keys, never the duration sense of Medium (#4125 UX r1 B1)", () => {
+    const fr: Record<string, string> = { Medium: "Moyen terme", Low: "Faible", "Low (severity)": "Faible", "Medium (severity)": "Moyenne" };
+    const tFr = (id: string, values?: Record<string, string | number>) => t(fr[id] ?? id, values);
+    const decision = { outcome: "watchlist", reason_code: "below_severity_floor", reason_params: { severity: "low", minimum: "medium" } };
+    const sentence = decisionSentence(decision as CtemSignal["decision"], tFr);
+    expect(sentence).toContain("Moyenne");
+    expect(sentence).not.toContain("Moyen terme");
+  });
+
+  it("names a development dependency held on the watchlist (#4125)", async () => {
+    await renderTrace({
+      ...signal,
+      state: "watchlist",
+      decision: {
+        ...signal.decision,
+        outcome: "watchlist",
+        reason_code: "dev_dependency",
+        reason_params: { scope: "development" },
+        policy_checks: [{ rule: "dev_dependency", value: "development", threshold: "runtime", passed: false }],
+      },
+    });
+    const step = within(screen.getByTestId("ctem-policy-funnel")).getAllByRole("listitem")[0];
+    expect(step).toHaveTextContent("Development dependency");
+    expect(step).toHaveTextContent("Development");
+    expect(step).toHaveTextContent("Failed");
+    expect(within(screen.getByTestId("ctem-policy-funnel")).getByTestId("ctem-policy-funnel-outcome")).toHaveTextContent(
+      "Development or test dependency, not shipped with the product",
+    );
   });
 
   it("shows the real supporting asset total of a primary asset and lists them in a searchable table", async () => {

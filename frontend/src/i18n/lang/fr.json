@@ -23663,5 +23663,21 @@
   "Before applying": "Avant d’appliquer",
   "Applies beyond this case": "S’applique au-delà de ce cas",
   "Not undone by reopening the case": "Non annulée par la réouverture du cas",
-  "Answered in free text": "Réponse en texte libre"
+  "Answered in free text": "Réponse en texte libre",
+  "Severity {severity} below the policy minimum {minimum}": "Sévérité {severity} sous le minimum de la politique {minimum}",
+  "Development or test dependency, not shipped with the product": "Dépendance de développement ou de test, non livrée avec le produit",
+  "Becomes a case if its severity reaches {minimum}, it is known exploited or its EPSS reaches the policy minimum": "Devient un dossier si sa sévérité atteint {minimum}, si elle est exploitée connue ou si son EPSS atteint le minimum de la politique",
+  "Becomes a case if it is known exploited or critical": "Devient un dossier si elle est exploitée connue ou critique",
+  "Test scope": "Portée de test",
+  "Runtime": "Exécution",
+  "Vulnerability severity minimum": "Sévérité minimale des vulnérabilités",
+  "Development dependency": "Dépendance de développement",
+  "No severity minimum": "Aucune sévérité minimale",
+  "Watchlist unless known exploited or critical": "Sous surveillance sauf si exploitée connue ou critique",
+  "Weighed as any dependency": "Traitée comme toute dépendance",
+  "A code flaw or a new vulnerability below it goes to the watchlist. Recommended: High.": "Une faille de code ou une nouvelle vulnérabilité en dessous passe sous surveillance. Recommandé : Élevée.",
+  "The severity the source gives a code flaw or a new vulnerability, else the one its CVSS gives: low, medium, high or critical. Example: High keeps a high Dependabot alert and watches a low one, whatever the criticality of its asset. A known exploited vulnerability, or one whose EPSS reaches the EPSS minimum, passes it. Read by the CTEM scope gate.": "La sévérité que la source donne à une faille de code ou à une nouvelle vulnérabilité, sinon celle que donne son CVSS : faible, moyenne, élevée ou critique. Exemple : Élevée garde une alerte Dependabot élevée et met une faible sous surveillance, quelle que soit la criticité de son actif. Une vulnérabilité exploitée connue, ou dont l’EPSS atteint le minimum EPSS, la passe. Lu par le filtre de périmètre CTEM.",
+  "Development dependencies": "Dépendances de développement",
+  "A flaw in a package the product does not ship.": "Une faille dans un paquet que le produit ne livre pas.",
+  "A flaw in a development or test dependency, as the source names its scope. Watchlist: it waits on the watchlist unless it is known exploited or critical. Weighed as any dependency: it follows the other rules. Read by the CTEM scope gate.": "Une faille dans une dépendance de développement ou de test, selon la portée que nomme la source. Sous surveillance : elle attend sous surveillance sauf si elle est exploitée connue ou critique. Traitée comme toute dépendance : elle suit les autres règles. Lu par le filtre de périmètre CTEM."
 }
