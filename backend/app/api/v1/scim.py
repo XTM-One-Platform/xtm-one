@@ -23,8 +23,10 @@ Two routers, both mounted under ``/api/v1/scim``:
   ``Groups``.
 
 SCIM is Enterprise Edition (``dev-docs/reference/editions.md``): without a
-licence ``/v2`` refuses every valid token with a 403 and no token can be
-generated; listing and revoking tokens stay open.
+licence no token can be generated (listing and revoking stay open), and ``/v2``
+answers a valid token with a 403, except what deprovisioning needs: reading
+accounts, deactivating one (a PUT or PATCH setting ``active`` false, nothing
+else written) and deleting one. A lapsed licence must never stop offboarding.
 
 Every refusal on ``/v2`` is a SCIM error body (``application/scim+json``),
 never FastAPI's ``{"detail": ...}``. Every write is audited, as
@@ -112,7 +114,13 @@ class ScimRoute(APIRoute):
 # ---------------------------------------------------------------------------
 
 
-async def require_scim_token(request: Request, db: AsyncSession = Depends(get_db)) -> ScimToken:
+async def _scim_licensed(db: AsyncSession) -> bool:
+    from app.api.v1.platform import is_agentic_ai_licensed
+
+    return await is_agentic_ai_licensed(db)
+
+
+async def _authenticate(request: Request, db: AsyncSession, *, licence_required: bool) -> ScimToken:
     header = request.headers.get("authorization", "")
     scheme, _, raw = header.partition(" ")
     raw = raw.strip()
@@ -125,9 +133,7 @@ async def require_scim_token(request: Request, db: AsyncSession = Depends(get_db
     ).scalar_one_or_none()
     if token is None:
         raise s.ScimError(401, "Invalid or revoked SCIM token")
-    from app.api.v1.platform import is_agentic_ai_licensed
-
-    if not await is_agentic_ai_licensed(db):
+    if licence_required and not await _scim_licensed(db):
         raise s.ScimError(403, licence_required_detail())
     await enforce_rate_limit(
         request, "scim", limit=SCIM_RATE_LIMIT_PER_MINUTE, window_seconds=60, bucket=f"scim:{token.id}"
@@ -142,6 +148,17 @@ async def require_scim_token(request: Request, db: AsyncSession = Depends(get_db
         )
         await stamp.commit()
     return token
+
+
+async def require_scim_token(request: Request, db: AsyncSession = Depends(get_db)) -> ScimToken:
+    """A valid SCIM token on a licensed platform."""
+    return await _authenticate(request, db, licence_required=True)
+
+
+async def require_scim_deprovisioning_token(request: Request, db: AsyncSession = Depends(get_db)) -> ScimToken:
+    """A valid SCIM token, licensed or not: only for the routes deprovisioning
+    needs (reading, deactivating and deleting accounts)."""
+    return await _authenticate(request, db, licence_required=False)
 
 
 def _base(request: Request) -> str:
@@ -320,7 +337,7 @@ async def list_users(
     startIndex: int | None = None,  # noqa: N803 - the SCIM parameter's name
     count: int | None = None,
     db: AsyncSession = Depends(get_db),
-    _: ScimToken = Depends(require_scim_token),
+    _: ScimToken = Depends(require_scim_deprovisioning_token),
 ) -> Response:
     wanted = s.parse_filter(filter, {"username", "externalid", "emails.value"})
     query = select(User)
@@ -339,7 +356,10 @@ async def list_users(
 
 @scim_router.get("/Users/{user_id}")
 async def get_user(
-    user_id: str, request: Request, db: AsyncSession = Depends(get_db), _: ScimToken = Depends(require_scim_token)
+    user_id: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    _: ScimToken = Depends(require_scim_deprovisioning_token),
 ) -> Response:
     return _scim_json(s.user_resource(await _user_or_404(db, user_id), _base(request)))
 
@@ -426,6 +446,11 @@ async def create_user(
 async def _write_user(
     request: Request, db: AsyncSession, token: ScimToken, user: User, changes: s.UserChanges
 ) -> Response:
+    if not await _scim_licensed(db):
+        # Deprovisioning only: the deactivation is applied, nothing else.
+        if changes.active is not False:
+            raise s.ScimError(403, licence_required_detail())
+        changes = s.UserChanges(active=False)
     changed, outcome = await _apply_user(db, user, changes, token)
     if changed:
         action = "update"
@@ -448,7 +473,10 @@ async def _write_user(
 
 @scim_router.put("/Users/{user_id}")
 async def replace_user(
-    user_id: str, request: Request, db: AsyncSession = Depends(get_db), token: ScimToken = Depends(require_scim_token)
+    user_id: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    token: ScimToken = Depends(require_scim_deprovisioning_token),
 ) -> Response:
     user = await _user_or_404(db, user_id)
     return await _write_user(request, db, token, user, s.user_changes_from_resource(await _body(request)))
@@ -456,7 +484,10 @@ async def replace_user(
 
 @scim_router.patch("/Users/{user_id}")
 async def patch_user(
-    user_id: str, request: Request, db: AsyncSession = Depends(get_db), token: ScimToken = Depends(require_scim_token)
+    user_id: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    token: ScimToken = Depends(require_scim_deprovisioning_token),
 ) -> Response:
     user = await _user_or_404(db, user_id)
     return await _write_user(request, db, token, user, s.user_changes_from_patch(await _body(request)))
@@ -464,7 +495,7 @@ async def patch_user(
 
 @scim_router.delete("/Users/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_user(
-    user_id: str, db: AsyncSession = Depends(get_db), token: ScimToken = Depends(require_scim_token)
+    user_id: str, db: AsyncSession = Depends(get_db), token: ScimToken = Depends(require_scim_deprovisioning_token)
 ) -> Response:
     """Deprovision: the cascade's deactivation plus ``deprovisioned_at``. Nothing
     is purged; a later POST of the same userName links the account again."""

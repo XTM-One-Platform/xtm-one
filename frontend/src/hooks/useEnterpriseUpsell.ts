@@ -92,8 +92,8 @@ export function useUnlicensedNotice(feature: "sso" | "scim" | "loginHistory"): s
   }
   if (feature === "scim") {
     return isXtmOne
-      ? t_i18n("SCIM provisioning requires Enterprise Edition. Without a license the identity provider's calls are refused and no token can be generated.")
-      : t_i18n("SCIM provisioning requires a valid Filigran license. Without one the identity provider's calls are refused and no token can be generated.");
+      ? t_i18n("SCIM provisioning requires Enterprise Edition. Without a license the identity provider can only deactivate and delete accounts, and no token can be generated.")
+      : t_i18n("SCIM provisioning requires a valid Filigran license. Without one the identity provider can only deactivate and delete accounts, and no token can be generated.");
   }
   return isXtmOne
     ? t_i18n("Login history requires Enterprise Edition.")

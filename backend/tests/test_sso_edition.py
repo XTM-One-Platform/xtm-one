@@ -347,3 +347,95 @@ def test_a_scim_token_is_generated_only_with_a_licence_and_revoked_without_one(m
     assert len(routes) == 1
     calls = {dependency.call for dependency in routes[0].dependant.dependencies}
     assert (require_agentic_ai_licensed in calls) is gated
+
+
+_SCIM_DEPROVISIONING_ROUTES = {
+    ("GET", "/Users"),
+    ("GET", "/Users/{user_id}"),
+    ("PUT", "/Users/{user_id}"),
+    ("PATCH", "/Users/{user_id}"),
+    ("DELETE", "/Users/{user_id}"),
+}
+
+
+def test_without_a_licence_scim_serves_only_what_deprovisioning_needs():
+    """Reading, deactivating and deleting accounts; every other /v2 route needs a licence."""
+    from app.api.v1 import scim
+
+    seen = set()
+    for route in scim.scim_router.routes:
+        calls = {dependency.call for dependency in route.dependant.dependencies}
+        for method in route.methods:
+            deprovisioning = (method, route.path) in _SCIM_DEPROVISIONING_ROUTES
+            seen.add((method, route.path))
+            assert (scim.require_scim_deprovisioning_token in calls) is deprovisioning, (method, route.path)
+            assert (scim.require_scim_token in calls) is not deprovisioning, (method, route.path)
+    assert seen >= _SCIM_DEPROVISIONING_ROUTES
+
+
+@pytest.mark.asyncio
+async def test_a_deprovisioning_call_is_served_without_a_licence_and_still_needs_a_valid_token(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from app.api.v1 import scim
+    from app.models.scim_token import SCIM_TOKEN_PREFIX, ScimToken
+    from app.services.scim import ScimError
+
+    _licence(monkeypatch, False)
+    token = ScimToken(name="Entra", token_hash="h", token_prefix="scim-x")
+
+    class _Stamp:
+        async def __aenter__(self):
+            return SimpleNamespace(execute=AsyncMock(), commit=AsyncMock())
+
+        async def __aexit__(self, *_exc):
+            return False
+
+    monkeypatch.setattr(scim, "enforce_rate_limit", AsyncMock())
+    monkeypatch.setattr("app.core.database.async_session", _Stamp)
+
+    request = _scim_request(SCIM_TOKEN_PREFIX + "raw")
+    assert await scim.require_scim_deprovisioning_token(request, db=_Db(token)) is token  # type: ignore[arg-type]
+    with pytest.raises(ScimError) as refused:
+        await scim.require_scim_deprovisioning_token(request, db=_Db(None))  # type: ignore[arg-type]
+    assert refused.value.status == 401
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("licensed", "asked", "applied"),
+    [
+        (False, {"active": False, "title": "CEO", "title_set": True}, {"active": False}),
+        (False, {"active": True}, None),
+        (False, {"title": "CEO", "title_set": True}, None),
+        (True, {"active": True, "title": "CEO", "title_set": True}, {"active": True, "title": "CEO", "title_set": True}),
+    ],
+    ids=["unlicensed-deactivation-only", "unlicensed-reactivation", "unlicensed-update", "licensed-everything"],
+)
+async def test_without_a_licence_a_user_write_applies_only_a_deactivation(monkeypatch, licensed, asked, applied):
+    from unittest.mock import AsyncMock
+
+    from app.api.v1 import scim
+    from app.services import scim as s
+
+    _licence(monkeypatch, licensed)
+    written: list[s.UserChanges] = []
+
+    async def _apply(_db, _user, changes, _token):
+        written.append(changes)
+        return [], None
+
+    monkeypatch.setattr(scim, "_apply_user", _apply)
+    monkeypatch.setattr(scim, "_commit_user", AsyncMock())
+    monkeypatch.setattr(scim, "_base", lambda _request: "https://one.example/api/v1/scim/v2")
+    monkeypatch.setattr(s, "user_resource", lambda _user, _base: {})
+
+    write = scim._write_user(None, None, None, None, s.UserChanges(**asked))  # type: ignore[arg-type]
+    if applied is None:
+        with pytest.raises(s.ScimError) as refused:
+            await write
+        assert refused.value.status == 403
+        assert written == []
+        return
+    await write
+    assert written == [s.UserChanges(**applied)]

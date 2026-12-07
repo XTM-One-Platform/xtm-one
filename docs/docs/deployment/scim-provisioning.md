@@ -115,13 +115,16 @@ deactivated) and the tokens with their last use.
 SCIM provisioning is part of Enterprise Edition. On a platform with neither a
 Filigran license nor a connected Enterprise Edition platform:
 
-- every call of the identity provider with a valid token is refused with a `403`
-  (an unknown or revoked token still gets a `401`);
+- offboarding keeps working: the identity provider can still look accounts up,
+  deactivate them (`active` false) and delete them, and each goes through the
+  same deactivation as with a license. Any other change asked with the
+  deactivation (name, title, department) is not applied;
+- every other call with a valid token is refused with a `403`: no account or
+  group is created, changed or reactivated (an unknown or revoked token still
+  gets a `401`);
 - no new token can be generated; the existing tokens are kept, listed and can be
   revoked;
-- the accounts and groups already provisioned are kept as they are. A person the
-  identity provider deactivates meanwhile stays active in XTM One: disable the
-  account from its user page.
+- the accounts and groups already provisioned are kept as they are.
 
 Provisioning resumes with the same tokens once Enterprise Edition is active again.
 
