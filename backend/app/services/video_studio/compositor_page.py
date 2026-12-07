@@ -726,9 +726,19 @@ function previewSource(parent, sc) {
 function readAhead(source, first) {
   const video = source.video;
   source.first = first;
-  source.prime = () => { if (!source.active && video.paused && Math.abs(video.currentTime - first) > 0.02) video.currentTime = first; };
+  // Its first prime always seeks, even when the element already stands at `first` (a take cut from 0:00): a video
+  // never seeked decodes no frame ahead, so its scene came in 0.25-0.35 s late and the load gate's `pictureWaits`
+  // held the clock right after Play or at the boundary (#3507, E2E player-plays stallEvents picture -1, waits true).
+  source.seeked = false;
+  source.prime = () => {
+    if (source.active || !video.paused) return;
+    if (!source.seeked || Math.abs(video.currentTime - first) > 0.02) { video.currentTime = first; source.seeked = true; }
+  };
+  // A take whose first seconds came with its metadata (the head of the file) is still primed: skipped, it was never
+  // seeked and decoded no frame either.
   source.want = (turn) => {
-    if (source.active || buffers(video, first, first + PRIME_S)) return false;
+    if (source.active) return false;
+    if (buffers(video, first, first + PRIME_S)) { source.prime(); return false; }
     if (!turn) return false;
     if (video.preload !== 'auto') video.preload = 'auto';
     source.prime();
