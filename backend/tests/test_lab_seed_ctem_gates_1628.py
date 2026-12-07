@@ -99,6 +99,49 @@ def test_the_plan_resolves_to_the_records_the_cards_draw():
     assert resolved["ctem.validation.non_readonly"]["deadline"]
 
 
+def test_the_second_case_reads_remediation_options_waiting_and_a_free_text_answer():
+    """#4133: every gate state a decision card draws has a case page, free text and remediation options included."""
+    from app.services import ctem_case_gate_records as records
+
+    module = _seed()
+    now = datetime(2026, 12, 7, 12, 0, tzinfo=UTC)
+    rows = module.plan("case-2", now, module.SECOND_GATES)
+    history, decisions = [], []
+    for row in rows:
+        for outcome, at, by, option in row["events"]:
+            history.append({"kind": "gate", "from": row["gate"], "to": outcome, "at": at.isoformat(),
+                            "reason": by.replace("{admin}", "admin"), "evidence": option})
+        decision = {"status": {"waiting": "open"}.get(row["record"], row["record"]), "created_at": row["asked_at"],
+                    "deadline": row["deadline"], "ask": module.ask(row["gate"], row["deadline"])}
+        if row["free_text"]:
+            decision.update(answer={"text": module.FREE_TEXT}, answered_by="admin", answered_at=row["answered_at"])
+        decisions.append({"gate": row["gate"], "work_item_id": row["key"], "decision": decision})
+    resolved = {r["key"]: r for r in records.resolve(history, decisions, now=now)}
+    remediation, review = resolved["ctem.remediation.decision"], resolved["ctem.analyst_review"]
+    assert remediation["status"] == "waiting" and remediation["deadline"]
+    assert review["status"] == "answered" and review["option"] is None and review["comment"] == module.FREE_TEXT
+    # The remediation options carry every head of ctem_remediation_decision._effect_line.
+    effects = "; ".join(o["effect"] for o in module.ask("ctem.remediation.decision", None)["options"])
+    for head in ("not priced: ", "residual risk ", "time to apply ", "pre-approved runbook ",
+                 "applies beyond this case", "not undone by reopening the case", "before applying: "):
+        assert head in effects, head
+    assert module.ask("ctem.analyst_review", None)["options"] == module.OPTIONS
+
+
+def test_the_case_seed_never_waits_on_the_fleet_optin_and_the_ready_line_names_the_gaps():
+    """#4133: the cases and gates seed apart from the opt-in plan; ``lab up`` names what was not seeded."""
+    tree = ast.parse(LAB.read_text(encoding="utf-8"))
+    functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
+    for name in ("seed_ctem_screens", "seed_ctem_gates", "seed_ctem_screens_scope"):
+        if name in functions:
+            assert "ctem_fleet_optin" not in ast.unparse(functions[name]), name
+    gates = ast.unparse(functions["seed_ctem_gates"])
+    assert "cases[1]['id']" in gates and "CTEM case review answered in free text" in gates
+    summary = ast.unparse(functions["not_seeded_summary"])
+    assert "seeded.json" in summary and "not seeded (" in summary
+    assert "not_seeded_summary()" in ast.unparse(functions["main"])
+
+
 def test_the_seeded_threat_package_reads_drafted_after_the_review_answer():
     """Gap lab-ctem-screens-no-threat-package: the package card renders without a fetch override."""
     from types import SimpleNamespace
