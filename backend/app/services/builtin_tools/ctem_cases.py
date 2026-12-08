@@ -1007,6 +1007,15 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         scoping = evidence_pending_refusal(gate_key, case.state, pending)
                     if scoping:
                         raise rules.CaseRuleError(scoping)
+                # The review gate is bound to the threat package it was filed for (#4177): the package
+                # this call records, else the one the case records now.
+                current_package = (
+                    threat_package if isinstance(threat_package, dict) else view_of.threat_package_of(before)
+                )
+                if isinstance(gate, dict):
+                    bound_refusal = case_loop.review_package_refusal(before, gate, current_package)
+                    if bound_refusal:
+                        raise rules.CaseRuleError(bound_refusal)
                 if isinstance(gate, dict) and str(gate.get("outcome") or "") == "waited":
                     from app.agents.builtin_fleet_docs import CTEM_GATE_KEYS
                     from app.services import ctem_gate_order
@@ -1078,6 +1087,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         by=str(gate.get("by") or ""),
                         option=str(gate.get("option") or ""),
                         actor=agent_id,
+                        package=case_loop.gate_package_ref(before, gate, current_package),
                     )
                 if applied_change is not None:
                     case_loop.record_applied_change(db, case, applied_change, actor=agent_id)
@@ -1099,7 +1109,12 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     # case's analyst review approved the package (#1573).
                     history = (await store.events_of(db, [case.id])).get(case.id, [])
                     threat_package = await package_live.verify_package(
-                        db, str(scope), threat_package, view_of.review_outcome(history)
+                        db,
+                        str(scope),
+                        threat_package,
+                        view_of.review_outcome(history),
+                        approved=view_of.approved_package(history),
+                        previous=view_of.threat_package_of(history),
                     )
                     case_loop.record_threat_package(
                         db, case, threat_package, view_of.threat_package_of(history), actor=agent_id
