@@ -247,7 +247,11 @@ stay open. The daily background pass "dependabot deleted alerts"
 each open member's alert by number with the same credential: a 404 while the
 listing answered closes the member through `close_signal_members` with the note
 "alert deleted at GitHub", "(superseded by alert M)" when the repository holds an
-open alert of the same GHSA and package. A 403, an error, a listing that did not
+open alert of the same GHSA and package. A by-number read answering 200 with
+`state` `fixed`, `dismissed` or `auto_dismissed` (#4356: the closing delivery for
+that alert was missed) closes the member with the note "alert <state> at GitHub",
+with GitHub's `fixed_at` / `dismissed_at` time when present, counted as
+`closed_at_source`; a 200 `open` stays present. A 403, an error, a listing that did not
 answer or no credential closes nothing and counts an error. A run stops at its
 deadline and the next cycle goes on from the repository it stopped before.
 
