@@ -23744,5 +23744,9 @@
   "Assets not affected": "Actifs non affectés",
   "{count, plural, =0 {No member is set apart} one {# member runs none of the affected products: not counted, not in the ticket} other {# members run none of the affected products: not counted, not in the ticket}}": "{count, plural, =0 {Aucun membre n'est mis à part} one {# membre n'exécute aucun des produits affectés : non compté, absent du ticket} other {# membres n'exécutent aucun des produits affectés : non comptés, absents du ticket}}",
   "Older reading: {source}, synced {date}: {versions}": "Lecture plus ancienne : {source}, synchronisée le {date} : {versions}",
-  "Asset last seen by {source} on {date}": "Actif vu pour la dernière fois par {source} le {date}"
+  "Asset last seen by {source} on {date}": "Actif vu pour la dernière fois par {source} le {date}",
+  "Delete document (its content can never be embedded)": "Supprimer le document (son contenu ne pourra jamais être vectorisé)",
+  "Delete this document?": "Supprimer ce document ?",
+  "{name} holds no text that can be embedded, so a re-embed fails again. Deleting it clears the error.": "{name} ne contient aucun texte vectorisable : une nouvelle vectorisation échouerait encore. Le supprimer efface l'erreur.",
+  "{count, plural, one {# document holds} other {# documents hold}} no text that can ever be embedded, so a re-embed fails again: delete {count, plural, one {it} other {them}} from the document list.": "{count, plural, one {# document ne contient} other {# documents ne contiennent}} aucun texte vectorisable, une nouvelle vectorisation échouerait encore : {count, plural, one {supprimez-le} other {supprimez-les}} depuis la liste des documents."
 }
