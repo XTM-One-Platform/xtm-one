@@ -167,8 +167,6 @@ EXPOSURE_FIELDS: tuple[str, ...] = (
     "signal_sources",
     # Validation sample groups (#3023): read by the CTEM orchestrators by category, never dumped into the always-on block.
     "validation_sample_groups",
-    # Reachability controls (#4305): read by the CTEM orchestrators by category, never dumped into the always-on block.
-    "validation_reachability_controls",
 )
 #: Profile fields read by a CTEM page only (#11547 S2e), never dumped into the
 #: always-on block and not contract fields, like the parts above.
@@ -847,6 +845,9 @@ class AttackSurfacePass(BaseModel):
     cadence_hours: int = Field(default=24, ge=1, le=24 * 30)
     #: A host unseen for this many days is a stale asset (path 6).
     stale_after_days: int = Field(default=14, ge=1, le=365)
+    #: A passive sighting older than this many days neither keeps a declared host's drift case open nor
+    #: reopens it (#4300): its exposure is judged on newer evidence, else it is no longer current.
+    drift_exposure_max_age_days: int = Field(default=14, ge=1, le=365)
     #: Host patterns (shell wildcards, matched on the whole lower-case name) the baseline re-raise never
     #: raises: ephemeral review hosts and hosted tenants (#3097). Each excluded host is counted with its pattern.
     excluded_hosts: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(
@@ -1050,25 +1051,6 @@ class ValidationSampleGroup(BaseModel):
     name: str = Field(default="", max_length=200)
 
 
-class ReachabilityControl(BaseModel):
-    """A known-reachable endpoint a port or service exposure check scans with its target (#4305).
-
-    The control answers: an all closed or filtered target is a conclusive not exposed. It does not:
-    the scanner's egress is broken, the result proves nothing (``services/ctem_reachability_control.py``).
-    """
-
-    model_config = _Strict
-
-    #: The host name or address, e.g. the organization's public web host.
-    host: str = Field(min_length=1, max_length=200)
-    #: The ports it answers on.
-    ports: list[Annotated[int, Field(ge=1, le=65535)]] = Field(
-        default_factory=lambda: [443], min_length=1, max_length=10
-    )
-    #: What it is, shown in the case note.
-    label: str = Field(default="", max_length=200)
-
-
 class AssetIdentity(BaseModel):
     """How the asset store matches one asset across sources and which source a field shows (#1178).
 
@@ -1194,9 +1176,6 @@ class OrganizationProfile(BaseModel):
     case_attention: CaseAttentionWeights = Field(default_factory=CaseAttentionWeights)
     #: The OpenAEV asset group each platform's validation sample launches on (#3023), one per platform.
     validation_sample_groups: list[ValidationSampleGroup] = Field(default_factory=list, max_length=4)
-    #: The known-reachable endpoints a port exposure check scans with its target (#4305); empty: none declared,
-    #: an all-filtered result stays inconclusive. Set by API or an agent; a form save that leaves it out keeps it.
-    validation_reachability_controls: list[ReachabilityControl] = Field(default_factory=list, max_length=5)
     #: The Exposure Posture score (0-100) the organization aims for, drawn as the
     #: target line of the CTEM Governance & Risk page (#11547 S2e). Empty: no target,
     #: the page asks for one. Not a contract field and never preloaded.
