@@ -63,7 +63,11 @@ was read from, so one read tells a fleet orchestrator everything the seeded
   (#2326).
 * ``disabled_owner``: a disabled member that still owns open items.
 * ``oversize_state``: an active shared-state entry of the fleet over the soft
-  size limit (``shared_state_value_soft_limit_chars``).
+  size limit (``shared_state_value_soft_limit_chars``). An archive (its items
+  carry the archive stamp, or another entry's retention names it as
+  ``archive_key``) is judged against the hard limit instead (#4338): the
+  platform bounds it there and by the archive purge, so between the two
+  limits it is working as designed and the fleet could not clear it.
 * ``handover_not_allowed``: a handover into a non-exposed member
   (:func:`app.services.fleets.fleet_boundary_violations`).
 * ``cost_spike``: a member whose tokens of the last day are over
@@ -201,7 +205,10 @@ FINDING_ADVICE: dict[str, str] = {
         "not release its chain, reopen it; any other blocker, unblock it or re-point the waits."
     ),
     "disabled_owner": "Hand the items to an enabled member or cancel them.",
-    "oversize_state": "Archive or split the entry (keep_last_json with archive_key, or one key per object).",
+    "oversize_state": (
+        "Archive or split the entry (keep_last_json with archive_key, or one key per object); an archive key "
+        "over the hard limit gets its own retention (keep_last or max_chars) instead."
+    ),
     "handover_not_allowed": (
         "The sources are agents outside this fleet (each named with its home fleet): point their handover at "
         "the fleet's orchestrator, or remove it. Exposing the target lets every other fleet reach it, so "
@@ -1038,32 +1045,63 @@ async def _shared_state_findings(
     from app.core.config import settings
     from app.core.utils import safe_uuid
     from app.models.shared_state import SHARED_STATE_ACTIVE_STATUS, SharedState
-    from app.services.shared_state import _workspace_tiers, shared_state_visible_clause
+    from app.services.shared_state import ARCHIVE_STAMP, _workspace_tiers, shared_state_visible_clause
 
     limit = int(settings.shared_state_value_soft_limit_chars)
+    hard = int(settings.shared_state_value_hard_limit_chars or 0)
     readable, _ = await _workspace_tiers(db, user_id)
     parts = [SharedState.workspace_id == fleet.workspace_id] if fleet.workspace_id else []
     if agent_ids:
         parts.append(SharedState.owner_agent_id.in_(list(agent_ids)))
     if not parts:
         return []
-    keys = (
-        (
-            await db.execute(
-                select(SharedState.key).where(
-                    shared_state_visible_clause(safe_uuid(user_id) if user_id else None, readable),
-                    or_(*parts),
-                    SharedState.status == SHARED_STATE_ACTIVE_STATUS,
-                    func.length(cast(SharedState.value, String)) > limit,
-                )
-            )
+    visible = (
+        shared_state_visible_clause(safe_uuid(user_id) if user_id else None, readable),
+        or_(*parts),
+        SharedState.status == SHARED_STATE_ACTIVE_STATUS,
+    )
+    size = func.length(cast(SharedState.value, String))
+    rows = (
+        await db.execute(
+            select(
+                SharedState.key,
+                size,
+                cast(SharedState.value, String).contains(f'"{ARCHIVE_STAMP}"'),
+            ).where(*visible, size > limit)
         )
+    ).all()
+    if not rows:
+        return []
+    policies = (
+        (await db.execute(select(SharedState.retention).where(*visible, SharedState.retention.is_not(None))))
         .scalars()
         .all()
     )
+    keys = oversize_state_keys(rows, archive_keys(policies), hard=hard)
     if not keys:
         return []
     return [_finding("oversize_state", f"{len(keys)} shared-state entr(y/ies) over {limit:,} characters", keys)]
+
+
+def archive_keys(policies: Iterable[object]) -> set[str]:
+    """The keys the retention policies roll into (their ``archive_key``)."""
+    return {
+        p["archive_key"] for p in policies if isinstance(p, dict) and isinstance(p.get("archive_key"), str)
+    }
+
+
+def oversize_state_keys(rows: Iterable[Sequence[Any]], archives: set[str], *, hard: int) -> list[str]:
+    """The keys of *rows* (key, size, archive-stamped) that are an ``oversize_state`` finding (#4338).
+
+    *rows* are already over the soft limit. An archive (stamped items, or named
+    in *archives*) is reported only over the *hard* limit (0: never).
+    """
+    out = []
+    for key, size, stamped in rows:
+        if (stamped or key in archives) and not (hard > 0 and (size or 0) > hard):
+            continue
+        out.append(key)
+    return out
 
 
 async def _handover_findings(db: AsyncSession, fleet: Fleet) -> list[FleetFinding]:

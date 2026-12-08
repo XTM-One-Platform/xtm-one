@@ -332,7 +332,12 @@ def size_warning(value: object) -> str | None:
     )
 
 
-def _trim_to_hard_limit(value: dict[str, Any], appended: dict[str, int], evicted: list[Any] | None = None) -> int:
+def _trim_to_hard_limit(
+    value: dict[str, Any],
+    appended: dict[str, int],
+    evicted: list[Any] | None = None,
+    limit: int | None = None,
+) -> int:
     """Drop the oldest items an archive already held until *value* fits the hard limit.
 
     Used on an archive write, so an archive never outgrows the limit. Every
@@ -345,10 +350,11 @@ def _trim_to_hard_limit(value: dict[str, Any], appended: dict[str, int], evicted
     when the archive cannot fit without dropping what this write archives, so
     the archive write, and the write of the source behind it, are refused.
     *evicted*, when given, receives every item dropped (#2859), so the caller
-    can refuse the eviction or report it.
+    can refuse the eviction or report it. *limit*, when given, replaces the
+    hard limit (an archive's own ``max_chars``, :func:`archive_size_bound`).
     """
     trimmed = _trim_archive_lists(value, appended, evicted)
-    hard = settings.shared_state_value_hard_limit_chars
+    hard = limit if limit is not None else settings.shared_state_value_hard_limit_chars
     if not hard or hard <= 0:
         return trimmed
     excess = value_size(value) - hard
@@ -1196,25 +1202,49 @@ def roll_lists(
     return rolled
 
 
-def fit_archive(value: dict, appended: dict[str, int]) -> int:
-    """Fit an archive receiving rolled items under the hard limit; answer the count dropped.
+def archive_size_bound(policy: dict[str, Any] | None) -> int:
+    """The size an archive is kept under: the hard limit, or its own ``max_chars`` when lower (#4338).
 
-    The oldest items the archive already held go first (:func:`_trim_to_hard_limit`);
-    when the rolled items alone do not fit, the oldest of them go too: an
-    archive at its cap drops its oldest entries, it never refuses a roll.
+    0 means unbounded (no hard limit configured and no ``max_chars``).
     """
+    hard = settings.shared_state_value_hard_limit_chars or 0
+    own = (policy or {}).get("max_chars") or 0
+    bounds = [b for b in (hard, own) if b and b > 0]
+    return min(bounds) if bounds else 0
+
+
+def fit_archive(value: dict, appended: dict[str, int], policy: dict[str, Any] | None = None) -> int:
+    """Fit an archive receiving rolled items under its bound; answer the count dropped.
+
+    The bound is the hard limit, or the archive's own retention when it declares
+    one (#4338): ``keep_last`` items per list and ``max_chars`` characters
+    (:func:`archive_size_bound`), so a desk keeps its archive under the soft
+    limit and fleet health never flags it. The oldest items the archive
+    already held go first (:func:`_trim_to_hard_limit`); when the rolled items
+    alone do not fit, the oldest of them go too: an archive at its cap drops
+    its oldest entries, it never refuses a roll.
+    """
+    dropped = 0
+    keep_last = (policy or {}).get("keep_last") or 0
+    if keep_last > 0:
+        for name, items in list(value.items()):
+            if not isinstance(items, list) or len(items) <= keep_last:
+                continue
+            keep = max(keep_last, min(len(items), appended.get(name, 0)))
+            dropped += len(items) - keep
+            value[name] = items[len(items) - keep :]
+    bound = archive_size_bound(policy)
     try:
-        return _trim_to_hard_limit(value, appended)
+        return dropped + _trim_to_hard_limit(value, appended, limit=bound)
     except ValueError:
         pass
-    dropped = 0
     for name, items in list(value.items()):
         if not isinstance(items, list):
             continue
         keep = min(len(items), appended.get(name, 0))
         dropped += len(items) - keep
         value[name] = items[len(items) - keep :]
-    hard = settings.shared_state_value_hard_limit_chars
+    hard = bound
     while hard and hard > 0 and value_size(value) > hard:
         lists = [n for n, items in value.items() if isinstance(items, list) and items]
         if not lists:
@@ -2954,7 +2984,7 @@ async def upsert_state(
             if archive and append:
                 appended_counts = {name: len(items) for name, items in append.items()}
                 if archive_fit:
-                    archive_trimmed.append(fit_archive(new_value, appended_counts))
+                    archive_trimmed.append(fit_archive(new_value, appended_counts, policy))
                 else:
                     archive_trimmed.append(_trim_to_hard_limit(new_value, appended_counts, archive_evicted))
                     if archive_evicted and not archive_evict:

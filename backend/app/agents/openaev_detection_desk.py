@@ -61,6 +61,13 @@ FLEET_NAME = "Detection validation desk"
 
 #: Shared state of the fleet: the open gaps, their root cause, rule and re-test.
 STATE_KEY = "openaev:detection-desk:state"
+#: Where the history list trimmed from STATE_KEY rolls (#4338).
+STATE_ARCHIVE_KEY = f"{STATE_KEY}:history-archive"
+#: The archive's own retention: max_chars under the soft limit (32,768), so fleet health never flags it
+#: and an archive write drops its oldest items instead of growing (#4338).
+STATE_ARCHIVE_RETENTION: dict[str, int] = {"max_chars": 24000}
+#: The terminal condition the desk writes on its archive.
+STATE_ARCHIVE_TERMINAL = "the desk is removed"
 #: Work-item key prefix of the re-tests the fleet schedules for itself.
 RETEST_PREFIX = "openaev:detection-desk:retest:"
 #: Work-item key prefix of the remediation items (one per gap).
