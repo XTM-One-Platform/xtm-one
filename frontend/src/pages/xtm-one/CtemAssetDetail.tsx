@@ -17,6 +17,9 @@ import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
 import { NotFoundState } from "@/components/ui/not-found-state";
 import { useToast } from "@/components/ui/toast";
 import { TruncatedText } from "@/components/ui/truncated-text";
+import { Tip, TIP_WRAP_FOCUS_RING } from "@/components/ui/tooltip";
+import { safeHttpUrl } from "@/lib/safe-url";
+import { cn } from "@/lib/utils";
 import { type CtemCaseSummary, useCtemCasesForAsset } from "@/hooks/api/useCtemCasesApi";
 import { useOrganizationContext } from "@/hooks/api/useOrganizationContextApi";
 import {
@@ -51,6 +54,31 @@ const AssetGlyph = ({ className }: { className?: string }) => <Icon name="server
 const softwareName = (s: AssetSoftware) => s.name || [s.vendor, s.product].filter(Boolean).join(" ");
 /** What the source reported for a row it was made readable from (a Store app's certificate and package id). */
 const reportedName = (s: AssetSoftware) => [s.raw_vendor, s.raw_product].filter(Boolean).join(" ");
+
+/**
+ * "Open in <source>" (#4299): the record's page in the product it came from, in a new tab; nothing when the backend
+ * knows no reliable address (or sends one that is not plain http(s)), never a guessed link.
+ */
+function RecordSourceLink({ href, sourceName }: { href: string | null | undefined; sourceName: string }) {
+  const { t_i18n } = useFormatter();
+  const safe = safeHttpUrl(href);
+  if (!safe) return null;
+  const label = t_i18n("Open in {platform}", { platform: sourceName });
+  return (
+    <Tip content={label}>
+      <a
+        href={safe}
+        target="_blank"
+        rel="noopener noreferrer"
+        aria-label={label}
+        data-testid="asset-record-source-link"
+        className={cn("inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-accent hover:bg-elevation-hover", TIP_WRAP_FOCUS_RING)}
+      >
+        <Icon name="external-link" size={16} aria-hidden />
+      </a>
+    </Tip>
+  );
+}
 
 /** The cases still to work: a resolved one is history, read from the Cases page. */
 const OPEN_STATES = new Set(["new", "analyzing", "waiting_decision", "remediating", "validating", "mitigated_watching", "accepted_risk"]);
@@ -246,7 +274,12 @@ export default function CtemAssetDetail() {
     {
       key: "external_id",
       header: "Its id there",
-      cell: (r) => <TruncatedText text={r.external_id} className="max-w-[18rem] font-mono" />,
+      cell: (r) => (
+        <span className="inline-flex min-w-0 items-center gap-1">
+          <TruncatedText text={r.external_id} className="max-w-[18rem] font-mono" />
+          <RecordSourceLink href={r.url} sourceName={sourceLabel(t_i18n, r.source)} />
+        </span>
+      ),
       csv: (r) => r.external_id,
     },
     {
