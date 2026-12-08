@@ -882,6 +882,12 @@ async def _work_item_findings(
     ).all()
     past_due = [wid for wid, human in overdue if not human]
     if past_due:
+        # Late only because it waits on its case's open decision: not an owner's question (#4388).
+        from app.services.work_item_case_decision_fold import items_waiting_on_case_decision
+
+        behind = await items_waiting_on_case_decision(db, past_due)
+        past_due = [wid for wid in past_due if wid not in behind]
+    if past_due:
         out.append(_finding("past_due", f"{len(past_due)} open item(s) past their due date", past_due))
     # A person's open decision past its due date: its card is the decision (remind, never a new card).
     decisions_due = [wid for wid, human in overdue if human]

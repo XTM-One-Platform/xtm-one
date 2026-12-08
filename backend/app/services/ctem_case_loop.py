@@ -3240,6 +3240,7 @@ async def held_decision(
     signal or member, or a reopen.
     """
     from app.models.work_item import WorkItem
+    from app.services.work_item_case_decision_fold import PLATFORM_CANCEL_KEY
 
     row = (
         await db.execute(
@@ -3248,6 +3249,8 @@ async def held_decision(
                 WorkItem.correlation_key == key,
                 WorkItem.status.in_(("done", "cancelled")),
                 WorkItem.completed_at.is_not(None),
+                # A cancel the platform wrote (#4388) is never a person's.
+                WorkItem.payload[PLATFORM_CANCEL_KEY].as_string().is_(None),
             )
             .order_by(WorkItem.completed_at.desc())
             .limit(1)

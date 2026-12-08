@@ -2510,6 +2510,32 @@ async def create_work_item(
                 reason = f"{ctem_decision_groups.GROUPED_REASON_LEAD}{group_item.id}"
                 # The person is asked by the group's card alone.
                 waits_for, waits_for_groups = None, None
+        if needs_human and key and grouped is None:
+            # One person, one open decision per CTEM case (#4388): a card about a case that already
+            # waits on that person is a note on the decision, whatever agent or assignment files it.
+            from app.services.work_item_case_decision_fold import fold_into_open_decision
+
+            fold = await fold_into_open_decision(
+                db,
+                key=key,
+                payload=payload,
+                title=title,
+                description=description,
+                person=waits_for or user_uuid,
+                now=now,
+            )
+            if fold is not None:
+                await db.commit()
+                found = await get_work_item(str(fold.decision_id), user_id=user_id)
+                if found is not None:
+                    return {
+                        **found,
+                        "folded_into": str(fold.decision_id),
+                        "warnings": [
+                            "Not created (#4388): the case already has this open decision for the same person; "
+                            "your card's text is a note on it."
+                        ],
+                    }
         if key and grouped is None:
             from app.services import ctem_execution_failure_link
 

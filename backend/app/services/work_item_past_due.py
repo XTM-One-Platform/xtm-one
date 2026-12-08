@@ -36,6 +36,10 @@ Rules:
   (:func:`app.services.work_item_decision_reach.remind_decision_past_due`), and
   the payload carries ``needs_human`` so the fleet listener leaves it out: a
   second decision card about the first one would carry nothing to decide.
+* **A loop item behind its case's decision is noted there (#4388).** An item whose
+  every blocker is an open decision of one open CTEM case gets one note on that
+  decision per due date, and the payload carries ``waits_on_case_decision`` so the
+  fleet listener files no ``past_due`` card about it.
 """
 
 from __future__ import annotations
@@ -80,6 +84,8 @@ def past_due_data(item: Any, *, now: datetime) -> dict[str, Any]:
     data["due_at"] = due.isoformat()
     data["overdue_seconds"] = max(int((now - due).total_seconds()), 0)
     data["needs_human"] = bool(getattr(item, "needs_human", False))
+    # Set by raise_past_due_items when every blocker is an open decision of one open case (#4388).
+    data["waits_on_case_decision"] = False
     return data
 
 
@@ -148,6 +154,19 @@ async def raise_past_due_items(*, now: datetime | None = None, limit: int = PAST
                     from app.services.work_item_decision_reach import remind_decision_past_due
 
                     data["reminded_user_ids"] = await remind_decision_past_due(db, item)
+                else:
+                    # Late only because it waits on its case's open decision (#4388): a note on
+                    # that decision, never a second card for the same person.
+                    from app.services.work_item_case_decision_fold import (
+                        case_decision_waited_on,
+                        note_past_due_on_decision,
+                    )
+
+                    decision = await case_decision_waited_on(db, item)
+                    if decision is not None:
+                        note_past_due_on_decision(decision, item, data["due_at"], now)
+                        data["waits_on_case_decision"] = True
+                        data["case_decision_id"] = str(decision.id)
                 await db.commit()
             except Exception as exc:
                 logger.warning("Work item %s past due not raised: %s", item_id, format_exception_message(exc))
