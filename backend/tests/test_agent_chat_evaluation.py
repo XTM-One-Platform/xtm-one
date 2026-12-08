@@ -2746,6 +2746,18 @@ async def test_an_answer_the_run_budget_cut_short_is_recorded():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("stop_reason", ["timeout", "deadline"])
+async def test_an_answer_the_turn_ran_out_of_time_for_is_recorded(stop_reason):
+    """A model call that never answered, retries included, ends on the loop's
+    apology; the wall clock ends on its notice: neither is reused."""
+    _text, eval_out = await _run_eval_turn(
+        _answering("I'm sorry, the AI model took too long to respond. Please try again.", stop_reason)
+    )
+
+    assert eval_out["degraded"] == [{"kind": "timed_out", "stop_reason": stop_reason}]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("stopped", [True, False], ids=["budget_stopped_the_tools", "budget_never_stopped"])
 async def test_an_answer_given_after_the_budget_stopped_tool_use_is_recorded(stopped):
     """The budget refused an iteration mid-loop: the forced answer ends on
@@ -2824,6 +2836,77 @@ async def test_a_failed_pipeline_step_of_an_llm_agent_is_recorded(stage, loaded)
         _text, eval_out = await _run_eval_turn(_answering(), agent)
 
     assert eval_out["degraded"] == [{"kind": "pipeline_step_failed", "stage": stage, "tool": "step_tool"}]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("stage", "failure"),
+    [
+        ("prepare", "not_loaded"),
+        ("finalize", "not_loaded"),
+        ("finalize", "raised"),
+    ],
+)
+async def test_a_pipeline_step_a_skip_llm_agent_went_on_without_is_recorded(stage, failure):
+    """The fast path answers without the step (the user's text, or PREPARE's
+    output unfinalized): scored, but never reused."""
+    step_defs = [ToolDefinition(name="step_tool", description="", input_schema={"type": "object", "properties": {"input": {"type": "string"}}})]
+    other = _pipeline_exec(ToolResult(tool_call_id="o", content="prepared"))
+
+    async def _load(_db, ref, *_args, **_kwargs):
+        if ref.get("tool_name") != "step_tool":
+            return step_defs, other
+        if failure == "raised":
+            raise RuntimeError("the custom tool's sandbox is down")
+        return None
+
+    refs = {"prepare_tool_ref": {"tool_name": "other_tool"}, f"{stage}_tool_ref": {"tool_name": "step_tool"}}
+    eval_out: dict = {}
+    outcome: dict = {}
+    with (
+        patch.object(agent_chat_mod, "_load_pipeline_tool_standalone", new=_load),
+        patch("app.core.redis.redis_client", new=AsyncMock(return_value=_FakeRedis())),
+        patch("app.llm.router.get_llm_for_user", new=AsyncMock()),
+    ):
+        await agent_chat_mod.run_agent_chat(
+            db=object(),  # type: ignore[arg-type]
+            user_id=USER_ID,
+            agent=_agent(skip_llm=True, **refs),  # type: ignore[arg-type]
+            history=[],
+            user_message="raw input",
+            evaluation_mode=True,
+            eval_result_out=eval_out,
+            loop_outcome_out=outcome,
+        )
+
+    expected = [{"kind": "pipeline_step_failed", "stage": stage, "tool": "step_tool"}]
+    assert eval_out["degraded"] == expected
+    # Handed on to whatever consulted or transferred to it.
+    assert outcome["degraded"] == expected
+
+
+@pytest.mark.asyncio
+async def test_a_skip_llm_turn_whose_steps_all_ran_records_no_degraded_state():
+    eval_out: dict = {}
+    with (
+        patch.object(agent_chat_mod, "_load_pipeline_tool_standalone", new=AsyncMock(return_value=(
+            [ToolDefinition(name="prep_tool", description="", input_schema={"type": "object", "properties": {"input": {"type": "string"}}})],
+            _pipeline_exec(ToolResult(tool_call_id="p", content="prepared")),
+        ))),
+        patch("app.core.redis.redis_client", new=AsyncMock(return_value=_FakeRedis())),
+        patch("app.llm.router.get_llm_for_user", new=AsyncMock()),
+    ):
+        await agent_chat_mod.run_agent_chat(
+            db=object(),  # type: ignore[arg-type]
+            user_id=USER_ID,
+            agent=_agent(skip_llm=True, prepare_tool_ref={"tool_name": "prep_tool"}),  # type: ignore[arg-type]
+            history=[],
+            user_message="raw input",
+            evaluation_mode=True,
+            eval_result_out=eval_out,
+        )
+
+    assert eval_out["degraded"] == []
 
 
 # --- A helper's transient states are the answer's (#689) -------------

@@ -4829,6 +4829,10 @@ BUDGET_EXHAUSTED_MESSAGE = (
 # :func:`answer_cut_by_budget`, never through the text.
 BUDGET_EXHAUSTED_STOP_REASON = "budget_exhausted"
 
+#: A model call that never answered, its timeout retries included: the answer is
+#: the loop's apology (or, for the forced synthesis, its notice and a digest).
+TIMEOUT_STOP_REASON = "timeout"
+
 
 def answer_cut_by_budget(response: ChatResponse | None) -> bool:
     """Whether the per-run budget cut *response* short: it is not a complete
@@ -4842,7 +4846,7 @@ def answer_cut_by_budget(response: ChatResponse | None) -> bool:
 _WIND_DOWN_STOP_REASONS = {
     BUDGET_EXHAUSTED_STOP_REASON: "budget_stop",
     DEGENERATE_REPETITION_STOP_REASON: "degenerate_repetition",
-    "timeout": "timeout",
+    TIMEOUT_STOP_REASON: "timeout",
     "waiting_on_tasks": "waiting_on_tasks",
     "cancelled": "cancelled",
 }
@@ -4887,7 +4891,7 @@ UNFINISHED_STOP_REASONS: frozenset[str] = frozenset(
         DEADLINE_STOP_REASON,
         BUDGET_EXHAUSTED_STOP_REASON,
         DEGENERATE_REPETITION_STOP_REASON,
-        "timeout",
+        TIMEOUT_STOP_REASON,
         "waiting_on_tasks",
         # The answer is still off its output schema after the corrective
         # re-prompt (structured_output.SCHEMA_VIOLATION_STOP_REASON, #2765).
@@ -4965,7 +4969,7 @@ def _forced_failure_stop(failure: str | None, wall_clock_deadline: float | None)
         return None
     if failure == "timeout" and wall_clock_deadline is not None:
         return DEADLINE_STOP_REASON
-    return "timeout"
+    return TIMEOUT_STOP_REASON
 
 
 def _budget_exhausted_text(violation: BudgetViolation, digest: str | None) -> str:
@@ -13911,7 +13915,7 @@ async def run_agent_loop(
                         # model never responded. Every ``stop_reason`` the loop
                         # already computes for its own control flow should be
                         # readable by whoever consumes the result.
-                        stop_reason="timeout",
+                        stop_reason=TIMEOUT_STOP_REASON,
                     )
                 except asyncio.CancelledError as _gen_exc:
                     # Split from the generic ``except Exception`` below so
@@ -14626,7 +14630,7 @@ async def run_agent_loop(
                     usage=accumulated_usage,
                     # See the streaming branch above: a terminal timeout must
                     # be legible to the caller, not disguised as an answer.
-                    stop_reason="timeout",
+                    stop_reason=TIMEOUT_STOP_REASON,
                 )
             except asyncio.CancelledError as _exc:
                 # Split from the generic ``except Exception`` below so
@@ -18981,30 +18985,32 @@ async def run_agent_loop(
         nonlocal _call_max_tokens, _chain_sized, _sized_synthesis_violation
         if _budget is None:
             return None
+        # Priced with the messages it is sent with, the instructions not yet
+        # appended included, at its full allowance as when sized.
+        _sent = [*messages, *unsent]
         _forced_violation = _budget.can_afford(
-            estimated_input_tokens=_estimate_prompt_tokens(messages),
+            estimated_input_tokens=_estimate_prompt_tokens(_sent),
             max_output_tokens=max_tokens,
             final=True,
         )
         if _forced_violation is not None and await _attempt_budget_downgrade(
             _forced_violation,
-            estimated_input_tokens=_estimate_prompt_tokens(messages),
+            estimated_input_tokens=_estimate_prompt_tokens(_sent),
             final=True,
         ):
             # Writing the final answer on the cheap model is strictly better
             # than returning the deterministic digest, so the synthesis gets
             # the same downgrade the tool-calling phase does.
             _forced_violation = _budget.can_afford(
-                estimated_input_tokens=_estimate_prompt_tokens(messages),
+                estimated_input_tokens=_estimate_prompt_tokens(_sent),
                 max_output_tokens=max_tokens,
                 final=True,
             )
         _call_max_tokens = max_tokens
         if _forced_violation is not None:
-            # A sized synthesis spends everything the budget has left, so it
-            # is priced with the messages it is sent with.
+            # A sized synthesis spends everything the budget has left.
             _fitted = _budget.affordable_output_tokens(
-                estimated_input_tokens=_estimate_prompt_tokens([*messages, *unsent]),
+                estimated_input_tokens=_estimate_prompt_tokens(_sent),
                 max_output_tokens=max_tokens,
                 final=True,
             )

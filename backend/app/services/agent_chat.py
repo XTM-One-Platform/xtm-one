@@ -102,6 +102,7 @@ from app.services.evaluation.fingerprint import (
     DEGRADED_KEY,
     DEGRADED_MCP_UNAVAILABLE,
     DEGRADED_PIPELINE_STEP_FAILED,
+    DEGRADED_TIMED_OUT,
 )
 from app.services.event_bus import AGENT_CHAT_RESPONSE, event_bus
 from app.services.failure_causes import PipelineToolFailedError
@@ -123,7 +124,9 @@ from app.services.run_ledger import (
 from app.services.tool_surface_refresh import IntegrationSurfaceRefresher, rebuild_bound_builtin_groups
 from app.tools.agent_loop import (
     CONTINUATION_COMPOSING_REASONS,
+    DEADLINE_STOP_REASON,
     SLOW_TURN_WARN_SECONDS,
+    TIMEOUT_STOP_REASON,
     OnEventCallback,
     OnIterationActivityCallback,
     OnTokenCallback,
@@ -2433,6 +2436,14 @@ async def run_agent_chat(
         # This path opens no trace, so its ledger is built here: its pipeline
         # tools are the run's only calls.
         _skip_ledger_calls: list[LedgerCall] = []
+        # A step that did not run while the turn went on (not loaded, or
+        # FINALIZE raising), published to an evaluation as the LLM path's
+        # ``_pipeline_step_failed`` does: such an answer is never reused (#689).
+        _skip_degraded: list[dict[str, Any]] = []
+
+        def _skip_step_failed(stage: str, tool_ref: object) -> None:
+            tool = tool_ref.get("tool_name", "") if isinstance(tool_ref, dict) else ""
+            _skip_degraded.append({"kind": DEGRADED_PIPELINE_STEP_FAILED, "stage": stage, "tool": tool})
 
         def _skip_ms(t0: float, t1: float) -> int:
             return max(0, int((t1 - t0) * 1000))
@@ -2550,6 +2561,7 @@ async def run_agent_chat(
                         logger.warning("Pipeline skip PREPARE failed: %s", _prep_result.content)
                 else:
                     logger.warning("Pipeline skip PREPARE tool '%s' could not be loaded", _prep_tool_name)
+                    _skip_step_failed("prepare", _prep_ref)
             except Exception as e:
                 # An unexpected crash (not an explicit refusal): surface it so
                 # the caller isn't handed a silent 200 with its own input echoed
@@ -2611,8 +2623,10 @@ async def run_agent_chat(
                         logger.warning("Pipeline skip FINALIZE failed: %s", _fin_result.content)
                 else:
                     logger.warning("Pipeline skip FINALIZE tool '%s' could not be loaded", _fin_tool_name)
+                    _skip_step_failed("finalize", _fin_ref)
             except Exception as e:
                 logger.warning("Pipeline skip FINALIZE error: %s", format_exception_message(e), exc_info=True)
+                _skip_step_failed("finalize", agent.finalize_tool_ref)
 
         # Stream response immediately
         if on_token:
@@ -2664,6 +2678,7 @@ async def run_agent_chat(
                     "traces": _skip_eval_traces,
                     "answer_started_at": None,
                     "tool_names": _skip_tool_names,
+                    DEGRADED_KEY: _skip_degraded,
                 }
             )
 
@@ -2700,6 +2715,8 @@ async def run_agent_chat(
                 "calls": _skip_ledger_calls,
                 "spawned_task_ids": [],
             }
+            # A helper's states reach the turn that consulted or transferred to it.
+            loop_outcome_out[DEGRADED_KEY] = list(_skip_degraded)
         return _skip_content, None
 
     from app.llm.agent_model import agent_model_selection
@@ -8876,6 +8893,10 @@ async def run_agent_chat(
                 _turn_budget is not None and _turn_budget.stopped_by is not None
             ):
                 _eval_degraded.append({"kind": DEGRADED_BUDGET_CUT})
+            elif response.stop_reason in (TIMEOUT_STOP_REASON, DEADLINE_STOP_REASON):
+                # The apology or the forced synthesis's timeout notice, not an
+                # answer the agent finished: a later run may get one.
+                _eval_degraded.append({"kind": DEGRADED_TIMED_OUT, "stop_reason": response.stop_reason})
             if response.content and not answer_cut_by_budget(response):
                 from app.services.structured_output import (
                     SCHEMA_VIOLATION_STOP_REASON,

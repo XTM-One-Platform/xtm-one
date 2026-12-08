@@ -720,6 +720,38 @@ async def test_a_sized_synthesis_still_cut_when_its_continuations_run_out_is_a_b
     assert budget.stopped_by.dimension is BudgetDimension.TOKENS
 
 
+@pytest.mark.asyncio
+async def test_a_synthesis_that_fits_only_without_its_instructions_is_sized(_quiet_langfuse, monkeypatch):
+    """Priced at its full allowance with the instructions it is sent with: a
+    synthesis whose instructions tip it past the budget is sized, not sent in
+    full past the limit with no stop recorded."""
+    import time
+
+    instructions_tokens = 5_000
+    monkeypatch.setattr(al, "_FORCED_FINAL_ANSWER", "x" * (instructions_tokens * al._CHARS_PER_TOKEN))
+    spent = 20_000
+    # Room for the full allowance with the transcript alone, not with the instructions too.
+    budget = RunBudget(max_total_tokens=spent + 16_384 + instructions_tokens // 2)
+    budget.record_llm_usage({"total_tokens": spent})
+
+    llm = _ScriptedLLM([ChatResponse(content="Synthesised." + _PADDING, model="stub", usage={"output_tokens": 10})])
+    composite = _executor()
+    await al.run_agent_loop(
+        llm=llm,
+        messages=[ChatMessage(role="user", content="go")],
+        tools=composite.all_tools,
+        executor=composite,
+        max_iterations=10,
+        max_tokens=16_384,
+        # Room for a synthesis, none for an iteration.
+        wall_clock_deadline=time.monotonic() + 2 * al._FORCED_ANSWER_MIN_REMAINING_SECS,
+        budget=budget,
+    )
+
+    assert llm.with_tools == [False], "the synthesis alone"
+    assert MIN_OUTPUT_TOKENS <= llm.max_tokens[0] < 16_384, "a sized synthesis"
+
+
 # ── A structured payload the budget cut ──────────────────────────────────
 
 

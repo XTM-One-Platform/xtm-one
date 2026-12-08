@@ -43,7 +43,7 @@ _ERROR_OUTPUT_PREFIXES = ("Error:", "Context overflow:")
 # The timeline phases of a ``skip_llm`` agent's pipeline tools.
 _PIPELINE_PHASES = frozenset({"prepare", "finalize"})
 
-# ``execution_details`` key of the transient states a ``full_loop`` turn
+# ``execution_details`` key of the transient states a ``full_loop`` or ``skip_llm`` turn
 # answered in, each ``{"kind": <one of the kinds below>, ...}``: written by
 # ``run_agent_chat`` where the state happens, read by :func:`degraded_states`.
 DEGRADED_KEY = "degraded"
@@ -55,6 +55,10 @@ DEGRADED_MCP_UNAVAILABLE = "mcp_unavailable"
 DEGRADED_PIPELINE_STEP_FAILED = "pipeline_step_failed"
 #: The per-run budget cut the answer short, or stopped the work it was given from.
 DEGRADED_BUDGET_CUT = "budget_cut"
+#: The turn ran out of time: a model call never answered, its retries included,
+#: or the loop's wall clock ended it (``stop_reason`` ``timeout`` / ``deadline``),
+#: when the per-run budget's duration limit was not the cause (``budget_cut``).
+DEGRADED_TIMED_OUT = "timed_out"
 #: The turn ended on a tool call held for approval, recorded by the engine as
 #: ``approval_required_tools``.
 DEGRADED_APPROVAL_HELD = "approval_held"
