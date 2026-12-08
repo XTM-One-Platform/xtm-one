@@ -684,6 +684,102 @@ def asset_evidence(meta: Mapping[str, Any]) -> dict[str, list[str]]:
     return out
 
 
+#: #4307: the OpenAEV categories that are never attack-surface drift when created: code-platform
+#: objects, identities, SaaS tenants, AI targets, security platforms, container workloads, phones.
+ASSET_NOT_SURFACE: frozenset[str] = frozenset(
+    {
+        "SOURCE_CODE",
+        "IDENTITY",
+        "SAAS_APPLICATION",
+        "AI_TARGET",
+        "SECURITY_PLATFORM",
+        "CONTAINER_WORKLOAD",
+        "MOBILE_DEVICE",
+        "GENERIC_ASSET",
+    }
+)
+#: #4307: the network-reachable categories, and the noun a label names each with.
+ASSET_REACHABLE: dict[str, str] = {
+    "HOST": "host",
+    "WEB_APPLICATION": "web application",
+    "NETWORK_DEVICE": "network device",
+    "CLOUD_RESOURCE": "cloud resource",
+    "IOT_OT_DEVICE": "device",
+}
+#: #4307: addresses a label names at most.
+ASSET_LABEL_IPS = 3
+
+
+def _public_ips(values: object) -> list[str]:
+    import ipaddress
+
+    out: list[str] = []
+    for value in values if isinstance(values, list) else []:
+        try:
+            address = ipaddress.ip_address(_text(value).strip("[]"))
+        except ValueError:
+            continue
+        if address.is_global:
+            out.append(str(address))
+    return list(dict.fromkeys(out))
+
+
+def asset_exposure(meta: Mapping[str, Any]) -> dict[str, Any] | None:
+    """#4307: the exposure facts of a created OpenAEV asset, ``None`` when it is no attack-surface drift (pure).
+
+    Drift needs a network-reachable asset with an exposure fact: OpenAEV's internet-facing flag,
+    or (an asset no agent enrolled, of a reachable category) a public address of its own. The
+    address an agent reported from (``asset_seen_ip``) is its egress, never an exposure. A
+    delivery whose kind was not read (no category) is not drift: no case on missing evidence.
+    """
+    category = _text(meta.get("asset_category")).upper()
+    if not category or category in ASSET_NOT_SURFACE:
+        return None
+    facing = meta.get("asset_internet_facing") is True
+    ips = _public_ips(meta.get("asset_ips"))
+    if not facing:
+        if meta.get("asset_internet_facing") is False or meta.get("asset_agent_enrolled") is True:
+            return None
+        if category not in ASSET_REACHABLE or not ips:
+            return None
+    out: dict[str, Any] = {"asset_category": category, "internet_facing": facing}
+    if ips:
+        out["ips"] = ips
+    url = _text(meta.get("asset_url"))
+    if url:
+        out["urls"] = [url[:300]]
+    source = _text(meta.get("asset_last_seen_source"))
+    if source:
+        out["seen_by"] = source[:100]
+    created = _text(meta.get("asset_created_at"))
+    if created:
+        out["created_at"] = created[:40]
+    return out
+
+
+def asset_drift_label(meta: Mapping[str, Any], exposure: Mapping[str, Any]) -> str:
+    """#4307: the label of an exposed created asset, composed from what was observed (pure).
+
+    ``New internet-facing host <hostname> (<ip>) seen by OpenAEV <source>, <date>``; never
+    OpenAEV's ``[asset] <name> created`` line, which the evidence keeps as ``openaev_message``.
+    """
+    noun = ASSET_REACHABLE.get(str(exposure.get("asset_category") or ""), "asset")
+    lead = "New internet-facing" if exposure.get("internet_facing") else "New publicly addressed"
+    name = _text(meta.get("asset_hostname")) or _text(meta.get("asset_name")) or _text(meta.get("resource_id"))
+    label = f"{lead} {noun} {name}"
+    ips = list(exposure.get("ips") or [])
+    where = ", ".join(ips[:ASSET_LABEL_IPS]) or ", ".join(exposure.get("urls") or [])
+    if where:
+        label += f" ({where})"
+    label += " seen by OpenAEV"
+    if exposure.get("seen_by"):
+        label += f" {exposure['seen_by']}"
+    created = str(exposure.get("created_at") or "")[:10]
+    if created:
+        label += f", {created}"
+    return label[:300]
+
+
 def _openaev_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any] | None:
     """A provisioned OpenAEV delivery, normalized by the route into ``_openaev_event``."""
     meta = payload.get("_openaev_event")
@@ -725,6 +821,19 @@ def _openaev_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any]
         # #3509: the asset's name, hostname, MACs and external reference, so the scope gate matches
         # the inventory row another source holds for the same machine; the dedupe key stays the id.
         evidence.update(asset_evidence(meta))
+    if kind == "asset" and row.trigger_path == "surface_drift":
+        # #4307: a created asset is attack-surface drift only when it is exposed; any other new
+        # record (a repository, a workflow, an agent-enrolled laptop, an image) records nothing:
+        # the next OpenAEV asset sync brings it into the inventory.
+        exposure = asset_exposure(meta)
+        if exposure is None:
+            return None
+        evidence.update(exposure)
+        message = asset_drift_label(meta, exposure)
+        if _text(meta.get("message")):
+            evidence["openaev_message"] = _text(meta.get("message"))[:300]
+        evidence["message"] = message
+        evidence[DISPLAY_LABEL] = True
     return {
         "external_id": external_id,
         "ref": f"openaev {kind or 'object'} {external_id}",

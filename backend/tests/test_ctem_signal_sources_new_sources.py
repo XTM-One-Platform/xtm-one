@@ -200,7 +200,10 @@ def test_an_indicator_sighting_is_a_path_2_signal_inside_and_a_vulnerability_sig
     [("finding_created", "FINDING", "new_exposure"), ("asset_created", "ASSET", "surface_drift")],
 )
 def test_an_openaev_finding_or_new_asset_is_recorded_on_its_path(event: str, resource: str, path: str) -> None:
-    payload = {"_openaev_event": {"event_type": event, "resource_type": resource, "resource_id": "r-1", "message": "m"}}
+    meta = {"event_type": event, "resource_type": resource, "resource_id": "r-1", "message": "m"}
+    # #4307: a created asset is drift only when exposed.
+    exposed = {"asset_category": "HOST", "asset_internet_facing": True} if resource == "ASSET" else {}
+    payload = {"_openaev_event": {**meta, **exposed}}
     row, fields = _match("openaev", event, payload)
     assert (row.trigger_path, row.source) == (path, event)
     assert fields["external_id"] == "r-1"

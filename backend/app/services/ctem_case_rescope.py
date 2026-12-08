@@ -99,6 +99,10 @@ DECLARED_BUT_EXPOSED = "declared_but_exposed"
 #: A declared host whose exposure newer evidence no longer shows, or only an old sighting records (#4300).
 EXPOSURE_GONE = "exposure_gone"
 EXPOSURE_NOT_CURRENT = "exposure_not_current"
+#: #4307: an OpenAEV created asset the repair read and found unexposed (no drift, a new record).
+NOT_SURFACE = "not_surface_drift"
+#: The evidence flag the repair writes on such a signal (``ctem_openaev_asset_redecide``).
+NOT_SURFACE_FLAG = "not_surface_drift"
 
 _INVENTORY = "stale_asset:xtm_one:"
 _SURFACE = "stale_asset:attack_surface:"
@@ -352,6 +356,10 @@ def _decide_drift_asset(
     from app.services.ctem_case_drift_declared import declared_asset
 
     asset_id = key[len(_DRIFT_ASSET) :]
+    if evidence.get(NOT_SURFACE_FLAG) is True:
+        # #4307: the asset_created repair read the asset and found no exposure: a new record.
+        category = str(evidence.get("asset_category") or "unknown category")
+        return Verdict(False, NOT_SURFACE, f"OpenAEV asset {asset_id} ({category}) carries no exposure fact")
     keys: list[tuple[str, str]] = []
     for field, kind in (("external_references", "external reference"), ("hostnames", "hostname"), ("assets", "name")):
         values = evidence.get(field) or []

@@ -1122,6 +1122,40 @@ async def relabel_openaev_finding_signals(
     return result
 
 
+class OpenaevAssetRedecide(BaseModel):
+    #: ``true`` (default) reads OpenAEV and answers the counts; nothing is written.
+    dry_run: bool = True
+    cursor: str | None = Field(default=None, max_length=64)
+    limit: int | None = Field(default=None, ge=1, le=200)
+
+
+@router.post("/openaev/asset-created/redecide")
+async def redecide_openaev_asset_created(
+    body: OpenaevAssetRedecide,
+    db: AsyncSession = Depends(get_db),
+    _admin: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Decide the stored OpenAEV ``asset_created`` signals again under the exposure rule (#4307).
+
+    One-off repair, administrators, never run at startup, ``dry_run`` by default: an exposed asset
+    is relabelled from what was observed, an unexposed one holding no case is discarded
+    ``not_surface_drift``, an unexposed case member is flagged for the case re-scope (no close
+    here). ``next_cursor`` continues.
+    """
+    _require_xtm_one()
+    from app.services.ctem_openaev_asset_redecide import redecide
+
+    try:
+        result = await redecide(
+            db, organization_id=await _organization_id(db), dry_run=body.dry_run, cursor=body.cursor, limit=body.limit
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not body.dry_run:
+        await db.commit()
+    return result
+
+
 @router.post("/{signal_id}/evaluate")
 async def evaluate_ctem_signal(
     signal_id: uuid.UUID,
