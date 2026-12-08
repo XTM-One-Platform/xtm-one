@@ -768,7 +768,11 @@ function DataTableView<T>({
     column.hideBelow && (!isPickable(column) || columnShown(column) === null) ? HIDE_BELOW[column.hideBelow] : undefined;
   /** A `fill` column takes the free width; beside it every other column stays on one line (#4188). */
   const hasFill = layout !== "fixed" && drawnColumns.some((column) => column.fill);
-  const fillClass = (column: DataTableColumn<T>) => (!hasFill ? undefined : column.fill ? "w-full" : "whitespace-nowrap");
+  const fillRole = (column: DataTableColumn<T>): "fill" | "fit" | undefined => (!hasFill ? undefined : column.fill ? "fill" : "fit");
+  const fillClass = (column: DataTableColumn<T>) => {
+    const role = fillRole(column);
+    return role === "fill" ? "w-full" : role === "fit" ? "whitespace-nowrap" : undefined;
+  };
 
   const filterOptions = useMemo(
     () =>
@@ -996,6 +1000,7 @@ function DataTableView<T>({
           return (
             <td
               key={column.key}
+              data-fill={fillRole(column)}
               className={cn(
                 rowCellPadding,
                 column.align === "right" && "text-right tabular-nums",
@@ -1122,7 +1127,7 @@ function DataTableView<T>({
             </td>
           )}
           {drawnColumns.map((column, columnIndex) => (
-            <td key={column.key} className={cn(rowCellPadding, cellClip, widthClass(column), fillClass(column), column.className)}>
+            <td key={column.key} data-fill={fillRole(column)} className={cn(rowCellPadding, cellClip, widthClass(column), fillClass(column), column.className)}>
               <div className={cn("flex", column.align === "right" && "justify-end")}>
                 <Skeleton className={cn("h-3", columnIndex === 0 ? (index % 2 === 0 ? "w-3/4" : "w-3/5") : "w-1/2")} />
               </div>
@@ -1230,6 +1235,7 @@ function DataTableView<T>({
                     onSort={column.sortValue ? onSort : undefined}
                     align={column.align}
                     truncate={fixedLayout}
+                    fill={fillRole(column)}
                     style={column.width !== undefined ? { width: column.width } : undefined}
                     className={cn(
                       density === "compact" && "px-3",
@@ -1298,6 +1304,7 @@ function DataTableView<T>({
                     {drawnColumns.map((column) => (
                       <td
                         key={column.key}
+                        data-fill={fillRole(column)}
                         className={cn(cellPadding, column.align === "right" && "text-right tabular-nums", cellClip, widthClass(column), fillClass(column), column.className)}
                       >
                         {cellContent(column.key === firstColumnKey ? item.label : column.cell(item.row))}

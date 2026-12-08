@@ -96,20 +96,21 @@ describe("DataTable", () => {
     const filled = COLUMNS.map((column) => (column.key === "runs" ? { ...column, fill: true } : column));
     const { unmount } = renderTable({ columns: filled });
     const header = (name: string) => screen.getByRole("columnheader", { name: new RegExp(name) });
-    expect(header("Runs").className).toContain("w-full");
-    expect(header("Status").className).toContain("whitespace-nowrap");
-    expect(screen.getByText("paused").closest("td")!.className).toContain("whitespace-nowrap");
-    expect(screen.getByText("12").closest("td")!.className).not.toContain("whitespace-nowrap");
+    // jsdom draws no layout: data-fill names each column's role, the lab render the proof.
+    expect(header("Runs")).toHaveAttribute("data-fill", "fill");
+    expect(header("Status")).toHaveAttribute("data-fill", "fit");
+    expect(screen.getByText("paused").closest("td")).toHaveAttribute("data-fill", "fit");
+    expect(screen.getByText("12").closest("td")).toHaveAttribute("data-fill", "fill");
     unmount();
     renderTable();
-    expect(screen.getByText("paused").closest("td")!.className).not.toContain("whitespace-nowrap");
-    expect(header("Runs").className).not.toContain("w-full");
+    expect(screen.getByText("paused").closest("td")).not.toHaveAttribute("data-fill");
+    expect(header("Runs")).not.toHaveAttribute("data-fill");
   });
 
   it("ignores fill under the fixed layout", () => {
     const filled = COLUMNS.map((column) => (column.key === "runs" ? { ...column, fill: true } : column));
     renderTable({ columns: filled, layout: "fixed" });
-    expect(screen.getByText("paused").closest("td")!.className).not.toContain("whitespace-nowrap");
+    expect(screen.getByText("paused").closest("td")).not.toHaveAttribute("data-fill");
   });
 
   it("filters by a column value, counts the filter and clears it", () => {
