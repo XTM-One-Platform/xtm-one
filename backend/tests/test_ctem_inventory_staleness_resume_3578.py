@@ -122,6 +122,13 @@ def world(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     from app.services import ctem_sensor_coverage
 
     monkeypatch.setattr(ctem_sensor_coverage, "_edr_present", _no_edr)
+
+    async def _no_code_repository_close(*_a: Any, **_k: Any) -> int:
+        return 0
+
+    # #4210: the close of observed code repositories runs after a completed evaluation; it reads cases
+    # through the database, which this fake session does not carry (covered by test_code_repository_observed_4210).
+    monkeypatch.setattr(staleness, "close_observed_code_repositories", _no_code_repository_close)
     monkeypatch.setattr(organizations, "get_primary", _primary)
     monkeypatch.setattr(organization_context, "current_profile", _profile)
     return SimpleNamespace(redis=redis, records=records, recorded=recorded, clock=clock)
