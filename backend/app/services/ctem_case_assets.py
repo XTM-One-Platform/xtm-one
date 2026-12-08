@@ -394,15 +394,26 @@ def fold_names(
 
 
 def fold_issue(issue: Any, resolved: Mapping[str, tuple[str, str]]) -> Any:
-    """*issue* (a ``SourceIssue``) with its ``assets`` folded by inventory identity (#4295, pure)."""
+    """*issue* (a ``SourceIssue``) with its ``assets`` folded by inventory identity (#4295, pure).
+
+    A host its evidence recorded as not in the inventory that the inventory now answers joins the
+    assets (as that asset, or as one of its aliases) and leaves ``assets_not_in_inventory``, so one
+    host is never an inventory asset and "not in the inventory" at once.
+    """
     from dataclasses import replace
 
-    names, aliases = fold_names(issue.assets, resolved)
-    if not aliases and list(issue.assets) == names:
+    unmatched = tuple(getattr(issue, "assets_not_in_inventory", ()) or ())
+    now_known = [n for n in unmatched if str(n or "").strip() in resolved]
+    names, aliases = fold_names([*issue.assets, *now_known], resolved)
+    if not now_known and not aliases and list(issue.assets) == names:
         return issue
-    return replace(
-        issue, assets=tuple(names), asset_aliases=tuple((k, tuple(v)) for k, v in aliases.items())
-    )
+    changes: dict[str, Any] = {
+        "assets": tuple(names),
+        "asset_aliases": tuple((k, tuple(v)) for k, v in aliases.items()),
+    }
+    if now_known:
+        changes["assets_not_in_inventory"] = tuple(n for n in unmatched if str(n or "").strip() not in resolved)
+    return replace(issue, **changes)
 
 
 async def fold_issues(db: AsyncSession, organization_id: uuid.UUID | None, issues: dict[str, Any]) -> int:
@@ -410,7 +421,11 @@ async def fold_issues(db: AsyncSession, organization_id: uuid.UUID | None, issue
 
     Answers how many issues changed. Never fails a view build: an unreadable inventory folds nothing.
     """
-    names = {a for issue in issues.values() for a in issue.assets}
+    names = {
+        a
+        for issue in issues.values()
+        for a in (*issue.assets, *(getattr(issue, "assets_not_in_inventory", ()) or ()))
+    }
     resolved = await inventory_names(db, organization_id, names) if names else {}
     changed = 0
     for member_id, issue in list(issues.items()):
@@ -491,9 +506,22 @@ async def repair_case_asset_aliases(
     return answer
 
 
+def _alias_names(found: Any) -> list[str]:
+    """Every alias of an issue's ``asset_aliases``, a mapping or a list of [name, aliases] pairs (pure)."""
+    if isinstance(found, Mapping):
+        groups: Iterable[Any] = found.values()
+    elif isinstance(found, (list, tuple)):
+        groups = (pair[1] for pair in found if isinstance(pair, (list, tuple)) and len(pair) == 2)
+    else:
+        return []
+    return [str(a) for group in groups if isinstance(group, (list, tuple)) for a in group]
+
+
 def _not_in_inventory_all(issues: Iterable[Mapping[str, Any]]) -> list[str]:
     visible = [i for i in issues if not i.get("restricted")]
     matched = {asset_key(n) for i in visible for n in i.get("assets") or ()}
+    # An alias of a matched asset is that asset (#4295): never listed as not in the inventory.
+    matched |= {asset_key(a) for i in visible for a in _alias_names(i.get("asset_aliases"))}
     out: dict[str, str] = {}
     for issue in visible:
         for name in issue.get("assets_not_in_inventory") or ():

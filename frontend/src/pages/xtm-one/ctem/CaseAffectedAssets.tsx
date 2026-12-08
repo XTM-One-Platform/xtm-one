@@ -108,13 +108,10 @@ export function shownAssets(assets: CtemCaseAffectedAsset[], showFixed: boolean)
   return showFixed ? assets : assets.filter((a) => a.status !== "fixed");
 }
 
-/** The other names of a row's inventory asset, one line under its name (#4295): the hostname or FQDN the issues used. */
-function aliasText(asset: CtemCaseAffectedAsset): string {
-  return (asset.aliases ?? []).join(", ");
-}
-
 export function CaseAffectedAssets({ data, paired = false }: { data: CtemCaseAffectedAssets | undefined; paired?: boolean }) {
   const { t_i18n, intl } = useFormatter();
+  /** The other names of a row's inventory asset, one line under its name (#4295), joined the locale's way (ja 、). */
+  const aliasText = (asset: CtemCaseAffectedAsset): string => intl.formatList(asset.aliases ?? [], { type: "unit" });
   // The switch lives in the URL under the table's prefix, so a reload or a shared link keeps it (UX r1 B1 on #3902).
   const [searchParams, setSearchParams] = useSearchParams();
   const showFixed = searchParams.get(SHOW_FIXED_PARAM) === "1";
@@ -161,8 +158,9 @@ export function CaseAffectedAssets({ data, paired = false }: { data: CtemCaseAff
         a.aliases?.length ? (
           <span className="flex min-w-0 flex-col">
             <TruncatedText text={a.name} className={assetCap} />
-            {/* #4295: the other names of this one inventory asset, never a second row. */}
-            <span data-testid="ctem-case-affected-asset-aliases">
+            {/* #4295: the other names of this one inventory asset, never a second row. The w-0 min-w-full wrapper
+                takes the column width instead of giving it: the name sizes the column and the alias line cuts with its tooltip. */}
+            <span data-testid="ctem-case-affected-asset-aliases" className="block w-0 min-w-full">
               <TruncatedText
                 text={t_i18n("Also named {names}", { names: aliasText(a) })}
                 className={cn(assetCap, "text-default-secondary")}

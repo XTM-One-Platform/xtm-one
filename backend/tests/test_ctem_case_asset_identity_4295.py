@@ -129,6 +129,27 @@ def test_the_aliases_survive_the_view_cache() -> None:
     assert view_of._issue_from_json(old).asset_aliases == ()
 
 
+def test_a_host_recorded_not_in_inventory_that_the_inventory_now_holds_folds_to_one_alias() -> None:
+    # UX round 1 B1 on #4310: the gate recorded the host as not in the inventory; the inventory
+    # now resolves it to an asset the issue already names. One row, one alias, 0 not in inventory.
+    resolved = {RECORD: (HOST, RECORD), FQDN: (HOST, RECORD)}
+    issue = case_assets.fold_issue(_signal("s-1", RECORD, unmatched=(FQDN, "ghost-02")), resolved)
+    assert issue.assets == (RECORD,)
+    assert issue.asset_aliases == ((RECORD, (FQDN,)),)
+    assert issue.assets_not_in_inventory == ("ghost-02",)
+    rendered = _read(issue)
+    assert rendered["asset_count"] == 1
+    assert rendered["assets_not_in_inventory"] == ["ghost-02"]
+
+
+def test_an_alias_of_a_matched_asset_is_never_listed_not_in_inventory() -> None:
+    issues = [{"assets": [RECORD], "asset_aliases": [[RECORD, [FQDN]]], "assets_not_in_inventory": [FQDN]}]
+    assert case_assets.not_in_inventory(issues) == []
+    assert case_assets.more_not_in_inventory(issues) == 0
+    as_mapping = [{"assets": [RECORD], "asset_aliases": {RECORD: [FQDN]}, "assets_not_in_inventory": [FQDN]}]
+    assert case_assets.not_in_inventory(as_mapping) == []
+
+
 @pytest.mark.asyncio
 async def test_fold_issues_reads_the_inventory_once_and_folds_every_member(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[set[str]] = []
