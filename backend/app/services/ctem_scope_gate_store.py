@@ -30,7 +30,7 @@ import uuid
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from typing import Any
@@ -225,22 +225,49 @@ def scenario_reader(row: CtemSignal, evaluator_id: uuid.UUID | None) -> uuid.UUI
         return None
 
 
-async def read_scenarios(db: AsyncSession, *, user_id: uuid.UUID | None) -> gate.ScenarioIndex:
+async def read_scenarios(
+    db: AsyncSession, *, user_id: uuid.UUID | None, timeout: float | None = None
+) -> gate.ScenarioIndex:
     """The risk scenarios holding each supporting asset, read with *user_id*'s own OpenCRQ connection.
 
     Never raises: a missing connection or a failed read answers an index
     with ``connected`` false and the reason, which the decision names.
+
+    #4293 reopen: *timeout* bounds the OpenCRQ calls (the connection is resolved first, outside it,
+    so no database read is ever cancelled); a read it cuts answers :data:`SCENARIOS_TIMED_OUT` as
+    its note. ``None``: unbounded, as before.
     """
     if user_id is None:
         return gate.ScenarioIndex(note="OpenCRQ not read: re-evaluate the signal to read its recorder's risk scenarios")
     try:
-        from app.integrations.providers.opencrq._common import _resolve_tenant, _trpc
         from app.services.organization_context_opencrq import _opencrq_connection
 
         connection = await _opencrq_connection(db, str(user_id))
         if isinstance(connection, str):
             return gate.ScenarioIndex(note=f"OpenCRQ not read: {connection}")
         base_url, headers = connection
+        if timeout is None:
+            return await _scenario_index(base_url, headers)
+        if timeout <= 0:
+            return gate.ScenarioIndex(note=SCENARIOS_TIMED_OUT)
+        return await asyncio.wait_for(_scenario_index(base_url, headers), timeout=timeout)
+    except TimeoutError:
+        logger.warning("CTEM scope gate: OpenCRQ risk scenarios timed out after %.1fs", timeout or 0.0)
+        return gate.ScenarioIndex(note=SCENARIOS_TIMED_OUT)
+    except Exception as exc:  # the gate never fails on OpenCRQ
+        logger.warning("CTEM scope gate: OpenCRQ risk scenarios not read: %s", exc)
+        return gate.ScenarioIndex(note="OpenCRQ not read: the read failed")
+
+
+#: #4293 reopen: the note of a risk scenario read its time bound cut (a bulk pass defers its rows on it).
+SCENARIOS_TIMED_OUT = "OpenCRQ not read: the read timed out"
+
+
+async def _scenario_index(base_url: str, headers: dict[str, str]) -> gate.ScenarioIndex:
+    """The OpenCRQ calls of :func:`read_scenarios`, once its connection is resolved; never raises."""
+    from app.integrations.providers.opencrq._common import _resolve_tenant, _trpc
+
+    try:
         tenant, err = await _resolve_tenant(base_url, headers, "")
         if err:
             return gate.ScenarioIndex(note=f"OpenCRQ not read: {err}")
@@ -1019,17 +1046,23 @@ async def read_opencrq_scores(
         if isinstance(connection, str):
             return (None, None), f"OpenCRQ not read: {connection}"
         base_url, headers = connection
-        tenant, err = await _resolve_tenant(base_url, headers, "")
-        if err:
-            return (None, None), f"OpenCRQ not read: {err}"
 
-        async def one(cve: str) -> dict[str, Any] | None:
+        async def one(cve: str, tenant: str) -> dict[str, Any] | None:
             found, error = await _trpc(
-                base_url, headers, "cve.getInfo", "get CVE", input={"cveId": cve}, tenant_id=tenant or ""
+                base_url, headers, "cve.getInfo", "get CVE", input={"cveId": cve}, tenant_id=tenant
             )
             return found if not error and isinstance(found, dict) else None
 
-        rows = await asyncio.wait_for(asyncio.gather(*(one(cve) for cve in cves[:MAX_CVES])), timeout=timeout)
+        async def read() -> tuple[str | None, list[Any]]:
+            tenant, err = await _resolve_tenant(base_url, headers, "")
+            if err:
+                return str(err), []
+            return None, list(await asyncio.gather(*(one(cve, tenant or "") for cve in cves[:MAX_CVES])))
+
+        # #4293 reopen: the tenant read is an OpenCRQ call too: bounded with the CVE reads, never before them.
+        err, rows = await asyncio.wait_for(read(), timeout=timeout)
+        if err:
+            return (None, None), f"OpenCRQ not read: {err}"
         known = [row for row in rows if row]
         return (_highest([r.get("cvss") for r in known]), _highest([r.get("epss") for r in known])), gate.LOOKUP_READ
     except TimeoutError:
@@ -1504,8 +1537,31 @@ def _count_lookup_attempts(record: dict[str, Any], previous: Any) -> None:
         record["lookup_attempts"] = before + 1
 
 
+@dataclass
+class LookupRetryProgress:
+    """#4293 reopen: what a :func:`recheck_lookup_failed` call selected and has committed so far.
+
+    The lookup retry pass reads it when it stops the call at its own limit, so the outcome it keeps
+    counts the rows decided and committed, and the rest as ``deferred``, instead of a cancellation.
+    """
+
+    selected: int = 0
+    committed: dict[str, int] = field(default_factory=dict)
+
+    def outcome(self) -> dict[str, int]:
+        """The committed counts, the rows selected and not committed counted ``deferred``."""
+        decided = {state: count for state, count in self.committed.items() if state != "deferred"}
+        left = self.selected - sum(decided.values())
+        return {**decided, "deferred": left} if left > 0 else decided
+
+
 async def recheck_lookup_failed(
-    db: AsyncSession, *, now: datetime | None = None, batch: int = RECHECK_BATCH, deadline: float | None = None
+    db: AsyncSession,
+    *,
+    now: datetime | None = None,
+    batch: int = RECHECK_BATCH,
+    deadline: float | None = None,
+    progress: LookupRetryProgress | None = None,
 ) -> dict[str, int]:
     """#2542: the unmatched signals whose OpenCTI software read failed, decided again with the read retried.
 
@@ -1527,6 +1583,9 @@ async def recheck_lookup_failed(
     at its hard limit keeps what it decided (a decided row leaves the selection by its backoff, so
     the next pass takes other rows), and the rows not reached are counted ``deferred``. The caller
     commits the last chunk.
+
+    #4293 reopen: *progress* (when given) is kept current as the chunks are committed, so a caller
+    that stops the call at its own limit still knows what landed.
     """
     from sqlalchemy import and_, or_
 
@@ -1575,6 +1634,8 @@ async def recheck_lookup_failed(
         ).scalars()
     )
     counts: dict[str, int] = {}
+    if progress is not None:
+        progress.selected = len(rows)
     for start in range(0, len(rows), LOOKUP_RETRY_CHUNK):
         if start and deadline is not None and time.monotonic() >= deadline - DECIDE_RESERVE_SECONDS:
             counts["deferred"] = counts.get("deferred", 0) + len(rows) - start
@@ -1582,6 +1643,8 @@ async def recheck_lookup_failed(
         if start:
             # #4293: the chunk before is kept whatever happens to this one.
             await db.commit()
+            if progress is not None:
+                progress.committed = dict(counts)
         chunk = rows[start : start + LOOKUP_RETRY_CHUNK]
         done = await _decide_again(db, chunk, now=at, isolate=True, deadline=deadline)
         for state, count in done.items():
@@ -1675,9 +1738,11 @@ async def _decide_again(
     fallback = await default_scenario_reader(db) if rows else None
     at = now or datetime.now(UTC)
     for row in rows:
-        if row.organization_id not in profiles:
-            profiles[row.organization_id] = await _profile(db, row.organization_id)
-            links[row.organization_id] = await _primary_assets(db, row.organization_id)
+        org = row.organization_id
+        if org not in profiles:
+            # #4293 reopen: once per session, not once per call: the lookup retry calls this per chunk.
+            profiles[org] = await _session_cached(db, ("profile", org), partial(_profile, db, org))
+            links[org] = await _session_cached(db, ("links", org), partial(_primary_assets, db, org))
     if not prefetched:
         # #3044: the reads stop with time left to decide; only the rows prepared are decided, the rest
         # are deferred, so a slow OpenCTI never leaves a pass that decided nothing (every row deferred).
@@ -1694,7 +1759,12 @@ async def _decide_again(
         await asyncio.sleep(0)
         reader = scenario_reader(row, fallback)
         if reader not in by_reader:
-            by_reader[reader] = await read_scenarios(db, user_id=reader)
+            by_reader[reader] = await _bulk_scenarios(db, reader, deadline)
+        if by_reader[reader].note == SCENARIOS_TIMED_OUT:
+            # #4293 reopen: the OpenCRQ read ran out of the pass's time: the row waits for the next
+            # pass, never decided without its risk scenarios.
+            counts["deferred"] = counts.get("deferred", 0) + 1
+            continue
         decide = partial(
             evaluate,
             db,
@@ -1724,6 +1794,26 @@ async def _decide_again(
 
 #: #3044: the seconds before a pass deadline the OpenCTI reads of :func:`_decide_again` leave to deciding.
 DECIDE_RESERVE_SECONDS = 5.0
+
+
+async def _bulk_scenarios(db: AsyncSession, reader: uuid.UUID | None, deadline: float | None) -> gate.ScenarioIndex:
+    """#4293 reopen: *reader*'s OpenCRQ read for a bulk pass, once per session, bounded by *deadline*.
+
+    The lookup retry decided its rows chunk by chunk, each chunk reading the OpenCRQ risk scenarios
+    again with no bound (one call per scenario): a read started just before the deadline ran into the
+    grace and the pass was cancelled at its hard limit. The read is now cached for the session and
+    ends by *deadline*; a read it cuts is not cached (:data:`SCENARIOS_TIMED_OUT`, the caller defers).
+    """
+    if deadline is None:
+        return await _session_cached(db, ("scenarios", reader), lambda: read_scenarios(db, user_id=reader))
+    timeout = deadline - time.monotonic()
+    return await _session_cached(
+        db,
+        ("scenarios", reader),
+        lambda: read_scenarios(db, user_id=reader, timeout=timeout),
+        keep=lambda index: getattr(index, "note", "") != SCENARIOS_TIMED_OUT,
+    )
+
 
 #: How long a signal may stay ``new`` before :func:`recheck_new` decides it.
 UNDECIDED_GRACE = timedelta(minutes=10)

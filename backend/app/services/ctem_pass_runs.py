@@ -12,7 +12,8 @@ Each pass named in :data:`PASS_NAMES` now goes through :func:`track`:
   (``schedule``, ``run_ctem_pass`` or ``purge_resync``, :func:`triggered_by`); a heartbeat
   key is kept alive while it runs;
 - on end, the record is rewritten with ``finished_at``, ``duration_s`` and ``state``
-  ``completed``, ``skipped`` (the pass answered why it raised nothing) or ``failed``
+  ``completed``, ``skipped`` (the pass answered why it raised nothing), ``partial``
+  (it stopped itself at its limit and kept what it committed, #4293) or ``failed``
   (an error, or a cancellation past its budget), and its ``outcome`` (the counts).
 
 :func:`read` answers a ``running`` record whose heartbeat expired as ``interrupted``: its
@@ -54,6 +55,8 @@ PASS_NAMES: tuple[str, ...] = (
 TRIGGERS: tuple[str, ...] = ("schedule", "run_ctem_pass", "purge_resync")
 #: The end states; ``running`` while it works, ``interrupted`` when read after its process died.
 RUNNING, COMPLETED, SKIPPED, FAILED, INTERRUPTED = "running", "completed", "skipped", "failed", "interrupted"
+#: #4293 reopen: a pass that stopped itself at its limit, what it committed kept (its outcome says ``stopped``).
+PARTIAL = "partial"
 INTERRUPTED_NOTE = "cut by a restart: its process ended mid-pass, rolled back to the last committed batch"
 
 _KEY = "ctem:pass-run:{name}"
@@ -153,9 +156,12 @@ async def _heartbeat(name: str, started_at: str) -> None:
 
 
 def state_of(outcome: Any) -> str:
-    """``skipped`` for an outcome that says why the pass raised nothing (``None`` or ``skipped``), else ``completed``."""
+    """``skipped`` for an outcome that says why the pass raised nothing (``None`` or ``skipped``), ``partial``
+    for one that stopped itself at its limit (``stopped``, #4293 reopen), else ``completed``."""
     if outcome is None or (isinstance(outcome, dict) and outcome.get("skipped")):
         return SKIPPED
+    if isinstance(outcome, dict) and outcome.get("stopped"):
+        return PARTIAL
     return COMPLETED
 
 
@@ -370,6 +376,7 @@ __all__ = [
     "COMPLETED",
     "FAILED",
     "INTERRUPTED",
+    "PARTIAL",
     "PASS_NAMES",
     "RUNNING",
     "SKIPPED",
