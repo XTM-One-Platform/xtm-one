@@ -109,6 +109,10 @@ _service_identity_task: asyncio.Task | None = None
 # not garbage-collected while it runs.
 _recording_gl_task: asyncio.Task | None = None
 
+# #4191: the CTEM background passes and the scheduled organization syncs, run here
+# rather than on the web event loop (``services/background_role.py``).
+_background_work_task: asyncio.Task | None = None
+
 
 async def _prime_branding() -> None:
     from app.core.database import async_session
@@ -358,6 +362,13 @@ async def startup(ctx: dict) -> None:
         _reconciler_task.add_done_callback(_log_reconciler_exit)
         logger.info("Orchestration reconciler task started")
 
+    # #4191: the heavy background work off the web event loop, once the reconciler runs.
+    global _background_work_task
+    from app.services.background_role import in_worker_enabled, run_worker_loops
+
+    if in_worker_enabled() and (_background_work_task is None or _background_work_task.done()):
+        _background_work_task = asyncio.create_task(run_worker_loops(), name="background-work")
+
     worker = ctx.get("worker")
     if worker is not None and not isinstance(worker.job_task_contexts, _JobTaskContextGuard):
         worker.job_task_contexts = _JobTaskContextGuard(worker.job_task_contexts)
@@ -422,7 +433,13 @@ async def startup(ctx: dict) -> None:
 
 async def shutdown(ctx: dict) -> None:
     """Worker shutdown hook – stop the reconciler, release Redis, log stop."""
-    global _reconciler_task
+    global _reconciler_task, _background_work_task
+    # #4191: hand the background work back to the web processes first (the heartbeat cleared).
+    if _background_work_task is not None and not _background_work_task.done():
+        _background_work_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await _background_work_task
+    _background_work_task = None
     # The open browser sessions' cookies and local storage, kept and shared first: a run resumed elsewhere
     # after this stop comes back signed in, a token written since its last action included.
     try:

@@ -544,11 +544,20 @@ async def run_cycle() -> bool:
     return True
 
 
-async def run_loop() -> None:
-    """The background task ``main.py`` starts: a cycle every :data:`LOOP_SECONDS`, never on the scheduler tick."""
+async def run_loop(role: str = "web") -> None:
+    """The background task: a cycle every :data:`LOOP_SECONDS`, never on the scheduler tick.
+
+    #4191: the worker process runs it (``role="worker"``, ``background_role.run_worker_loops``); the web
+    process (``main.py``) runs a cycle only while no live worker holds the work
+    (``background_role.web_runs_background_work``), so the passes never share the event loop that
+    serves HTTP when a worker is there.
+    """
+    from app.services.background_role import web_runs_background_work
+
     while True:
         try:
-            await run_cycle()
+            if role == "worker" or await web_runs_background_work():
+                await run_cycle()
         except Exception as e:
             logger.error("CTEM background passes error: %s", format_exception_message(e), exc_info=True)
         await asyncio.sleep(LOOP_SECONDS)

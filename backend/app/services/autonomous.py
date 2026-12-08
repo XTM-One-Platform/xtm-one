@@ -3112,10 +3112,12 @@ async def _run_autonomous_tick_inner() -> int:
         # --- 9a. Scheduled syncs of the organization profile (#11913) ---
         # No model call: platform reads mapped to profile rows, so it runs with
         # AI off too, like the import it repeats.
+        # #4191: a live worker runs them (background_role); the web process only without one.
         try:
+            from app.services.background_role import web_runs_background_work
             from app.services.organization_context_sync import run_due_syncs
 
-            synced = await run_due_syncs(db)
+            synced = await run_due_syncs(db) if await web_runs_background_work() else 0
             if synced:
                 logger.info("Organization context: %d scheduled sync(s) ran", synced)
         except Exception as e:
