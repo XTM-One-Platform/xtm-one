@@ -688,6 +688,10 @@ class CaseRescope(BaseModel):
     cursor: str | None = Field(default=None, max_length=64)
     #: ``true`` (default) answers what would close and writes nothing.
     dry_run: bool = True
+    #: #4283: also decide the ``stale_asset`` signals that opened no case (``to_validate``, ``watchlist``)
+    #: when the filter takes ``stale_asset`` and names no case; ``signal_cursor`` continues that walk.
+    include_caseless_signals: bool = True
+    signal_cursor: str | None = Field(default=None, max_length=64)
 
 
 @router.post("/rescope")
@@ -702,14 +706,30 @@ async def rescope_ctem_cases(
     ``stale_asset`` record or host seen within ``stale_after_days``) resolves ``not_relevant``,
     its gates and timers cancelled. Answers ``matched``, ``would_close`` / ``closed``,
     ``kept_open`` with reasons and paths, and ``next_cursor`` within a 60-second budget.
+    #4283: with ``stale_asset`` in the filter and no case named, ``caseless_signals`` answers the
+    ``to_validate`` / ``watchlist`` signals withdrawn (``threshold_rescoped``) or kept, with its own
+    ``next_cursor`` (sent back as ``signal_cursor``).
     """
     _require_xtm_one()
     from app.services import ctem_case_rescope as rescope
+    from app.services import ctem_stale_signal_rescope as caseless
 
+    organization_id = await _organization_id(db)
     try:
+        signals = (
+            await caseless.rescope_signals(
+                db,
+                organization_id=organization_id,
+                dry_run=body.dry_run,
+                cursor=body.signal_cursor,
+                seconds=rescope.DEADLINE_SECONDS / 2,
+            )
+            if body.include_caseless_signals and caseless.wanted(body.trigger_path, body.case_ids)
+            else None
+        )
         result = await rescope.rescope(
             db,
-            organization_id=await _organization_id(db),
+            organization_id=organization_id,
             trigger_paths=body.trigger_path,
             states=list(body.states),
             case_ids=body.case_ids,
@@ -726,6 +746,8 @@ async def rescope_ctem_cases(
     pending = result.pop("pending", None)
     if pending is not None and not body.dry_run:
         await case_loop.publish_pending(pending)
+    if signals is not None:
+        result["caseless_signals"] = signals
     return result
 
 
