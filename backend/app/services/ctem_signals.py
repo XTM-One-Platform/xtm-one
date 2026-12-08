@@ -959,7 +959,16 @@ async def signal_facets(
 
 
 #: The dimensions ``count_signals`` groups by (#2830).
-COUNT_DIMENSIONS: tuple[str, ...] = ("trigger_path", "state", "reason_code", "source", "decided_hour", "case_state")
+COUNT_DIMENSIONS: tuple[str, ...] = (
+    "trigger_path",
+    "state",
+    "reason_code",
+    "source",
+    "decided_hour",
+    "case_state",
+    "recorded_hour",
+    "recorded_day",
+)
 
 
 def _reason_code_column() -> Any:
@@ -977,6 +986,11 @@ def _decided_at_column() -> Any:
 def _decided_hour_column() -> Any:
     """The UTC hour of the latest gate decision (#3042): decisions per hour, by state and reason code."""
     return func.date_trunc("hour", func.timezone("UTC", _decided_at_column()))
+
+
+def _recorded_column(unit: str) -> Any:
+    """The UTC *unit* (``hour`` or ``day``) the signal was recorded in (#4281): volume per source over time."""
+    return func.date_trunc(unit, func.timezone("UTC", CtemSignal.created_at))
 
 
 async def count_signals(
@@ -1001,6 +1015,7 @@ async def count_signals(
     at its last decision; there is no transition history. ``state`` counts a ``case_opened`` signal
     of a closed case under :data:`CASE_CLOSED_COUNT` and the ``case_opened`` filter keeps the signals
     of an open case only; ``case_state`` groups by the state of the signal's case (#4241).
+    ``recorded_hour`` and ``recorded_day`` (#4281) bucket on the signal's creation time, UTC.
     """
     dimensions = list(dict.fromkeys(group_by))
     unknown = [d for d in dimensions if d not in COUNT_DIMENSIONS]
@@ -1016,6 +1031,8 @@ async def count_signals(
         "source": CtemSignal.source_provider,
         "decided_hour": _decided_hour_column(),
         "case_state": _case_state_column(),
+        "recorded_hour": _recorded_column("hour"),
+        "recorded_day": _recorded_column("day"),
     }
     chosen = [columns[d] for d in dimensions]
     statement = _visible(select(*chosen, func.count()), organization_id=organization_id, recorded_by=recorded_by)
@@ -1037,8 +1054,9 @@ async def count_signals(
     for record in (await db.execute(statement.group_by(*chosen))).all():
         *values, number = record
         named = dict(zip(dimensions, values, strict=True))
-        if isinstance(named.get("decided_hour"), datetime):
-            named["decided_hour"] = named["decided_hour"].replace(tzinfo=UTC).isoformat()
+        for bucket in ("decided_hour", "recorded_hour", "recorded_day"):
+            if isinstance(named.get(bucket), datetime):
+                named[bucket] = named[bucket].replace(tzinfo=UTC).isoformat()
         rows.append({**named, "count": int(number)})
     rows.sort(key=lambda r: (-r["count"], [str(r[d]) for d in dimensions]))
     return sum(r["count"] for r in rows), rows
