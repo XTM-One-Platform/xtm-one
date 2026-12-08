@@ -184,6 +184,7 @@ from app.services.evaluation.launch import (
     check_runs_subjects_visible,
     family_gate_error,
     hidden_subjects,
+    name_hidden_subjects,
     plan_launch,
 )
 from app.services.evaluation.metric_package import (
@@ -401,11 +402,11 @@ async def _refuse_hidden_subjects(
     agent or flow outside that person's three tiers (``hidden_subjects``).
     The caller passes the evaluation's owner, else - an ownerless one - the
     person linking: no one adds an agent they could not evaluate themselves."""
-    names = await hidden_subjects(db, owner_id, agent_ids=agent_ids, flow_ids=flow_ids)
-    if names:
+    hidden = await hidden_subjects(db, owner_id, agent_ids=agent_ids, flow_ids=flow_ids)
+    if hidden:
         raise HTTPException(
             status_code=422,
-            detail=f"{SUBJECT_NOT_VISIBLE_TO_OWNER} Not visible: {', '.join(str(n) for n in names)}.",
+            detail=f"{SUBJECT_NOT_VISIBLE_TO_OWNER} Not visible: {name_hidden_subjects(hidden)}.",
         )
 
 

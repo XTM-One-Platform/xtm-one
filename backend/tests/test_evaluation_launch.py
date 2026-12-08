@@ -478,7 +478,7 @@ async def test_a_schedule_runs_only_agents_its_owner_can_see(caplog, fields, run
 
 
 async def test_the_run_button_checks_the_owner_not_who_presses_it():
-    from app.services.evaluation.launch import subject_not_visible
+    from app.services.evaluation.launch import HiddenSubject, subject_not_visible
 
     sm, cleanup = await _make_db_full()
     try:
@@ -493,7 +493,7 @@ async def test_the_run_button_checks_the_owner_not_who_presses_it():
 
         assert (refused.value.status_code, refused.value.detail) == (
             409,
-            subject_not_visible(["agent 'Colleague's agent'"]),
+            subject_not_visible([HiddenSubject("agent", "agent 'Colleague's agent'")]),
         )
         assert await _runs(sm, evaluation.id) == []
     finally:
@@ -502,7 +502,7 @@ async def test_the_run_button_checks_the_owner_not_who_presses_it():
 
 async def test_a_queued_run_stops_once_an_agent_is_unshared_from_its_owner():
     from app.services import evaluation_engine as ee
-    from app.services.evaluation.launch import subject_not_visible
+    from app.services.evaluation.launch import HiddenSubject, subject_not_visible
 
     sm, cleanup = await _make_db_full()
     try:
@@ -522,7 +522,7 @@ async def test_a_queued_run_stops_once_an_agent_is_unshared_from_its_owner():
         [stopped] = await _runs(sm, evaluation.id)
         assert (stopped.status, stopped.error, stopped.completed_entries) == (
             "failed",
-            subject_not_visible(["agent 'Colleague's agent'"]),
+            subject_not_visible([HiddenSubject("agent", "agent 'Colleague's agent'")]),
             0,
         )
     finally:
@@ -645,7 +645,7 @@ async def test_a_rerun_of_a_run_whose_agent_its_owner_no_longer_sees_is_refused(
 
 
 async def test_unsharing_one_agent_stops_its_runs_and_leaves_the_others_running():
-    from app.services.evaluation.launch import owner_refusal, subject_not_visible
+    from app.services.evaluation.launch import HiddenSubject, owner_refusal, subject_not_visible
 
     sm, cleanup = await _make_db_full()
     try:
@@ -660,17 +660,17 @@ async def test_unsharing_one_agent_stops_its_runs_and_leaves_the_others_running(
 
             assert await owner_refusal(s, evaluation, run=kept_run) is None
             assert await owner_refusal(s, evaluation, run=lost_run) == subject_not_visible(
-                ["agent 'Colleague's agent'"]
+                [HiddenSubject("agent", "agent 'Colleague's agent'")]
             )
             # A launch still runs every linked subject, so it stops.
-            assert await owner_refusal(s, evaluation) == subject_not_visible(["agent 'Colleague's agent'"])
+            assert await owner_refusal(s, evaluation) == subject_not_visible([HiddenSubject("agent", "agent 'Colleague's agent'")])
     finally:
         await cleanup()
 
 
 async def test_a_flow_its_owner_cannot_see_stops_the_evaluation_and_its_copy():
     from app.models.flow import Flow
-    from app.services.evaluation.launch import owner_refusal, subject_not_visible
+    from app.services.evaluation.launch import HiddenSubject, owner_refusal, subject_not_visible
 
     sm, cleanup = await _make_db_full()
     try:
@@ -683,7 +683,7 @@ async def test_a_flow_its_owner_cannot_see_stops_the_evaluation_and_its_copy():
             s.add(EvaluationAgent(evaluation_id=evaluation.id, flow_id=flow.id))
             await s.commit()
 
-            assert await owner_refusal(s, evaluation) == subject_not_visible(["flow 'Colleague's flow'"])
+            assert await owner_refusal(s, evaluation) == subject_not_visible([HiddenSubject("flow", "flow 'Colleague's flow'")])
             flow.shared_user_ids = [str(owner.id)]
             await s.commit()
             assert await owner_refusal(s, evaluation) is None
@@ -695,6 +695,29 @@ async def test_a_flow_its_owner_cannot_see_stops_the_evaluation_and_its_copy():
 
         assert refused.value.status_code == 422
         assert "flow 'Colleague's flow'" in refused.value.detail
+    finally:
+        await cleanup()
+
+
+async def test_a_deleted_agent_is_counted_beside_a_hidden_one():
+    """A deleted id has no row to name: it is counted next to the named ones,
+    so resharing those does not leave a refusal the message never mentioned."""
+    from app.services.evaluation.launch import HiddenSubject, hidden_subjects
+
+    sm, cleanup = await _make_db_full()
+    try:
+        async with sm() as s:
+            owner = await _colleague(s, email="o@x.io")
+            agent = await _colleague_agent(s, await _colleague(s))
+            await s.commit()
+
+            assert await hidden_subjects(s, owner.id, agent_ids=[agent.id, uuid.uuid4()]) == [
+                HiddenSubject("agent", "agent 'Colleague's agent'"),
+                HiddenSubject("agent", "1 agent(s)"),
+            ]
+            assert await hidden_subjects(s, owner.id, agent_ids=[uuid.uuid4()]) == [
+                HiddenSubject("agent", "1 agent(s)")
+            ]
     finally:
         await cleanup()
 
