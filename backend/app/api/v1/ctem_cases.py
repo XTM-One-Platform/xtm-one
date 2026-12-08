@@ -644,6 +644,8 @@ async def merge_ctem_cases(
             actor=str(user.id),
             reason=(body.reason or "").strip() or None,
             audit_user=user,
+            # #4379: a person's merge ends the merged-away case's work, held items included.
+            actor_kind="user",
         )
     except rules.CaseRuleError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

@@ -1596,12 +1596,17 @@ def _tiers(
 
 @dataclass
 class InventoryIdentity:
-    """One merged asset as an identity match names it: its name, owner and first source (#4233)."""
+    """One merged asset as an identity match names it: its name, owner and first source (#4233).
+
+    ``refs`` holds the ``(source, external_id)`` of each of its source records, so a caller can
+    tell an asset held only by the record that raised a signal from one another source declares (#4371).
+    """
 
     id: uuid.UUID
     name: str
     owner: str = ""
     source: str = ""
+    refs: set[tuple[str, str]] = field(default_factory=set)
 
 
 @dataclass
@@ -1632,16 +1637,19 @@ async def identifier_index(db: AsyncSession, organization_id: uuid.UUID) -> Iden
     """The merged inventory of *organization_id* by identifier, for :meth:`IdentifierIndex.match` (#4233)."""
     out = IdentifierIndex()
     sources: dict[uuid.UUID, str] = {}
-    for asset_id, source, identifiers in (
+    refs: dict[uuid.UUID, set[tuple[str, str]]] = {}
+    for asset_id, source, external_id, identifiers in (
         await db.execute(
             select(
                 OrganizationAssetSource.asset_id,
                 OrganizationAssetSource.source,
+                OrganizationAssetSource.external_id,
                 OrganizationAssetSource.identifiers,
             ).where(OrganizationAssetSource.organization_id == organization_id)
         )
     ).all():
         sources.setdefault(asset_id, str(source or ""))
+        refs.setdefault(asset_id, set()).add((str(source or ""), str(external_id or "")))
         record = identity.SourceRecord(source="lookup", external_id="", identifiers=dict(identifiers or {}))
         for kind in LOOKUP_KINDS:
             for key in record.keys(kind):
@@ -1658,7 +1666,11 @@ async def identifier_index(db: AsyncSession, organization_id: uuid.UUID) -> Iden
         entry = (fields or {}).get("owner")
         owner = entry.get("value") if isinstance(entry, Mapping) else None
         out.assets[asset_id] = InventoryIdentity(
-            id=asset_id, name=str(name or ""), owner=str(owner or ""), source=sources.get(asset_id, "")
+            id=asset_id,
+            name=str(name or ""),
+            owner=str(owner or ""),
+            source=sources.get(asset_id, ""),
+            refs=refs.get(asset_id, set()),
         )
     return out
 
