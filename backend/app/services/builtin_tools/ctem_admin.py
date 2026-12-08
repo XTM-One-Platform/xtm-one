@@ -722,7 +722,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
     definitions = [
         ToolDefinition(
             name=PURGE_READ_TOOL,
-            description=("Admin: CTEM purge counts, resync routes, windows, last job."),
+            description=("Admin: CTEM purge counts, resync routes/windows, last job."),
             input_schema={"type": "object", "properties": {}, "required": []},
             source=_SOURCE,
             read_only=True,
@@ -765,7 +765,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ),
         ToolDefinition(
             name=EVALUATE_TOOL,
-            description=("Admin: rerun CTEM gate: signal_id or a page (state, limit<=200, cursor)."),
+            description=("Admin: rerun CTEM gate: signal_id or page (state, limit<=200, cursor)."),
             input_schema={
                 "type": "object",
                 "properties": {
@@ -789,7 +789,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
                     "trigger_path": {"enum": list(TRIGGER_PATHS)},
                     "source_provider": {"type": "string"},
                     "reason_code": {"type": "string"},
-                    "since": {"type": "string", "description": "ISO-8601, on last seen."},
+                    "since": {"type": "string", "description": "ISO-8601 last seen."},
                     "cve": {"type": "string"},
                     "decided_since": {"type": "string"},
                 },
@@ -800,7 +800,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ),
         ToolDefinition(
             name=PASS_OUTCOMES_TOOL,
-            description="Admin: CTEM pass outcomes; since/until: history; inbox: queue.",
+            description="Admin: CTEM pass outcomes; since/until history; inbox queue.",
             input_schema={
                 "type": "object",
                 "properties": {
@@ -817,7 +817,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ),
         ToolDefinition(
             name=RESUME_RESYNC_TOOL,
-            description="Admin: resume cut resync or replay routes; no delete.",
+            description="Admin: resume cut resync/replay routes; no delete.",
             input_schema={
                 "type": "object",
                 "properties": {
@@ -833,7 +833,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ),
         ToolDefinition(
             name=TICKET_PRIORITIES_TOOL,
-            description="Admin: CTEM ticket priorities; priority_map sets them.",
+            description="Admin: CTEM ticket priorities; priority_map sets.",
             input_schema={
                 "type": "object",
                 "properties": {"priority_map": {"type": "object", "description": "{P1|P2|P3: name}"}},
