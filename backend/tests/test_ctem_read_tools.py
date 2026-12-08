@@ -71,7 +71,8 @@ def test_the_ctem_group_serves_the_enriched_case_read_and_the_passes(xtm_one: No
     assert names.count("get_ctem_case") == 1
     assert "list_ctem_attack_surface_passes" in names
     assert "list_ctem_assets" not in names
-    assert not any(n.startswith("repair_ctem_") for n in names)
+    # #4249: the one admin repair function is the only repair_ctem_* name; the former ctem_repair ones stay gone.
+    assert [n for n in names if n.startswith("repair_ctem_")] == ["repair_ctem_signals"]
     get = next(d for d in defs if d.name == "get_ctem_case")
     assert "who opened it" in get.description and get.source == "builtin:ctem"
     assert executor.handler("list_ctem_attack_surface_passes") is not None
