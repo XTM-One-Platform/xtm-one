@@ -691,35 +691,55 @@ def decision_ask(
 
 
 def outcome_note(decision: Decision, options: list[RemediationOption]) -> str:
-    """The case note of the outcome: the option chosen (or the wait) and each option's line.
+    """The case note of the outcome, in markdown for a person (#4361).
 
-    The case history is read by every viewer of the case, whatever their own
-    OpenCRQ access, so the note never carries a cost or an expected loss: the
-    figures stay in the ask and the tool answer of the deciding user.
+    A bold headline (the option chosen by its label, or the wait), the reason on
+    the next line, the chosen option's preconditions, then one bullet per option
+    by its label, never its key. The case history is read by every viewer of the
+    case, whatever their own OpenCRQ access, so the note never carries a cost or
+    an expected loss: the figures stay in the ask and the tool answer of the
+    deciding user.
     """
-    head = (
-        f"Remediation option {decision.chosen}: {decision.case_reason}"
-        if decision.chosen
-        else f"Remediation decision waits: {decision.case_reason}"
-    )
-    lines = [head]
     chosen = next((o for o in options if o.key == decision.chosen), None)
+    if decision.chosen:
+        head = f"{OUTCOME_DECIDED_HEAD} {chosen.label if chosen is not None else decision.chosen}**"
+    else:
+        head = f"{OUTCOME_WAITS_HEAD}**"
+    lines = [head]
+    reason = (decision.case_reason or "").strip().rstrip(".")
+    if reason:
+        lines.append(reason[:1].upper() + reason[1:] + ".")
     if chosen is not None and chosen.preconditions:
         # Written whoever decided (#2947): the ticket and every viewer read what must be done first.
-        lines.append(f"{PRECONDITIONS_NOTE_HEAD} {chosen.key}: {'; '.join(chosen.preconditions)}")
-    lines += [f"{o.key}. {o.label}: {option_effect(o, figures=False)}" for o in options]
+        lines.append(f"{PRECONDITIONS_NOTE_HEAD} {'; '.join(chosen.preconditions)}")
+    lines.append("")
+    lines += [f"- **{o.label}:** {option_effect(o, figures=False)}" for o in options]
     return "\n".join(lines)[:2000]
 
 
-#: The opening words of the outcome note line that names the chosen option's preconditions (#2947);
+#: The opening words of the outcome note of a decided remediation (#4361), and of a waiting one.
+OUTCOME_DECIDED_HEAD = "**Remediation decided:"
+OUTCOME_WAITS_HEAD = "**Remediation decision waits for a person"
+#: The opening words a decided outcome note had before #4361: older notes are read the same way.
+LEGACY_DECIDED_HEAD = "Remediation option "
+#: The SQL LIKE patterns of a decided outcome note, the current form and the older one.
+DECIDED_NOTE_LIKE = (OUTCOME_DECIDED_HEAD + " %", LEGACY_DECIDED_HEAD + "%")
+
+#: The line of the outcome note that names the chosen option's preconditions (#2947, #4361);
 #: :func:`preconditions_of_note` reads it back for the mobilize ticket.
-PRECONDITIONS_NOTE_HEAD = "Before applying option"
+PRECONDITIONS_NOTE_HEAD = "**Before applying:**"
+#: The same line as written before #4361 (``Before applying option <key>: ...``).
+LEGACY_PRECONDITIONS_HEAD = "Before applying option"
 
 
 def preconditions_of_note(text: str | None) -> list[str]:
     """The preconditions an outcome note names for its chosen option (#2947), else empty."""
     for line in (text or "").splitlines():
         if line.startswith(PRECONDITIONS_NOTE_HEAD):
+            rest = line[len(PRECONDITIONS_NOTE_HEAD) :]
+        elif line.startswith(LEGACY_PRECONDITIONS_HEAD):
             _, _, rest = line.partition(": ")
-            return [p.strip() for p in rest.split("; ") if p.strip()]
+        else:
+            continue
+        return [p.strip() for p in rest.split("; ") if p.strip()]
     return []

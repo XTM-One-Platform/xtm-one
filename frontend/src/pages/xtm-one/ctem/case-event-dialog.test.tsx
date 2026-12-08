@@ -79,6 +79,14 @@ describe("CaseEventDialog", () => {
     expect(within(dialog).queryByTestId("ctem-case-event-what")).toBeNull();
   });
 
+  it("renders a note as markdown and never runs its HTML (#4361)", () => {
+    const dialog = open(row(ev({ kind: "note", reason: "**Done**\n- a\n- b\n\n<script>alert(1)</script>" })), "Added a note");
+    const note = within(dialog).getByTestId("ctem-case-event-note");
+    expect(note.querySelector("strong")?.textContent).toBe("Done");
+    expect(note.querySelectorAll("li")).toHaveLength(2);
+    expect(note.querySelector("script")).toBeNull();
+  });
+
   it("never prints an applied change's evidence JSON (UX round 1 on #2076, B2)", () => {
     const evidence = JSON.stringify({ ids: ["ioc-1"], rollback: "Delete the indicator" });
     const dialog = open(row(ev({ kind: "applied_change", from: "Microsoft Defender", to: "ioc_prevention", evidence })), "Applied a change");

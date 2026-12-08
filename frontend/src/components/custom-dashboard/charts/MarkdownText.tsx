@@ -21,12 +21,17 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  */
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import remarkBreaks from "remark-breaks";
 
 import { cn } from "@/lib/utils";
 
 const SAFE_LINK = /^(https?:|mailto:|\/(?!\/)|#)/i;
 
-export default function MarkdownText({ text, className }: { text: string; className?: string }) {
+/**
+ * `breaks` keeps a single line break as a break (a CTEM case note written before
+ * notes were markdown reads as it was typed, #4361).
+ */
+export default function MarkdownText({ text, className, breaks = false, testId }: { text: string; className?: string; breaks?: boolean; testId?: string }) {
   return (
     <div
       className={cn(
@@ -39,9 +44,10 @@ export default function MarkdownText({ text, className }: { text: string; classN
         className,
       )}
       data-markdown=""
+      data-testid={testId}
     >
       <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
+        remarkPlugins={breaks ? [remarkGfm, remarkBreaks] : [remarkGfm]}
         skipHtml
         disallowedElements={["img"]}
         components={{

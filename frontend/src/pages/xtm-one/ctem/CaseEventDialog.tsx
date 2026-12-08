@@ -13,6 +13,7 @@ import type * as React from "react";
 import { Link as RouterLink } from "react-router-dom";
 import type { IconName } from "@filigran/design-system";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import MarkdownText from "@/components/custom-dashboard/charts/MarkdownText";
 import type { CtemCaseEvent, CtemCaseGateRecord, CtemCaseRun } from "@/hooks/api/useCtemCasesApi";
 import { useFormatter } from "@/i18n";
 import { AUDIT_PHASE_LABEL, type AuditRow } from "@/lib/ctem-case-audit";
@@ -141,9 +142,8 @@ export function CaseEventDialog({
                     <CaseIcon name={caseEventIcon("note")} />
                     {t_i18n("Note")}
                   </h4>
-                  <p className="whitespace-pre-wrap" data-testid="ctem-case-event-note">
-                    {note}
-                  </p>
+                  {/* Markdown, no HTML run (#4361): every stored note renders, older plain ones keep their line breaks. */}
+                  <MarkdownText text={note} breaks className="content-base" testId="ctem-case-event-note" />
                 </section>
               )}
 
