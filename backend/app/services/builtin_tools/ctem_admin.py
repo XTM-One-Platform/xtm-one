@@ -43,6 +43,11 @@ an administrator, else nothing is read or changed.
   #3059 also each pass's last run (``ctem_pass_runs``: start, end, duration,
   settings, trigger, state, ``interrupted`` when a restart cut it), the lookup
   retry and new-signal recheck passes included.
+- ``repair_ctem_signals`` (#4249): the one-off attack-surface repairs,
+  ``POST /ctem-signals/attack-surface/repair-rolled-back-case-opened`` (``kind``
+  ``rolled_back_case_opened``, #4204) and ``POST
+  /ctem-signals/attack-surface/repair-new-hosts`` (``new_hosts``, #1498), through
+  the same service functions; ``dry_run`` is true unless the call says false.
 
 XTM One mode only (the group is). Design: ``dev-docs/ctem-signals.md``.
 """
@@ -66,6 +71,7 @@ EVALUATE_TOOL = "evaluate_ctem_signals"
 COUNT_TOOL = "count_ctem_signals"
 PASS_OUTCOMES_TOOL = "get_ctem_pass_outcomes"  # noqa: S105 - a tool name, not a password
 TICKET_PRIORITIES_TOOL = "ctem_ticket_priorities"
+REPAIR_TOOL = "repair_ctem_signals"
 CTEM_ADMIN_TOOL_NAMES: tuple[str, ...] = (
     PURGE_READ_TOOL,
     PURGE_TOOL,
@@ -75,6 +81,7 @@ CTEM_ADMIN_TOOL_NAMES: tuple[str, ...] = (
     PASS_OUTCOMES_TOOL,
     RESUME_RESYNC_TOOL,
     TICKET_PRIORITIES_TOOL,
+    REPAIR_TOOL,
 )
 _SOURCE = "builtin:ctem"
 #: The passes ``run_ctem_pass`` runs: the resync's names, then the words a person uses for them.
@@ -84,6 +91,8 @@ PASSES: tuple[str, ...] = ("attack_surface", "evidence_health", "inventory_stale
 RERAISE = "attack_surface_reraise"
 SEVERITIES: tuple[str, ...] = ("P1", "P2", "P3")
 PASS_ALIASES: dict[str, str] = {"inside_state": "inventory_staleness"}
+#: The repairs ``repair_ctem_signals`` runs (#4249), each the service function of its REST route.
+REPAIR_KINDS: tuple[str, ...] = ("rolled_back_case_opened", "new_hosts")
 NOT_ADMIN = (
     "Refused: this CTEM tool is for an administrator, as its REST route, and the person this "
     "turn acts for is not one. Nothing was read or changed."
@@ -539,6 +548,33 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
             logger.warning("CTEM signal count failed", exc_info=True)
             return "Error: the signals could not be counted right now. Say so; do not guess them."
 
+    async def _repair(kind: str = "", dry_run: Any = True) -> str:
+        """The attack-surface repair routes for an agent (#4249): same functions, dry run unless told."""
+        from app.core.database import async_session
+        from app.services import ctem_attack_surface
+
+        repairs = {
+            "rolled_back_case_opened": ctem_attack_surface.repair_rolled_back_case_opened,
+            "new_hosts": ctem_attack_surface.repair_partial_read_new_hosts,
+        }
+        wanted = str(kind or "").strip()
+        if wanted not in repairs:
+            return f"Refused: kind is one of {', '.join(REPAIR_KINDS)}. Nothing ran."
+        # Only an explicit false applies: a missing, null or unreadable value stays a dry run.
+        dry = dry_run is not False and str(dry_run).strip().lower() != "false"
+        try:
+            async with async_session() as db:
+                _user, org_id, fact = await _admin(db)
+                if fact or org_id is None:
+                    return fact or NOT_ADMIN
+                result = await repairs[wanted](db, org_id, dry_run=dry)
+                # As the route: a dry run writes nothing, the commit keeps an apply visible.
+                await db.commit()
+        except Exception:
+            logger.warning("CTEM repair %s failed", wanted, exc_info=True)
+            return "Error: the repair could not run right now. Say so; do not guess its outcome."
+        return _dump({"kind": wanted, **result})
+
     async def _pass_outcomes() -> str:
         from app.core.database import async_session
 
@@ -565,6 +601,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
     executor.register(PASS_OUTCOMES_TOOL, _pass_outcomes)
     executor.register(RESUME_RESYNC_TOOL, _resume_resync)
     executor.register(TICKET_PRIORITIES_TOOL, _ticket_priorities)
+    executor.register(REPAIR_TOOL, _repair)
     definitions = [
         ToolDefinition(
             name=PURGE_READ_TOOL,
@@ -682,6 +719,19 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
             },
             source=_SOURCE,
         ),
+        ToolDefinition(
+            name=REPAIR_TOOL,
+            description="Admin: CTEM attack-surface one-off repair; dry_run true unless false: discarded, cases, signal ids.",
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "kind": {"type": "string", "enum": list(REPAIR_KINDS)},
+                    "dry_run": {"type": "boolean"},
+                },
+                "required": ["kind"],
+            },
+            source=_SOURCE,
+        ),
     ]
     return definitions, executor
 
@@ -693,6 +743,8 @@ __all__ = [
     "PASS_OUTCOMES_TOOL",
     "PURGE_READ_TOOL",
     "PURGE_TOOL",
+    "REPAIR_KINDS",
+    "REPAIR_TOOL",
     "RERAISE",
     "RESUME_RESYNC_TOOL",
     "RUN_PASS_TOOL",
