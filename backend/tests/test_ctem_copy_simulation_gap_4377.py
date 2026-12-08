@@ -179,6 +179,54 @@ def test_the_sweep_leaves_an_item_that_names_its_case_or_a_run_holds() -> None:
     assert copy_sim._sweepable(_item("sim"))
 
 
+def test_a_sweep_pass_is_complete_only_when_it_read_every_simulation() -> None:
+    assert copy_sim.sweep_complete({"items": 2, "simulations": 2, "cancelled": 1, "unread": 0, "skipped": 0})
+    assert not copy_sim.sweep_complete({"simulations": 2, "unread": 1, "skipped": 0})
+    assert not copy_sim.sweep_complete({"simulations": 200, "unread": 0, "skipped": 3})
+
+
+@pytest.mark.parametrize(("unread", "marked"), [(0, True), (1, False)])
+async def test_the_upgrade_marker_is_written_only_after_a_complete_pass(
+    monkeypatch: pytest.MonkeyPatch, unread: int, marked: bool
+) -> None:
+    calls: list[str] = []
+
+    class _Session:
+        async def __aenter__(self) -> _Session:
+            return self
+
+        async def __aexit__(self, *exc: object) -> None:
+            return None
+
+        async def scalar(self, *args: Any, **kwargs: Any) -> bool:
+            return True
+
+        async def execute(self, *args: Any, **kwargs: Any) -> None:
+            return None
+
+        async def commit(self) -> None:
+            return None
+
+    async def _sweep(db: Any) -> dict[str, int]:
+        return {"items": 1, "simulations": 1, "cancelled": 0, "unread": unread, "skipped": 0}
+
+    async def _not_done() -> bool:
+        return False
+
+    async def _mark() -> None:
+        calls.append("marked")
+
+    import app.core.database as database
+
+    monkeypatch.setattr(database, "async_session", _Session)
+    monkeypatch.setattr(copy_sim, "sweep_copy_gap_items", _sweep)
+    monkeypatch.setattr(copy_sim, "_upgrade_done", _not_done)
+    monkeypatch.setattr(copy_sim, "_mark_upgrade_done", _mark)
+    totals = await copy_sim.run_upgrade_sweep()
+    assert totals["unread"] == unread
+    assert (calls == ["marked"]) is marked
+
+
 def test_the_gap_prefix_is_the_desks() -> None:
     assert copy_sim.GAP_PREFIX == desk.REMEDIATION_PREFIX
 

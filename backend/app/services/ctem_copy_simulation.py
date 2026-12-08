@@ -171,12 +171,14 @@ async def sweep_copy_gap_items(
     """Cancel the open desk gap items of copy simulations of closed cases (#4377). The caller commits.
 
     Idempotent: a cancelled item is no longer open, and an item that already names its case is
-    left to the case's own close. Answers the counts.
+    left to the case's own close. Answers the counts: ``unread`` simulations whose scenario
+    OpenAEV did not give and ``skipped`` ones past :data:`MAX_SWEEP_SIMULATIONS` make the pass
+    incomplete (:func:`sweep_complete`).
     """
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
 
     now = now or datetime.now(UTC)
-    out = {"items": 0, "simulations": 0, "cancelled": 0}
+    out = {"items": 0, "simulations": 0, "cancelled": 0, "unread": 0, "skipped": 0}
     rows = await db.execute(
         select(WorkItem).where(
             WorkItem.correlation_key.startswith(GAP_PREFIX, autoescape=True),
@@ -188,6 +190,7 @@ async def sweep_copy_gap_items(
     if not items:
         return out
     simulations = list(dict.fromkeys(str((i.payload or {})[SIMULATION_LINK_FIELD]).strip() for i in items))
+    out["skipped"] = max(0, len(simulations) - MAX_SWEEP_SIMULATIONS)
     simulations = simulations[:MAX_SWEEP_SIMULATIONS]
     out["simulations"] = len(simulations)
 
@@ -196,6 +199,7 @@ async def sweep_copy_gap_items(
 
     read = reader or _default
     scenarios: dict[str, str | None] = {s: await read(s) for s in simulations}
+    out["unread"] = sum(1 for s in scenarios.values() if not s)
     owners: dict[str, list[tuple[uuid.UUID, str]]] = {}
     for scenario in {s for s in scenarios.values() if s}:
         owners[scenario] = await scenario_owners(db, scenario)
@@ -208,6 +212,15 @@ async def sweep_copy_gap_items(
         out["cancelled"] += 1
     await db.flush()
     return out
+
+
+def sweep_complete(totals: Mapping[str, int]) -> bool:
+    """Whether a sweep pass read every simulation: no scenario unread, none past the cap (pure).
+
+    Only a complete pass records the version marker; an incomplete one (OpenAEV down or slow
+    at boot, more open simulations than the cap) is run again at the next boot.
+    """
+    return not int(totals.get("unread") or 0) and not int(totals.get("skipped") or 0)
 
 
 async def _upgrade_done() -> bool | None:
@@ -236,11 +249,12 @@ async def run_upgrade_sweep() -> dict[str, int]:
 
     One replica at a time (a session advisory lock); a run already recorded for
     :data:`UPGRADE_SWEEP_VERSION` is skipped. The sweep is idempotent, so a marker Redis could
-    not read only costs a scan that cancels nothing.
+    not read only costs a scan that cancels nothing. The marker is written only after a
+    complete pass (:func:`sweep_complete`), so a pass that missed simulations is retried.
     """
     from app.core.database import async_session
 
-    totals: dict[str, int] = {"items": 0, "simulations": 0, "cancelled": 0}
+    totals: dict[str, int] = {"items": 0, "simulations": 0, "cancelled": 0, "unread": 0, "skipped": 0}
     try:
         if await _upgrade_done():
             return totals
@@ -254,7 +268,8 @@ async def run_upgrade_sweep() -> dict[str, int]:
                 async with async_session() as db:
                     totals = await sweep_copy_gap_items(db)
                     await db.commit()
-                await _mark_upgrade_done()
+                if sweep_complete(totals):
+                    await _mark_upgrade_done()
             finally:
                 await lock_db.execute(text("SELECT pg_advisory_unlock(hashtext(:key))"), {"key": _UPGRADE_LOCK_KEY})
         logger.info("CTEM #4377 copy simulation gap sweep at upgrade: %s", totals)

@@ -139,7 +139,8 @@ async def test_the_upgrade_sweep_cancels_the_copies_of_a_closed_case_once() -> N
         async with sessions() as session:
             out = await copy_sim.sweep_copy_gap_items(session, reader=_reader, now=NOW)
             await session.commit()
-        assert out == {"items": 3, "simulations": 3, "cancelled": 1}
+        assert out == {"items": 3, "simulations": 3, "cancelled": 1, "unread": 1, "skipped": 0}
+        assert not copy_sim.sweep_complete(out)
         async with sessions() as session:
             rows = {r.payload["simulation_id"]: r for r in (await session.execute(select(WorkItem))).scalars()}
         swept = rows["exercise-copy-of-resolved"]
