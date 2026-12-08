@@ -33,7 +33,7 @@ from __future__ import annotations
 import logging
 import re
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any, Literal
 
@@ -2433,7 +2433,14 @@ async def filter_options(db: AsyncSession, *, user_id: uuid.UUID, section: str, 
         if section == "assets":
             # #4193: OpenCRQ's taxonomy is the profile's own (lower-case ids).
             taxonomy = taxonomy_options(upper=False)
-            options.options.update({"category": taxonomy["category"], "subcategory": taxonomy["subcategory"]})
+            return replace(
+                options,
+                options={
+                    **options.options,
+                    "category": taxonomy["category"],
+                    "subcategory": taxonomy["subcategory"],
+                },
+            )
         return options
     except Exception as exc:  # the dialog still opens: the filters say why they are empty
         logger.warning("Organization import: %s options unreadable: %s", source, format_exception_message(exc))
