@@ -229,6 +229,22 @@ Re-import is keyed on source and `external_id`: a row this source wrote is updat
 (`manual`, `csv`, `api`) is never overwritten, and a row this source wrote that the read no longer returns
 is reported as gone, kept unless the administrator removes it. A truncated or failed read removes nothing.
 
+### Outbound to OpenCRQ (#4230)
+
+An outbound `assets` sync to `opencrq` (`backend/app/services/organization_context_opencrq_outbound.py`)
+pushes one OpenCRQ supporting asset per merged XTM One asset, keyed in `outbound_ids` on the XTM One asset id
+(a rename updates the same OpenCRQ asset). Mapping: name, category / subcategory (the taxonomy is OpenCRQ's),
+criticality and exposure (`unknown` never sent), owner, URL, tags, group, and `properties` with every identity key
+the merged records hold (hostname, FQDN, cloud resource id, directory device id, hardware UUID, MAC, IP, AI
+endpoint URL). A merged asset whose only source is `opencrq` (the inbound side, #4193) is never pushed back.
+
+Deduplication: the write goes through `supportingAssets.upsertPushedAssets` (OpenCRQ #669), which resolves each
+asset with OpenCRQ's identity matcher and answers the canonical id; a run on an OpenCRQ that does not serve it (or
+its withdrawal `supportingAssets.withdrawPushedAssets`) is refused and writes nothing, never falling back to
+`createSupportingAsset`. Before any create the planner also links a new asset to an existing OpenCRQ asset when a
+strong identity key (hostname / FQDN, cloud resource id, device id, hardware UUID, normalised URL) names exactly
+one of them; a name alone never links. An asset leaving XTM One or the filters withdraws XTM One's observation only.
+
 ### Outbound to OpenCTI (#1982 S3)
 
 An outbound `assets` sync to `opencti` (`backend/app/services/organization_context_opencti_outbound.py`)
