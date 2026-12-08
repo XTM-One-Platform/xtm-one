@@ -15,6 +15,7 @@ query run by hand.
   signal-source webhook right after ``ctem_signal_inbox.accept``) and settled per minute (the signal inbox pass's run
   history), the estimated time to drain and the reason the last pass stopped short.
 - :func:`summary`: the reading ``get_ctem_pass_outcomes`` answers beside the depth.
+- :func:`refresh_oldest_age`: the oldest-age gauge, set on every inbox pass (0 once drained).
 - :func:`note_settled` and :func:`check_baseline`: the Prometheus counters of a pass, and one
   warning per source whose last hour runs past its 7-day hourly median times
   :data:`BASELINE_MULTIPLE` (once per source per episode).
@@ -188,8 +189,7 @@ async def composition(
         for row in rows:
             row["integration_name"] = names.get(str(row["integration_id"]))
     oldest_age = _age_seconds(oldest_at, at)
-    if oldest_age is not None:
-        OLDEST_AGE_GAUGE.set(oldest_age)
+    OLDEST_AGE_GAUGE.set(oldest_age or 0.0)
     return {
         "group_by": dimensions,
         "total": int(total or 0),
@@ -317,6 +317,8 @@ async def summary(depth: int | None) -> dict[str, Any]:
     from app.services import ctem_pass_runs
 
     answer: dict[str, Any] = {"depth": depth}
+    if depth == 0:
+        OLDEST_AGE_GAUGE.set(0.0)
     if not depth:
         # Empty or unreadable: no composition to read, and no rate worth reading without a backlog.
         return answer
@@ -332,6 +334,29 @@ async def summary(depth: int | None) -> dict[str, Any]:
     except Exception:
         logger.debug("CTEM signal inbox rates not read", exc_info=True)
     return answer
+
+
+async def refresh_oldest_age(*, now: datetime | None = None) -> float | None:
+    """Set :data:`OLDEST_AGE_GAUGE` from the live inbox, 0 when it is empty; called on every inbox pass.
+
+    One ``min(created_at)`` read on the intake engine (the column is indexed), so the series follows
+    the backlog between admin reads and drops to 0 once it drains. Answers the age, ``None`` when the
+    database cannot be read (the gauge is then left as it was); never raises.
+    """
+    from sqlalchemy import func, select
+
+    from app.core.database import intake_session
+    from app.models.ctem_signal_inbox import CtemSignalInbox
+
+    try:
+        async with intake_session() as db:
+            oldest_at = (await db.execute(select(func.min(CtemSignalInbox.created_at)))).scalar_one_or_none()
+    except Exception:
+        logger.debug("CTEM signal inbox: oldest age not read", exc_info=True)
+        return None
+    age = _age_seconds(oldest_at, now or datetime.now(UTC)) or 0.0
+    OLDEST_AGE_GAUGE.set(age)
+    return age
 
 
 async def check_baseline(*, now: float | None = None) -> list[dict[str, Any]]:
@@ -437,6 +462,7 @@ __all__ = [
     "note_accepted",
     "note_settled",
     "rates",
+    "refresh_oldest_age",
     "source_key",
     "summary",
 ]

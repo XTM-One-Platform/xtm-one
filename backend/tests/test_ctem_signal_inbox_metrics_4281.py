@@ -401,6 +401,89 @@ async def test_the_inbox_tool_is_admin_only_and_read_only(monkeypatch: pytest.Mo
     assert (await handler(inbox="payload")).startswith("Refused: group_by")
 
 
+class _OldestSession:
+    """An intake session answering one ``min(created_at)``."""
+
+    def __init__(self, oldest: datetime | None) -> None:
+        self.oldest = oldest
+        self.statements: list[Any] = []
+
+    async def execute(self, statement: Any) -> Any:
+        self.statements.append(statement)
+        return SimpleNamespace(scalar_one_or_none=lambda: self.oldest)
+
+    async def __aenter__(self) -> _OldestSession:
+        return self
+
+    async def __aexit__(self, *_exc: Any) -> None:
+        return None
+
+
+def _gauge() -> float:
+    return float(metrics.OLDEST_AGE_GAUGE._value.get())
+
+
+async def test_every_pass_sets_the_oldest_age_gauge_and_zero_once_drained(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.core import database
+
+    backlog = _OldestSession(NOW - timedelta(days=9))
+    monkeypatch.setattr(database, "intake_session", lambda: backlog)
+    assert await metrics.refresh_oldest_age(now=NOW) == 9 * 24 * 3600.0
+    assert _gauge() == 9 * 24 * 3600.0
+    assert "min(ctem_signal_inbox.created_at)" in _sql(backlog.statements[0])
+
+    monkeypatch.setattr(database, "intake_session", lambda: _OldestSession(None))
+    assert await metrics.refresh_oldest_age(now=NOW) == 0.0
+    assert _gauge() == 0.0
+
+
+async def test_an_unreadable_inbox_leaves_the_oldest_age_gauge_as_it_was(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.core import database
+
+    metrics.OLDEST_AGE_GAUGE.set(42.0)
+
+    def _down() -> Any:
+        raise RuntimeError("database down")
+
+    monkeypatch.setattr(database, "intake_session", _down)
+    assert await metrics.refresh_oldest_age(now=NOW) is None
+    assert _gauge() == 42.0
+
+
+async def test_the_summary_of_an_empty_inbox_zeroes_the_oldest_age_gauge() -> None:
+    metrics.OLDEST_AGE_GAUGE.set(777_600.0)
+    await metrics.summary(0)
+    assert _gauge() == 0.0
+
+
+async def test_the_inbox_pass_refreshes_the_oldest_age_gauge(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services import ctem_background_passes, ctem_signal_inbox
+
+    calls: list[str] = []
+
+    async def _track(_name: str, _settings: Any, work: Any) -> dict[str, int]:
+        await work
+        return {"recorded": 0}
+
+    async def _drain(**_k: Any) -> dict[str, int]:
+        return {"recorded": 0}
+
+    async def _refresh(**_k: Any) -> float:
+        calls.append("refresh")
+        return 0.0
+
+    async def _baseline(**_k: Any) -> list[dict[str, Any]]:
+        calls.append("baseline")
+        return []
+
+    monkeypatch.setattr(ctem_pass_runs, "track", _track)
+    monkeypatch.setattr(ctem_signal_inbox, "drain_within", _drain)
+    monkeypatch.setattr(metrics, "refresh_oldest_age", _refresh)
+    monkeypatch.setattr(metrics, "check_baseline", _baseline)
+    await ctem_background_passes._signal_inbox(deadline=0.0)
+    assert calls == ["refresh", "baseline"]
+
+
 def test_recorded_hour_and_day_are_count_dimensions_on_the_creation_time() -> None:
     assert {"recorded_hour", "recorded_day"} <= set(ctem_signals.COUNT_DIMENSIONS)
     for unit in ("hour", "day"):

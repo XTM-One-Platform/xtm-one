@@ -145,10 +145,12 @@ async def _signal_inbox(deadline: float) -> None:
     )
     if any(drained.values()):
         logger.info("CTEM signal inbox drained: %s", drained)
-    # #4281: the pass's counts on the settled counter, and one warning per source past its baseline.
+    # #4281: the pass's counts on the settled counter, the oldest-age gauge (0 once drained), and one
+    # warning per source past its baseline.
     from app.services import ctem_signal_inbox_metrics
 
     ctem_signal_inbox_metrics.note_settled(drained)
+    await ctem_signal_inbox_metrics.refresh_oldest_age()
     await ctem_signal_inbox_metrics.check_baseline()
 
 
