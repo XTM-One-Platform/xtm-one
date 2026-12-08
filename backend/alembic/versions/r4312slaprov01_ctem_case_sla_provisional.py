@@ -11,7 +11,7 @@ Lock-safe recipe: idempotency probe -> terminate_lock_holders ->
 set_lock_timeout -> guarded DDL.
 
 Revision ID: r4312slaprov01
-Revises: r4179decans01
+Revises: r4280inboxdl01
 """
 
 from collections.abc import Sequence
@@ -24,7 +24,7 @@ from app.core.migration_ddl import set_lock_timeout, terminate_lock_holders
 revision: str = "r4312slaprov01"
 # NOT a constant: must always be main's CURRENT head, re-pointed whenever main
 # gains a migration (backend/AGENTS.md > "Database migrations (safety)", rule 1).
-down_revision: str | Sequence[str] | None = "r4179decans01"
+down_revision: str | Sequence[str] | None = "r4280inboxdl01"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
