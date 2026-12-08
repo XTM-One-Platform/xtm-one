@@ -21158,6 +21158,8 @@
   "Affected assets": "Activos afectados",
   "Version source: none yet": "Origen de la versión: ninguno por ahora",
   "Not in the inventory": "No está en el inventario",
+  "Other names": "Otros nombres",
+  "Also named {names}": "También llamado {names}",
   "Product not seen on this asset": "Producto no visto en este activo",
   "Running version": "Versión en uso",
   "Search asset": "Buscar activo",
