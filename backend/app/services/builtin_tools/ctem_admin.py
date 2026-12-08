@@ -50,6 +50,9 @@ an administrator, else nothing is read or changed.
   ``rolled_back_case_opened``, #4204) and ``POST
   /ctem-signals/attack-surface/repair-new-hosts`` (``new_hosts``, #1498), through
   the same service functions; ``dry_run`` is true unless the call says false.
+  Since #4295 also ``case_asset_aliases``: the open cases whose signals name one
+  inventory asset under two names (record name and hostname), counted, and on
+  apply their cached case views retired so they read folded.
 - ``get_ctem_pass_outcomes`` with ``inbox`` (#4281): what waits in the signal
   inbox, read only (``ctem_signal_inbox_metrics``): counts by provider,
   integration, event key, attempts or age bucket with the oldest and newest per
@@ -102,7 +105,13 @@ RERAISE = "attack_surface_reraise"
 SEVERITIES: tuple[str, ...] = ("P1", "P2", "P3")
 PASS_ALIASES: dict[str, str] = {"inside_state": "inventory_staleness"}
 #: The repairs ``repair_ctem_signals`` runs (#4249), each the service function of its REST route.
-REPAIR_KINDS: tuple[str, ...] = ("rolled_back_case_opened", "new_hosts")
+#: #4282: ``split_family_keys`` merges the (CVE, family) signals a range suffix split.
+REPAIR_KINDS: tuple[str, ...] = (
+    "rolled_back_case_opened",
+    "new_hosts",
+    "case_asset_aliases",
+    "split_family_keys",
+)
 NOT_ADMIN = (
     "Refused: this CTEM tool is for an administrator, as its REST route, and the person this "
     "turn acts for is not one. Nothing was read or changed."
@@ -602,11 +611,14 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
     async def _repair(kind: str = "", dry_run: Any = True) -> str:
         """The attack-surface repair routes for an agent (#4249): same functions, dry run unless told."""
         from app.core.database import async_session
-        from app.services import ctem_attack_surface
+        from app.services import ctem_attack_surface, ctem_case_assets, ctem_family_key_repair
 
         repairs = {
             "rolled_back_case_opened": ctem_attack_surface.repair_rolled_back_case_opened,
             "new_hosts": ctem_attack_surface.repair_partial_read_new_hosts,
+            # #4295: open cases naming one inventory asset under two names; apply retires their views.
+            "case_asset_aliases": ctem_case_assets.repair_case_asset_aliases,
+            "split_family_keys": ctem_family_key_repair.repair_split_family_keys,
         }
         wanted = str(kind or "").strip()
         if wanted not in repairs:
@@ -710,7 +722,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
     definitions = [
         ToolDefinition(
             name=PURGE_READ_TOOL,
-            description=("Admin: CTEM purge counts, resync routes, windows, last job."),
+            description=("Admin: CTEM purge counts, resync routes/windows, last job."),
             input_schema={"type": "object", "properties": {}, "required": []},
             source=_SOURCE,
             read_only=True,
@@ -753,7 +765,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ),
         ToolDefinition(
             name=EVALUATE_TOOL,
-            description=("Admin: rerun CTEM gate: signal_id or a page (state, limit<=200, cursor)."),
+            description=("Admin: rerun CTEM gate: signal_id or page (state, limit<=200, cursor)."),
             input_schema={
                 "type": "object",
                 "properties": {
@@ -777,7 +789,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
                     "trigger_path": {"enum": list(TRIGGER_PATHS)},
                     "source_provider": {"type": "string"},
                     "reason_code": {"type": "string"},
-                    "since": {"type": "string", "description": "ISO-8601, on last seen."},
+                    "since": {"type": "string", "description": "ISO-8601 last seen."},
                     "cve": {"type": "string"},
                     "decided_since": {"type": "string"},
                 },
@@ -788,7 +800,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ),
         ToolDefinition(
             name=PASS_OUTCOMES_TOOL,
-            description="Admin: CTEM pass outcomes; since/until: history; inbox: queue.",
+            description="Admin: CTEM pass outcomes; since/until history; inbox queue.",
             input_schema={
                 "type": "object",
                 "properties": {
@@ -805,7 +817,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ),
         ToolDefinition(
             name=RESUME_RESYNC_TOOL,
-            description="Admin: resume cut resync or replay routes; no delete.",
+            description="Admin: resume cut resync/replay routes; no delete.",
             input_schema={
                 "type": "object",
                 "properties": {
@@ -821,7 +833,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ),
         ToolDefinition(
             name=TICKET_PRIORITIES_TOOL,
-            description="Admin: CTEM ticket priorities; priority_map sets them.",
+            description="Admin: CTEM ticket priorities; priority_map sets.",
             input_schema={
                 "type": "object",
                 "properties": {"priority_map": {"type": "object", "description": "{P1|P2|P3: name}"}},
@@ -831,7 +843,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ),
         ToolDefinition(
             name=REPAIR_TOOL,
-            description="Admin: attack-surface repair; dry run unless dry_run false.",
+            description="Admin: repair; dry run by default.",
             input_schema={
                 "type": "object",
                 "properties": {

@@ -194,6 +194,9 @@ class SourceIssue:
     assets_not_in_inventory: tuple[str, ...] = ()
     #: How many more such hosts its decision counted past the recorded cap (#2890).
     assets_not_in_inventory_more: int = 0
+    #: #4295: per name of ``assets`` that is an inventory asset, the other names the source gave that
+    #: same asset (hostname, FQDN, IP), folded away from ``assets``: ``((name, (alias, ...)), ...)``.
+    asset_aliases: tuple[tuple[str, tuple[str, ...]], ...] = ()
     first_seen_at: datetime | None = None
     #: The version the organization profile declares for the matched product (CTEM-11).
     installed_version: str | None = None

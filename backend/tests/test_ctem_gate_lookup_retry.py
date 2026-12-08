@@ -108,7 +108,7 @@ def fake_io(monkeypatch: pytest.MonkeyPatch) -> None:
     async def _links(_db: Any, _org: Any) -> None:
         return None
 
-    async def _scenarios(_db: Any, *, user_id: Any) -> gate.ScenarioIndex:
+    async def _scenarios(_db: Any, *, user_id: Any, **_kw: Any) -> gate.ScenarioIndex:
         return gate.ScenarioIndex()
 
     async def _no_reader(_db: Any) -> None:

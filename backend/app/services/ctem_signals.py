@@ -373,6 +373,32 @@ def _merge_versions(before: dict[str, Any], incoming: dict[str, Any], merged: di
     merged[SOFTWARE_VERSIONS_TOTAL_EVIDENCE] = max(stored_total, len(stored_kept)) + len(added)
 
 
+#: #4282: the evidence keys the scope gate reads: a sighting that changes one of them is decided again.
+GATE_EVIDENCE_KEYS: tuple[str, ...] = (
+    "cvss",
+    "cvss_base_score",
+    "cvss_score",
+    "epss",
+    "epss_score",
+    "kev",
+    "cisa_kev",
+    "cpe",
+    "software",
+    "fixed_version",
+    "fixed_versions",
+    "remediates",
+)
+
+
+def gate_fields_changed(stored: dict[str, Any] | None, incoming: dict[str, Any]) -> bool:
+    """#4282: whether a sighting brings a value of a field the gate reads that differs from the stored one. Pure.
+
+    A key the sighting does not carry changes nothing (a partial update never reads as a change).
+    """
+    before = stored or {}
+    return any(key in incoming and incoming[key] != before.get(key) for key in GATE_EVIDENCE_KEYS)
+
+
 def merge_evidence(stored: dict[str, Any] | None, incoming: dict[str, Any]) -> dict[str, Any]:
     """The evidence a known signal keeps after a new sighting (#2543). Pure.
 
@@ -448,6 +474,11 @@ async def record_signal(
     the stored one (:func:`merge_evidence`, #2543: a sighting without PIR data
     never erases the PIR matches nor downgrades the floor); the first sighting's
     recorder, state, decision and case stay.
+
+    #4282: an OpenCTI ``update`` of an object already recorded is such a sighting, never a
+    new row; the row answered carries ``gate_fields_changed`` (not stored), true when the
+    sighting changed a field the gate reads (:data:`GATE_EVIDENCE_KEYS`), so
+    ``evaluate_after_record`` decides it again. No read beyond the row lock already taken.
     """
     if recorded_via not in INTAKES:
         raise SignalError(f"recorded_via must be one of: {', '.join(INTAKES)}")
@@ -507,6 +538,7 @@ async def record_signal(
         .with_for_update()
     )
     found: Any = None
+    changed = False
     for _attempt in range(2):
         # #2543: the stored evidence is read under a row lock and merged, never replaced.
         stored = (await db.execute(known)).first()
@@ -522,6 +554,7 @@ async def record_signal(
             if found is not None:
                 break
             continue
+        changed = gate_fields_changed(stored[0], clean.evidence)
         statement = insert.on_conflict_do_update(
             constraint="uq_ctem_signals_org_recorder_dedupe",
             set_={
@@ -541,6 +574,8 @@ async def record_signal(
     stored = await db.get(CtemSignal, signal_id, populate_existing=True)
     if stored is None:  # the row was just written in this transaction
         raise RuntimeError(f"CTEM signal {signal_id} not readable after its upsert")
+    # #4282: transient, read by evaluate_after_record; never a column.
+    setattr(stored, "gate_fields_changed", changed and seen != 1)  # noqa: B010
     return stored, seen == 1
 
 

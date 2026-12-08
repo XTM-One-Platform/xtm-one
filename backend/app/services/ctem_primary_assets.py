@@ -384,12 +384,22 @@ _RANGE_BOUND = re.compile(r"(<=|>=|==|!=|<|>|=)\s*(v?\d[0-9a-z.+~:_-]*)")
 
 
 def _name_part(value: str) -> str:
-    """*value* without the version range that closes it: ``hermes-agent`` of ``hermes-agent >= 0.21.6, < 0.23.2``."""
+    """*value* without the version range that closes it: ``hermes-agent`` of ``hermes-agent >= 0.21.6, < 0.23.2``.
+
+    #4282: a range opened inside a bracket (OpenCTI's ``Windows Server 2019 10.0.17763.0 (<10.0.17763.9487)``)
+    is cut at the bracket, never inside it, so no stray ``(`` stays in the name and splits the family.
+    """
     text = str(value or "")
     if text.strip().lower().startswith("cpe:"):
         return text
     match = _RANGE_START.search(text)
-    return text[: match.start()].rstrip(" ,;") if match else text
+    if not match:
+        return text
+    cut = match.start()
+    opened = max(text.rfind("(", 0, cut), text.rfind("[", 0, cut))
+    if opened >= 0 and not any(ch in text[opened:cut] for ch in ")]"):
+        cut = opened
+    return text[:cut].rstrip(" ,;")
 
 
 def _version_core(token: str) -> str:
@@ -825,6 +835,9 @@ class Reacher:
     #: #2711 reopened: label -> the versions its installed rows report, so a hop is verified only when one
     #: of them is the version or in the range the reference names. A label absent here has no version read.
     versions: dict[str, set[str]] = field(default_factory=dict)
+    #: #4282: the full OS builds the device reports (``10.0.17763.9000``: Intune ``osVersion``, an endpoint's
+    #: ``os_build``), so a bare family reference (``Windows``) is compared with the CVE's fix of its release line.
+    os_builds: set[str] = field(default_factory=set)
     #: #2680 / #2685: a code repository record: a bare family reference never reaches it, and its
     #: SBOM dependencies never run a bare generic word (``client``).
     repository: bool = False
@@ -954,10 +967,20 @@ class PrimaryAssetIndex:
         # The specific references first, so a device matched by both reports the specific one.
         ordered = [r for r in software if r not in generic] + [r for r in software if r in generic]
         found: dict[tuple[str, str, str], dict[str, Any]] = {}
+        named_keys = {k for k in (keys or []) if k}
         for reacher, matched in self._matching(ordered, keys, keys_only=keys_only, titles_by_word=titles_by_word):
+            family = bool(matched) and is_family_word(matched)
+            if (
+                family
+                and not named_keys & reacher.keys
+                and family_build_basis(reacher, matched, fixed_version=fixed_version) == BUILD_FIXED
+            ):
+                # #4282: the device reports an OS build at or above the CVE's fix of its line: not affected.
+                continue
             basis = "" if matched in generic else running_version_basis(reacher, matched, fixed_version=fixed_version)
             verified = bool(basis)
-            family_only = bool(matched) and is_family_word(matched)
+            # #4282: a family reference the device's OS build verified below the fix is a running product.
+            family_only = family and not verified
             label = self._label(reacher, matched, titles_by_word=titles_by_word) or matched
             for link, kind, through in reacher.links:
                 key = (link.primary_asset_key, through, link.source)
@@ -1040,6 +1063,7 @@ class PrimaryAssetIndex:
         *,
         keys_only: bool = False,
         titles_by_word: bool = True,
+        fixed_version: str | Sequence[str] | None = None,
     ) -> dict[str, dict[str, int]]:
         """Per primary asset key, how many inventory assets reach it: ``{assets, direct, via_group}``.
 
@@ -1047,10 +1071,17 @@ class PrimaryAssetIndex:
         reached by 10,000 workstations reads 10,000, never the five chains kept (#1979).
         An asset reached only by a bare OS family reference is counted apart, in
         ``family_only``, never in ``assets`` (#2680): it inflates no scope.
+        #4282: with *fixed_version*, a device whose OS build is at or above the fix of its line is not
+        counted, and one below it counts in ``assets`` as :meth:`reach` reports it.
         """
         out: dict[str, dict[str, int]] = {}
         for reacher, matched in self._matching(software, keys, keys_only=keys_only, titles_by_word=titles_by_word):
             family_only = bool(matched) and is_family_word(matched)
+            if family_only and fixed_version and not {k for k in (keys or []) if k} & reacher.keys:
+                build = family_build_basis(reacher, matched, fixed_version=fixed_version)
+                if build == BUILD_FIXED:
+                    continue
+                family_only = build != "below_fix"
             kinds: dict[str, set[str]] = {}
             for link, kind, _through in reacher.links:
                 kinds.setdefault(link.primary_asset_key, set()).add(kind)
@@ -1107,9 +1138,10 @@ def generic_refs(software: list[str]) -> frozenset[str]:
 def runs_versioned(reacher: Reacher, ref: str, *, fixed_version: str | Sequence[str] | None = None) -> bool:
     """Whether *reacher* runs software *ref* from an installed row that reports its version (#2628).
 
-    A bare family reference (``Windows``) is never verified: it names no product to version,
-    nor is a bare generic word (``Client``, #2685). A reference with no version is compared
-    with *fixed_version* (#2747).
+    A bare family reference (``Windows``) names no product to version: it is verified only by
+    the device's reported OS build below the CVE's fix of the same release line (#4282); a bare
+    generic word (``Client``, #2685) never is. A reference with no version is compared with
+    *fixed_version* (#2747).
     """
     return bool(running_version_basis(reacher, ref, fixed_version=fixed_version))
 
@@ -1118,9 +1150,71 @@ def runs_versioned(reacher: Reacher, ref: str, *, fixed_version: str | Sequence[
 _BASIS_RANK = {basis: n for n, basis in enumerate(("exact", "range", "release_named", "below_fix", "unread"))}
 
 
+#: #4282: a full OS build (``10.0.17763.9000``): four dotted numbers, so its revision is known.
+_OS_BUILD = re.compile(r"(?<![\d.])\d+\.\d+\.\d+\.\d+(?![\d.])")
+#: #4282: the fields of an inventory record that carry the OS build (Intune ``osVersion``, an endpoint's build).
+_OS_BUILD_FIELDS: tuple[str, ...] = ("os_version", "os_build")
+#: #4282: what :func:`family_build_basis` answers for a device whose build is at or above the fix of its line.
+BUILD_FIXED = "fixed"
+
+
+def os_builds_of(fields: dict[str, Any]) -> set[str]:
+    """The full OS builds an inventory record reports (#4282), ``set()`` when none is a full build.
+
+    A bare build number (Defender's ``osBuild`` ``17763``) or a release name (``1809``) carries no
+    revision, so it is never compared with a fix such as ``10.0.17763.9487``.
+    """
+    out: set[str] = set()
+    for name in _OS_BUILD_FIELDS:
+        value = fields.get(name)
+        if isinstance(value, dict):
+            value = value.get("value")
+        if value not in (None, ""):
+            out.update(_OS_BUILD.findall(str(value)))
+    return out
+
+
+def _release_line(version: str) -> tuple[str, ...]:
+    """The release line of an OS build: its first three numbers (``10.0.17763`` of ``10.0.17763.9487``)."""
+    return tuple(_release_tokens(version)[:3])
+
+
+def family_build_basis(reacher: Reacher, ref: str, *, fixed_version: str | Sequence[str] | None = None) -> str:
+    """How a bare OS family reference (``Windows``) stands on *reacher*'s reported OS build (#4282).
+
+    Each full build the device reports is compared with the CVE's fix of the same release line
+    (``10.0.17763.9000`` with ``10.0.17763.9487``, never with ``10.0.20348.5870``): ``below_fix``
+    when one is below it, :data:`BUILD_FIXED` when every build on a fixed line is at or above its fix,
+    ``""`` when nothing is known (no build reported, no fix of its line).
+    """
+    from app.services.ctem_fixed_version import compare_versions
+
+    if not ref or not is_family_word(ref) or not reacher.os_builds:
+        return ""
+    fixes = _fix_list(fixed_version)
+    compared = False
+    for build in sorted(reacher.os_builds):
+        line = _release_line(build)
+        same = [f for f in fixes if len(line) == 3 and _release_line(f) == line]
+        for fix in same:
+            cmp = compare_versions(build, fix)
+            if cmp is None:
+                continue
+            if cmp < 0:
+                return "below_fix"
+            compared = True
+    return BUILD_FIXED if compared else ""
+
+
 def running_version_basis(reacher: Reacher, ref: str, *, fixed_version: str | Sequence[str] | None = None) -> str:
-    """How :func:`runs_versioned` verified *ref* on *reacher* (:data:`VERSION_BASES`), ``""`` when it did not (#3162)."""
-    if not ref or is_family_word(ref) or is_generic_word(ref):
+    """How :func:`runs_versioned` verified *ref* on *reacher* (:data:`VERSION_BASES`), ``""`` when it did not (#3162).
+
+    #4282: a bare OS family reference is verified only by the device's OS build below the fix of its line.
+    """
+    if ref and is_family_word(ref):
+        basis = family_build_basis(reacher, ref, fixed_version=fixed_version)
+        return basis if basis == "below_fix" else ""
+    if not ref or is_generic_word(ref):
         return ""
     bases = [
         basis
@@ -1401,6 +1495,7 @@ async def load_index(
             holder.repository = True
         elif not holder.os_family:
             holder.os_family = str((fields or {}).get("os_family") or "").strip()
+        holder.os_builds |= os_builds_of(dict(fields or {}))
         for item, kind, through in record_links.get(record_id, []):
             entry = (item, kind, through or str(name))
             if entry not in holder.links:

@@ -66,7 +66,8 @@ class _Db:
 
     async def execute(self, _query: object) -> SimpleNamespace:
         # A close reads the case's open items and timers (#2494): none in this fake session.
-        return SimpleNamespace(scalars=lambda: [])
+        # No decision a person cancelled or answered (#4312): first() reads none.
+        return SimpleNamespace(scalars=lambda: [], first=lambda: None)
 
 
 @pytest.fixture

@@ -20,7 +20,12 @@ records them with their provenance:
   gate card, so a hostname match is shown as inferred;
 - :func:`enrich_source_ids`: the module ids of rows stored before #2448;
 - :func:`resolve_named_rows`: the inventory id and module ids of the rows the
-  issues name (#2492), resolved at read time.
+  issues name (#2492), resolved at read time;
+- :func:`inventory_names`, :func:`fold_names` and :func:`fold_issue` (#4295): the
+  names an issue gives one host (its record name, its hostname, its FQDN) folded
+  to that inventory asset, once, with the other names as ``asset_aliases``;
+- :func:`repair_case_asset_aliases`: how many open cases named one inventory
+  asset under two names (dry run), and the cached views retired (apply).
 
 A row's ``asset_id`` is the CTEM inventory id (``organization_assets.id``,
 ``id_space`` ``inventory``), never a module id: the module ids are its
@@ -284,6 +289,10 @@ def merged_assets(issues: Iterable[Mapping[str, Any]], attached: Iterable[Mappin
             if asset_key(name) and asset_key(name) not in seen:
                 seen.add(asset_key(name))
                 out.append({"name": str(name).strip(), "provenance": provenance})
+            # #4295: the other names the issue gives this inventory asset, on its one row.
+            row = next((r for r in out if asset_key(r["name"]) == asset_key(name)), None)
+            if row is not None:
+                add_aliases(row, _aliases_of(issue, str(name)))
     for asset in attached:
         if asset_key(asset.get("name")) not in seen:
             seen.add(asset_key(asset.get("name")))
@@ -291,9 +300,228 @@ def merged_assets(issues: Iterable[Mapping[str, Any]], attached: Iterable[Mappin
     return out
 
 
+def _aliases_of(issue: Mapping[str, Any], name: str) -> list[str]:
+    """The other names *issue* gives the inventory asset it names *name* (#4295, pure)."""
+    found = issue.get("asset_aliases") if isinstance(issue.get("asset_aliases"), Mapping) else {}
+    return [str(a) for a in found.get(name) or () if asset_key(a)]
+
+
+def add_aliases(row: dict[str, Any], aliases: Iterable[str]) -> None:
+    """Add *aliases* to the row's ``aliases``, each once and never its own name (#4295, pure)."""
+    kept = row.get("aliases") or []
+    keys = {asset_key(row.get("name")), *(asset_key(a) for a in kept)}
+    for alias in aliases:
+        if asset_key(alias) and asset_key(alias) not in keys:
+            keys.add(asset_key(alias))
+            kept.append(str(alias).strip())
+    if kept:
+        row["aliases"] = kept
+
+
+async def inventory_names(
+    db: AsyncSession, organization_id: uuid.UUID | None, names: Iterable[str]
+) -> dict[str, tuple[str, str]]:
+    """Per name as given, ``(inventory id, inventory name)`` of the one asset the inventory matcher answers (#4295).
+
+    The matcher of ``lookup_assets`` (exact FQDN, name, hostname, IP, MAC): a name it answers ambiguous
+    or not at all is left out, never guessed. Up to ``MAX_LOOKUP_KEYS`` names are looked up as asked;
+    more read the inventory's identifier index once. ``{}`` when the store cannot be read.
+    """
+    from app.services import organization_asset_store as store
+
+    wanted = list(dict.fromkeys(str(n).strip() for n in names if str(n or "").strip()))
+    if not wanted or organization_id is None:
+        return {}
+    out: dict[str, tuple[str, str]] = {}
+    try:
+        async with db.begin_nested():
+            if len(wanted) <= store.MAX_LOOKUP_KEYS:
+                for value, hit in (await store.find_assets_by_identifier(db, organization_id, wanted)).items():
+                    if hit.get("id") and not hit.get("ambiguous"):
+                        out[value] = (str(hit["id"]), str(hit.get("name") or value))
+            else:
+                index = await store.identifier_index(db, organization_id)
+                for value in wanted:
+                    _kind, assets = index.match(value)
+                    if len(assets) == 1:
+                        out[value] = (str(assets[0].id), assets[0].name or value)
+    except Exception:  # a read is served unfolded whatever the inventory answers
+        logger.info("CTEM case asset identities unavailable", exc_info=True)
+        return {}
+    return out
+
+
+def fold_names(
+    names: Iterable[str], resolved: Mapping[str, tuple[str, str]]
+) -> tuple[list[str], dict[str, list[str]]]:
+    """*names* with one entry per inventory asset, and the other names of each (#4295, pure).
+
+    A name *resolved* maps to an inventory asset is replaced by that asset's name, the first time
+    the asset is met; its other names become its aliases. A name that resolves to nothing stays
+    its own entry, folded by :func:`asset_key` only: never merged on a guess.
+    """
+    out: list[str] = []
+    # Each entry's folded name, and the inventory id it stands for ("" for a name no asset answers).
+    owner: dict[str, str] = {}
+    by_id: dict[str, str] = {}
+    aliases: dict[str, list[str]] = {}
+    for raw in names:
+        name = str(raw or "").strip()
+        if not asset_key(name):
+            continue
+        hit = resolved.get(name)
+        if hit is None:
+            if asset_key(name) not in owner:
+                owner[asset_key(name)] = ""
+                out.append(name)
+            continue
+        asset_id, canonical = hit
+        if asset_id not in by_id:
+            # Two assets of one name stay two entries: the second keeps the name the issue gave it.
+            taken = owner.get(asset_key(canonical))
+            if taken is not None and taken != asset_id:
+                canonical = name if owner.get(asset_key(name)) in (None, asset_id) else f"{name} ({asset_id[:8]})"
+            by_id[asset_id] = canonical
+            if asset_key(canonical) not in owner:
+                owner[asset_key(canonical)] = asset_id
+                out.append(canonical)
+        canonical = by_id[asset_id]
+        if asset_key(name) != asset_key(canonical):
+            kept = aliases.setdefault(canonical, [])
+            if all(asset_key(a) != asset_key(name) for a in kept):
+                kept.append(name)
+    return out, aliases
+
+
+def fold_issue(issue: Any, resolved: Mapping[str, tuple[str, str]]) -> Any:
+    """*issue* (a ``SourceIssue``) with its ``assets`` folded by inventory identity (#4295, pure).
+
+    A host its evidence recorded as not in the inventory that the inventory now answers joins the
+    assets (as that asset, or as one of its aliases) and leaves ``assets_not_in_inventory``, so one
+    host is never an inventory asset and "not in the inventory" at once.
+    """
+    from dataclasses import replace
+
+    unmatched = tuple(getattr(issue, "assets_not_in_inventory", ()) or ())
+    now_known = [n for n in unmatched if str(n or "").strip() in resolved]
+    names, aliases = fold_names([*issue.assets, *now_known], resolved)
+    if not now_known and not aliases and list(issue.assets) == names:
+        return issue
+    changes: dict[str, Any] = {
+        "assets": tuple(names),
+        "asset_aliases": tuple((k, tuple(v)) for k, v in aliases.items()),
+    }
+    if now_known:
+        changes["assets_not_in_inventory"] = tuple(n for n in unmatched if str(n or "").strip() not in resolved)
+    return replace(issue, **changes)
+
+
+async def fold_issues(db: AsyncSession, organization_id: uuid.UUID | None, issues: dict[str, Any]) -> int:
+    """Fold the assets of every issue of *issues* (member id to ``SourceIssue``) in place, one lookup (#4295).
+
+    Answers how many issues changed. Never fails a view build: an unreadable inventory folds nothing.
+    """
+    names = {
+        a
+        for issue in issues.values()
+        for a in (*issue.assets, *(getattr(issue, "assets_not_in_inventory", ()) or ()))
+    }
+    resolved = await inventory_names(db, organization_id, names) if names else {}
+    changed = 0
+    for member_id, issue in list(issues.items()):
+        folded = fold_issue(issue, resolved) if resolved else issue
+        if folded is not issue:
+            issues[member_id] = folded
+            changed += 1
+    return changed
+
+
+#: The case ids a repair answer names, at most.
+_REPAIR_IDS = 50
+
+
+async def repair_case_asset_aliases(
+    db: AsyncSession, organization_id: uuid.UUID, *, dry_run: bool = True
+) -> dict[str, Any]:
+    """The open cases whose signals name one inventory asset under two names, and their views retired (#4295).
+
+    No case stores its assets: a case read builds them from its members (#2635), and since #4295
+    folds them by inventory identity. The dry run counts the open cases whose signal members name
+    an inventory asset under more than one name (``cases_changed``) and the duplicate names merged
+    (``assets_merged``); the apply retires every cached view of their verticals, so the next read
+    of each builds folded. Product members (OpenCTI, OpenAEV) are read with a viewer's own
+    credentials and are not counted here; they fold the same way at the next view build.
+    """
+    from sqlalchemy import String, cast
+
+    from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseIssue
+    from app.models.ctem_signal import CtemSignal
+    from app.services.ctem_primary_assets import decision_assets
+
+    rows = (
+        await db.execute(
+            select(CtemCase.id, CtemCase.vertical, CtemSignal.subject_kind, CtemSignal.subject_ref, CtemSignal.decision)
+            .join(CtemCaseIssue, CtemCaseIssue.case_id == CtemCase.id)
+            .join(
+                CtemSignal,
+                (CtemCaseIssue.source == "signal") & (CtemCaseIssue.external_id == cast(CtemSignal.id, String)),
+            )
+            .where(
+                CtemCase.organization_id == organization_id,
+                CtemCase.state.in_(OPEN_STATES),
+                CtemCaseIssue.open.is_(True),
+            )
+        )
+    ).all()
+    names_by_case: dict[str, list[str]] = {}
+    verticals: dict[str, str] = {}
+    for case_id, vertical, kind, ref, decision in rows:
+        names = [*((ref,) if kind == "asset" and ref else ()), *decision_assets(decision or {})]
+        names_by_case.setdefault(str(case_id), []).extend(names)
+        verticals[str(case_id)] = str(vertical or "cyber")
+    resolved = await inventory_names(db, organization_id, {n for names in names_by_case.values() for n in names})
+    changed: list[str] = []
+    merged = 0
+    for case_id, names in names_by_case.items():
+        folded, _aliases = fold_names(names, resolved)
+        distinct = len({asset_key(n) for n in names if asset_key(n)})
+        if distinct > len(folded):
+            changed.append(case_id)
+            merged += distinct - len(folded)
+    answer: dict[str, Any] = {
+        "dry_run": dry_run,
+        "open_cases_read": len(names_by_case),
+        "cases_changed": len(changed),
+        "assets_merged": merged,
+        "case_ids": sorted(changed)[:_REPAIR_IDS],
+        "members": "signal members only; product members fold at the next view build",
+    }
+    if not dry_run and changed:
+        from app.services.ctem_cases_view import forget_all_views
+
+        retired = sorted({verticals[c] for c in changed})
+        for vertical in retired:
+            await forget_all_views(vertical)
+        answer["views_retired"] = retired
+    return answer
+
+
+def _alias_names(found: Any) -> list[str]:
+    """Every alias of an issue's ``asset_aliases``, a mapping or a list of [name, aliases] pairs (pure)."""
+    if isinstance(found, Mapping):
+        groups: Iterable[Any] = found.values()
+    elif isinstance(found, (list, tuple)):
+        groups = (pair[1] for pair in found if isinstance(pair, (list, tuple)) and len(pair) == 2)
+    else:
+        return []
+    return [str(a) for group in groups if isinstance(group, (list, tuple)) for a in group]
+
+
 def _not_in_inventory_all(issues: Iterable[Mapping[str, Any]]) -> list[str]:
     visible = [i for i in issues if not i.get("restricted")]
     matched = {asset_key(n) for i in visible for n in i.get("assets") or ()}
+    # An alias of a matched asset is that asset (#4295): never listed as not in the inventory.
+    matched |= {asset_key(a) for i in visible for a in _alias_names(i.get("asset_aliases"))}
     out: dict[str, str] = {}
     for issue in visible:
         for name in issue.get("assets_not_in_inventory") or ():

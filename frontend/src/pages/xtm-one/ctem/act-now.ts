@@ -346,20 +346,24 @@ export function caseScopes(
 /**
  * The open cases of the loop, ranked as the loop ranks them: severity (P1,
  * P2, P3), then scope criticality (critical first, unknown last), then the
- * nearest SLA. A case with no loop severity is left to the cases board.
+ * nearest SLA. A case with no loop severity is left to the cases board. An
+ * unproven case's SLA is indicative (#4312): it sorts as a case with no SLA.
  */
-export function actNowCases<T extends { id: string; state: string; severity?: string | null; sla_due_at?: string | null }>(
+export function actNowCases<
+  T extends { id: string; state: string; severity?: string | null; sla_due_at?: string | null; sla_provisional?: boolean },
+>(
   cases: readonly T[],
   scopes: ReadonlyMap<string, CaseScope> = new Map(),
 ): T[] {
   const crit = (c: T) => CRITICALITY_RANK[scopes.get(c.id)?.criticality ?? ""] ?? 9;
+  const sla = (c: T) => (c.sla_provisional ? null : c.sla_due_at) ?? "\uffff";
   return cases
     .filter((c) => c.severity && c.severity in SEVERITY_RANK && isOpenCaseState(c.state))
     .sort(
       (a, b) =>
         SEVERITY_RANK[a.severity as string] - SEVERITY_RANK[b.severity as string] ||
         crit(a) - crit(b) ||
-        (a.sla_due_at ?? "\uffff").localeCompare(b.sla_due_at ?? "\uffff"),
+        sla(a).localeCompare(sla(b)),
     )
     .slice(0, ACT_NOW_CASE_MAX);
 }

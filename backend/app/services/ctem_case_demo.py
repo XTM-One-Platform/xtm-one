@@ -81,6 +81,7 @@ COPIED_COLUMNS: tuple[str, ...] = (
     "severity",
     "sla_due_at",
     "sla_breached_at",
+    "sla_provisional",
     "tickets",
     "validations",
     "validation_plan",

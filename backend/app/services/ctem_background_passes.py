@@ -48,6 +48,8 @@ LOOP_SECONDS = 60.0
 PASS_BUDGET_SECONDS = 20.0
 #: Past its budget, how long a pass is given to commit before it is cancelled.
 PASS_GRACE_SECONDS = 10.0
+#: #4293 reopen: past its budget, when the lookup retry stops itself (inside the grace), keeping what it committed.
+LOOKUP_RETRY_STOP_SECONDS = PASS_GRACE_SECONDS / 2
 #: The Redis lock that keeps the passes to one replica at a time.
 LOCK_KEY = "ctem:background-passes:lock"
 #: The lock's lifetime: longer than a whole cycle of cancelled passes, so it never expires under a live holder.
@@ -124,8 +126,21 @@ async def _lookup_retry(deadline: float) -> None:
         return
 
     async def _work() -> dict[str, int]:
+        progress = ctem_scope_gate_store.LookupRetryProgress()
         async with async_session() as db:
-            retried = await ctem_scope_gate_store.recheck_lookup_failed(db, deadline=deadline)
+            # #4293 reopen: the pass stops itself LOOKUP_RETRY_STOP_SECONDS past its budget, inside the
+            # grace: what was committed is kept and counted, the rest deferred, never a cancellation.
+            left = max(0.0, deadline + LOOKUP_RETRY_STOP_SECONDS - time.monotonic())
+            try:
+                retried = await asyncio.wait_for(
+                    ctem_scope_gate_store.recheck_lookup_failed(db, deadline=deadline, progress=progress),
+                    timeout=left,
+                )
+            except TimeoutError:
+                # The chunk under way rolls back with the session; the chunks committed stay.
+                stopped = progress.outcome()
+                logger.warning("CTEM lookup retry stopped at its limit: %s", stopped)
+                return {**stopped, "stopped": 1}
             await db.commit()
             return retried
 
@@ -195,7 +210,6 @@ async def _case_sweep(deadline: float) -> None:
     """
     from app.core.database import async_session
     from app.services import ctem_case_loop, ctem_cases_store, ctem_decision_groups, ctem_scope_gate_store
-    from app.services.coordination_retention import effective_coordination_retention
     from app.services.ctem_case_routing import catch_up
 
     # #2528: no recheck and no case sweep while a purge of every signal runs.
@@ -207,11 +221,10 @@ async def _case_sweep(deadline: float) -> None:
         caught_up = await catch_up(deadline=deadline)
         async with async_session() as db:
             if time.monotonic() < deadline:
-                # #2726: only the unmatched signals seen within their retention window.
-                unmatched_days = (await effective_coordination_retention()).get("ctem_signal_unmatched_days", 0)
+                # #4282: every parked signal, whatever its age (no retention window bounds it any more).
                 # #4084: the recheck has its share of the budget only, never the sweep's.
                 rechecked = await ctem_scope_gate_store.recheck_parked(
-                    db, seen_within_days=unmatched_days, deadline=recheck_deadline(deadline)
+                    db, seen_within_days=0, deadline=recheck_deadline(deadline)
                 )
                 await db.commit()
                 if rechecked:

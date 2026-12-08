@@ -40,7 +40,7 @@ No finding means healthy: stop there. Send nothing, write nothing.
 | `decision_recipient_inactive` | remind | a decision waits for a recipient that never signed in, not in 7 days (`work_item_recipient_inactive_days`), the seed account, or a group none of whose members signed in. Recommend naming an active person or group with `recipient` |
 | `wait_cycle` | owner | blocked items wait on each other (blocked_on, or a pull request a review item gates) |
 | `blocked_chain_stalled` | owner | a chain of blocked items, all quiet 2 hours, none held by a live run, not waiting on a person's open decision. A chain that ends on a readable, unanswered decision before its due date is no finding: the report lists it under `waiting_on_people` with its recipient and age; never advise cancelling it |
-| `oversize_state` | owner | a shared-state entry is over the size limit |
+| `oversize_state` | owner | a shared-state entry is over the size limit (an archive key: over the hard limit only) |
 | `handover_not_allowed` | owner | a handover from an agent outside the fleet points at a member the fleet does not expose; the summary names each source with its home fleet. Recommend re-pointing the handover at the orchestrator; exposing the target opens it to every other fleet |
 | `cost_spike` | owner | a member used over 3 times its daily tokens |
 | `case_deliveries_dropped` | owner | a case automation's queue was full and case openings were dropped (evidence `assignment_id:dropped`); the platform asks those cases again within minutes, so nothing is replayed by hand. Raise the automation's concurrency or batch size when the bursts repeat |

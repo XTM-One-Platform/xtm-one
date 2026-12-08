@@ -3038,6 +3038,20 @@ CTEM_EXPOSURE_SOURCE_RULE = (
     "when an active scan of the same window is inconclusive or negative (host down, port closed): "
     "the note says the active scan disagrees and the exposure is unproven."
 )
+#: One execution fault, one decision (#4334): a result whose injects did not run proves nothing and is
+#: never a plain re-run candidate; the platform parks the re-run gate behind the Detection validation
+#: desk's execution-failure item (services/ctem_execution_failure_link.py).
+CTEM_EXECUTION_FAILURE_RULE = (
+    "A result whose injects ended ERROR or TIMEOUT did not execute: record it with "
+    "record_ctem_case_validation result pending and conclusive false, its note naming each inject, its "
+    "injector and status (not executed, inconclusive), never passed, not_exposed or failed from those "
+    "injects. File the re-run gate `ctem:validation:` followed by the case id as usual: while an "
+    "execution-failure item (`openaev:detection-desk:execution-failure:` followed by the injector id) "
+    "names the case, the platform parks the gate behind it with no card of its own, so the person "
+    "answers the injector fault first, and gives it back when the fault is answered fixed or accept. "
+    "Its context names the injector fault and that a re-run before the fix fails the same way. A gate "
+    "whose payload names excluded_injectors re-runs without the injects of those injectors."
+)
 
 CTEM_F1_SWEEP_COUNTERS_RULE = (
     f"Then, as the only writer of threats_reviewed, threats_relevant and last_refresh in "
@@ -3187,6 +3201,8 @@ CTEM_F2_ASSIGNMENTS: list[dict] = [
             "the case loop, which writes it with record_ctem_case_validation (kind retest): a negative "
             "validation is inconclusive unless it proves the fixed version (conclusive true), so "
             "the case stays open; failed reopens it. " + CTEM_EXPOSURE_SOURCE_RULE + " "
+            + CTEM_EXECUTION_FAILURE_RULE
+            + " "
             "Never wait for the result in this run. When the "
             "result is written, record the OpenCRQ expected-loss delta in a case note, "
             + CTEM_F2_RETEST_COUNTERS_RULE
@@ -3461,14 +3477,14 @@ def _case_assignment(common: dict[str, Any], *, fleet_key: str, owner_filter: di
             + " "
             + CTEM_EXPOSURE_PROOF_RULE
             + " "
-            "On ctem_case.sla_breached: add a note to that work item "
-            "and to the case naming the breach and the next step, raise its priority, and file one "
-            "needs_human decision keyed `ctem:remediation:` followed by the case id (unless one is "
-            "already open for the case) with the options left (act now, defer with a new date, "
-            "accept the risk), the effect of each and your recommendation. "
+            "On ctem_case.sla_breached: the SLA is indicative, never a decision trigger. Add one note to "
+            "that work item and to the case naming the breach and the next step, and nothing else: no "
+            "decision filed, replaced or filed again, no priority change. A remediation decision a person "
+            "cancelled or answered holds until the case's facts change (a new validation result, signal or "
+            "member, a reopen); ctem_case.stalled never files it again either. "
             "Two answered decisions of one case that contradict (for example mobilize upgrade_only "
-            "and remediation defer_to_patch_cycle) are settled the same way: one decision with that "
-            "key naming both answers, never a note alone. "
+            "and remediation defer_to_patch_cycle) are settled with one needs_human decision keyed "
+            "`ctem:remediation:` followed by the case id naming both answers, never a note alone. "
             "Each phase (scoping, validation, mobilization) ends on one case note written with "
             "update_ctem_case, `Verdict PHASE: proven affected | proven not affected | unproven`, "
             "then its evidence in one line; the newest verdict of a phase is the one that holds. "
@@ -3477,6 +3493,8 @@ def _case_assignment(common: dict[str, Any], *, fleet_key: str, owner_filter: di
             "on the case with record_ctem_case_validation (passed, not_exposed or failed; conclusive "
             "false when what ran does not prove the exposure gone, as you read it) and "
             "move the case's work item to its next step. " + CTEM_EXPOSURE_SOURCE_RULE + " "
+            + CTEM_EXECUTION_FAILURE_RULE
+            + " "
             "On ctem_case.retest_requested (its ticket reached done): add a note to that work "
             f"item and file one work item keyed `{fleet_key}:retest:` followed by the case_id, owned by "
             "you, unless one is already open; never run the re-test in this run: the 'Re-test due' "
@@ -3536,6 +3554,9 @@ def _gate_answered_assignment(common: dict[str, Any], *, fleet_key: str) -> dict
             "the sample option or assets the person named launches the sample (launch with those "
             "asset_ids, a copy of the scenario, the original unchanged). An approval that covers specific "
             "checks launches with inject_ids set to exactly those injects, never the whole scenario; "
+            "a validation gate whose payload names excluded_injectors (an execution failure accepted, "
+            "#4334) launches with inject_ids set to the scenario's injects minus those of the excluded "
+            "injectors, and says so on the case; "
             "an inject refused for its platform is reported on the case, never retargeted. Write the "
             "scope, the assets, the injects the copy runs and "
             "the scenario launched on the case with update_ctem_case note, and scope and asset_count on "
@@ -3862,6 +3883,8 @@ CTEM_F1_ASSIGNMENTS: list[dict] = [
             "arrives as ctem_case.validation_finished on the case loop, which writes it with "
             "record_ctem_case_validation (kind retest; conclusive false when the result does not prove "
             "the exposure gone, as you read it), failed reopens it. " + CTEM_EXPOSURE_SOURCE_RULE + " "
+            + CTEM_EXECUTION_FAILURE_RULE
+            + " "
             "Never wait for the result in this run. "
             "When the result is written, ask the Risk Quantifier for the loss after, note the delta on the "
             "case, " + CTEM_F1_RETEST_COUNTERS_RULE + " and complete the re-test item."

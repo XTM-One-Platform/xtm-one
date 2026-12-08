@@ -103,6 +103,31 @@ describe("CaseAttentionNow (#1176)", () => {
     expect(screen.getByTestId("ctem-case-attention-why").textContent).toContain(text);
   });
 
+  // #4312: an unproven case's SLA is indicative: its due date, no countdown, no escalated mark, never overdue.
+  it("shows an unproven case's SLA as an indicative date, with no countdown and no escalation", () => {
+    const c = kase({ sla_due_at: "2026-11-21T11:00:00Z", sla_breached_at: "2026-11-21T11:05:00Z", sla_provisional: true, severity: "P1" });
+    renderWithProviders(
+      <MemoryRouter>
+        <CaseLoopLine c={c} now={NOW} />
+        <CaseAttentionNow c={c} now={NOW} onChanged={() => undefined} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByTestId("ctem-case-sla-indicative").textContent).toMatch(/^Indicative SLA: /);
+    expect(screen.queryByTestId("ctem-case-sla")).toBeNull();
+    expect(screen.queryByTestId("ctem-case-escalated")).toBeNull();
+    expect(screen.getByTestId("ctem-case-attention-why").textContent).not.toContain("past the SLA");
+  });
+
+  // #4312, UX r1 B2: one date per meaning; the Due date fact is the why line's date (the case due date), not the indicative SLA.
+  it("shows the case due date, not the indicative SLA, as the Due date of an unproven case", () => {
+    const due = "2026-11-25T11:00:00Z";
+    const { unmount } = render(kase({ due_at: due, sla_due_at: null }));
+    const expected = screen.getByTestId("ctem-case-due").textContent;
+    unmount();
+    render(kase({ due_at: due, sla_due_at: "2026-11-21T11:00:00Z", sla_provisional: true, severity: "P1" }));
+    expect(screen.getByTestId("ctem-case-due").textContent).toBe(expected);
+  });
+
   it("shows the dates alone on a resolved case: nothing to act on", () => {
     render(kase({ state: "resolved" }));
     expect(screen.queryByTestId("ctem-case-attention-why")).toBeNull();

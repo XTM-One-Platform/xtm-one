@@ -1,14 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""#2581 and #2726 on PostgreSQL: the retention of gate-discarded, watchlist and unmatched signals.
+"""#2581, #2726 and #4282 on PostgreSQL: the retention of gate-discarded and watchlist signals.
 
 A discarded signal past its window goes, one inside it stays; a signal a person
 dismissed and a signal in a case stay whatever their age; a watchlist signal past
-its window goes; an unmatched (``to_validate``) signal past its window goes, one
-inside it, one dismissed and one in a case stay (#2726); a 0 window turns its rule
-off; the deletes run in batches and the pass writes one audit row with the counts
-per state. A profile change decides again only the unmatched signals seen within
-the window, and a deleted unmatched signal seen again is a first sighting.
+its window goes; a parked (``to_validate``) signal is never deleted, whatever its age
+and the unmatched window (#4282: no event lost); a 0 window turns its rule off; the
+deletes run in batches and the pass writes one audit row with the counts per state.
+A profile change decides again every parked signal, whatever its age.
 """
 
 from __future__ import annotations
@@ -109,7 +108,7 @@ async def test_each_rule_deletes_what_it_names_and_keeps_the_rest() -> None:
         async with sessions() as session:
             await _world(session)
         deleted, more = await retention.purge_expired_signals(WINDOWS, now=NOW, sessions=sessions)
-        assert deleted == {"discarded": 2, "watchlist": 1, "to_validate": 1} and more is False
+        assert deleted == {"discarded": 2, "watchlist": 1} and more is False
         assert await _left(sessions) == {
             "discarded-29",
             "dismissed-365",
@@ -117,6 +116,7 @@ async def test_each_rule_deletes_what_it_names_and_keeps_the_rest() -> None:
             "named-case",
             "confirmed-400",
             "member",
+            "unmatched-31",
             "unmatched-29",
             "unmatched-dismissed",
             "unmatched-named-case",
@@ -133,7 +133,7 @@ async def test_a_0_window_turns_its_rule_off() -> None:
             now=NOW,
             sessions=sessions,
         )
-        assert deleted == {"discarded": 0, "watchlist": 1, "to_validate": 0}
+        assert deleted == {"discarded": 0, "watchlist": 1}
         assert {"discarded-31", "discarded-no-decision", "unmatched-31"} <= await _left(sessions)
 
 
@@ -144,9 +144,9 @@ async def test_the_deletes_run_in_batches_and_report_more_at_the_cap() -> None:
         deleted, more = await retention.purge_expired_signals(
             WINDOWS, now=NOW, sessions=sessions, batch=1, max_batches=1
         )
-        assert deleted == {"discarded": 1, "watchlist": 1, "to_validate": 1} and more is True
+        assert deleted == {"discarded": 1, "watchlist": 1} and more is True
         deleted, more = await retention.purge_expired_signals(WINDOWS, now=NOW, sessions=sessions, batch=1)
-        assert deleted == {"discarded": 1, "watchlist": 0, "to_validate": 0} and more is False
+        assert deleted == {"discarded": 1, "watchlist": 0} and more is False
 
 
 async def test_one_audit_row_per_pass_with_the_counts_per_state(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -161,11 +161,37 @@ async def test_one_audit_row_per_pass_with_the_counts_per_state(monkeypatch: pyt
                 (await session.execute(select(AuditLog).where(AuditLog.entity_type == "ctem_signal"))).scalars()
             )
         assert len(rows) == 1
-        assert rows[0].details["deleted"] == {"discarded": 2, "watchlist": 1, "to_validate": 1}
-        assert rows[0].details["retention_days"] == {"discarded": 30, "watchlist": 90, "to_validate": 30}
+        assert rows[0].details["deleted"] == {"discarded": 2, "watchlist": 1}
+        assert rows[0].details["retention_days"] == {"discarded": 30, "watchlist": 90}
 
 
-async def test_a_profile_change_decides_again_only_the_unmatched_signals_seen_within_the_window(
+async def test_a_parked_signal_45_days_old_is_never_deleted_whatever_the_window() -> None:
+    """#4282 acceptance: no row of ``to_validate`` is deleted by the retention pass."""
+    async with _database() as sessions:
+        async with sessions() as session:
+            ids = await _world(session)
+            session.add(
+                _signal(
+                    ids["org"],
+                    "parked-45",
+                    "to_validate",
+                    45,
+                    decision={"reason_code": "version_not_verified", "outcome": "to_validate"},
+                )
+            )
+            await session.commit()
+        for days in (1, 30, 3650):
+            windows = {**WINDOWS, "ctem_signal_unmatched_days": days}
+            deleted, _more = await retention.purge_expired_signals(windows, now=NOW, sessions=sessions)
+            assert "to_validate" not in deleted
+        left = await _left(sessions)
+        assert {"parked-45", "unmatched-31", "unmatched-29", "unmatched-member"} <= left
+        async with sessions() as session:
+            parked = (await session.execute(select(CtemSignal).where(CtemSignal.state == "to_validate"))).scalars()
+            assert len(list(parked)) == 6
+
+
+async def test_a_profile_change_decides_again_every_parked_signal_whatever_its_age(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from app.models.organization_context import OrganizationContextVersion
@@ -189,11 +215,8 @@ async def test_a_profile_change_decides_again_only_the_unmatched_signals_seen_wi
 
         monkeypatch.setattr(store, "_decide_again", _decide_again)
         async with sessions() as session:
-            await store.recheck_parked(session, now=NOW, seen_within_days=30)
-        assert set(picked) == {"unmatched-29"}
-        picked.clear()
-        async with sessions() as session:
-            await store.recheck_parked(session, now=NOW, seen_within_days=0)
+            # #4282: the default every production caller passes.
+            await store.recheck_parked(session, now=NOW)
         assert set(picked) == {
             "unmatched-29",
             "unmatched-31",
@@ -203,30 +226,53 @@ async def test_a_profile_change_decides_again_only_the_unmatched_signals_seen_wi
         }
 
 
-async def test_a_deleted_unmatched_signal_seen_again_is_a_first_sighting() -> None:
+def _sighting(signals: Any, **evidence: Any) -> Any:
+    return signals.SignalInput(
+        trigger_path="new_vulnerability",
+        source_provider="opencti",
+        subject_kind="software",
+        subject_ref="cpe:/a:vendor:unmatched-31",
+        dedupe_key="unmatched-31",
+        observed_at=NOW,
+        evidence=evidence,
+    )
+
+
+async def test_updates_of_a_kept_parked_signal_are_sightings_and_a_gate_field_change_is_flagged() -> None:
+    """#4282 acceptance: ten update deliveries of one recorded object, one signal, ``seen_count`` 11."""
     from app.services import ctem_signals as signals
 
     async with _database() as sessions:
         async with sessions() as session:
             ids = await _world(session)
         await retention.purge_expired_signals(WINDOWS, now=NOW, sessions=sessions)
-        assert "unmatched-31" not in await _left(sessions)
+        assert "unmatched-31" in await _left(sessions)
+        changed: list[bool] = []
         async with sessions() as session:
-            again, created = await signals.record_signal(
+            for _ in range(10):
+                row, created = await signals.record_signal(
+                    session,
+                    organization_id=ids["org"],
+                    signal=_sighting(signals, event="update"),
+                    recorded_via="listener",
+                    recorded_by="system",
+                    now=NOW,
+                )
+                assert created is False
+                changed.append(row.gate_fields_changed)
+            row, created = await signals.record_signal(
                 session,
                 organization_id=ids["org"],
-                signal=signals.SignalInput(
-                    trigger_path="new_vulnerability",
-                    source_provider="opencti",
-                    subject_kind="software",
-                    subject_ref="cpe:/a:vendor:unmatched-31",
-                    dedupe_key="unmatched-31",
-                    observed_at=NOW,
-                ),
+                signal=_sighting(signals, event="update", cvss_base_score=9.8),
                 recorded_via="listener",
                 recorded_by="system",
                 now=NOW,
             )
             await session.commit()
-        assert created is True
-        assert again.state == "new" and again.seen_count == 1 and again.first_seen_at == NOW
+        assert changed == [False] * 10
+        assert created is False and row.gate_fields_changed is True
+        async with sessions() as session:
+            rows = list(
+                (await session.execute(select(CtemSignal).where(CtemSignal.dedupe_key == "unmatched-31"))).scalars()
+            )
+        assert len(rows) == 1 and rows[0].seen_count == 12 and rows[0].state == "to_validate"

@@ -158,7 +158,15 @@ async def test_the_pass_closes_n_keeps_m_and_counts(monkeypatch: pytest.MonkeyPa
     db = _Db()
     counts = await gone.run_pass(db, ORG, get, close=close)  # type: ignore[arg-type]
     assert closed == [("123:745", f"alert deleted at GitHub (superseded by alert 749): {REPO} alert 745")]
-    assert counts == {"repositories": 1, "read": 2, "closed": 1, "superseded": 1, "errors": 0, "stopped_at": ""}
+    assert counts == {
+        "repositories": 1,
+        "read": 2,
+        "closed": 1,
+        "superseded": 1,
+        "archived": 0,
+        "errors": 0,
+        "stopped_at": "",
+    }
     assert db.commits == 1
 
 

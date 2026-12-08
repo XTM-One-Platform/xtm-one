@@ -139,7 +139,7 @@ async def test_the_record_time_gate_of_a_cve_delivery_costs_no_remote_time(monke
     async def _none(*_a, **_k):
         return None
 
-    async def _scenarios(_db, *, user_id):
+    async def _scenarios(_db, *, user_id, **_kw):
         return gate.ScenarioIndex()
 
     async def _off(_db, _lens):

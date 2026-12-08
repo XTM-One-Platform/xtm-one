@@ -18,7 +18,12 @@ This pass reads, once a day, each open case member a Dependabot signal holds:
   by alert M`` when the repository holds an open alert of the same GHSA (and the
   same package when both name one); M's member stays as it is;
 - a 403, an error, a listing that did not answer or no credential closes nothing
-  and is counted as an error: the next run tries again.
+  and is counted as an error: the next run tries again;
+- except an archived repository (#4330): GitHub answers its listing 403 "Dependabot
+  alerts are not available for archived repositories". When the inventory record
+  of the repository carries the lifecycle tag ``archived`` (#4186), each member
+  closes with the evidence ``asset archived`` (the record, the source, the read
+  time) and no error is counted; without that tag nothing closes, as before.
 
 Reads only (the Dependabot alerts REST API); nothing is written to GitHub. The
 close goes through ``ctem_case_loop.close_signal_members``, so a case whose last
@@ -32,6 +37,7 @@ import time
 import uuid
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote
 
@@ -72,22 +78,41 @@ class Member:
 
 @dataclass
 class Listing:
-    """The repository's open alerts, ``ok`` False when the listing did not answer."""
+    """The repository's open alerts, ``ok`` False when the listing did not answer.
+
+    ``archived`` (#4330): GitHub refused the listing because the repository is archived.
+    """
 
     ok: bool
     open_alerts: list[Mapping[str, Any]] = field(default_factory=list)
+    archived: bool = False
 
 
 @dataclass(frozen=True)
 class Close:
-    """A member to close and the reason the history writes."""
+    """A member to close, the reason the history writes and its evidence (#4330)."""
 
     external_id: str
     reason: str
+    evidence: str = ""
+
+
+#: The evidence of a member closed because its repository is archived (``ctem_case_asset_retire.ARCHIVED``).
+ARCHIVED_EVIDENCE = "asset archived"
 
 
 def _text(value: Any) -> str:
     return str(value or "").strip()
+
+
+#: What GitHub's 403 says of an archived repository's Dependabot alerts (lower case).
+ARCHIVED_MESSAGE = "not available for archived repositories"
+
+
+def archived_refusal(status: int, body: Any) -> bool:
+    """Whether a Dependabot read was refused because the repository is archived (pure, #4330)."""
+    message = _text(body.get("message") if isinstance(body, dict) else body).lower()
+    return status == 403 and ARCHIVED_MESSAGE in message
 
 
 def member_of(external_id: str | None, evidence: Mapping[str, Any] | None) -> Member | None:
@@ -128,14 +153,20 @@ def _superseding(member: Member, open_alerts: Iterable[Mapping[str, Any]]) -> st
     return None
 
 
-def decide(members: Iterable[Member], listing: Listing, reads: Mapping[str, str]) -> tuple[list[Close], int]:
+def decide(
+    members: Iterable[Member], listing: Listing, reads: Mapping[str, str], archived: str = ""
+) -> tuple[list[Close], int]:
     """``(the members to close, the reads that failed)`` for one repository (pure).
 
     *reads* maps a member's alert number to :data:`PRESENT`, :data:`GONE` or
     :data:`UNREADABLE`. Nothing closes when the listing did not answer: a 404 is
-    then not told apart from a repository the credential no longer reads.
+    then not told apart from a repository the credential no longer reads. *archived*
+    is the close reason when the inventory states the repository archived (#4330):
+    a listing GitHub refused for that reason then closes every member, no error.
     """
     members = list(members)
+    if listing.archived and archived:
+        return [Close(m.external_id, f"{archived}, alert {m.number}"[:300], ARCHIVED_EVIDENCE) for m in members], 0
     errors = sum(1 for m in members if reads.get(m.number) == UNREADABLE)
     if not listing.ok:
         return [], errors or len(members)
@@ -162,7 +193,11 @@ async def read_repository(get: Get, repository: str, members: list[Member]) -> t
         logger.info("CTEM Dependabot gone: the open alerts of %s were not listed", repository, exc_info=True)
         status, body = 0, None
     alerts = body if status == 200 and isinstance(body, list) else []
-    listing = Listing(ok=status == 200, open_alerts=[a for a in alerts if isinstance(a, dict)])
+    listing = Listing(
+        ok=status == 200,
+        open_alerts=[a for a in alerts if isinstance(a, dict)],
+        archived=archived_refusal(status, body),
+    )
     reads: dict[str, str] = {}
     if not listing.ok:
         return listing, reads
@@ -219,6 +254,21 @@ async def open_members(db: AsyncSession, organization_id: uuid.UUID) -> dict[str
     return out
 
 
+async def archived_reason(db: AsyncSession, organization_id: uuid.UUID, repository: str, now: datetime) -> str:
+    """The close reason of an archived repository's members, ``""`` unless the inventory states the end (#4330).
+
+    Read from the stored records under the case retire rule (``ctem_case_asset_retire``): every
+    record of the repository carries a lifecycle tag; an activity status alone never counts.
+    """
+    from app.services import ctem_case_asset_retire as retire
+
+    key = retire.subject_key(repository)
+    hit = (await retire._retired(db, organization_id, [key])).get(key)
+    if hit is None or hit.evidence != retire.ARCHIVED:
+        return ""
+    return f"{retire.ARCHIVED}: {repository} ({hit.detail()}, archived, read {now:%Y-%m-%dT%H:%M:%SZ})"
+
+
 async def run_pass(
     db: AsyncSession,
     organization_id: uuid.UUID,
@@ -227,13 +277,31 @@ async def run_pass(
     deadline: float | None = None,
     after: str = "",
     close: Callable[..., Awaitable[int]] | None = None,
+    archived: Callable[[str], Awaitable[str]] | None = None,
 ) -> dict[str, Any]:
-    """One run over the repositories after *after*, in name order; the counts and where it stopped."""
+    """One run over the repositories after *after*, in name order; the counts and where it stopped.
+
+    *archived* answers the close reason of a repository the inventory states archived (#4330),
+    ``""`` otherwise; read only when GitHub refuses the listing for that reason.
+    """
     from app.services import ctem_case_loop
 
     close = close or ctem_case_loop.close_signal_members
+    now = datetime.now(UTC)
+
+    async def _archived(repository: str) -> str:
+        return await archived_reason(db, organization_id, repository, now)
+
+    archived = archived or _archived
     by_repository = await open_members(db, organization_id)
-    counts: dict[str, Any] = {"repositories": 0, "read": 0, "closed": 0, "superseded": 0, "errors": 0}
+    counts: dict[str, Any] = {
+        "repositories": 0,
+        "read": 0,
+        "closed": 0,
+        "superseded": 0,
+        "archived": 0,
+        "errors": 0,
+    }
     pending = ctem_case_loop.PendingEvents()
     stopped_at = ""
     names = [r for r in sorted(by_repository) if r > after]
@@ -243,7 +311,8 @@ async def run_pass(
             break
         members = by_repository[repository]
         listing, reads = await read_repository(get, repository, members)
-        closes, errors = decide(members, listing, reads)
+        reason = await archived(repository) if listing.archived else ""
+        closes, errors = decide(members, listing, reads, reason)
         counts["repositories"] += 1
         counts["read"] += len(reads)
         counts["errors"] += errors
@@ -257,7 +326,9 @@ async def run_pass(
                 note=item.reason,
             )
             counts["closed"] += closed
-            if closed and "superseded by" in item.reason:
+            if closed and item.evidence == ARCHIVED_EVIDENCE:
+                counts["archived"] += closed
+            elif closed and "superseded by" in item.reason:
                 counts["superseded"] += closed
         await db.commit()
     await ctem_case_loop.publish_pending(pending)
@@ -274,7 +345,8 @@ def github_get(token: str, client: Any) -> Get:
     async def get(path: str) -> tuple[int, Any]:
         resp = await _get(client, f"{GITHUB_API}{path}", headers)
         try:
-            body = resp.json() if resp.status_code == 200 else None
+            # A 403 body says why (an archived repository, #4330); any other refusal's body is ignored.
+            body = resp.json() if resp.status_code in (200, 403) else None
         except ValueError:
             body = None
         return int(resp.status_code), body

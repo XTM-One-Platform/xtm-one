@@ -29,7 +29,7 @@ the case itself:
 * :func:`with_case_link`: the ask a decision card carries, with "Open the case"
   as its first link and any agent link to the same case dropped. Every card
   surface (Teams, Outlook, Slack, Google Chat, the email) reads ``ask.links``.
-* :func:`readable_case`: ``{id, title, state, priority, severity, sla_due_at, path}``
+* :func:`readable_case`: ``{id, title, state, priority, severity, sla_due_at, sla_provisional, path}``
   for the item dialog when
   the reader sees the case under the case page's own rule, else ``None``: no
   link that answers 404.
@@ -150,10 +150,12 @@ async def _visible(case_id: uuid.UUID, user: Any) -> dict[str, Any] | None:
 
 
 async def readable_case(item: dict[str, Any], user: Any, read: CaseReader | None = None) -> dict[str, Any] | None:
-    """``{id, title, state, priority, severity, sla_due_at, path}`` of the case *item* names, else ``None``.
+    """``{id, title, state, priority, severity, sla_due_at, sla_provisional, path}`` of the case *item* names, else ``None``.
 
     Answered when *user* may read the case; priority, severity and SLA due date
     are the case page's own values (#2876), ``None`` when the case has none.
+    ``sla_provisional`` is true while the case is unproven: its SLA is
+    indicative, never a countdown (#4312).
 
     The case page's own rule decides (``ctem_cases.visible_case``): a reader who
     sees none of its issues gets no link. Outside XTM One mode, for an item that
@@ -180,5 +182,6 @@ async def readable_case(item: dict[str, Any], user: Any, read: CaseReader | None
         "priority": rendered.get("priority"),
         "severity": rendered.get("severity"),
         "sla_due_at": rendered.get("sla_due_at"),
+        "sla_provisional": bool(rendered.get("sla_provisional")),
         "path": case_path(case_id),
     }
