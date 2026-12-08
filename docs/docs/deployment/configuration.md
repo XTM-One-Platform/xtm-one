@@ -914,6 +914,7 @@ A CTEM case opened from a signal starts with an owner: the owner of an affected 
 | Variable | Required | Default | Description |
 |---|---|---|---|
 | `CTEM_CASE_DEFAULT_OWNER` | No | (empty) | Email of the account a new case is assigned to when no affected asset or asset group names an owner with an account. Empty: the case opens without an owner. |
+| `CTEM_PASSIVE_EXPOSURE_MAX_AGE_DAYS` | No | `7` | Age bound, in days, of a passive exposure read (a third-party lookup such as a cached Shodan or Censys banner) recorded on a case as validation evidence. A passive read observed longer ago than this, or with no observation date, is recorded as not conclusive, so it never re-confirms an exposure on its own. Active scans are not bounded. `0`: no passive exposure read is conclusive. |
 
 ---
 

@@ -2713,6 +2713,14 @@ class Settings(BaseSettings):
     #     an older one is decided again at its next sighting.
     ctem_signal_unmatched_retention_days: int = 30
 
+    # --- CTEM passive exposure evidence (#4303, services/ctem_case_loop.py) ---
+    #   - A passive exposure read (a cached Shodan or Censys banner) written on a
+    #     case as validation evidence is conclusive only when the source's own
+    #     observation (observed_at) is at most this many days old; an older or
+    #     undated one is stored not conclusive. Active reads are not bounded.
+    #     0 makes every passive exposure read not conclusive.
+    ctem_passive_exposure_max_age_days: int = 7
+
     # --- Workset lifecycle ---
     # A workset is a WORKSPACE, not a deliverable: a scoped corpus an agent
     # builds to answer one question, holding documents, chunks and vectors. It

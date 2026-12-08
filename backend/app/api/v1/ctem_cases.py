@@ -91,6 +91,10 @@ class CaseValidation(BaseModel):
     #: #1500: remediation (a version inventory) or validation (a test); a patch or upgrade case resolves
     #: only on remediation evidence. #2118: exposure, a passive read confirming the case affected (failed only).
     evidence_type: Literal["remediation", "validation", "exposure"] | None = None
+    #: #4303: how the evidence was read (an active scan or a passive third-party lookup) and when the
+    #: source itself observed it; a stale or undated passive exposure read is stored not conclusive.
+    source_mode: Literal["active", "passive"] | None = None
+    observed_at: datetime | None = None
 
 
 class CaseUpdate(BaseModel):
@@ -1370,6 +1374,8 @@ async def record_ctem_case_validation(
             note=body.note,
             run_order=body.run_order,
             evidence_type=body.evidence_type,
+            source_mode=body.source_mode,
+            observed_at=body.observed_at,
             actor=str(user.id),
             actor_kind="user",
             events=pending,

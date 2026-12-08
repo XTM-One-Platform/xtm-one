@@ -3010,6 +3010,24 @@ CTEM_CASE_NEVER_WRITES_COUNTERS = (
     f"Never write {CTEM_F1_STATE_KEY} or {CTEM_F2_STATE_KEY}: the sweep, the daily pass and the "
     "re-test keep their counters."
 )
+#: The exposure source rule of a validation read (#4303): a passive third-party lookup (a cached
+#: Shodan or Censys banner surfaced as an OpenAEV finding) is only as fresh as its own observation,
+#: so the loop prefers the latest active result for the same host and never re-confirms an
+#: exposure from passive evidence alone against an active scan of the same window.
+CTEM_EXPOSURE_SOURCE_RULE = (
+    "Every validation you write names its source: source_mode active (a scan or probe that ran "
+    "against the host, an Nmap or vulnerability scan) or passive (a third-party lookup such as a "
+    "Shodan or Censys banner), and observed_at, the ISO time the source itself observed the host "
+    "(never the time the inject ran or the finding was written; leave it empty when the source does "
+    "not give it). For the same host, the latest active result is the one that holds: read the active "
+    "injects of the same window before any passive one. A passive exposure read with no observed_at, "
+    "or older than the platform's bound, is recorded as not conclusive and the tool answer says why. "
+    "When only passive evidence exists, say so in the case note with its observation age (or 'no "
+    "observation date'). Never write that an exposure is re-confirmed from passive evidence alone "
+    "when an active scan of the same window is inconclusive or negative (host down, port closed): "
+    "the note says the active scan disagrees and the exposure is unproven."
+)
+
 CTEM_F1_SWEEP_COUNTERS_RULE = (
     f"Then, as the only writer of threats_reviewed, threats_relevant and last_refresh in "
     f"{CTEM_F1_STATE_KEY}: read it, add this week's reviewed and relevant counts to the running "
@@ -3157,7 +3175,8 @@ CTEM_F2_ASSIGNMENTS: list[dict] = [
             "default scope (the case's assets on a bounded case) and write the gate on the case. Step 2, read: the result arrives as ctem_case.validation_finished on "
             "the case loop, which writes it with record_ctem_case_validation (kind retest): a negative "
             "validation is inconclusive unless it proves the fixed version (conclusive true), so "
-            "the case stays open; failed reopens it. Never wait for the result in this run. When the "
+            "the case stays open; failed reopens it. " + CTEM_EXPOSURE_SOURCE_RULE + " "
+            "Never wait for the result in this run. When the "
             "result is written, record the OpenCRQ expected-loss delta in a case note, "
             + CTEM_F2_RETEST_COUNTERS_RULE
             + " and complete the re-test item."
@@ -3325,6 +3344,7 @@ CTEM_CONTROL_DECAY_RECONCILE = (
     "checked and what it returned (found, not found, not readable). " + CTEM_CONTROL_MEASUREMENT_RULE
 )
 
+
 #: The scoping proof rule of a ``stale_asset`` case (path 6, #3793): staleness alone proves
 #: nothing (the asset may be unmaintained, gone, renamed, transferred, or its source stopped
 #: reporting it), so two runs on the same facts write the same verdict, and an irreversible
@@ -3407,7 +3427,7 @@ def _case_assignment(common: dict[str, Any], *, fleet_key: str, owner_filter: di
             "(the openaev block names the simulation or finding); read it in OpenAEV, write it "
             "on the case with record_ctem_case_validation (passed, not_exposed or failed; conclusive "
             "false when what ran does not prove the exposure gone, as you read it) and "
-            "move the case's work item to its next step. "
+            "move the case's work item to its next step. " + CTEM_EXPOSURE_SOURCE_RULE + " "
             "On ctem_case.retest_requested (its ticket reached done): add a note to that work "
             f"item and file one work item keyed `{fleet_key}:retest:` followed by the case_id, owned by "
             "you, unless one is already open; never run the re-test in this run: the 'Re-test due' "
@@ -3792,7 +3812,8 @@ CTEM_F1_ASSIGNMENTS: list[dict] = [
             "launch it now on the default scope (the case's assets on a bounded case) and write the gate on the case. Step 2, read: the result "
             "arrives as ctem_case.validation_finished on the case loop, which writes it with "
             "record_ctem_case_validation (kind retest; conclusive false when the result does not prove "
-            "the exposure gone, as you read it), failed reopens it. Never wait for the result in this run. "
+            "the exposure gone, as you read it), failed reopens it. " + CTEM_EXPOSURE_SOURCE_RULE + " "
+            "Never wait for the result in this run. "
             "When the result is written, ask the Risk Quantifier for the loss after, note the delta on the "
             "case, " + CTEM_F1_RETEST_COUNTERS_RULE + " and complete the re-test item."
         ),
