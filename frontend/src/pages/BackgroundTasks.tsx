@@ -15,6 +15,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 
 import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
+import { useRouteClick } from "@/hooks/useRouteClick";
 import {
   Activity,
   ArrowRight,
@@ -418,9 +419,8 @@ export default function BackgroundTasks({
   };
 
   // A run's task opens the run; a chat's task has no page of its own.
-  const openTask = (task: SubAgentTask) => {
-    if (task.assignment_run_id) navigate(`/operations/executions/${task.assignment_run_id}`);
-  };
+  const taskHref = (task: SubAgentTask) => (task.assignment_run_id ? `/operations/executions/${task.assignment_run_id}` : undefined);
+  const routeClick = useRouteClick();
 
   const statusLabels: Record<TaskStatus, string> = {
     pending: t_i18n("Pending"),
@@ -540,7 +540,8 @@ export default function BackgroundTasks({
     const StatusIcon = cfg.icon;
     const selected = selectedIds.has(task.task_id);
     const runId = task.assignment_run_id;
-    const openRun = runId ? () => navigate(`/operations/executions/${runId}`) : undefined;
+    const runHref = runId ? `/operations/executions/${runId}` : undefined;
+    const openRun = runHref ? () => navigate(runHref) : undefined;
     const parentName = task.parent_agent_name || t_i18n("Unknown agent");
     const targetName = task.target_agent_name || t_i18n("Unknown agent");
     const title = taskTitle(task);
@@ -599,7 +600,7 @@ export default function BackgroundTasks({
           task.status === "incomplete" && "border-feedback-alert-primary/30",
           selected && "border-elevation-default bg-elevation-highlight/[0.04]",
         )}
-        onClick={openRun}
+        {...(runHref ? routeClick(runHref) : {})}
       >
         <CardContent className="p-0">
           {/* The row: one height on every row (OPS_ROW_HEIGHT), nothing
@@ -839,7 +840,7 @@ export default function BackgroundTasks({
         emptyLabel={t_i18n("No background tasks yet.")}
         noResultsLabel={t_i18n("No background tasks match your filters.")}
         emptyContent={emptyState}
-        onRowClick={openTask}
+        rowHref={taskHref}
         rowActions={taskActions}
         rowTestId="background-task-table-row"
         rowActionsWidth={TASK_COLUMN_WIDTHS.actions}

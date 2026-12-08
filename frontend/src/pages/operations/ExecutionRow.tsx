@@ -27,6 +27,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  */
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { useRouteClick } from "@/hooks/useRouteClick";
 import { Bot, GitBranch, Hash, Reply, Trash2, Workflow, Zap } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
@@ -258,7 +259,9 @@ export function AssignmentExecutionRow({
   // The row shows the status, the line, the agent and the run id; "+N" counts the rest.
   const hiddenFacts = Math.max(0, facts.length - 3 - (line && line.tone !== "warning" ? 1 : 0));
   const canDelete = !run.is_company_managed || isAdmin;
-  const open = () => navigate(`/operations/executions/${run.id}`);
+  const href = `/operations/executions/${run.id}`;
+  const open = () => navigate(href);
+  const routeClick = useRouteClick();
   const answerPanelId = `execution-answer-${run.id}`;
 
   return (
@@ -272,7 +275,7 @@ export function AssignmentExecutionRow({
         isHitlPending && "border-feedback-warning-primary/30",
         selected && "border-elevation-default bg-elevation-highlight/[0.04]",
       )}
-      onClick={open}
+      {...routeClick(href)}
     >
       <CardContent className="p-0">
         <div className={cn(OPS_ROW_HEIGHT, "px-4 py-2.5")} data-testid="execution-line">
@@ -379,7 +382,9 @@ export function FlowExecutionRow({ run, typeBadge }: { run: FlowRunSummary; type
   const errorTone = runErrorIsNeutral(run) ? "neutral" : "error";
   // The row shows the status, the trigger, the line and the run id; "+N" counts the rest.
   const hiddenFacts = Math.max(0, facts.length - 3 - (run.error || summary ? 1 : 0));
-  const open = () => navigate(`/flows/library/${run.flow_id}?run=${run.id}`);
+  const href = `/flows/library/${run.flow_id}?run=${run.id}`;
+  const open = () => navigate(href);
+  const routeClick = useRouteClick();
   const trigger = t_i18n(run.trigger_type.replace("_", " "));
 
   return (
@@ -391,7 +396,7 @@ export function FlowExecutionRow({ run, typeBadge }: { run: FlowRunSummary; type
         "group cursor-pointer overflow-hidden transition-all hover:bg-elevation-hover",
         run.status === "failed" && "border-feedback-error-primary/30",
       )}
-      onClick={open}
+      {...routeClick(href)}
     >
       <CardContent className="p-0">
         <div className={cn(OPS_ROW_HEIGHT, "px-4 py-2.5")} data-testid="execution-line">

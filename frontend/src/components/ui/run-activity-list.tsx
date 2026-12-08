@@ -27,7 +27,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  */
 
 import { useCallback, useMemo, type ReactNode } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import { ActivityEmptyState } from "@/components/ui/activity-empty-state";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
@@ -101,7 +101,6 @@ export function RunActivityList({
   toolbar,
 }: RunActivityListProps) {
   const { t_i18n } = useFormatter();
-  const navigate = useNavigate();
   const { toast } = useToast();
   const [ConfirmEl, confirmDelete] = useConfirm();
   const deleteRun = useDeleteAssignmentRun();
@@ -374,7 +373,7 @@ export function RunActivityList({
         emptyLabel={t_i18n("No runs match your filters.")}
         noResultsLabel={review === "unreviewed" ? t_i18n("No run waits for an ROI review.") : t_i18n("No runs matching your search.")}
         emptyContent={emptyState}
-        onRowClick={(run) => navigate(`/operations/executions/${run.id}`)}
+        rowHref={(run) => `/operations/executions/${run.id}`}
         // A run waiting for a person unfolds its question under the row, with Answer, Approve and Dismiss.
         expandedRow={(run) =>
           runPauseState(run).isHitlPending ? (

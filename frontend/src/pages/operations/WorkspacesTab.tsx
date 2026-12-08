@@ -40,6 +40,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 import { workspacePath } from "@/lib/task-routes";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { useRouteClick } from "@/hooks/useRouteClick";
 import { Boxes, FolderKanban, Hash, LayoutGrid, Plus, Sparkles, User } from "lucide-react";
 
 import {
@@ -441,11 +442,12 @@ function WorkspaceRow({ workspace: w, userId, isAdmin }: { workspace: Workspace;
     (total > 0 ? 1 : 0);
   const hiddenFacts = Math.max(0, facts.length - shown);
   const open = () => navigate(workspacePath(w.id));
+  const routeClick = useRouteClick();
 
   return (
     <Card
       data-testid="workspace-row"
-      onClick={open}
+      {...routeClick(workspacePath(w.id))}
       className={cn(OPS_ROW_CARD, "group cursor-pointer overflow-hidden transition-all hover:border-elevation-default", w.is_archived && "opacity-60")}
     >
       <CardContent className="p-0">

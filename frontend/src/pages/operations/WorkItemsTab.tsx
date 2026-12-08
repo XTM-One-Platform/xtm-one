@@ -15,6 +15,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { useRouteClick } from "@/hooks/useRouteClick";
 import { workItemPath } from "@/lib/task-routes";
 import {
   ListTodo, AlertTriangle, CheckCircle2, XCircle, Trash2, Eye,
@@ -586,6 +587,13 @@ export default function WorkItemsTab({
     (item: WorkItem) => (itemInPath ? navigate(workItemPath(item.id, searchParams)) : updateParam("item", item.id)),
     [itemInPath, navigate, searchParams, updateParam],
   );
+  // On Tasks an item has its own page: the row is a link to it (Ctrl/Cmd or middle click opens a
+  // new tab, #4319); on a host page it opens the dialog of `?item=` in place.
+  const itemHref = useCallback(
+    (item: WorkItem) => (itemInPath ? workItemPath(item.id, searchParams) : undefined),
+    [itemInPath, searchParams],
+  );
+  const routeClick = useRouteClick();
   const handleBulkDelete = async () => {
     const title = allMatchingSelected
       ? t_i18n("Delete {count, plural, one {# work item} other {# work items}} matching current filters?", { count: deletableMatchingCount })
@@ -831,7 +839,7 @@ export default function WorkItemsTab({
         key={item.id}
         data-testid="work-item-row"
         data-work-item-id={item.id}
-        onClick={() => openDetails(item)}
+        {...(itemInPath ? routeClick(workItemPath(item.id, searchParams)) : { onClick: () => openDetails(item) })}
         className={cn(
           OPS_ROW_CARD,
           OPS_ROW_HEIGHT,
@@ -1376,6 +1384,7 @@ export default function WorkItemsTab({
           ),
         }}
         rowTestId="work-items-table-row"
+        rowHref={itemHref}
         onRowClick={openDetails}
         rowActions={(item) => <OverflowMenu items={menuItems(item)} label={t_i18n("Work item actions")} />}
         rowActionsWidth={48}
