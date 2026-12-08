@@ -964,6 +964,54 @@ async def repair_ctem_repository_scope(
     return result
 
 
+@router.get("/signal-inbox/dead-letters")
+async def list_ctem_signal_inbox_dead_letters(
+    limit: int = 50,
+    db: AsyncSession = Depends(get_db),
+    _admin: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """The signal source deliveries past an attempt cap, newest first, and their count (#4280).
+
+    Administrators, read only: a delivery the drain could not record within its caps is kept here,
+    out of the drain, never deleted (OpenCTI never resends a webhook).
+    """
+    _require_xtm_one()
+    from app.services import ctem_signal_inbox
+
+    return await ctem_signal_inbox.dead_letters(db, limit=limit)
+
+
+class DeadLetterReplay(BaseModel):
+    #: The dead-lettered deliveries to put back in the drain; empty: every one.
+    ids: list[uuid.UUID] = []
+    #: ``true`` (default) answers how many would be replayed and writes nothing.
+    dry_run: bool = True
+
+
+@router.post("/signal-inbox/dead-letters/replay")
+async def replay_ctem_signal_inbox_dead_letters(
+    body: DeadLetterReplay,
+    db: AsyncSession = Depends(get_db),
+    _admin: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Put dead-lettered deliveries back in the signal inbox drain, attempts at zero (#4280).
+
+    Administrators, ``dry_run`` by default: the answer counts the rows the replay takes.
+    """
+    _require_xtm_one()
+    from app.services import ctem_signal_inbox
+
+    ids = list(body.ids) or None
+    if body.dry_run:
+        # The replay's own filter: an id that is not dead-lettered, unknown or repeated is not counted.
+        return {"dry_run": True, "replayable": await ctem_signal_inbox.count_dead_letters(db, ids)}
+    replayed = await ctem_signal_inbox.replay_dead_letters(db, ids)
+    await db.commit()
+    # The gauge follows the replay at once, not at the drain's next recount.
+    ctem_signal_inbox.DEAD_LETTER_GAUGE.set(await ctem_signal_inbox.count_dead_letters(db))
+    return {"dry_run": False, "replayed": replayed}
+
+
 class SurfaceRollback(BaseModel):
     #: ``true`` (default) answers what the rollback would discard and close, and writes nothing.
     dry_run: bool = True
@@ -1119,41 +1167,6 @@ async def relabel_openaev_finding_signals(
         raise HTTPException(status_code=422, detail=str(exc)) from None
     await db.commit()
     await case_loop.publish_pending(pending)
-    return result
-
-
-class OpenaevAssetRedecide(BaseModel):
-    #: ``true`` (default) reads OpenAEV and answers the counts; nothing is written.
-    dry_run: bool = True
-    cursor: str | None = Field(default=None, max_length=64)
-    limit: int | None = Field(default=None, ge=1, le=200)
-
-
-@router.post("/openaev/asset-created/redecide")
-async def redecide_openaev_asset_created(
-    body: OpenaevAssetRedecide,
-    db: AsyncSession = Depends(get_db),
-    _admin: User = Depends(require_admin),
-) -> dict[str, Any]:
-    """Decide the stored OpenAEV ``asset_created`` signals again under the exposure rule (#4307).
-
-    One-off repair, administrators, never run at startup, ``dry_run`` by default: an exposed asset
-    is relabelled from what was observed, an unexposed one holding no case is discarded
-    ``not_surface_drift``, an unexposed case member is flagged for the case re-scope (no close
-    here). ``next_cursor`` continues.
-    """
-    _require_xtm_one()
-    from app.services.ctem_openaev_asset_redecide import redecide
-
-    try:
-        result = await redecide(
-            db, organization_id=await _organization_id(db), dry_run=body.dry_run, cursor=body.cursor, limit=body.limit
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    # Committed before the answer on both paths: the dry run has already rolled back, so its
-    # commit writes nothing; the apply path's writes are durable before the client reads them.
-    await db.commit()
     return result
 
 
