@@ -78,9 +78,13 @@ const SECONDARY_HIDE_BELOW = "4xl" as const;
  * names and versions to what a 708 px half draws whole, so they also fit the stacked card.
  * The Asset cap is 11rem: at 14rem the fr and es headers (Open issues, Running version) pushed the
  * stacked table to 822 and 829 px in its 796 px box at 1080, cutting Sources (UX r1 B1 on #4344).
+ * From 4xl the Asset cap is 26rem, not none: with Status and Version synced shown at 1728, an
+ * 85-character host name drew Asset 504 px and pushed the es table to 1476 px in its 1444 px box
+ * (fr 1446, ja 1460); at 28rem a member sighted by three sources still left es at 1447. 416 px
+ * draws a 50-character FQDN whole (self-check on #4344, r2).
  * Whole class names, so Tailwind sees them.
  */
-const ASSET_NAME_CAP = "max-w-[11rem] @4xl:max-w-none";
+const ASSET_NAME_CAP = "max-w-[11rem] @4xl:max-w-[26rem]";
 const RUNNING_VERSION_CAP = "max-w-[10rem] @4xl:max-w-none";
 
 /** The width rule of the Asset and Running version cells: none when paired, the 4xl cap otherwise. */
