@@ -1442,7 +1442,7 @@ async def get_ctem_signal(
     # #4277: the trace drawer's chip reads "Case closed" for a signal of a closed case, as its list row does.
     shape["case_state"] = await signals.signal_case_state(db, row)
     if row.state == "to_validate":
-        from app.services.coordination_retention import unmatched_signal_retention_days
-
-        shape["unmatched_retention_days"] = await unmatched_signal_retention_days(db)
+        # #4282: a parked signal is never deleted, so its window is 0 whatever the setting says
+        # (the loop trace then reads its inventory sentence, never "Deleted if not seen").
+        shape["unmatched_retention_days"] = 0
     return shape

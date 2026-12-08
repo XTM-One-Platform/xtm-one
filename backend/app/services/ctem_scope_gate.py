@@ -94,7 +94,8 @@ LOOKUP_SETTLED: frozenset[str] = frozenset({LOOKUP_READ, LOOKUP_NOT_NEEDED, LOOK
 #: #3044: the version rule a ``version_not_verified`` decision records (``version_rule``). A record of an
 #: older rule is decided once more by the lookup retry pass, so a rule change reaches the held backlog.
 #: 3044: an exact-version reference no installed version matches falls back to the CVE's fix.
-VERSION_RULE = 3044
+#: 4282: a bare OS family reference is compared with the device's OS build against the fix of its line.
+VERSION_RULE = 4282
 #: #2523: the OpenCTI types a threat signal is recorded from (the ``relevant_threat`` listener).
 THREAT_STIX_TYPES: frozenset[str] = frozenset(
     {"intrusion-set", "threat-actor", "threat-actor-group", "campaign", "malware"}
@@ -959,10 +960,13 @@ def resolve(
         # #3198: on a threat path a one-word label (``open``, ``react``) never reaches a multi-word
         # title (``NGINX Open Source``, ``React Server Components``) by one of its words.
         by_word = facts.trigger_path not in THREAT_PATHS
+        fixes = signal_fixes(facts)[0] or None
         out.primary_assets = primary_assets.reach(
-            refs, keys, keys_only=narrow, fixed_version=signal_fixes(facts)[0] or None, titles_by_word=by_word
+            refs, keys, keys_only=narrow, fixed_version=fixes, titles_by_word=by_word
         )
-        out.primary_asset_totals = primary_assets.totals(refs, keys, keys_only=narrow, titles_by_word=by_word)
+        out.primary_asset_totals = primary_assets.totals(
+            refs, keys, keys_only=narrow, titles_by_word=by_word, fixed_version=fixes
+        )
     if out.products and not narrow:
         names = {p.lower() for p in out.products}
         for asset in profile.assets_exposure:

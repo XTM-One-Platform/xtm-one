@@ -210,7 +210,6 @@ async def _case_sweep(deadline: float) -> None:
     """
     from app.core.database import async_session
     from app.services import ctem_case_loop, ctem_cases_store, ctem_decision_groups, ctem_scope_gate_store
-    from app.services.coordination_retention import effective_coordination_retention
     from app.services.ctem_case_routing import catch_up
 
     # #2528: no recheck and no case sweep while a purge of every signal runs.
@@ -222,11 +221,10 @@ async def _case_sweep(deadline: float) -> None:
         caught_up = await catch_up(deadline=deadline)
         async with async_session() as db:
             if time.monotonic() < deadline:
-                # #2726: only the unmatched signals seen within their retention window.
-                unmatched_days = (await effective_coordination_retention()).get("ctem_signal_unmatched_days", 0)
+                # #4282: every parked signal, whatever its age (no retention window bounds it any more).
                 # #4084: the recheck has its share of the budget only, never the sweep's.
                 rechecked = await ctem_scope_gate_store.recheck_parked(
-                    db, seen_within_days=unmatched_days, deadline=recheck_deadline(deadline)
+                    db, seen_within_days=0, deadline=recheck_deadline(deadline)
                 )
                 await db.commit()
                 if rechecked:
