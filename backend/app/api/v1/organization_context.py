@@ -2045,8 +2045,11 @@ async def get_canonical_asset(
 
     ``crypto`` (#3976 slice 5): the cryptographic components the discovery sources stored on it
     (Tenable, Wiz, CrowdStrike, Cloudflare, CBOM), matched on its name and its records' host keys.
+
+    Each record carries ``url`` (#4299): its page in the product it came from, ``null`` when unknown.
     """
     from app.services.ctem_crypto_store import components_for_asset
+    from app.services.organization_asset_links import module_bases, with_record_urls
     from app.services.organization_asset_store import get_asset
 
     org = await _built_store(db)
@@ -2065,6 +2068,7 @@ async def get_canonical_asset(
     if found is None or org is None:
         raise HTTPException(status_code=404, detail="Asset not found")
     found["crypto"] = await components_for_asset(db, org, found.get("name"), found.get("records") or [])
+    found["records"] = with_record_urls(found.get("records") or [], await module_bases(db))
     return found
 
 

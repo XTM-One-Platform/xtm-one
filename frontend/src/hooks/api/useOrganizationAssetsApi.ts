@@ -64,6 +64,8 @@ export interface AssetSourceRecord {
   identifiers: Record<string, unknown>;
   fields: Record<string, unknown>;
   last_seen: string | null;
+  /** The record's page in the product it came from (#4299), null when no reliable address is known; absent on an older API. */
+  url?: string | null;
 }
 
 export interface CanonicalAssetDetail extends CanonicalAssetSummary {
