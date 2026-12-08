@@ -693,6 +693,11 @@ def _now() -> str:
 
 
 INTERRUPTED_ERROR = "interrupted: the job stopped before its end (its process restarted); start a new purge"
+#: The same for a resync of chosen routes (#4290): it deleted nothing, so it resumes, never a new purge.
+RESYNC_INTERRUPTED_ERROR = (
+    "interrupted: the resync stopped before its end (its process restarted); "
+    "resume it on its unfinished routes (resume_ctem_signal_resync with its job_id)"
+)
 
 
 def _interrupted(status: dict[str, Any], *, paused: bool) -> dict[str, Any]:
@@ -716,7 +721,12 @@ def _interrupted(status: dict[str, Any], *, paused: bool) -> dict[str, Any]:
     status["state"] = "failed"
     status["interrupted"] = True
     status["intake_paused"] = paused
-    status["error"] = status.get("error") or INTERRUPTED_ERROR
+    kind_error = RESYNC_INTERRUPTED_ERROR if status.get("kind") == RESYNC_KIND else INTERRUPTED_ERROR
+    status["error"] = status.get("error") or kind_error
+    # #4290: a job a dead process left still ended: at its last status write, the last sign of life.
+    status["finished_at"] = status.get("finished_at") or status.get("written_at") or status.get("started_at")
+    if steps.get("resync", {}).get("state") == "failed" and "counts" in steps["resync"]:
+        _store_route_states(status, ended=True)
     return status
 
 
@@ -823,6 +833,8 @@ async def _audit_clear(sessions: Any, actor: Any, answer: dict[str, Any]) -> Non
 
 
 async def _write_status(status: dict[str, Any]) -> None:
+    # #4290: the last write is when a job a dead process left was last seen alive.
+    status["written_at"] = _now()
     _LOCAL["status"] = status
     try:
         client = await _redis()
@@ -1105,23 +1117,36 @@ async def _resync_step(
     kept = set(keep)
     run_resync = resync or resync_all
     before = counts.get("routes") or {}
+    # #4290: the progress counts the chosen routes alone (a resync of routes: its ``routes``).
+    chosen = set(_chosen_routes(status)) if status.get("kind") == RESYNC_KIND else set(ROUTE_KEYS)
+    # #4290: a kept route that read nothing by design counts as skipped, never as done.
+    kept_chosen = kept & chosen
+    kept_skipped = {key for key in kept_chosen if _skipped_route(before.get(key))}
     tracker = ResyncProgress(
         status,
-        done=len(kept & set(ROUTE_KEYS)),
+        done=len(kept_chosen) - len(kept_skipped),
         read=sum(int((before.get(key) or {}).get("read") or 0) for key in kept),
+        skipped=len(kept_skipped),
+        total=len(chosen),
     )
+    ended_skipped: set[str] = set()
 
     async def route_done(path: str, recorded: int) -> None:
         if path in kept:
             return
-        tracker.route_done()
         counts.setdefault("paths", {})[path] = recorded
+        if path in chosen:
+            tracker.route_done(path, skipped=path in ended_skipped)
+        else:
+            tracker.live.pop(path, None)
         await _write_status(status)
 
     async def route_counts(key: str, found: dict[str, Any]) -> None:
         # #2996: each finished route's counts, kept in the status before its progress write.
         if key not in kept:
             counts.setdefault("routes", {})[key] = _route_summary(found)
+            if _skipped_route(found):
+                ended_skipped.add(key)
 
     planned_skip: list[str] = list(status.get("skip") or [])
     spans = status.get("spans")
@@ -1145,6 +1170,10 @@ async def _resync_step(
             skip=sorted({*planned_skip, *kept}) if kept else planned_skip,
             on_counts=route_counts,
         )
+    except BaseException:
+        # #4290: a cut keeps what the routes in flight read, under their own key.
+        tracker._store()
+        raise
     finally:
         RESYNC_BYPASS.reset(token)
     if kept:
@@ -1166,6 +1195,9 @@ def _close_running_steps(status: dict[str, Any]) -> None:
         status["steps"][name]["state"] = "failed"
     if cut and not status["error"]:
         status["error"] = _cut_reason(status, cut[0])
+    if status["steps"]["resync"]["state"] in ("done", "failed"):
+        # #4290: every chosen route says what became of it: done, skipped, interrupted, not reached.
+        _store_route_states(status, ended=True)
 
 
 def _cut_reason(status: dict[str, Any], step: str) -> str:
@@ -1183,11 +1215,18 @@ def _cut_reason(status: dict[str, Any], step: str) -> str:
 
     counts = status["steps"]["resync"]["counts"]
     done = set(counts.get("paths") or {})
-    missing = [key for key in ROUTE_KEYS if key not in done]
+    # #4290: a routes resync names only its chosen routes, never the ones it was not asked to read.
+    chosen = _chosen_routes(status) if status.get("kind") == RESYNC_KIND else list(ROUTE_KEYS)
+    missing = [key for key in chosen if key not in done]
     counts["not_reached"] = missing
     if not missing:
         return reason
     return f"{reason}; routes not reached: {', '.join(missing)}"[:1000]
+
+
+def _skipped_route(counts: Any) -> bool:
+    """A route that ended without reading by design (#4290): a skip reason and nothing read."""
+    return isinstance(counts, dict) and bool(counts.get("skipped")) and not int(counts.get("read") or 0)
 
 
 def _route_summary(counts: dict[str, Any]) -> dict[str, Any]:
@@ -1281,9 +1320,18 @@ class ResyncProgress:
     ``routes_done`` of ``routes_total`` and ``eta_seconds``, an estimate from the routes this
     run finished (``None`` before the first one ends). Written at most every
     :data:`PROGRESS_WRITE_SECONDS` while entities are read, and at each route's end.
+
+    #4290: a route that ended without reading (unticked, listener off, no integration) counts
+    in ``routes_skipped``, never in ``routes_done``. Each read counts on its route
+    (``ctem_signal_resync.current_route``): the route in flight has a live ``counts.routes``
+    entry (``state`` ``running``) so ``sum(counts.routes[*].read) == read``, and
+    ``counts.route_states`` says of every chosen route ``done``, ``skipped`` (with its reason),
+    ``running`` or ``pending``.
     """
 
-    def __init__(self, status: dict[str, Any], *, done: int = 0, read: int = 0) -> None:
+    def __init__(
+        self, status: dict[str, Any], *, done: int = 0, read: int = 0, skipped: int = 0, total: int | None = None
+    ) -> None:
         from app.services.ctem_signal_resync import ROUTE_COUNT
 
         self.status = status
@@ -1295,36 +1343,94 @@ class ResyncProgress:
         # #3058: a resumed resync starts from the routes its cut run finished.
         self.routes_done_count = done
         self.routes_done_before = done
-        self.routes_total = ROUTE_COUNT
+        self.routes_skipped = skipped
+        self.routes_total = ROUTE_COUNT if total is None else total
+        # #4290: what each route in flight read so far, until its own counts replace it.
+        self.live: dict[str, int] = {}
         self._store()
 
     def _store(self) -> None:
         elapsed = max(time.monotonic() - self.started, 1e-6)
-        done, total = self.routes_done_count, self.routes_total
+        done, total, skipped = self.routes_done_count, self.routes_total, self.routes_skipped
         # #3157: this run's time over the routes this run finished, never the earlier runs' routes.
         ran = done - self.routes_done_before
-        eta = 0 if done >= total else (round(elapsed * (total - done) / ran) if ran > 0 else None)
-        self.status["steps"]["resync"]["counts"]["progress"] = {
+        left = max(total - done - skipped, 0)
+        eta = 0 if not left else (round(elapsed * left / ran) if ran > 0 else None)
+        counts = self.status["steps"]["resync"]["counts"]
+        counts["progress"] = {
             "read": self.read_before + self.read,
             "read_this_run": self.read,
             "rate_per_minute": round(self.read * 60 / elapsed, 1),
             "elapsed_seconds": round(elapsed),
             "routes_done": done,
+            "routes_skipped": skipped,
             "routes_total": total,
             "eta_seconds": eta,
         }
+        routes = counts.setdefault("routes", {}) if self.live else counts.get("routes") or {}
+        for key, read in self.live.items():
+            routes[key] = {"read": read, "recorded": 0, "errors": [], "state": "running"}
+        _store_route_states(self.status, ended=False)
 
     async def read_one(self) -> None:
+        from app.services.ctem_signal_resync import current_route
+
         self.read += 1
+        key = current_route()
+        if key is not None:
+            self.live[key] = self.live.get(key, 0) + 1
         if time.monotonic() - self.written >= PROGRESS_WRITE_SECONDS:
             self.written = time.monotonic()
             self._store()
             await _write_status(self.status)
 
-    def route_done(self) -> None:
-        self.routes_done_count = min(self.routes_done_count + 1, self.routes_total)
+    def route_done(self, key: str | None = None, *, skipped: bool = False) -> None:
+        """Route *key* ended: done, or ``skipped`` when it read nothing by design (#4290)."""
+        if key is not None:
+            self.live.pop(key, None)
+        if skipped:
+            self.routes_skipped = min(self.routes_skipped + 1, self.routes_total)
+        else:
+            self.routes_done_count = min(self.routes_done_count + 1, self.routes_total)
         self.written = time.monotonic()
         self._store()
+
+
+def _chosen_routes(status: dict[str, Any]) -> list[str]:
+    """The routes *status*'s resync was asked to read (#4290): its ``routes``, else every route not unticked."""
+    from app.services.ctem_signal_resync import ROUTE_KEYS
+
+    chosen = status.get("routes")
+    if chosen:
+        return [key for key in ROUTE_KEYS if key in set(chosen)]
+    unticked = set(status.get("skip") or [])
+    return [key for key in ROUTE_KEYS if key not in unticked]
+
+
+def _store_route_states(status: dict[str, Any], *, ended: bool) -> None:
+    """``counts.route_states``: the state of every chosen route of *status*'s resync (#4290).
+
+    ``done`` (it ended and read), ``skipped`` with its ``reason`` (it ended without reading by
+    design), ``running`` (in flight) or ``pending`` (not started yet). *ended* (the job stopped):
+    a route still in flight reads ``interrupted`` and one never started ``not_reached``.
+    """
+    counts = status["steps"]["resync"]["counts"]
+    routes = counts.get("routes") or {}
+    finished = set(counts.get("paths") or {})
+    states: dict[str, dict[str, Any]] = {}
+    for key in _chosen_routes(status):
+        found = routes.get(key) if isinstance(routes.get(key), dict) else None
+        if key in finished and found is not None and found.get("skipped"):
+            states[key] = {"state": "skipped", "reason": str(found["skipped"])[:300]}
+        elif key in finished:
+            states[key] = {"state": "done"}
+        elif found is not None and found.get("state") in ("running", "interrupted"):
+            states[key] = {"state": "interrupted" if ended else "running"}
+            if ended:
+                found["state"] = "interrupted"
+        else:
+            states[key] = {"state": "not_reached" if ended else "pending"}
+    counts["route_states"] = states
 
 
 async def _audit(sessions: Any, actor_id: uuid.UUID, status: dict[str, Any]) -> None:
@@ -1629,7 +1735,7 @@ def resumable(job: dict[str, Any] | None) -> tuple[list[str], str]:
     if job.get("state") == "running":
         return [], BUSY_DETAIL
     if job.get("kind") == RESYNC_KIND:
-        return [], "The last job resynced chosen routes and deleted nothing: run that resync again instead."
+        return _resumable_routes_resync(job)
     if not job.get("resync"):
         return [], "The last purge job had no resync: there is nothing to resume."
     steps = job.get("steps") or {}
@@ -1647,6 +1753,22 @@ def resumable(job: dict[str, Any] | None) -> tuple[list[str], str]:
     routes = [key for key in ROUTE_KEYS if key not in done and key not in unticked]
     if not routes:
         return [], "Every route of the last resync already ended: there is nothing to resume."
+    return routes, ""
+
+
+def _resumable_routes_resync(job: dict[str, Any]) -> tuple[list[str], str]:
+    """The chosen routes a cut resync of routes (#3217) did not finish, or ``([], why not)`` (#4290).
+
+    A resume replays them alone with the job's own ``windows``, ``spans`` and ``skip``, so a
+    restart never costs the routes that ended nor the windows the administrator chose.
+    """
+    counts = ((job.get("steps") or {}).get("resync") or {}).get("counts") or {}
+    if job.get("state") != "failed" and not _failed_routes(counts):
+        return [], "The last resync of chosen routes ended done: it has nothing left to run."
+    done = _finished_routes(counts)
+    routes = [key for key in _chosen_routes(job) if key not in done]
+    if not routes:
+        return [], "Every chosen route of the last resync already ended: there is nothing to resume."
     return routes, ""
 
 
@@ -1732,7 +1854,9 @@ async def run_resume(
     try:
         # Intake runs during a resync (#2820): a pause a dead job left behind is lifted first.
         await resume_intake()
-        result = await _resync_step(status, actor_id, sessions=sessions, resync=resync, keep=keep)
+        # #4290: a resync of chosen routes deleted nothing, so no held signal waits to be raised.
+        reraise = status.get("kind") != RESYNC_KIND
+        result = await _resync_step(status, actor_id, sessions=sessions, resync=resync, keep=keep, reraise=reraise)
         status["steps"]["resync"]["state"] = "done"
         counts.update(result)
         await _write_status(status)
