@@ -190,7 +190,7 @@ async def _case(session: Any, org: uuid.UUID, *, path: str, title: str, kind: st
         remediation_kind=kind,
         keys=[f"{kind}:{uuid.uuid4().hex}"],
         pinned_issues=[],
-        state="in_progress",
+        state="remediating",
         trigger_path=path,
         validations=[],
     )
@@ -275,7 +275,7 @@ async def test_a_multi_asset_case_closes_the_archived_repository_and_its_workflo
             assert events.items == []
         async with sessions() as session:
             stored = await session.get(CtemCase, ids[0])
-            assert stored.state == "in_progress"
+            assert stored.state == "remediating"
             assert stored.title == loop.first_measurement_title("Source code", 1)
             still_open = (
                 await session.execute(
