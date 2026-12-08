@@ -414,6 +414,41 @@ def _version_core(token: str) -> str:
     return core
 
 
+#: #4367: a commit id OpenCTI names a version by (``linux bbe7bd722bfa...``): 7 to 40 hex characters.
+_COMMIT_ID = re.compile(r"[0-9a-f]{7,40}")
+#: #4367: the values a source writes for "no version" (``libexpat 0 (<=2.8.3)``), never a release number.
+PLACEHOLDER_VERSIONS: frozenset[str] = frozenset({"0", "0.0", "*", "-"})
+
+
+def _commit_id(token: str) -> bool:
+    """Whether *token* is a hex commit id: 7 to 40 hex characters, digits and letters both (#4367).
+
+    Both are required so a long release integer (``1234567``) or a product word written in hex
+    letters alone is never read as a commit.
+    """
+    return (
+        bool(_COMMIT_ID.fullmatch(token))
+        and any(ch.isdigit() for ch in token)
+        and any("a" <= ch <= "f" for ch in token)
+    )
+
+
+def _family_drops(token: str) -> bool:
+    """Whether :func:`software_family` drops *token*, the last word of a reference (#3162, #4367).
+
+    A version (``4.0.249.14``, ``(105.0.5176.1)``), a commit id with or without a range operator or a
+    bracket around it (``bbe7bd72...``, ``(<c741433f...)``, ``(b8c56a3f11)``) and a placeholder version
+    (``0``, ``0.0``, ``*``, ``-``) are dropped; a bare release integer (``2019``, ``11``) is kept.
+    """
+    core = _version_core(token)
+    if core in PLACEHOLDER_VERSIONS:
+        return True
+    bound = core.lstrip("<>=!~^").strip()
+    if _commit_id(bound):
+        return True
+    return bool(_VERSION_TOKEN.fullmatch(core)) and not core.isdigit()
+
+
 def software_family(ref: str) -> str:
     """The product family a software reference names, its version left out, case-folded (#3162).
 
@@ -421,6 +456,10 @@ def software_family(ref: str) -> str:
     ``vendor product`` pair. ``""`` when *ref* names nothing. A bare release number stays part of the
     family (``sharepoint server 2019``, ``windows 11``): it names another product, not a version of one,
     and the reference keeps it so :func:`version_basis` still reads it as ``release_named``.
+
+    #4367: a commit id (``linux bbe7bd72...``), a range bound or bracket that is one
+    (``linux 42f0d3d8aa (<c741433faa)``) and a placeholder version (``libexpat 0 (<=2.8.3)``) are
+    dropped too, so one CVE and product are one family whatever version form the source wrote.
     """
     text = str(ref or "").strip()
     if text.lower().startswith("cpe:"):
@@ -428,10 +467,7 @@ def software_family(ref: str) -> str:
         start = 3 if text.lower().startswith("cpe:2.3:") else 2
         return " ".join(p.replace("_", " ") for p in parts[start : start + 2] if p not in {"", "*", "-"})
     tokens = _name_part(text).strip().lower().split()
-    while len(tokens) > 1:
-        last = _version_core(tokens[-1])
-        if not _VERSION_TOKEN.fullmatch(last) or last.isdigit():
-            break
+    while len(tokens) > 1 and _family_drops(tokens[-1]):
         tokens.pop()
     return " ".join(tokens)
 
