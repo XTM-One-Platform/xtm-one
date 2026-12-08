@@ -1516,16 +1516,47 @@ def case_position(events: list[CtemCaseEvent], view: ViewerView, owner: object =
 
 
 #: A detection gap the detection desk proposed on the case (#2393): from the gap key
-#: ``<inject>:<asset>``, to the root cause (or ``answered:<outcome>``), reason the remediation,
-#: evidence ``{technique, simulation_id, evidence, rule_draft, rule_language, item_id}`` as JSON.
+#: ``<asset>:<technique>:<root cause>`` (#4380; ``<inject>:<asset>`` before it), to the root cause
+#: (or ``answered:<outcome>``), reason the remediation, evidence ``{technique, simulation_id,
+#: inject_id, evidence, rule_draft, rule_language, item_id}`` as JSON.
 DETECTION_GAP_KIND = "detection_gap"
+
+#: An ATT&CK technique id (``T1059`` or ``T1059.001``) inside whatever the analyst wrote (#4380).
+_TECHNIQUE_ID = re.compile(r"\bT\d{4}(?:\.\d{3})?\b", re.IGNORECASE)
+#: The sightings one gap keeps on the case, newest last (#4380).
+MAX_GAP_SIGHTINGS = 50
+
+
+def normalised_technique(technique: str | None) -> str:
+    """The technique a gap is keyed by (#4380): its first ATT&CK id upper-cased, else its words lower-cased.
+
+    ``"t1059.001 PowerShell"`` and ``"T1059.001"`` give ``T1059.001``; no id gives the text with its
+    spaces and colons collapsed to ``-`` (``""`` when empty). Pure.
+    """
+    text = str(technique or "").strip()
+    found = _TECHNIQUE_ID.search(text)
+    if found:
+        return found.group(0).upper()
+    return re.sub(r"[\s:]+", "-", text.lower()).strip("-")[:80]
+
+
+def detection_gap_key(asset: str, technique: str | None, root_cause: str) -> str:
+    """The identity of a detection gap (#4380): what a person fixes, one detection on one host.
+
+    ``<asset>:<technique>:<root cause>``, the technique normalised; the inject and the simulation
+    that showed it are evidence, never part of the key, so every simulation of the same technique
+    on the same host with the same cause lands on the same gap. Pure.
+    """
+    return f"{str(asset).strip()}:{normalised_technique(technique)}:{str(root_cause).strip()}"
 
 
 def detection_gaps_of(events: list[CtemCaseEvent]) -> list[dict[str, Any]]:
     """The detection gaps proposed on the case, one per gap key, oldest first (#2393).
 
     Each carries its proposal (root cause, remediation, drafted rule, decision item)
-    and its answer once given; a gap proposed again replaces its proposal.
+    and its answer once given; a gap proposed again keeps its first decision item when
+    the newer proposal names none, takes the newer drafted rule when one is given, and
+    adds the simulation, inject and evidence to ``sightings`` (#4380).
     """
     gaps: dict[str, dict[str, Any]] = {}
     rows = [e for e in events if e.kind == DETECTION_GAP_KIND and e.from_value]
@@ -1541,17 +1572,26 @@ def detection_gaps_of(events: list[CtemCaseEvent]) -> list[dict[str, Any]]:
             detail = json.loads(row.evidence or "{}")
         except ValueError:
             detail = {}
+        before = gaps.get(key) or {}
+        sighting = {
+            "simulation_id": detail.get("simulation_id"),
+            "inject_id": detail.get("inject_id"),
+            "evidence": detail.get("evidence"),
+            "at": at,
+        }
+        sightings = [*(before.get("sightings") or []), sighting][-MAX_GAP_SIGHTINGS:]
         gaps[key] = {
             "key": key,
             "root_cause": to,
-            "remediation": row.reason,
-            "technique": detail.get("technique"),
+            "remediation": row.reason or before.get("remediation"),
+            "technique": detail.get("technique") or before.get("technique"),
             "simulation_id": detail.get("simulation_id"),
             "evidence": detail.get("evidence"),
-            "rule_draft": detail.get("rule_draft"),
-            "rule_language": detail.get("rule_language"),
-            "decision_item_id": detail.get("item_id"),
-            "proposed_at": at,
+            "rule_draft": detail.get("rule_draft") or before.get("rule_draft"),
+            "rule_language": detail.get("rule_language") or before.get("rule_language"),
+            "decision_item_id": detail.get("item_id") or before.get("decision_item_id"),
+            "proposed_at": before.get("proposed_at") or at,
+            "sightings": sightings,
             "answer": None,
         }
     return list(gaps.values())

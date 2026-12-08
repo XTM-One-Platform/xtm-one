@@ -2165,7 +2165,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         inject, asset = str(inject_id or "").strip()[:120], str(asset_id or "").strip()[:120]
         if not inject or not asset:
             return "inject_id and asset_id name the gap (the ids of its desk item key)."
-        gap_key = f"{inject}:{asset}"
+        # #4380: a gap is what a person fixes, one detection on one host for one technique and cause;
+        # the inject and the simulation are evidence. No technique named: the inject keeps it apart.
+        gap_key = _gap_identity(asset, technique or f"inject-{inject}", root_cause) if root_cause else ""
         if action == "propose" and root_cause not in _GAP_ROOT_CAUSES:
             return f"root_cause must be one of {', '.join(_GAP_ROOT_CAUSES)}."
         if action == "propose" and not str(decision_key or "").strip():
@@ -2210,7 +2212,14 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 if mismatch:
                     return mismatch
                 now = datetime.now(UTC)
+                known = list(shown[2].get("detection_gaps") or [])
                 if action == "answer":
+                    gap_key = _answered_gap_key(known, gap_key, inject, asset)
+                    if not gap_key:
+                        return (
+                            f"No detection gap of inject {inject} on asset {asset} is recorded on case {case.id}: "
+                            "pass the technique and root_cause it was proposed with. Nothing was written."
+                        )
                     db.add(
                         CtemCaseEventRow(
                             case_id=case.id,
@@ -2229,6 +2238,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 detail = {
                     "technique": str(technique or "").strip()[:200] or None,
                     "simulation_id": str(simulation_id or "").strip()[:120] or None,
+                    "inject_id": inject,
+                    "asset_id": asset,
                     "evidence": str(evidence or "").strip()[:2000] or None,
                     "rule_draft": str(rule_draft or "").strip()[:20000] or None,
                     "rule_language": str(rule_language or "").strip()[:40] or None,
@@ -2247,10 +2258,10 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 )
                 db.add(event)
                 await db.flush()
+                item_key = _desk_gap_item_key(str(decision_key).strip(), gap_key)
+                before = next((g for g in known if g.get("key") == gap_key), None)
                 try:
-                    filed = await _file_desk_gap(
-                        case, str(decision_key).strip()[:200], root_cause, remediation, detail, recommendation
-                    )
+                    filed = await _file_desk_gap(case, item_key, root_cause, remediation, detail, recommendation)
                 except ValueError as exc:
                     # The decision item was refused as written (its ask card, its key): never transient.
                     logger.info("CTEM case detection gap: decision item refused: %s", exc)
@@ -2259,17 +2270,95 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         "the same arguments fail again: fix them first."
                     )
                 item_id = str(filed.get("id") or "")
+                deduplicated = bool(filed.get("deduplicated"))
                 detail["item_id"] = item_id or None
                 event.evidence = json.dumps(detail, ensure_ascii=False)
                 await db.commit()
+                noted = await _note_desk_gap(filed, detail, before) if deduplicated else None
                 filed = None
-                return _dump(
-                    {"case_id": str(case.id), "gap": gap_key, "decision_item_id": item_id, "recorded": "detection_gap"}
-                )
+                answer: dict[str, Any] = {
+                    "case_id": str(case.id),
+                    "gap": gap_key,
+                    "decision_key": item_key,
+                    "decision_item_id": item_id,
+                    "recorded": "detection_gap",
+                }
+                if deduplicated:
+                    # #4380: the gap was already open: this simulation is evidence on it, never a new card.
+                    answer["deduplicated"] = True
+                    answer["evidence_noted"] = noted
+                return _dump(answer)
         except Exception as exc:
             logger.warning("CTEM case detection gap failed", exc_info=True)
             answer = _write_failed(exc, wanted, "the detection gap could not be recorded")
             return answer + await _withdraw_desk_gap(filed)
+
+    def _gap_identity(asset: str, technique: str, root_cause: str) -> str:
+        from app.services import ctem_cases_view as view_of
+
+        return view_of.detection_gap_key(asset, technique, root_cause)
+
+    def _answered_gap_key(known: list[dict[str, Any]], named: str, inject: str, asset: str) -> str:
+        """The key of the gap an answer is about (#4380), empty when the case records none.
+
+        The key named by technique and root cause when the case holds it; else the gap whose
+        sightings name this inject on this asset (newest first), else a gap stored under the
+        ``<inject>:<asset>`` key of before #4380.
+        """
+        keys = [str(g.get("key") or "") for g in known]
+        if named and named in keys:
+            return named
+        for gap in reversed(known):
+            key = str(gap.get("key") or "")
+            if key.startswith(f"{asset}:") and any(
+                str((s or {}).get("inject_id") or "") == inject for s in gap.get("sightings") or []
+            ):
+                return key
+        legacy = f"{inject}:{asset}"
+        return legacy if legacy in keys else ""
+
+    def _desk_gap_item_key(decision_key: str, gap_key: str) -> str:
+        """The correlation key of a gap's decision item (#4380).
+
+        A desk key (``openaev:detection-desk:gap:``, not the per-platform configuration key) is
+        rewritten to the gap's identity, whatever ids the caller appended, so every simulation of
+        the same gap dedupes on one item; any other key is the caller's own, kept.
+        """
+        from app.agents.openaev_detection_desk import CONFIGURATION_PREFIX, REMEDIATION_PREFIX
+
+        if decision_key.startswith(REMEDIATION_PREFIX) and not decision_key.startswith(CONFIGURATION_PREFIX):
+            return f"{REMEDIATION_PREFIX}{gap_key}"[:200]
+        return decision_key[:200]
+
+    async def _note_desk_gap(filed: dict[str, Any], detail: dict[str, Any], before: dict[str, Any] | None) -> bool:
+        """A note on the gap's open decision item naming this simulation (#4380); whether it was written.
+
+        The drafted rule is repeated only when it changed from the one the case recorded.
+        """
+        from app.services.company_managed_writes import agent_writer
+        from app.services.work_item import update_work_item
+
+        lines = [
+            f"Seen again by simulation {detail.get('simulation_id') or 'unknown'}, "
+            f"inject {detail.get('inject_id')}, asset {detail.get('asset_id')}."
+        ]
+        if detail.get("evidence"):
+            lines.append(f"Evidence: {detail['evidence']}")
+        rule = detail.get("rule_draft")
+        if rule and rule != (before or {}).get("rule_draft"):
+            lines.append(f"Drafted rule refreshed ({detail.get('rule_language') or 'rule'}):\n{rule}")
+        try:
+            await update_work_item(
+                str(filed.get("id")),
+                user_id=str(scope),
+                note="\n".join(lines),
+                stamp_note=True,
+                writer=agent_writer(is_company_managed=False, agent_id=agent_id),
+            )
+        except Exception:
+            logger.warning("CTEM case detection gap: note on item %s not written", filed.get("id"), exc_info=True)
+            return False
+        return True
 
     def _simulation_mismatch(case: Any, case_id: str, simulation_id: str) -> str:
         """Why *simulation_id* cannot record a gap on *case*, empty when it can (#3333).
@@ -2362,6 +2451,10 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 "ctem_case_id": str(case.id),
                 "simulation_id": detail.get("simulation_id"),
                 "root_cause": root_cause,
+                # #4380: the gap's identity, read by the upgrade merge of duplicate gap items.
+                "asset_id": detail.get("asset_id"),
+                "technique": detail.get("technique"),
+                "inject_id": detail.get("inject_id"),
             },
             needs_human=True,
             ask=ask,
