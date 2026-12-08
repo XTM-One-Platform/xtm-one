@@ -70,7 +70,7 @@ from urllib.parse import quote, urlsplit
 
 import httpx
 
-from app.core.config import XTM_HUB_LOOPBACK_HOSTS, settings
+from app.core.config import settings
 from app.core.egress import egress_client
 from app.core.log_once import log_once_soon
 from app.integrations.base import BaseIntegration, OAuthDefaults
@@ -221,7 +221,7 @@ _NO_API_TOKENS = (
 _API_TOKEN_RE = re.compile(r"^xhp_[A-Za-z0-9_-]{43}$")
 #: What the token half of ``base_url||token`` holds when there is no token.
 _NO_TOKEN_MARKERS = frozenset({"", "__no_auth__", "__dummy__"})
-_LOOPBACK_HOSTS = XTM_HUB_LOOPBACK_HOSTS
+_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 #: What the Hub's ``settings.capabilities`` says once it accepts API tokens.
 _API_TOKENS_CAPABILITY = "API_TOKENS"
 #: Hub resources are JSON documents, archives or images.
@@ -503,8 +503,7 @@ def xtm_hub_server_url(hub_url: object) -> str:
         return xtm_hub_token_url(hub_url)
     bound = xtm_hub_token_url(override)
     if not bound:
-        # Said once (this runs on every status read), never with the value; the
-        # startup validator refuses such a value, so this is a setting changed after boot.
+        # Said once (this runs on every status read), never with the value.
         log_once_soon(
             logger,
             logging.WARNING,

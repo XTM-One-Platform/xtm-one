@@ -648,53 +648,6 @@ async def test_the_check_endpoint_stays_admin_only_in_copilot_mode(monkeypatch):
     assert response.status_code == 403
 
 
-@pytest.mark.parametrize(
-    "raw", ["https://hub.internal.example.com", "https://hub.internal.example.com/", "http://localhost:4002", "  http://127.0.0.1:4002/  ", ""]
-)
-def test_an_acceptable_api_url_is_kept_normalised(raw):
-    value = config.Settings(xtm_hub_api_url=raw).xtm_hub_api_url
-    assert value == raw.strip().rstrip("/")
-
-
-@pytest.mark.parametrize(
-    "raw",
-    [
-        _REFUSED_OVERRIDES[0],
-        _REFUSED_OVERRIDES[1],
-        "override-marker.internal.example.com",
-        "ftp://override-marker.internal.example.com",
-        "https://override-marker.internal.example.com/?a=1",
-        "https://override-marker.internal.example.com/#frag",
-        "http://override-marker.internal.example.com:4002",
-    ],
-)
-def test_a_refused_api_url_fails_startup_naming_the_variable_never_the_value(raw):
-    with pytest.raises(ValidationError, match="XTM_HUB_API_URL") as refused:
-        config.Settings(xtm_hub_api_url=raw)
-    assert "override-marker" not in str(refused.value)
-
-
-@pytest.mark.parametrize(
-    "raw",
-    [
-        "https://hub.internal.example.com",
-        "http://localhost:4002",
-        "http://hub.internal.example.com",
-        "https://user:pw@hub.internal.example.com",
-        "hub.internal.example.com",
-        "https://hub.internal.example.com/?a=1",
-        "http://[::1]:4002",
-    ],
-)
-def test_the_startup_rule_for_the_api_url_is_the_guard_of_the_hub_url(raw):
-    try:
-        config.Settings(xtm_hub_api_url=raw)
-        accepted = True
-    except ValidationError:
-        accepted = False
-    assert accepted == bool(hub.xtm_hub_token_url(raw))
-
-
 def test_a_refused_api_url_is_said_once_without_its_value(monkeypatch, caplog):
     monkeypatch.setattr(settings, "xtm_hub_api_url", _REFUSED_OVERRIDES[0])
 
