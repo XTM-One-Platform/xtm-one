@@ -356,9 +356,9 @@ async def test_update_shrink_with_confirmation_is_written(monkeypatch, _stub_upd
     await _call(
         executor,
         "update_knowledge_document",
-        {"document_id": DOC_ID, "content": "short", "confirm_shrink": True},
+        {"document_id": DOC_ID, "content": "short revised text", "confirm_shrink": True},
     )
-    assert doc.content == "short"
+    assert doc.content == "short revised text"
 
 
 @pytest.mark.asyncio

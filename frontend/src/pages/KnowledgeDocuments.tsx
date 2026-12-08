@@ -32,7 +32,9 @@ import { DateTimeCell } from "@/components/ui/date-time-cell";
 import { filterPillClass } from "@/components/ui/filter-pill";
 import { TIP_WRAP_FOCUS_RING, Tip } from "@/components/ui/tooltip";
 import { TruncatedText } from "@/components/ui/truncated-text";
-import { useGlobalKnowledgeDocuments, useReprocessDocument } from "@/hooks/api/useKnowledgeBaseApi";
+import { useConfirm } from "@/components/ui/confirm-dialog";
+import { useToast } from "@/components/ui/toast";
+import { useDeleteDocument, useGlobalKnowledgeDocuments, useReprocessDocument } from "@/hooks/api/useKnowledgeBaseApi";
 import { useAiActionDisabled } from "@/hooks/useAiDisabled";
 import { useFormatter } from "@/i18n";
 import { readTableState, writeTableState, type DataTableDefaults, type DataTableSort } from "@/lib/data-table-state";
@@ -62,6 +64,12 @@ const COLUMN_WIDTHS = {
   created_at: 144,
 } as const;
 
+/**
+ * A document that failed on its content (no content, no extractable text) fails
+ * the same way on every re-embed: its row offers a delete, not a retry (#4387).
+ */
+const PERMANENT_ERROR_CODES: ReadonlySet<string> = new Set(["no_content", "no_extractable_text"]);
+
 const STATUS_LABELS: Record<(typeof STATUSES)[number], string> = {
   ready: "Ready",
   pending: "Pending",
@@ -90,6 +98,9 @@ export default function KnowledgeDocuments() {
   const { t_i18n } = useFormatter();
   const [searchParams, setSearchParams] = useSearchParams();
   const reprocessDocument = useReprocessDocument();
+  const deleteDocument = useDeleteDocument();
+  const [ConfirmEl, confirm] = useConfirm();
+  const { toast } = useToast();
   const aiOff = useAiActionDisabled();
 
   // Older links (`?status=pending,processing&page=2`) become the table's keys once.
@@ -246,8 +257,40 @@ export default function KnowledgeDocuments() {
     if (doc.status === "processing") {
       return <Spinner size="sm" tone="inherit" className="text-accent" label={t_i18n("Processing")} />;
     }
-    // The reprocess route refuses a package-installed KB.
+    // The reprocess and delete routes refuse a package-installed KB.
     if ((doc.status !== "error" && doc.status !== "pending") || doc.knowledge_base_is_package_origin) return null;
+    if (doc.status === "error" && doc.error_code && PERMANENT_ERROR_CODES.has(doc.error_code)) {
+      const deleteLabel = t_i18n("Delete document (its content can never be embedded)");
+      const deleting = deleteDocument.isPending && deleteDocument.variables?.docId === doc.id;
+      const onDelete = async () => {
+        const ok = await confirm({
+          title: t_i18n("Delete this document?"),
+          description: t_i18n("{name} holds no text that can be embedded, so a re-embed fails again. Deleting it clears the error.", { name: doc.filename }),
+          confirmLabel: t_i18n("Delete"),
+          variant: "danger",
+        });
+        if (!ok) return;
+        deleteDocument.mutate(
+          { kbId: doc.knowledge_base_id, docId: doc.id },
+          { onError: (e) => toast({ title: t_i18n("Delete failed"), description: e.message, variant: "error" }) },
+        );
+      };
+      return (
+        <Tip content={deleteLabel}>
+          <IconButton
+            variant="default"
+            priority="tertiary"
+            aria-label={deleteLabel}
+            icon={deleting ? <Spinner size="sm" tone="inherit" label={t_i18n("Loading...")} /> : <Icon name="trash-2" size={16} />}
+            className="text-default-secondary hover:text-destructive"
+            disabled={deleting}
+            aria-busy={deleting || undefined}
+            data-testid="knowledge-document-delete"
+            onClick={onDelete}
+          />
+        </Tip>
+      );
+    }
     const label = doc.status === "error" ? t_i18n("Retry embedding") : t_i18n("Re-queue for embedding");
     const pending = reprocessDocument.isPending && reprocessDocument.variables?.docId === doc.id;
     return (
@@ -314,6 +357,7 @@ export default function KnowledgeDocuments() {
         noResultsLabel={t_i18n("No documents found for the selected filters.")}
         rowTestId="knowledge-document-row"
       />
+      {ConfirmEl}
     </div>
   );
 }

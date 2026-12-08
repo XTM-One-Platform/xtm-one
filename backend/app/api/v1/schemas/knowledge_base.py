@@ -115,6 +115,10 @@ class KnowledgeBaseResponse(BaseModel):
     # ``error_count`` tells the UI whether ALL failures will self-heal or
     # some failed structurally and still need manual action.
     retryable_error_count: int = 0
+    # How many ``error`` docs failed on their content (no content, no
+    # extractable text): a re-embed fails the same way, so the UI offers a
+    # delete for them instead of the re-embed advice (#4387).
+    permanent_error_count: int = 0
     # Derived from stored embeddings rows against current platform embedding target.
     has_stale_embeddings: bool = False
     stale_tuple_count: int = 0
