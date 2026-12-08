@@ -1477,6 +1477,7 @@
   "Anthropic, OpenAI, Gemini, Mistral, Bedrock, OpenRouter and more: wired into MCP servers, knowledge bases and custom tools.": "Anthropic, OpenAI, Gemini, Mistral, Bedrock, OpenRouter y más: conectados a servidores MCP, bases de conocimiento y herramientas personalizadas.",
   "Any domain": "Cualquier dominio",
   "Any priority": "Cualquier prioridad",
+  "Every level": "Todos los niveles",
   "Any time": "Cualquier momento",
   "Anyone with the embed code can chat with this agent: no login required.": "Cualquiera que tenga el código de inserción puede chatear con este agente: sin necesidad de iniciar sesión.",
   "Anything that changes it asks for approval; its read tools run without asking.": "Todo lo que la modifique pide aprobación; sus herramientas de lectura se ejecutan sin preguntar.",
@@ -23682,5 +23683,7 @@
   "Development dependencies": "Dependencias de desarrollo",
   "A flaw in a package the product does not ship.": "Una falla en un paquete que el producto no incluye.",
   "A flaw in a development or test dependency, as the source names its scope. Watchlist: it waits on the watchlist unless it is known exploited or critical. Weighed as any dependency: it follows the other rules. Read by the CTEM scope gate.": "Una falla en una dependencia de desarrollo o de prueba, según el ámbito que nombra la fuente. En observación: espera en observación salvo si es explotada conocida o crítica. Tratada como cualquier dependencia: sigue las demás reglas. Leído por el filtro de alcance CTEM.",
-  "Reported by the source as {name}": "Notificado por la fuente como {name}"
+  "Reported by the source as {name}": "Notificado por la fuente como {name}",
+  "OpenCRQ's criticality of the supporting asset.": "La criticidad del activo de soporte en OpenCRQ.",
+  "This level and every level above it. Empty: every level, unknown included.": "Este nivel y todos los superiores. Vacío: todos los niveles, desconocido incluido."
 }

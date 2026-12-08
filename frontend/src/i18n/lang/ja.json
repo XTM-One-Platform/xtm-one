@@ -1477,6 +1477,7 @@
   "Anthropic, OpenAI, Gemini, Mistral, Bedrock, OpenRouter and more: wired into MCP servers, knowledge bases and custom tools.": "Anthropic、OpenAI、Gemini、Mistral、Bedrock、OpenRouterなど：MCPサーバー、ナレッジベース、カスタムツールと連携。",
   "Any domain": "すべてのドメイン",
   "Any priority": "すべての優先度",
+  "Every level": "すべてのレベル",
   "Any time": "全期間",
   "Anyone with the embed code can chat with this agent: no login required.": "埋め込みコードを持つ人は誰でもこのエージェントとチャットできます：ログインは不要です。",
   "Anything that changes it asks for approval; its read tools run without asking.": "変更を伴う操作は承認を求めます。読み取りツールは確認なしで実行されます。",
@@ -23682,5 +23683,7 @@
   "Development dependencies": "開発用の依存関係",
   "A flaw in a package the product does not ship.": "製品に含まれないパッケージの欠陥。",
   "A flaw in a development or test dependency, as the source names its scope. Watchlist: it waits on the watchlist unless it is known exploited or critical. Weighed as any dependency: it follows the other rules. Read by the CTEM scope gate.": "ソースが示す範囲による、開発またはテストの依存関係の欠陥。ウォッチリスト: 既知の悪用または重大でない限りウォッチリストで待機します。他の依存関係と同様に評価: 他のルールに従います。CTEM スコープゲートが読み取ります。",
-  "Reported by the source as {name}": "ソースからの報告名：{name}"
+  "Reported by the source as {name}": "ソースからの報告名：{name}",
+  "OpenCRQ's criticality of the supporting asset.": "OpenCRQ のサポート資産の重要度。",
+  "This level and every level above it. Empty: every level, unknown included.": "このレベルとそれより上のすべてのレベル。空：不明を含むすべてのレベル。"
 }

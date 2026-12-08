@@ -277,6 +277,25 @@ const MAPPINGS: Record<string, { fields: ProfileField[]; rows: MappingRow[] }> =
       { to: "external_id", from: ["id"] },
     ],
   },
+  // #4193: OpenCRQ supporting assets, their criticality first in the merge (DEFAULT_PRECEDENCE).
+  "assets:opencrq": {
+    fields: [...ASSET_FIELDS, "hostname", "fqdn", "device_id", "resource_id", "url", "last_seen"],
+    rows: [
+      { to: "name", from: ["name", "derivedName"] },
+      { to: "type", from: ["categoryId", "subcategoryId"] },
+      { to: "criticality", from: ["criticality"] },
+      { to: "exposure", from: ["exposure"] },
+      { to: "owner", from: ["owner.name", "linkedPerson"] },
+      { to: "tags", from: ["groups.name"] },
+      { to: "external_id", from: ["id"] },
+      { to: "hostname", from: ["properties.hostname"] },
+      { to: "fqdn", from: ["properties.hostname"] },
+      { to: "device_id", from: ["properties.directoryDeviceId"] },
+      { to: "resource_id", from: ["properties.cloudResourceId"] },
+      { to: "url", from: ["url"] },
+      { to: "last_seen", from: ["lastSeenAt"] },
+    ],
+  },
   "assets:intune": {
     fields: DEVICE_FIELDS,
     rows: [

@@ -224,6 +224,30 @@ describe("OrganizationImportDialog (#11780)", () => {
     expect(screen.queryByTestId("org-import.no-taxonomy")).toBeNull();
   });
 
+  it("reads every OpenCRQ level for Assets when the lowest criticality is empty, never a High default (#4193 UX round 1)", async () => {
+    const crq = { source: "opencrq", available: true, reason: "", filters: ["min_criticality", "tenant_id"] };
+    get.mockImplementation(async (path: string) => {
+      if (path === "/organization-context/import/sources")
+        return { sections: [{ section: "assets", field: "assets_exposure", sources: [crq] }, { section: "primary_assets", field: "primary_assets", sources: [crq] }] };
+      if (path.startsWith("/organization-context/import/options")) return { options: {}, unavailable: {} };
+      if (path === "/auth/me") return { id: "u-1", email: "me.admin@example.com", full_name: "Me Admin" };
+      if (path === "/organization-context/syncs") return [];
+      throw new Error(`unexpected GET ${path}`);
+    });
+    open();
+    fireEvent.click(await choice("assets"));
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await choice("opencrq");
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await waitFor(() => expect(document.body.textContent).toContain("Lowest criticality"));
+    // The closed picker shows the empty value as "Every level", never a High default.
+    const field = screen.getByRole("combobox", { name: "Lowest criticality" }) as HTMLInputElement;
+    await waitFor(() => expect(field.value).toBe("Every level"));
+    expect(field.value).not.toBe("High");
+    expect(screen.getByText("This level and every level above it. Empty: every level, unknown included.")).toBeTruthy();
+    expect(document.body.textContent).not.toContain("Default: High");
+  });
+
   it("hides the taxonomy filters of an OpenCTI before #19943 and says why", async () => {
     get.mockImplementation(async (path: string) => {
       if (path === "/organization-context/import/sources") return SOURCES;

@@ -185,6 +185,8 @@ XTM One can propose a profile from what your connected platforms already hold:
 - OpenAEV: your security platforms (EDR, SIEM and others), as software inventory entries;
 - OpenCRQ: the supporting assets rated high or very high, as primary assets linked to their asset.
 
+OpenCRQ is also an Assets source: an Inventory sync of its supporting assets brings their criticality, exposure, owner, groups and identifiers (hostname, device id, cloud resource id). A supporting asset that OpenAEV, Intune, Defender or GitHub also reports merges into the same inventory asset, and its criticality shows OpenCRQ's value first (an OpenCRQ `unknown` never replaces a known value; a row typed by hand and an administrator's precedence still win). Changing a criticality in OpenCRQ changes it in XTM One at the next run of the sync. Nothing is written to OpenCRQ.
+
 Only empty fields are filled: what a person typed always wins. Each filled field names the platform it came from, and a platform that is not connected or cannot be read is reported instead of failing the draft. Each platform is read with your own access. No model is involved.
 
 The draft is a proposal, never a save. In **Settings > Organization**, open **Draft > From the platforms**: the form opens on the proposed values, each one named with its platform, and nothing is saved until you select **Save**. A platform that could not be read is named with a link to **Settings > Integrations**. Scripts use `POST /api/v1/organization-context/draft`.
@@ -203,6 +205,7 @@ The draft is a proposal, never a save. In **Settings > Organization**, open **Dr
 |---|---|---|
 | Assets | OpenCTI | labels, markings, author, creator, category, subcategory, criticality, exposure, environment, platform, created on or after |
 | Assets | OpenAEV | asset groups, tags, category, subcategory, criticality, platform |
+| Assets | OpenCRQ (supporting assets, with their criticality, exposure and identifiers) | tenant, name contains, category, subcategory, lowest criticality |
 | Assets | Wiz (virtual machines, containers, container images, Kubernetes clusters, serverless functions, buckets and databases, with the technologies Wiz detected on each as software) | resource type, cloud platform, cloud accounts, Wiz project, skip software |
 | Asset groups | OpenAEV | tags, name contains |
 | Asset groups | Microsoft Intune (Entra device groups), Tanium (computer groups), CrowdStrike Falcon (host groups), ServiceNow (business services), Wiz (projects, with their resources as members) | name contains |

@@ -194,6 +194,15 @@ const SNYK_FILTER_HELP = {
   },
 } as const;
 
+/** Assets from OpenCRQ (#4193): empty reads every level, unknown included, never High. @i18n-keys */
+const ASSETS_MIN_CRITICALITY_HELP = {
+  helper: "This level and every level above it. Empty: every level, unknown included.",
+  info: "OpenCRQ's criticality of the supporting asset.",
+} as const;
+
+/** The picker's own value of "Every level": never stored, the filter is saved empty. */
+const EVERY_LEVEL = "every_level";
+
 /** Source -> the filters it words in its own way; any other filter keeps the shared help. */
 const SOURCE_FILTER_HELP: Partial<Record<ImportSourceKey, Partial<Record<FilterKey, { helper: string; info: string }>>>> = {
   wiz: WIZ_FILTER_HELP,
@@ -322,8 +331,12 @@ export function SyncFilterFields({ section, source, direction, filters, onChange
     return t_i18n("{platform} did not list these values. Try again in a moment.", { platform });
   };
 
+  // Supporting assets as an Assets source read every level when empty; primary assets keep High (#4193 UX round 1).
+  const everyLevel = !outbound && section === "assets" && source === "opencrq";
   const help = (key: FilterKey) =>
-    outbound ? (OUTBOUND_HELP_BY_KEY[key] ?? FILTER_HELP[key]) : ((source ? SOURCE_FILTER_HELP[source]?.[key] : undefined) ?? FILTER_HELP[key]);
+    key === "min_criticality" && everyLevel
+      ? ASSETS_MIN_CRITICALITY_HELP
+      : outbound ? (OUTBOUND_HELP_BY_KEY[key] ?? FILTER_HELP[key]) : ((source ? SOURCE_FILTER_HELP[source]?.[key] : undefined) ?? FILTER_HELP[key]);
 
   const filterControl = (key: FilterKey) => {
     const id = `org-import-filter-${key}`;
@@ -396,7 +409,10 @@ export function SyncFilterFields({ section, source, direction, filters, onChange
       if (key === "min_criticality" || key === "tenant_id" || key === "last_seen_days" || key === "ci_class") {
         const choices =
           key === "min_criticality"
-            ? (Object.keys(MIN_CRITICALITY_LABELS) as (keyof typeof MIN_CRITICALITY_LABELS)[]).map((level) => ({ value: level, label: t_i18n(MIN_CRITICALITY_LABELS[level]) }))
+            ? [
+                ...(everyLevel ? [{ value: EVERY_LEVEL, label: t_i18n("Every level") }] : []),
+                ...(Object.keys(MIN_CRITICALITY_LABELS) as (keyof typeof MIN_CRITICALITY_LABELS)[]).map((level) => ({ value: level, label: t_i18n(MIN_CRITICALITY_LABELS[level]) })),
+              ]
             : key === "last_seen_days"
               ? [{ value: "", label: t_i18n("Any time") }, ...(options.data?.options.last_seen_days ?? []).map((o) => ({ value: o.value, label: filterValueLabel(t_i18n, key, o.value) }))]
               : key === "ci_class"
@@ -411,8 +427,8 @@ export function SyncFilterFields({ section, source, direction, filters, onChange
             sort={false}
             disabled={Boolean(reason)}
             options={choices}
-            value={current || (key === "min_criticality" ? "high" : key === "ci_class" ? "cmdb_ci_computer" : "")}
-            onValueChange={(value) => setFilter(key, value)}
+            value={current || (key === "min_criticality" ? (everyLevel ? EVERY_LEVEL : "high") : key === "ci_class" ? "cmdb_ci_computer" : "")}
+            onValueChange={(value) => setFilter(key, value === EVERY_LEVEL ? "" : value)}
             placeholder={key === "tenant_id" ? t_i18n("Default tenant") : undefined}
             className="w-full"
           />
