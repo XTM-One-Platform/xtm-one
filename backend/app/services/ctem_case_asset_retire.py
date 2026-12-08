@@ -346,9 +346,50 @@ async def _autonomy_waits(db: AsyncSession, case: CtemCase) -> bool:
     return True if gate is None else gate_waits(level, gate)
 
 
+async def _reopened_ungated(db: AsyncSession, case_id: uuid.UUID) -> bool:
+    """Whether *case_id* was reopened and no ``ctem:`` decision was filed since (#4231).
+
+    A close cancels the case's decisions; the reopen raises ``ctem_case.reopened`` and the owning
+    loop files fresh ones. Until it has, the reopened case counts as gated: a sweep running seconds
+    after the reopen proposes its close instead of closing it with nobody asked.
+    """
+    from app.models.ctem_case import CLOSED_STATES
+    from app.models.work_item import WorkItem
+    from app.services.ctem_case_stall import GATE_KEY_PREFIX
+
+    reopened = (
+        await db.execute(
+            select(func.max(CtemCaseEvent.at)).where(
+                CtemCaseEvent.case_id == case_id,
+                CtemCaseEvent.kind == "state",
+                CtemCaseEvent.from_value.in_(CLOSED_STATES),
+                CtemCaseEvent.to_value.in_(OPEN_STATES),
+            )
+        )
+    ).scalar()
+    if reopened is None:
+        return False
+    filed = (
+        await db.execute(
+            select(WorkItem.id)
+            .where(
+                WorkItem.correlation_key.like(f"{GATE_KEY_PREFIX}%"),
+                WorkItem.correlation_key.like(f"%{case_id}"),
+                WorkItem.created_at >= reopened,
+            )
+            .limit(1)
+        )
+    ).first()
+    return filed is None
+
+
 async def _gate_holds(db: AsyncSession, case: CtemCase) -> bool:
-    """Whether an automatic close of *case* must go through its open gate (#3802)."""
-    return await _open_gate(db, case.id) and await _autonomy_waits(db, case)
+    """Whether an automatic close of *case* must go through its open gate (#3802).
+
+    A reopened case whose loop has filed no decision since the reopen holds as if gated (#4231).
+    """
+    gated = await _open_gate(db, case.id) or await _reopened_ungated(db, case.id)
+    return gated and await _autonomy_waits(db, case)
 
 
 async def _propose_close(db: AsyncSession, case: CtemCase, *, reason: str, evidence: str, now: datetime) -> bool:
