@@ -614,8 +614,8 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
             name=PURGE_TOOL,
             description=(
                 "Destructive: purge signals, non-manual cases. "
-                "confirm: word from get_ctem_signal_purge; resync_sources {route: {enabled, window, unit}}; "
-                "module_artifacts remove: drops unedited."
+                "confirm: get_ctem_signal_purge word; resync_sources {route: {enabled, window, unit}}; "
+                "module_artifacts remove drops unedited."
             ),
             input_schema={
                 "type": "object",
@@ -634,14 +634,11 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ),
         ToolDefinition(
             name=RUN_PASS_TOOL,
-            description=(
-                "Admin: run a CTEM pass now: settings, counts or skip reason. "
-                "inside_state=inventory_staleness. attack_surface_reraise: delta."
-            ),
+            description=("Admin: run a CTEM pass: settings, counts or skip; reraise: delta."),
             input_schema={
                 "type": "object",
                 "properties": {
-                    "name": {"type": "string", "enum": [*PASSES, RERAISE, *PASS_ALIASES]},
+                    "name": {"enum": [*PASSES, RERAISE, *PASS_ALIASES]},
                     "dry_run": {"type": "boolean"},
                     "offset": {"type": "integer"},
                 },
@@ -651,10 +648,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ),
         ToolDefinition(
             name=EVALUATE_TOOL,
-            description=(
-                "Admin: rerun the CTEM gate on signal_id or a page of signals "
-                "(state, limit<=200, cursor=next_cursor)."
-            ),
+            description=("Admin: rerun CTEM gate: signal_id or a page (state, limit<=200, cursor)."),
             input_schema={
                 "type": "object",
                 "properties": {
@@ -673,9 +667,9 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
             input_schema={
                 "type": "object",
                 "properties": {
-                    "group_by": {"type": "array", "items": {"type": "string", "enum": list(COUNT_DIMENSIONS)}},
-                    "state": {"type": "string", "enum": list(SIGNAL_STATES)},
-                    "trigger_path": {"type": "string", "enum": list(TRIGGER_PATHS)},
+                    "group_by": {"type": "array", "items": {"enum": list(COUNT_DIMENSIONS)}},
+                    "state": {"enum": list(SIGNAL_STATES)},
+                    "trigger_path": {"enum": list(TRIGGER_PATHS)},
                     "source_provider": {"type": "string"},
                     "reason_code": {"type": "string"},
                     "since": {"type": "string", "description": "ISO-8601, on last seen."},
@@ -711,7 +705,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ),
         ToolDefinition(
             name=TICKET_PRIORITIES_TOOL,
-            description="Admin: CTEM ticket priority map, defaults, project priorities; priority_map sets it.",
+            description="Admin: CTEM ticket priorities; priority_map sets them.",
             input_schema={
                 "type": "object",
                 "properties": {"priority_map": {"type": "object", "description": "{P1|P2|P3: name}"}},
@@ -721,11 +715,11 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ),
         ToolDefinition(
             name=REPAIR_TOOL,
-            description="Admin: CTEM attack-surface one-off repair; dry_run true unless false: discarded, cases, signal ids.",
+            description="Admin: attack-surface repair; dry run unless dry_run false.",
             input_schema={
                 "type": "object",
                 "properties": {
-                    "kind": {"type": "string", "enum": list(REPAIR_KINDS)},
+                    "kind": {"enum": list(REPAIR_KINDS)},
                     "dry_run": {"type": "boolean"},
                 },
                 "required": ["kind"],

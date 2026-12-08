@@ -68,6 +68,15 @@ async def _case(session: AsyncSession, org: uuid.UUID, title: str, state: str) -
     return case
 
 
+async def _call(user_id: uuid.UUID, **kwargs: Any) -> Any:
+    """One call of the tool acting for *user_id*: its text answer (``NOT_ADMIN``) or the JSON body."""
+    _, executor = build_ctem_admin_tools(user_id=str(user_id))
+    handler = executor.handler(REPAIR_TOOL)
+    assert handler is not None
+    text = str(await handler(**kwargs))
+    return text if text.startswith("Refused") else json.loads(text)
+
+
 def _signal(org: uuid.UUID, host: str, case: CtemCase) -> CtemSignal:
     return CtemSignal(
         organization_id=org,
@@ -112,16 +121,12 @@ async def test_the_tool_dry_runs_by_default_applies_on_false_and_refuses_a_membe
             route = await surface.repair_rolled_back_case_opened(session, org.id, dry_run=True)
             await session.rollback()
 
-        _, as_admin = build_ctem_admin_tools(user_id=str(admin))
-        _, as_member = build_ctem_admin_tools(user_id=str(member))
-        repair = as_admin.handler(REPAIR_TOOL)
-
-        refused = await as_member.handler(REPAIR_TOOL)(kind="rolled_back_case_opened", dry_run=False)
-        dry = json.loads(await repair(kind="rolled_back_case_opened"))
+        refused = await _call(member, kind="rolled_back_case_opened", dry_run=False)
+        dry = await _call(admin, kind="rolled_back_case_opened")
         async with sessions() as session:
             after_dry = {r.id: r.state for r in (await session.execute(select(CtemSignal))).scalars()}
-        applied = json.loads(await repair(kind="rolled_back_case_opened", dry_run=False))
-        again = json.loads(await repair(kind="rolled_back_case_opened", dry_run=True))
+        applied = await _call(admin, kind="rolled_back_case_opened", dry_run=False)
+        again = await _call(admin, kind="rolled_back_case_opened", dry_run=True)
         async with sessions() as session:
             rows = {r.id: r for r in (await session.execute(select(CtemSignal))).scalars()}
 
@@ -149,8 +154,7 @@ async def test_the_new_hosts_kind_answers_the_route_shape(monkeypatch: pytest.Mo
             await session.commit()
             route = await surface.repair_partial_read_new_hosts(session, org.id, dry_run=True)
 
-        _, executor = build_ctem_admin_tools(user_id=str(admin))
-        answer: dict[str, Any] = json.loads(await executor.handler(REPAIR_TOOL)(kind="new_hosts"))
+        answer = await _call(admin, kind="new_hosts")
 
     assert answer == {"kind": "new_hosts", **route}
     assert answer["dry_run"] is True
