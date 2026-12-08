@@ -278,6 +278,10 @@ records several sources hold on one thing into one canonical thing; the store of
   manager sends and the hostname `Amanis-MacBook-Pro` macOS derives from it are one key). An IP address is weak: it never
   merges, it is answered as a possible match. No merge when one source holds two ids, when a higher-ranked key
   differs on both sides, or when an administrator split the pair; an administrator's merge wins over the keys.
+  A MAC address merges on a shared value but never vetoes (`MERGE_ONLY_KINDS`, #4229): each source sees its own
+  subset of a machine's adapters, so two MAC lists with nothing in common do not split a host matched on its
+  hostname. A strong-key match a higher-ranked key refused (two serials under one hostname) is kept as a possible
+  match of that kind (`{kind: "hostname", value, with}`) on both assets, so an administrator can merge the pair.
   The answer does not depend on the order of the records and says why (`merged on serial`).
 - Code repositories (#1554): a row of category `source_code` and subcategory `code_repository` is keyed
   `repository`, `host/owner/repo` (GitLab `host/group/subgroup/project`) read from its URL, else from a name shaped

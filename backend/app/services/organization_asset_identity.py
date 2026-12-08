@@ -17,7 +17,10 @@ call; the store of later slices persists what it answers.
    IP address) never merges by itself: it is answered as a possible match.
    Two records are never merged when they come from the same source with
    different ids, when both sides already hold a higher-ranked key and those
-   keys differ, or when an administrator split them. An administrator's merge
+   keys differ (a MAC address excepted: each source sees its own adapters, so
+   MACs merge on a shared value and never veto, #4229), or when an
+   administrator split them. A strong-key match a higher-ranked key refused is
+   answered as a possible match of that kind, so the pair can be merged by hand. An administrator's merge
    wins over the keys. Every canonical thing says why it was merged
    ("merged on serial") and the order of the records never changes the answer.
 2. **Fields** (:func:`resolve_fields`): each field keeps its value per
@@ -60,6 +63,10 @@ DEFAULT_KEY_ORDER: tuple[str, ...] = (
 )
 #: Identifier kinds that never merge by themselves (shared, recycled, translated).
 WEAK_KINDS: frozenset[str] = frozenset({"ip"})
+#: Strong kinds that merge on a shared value but never veto a lower-ranked match (#4229): each source
+#: sees its own subset of a machine's adapters (the wireless one, a sibling, a dock), so two MAC lists
+#: with no value in common are no proof of two machines, the way two different serials are.
+MERGE_ONLY_KINDS: frozenset[str] = frozenset({"mac"})
 IDENTIFIER_KINDS: tuple[str, ...] = (*DEFAULT_KEY_ORDER, *sorted(WEAK_KINDS))
 #: Plain-language name of each kind, for the merge explanation.
 KIND_LABELS: dict[str, str] = {
@@ -404,17 +411,23 @@ def match_records(
         right = [records[i].ref for i in groups.members[rb]]
         return any(frozenset((x, y)) in decisions.splits for x in left for y in right)
 
-    def conflict(a: int, b: int, rank: int) -> bool:
+    def conflict(a: int, b: int, rank: int) -> str:
+        """Why *a* and *b* are not one thing: ``source``, ``key`` or ``split``; empty when nothing says so."""
         ra, rb = groups.find(a), groups.find(b)
         for source, ids in groups.ids[ra].items():
             other = groups.ids[rb].get(source)
             if other and source not in HAND_SOURCES and not (ids & other):
-                return True  # one source, two different ids: two things
+                return "source"  # one source, two different ids: two things
         for kind in key_order[:rank]:
+            if kind in MERGE_ONLY_KINDS:
+                continue  # a partial list: merges on a shared value, never vetoes (#4229)
             mine, theirs = groups.keys[ra][kind], groups.keys[rb][kind]
             if mine and theirs and not (mine & theirs):
-                return True  # a more reliable key says they differ
-        return split(a, b)
+                return "key"  # a more reliable key says they differ
+        return "split" if split(a, b) else ""
+
+    #: Strong-key matches a more reliable key refused (#4229): answered as possible matches.
+    refused: list[tuple[int, int, str, str]] = []
 
     for group in decisions.merges:
         present = sorted(index_of[ref] for ref in group if ref in index_of)
@@ -427,7 +440,12 @@ def match_records(
         for i in ordered:
             for value in sorted(records[i].keys(kind)):
                 j = owner.setdefault(value, i)
-                if j == i or groups.find(i) == groups.find(j) or conflict(i, j, rank):
+                if j == i or groups.find(i) == groups.find(j):
+                    continue
+                why = conflict(i, j, rank)
+                if why == "key":
+                    refused.append((i, j, kind, value))
+                if why:
                     continue
                 join(i, j, kind, value)
 
@@ -441,6 +459,15 @@ def match_records(
             records=[records[m] for m in members],
             merged_on=[event for joined, event in events if joined in mine],
         )
+
+    for i, j, kind, value in refused:
+        ra, rb = groups.find(i), groups.find(j)
+        if ra == rb:
+            continue
+        for here, there in ((ra, rb), (rb, ra)):
+            hint = {"kind": kind, "value": value, "with": canon[there].id}
+            if hint not in canon[here].possible_matches:
+                canon[here].possible_matches.append(hint)
 
     for kind in weak:
         seen: dict[str, int] = {}
