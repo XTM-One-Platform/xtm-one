@@ -50,6 +50,17 @@ _TOKEN = str(uuid.uuid5(uuid.NAMESPACE_URL, "test:xtm-hub-platform-token"))
 _NEW_TOKEN = str(uuid.uuid5(uuid.NAMESPACE_URL, "test:xtm-hub-platform-token-2"))
 
 
+@pytest.fixture(autouse=True)
+def _xtm_one_mode(monkeypatch):
+    """The check endpoint and the reachability probe are XTM One mode's: the mode of these tests."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "platform_mode", "xtm_one")
+    registration.forget_reachability()
+    yield
+    registration.forget_reachability()
+
+
 class _FakeHub:
     """Answers every registration check with ``status`` (or ``err``) and records the calls."""
 
@@ -357,11 +368,8 @@ async def test_only_admins_read_or_change_the_registration_and_anyone_reads_the_
     async def reachable(_base_url):
         return True
 
-    from app.core.config import settings
-
-    monkeypatch.setattr(settings, "platform_mode", "xtm_one")
     monkeypatch.setattr(hub, "xtm_hub_is_reachable", reachable)
-    registration._reachability.clear()
+    registration.forget_reachability()
     async with _database() as _sessions:
         member = SimpleNamespace(id=uuid.uuid4(), is_admin=False, role="user", email="member@acme.one.test")
         async with _client(member) as client:

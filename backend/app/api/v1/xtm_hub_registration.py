@@ -14,7 +14,8 @@
   Platform deployer calls it with the ``ADMIN_TOKEN`` key (``204``; ``400``
   for a token that is not one, ``502`` when the Hub refuses or cannot be
   reached).
-- ``POST /registration/check`` (admin): ask the Hub now.
+- ``POST /registration/check`` (admin): ask the Hub now (XTM One mode; in
+  Copilot mode it asks nothing and serves the stored registration).
 - ``DELETE /registration`` (admin): forget the registration locally (the Hub
   side is removed from the Hub's unregister page).
 
@@ -33,6 +34,7 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, require_admin
+from app.core.config import settings
 from app.core.database import get_db
 from app.integrations.providers.xtm_hub import xtm_hub_default_url
 from app.models.user import User
@@ -206,6 +208,9 @@ async def check_registration(
     admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> XtmHubRegistrationResponse:
+    if not settings.is_xtm_one:
+        # Copilot mode: nothing is sent to the Hub; the stored registration as it is.
+        return await _response(db)
     before = registration_service.view_of(await registration_service.load_registration(db))
     after = await registration_service.check_now(db)
     if after.status != before.status:

@@ -134,6 +134,27 @@ def registration_hub_url(raw: object) -> str:
 #: on every page, and a Hub that is down must not hold each read for the timeout.
 REACHABILITY_TTL_SECONDS = 30
 _reachability: dict[str, tuple[float, bool]] = {}
+#: The probe in flight per address: concurrent reads share it instead of each
+#: sending their own (bounded by the addresses, emptied as each probe ends).
+_probing: dict[str, asyncio.Task[bool]] = {}
+
+
+def forget_reachability(server_url: str | None = None) -> None:
+    """Drop the kept reachability answer of *server_url* (every address when ``None``)."""
+    if server_url is None:
+        _reachability.clear()
+        _probing.clear()
+    else:
+        _reachability.pop(server_url, None)
+
+
+async def _probe_and_keep(server_url: str) -> bool:
+    try:
+        reachable = await hub.xtm_hub_is_reachable(server_url)
+        _reachability[server_url] = (time.monotonic(), reachable)
+        return reachable
+    finally:
+        _probing.pop(server_url, None)
 
 
 async def hub_reachable(hub_url: str | None) -> bool | None:
@@ -141,8 +162,9 @@ async def hub_reachable(hub_url: str | None) -> bool | None:
 
     Probes ``hub.xtm_hub_server_url(hub_url)`` (the default Hub when *hub_url*
     is ``None``): an address the guard refuses is not called and reads
-    unreachable. The answer is kept for ``REACHABILITY_TTL_SECONDS`` per address;
-    the address itself is never served.
+    unreachable. The answer is kept for ``REACHABILITY_TTL_SECONDS`` per address,
+    and reads that arrive while it is being asked share one probe; the address
+    itself is never served.
     """
     if not settings.is_xtm_one:
         return None
@@ -153,9 +175,11 @@ async def hub_reachable(hub_url: str | None) -> bool | None:
     cached = _reachability.get(server_url)
     if cached is not None and now - cached[0] < REACHABILITY_TTL_SECONDS:
         return cached[1]
-    reachable = await hub.xtm_hub_is_reachable(server_url)
-    _reachability[server_url] = (time.monotonic(), reachable)
-    return reachable
+    probe = _probing.get(server_url)
+    if probe is None:
+        probe = _probing[server_url] = asyncio.ensure_future(_probe_and_keep(server_url))
+    # Shielded: a read that goes away does not cancel the probe the others wait on.
+    return await asyncio.shield(probe)
 
 
 async def registration_contract(db: AsyncSession) -> Contract:
@@ -177,11 +201,12 @@ async def check_registration(
     *contract* is declared with it: the Hub records a move between ``CE`` and
     ``EE`` and keeps the contract of a trial as it is. The call goes to
     ``hub.xtm_hub_server_url(hub_url)`` (``XTM_HUB_API_URL`` when set); an
-    address the guard refuses is not called and reads ``refused``.
+    address the guard refuses is not called and reads ``unreachable`` (a setting
+    to fix, not an answer of the Hub: the registration is kept).
     """
     server_url = hub.xtm_hub_server_url(hub_url)
     if not server_url:
-        return "refused"
+        return "unreachable"
     data, err = await hub.xtm_hub_graphql(
         server_url,
         REFRESH_MUTATION,
@@ -394,6 +419,8 @@ async def check_now(db: AsyncSession) -> RegistrationView:
     contract = await registration_contract(db)
     await db.commit()
     outcome = await _check_snapshot(snapshot, platform_id, contract)
+    # The admin just asked: the next status read asks the Hub again.
+    forget_reachability(hub.xtm_hub_server_url(snapshot.hub_url))
     # A miss means a newer registration replaced this one: show it as it is.
     await _apply(db, snapshot, outcome)
     return view_of(await db.get(XtmHubRegistration, SINGLETON_ID, populate_existing=True))

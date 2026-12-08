@@ -70,8 +70,9 @@ from urllib.parse import quote, urlsplit
 
 import httpx
 
-from app.core.config import settings
+from app.core.config import XTM_HUB_LOOPBACK_HOSTS, settings
 from app.core.egress import egress_client
+from app.core.log_once import log_once_soon
 from app.integrations.base import BaseIntegration, OAuthDefaults
 from app.integrations.file_delivery import (
     deliver_file,
@@ -95,8 +96,8 @@ _GRAPHQL_PATH = "/graphql-api"
 _RESOURCE_PAGE_PATH = "/cybersecurity-solutions"
 
 _TIMEOUT_SECONDS = 20
-#: The reachability probe is a hint for a page: short, with a total deadline.
 _HEALTH_PATH = "/health"
+#: The reachability probe is a hint for a page: short, with a total deadline.
 _HEALTH_TIMEOUT_SECONDS = 3
 #: A page of 50 resources with their descriptions stays well under this.
 _MAX_RESPONSE_BYTES = 4 * 1024 * 1024
@@ -220,7 +221,7 @@ _NO_API_TOKENS = (
 _API_TOKEN_RE = re.compile(r"^xhp_[A-Za-z0-9_-]{43}$")
 #: What the token half of ``base_url||token`` holds when there is no token.
 _NO_TOKEN_MARKERS = frozenset({"", "__no_auth__", "__dummy__"})
-_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+_LOOPBACK_HOSTS = XTM_HUB_LOOPBACK_HOSTS
 #: What the Hub's ``settings.capabilities`` says once it accepts API tokens.
 _API_TOKENS_CAPABILITY = "API_TOKENS"
 #: Hub resources are JSON documents, archives or images.
@@ -502,15 +503,24 @@ def xtm_hub_server_url(hub_url: object) -> str:
         return xtm_hub_token_url(hub_url)
     bound = xtm_hub_token_url(override)
     if not bound:
-        logger.warning("XTM_HUB_API_URL is not an https URL (http only for an XTM Hub on this machine): not used.")
+        # Said once (this runs on every status read), never with the value; the
+        # startup validator refuses such a value, so this is a setting changed after boot.
+        log_once_soon(
+            logger,
+            logging.WARNING,
+            "xtm_hub:api_url_refused",
+            "XTM_HUB_API_URL is not an https URL (http only for an XTM Hub on this machine): not used.",
+            interval=3600,
+        )
     return bound
 
 
 async def xtm_hub_is_reachable(base_url: str) -> bool:
     """Whether the Hub at *base_url* answers ``HEAD /health`` with a 2xx in a short time.
 
-    No redirect is followed and no proxy setting is read; a timeout or any
-    network error reads as unreachable. Only the kind of failure is logged,
+    No redirect is followed and the environment's proxy variables are not read
+    (the platform's outbound rules of ``egress_client`` still apply); a timeout
+    or any network error reads as unreachable. Only the kind of failure is logged,
     never the address.
     """
     try:

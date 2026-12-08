@@ -283,6 +283,10 @@ PLATFORM_MODES = ("xtm_one", "copilot", "dev", "ai_disabled")
 #: The licence-required agentic modes (``Settings.is_copilot_like``).
 COPILOT_LIKE_MODES = ("copilot", "dev")
 
+#: The hosts that count as "this machine" for an XTM Hub address that may use plain http
+#: (``integrations/providers/xtm_hub.py`` and ``Settings.xtm_hub_api_url`` read the one list).
+XTM_HUB_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
 #: The modes where AI runs: every mode but ``ai_disabled``. A generic AI
 #: capability (evaluation, dev-docs/mode-split.md) is on in all of them; the
 #: built-in benchmark is seeded in these modes.
@@ -437,9 +441,11 @@ class Settings(BaseSettings):
     # The address the backend reaches the XTM Hub on, when it differs from the
     # Hub URL (an internal address), like ``OPENCTI_API_URL`` for a platform.
     # Empty (default) means the Hub URL. It replaces the Hub URL for the
-    # server-side calls only (the reachability probe, the registration check
-    # and the platform token verification), goes through the same guard as the
-    # Hub URL (``xtm_hub_server_url``) and is never stored, served or logged.
+    # server-side calls only (the reachability probe, the registration check,
+    # the platform token verification and the automatic registration), goes
+    # through the same guard as the Hub URL (``xtm_hub_server_url``) and is
+    # never stored, served or logged. Refused at startup when the guard would
+    # refuse it, without echoing the value (``hide_input_in_errors``).
     xtm_hub_api_url: str = ""
 
     # --- Telemetry tags ---
@@ -3584,6 +3590,9 @@ class Settings(BaseSettings):
         "env_file": (".env", "../.env"),
         "env_file_encoding": "utf-8",
         "extra": "ignore",
+        # A refused value is never echoed in the startup error: some settings
+        # are addresses an operator keeps out of logs (``XTM_HUB_API_URL``).
+        "hide_input_in_errors": True,
     }
 
     # What ``_EnvironmentRecord`` saw while this instance was built.
@@ -3920,6 +3929,38 @@ class Settings(BaseSettings):
             raise ValueError(
                 "XTM_HUB_DEFAULT_URL must be an absolute http(s) URL without "
                 f"credentials, query or fragment, got {v!r}"
+            )
+        return normalized.rstrip("/")
+
+    @field_validator("xtm_hub_api_url")
+    @classmethod
+    def _validate_xtm_hub_api_url(cls, v: str) -> str:
+        # Optional: empty means the Hub URL. Anything else must be an address
+        # the guard of the Hub URL accepts (``xtm_hub_token_url``): https, or
+        # http for a Hub on this machine, without credentials, query or
+        # fragment. The message names the variable, never the value.
+        normalized = (v or "").strip()
+        if not normalized:
+            return ""
+        from urllib.parse import urlsplit
+
+        try:
+            parts = urlsplit(normalized)
+            hostname = (parts.hostname or "").lower()
+        except ValueError:
+            parts, hostname = None, ""
+        if (
+            parts is None
+            or not hostname
+            or parts.username
+            or parts.password
+            or parts.query
+            or parts.fragment
+            or not (parts.scheme == "https" or (parts.scheme == "http" and hostname in XTM_HUB_LOOPBACK_HOSTS))
+        ):
+            raise ValueError(
+                "XTM_HUB_API_URL must be an absolute https URL (http only for an XTM Hub on this machine) "
+                "without credentials, query or fragment"
             )
         return normalized.rstrip("/")
 
