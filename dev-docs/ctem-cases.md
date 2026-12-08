@@ -1224,8 +1224,12 @@ loop, and the read logs the time of each phase (stack and relations, split into
 stack and relations, remediations, issues). The remediation batches of that read go to
 OpenCTI at once (`_REMEDIATION_CONCURRENCY`, #4152), and so do the stack lookup batches
 (`_STACK_READ_CONCURRENCY`, a finished batch starting the next instead of fixed waves) and
-the `fromId` chunks of the relations (`_STACK_VULNS_CONCURRENCY`); the answers keep the
-batch order, so the issue cap keeps the same relations. The primary asset index of a view
+the `fromId` chunks of the relations (`_STACK_VULNS_CONCURRENCY`); a stack that matches fewer
+Software than one chunk holds is spread over that many smaller chunks (`_relation_chunks`), so
+its relation pages no longer follow one another; the answers keep the
+batch order, so the issue cap keeps the same relations. The list read logs its phases too
+(`list read of`: cases, view, gone, rows, visibility; `list page of`: the `Server-Timing`
+phases of one page, #4152), so a slow `/ctem-cases` names its phase in the logs. The primary asset index of a view
 build (`_primary_asset_reach`) is read in a database session of its own while the products
 answer (`_primary_asset_reach_apart`, #4152), and the reach awaits that read instead of a
 second one. The organization's matcher stack is shared

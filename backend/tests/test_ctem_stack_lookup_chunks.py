@@ -210,6 +210,37 @@ async def test_an_error_on_one_relation_chunk_fails_and_cancels_the_rest(monkeyp
     assert finished == []
 
 
+@pytest.mark.parametrize(
+    ("count", "sizes"),
+    [
+        (0, []),
+        (3, [1, 1, 1]),
+        (46, [12, 12, 12, 10]),
+        (500, [125, 125, 125, 125]),
+        (1_000, [200] * 5),
+    ],
+)
+def test_the_relation_chunks_spread_a_small_stack_over_the_concurrency(count: int, sizes: list[int]) -> None:
+    # ctem.one (#4152): 46 matched Software were one fromId chunk whose three pages followed one
+    # another; they are now four chunks read at once, never past the clause-safe chunk.
+    ids = [f"sw-{i}" for i in range(count)]
+    chunks = source._relation_chunks(ids)
+    assert [len(c) for c in chunks] == sizes
+    assert [i for c in chunks for i in c] == ids
+    assert len(chunks) <= max(source._STACK_VULNS_CONCURRENCY, -(-count // source._STACK_IDS_CHUNK))
+
+
+@pytest.mark.asyncio
+async def test_a_small_stack_reads_its_relations_in_several_chunks_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = _Tracked()
+    monkeypatch.setattr(source, "_graphql", fake)
+    ids = [f"sw-{i}" for i in range(46)]
+    relations, complete, err = await source._stack_relations(NO_CLIENT, "http://octi", {}, ids)
+    assert err is None and complete is True
+    assert [r["from"]["id"] for r in relations] == ids
+    assert fake.peak["vulns"] == source._STACK_VULNS_CONCURRENCY
+
+
 @pytest.mark.asyncio
 async def test_the_relation_cap_marks_the_read_incomplete(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(source, "OCTI_ISSUE_CAP", 250)

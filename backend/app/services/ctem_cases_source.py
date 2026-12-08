@@ -1000,6 +1000,10 @@ async def _stack_relations(
     The ``fromId`` chunks (#1811) are read at once, :data:`_STACK_VULNS_CONCURRENCY` in flight
     (#4152); the pages of one chunk follow its cursor. The relations keep the chunk order, so the
     cap keeps the same relations as a read one chunk after another.
+
+    The ids are spread over the concurrency (:func:`_relation_chunks`): a stack that matches fewer
+    Software than one chunk holds was one chunk whose pages followed one another (ctem.one, 46
+    Software and 1,382 relations: three pages, 1.2 to 2.7 s); each smaller chunk now reads its own.
     """
     gate = asyncio.Semaphore(_STACK_VULNS_CONCURRENCY)
 
@@ -1020,8 +1024,7 @@ async def _stack_relations(
                     return found, True, None
         return found, False, None
 
-    chunks = [ids[start : start + _STACK_IDS_CHUNK] for start in range(0, len(ids), _STACK_IDS_CHUNK)]
-    tasks = [asyncio.ensure_future(chunk(c)) for c in chunks]
+    tasks = [asyncio.ensure_future(chunk(c)) for c in _relation_chunks(ids)]
     relations: list[dict[str, Any]] = []
     try:
         for task in tasks:
@@ -1039,6 +1042,13 @@ async def _stack_relations(
             if not task.done():
                 task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+
+
+def _relation_chunks(ids: list[str]) -> list[list[str]]:
+    """*ids* in order, in ``fromId`` chunks of at most :data:`_STACK_IDS_CHUNK` (#1811), and at least
+    :data:`_STACK_VULNS_CONCURRENCY` chunks when there are that many ids (#4152)."""
+    size = min(_STACK_IDS_CHUNK, max(1, -(-len(ids) // _STACK_VULNS_CONCURRENCY)))
+    return [ids[start : start + size] for start in range(0, len(ids), size)]
 
 
 def _vulnerability_ids(relations: list[dict[str, Any]]) -> list[str]:
