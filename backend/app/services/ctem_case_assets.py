@@ -24,8 +24,9 @@ records them with their provenance:
 - :func:`inventory_names`, :func:`fold_names` and :func:`fold_issue` (#4295): the
   names an issue gives one host (its record name, its hostname, its FQDN) folded
   to that inventory asset, once, with the other names as ``asset_aliases``;
-- :func:`repair_case_asset_aliases`: how many open cases named one inventory
-  asset under two names (dry run), and the cached views retired (apply).
+- :func:`repair_case_asset_aliases`: how many open cases fold one inventory
+  asset named twice at read (nothing is stored), the cached views refreshed
+  (apply) and a post-state check of the fold (#4351).
 
 A row's ``asset_id`` is the CTEM inventory id (``organization_assets.id``,
 ``id_space`` ``inventory``), never a module id: the module ids are its
@@ -438,20 +439,21 @@ async def fold_issues(db: AsyncSession, organization_id: uuid.UUID | None, issue
 
 #: The case ids a repair answer names, at most.
 _REPAIR_IDS = 50
+#: What the ``case_asset_aliases`` repair stores: nothing (#4351).
+REPAIR_ALIASES_NOTE = (
+    "nothing is stored; cases fold by inventory identity at read; apply only refreshes the cached views"
+)
+#: What a view cache refresh does (#4351): a generation bump, never a removal.
+VIEW_REFRESH_NOTE = (
+    "view_cache_refreshed: the cached case views of these verticals were marked stale; the next read of "
+    "each viewer rebuilds them folded; nothing was removed"
+)
 
 
-async def repair_case_asset_aliases(
-    db: AsyncSession, organization_id: uuid.UUID, *, dry_run: bool = True
-) -> dict[str, Any]:
-    """The open cases whose signals name one inventory asset under two names, and their views retired (#4295).
-
-    No case stores its assets: a case read builds them from its members (#2635), and since #4295
-    folds them by inventory identity. The dry run counts the open cases whose signal members name
-    an inventory asset under more than one name (``cases_changed``) and the duplicate names merged
-    (``assets_merged``); the apply retires every cached view of their verticals, so the next read
-    of each builds folded. Product members (OpenCTI, OpenAEV) are read with a viewer's own
-    credentials and are not counted here; they fold the same way at the next view build.
-    """
+async def _signal_names_by_case(
+    db: AsyncSession, organization_id: uuid.UUID
+) -> tuple[dict[str, list[str]], dict[str, str]]:
+    """Per open case, the asset names its open signal members give, and its vertical (read only)."""
     from sqlalchemy import String, cast
 
     from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseIssue
@@ -479,31 +481,86 @@ async def repair_case_asset_aliases(
         names = [*((ref,) if kind == "asset" and ref else ()), *decision_assets(decision or {})]
         names_by_case.setdefault(str(case_id), []).extend(names)
         verticals[str(case_id)] = str(vertical or "cyber")
+    return names_by_case, verticals
+
+
+def listed_duplicates(names: Iterable[str], resolved: Mapping[str, tuple[str, str]]) -> int:
+    """How many inventory assets the folded *names* still list more than once (#4351, pure).
+
+    The fold the view uses (:func:`fold_names`); each listed name is mapped back to the inventory
+    asset it stands for (the name as resolved, else the one asset whose inventory name it is). 0 when
+    every inventory asset is listed once.
+    """
+    folded, _aliases = fold_names(names, resolved)
+    by_canonical: dict[str, set[str]] = {}
+    for asset_id, canonical in resolved.values():
+        by_canonical.setdefault(asset_key(canonical), set()).add(asset_id)
+    seen: dict[str, int] = {}
+    for name in folded:
+        hit = resolved.get(name)
+        ids = {hit[0]} if hit else by_canonical.get(asset_key(name), set())
+        if len(ids) == 1:
+            only = next(iter(ids))
+            seen[only] = seen.get(only, 0) + 1
+    return sum(1 for count in seen.values() if count > 1)
+
+
+async def repair_case_asset_aliases(
+    db: AsyncSession, organization_id: uuid.UUID, *, dry_run: bool = True
+) -> dict[str, Any]:
+    """The open cases that fold one inventory asset named twice at read, and their views refreshed (#4295, #4351).
+
+    No case stores its assets: a case read builds them from its members (#2635), and since #4295
+    folds them by inventory identity. Nothing here writes to the database (``stored_changes`` 0).
+    The dry run counts the open cases whose signal members name an inventory asset under more than
+    one name (``cases_folded_at_read``) and the duplicate names the read folds (``assets_merged``);
+    those counts come from the stored signal names, so they are the same before and after an apply.
+    The apply refreshes the cached views of their verticals (``view_cache_refreshed``: a generation
+    bump, the next read of each viewer rebuilds folded, nothing removed) and answers ``post_check``:
+    the listed cases read again through the same fold, ``cases_still_listing_duplicates`` 0 when the
+    fold holds. Product members (OpenCTI, OpenAEV) are read with a viewer's own credentials and are
+    not counted here; they fold the same way at the next view build.
+    """
+    names_by_case, verticals = await _signal_names_by_case(db, organization_id)
     resolved = await inventory_names(db, organization_id, {n for names in names_by_case.values() for n in names})
-    changed: list[str] = []
+    folded_cases: list[str] = []
     merged = 0
     for case_id, names in names_by_case.items():
         folded, _aliases = fold_names(names, resolved)
         distinct = len({asset_key(n) for n in names if asset_key(n)})
         if distinct > len(folded):
-            changed.append(case_id)
+            folded_cases.append(case_id)
             merged += distinct - len(folded)
     answer: dict[str, Any] = {
         "dry_run": dry_run,
         "open_cases_read": len(names_by_case),
-        "cases_changed": len(changed),
+        "cases_folded_at_read": len(folded_cases),
         "assets_merged": merged,
-        "case_ids": sorted(changed)[:_REPAIR_IDS],
+        "case_ids": sorted(folded_cases)[:_REPAIR_IDS],
+        "stored_changes": 0,
+        "note": REPAIR_ALIASES_NOTE,
         "members": "signal members only; product members fold at the next view build",
     }
-    if not dry_run and changed:
+    if not dry_run and folded_cases:
         from app.services.ctem_cases_view import forget_all_views
 
-        retired = sorted({verticals[c] for c in changed})
-        for vertical in retired:
+        refreshed = sorted({verticals[c] for c in folded_cases})
+        for vertical in refreshed:
             await forget_all_views(vertical)
-        answer["views_retired"] = retired
+        answer["view_cache_refreshed"] = refreshed
+        answer["view_cache_note"] = VIEW_REFRESH_NOTE
+    if not dry_run:
+        answer["post_check"] = await _post_check(db, organization_id, folded_cases)
     return answer
+
+
+async def _post_check(db: AsyncSession, organization_id: uuid.UUID, case_ids: list[str]) -> dict[str, int]:
+    """The *case_ids* read again through the view's fold: how many still list one asset twice (#4351)."""
+    names_by_case, _verticals = await _signal_names_by_case(db, organization_id)
+    wanted = {c: names_by_case[c] for c in case_ids if c in names_by_case}
+    resolved = await inventory_names(db, organization_id, {n for names in wanted.values() for n in names})
+    still = sum(1 for names in wanted.values() if listed_duplicates(names, resolved))
+    return {"cases_read": len(wanted), "cases_still_listing_duplicates": still}
 
 
 def _alias_names(found: Any) -> list[str]:
