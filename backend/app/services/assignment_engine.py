@@ -1407,16 +1407,19 @@ NO_MEMORY_CONTEXT = "without_memory"
 
 async def inherited_no_memory_context(db: AsyncSession, parent_run_id: str | _uuid.UUID | None) -> dict[str, bool]:
     """The mark a background task *parent_run_id* spawns takes: set when that
-    run carries it, or is a person's run on the agent-level lane, so the
-    task's turn, acting as that person, brings none of their memory into what
-    the agent-level pool keeps. A run with no person has none to keep out."""
+    run carries it, or acts as a person on the agent-level lane
+    (``_acting_identity``: a run with no user acts as its agent's owner), so
+    the task's turn, acting as that person, brings none of their memory into
+    what the agent-level pool keeps. A run acting as no one has none to keep
+    out."""
     rid = safe_uuid(parent_run_id)
     run = await db.get(AssignmentRun, rid) if rid else None
     if run is None:
         return {}
     if (run.trigger_context or {}).get(NO_MEMORY_CONTEXT):
         return {NO_MEMORY_CONTEXT: True}
-    if run.user_id is not None and not await _memory_lane_is_private(db, run):
+    agent = await db.get(Agent, run.agent_id)
+    if _acting_identity(run.user_id, agent) is not None and not await _memory_lane_is_private(db, run):
         return {NO_MEMORY_CONTEXT: True}
     return {}
 
@@ -6266,11 +6269,13 @@ async def execute_assignment_run(
             # The run's lane, taken once: the write below keeps it, and may
             # only narrow it, never widen it to the agent-level lane.
             _run_lane = await run_memory_lane(db, run, agent, assignment)
-            # A run of a person on the agent-level lane: what it hands a
-            # consulted or transferred-to agent reads and writes no memory, so
-            # none of that person's reaches the pool. A run with no person
-            # has none to keep out: its helpers keep their memory.
-            _helpers_without_memory = _run_lane is None and run.user_id is not None
+            # A run acting as a person on the agent-level lane (a run with no
+            # user acts as its agent's owner, ``_acting_identity``): what it
+            # hands a consulted or transferred-to agent runs as that person,
+            # so it reads and writes no memory, and none of theirs reaches the
+            # pool. A run acting as no one has none to keep out: its helpers
+            # keep their memory.
+            _helpers_without_memory = _run_lane is None and effective_user_id is not None
             agent_memory_text, user_memory_text = await _load_memory_context(
                 db,
                 agent,
