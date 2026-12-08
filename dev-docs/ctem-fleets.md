@@ -2537,7 +2537,16 @@ the stored draft is read with `get_opencti_draft_info` and the case in the
 live data; a validated draft keeps the live case and clears the draft id; a
 draft gone with no live case clears both ids, names the loss in
 `missing_context` and files one `opencti:pir-desk:approval:lost:<draft id>`
-item (`LOST_CASE_PREFIX`) instead of a silent rebuild. Both prefixes sit under
+item (`LOST_CASE_PREFIX`) instead of a silent rebuild. A draft deleted or
+validated in OpenCTI closes the cards that ask about it (#4382,
+`_DRAFT_CARDS_CHECK`): every run lists the open `approval:draft:` cards, reads
+each draft, and for a draft that answers not found closes its approval card and
+every other open `opencti:pir-desk:` item naming its id (a marking card, a
+follow-up; never a `lost:` card), `done` with `DRAFT_VALIDATED_RESULT` when the
+case is live, else `cancelled` with `DRAFT_GONE_RESULT`. An error or a timeout
+is not a not found. Because the check reads every open card, the orphans left
+before the fix are closed by the first run after the upgrade, with no
+migration. Both prefixes sit under
 `APPROVAL_PREFIX`, so `Gate answered` applies the answer (validate the draft
 with `apply_opencti_draft` when the run offers it, else say it must be
 validated in OpenCTI; discard; rebuild or leave a lost case).
