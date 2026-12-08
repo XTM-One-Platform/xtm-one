@@ -181,7 +181,9 @@ def test_a_typed_profile_row_named_in_full_still_resolves() -> None:
 
 
 def test_the_match_kind_of_each_shape() -> None:
-    assert pa.match_kind("cpe:2.3:a:citrix:analytics:*", "analytics") == "cpe"
+    # #4212: a CPE met by its product word alone is a name match.
+    assert pa.match_kind("cpe:2.3:a:citrix:analytics:*", "analytics") == "name"
+    assert pa.match_kind("cpe:2.3:a:citrix:analytics:*", "Citrix Analytics 2.1") == "cpe"
     assert pa.match_kind("Citrix Analytics", "Citrix Analytics 2.1") == "vendor_product"
     assert pa.match_kind("Analytics Server", "Citrix Analytics Server") == "vendor_product"
     assert pa.match_kind("Citrix Analytics", "analytics") == "name"
