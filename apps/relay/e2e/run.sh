@@ -57,5 +57,5 @@ if [ "${RELAY_E2E_BUILD:-0}" = "1" ]; then
   "${compose[@]}" build platform relay
 fi
 
-"${compose[@]}" up -d --no-build minio postgres redis platform onprem-splunk relay-net
+"${compose[@]}" up -d --no-build rustfs postgres redis platform onprem-splunk relay-net
 python3 apps/relay/e2e/relay_e2e.py

@@ -190,21 +190,23 @@ jobs:
         with:
           ref: ${{ needs.target.outputs.sha }}
           persist-credentials: false
-      - name: Start Silo (S3 object storage)
+      - name: Start RustFS (S3 object storage)
         run: |
           # Pulled first, three attempts 10 s then 20 s apart, so a transient
           # Docker Hub reset on a blob download is retried, not a red job.
           for attempt in 1 2 3; do
-            docker pull --quiet pgsty/silo:latest && break
-            [ "$attempt" -eq 3 ] && { echo "::error::docker pull pgsty/silo failed after 3 attempts"; exit 1; }
+            docker pull --quiet rustfs/rustfs:1.0.7 && break
+            [ "$attempt" -eq 3 ] && { echo "::error::docker pull rustfs/rustfs failed after 3 attempts"; exit 1; }
             echo "::warning::docker pull failed (attempt $attempt of 3), retrying in $((attempt * 10))s"
             sleep $((attempt * 10))
           done
-          docker run -d --name minio \
+          docker run -d --name rustfs \
             -p 9000:9000 \
-            -e MINIO_ROOT_USER=copilot \
-            -e MINIO_ROOT_PASSWORD=copilot_dev_secret \
-            pgsty/silo:latest server /data
+            -e RUSTFS_ACCESS_KEY=copilot \
+            -e RUSTFS_SECRET_KEY=copilot_dev_secret \
+            -e RUSTFS_OBS_LOG_DIRECTORY= \
+            -e RUSTFS_CHECK_UPDATE=false \
+            rustfs/rustfs:1.0.7
           # A storage that never came up must fail here, not later in the
           # bootstrap tests.
           ready=0
@@ -212,16 +214,16 @@ jobs:
           # Each probe is bounded too: a connection that never answers must not
           # hold the step past the deadline.
           while [ $((SECONDS - start)) -lt 30 ]; do
-            if curl -sf --max-time 2 http://localhost:9000/minio/health/live > /dev/null; then
-              echo "Silo is ready after $((SECONDS - start))s"
+            if curl -sf --max-time 2 http://localhost:9000/health/ready > /dev/null; then
+              echo "RustFS is ready after $((SECONDS - start))s"
               ready=1
               break
             fi
             sleep 1
           done
           if [ "$ready" -ne 1 ]; then
-            echo "::error::Silo did not become healthy within 30s"
-            docker logs --tail 100 minio || true
+            echo "::error::RustFS did not become healthy within 30s"
+            docker logs --tail 100 rustfs || true
             exit 1
           fi
       - uses: actions/setup-python@v6

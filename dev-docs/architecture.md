@@ -16,7 +16,7 @@ The system is designed to be:
 
 ## 2. High-Level Architecture
 
-The platform is containerized via Docker Compose: the platform, the worker (scaled with `--scale worker=N`), a two-replica `worker-preview` pool that also draws Video Studio scene previews, PostgreSQL, Redis and Silo, plus an optional OpenSandbox server (`opensandbox` profile). A single **unified platform container** (built from the root `Dockerfile`) runs FastAPI on port 4000 and serves both the API and the built frontend static files (plus the Office Add-in at `/office/`) -- there is no nginx and no separate frontend container. A separate **worker container** (built from `Dockerfile.worker`) runs the SAQ worker and the durable orchestration reconciler.
+The platform is containerized via Docker Compose: the platform, the worker (scaled with `--scale worker=N`), a two-replica `worker-preview` pool that also draws Video Studio scene previews, PostgreSQL, Redis and RustFS, plus an optional OpenSandbox server (`opensandbox` profile). A single **unified platform container** (built from the root `Dockerfile`) runs FastAPI on port 4000 and serves both the API and the built frontend static files (plus the Office Add-in at `/office/`) -- there is no nginx and no separate frontend container. A separate **worker container** (built from `Dockerfile.worker`) runs the SAQ worker and the durable orchestration reconciler.
 
 ```mermaid
 graph TD
@@ -44,7 +44,7 @@ graph TD
     subgraph Data Layer
         PG[(PostgreSQL 17 + pgvector)]
         Redis[(Redis 8)]
-        MinIO[(Silo / S3 Storage)]
+        MinIO[(RustFS / S3 Storage)]
     end
 
     subgraph "External Ecosystem"
@@ -93,7 +93,7 @@ graph TD
 | **XTM One Relay** | Rust, `apps/relay` | Egress proxy inside a customer network: connects out to `/api/v1/relays/connect` and pulls the HTTP requests routed to its relay group (integrations, MCP servers, flow HTTP steps). Fails closed. See [relays.md](relays.md). |
 | **PostgreSQL** | PostgreSQL 17 + pgvector | Primary persistent store. Relational data (Users, Agents, Assignments, orchestration executions) and vector embeddings (Agent Memory, Knowledge Base chunks). |
 | **Redis** | Redis 8 | SAQ job queue, pub/sub for chat turn fan-out, caching, short/medium-term agent and user memory. |
-| **Silo** | Silo (S3-compatible, community-maintained MinIO fork) | Object storage for chat file attachments, AI-generated images, and code interpreter charts. Swappable with AWS S3. |
+| **RustFS** | RustFS (S3-compatible, Apache 2.0; replaced Silo, the MinIO fork) | Object storage for chat file attachments, AI-generated images, and code interpreter charts. Swappable with AWS S3. |
 
 ## 3. Core Concepts & Data Models
 
@@ -643,7 +643,7 @@ Custom tools allow users to write JavaScript or Python that agents can invoke:
 - **MCP**: Model Context Protocol SDK for tool server communication
 - **Security**: Fernet encryption for secrets, JWT + OIDC + SAML for auth
 - **Observability**: Native trace store (PostgreSQL or ClickHouse), optional Langfuse export, Prometheus metrics
-- **File Storage**: Silo (S3-compatible)
+- **File Storage**: RustFS (S3-compatible)
 - **Browser Automation**: Playwright (headless) for the `browser` built-in tool
 
 ### Frontend
@@ -812,7 +812,7 @@ xtm-one/
 ├── mcp-registry/           # MCP Registry entries of the served MCP servers
 ├── Dockerfile              # Unified platform image (backend + built frontend, port 4000)
 ├── Dockerfile.worker       # Worker image (SAQ + orchestration reconciler)
-├── docker-compose.yml      # Full stack: Silo, Postgres, Redis, Platform, Worker, Worker preview, optional OpenSandbox
+├── docker-compose.yml      # Full stack: RustFS, Postgres, Redis, Platform, Worker, Worker preview, optional OpenSandbox
 └── docker-compose.dev.yml  # Dev override of docker-compose.yml: hot-reloading platform, worker and Vite frontend
 ```
 
@@ -867,14 +867,14 @@ The platform includes an admin-only AI Adoption dashboard for tracking agentic A
 
 The system is designed for Docker Compose deployment.
 
-- **Production**: `docker-compose.yml` runs Silo, PostgreSQL, Redis, the platform, the worker and the worker-preview pool, plus OpenSandbox under the `opensandbox` profile. Relays and the trainer ship as separate images (`xtmone/relay`, `xtmone/trainer`) that run outside the stack. The platform container serves everything on port 4000: FastAPI handles `/api`, `/v1`, `/mcp`, and WebSockets directly, and a catch-all route serves the built React SPA (plus the Office Add-in under `/office/`). There is no nginx and no separate frontend container.
-- **Development**: `docker-compose.dev.yml` overrides `docker-compose.yml` (`make up`, which wraps `docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build`): the platform (port 8100) and worker run the checkout's backend sources with hot reload, a Vite dev server (port 3100) replaces the built frontend, and PostgreSQL, Redis and Silo are published on the host. Opt-in profiles add RedisInsight (`tools`) and a Redis Sentinel topology (`ha`).
+- **Production**: `docker-compose.yml` runs RustFS, PostgreSQL, Redis, the platform, the worker and the worker-preview pool, plus OpenSandbox under the `opensandbox` profile. Relays and the trainer ship as separate images (`xtmone/relay`, `xtmone/trainer`) that run outside the stack. The platform container serves everything on port 4000: FastAPI handles `/api`, `/v1`, `/mcp`, and WebSockets directly, and a catch-all route serves the built React SPA (plus the Office Add-in under `/office/`). There is no nginx and no separate frontend container.
+- **Development**: `docker-compose.dev.yml` overrides `docker-compose.yml` (`make up`, which wraps `docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build`): the platform (port 8100) and worker run the checkout's backend sources with hot reload, a Vite dev server (port 3100) replaces the built frontend, and PostgreSQL, Redis and RustFS are published on the host. Opt-in profiles add RedisInsight (`tools`) and a Redis Sentinel topology (`ha`).
 
 ### Container Architecture
 
 | Container | Image | Command | Port |
 |-----------|-------|---------|------|
-| **minio** | `pgsty/silo:latest` (Silo, the community-maintained MinIO fork; the Docker Hub `minio/minio` repository was removed) | `server /data` | 9000, 9001 |
+| **rustfs** | `rustfs/rustfs:1.0.7` (RustFS; network alias `minio`, keeps the `minio-data` volume) | image default (`/data`) | 9000, 9001 |
 | **postgres** | `pgvector/pgvector:pg17` | Default | 5432 |
 | **redis** | `redis:8-alpine` | Default | 6379 |
 | **platform** | Root `Dockerfile` (Python 3.14 + built frontend) | `start-uvicorn.sh 4000` (uvicorn `app.main:application`) | 4000 |

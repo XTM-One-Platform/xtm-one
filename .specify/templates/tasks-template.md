@@ -14,7 +14,7 @@ work that doesn't touch the backend (e.g. frontend-only copy/styling
 changes). Per this project's constitution (see the CI-Enforced Quality
 Gates principle), any backend change MUST include test tasks — unit tests by
 default, plus `integration`-marked tests for behavior touching real
-Postgres/Redis/MinIO — since these are blocking CI gates here, not an
+Postgres/Redis/RustFS — since these are blocking CI gates here, not an
 optional nice-to-have.
 
 **Organization**: Tasks are grouped by user story to enable independent implementation and testing of each story.

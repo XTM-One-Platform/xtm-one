@@ -2424,7 +2424,7 @@ class Settings(BaseSettings):
     s3_bucket: str = "copilot-files"
     s3_use_ssl: bool = False
     s3_reject_unauthorized: bool = True
-    s3_region: str = ""  # Required for AWS S3, ignored by MinIO
+    s3_region: str = ""  # Required for AWS S3; docker-compose.yml also gives it to RustFS
     # AWS credentials from the pod/instance role (IRSA, EKS Pod Identity, ECS, EC2)
     # instead of S3_ACCESS_KEY / S3_SECRET_KEY.
     s3_use_aws_role: bool = False

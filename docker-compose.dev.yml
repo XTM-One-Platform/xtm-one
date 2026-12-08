@@ -8,7 +8,7 @@
 # The production stack, with the platform (http://localhost:8100) and the
 # worker running the checkout's backend sources with hot reload, a Vite dev
 # server (http://localhost:3100) in place of the built frontend, and
-# PostgreSQL, Redis and Silo published on the host for the tests. The
+# PostgreSQL, Redis and RustFS published on the host for the tests. The
 # platform migrates the database on startup. The platform's host port is
 # published by platform-proxy, a TCP forwarder started with it. Rebuild
 # (`--build`) after a change to backend/pyproject.toml or backend/uv.lock;
@@ -18,8 +18,10 @@
 # project of its own, with its own database, Redis and bucket. To run two at
 # once, give the second its own host ports in .env: DEV_FRONTEND_PORT (3100),
 # DEV_PLATFORM_PORT (8100), DEV_POSTGRES_PORT (5432), DEV_REDIS_PORT (6380),
-# DEV_SILO_PORT (9002), DEV_SILO_CONSOLE_PORT (9003), DEV_REDISINSIGHT_PORT
+# DEV_S3_PORT (9002), DEV_S3_CONSOLE_PORT (9003), DEV_REDISINSIGHT_PORT
 # (5540). BASE_URL and FRONTEND_URL follow the platform and frontend ports.
+# The former DEV_SILO_PORT and DEV_SILO_CONSOLE_PORT are read when the
+# DEV_S3_* names are not set.
 #
 # Every .env setting reaches the platform and the worker. REDIS_URL and
 # S3_ENDPOINT are this stack's own services and override .env (a Redis
@@ -27,7 +29,7 @@
 # OPENSANDBOX_DOMAIN defaults to the opensandbox service.
 #
 # Host ports are published on 127.0.0.1. Set DEV_BIND_ADDRESS=0.0.0.0 to
-# reach the stack from another device: PostgreSQL, Redis, Silo and the admin
+# reach the stack from another device: PostgreSQL, Redis, RustFS and the admin
 # account then answer the network with their dev credentials.
 #
 # File watching: set WATCHFILES_FORCE_POLLING=true (platform, worker) and
@@ -50,7 +52,7 @@ x-dev-backend: &dev-backend
       required: false
   environment:
     REDIS_URL: redis://redis:6379
-    S3_ENDPOINT: minio:9000
+    S3_ENDPOINT: rustfs:9000
     OPENSANDBOX_DOMAIN: ${OPENSANDBOX_DOMAIN:-opensandbox:8090}
     # The opensandbox service's key (same default as the service below): never
     # unauthenticated, even in dev.
@@ -203,13 +205,15 @@ services:
     ports:
       - "${DEV_BIND_ADDRESS:-127.0.0.1}:${DEV_REDIS_PORT:-6380}:6379"
 
-  minio:
+  rustfs:
     container_name: !reset null
     ports:
-      - "${DEV_BIND_ADDRESS:-127.0.0.1}:${DEV_SILO_PORT:-9002}:9000"
-      - "${DEV_BIND_ADDRESS:-127.0.0.1}:${DEV_SILO_CONSOLE_PORT:-9003}:9001"
+      - "${DEV_BIND_ADDRESS:-127.0.0.1}:${DEV_S3_PORT:-${DEV_SILO_PORT:-9002}}:9000"
+      - "${DEV_BIND_ADDRESS:-127.0.0.1}:${DEV_S3_CONSOLE_PORT:-${DEV_SILO_CONSOLE_PORT:-9003}}:9001"
     volumes:
-      - minio-dev:/data
+      # New volume: the minio-dev volume written by Silo is owned by root, and
+      # RustFS (uid 10001) cannot start on it
+      - rustfs-dev:/data
 
   # It holds the container engine's socket: on a network of its own with the
   # platform and the worker, so no other container (the frontend's package
@@ -339,6 +343,6 @@ networks:
 
 volumes:
   pgdata-dev:
-  minio-dev:
+  rustfs-dev:
   frontend-node-modules:
   frontend-cache:
