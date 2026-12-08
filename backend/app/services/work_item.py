@@ -2547,16 +2547,18 @@ async def create_work_item(
             )
             if fold is not None:
                 await db.commit()
+                warning = "Not created (#4388): the case already has this open decision for the same person; " + (
+                    "your card's text is a note on it."
+                    if fold.note
+                    else "a card with this key was already noted on it."
+                )
+                # The note is written: the answer never depends on the caller reading the decision.
                 found = await get_work_item(str(fold.decision_id), user_id=user_id)
-                if found is not None:
-                    return {
-                        **found,
-                        "folded_into": str(fold.decision_id),
-                        "warnings": [
-                            "Not created (#4388): the case already has this open decision for the same person; "
-                            "your card's text is a note on it."
-                        ],
-                    }
+                return {
+                    **(found or {"id": str(fold.decision_id)}),
+                    "folded_into": str(fold.decision_id),
+                    "warnings": [warning],
+                }
         if key and grouped is None:
             from app.services import ctem_execution_failure_link
 

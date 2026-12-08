@@ -10,6 +10,8 @@ import uuid
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
+import pytest
+
 from app.services import work_item_case_decision_fold as fold
 from app.services.fleets import fleet_past_due_trigger
 from app.services.integration_event_filters import payload_filter_reason
@@ -74,3 +76,45 @@ def test_sla_framing_and_active_ticket():
     assert fold.active_ticket([{"key": "T-1", "status": "done"}, {"key": "T-2", "status": "open"}])["key"] == "T-2"
     assert fold.active_ticket([{"key": "T-1", "status": "done"}]) is None
     assert fold.active_ticket(None) is None
+
+
+def test_the_sla_repair_needs_a_decision_filed_at_or_after_the_breach() -> None:
+    breach = datetime(2026, 12, 1, tzinfo=UTC)
+    case = SimpleNamespace(sla_breached_at=breach)
+    assert fold.filed_by_breach(SimpleNamespace(created_at=breach), case)
+    assert fold.filed_by_breach(SimpleNamespace(created_at=datetime(2026, 12, 2)), case)
+    # An "overdue" title on a decision the case had before its breach is not an SLA re-file.
+    assert not fold.filed_by_breach(SimpleNamespace(created_at=datetime(2026, 11, 30, tzinfo=UTC)), case)
+    assert not fold.filed_by_breach(SimpleNamespace(created_at=breach), SimpleNamespace(sla_breached_at=None))
+
+
+async def test_a_refiled_card_key_leaves_one_note(monkeypatch: pytest.MonkeyPatch) -> None:
+    person, case_id = uuid.uuid4(), uuid.uuid4()
+    decision = SimpleNamespace(
+        id=uuid.uuid4(), payload={}, description="brief", last_activity_at=None, waits_for_user_id=person
+    )
+
+    async def case_of_key(db: object, key: object, payload: object = None) -> uuid.UUID:
+        return case_id
+
+    async def is_open(db: object, cid: uuid.UUID) -> bool:
+        return True
+
+    async def decisions(db: object, cid: uuid.UUID) -> list[object]:
+        return [decision]
+
+    monkeypatch.setattr(fold, "case_of_key", case_of_key)
+    monkeypatch.setattr(fold, "_case_is_open", is_open)
+    monkeypatch.setattr(fold, "open_case_decisions", decisions)
+    monkeypatch.setattr(fold, "note_line", lambda text_, now: text_)
+    key = f"sla-brief:{case_id}"
+    first = await fold.fold_into_open_decision(
+        None, key=key, payload=None, title="SLA briefing", description="one", person=person, now=NOW
+    )
+    second = await fold.fold_into_open_decision(
+        None, key=key, payload=None, title="SLA briefing", description="two", person=person, now=NOW
+    )
+    assert first is not None and first.note and second is not None and second.note is None
+    assert first.decision_id == second.decision_id == decision.id
+    assert decision.description.count("Folded into this decision") == 1
+    assert decision.payload[fold.FOLDED_KEYS_KEY] == [f"sla-brief:{case_id}"]

@@ -80,6 +80,10 @@ _UUID_IN_KEY = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-f
 _SLA_FRAMING = re.compile(r"\bSLA\b|missed deadline|deadline missed|overdue", re.IGNORECASE)
 #: Text cap of a folded card's note.
 NOTE_CAP = 1500
+#: Payload key of a decision: the keys of the cards already folded into it, one note per key.
+FOLDED_KEYS_KEY = "_folded_card_keys"
+#: How many folded keys a decision remembers.
+FOLDED_KEYS_CAP = 50
 
 
 def _uuid(value: object) -> uuid.UUID | None:
@@ -193,10 +197,10 @@ async def _case_is_open(db: Any, case_id: uuid.UUID) -> bool:
 
 @dataclass(frozen=True)
 class Fold:
-    """The open decision a new card folds into, and the note it gets."""
+    """The open decision a new card folds into, and the note it gets (``None``: already noted)."""
 
     decision_id: uuid.UUID
-    note: str
+    note: str | None
 
 
 def fold_note(title: str | None, description: str | None, key: str | None) -> str:
@@ -222,6 +226,7 @@ async def fold_into_open_decision(
 
     Only a card that is not a ``ctem:`` gate, on an open case that already has an open decision
     for *person*. The decision gets the note in the caller's transaction; the caller commits.
+    A card re-filed under a key already folded into the decision leaves no second note.
     """
     if not key or is_ctem_gate(key) or person is None:
         return None
@@ -231,8 +236,14 @@ async def fold_into_open_decision(
     decision = next((row for row in await open_case_decisions(db, case_id) if person_of(row) == person), None)
     if decision is None:
         return None
+    payload = dict(decision.payload or {})
+    folded = [k for k in payload.get(FOLDED_KEYS_KEY) or [] if isinstance(k, str)]
+    if key in folded:
+        return Fold(decision.id, None)
     note = fold_note(title, description, key)
     prepend_note(decision, note, now)
+    payload[FOLDED_KEYS_KEY] = [*folded, key][-FOLDED_KEYS_CAP:]
+    decision.payload = payload
     return Fold(decision.id, note)
 
 
@@ -328,6 +339,23 @@ def has_sla_framing(item: Any) -> bool:
     ask = getattr(item, "ask", None)
     question = ask.get("question") if isinstance(ask, Mapping) else ""
     return bool(_SLA_FRAMING.search(f"{getattr(item, 'title', '') or ''} {question or ''}"))
+
+
+def filed_by_breach(decision: Any, case: Any) -> bool:
+    """Whether *decision* was filed at or after its case's SLA breach, the provenance the repair needs.
+
+    The words of a title can say "overdue" for any reason; a decision the case had before its breach
+    is never an SLA re-file, so the repair never touches it.
+    """
+    breached = getattr(case, "sla_breached_at", None)
+    created = getattr(decision, "created_at", None)
+    if breached is None or created is None:
+        return False
+    if breached.tzinfo is None:
+        breached = breached.replace(tzinfo=UTC)
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=UTC)
+    return bool(created >= breached)
 
 
 def active_ticket(tickets: Iterable[object] | None) -> Mapping[str, Any] | None:
@@ -429,7 +457,7 @@ async def repair_case_decisions(db: Any, *, now: datetime | None = None) -> dict
             continue
         case_id = _uuid(str(decision.correlation_key).rsplit(":", 1)[-1])
         case = await db.get(CtemCase, case_id) if case_id else None
-        if case is None:
+        if case is None or not filed_by_breach(decision, case):
             continue
         ticket = active_ticket(case.tickets)
         if case.state == "remediating" and ticket is not None:
