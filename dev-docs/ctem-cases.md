@@ -1170,9 +1170,12 @@ read takes it only within `VIEW_TTL_SECONDS` of its build. One pod builds a view
 of a generation: the build takes `ctem:cases:view-build:<user>:<vertical>:<generation>`
 (Redis `SET NX`, `BUILD_LOCK_SECONDS`, 15 min) and another pod that finds it held
 stands down. The OpenCTI issue construction runs in a worker thread, off the event
-loop, and the read logs the time of each phase (stack and relations, remediations,
-issues). The remediation batches of that read go to OpenCTI at once
-(`_REMEDIATION_CONCURRENCY`, #4152). The organization's matcher stack is shared
+loop, and the read logs the time of each phase (stack and relations, split into
+stack and relations, remediations, issues). The remediation batches of that read go to
+OpenCTI at once (`_REMEDIATION_CONCURRENCY`, #4152), and so do the stack lookup batches
+(`_STACK_READ_CONCURRENCY`, a finished batch starting the next instead of fixed waves) and
+the `fromId` chunks of the relations (`_STACK_VULNS_CONCURRENCY`); the answers keep the
+batch order, so the issue cap keeps the same relations. The organization's matcher stack is shared
 through Redis (`ctem:cases:matcher-stack:v2:<org>:<profile version>`): fresh for
 `MATCHER_STACK_TTL_SECONDS` (5 min, the `:fresh` marker), then still served up to
 `MATCHER_STACK_STALE_SECONDS` (1 h) while one pod computes the next one in the
