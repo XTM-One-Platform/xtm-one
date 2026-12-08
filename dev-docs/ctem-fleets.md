@@ -180,9 +180,12 @@ Common rules:
   reopened" automation (platform_event, scope all, seeded off) hears
   `ctem_case.opened`, `ctem_case.reopened`, `ctem_case.sla_breached`,
   `ctem_case.validation_finished`, `ctem_case.retest_requested`,
-  `ctem_case.stalled` and `ctem_case.retargeted` (#3882: an upgrade case moved
+  `ctem_case.stalled`, `ctem_case.retargeted` (#3882: an upgrade case moved
   to a higher fixed version flagged open decisions filed for the old one; the
-  run cancels each and files it again for the new version). A case never waits
+  run cancels each and files it again for the new version),
+  `ctem_case.deadline_at_risk` and `ctem_case.rescope_requested` (#4353: a
+  person or a supervising run asked the loop to run again on one open case with
+  `update_ctem_case` `request_loop` and a reason, e.g. an approved re-scope). A case never waits
   on nobody: the hourly case sweep raises `ctem_case.stalled` on an open case
   with no open needs_human `ctem:` item of the case (a decision flagged stale
   by a retarget does not count), no armed `ctem-loop-reminder:` timer and no case event for

@@ -624,6 +624,16 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
         ),
         "filter_keys": (*_CTEM_CASE_KEYS, "owner_kind", "from_owner", "to_owner"),
     },
+    "ctem_case.rescope_requested": {
+        "description": (
+            "A person or a supervising run asked the loop to run again on one open CTEM case (#4353), e.g. after "
+            "an approved re-scope: update_ctem_case request_loop with a reason, written on the case history "
+            "(loop_requested), once per case within 10 minutes. Read the reason and the newest scoping note, "
+            "run the loop from its next step. Payload: case_id, vertical, state, trigger_path, requested_by. "
+            "Heard only by readers of the case."
+        ),
+        "filter_keys": (*_CTEM_CASE_KEYS, "requested_by"),
+    },
     "ctem_case.validation_started": {
         "description": (
             "A CTEM validation or re-test simulation was launched in OpenAEV (manage_openaev_scenario launch, "
@@ -772,6 +782,7 @@ VIEWER_CHECKED_EVENTS: frozenset[str] = frozenset(
         "ctem_case.retargeted",
         "ctem_case.deadline_at_risk",
         "ctem_case.owner_changed",
+        "ctem_case.rescope_requested",
         "ctem_case.validation_started",
         "ctem_case.validation_finished",
         "ctem_case.retest_requested",
