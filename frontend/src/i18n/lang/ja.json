@@ -21204,7 +21204,7 @@
   "Not in the inventory": "インベントリにありません",
   "Other names": "別名",
   "Also named {names}": "別名：{names}",
-  "Product not seen on this asset": "このアセットで製品は確認されていません",
+  "Product not seen on this asset": "製品未検出",
   "Running version": "稼働中のバージョン",
   "Search asset": "資産を検索",
   "Show fixed assets": "修正済みの資産を表示",
@@ -23734,5 +23734,11 @@
   "Last active": "最終アクティビティ",
   "First used": "初回使用",
   "Observability views": "オブザーバビリティのビュー",
-  "Adoption": "導入状況"
+  "Adoption": "導入状況",
+  "Not affected: product not seen": "影響なし：製品未検出",
+  "Show assets not affected": "影響のないアセットを表示",
+  "Assets not affected": "影響のないアセット",
+  "{count, plural, =0 {No member is set apart} one {# member runs none of the affected products: not counted, not in the ticket} other {# members run none of the affected products: not counted, not in the ticket}}": "{count, plural, =0 {除外されたメンバーはありません} other {# 件のメンバーは影響を受ける製品をいずれも実行していません：集計とチケットの対象外}}",
+  "Older reading: {source}, synced {date}: {versions}": "以前の読み取り：{source}、{date} に同期：{versions}",
+  "Asset last seen by {source} on {date}": "{source} がアセットを最後に確認した日：{date}"
 }
