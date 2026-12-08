@@ -1594,6 +1594,75 @@ def _tiers(
     return "", set(), set()
 
 
+@dataclass
+class InventoryIdentity:
+    """One merged asset as an identity match names it: its name, owner and first source (#4233)."""
+
+    id: uuid.UUID
+    name: str
+    owner: str = ""
+    source: str = ""
+
+
+@dataclass
+class IdentifierIndex:
+    """The organisation's merged inventory by every identifier key, read once (#4233).
+
+    :meth:`match` answers a value exactly as :func:`match_assets_by_identifier` reads its
+    :data:`MATCH_TIERS` (the reference forms aside), so a caller that decides "is this host
+    declared" over many hosts (the drift sweep, the re-scope rule) agrees with ``lookup_assets``
+    without one scan of the source records per host.
+    """
+
+    held: dict[tuple[str, str], set[uuid.UUID]] = field(default_factory=dict)
+    by_name: dict[str, set[uuid.UUID]] = field(default_factory=dict)
+    assets: dict[uuid.UUID, InventoryIdentity] = field(default_factory=dict)
+
+    def match(self, value: str) -> tuple[str, list[InventoryIdentity]]:
+        """``(match_kind, assets)`` of the strongest tier holding *value*, ordered by name; ``("", [])`` when none."""
+        text_value = str(value or "").strip()
+        if not text_value:
+            return "", []
+        kind, ids, _possible = _tiers(text_value, _lookup_keys(text_value), self.held, self.by_name)
+        found = sorted((self.assets[i] for i in ids if i in self.assets), key=lambda a: (_key(a.name), str(a.id)))
+        return (kind, found) if found else ("", [])
+
+
+async def identifier_index(db: AsyncSession, organization_id: uuid.UUID) -> IdentifierIndex:
+    """The merged inventory of *organization_id* by identifier, for :meth:`IdentifierIndex.match` (#4233)."""
+    out = IdentifierIndex()
+    sources: dict[uuid.UUID, str] = {}
+    for asset_id, source, identifiers in (
+        await db.execute(
+            select(
+                OrganizationAssetSource.asset_id,
+                OrganizationAssetSource.source,
+                OrganizationAssetSource.identifiers,
+            ).where(OrganizationAssetSource.organization_id == organization_id)
+        )
+    ).all():
+        sources.setdefault(asset_id, str(source or ""))
+        record = identity.SourceRecord(source="lookup", external_id="", identifiers=dict(identifiers or {}))
+        for kind in LOOKUP_KINDS:
+            for key in record.keys(kind):
+                out.held.setdefault((kind, key), set()).add(asset_id)
+        for key in _hostname_fqdns(identifiers):
+            out.held.setdefault(("fqdn", key), set()).add(asset_id)
+    asset = OrganizationAsset
+    for asset_id, name, name_key, fields in (
+        await db.execute(
+            select(asset.id, asset.name, asset.name_key, asset.fields).where(asset.organization_id == organization_id)
+        )
+    ).all():
+        out.by_name.setdefault(name_key, set()).add(asset_id)
+        entry = (fields or {}).get("owner")
+        owner = entry.get("value") if isinstance(entry, Mapping) else None
+        out.assets[asset_id] = InventoryIdentity(
+            id=asset_id, name=str(name or ""), owner=str(owner or ""), source=sources.get(asset_id, "")
+        )
+    return out
+
+
 async def find_assets_by_identifier(
     db: AsyncSession,
     organization_id: uuid.UUID,

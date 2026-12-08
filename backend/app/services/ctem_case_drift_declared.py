@@ -43,10 +43,11 @@ from __future__ import annotations
 import logging
 import time
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseIssue
@@ -57,6 +58,8 @@ logger = logging.getLogger(__name__)
 #: The trigger path and detail of the drift this module reads.
 DRIFT_PATH = "surface_drift"
 NEW_HOST = "new_host"
+#: The key prefix of an OpenAEV ``asset_created`` drift (#4201), swept too (#4233).
+OPENAEV_DRIFT = "surface_drift:openaev:"
 #: The reason code of a drift signal discarded at decision time, and the evidence of a case it closes.
 REASON_CODE = "declared_since"
 DECLARED_SINCE = "host declared since"
@@ -130,11 +133,71 @@ def _ip_of(signal: Any) -> str:
     return str(ips[0]) if ips else ""
 
 
+def is_openaev_drift(signal: Any) -> bool:
+    """Whether *signal* is an OpenAEV ``asset_created`` drift (``surface_drift:openaev:<asset id>``, #4233)."""
+    key = str(getattr(signal, "dedupe_key", "") or "")
+    return getattr(signal, "trigger_path", "") == DRIFT_PATH and key.startswith(OPENAEV_DRIFT)
+
+
+@dataclass(frozen=True)
+class DeclaredIndex:
+    """What "declared" is read from (#4233): the profile index and the merged inventory ``lookup_assets`` reads."""
+
+    profile: Any
+    inventory: Any = None
+
+
+def declared_asset(declared: Any, value: str, ip: str = "") -> tuple[Any, str]:
+    """The declared asset an observed *value* (and its *ip*) is, with what matched; ``(None, "")`` when none (#4233).
+
+    The profile index first (:func:`app.services.ctem_attack_surface.declared_match`), then the merged
+    inventory read as ``lookup_assets`` reads it (``organization_asset_store.IdentifierIndex.match``),
+    so a host the agents and the case page call declared is declared here too. The #2840 guard holds
+    on both: an address matches only the address itself or a name under an owned domain, never another
+    name a provider reports on that address.
+    """
+    from app.services.ctem_attack_surface import _ip_keys, _owned_domain, declared_match, host_key
+
+    profile = getattr(declared, "profile", declared)
+    inventory = getattr(declared, "inventory", None)
+    asset, by = declared_match(profile, value, ip)
+    if asset is not None or inventory is None:
+        return asset, by
+    key = host_key(value)
+    if not key:
+        return None, ""
+    kind, found = inventory.match(value)
+    if kind == "ip" and key not in _ip_keys(value):
+        kind, found = "", []
+    if found:
+        return found[0], f"inventory {kind}"
+    domains = getattr(profile, "domains", []) or []
+    if ip and (key in _ip_keys(ip) or _owned_domain(key, domains)):
+        kind, found = inventory.match(ip)
+        if found:
+            return found[0], f"inventory {kind}"
+    return None, ""
+
+
+def _observed(signal: Any) -> list[tuple[str, str]]:
+    """The ``(value, ip)`` pairs a drift signal names its host by: the host, or an OpenAEV asset's keys."""
+    if not is_openaev_drift(signal):
+        return [(getattr(signal, "subject_ref", "") or "", _ip_of(signal))]
+    evidence = getattr(signal, "evidence", None) or {}
+    out: list[tuple[str, str]] = []
+    for name in ("external_references", "hostnames", "assets"):
+        out.extend((str(v), "") for v in _listed(evidence.get(name)) if str(v or "").strip())
+    out.extend((str(v), str(v)) for v in _listed(evidence.get("ips")) if str(v or "").strip())
+    return out
+
+
 def declared_record(declared: Any, signal: Any) -> dict[str, str] | None:
     """The declared asset *signal*'s host is, as evidence (name, source, owner, matched on); ``None`` when none."""
-    from app.services.ctem_attack_surface import declared_match
-
-    asset, by = declared_match(declared, getattr(signal, "subject_ref", "") or "", _ip_of(signal))
+    asset, by = None, ""
+    for value, ip in _observed(signal):
+        asset, by = declared_asset(declared, value, ip)
+        if asset is not None:
+            break
     if asset is None:
         return None
     out = {
@@ -156,15 +219,29 @@ def describe(record: dict[str, str]) -> str:
     return f"record {record.get('name') or '?'} ({', '.join(parts)})"
 
 
+def declared_title(host: str, record: dict[str, str]) -> str:
+    """The title of a drift case closed or proposed for close on a declared host (#4233)."""
+    return f"Host declared since: {host} is {describe(record)}"[:300]
+
+
 async def declared_index(db: AsyncSession, organization_id: uuid.UUID) -> Any:
-    """The declared-host index of *organization_id*, once per session (the scope gate's session cache)."""
+    """The declared-host index of *organization_id*, once per session (the scope gate's session cache).
+
+    The profile index and the merged inventory (#4233); an unreadable inventory leaves the profile alone.
+    """
+    from app.services import organization_asset_store as store
     from app.services import organization_context as org_context
     from app.services.ctem_attack_surface import _declared
     from app.services.ctem_scope_gate_store import _session_cached
 
     async def load() -> Any:
         _row, profile = await org_context.current_profile(db, organization_id)
-        return _declared(profile)
+        try:
+            inventory = await store.identifier_index(db, organization_id)
+        except Exception:
+            logger.warning("CTEM drift: the merged inventory of %s is unreadable", organization_id, exc_info=True)
+            inventory = None
+        return DeclaredIndex(_declared(profile), inventory)
 
     return await _session_cached(db, ("drift-declared", organization_id), load)
 
@@ -251,14 +328,18 @@ async def close_declared_drift_cases(
                     CtemCase.state.in_(OPEN_STATES),
                     CtemCase.demo.is_(False),
                     CtemSignal.trigger_path == DRIFT_PATH,
-                    CtemSignal.dedupe_key.like(f"%:{NEW_HOST}"),
+                    or_(
+                        CtemSignal.dedupe_key.like(f"%:{NEW_HOST}"),
+                        CtemSignal.dedupe_key.startswith(OPENAEV_DRIFT),
+                    ),
                 )
                 .limit(PASS_BATCH)
             )
         )
         .scalars()
         .all()
-        if is_new_host_drift(s)
+        # #4233: an OpenAEV asset_created drift is swept too, with the keys of the re-scope rule.
+        if is_new_host_drift(s) or is_openaev_drift(s)
     ]
     if not signals:
         return 0
@@ -311,6 +392,9 @@ async def close_declared_drift_cases(
             continue
         reason = "; ".join(dict.fromkeys(f"{host} is {describe(record)}" for record, host in found))
         reason = f"{DECLARED_SINCE}: {reason}"[:300]
+        # #4233: the title names the declared record, never "a host neither declared nor seen" any more.
+        record0, host0 = found[0]
+        case.title = declared_title(host0, record0)
         if await retire._gate_holds(db, case):
             # A gate that waits for a person is never bypassed: the close is proposed, the person decides.
             if await retire.propose_close(
@@ -555,11 +639,15 @@ __all__ = [
     "DECLARED_SINCE",
     "REASON_CODE",
     "RESOLUTION",
+    "DeclaredIndex",
     "close_declared_drift_cases",
+    "declared_asset",
     "declared_record",
+    "declared_title",
     "drop_if_declared",
     "exposure_of",
     "is_new_host_drift",
+    "is_openaev_drift",
     "keep_exposed_case",
     "reopen_exposed_declared_cases",
 ]
