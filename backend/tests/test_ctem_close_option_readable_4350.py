@@ -8,7 +8,6 @@ from typing import Any
 
 import pytest
 
-from app.models.organization_asset_record import OrganizationAssetRecord
 from app.models.work_item import WorkItem
 from app.services import ctem_case_asset_retire as retire
 from app.services import ctem_case_drift_declared as drift
