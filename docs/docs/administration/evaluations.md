@@ -172,7 +172,7 @@ In both modes, a run measures the model it names: every model call of the evalua
 
 ### Prediction reuse
 
-With `Prediction Reuse` on, the default, a run copies a stored answer instead of running the agent again when nothing that shapes the answer changed: the agent, model, execution mode, persona, prompt and setting versions, the entry and its files, and the knowledge bases. Only successful answers are copied, and scores are always recomputed. A copied entry is marked `Reused`: its performance metrics are its source run's.
+With `Prediction Reuse` on, the default, a run copies a stored answer instead of running the agent again when nothing that shapes the answer changed: the agent, model, execution mode, persona, prompt and setting versions, the entry and its files, and the knowledge bases. Only successful answers are copied, and scores are always recomputed. An answer produced in a degraded state is scored in its own run but never copied, so a later run asks the agent again: an MCP server could not be reached, a `Prepare tool` or `Finalize tool` failed, the run budget cut the answer short or stopped the agent's work before it answered, the model did not answer in time, or the answer ended on a tool call held for approval. A copied entry is marked `Reused`: its performance metrics are its source run's.
 
 ### Prompt guards
 

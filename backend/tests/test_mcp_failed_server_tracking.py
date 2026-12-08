@@ -313,6 +313,116 @@ async def test_connect_server_raises_and_does_not_auto_record(monkeypatch):
     assert manager.failed_servers == []
 
 
+@pytest.mark.parametrize("ids", [[None], ["not-a-server-id"]], ids=["disabled_or_deleted", "not_a_server_id"])
+def test_load_mcp_tools_with_no_enabled_server_returns_an_empty_manager(ids):
+    """Nothing enabled to load is not a failed loader (``None``): the callers
+    then report no unavailability, turn after turn (#689)."""
+    import uuid as _uuid
+
+    requested = [_uuid.uuid4() if i is None else i for i in ids]
+    manager = asyncio.run(load_mcp_tools(_FakeDB([]), requested, SimpleNamespace(add_tools=lambda *_: None)))
+
+    assert isinstance(manager, MCPManager)
+    assert manager.failed_servers == [] and manager.unreachable_servers == []
+
+
+@pytest.mark.asyncio
+async def test_a_cached_server_that_fails_at_its_first_call_is_unreachable(monkeypatch):
+    """A server registered from its cached tools connects on first use: a
+    failure then, here an open circuit, is reported apart from the load's."""
+    from app.tools.mcp_client import _MCPCircuitOpenError
+
+    async def _circuit_open(_key):
+        return True
+
+    monkeypatch.setattr("app.tools.mcp_client._is_mcp_circuit_open", _circuit_open)
+    manager = MCPManager()
+    for name in ("Shodan", "VirusTotal"):
+        manager.register_cached_server(
+            MCPServerRuntime(name=name, transport="streamable_http", url="http://localhost:9999/mcp"),
+            [{"name": "lookup", "description": "", "input_schema": {"type": "object", "properties": {}}}],
+        )
+    assert manager.unreachable_servers == []
+
+    shodan = manager._connections[0]
+    with pytest.raises(_MCPCircuitOpenError):
+        await shodan.connect()
+
+    # Only the server that failed; one the load already recorded is not repeated.
+    assert manager.unreachable_servers == ["Shodan"]
+    manager.record_failed_server("Shodan")
+    assert manager.unreachable_servers == []
+
+
+class _DroppingSession:
+    """A connected session whose call raises *exc*."""
+
+    def __init__(self, exc: BaseException) -> None:
+        self._exc = exc
+
+    async def call_tool(self, _name, _arguments):
+        raise self._exc
+
+    async def read_resource(self, _uri, **_kwargs):
+        raise self._exc
+
+
+def _connected_server(manager: MCPManager, name: str, exc: BaseException):
+    manager.register_cached_server(
+        MCPServerRuntime(name=name, transport="streamable_http", url="http://localhost:9999/mcp"),
+        [{"name": "lookup", "description": "", "input_schema": {"type": "object", "properties": {}}}],
+    )
+    conn = manager._connections[-1]
+    conn._connected = True
+    conn._session = _DroppingSession(exc)
+    return conn
+
+
+@pytest.mark.asyncio
+async def test_a_server_that_drops_during_a_call_is_unreachable(monkeypatch):
+    """Connected, then gone mid-call: the tool answered an error because the
+    server could not be reached, as at a failed connect. A tool that answers its
+    own error leaves its server reachable."""
+    import anyio
+
+    from app.tools.base import ToolCall
+
+    async def _noop(_key):
+        return None
+
+    monkeypatch.setattr("app.tools.mcp_client._reset_mcp_auth_failures", _noop)
+    manager = MCPManager()
+    dropped = _connected_server(manager, "Shodan", ConnectionResetError("reset by peer"))
+    closed = _connected_server(manager, "Censys", anyio.ClosedResourceError())
+    erring = _connected_server(manager, "VirusTotal", ValueError("unknown indicator"))
+
+    for conn in (dropped, closed, erring):
+        result = await conn.execute_tool(ToolCall(id="c", name="lookup", arguments={}))
+        assert result.is_error
+
+    assert manager.unreachable_servers == ["Shodan", "Censys"]
+
+
+@pytest.mark.asyncio
+async def test_a_server_that_drops_during_a_resource_read_is_unreachable():
+    """``read_mcp_resource`` reads a link a tool returned: the same request
+    path as a tool call, the same rule."""
+    import anyio
+
+    from app.tools.base import ToolCall
+
+    manager = MCPManager()
+    dropped = _connected_server(manager, "Shodan", anyio.BrokenResourceError())
+    erring = _connected_server(manager, "VirusTotal", ValueError("no such resource"))
+    uri = "resource://report/1"
+    for conn in (dropped, erring):
+        conn._resource_links[uri] = SimpleNamespace(size=None, mimeType=None)
+        result = await conn.read_resource_link(ToolCall(id="r", name="read_mcp_resource", arguments={}), uri)
+        assert result.is_error
+
+    assert manager.unreachable_servers == ["Shodan"]
+
+
 # ---------------------------------------------------------------------------
 # Failure duration tracking: MCPManager.failed_server_durations
 # ---------------------------------------------------------------------------

@@ -229,6 +229,54 @@ async def test_a_still_stale_signal_is_kept_with_its_label_refreshed(world: Simp
     assert signal.subject_label == "srv-01: not seen by its source" and out["labels_refreshed"] == 1
 
 
+async def test_a_withdrawn_signal_gets_the_refreshed_label_4308(world: SimpleNamespace) -> None:
+    signal = _add(world, 20)
+    out = await _run(world, _Db(), dry_run=False)
+    assert out["withdrawn"] == 1 and signal.state == "discarded"
+    assert signal.subject_label == "srv-01: not seen by its source" and out["labels_refreshed"] == 1
+    assert signal.decision["reason_code"] == caseless.REASON_CODE
+
+
+async def test_a_withdrawn_signal_whose_record_is_gone_keeps_its_label_4308(world: SimpleNamespace) -> None:
+    signal = _add(world, 20)
+    world.records.clear()
+    old = signal.subject_label
+    out = await _run(world, _Db(), dry_run=False)
+    assert out["by_reason"] == {caseless.RECORD_GONE: 1}
+    assert signal.subject_label == old and out["labels_refreshed"] == 0
+
+
+async def test_the_one_shot_relabel_fixes_only_the_withdrawn_labels_4308() -> None:
+    def _old(why: str, code: str = caseless.REASON_CODE) -> Any:
+        return SimpleNamespace(
+            id=uuid.uuid4(),
+            subject_label="srv-01: not seen by its source for 20 days (threshold 14)",
+            decision={"reason_code": code, "reason_params": {"why": why}},
+            updated_at=None,
+        )
+
+    withdrawn, gone, released, other = (
+        _old(rules.UNDER_THRESHOLD),
+        _old(caseless.RECORD_GONE),
+        _old("", rules.REASON_CODE),
+        _old("", "primary_asset_below_policy"),
+    )
+    rows = [withdrawn, gone, released, other]
+
+    class _Rows(_Db):
+        async def execute(self, _statement: Any) -> Any:
+            return SimpleNamespace(scalars=lambda: iter(rows))
+
+    dry = await caseless.relabel_withdrawn(_Rows(), organization_id=ORG)  # type: ignore[arg-type]
+    assert dry["would_relabel"] == 2 and withdrawn.updated_at is None
+    db = _Rows()
+    out = await caseless.relabel_withdrawn(db, organization_id=ORG, dry_run=False)  # type: ignore[arg-type]
+    assert out["relabelled"] == 2 and out["signal_ids"] == [str(withdrawn.id), str(released.id)]
+    assert withdrawn.subject_label == released.subject_label == "srv-01: not seen by its source"
+    assert gone.subject_label.endswith("(threshold 14)") and other.subject_label.endswith("(threshold 14)")
+    assert db.flushed == 1 and not out["truncated"]
+
+
 async def test_a_signal_holding_a_case_is_out_of_its_reach(world: SimpleNamespace) -> None:
     held = _add(world, 20, sig_state="case_opened")
     held.case_id = uuid.uuid4()
@@ -278,6 +326,7 @@ def test_the_route_answers_the_caseless_walk() -> None:
 
     body = CaseRescope()
     assert body.include_caseless_signals is True and body.signal_cursor is None
+    assert body.relabel_withdrawn is False
 
 
 def test_the_save_answer_carries_the_preview_field() -> None:

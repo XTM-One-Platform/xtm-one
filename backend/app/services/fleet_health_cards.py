@@ -35,9 +35,10 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, time, timedelta
 from typing import Any
 
 from sqlalchemy import select
@@ -65,6 +66,85 @@ def is_past_due_card_key(key: object, item_id: object) -> bool:
         and key.startswith(FLEET_HEALTH_PREFIX)
         and key.endswith(f"{PAST_DUE_CARD_SEGMENT}{item_id}")
     )
+
+
+def is_past_due_card(key: object) -> bool:
+    """Whether *key* is a fleet health ``past_due`` card about any item."""
+    return isinstance(key, str) and key.startswith(FLEET_HEALTH_PREFIX) and PAST_DUE_CARD_SEGMENT in key
+
+
+#: Days an answer may push a due date ahead by, at most.
+MAX_DUE_DAYS = 365
+#: ``+7 days`` / ``7 days`` in an option label or an answer text.
+_DAYS = re.compile(r"\+?\s*(\d{1,3})\s*days?\b", re.IGNORECASE)
+#: An ISO date, with an optional time, written in an answer text.
+_ISO_DATE = re.compile(r"\b(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}(?::\d{2})?))?")
+
+
+def _date_in(text: str) -> datetime | None:
+    match = _ISO_DATE.search(text)
+    if match is None:
+        return None
+    try:
+        day = datetime.fromisoformat(match.group(1))
+        clock = time.fromisoformat(match.group(2)) if match.group(2) else time(23, 59, 59)
+    except ValueError:
+        return None
+    return datetime.combine(day.date(), clock, tzinfo=UTC)
+
+
+def past_due_answer_due_at(label: str | None, text: str | None, *, answered_at: datetime) -> datetime | None:
+    """The due date a ``past_due`` card's answer sets, or ``None`` when it names none (#4304).
+
+    The option carries its value: ``New due date: +7 days`` is seven days after
+    *answered_at*. A free text is read too: a number of days, or an ISO date
+    (``2026-12-20``, the end of that day UTC, or ``2026-12-20 09:00``). A date
+    that is not after *answered_at*, or more than :data:`MAX_DUE_DAYS` ahead,
+    is no answer: the card goes back to its owner.
+    """
+    answered = _aware(answered_at) or datetime.now(UTC)
+    for source in (label, text):
+        if not source:
+            continue
+        due = _date_in(source)
+        if due is None:
+            days = _DAYS.search(source)
+            due = answered + timedelta(days=int(days.group(1))) if days else None
+        if due is not None:
+            if answered < due <= answered + timedelta(days=MAX_DUE_DAYS):
+                return due
+            return None
+    return None
+
+
+#: Words of an option or a text that ask for a new due date.
+_NEW_DUE = re.compile(r"\b(due date|days?|deadline)\b", re.IGNORECASE)
+
+
+def past_due_answer_fields(
+    key: object, label: str | None, text: str | None, *, answered_at: datetime
+) -> dict[str, Any]:
+    """The resolved value an answer to the ``past_due`` card *key* carries, stored on ``payload.answer`` (#4304).
+
+    ``due_at`` (ISO) when the option or the text names a new due date;
+    ``missing`` (``"due date"``) when the answer asks for one but names none,
+    so "Fleet health answered" puts the card back to its owner instead of
+    completing it done. Empty for any other card or answer.
+
+    The text is read for a date only when the chosen option is the new due
+    date one, or when no option label is given: a new owner or a cancellation
+    whose text mentions days or a deadline carries nothing.
+    """
+    if not is_past_due_card(key):
+        return {}
+    if label and not _NEW_DUE.search(label):
+        return {}
+    due = past_due_answer_due_at(label, text, answered_at=answered_at)
+    if due is not None:
+        return {"due_at": due.isoformat()}
+    if any(_NEW_DUE.search(source) for source in (label, text) if source):
+        return {"missing": "due date"}
+    return {}
 
 
 def _ids(values: Iterable[object] | None) -> list[str]:
@@ -222,8 +302,11 @@ __all__ = [
     "PAST_DUE_CARD_SEGMENT",
     "blockers_changed",
     "card_in_hand",
+    "is_past_due_card",
     "is_past_due_card_key",
     "lost_blockers_result",
+    "past_due_answer_due_at",
+    "past_due_answer_fields",
     "past_due_card_key_pattern",
     "supersede_past_due_cards",
     "supersession_result",

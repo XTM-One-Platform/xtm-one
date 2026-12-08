@@ -29,6 +29,8 @@ def _gate_reads_ready(monkeypatch: Any) -> None:
         return True
 
     monkeypatch.setattr(inbox, "_gate_reads_ready", ready)
+    # #4280: these doubles answer every claim with the same rows: one drain worker.
+    monkeypatch.setattr(inbox, "DRAIN_WORKERS", 1)
 
 
 def _row(object_id: str, description: str, *, provider: str = "opencti", event_key: str = "update") -> tuple[Any, ...]:
@@ -160,7 +162,7 @@ def test_a_growing_inbox_is_logged_once_per_growth_step(monkeypatch: Any, caplog
 
 async def test_a_tick_drains_batch_after_batch_until_the_inbox_is_empty(monkeypatch: Any) -> None:
     # #2584 gate line 2: one batch per tick drained a 10,000-update catch-up in about 50 minutes.
-    batches = [{"recorded": 150, "retried": 0, "dropped": 0, "coalesced": 50}] * 3
+    batches = [{"recorded": 150, "retried": 0, "dead_lettered": 0, "coalesced": 50}] * 3
     calls: list[int] = []
 
     async def drain(limit: int, *, deadline: float | None = None) -> dict[str, int]:
@@ -170,7 +172,14 @@ async def test_a_tick_drains_batch_after_batch_until_the_inbox_is_empty(monkeypa
     monkeypatch.setattr(inbox, "drain", drain)
     totals = await inbox.drain_within(60)
     assert len(calls) == 4
-    assert totals == {"recorded": 450, "retried": 0, "dropped": 0, "coalesced": 150, "deferred": 0}
+    assert totals == {
+        "recorded": 450,
+        "recorded_noop": 0,
+        "retried": 0,
+        "dead_lettered": 0,
+        "coalesced": 150,
+        "deferred": 0,
+    }
 
 
 async def test_a_tick_stops_at_its_budget_and_on_retries_alone(monkeypatch: Any) -> None:
@@ -178,7 +187,7 @@ async def test_a_tick_stops_at_its_budget_and_on_retries_alone(monkeypatch: Any)
 
     async def busy(limit: int, *, deadline: float | None = None) -> dict[str, int]:
         calls.append(limit)
-        return {"recorded": 200, "retried": 0, "dropped": 0, "coalesced": 0}
+        return {"recorded": 200, "retried": 0, "dead_lettered": 0, "coalesced": 0}
 
     monkeypatch.setattr(inbox, "drain", busy)
     await inbox.drain_within(0)
@@ -188,7 +197,7 @@ async def test_a_tick_stops_at_its_budget_and_on_retries_alone(monkeypatch: Any)
 
     async def failing(limit: int, *, deadline: float | None = None) -> dict[str, int]:
         calls.append(limit)
-        return {"recorded": 0, "retried": 200, "dropped": 0, "coalesced": 0}
+        return {"recorded": 0, "retried": 200, "dead_lettered": 0, "coalesced": 0}
 
     monkeypatch.setattr(inbox, "drain", failing)
     assert (await inbox.drain_within(60))["retried"] == 200
@@ -253,6 +262,8 @@ async def test_a_batch_stops_at_its_deadline_row_by_row_and_leaves_the_rest(monk
         given_back.append(list(row_ids))
 
     monkeypatch.setattr(inbox, "record", slow_record)
+    # #4280: these deliveries name no listener; the recorded_noop pre-filter is not what this test reads.
+    monkeypatch.setattr(inbox, "settles_as_noop", lambda *_a, **_k: False)
     monkeypatch.setattr(inbox, "_delete", delete)
     monkeypatch.setattr(inbox, "_give_back", give_back)
     # #4172: a recording starts only with its timeout left before the deadline.
@@ -293,6 +304,8 @@ async def test_a_drain_without_deadline_records_the_whole_batch(monkeypatch: Any
         return None
 
     monkeypatch.setattr(inbox, "record", record)
+    # #4280: these deliveries name no listener; the recorded_noop pre-filter is not what this test reads.
+    monkeypatch.setattr(inbox, "settles_as_noop", lambda *_a, **_k: False)
     monkeypatch.setattr(inbox, "_delete", delete)
     counts = await inbox.drain(5)
     assert counts["recorded"] == 5 and counts["deferred"] == 0

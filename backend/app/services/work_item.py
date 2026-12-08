@@ -5496,6 +5496,12 @@ async def answer_work_item(
             answer["answered_by"] = answered_by
         if acting_as:
             answer["actor"] = acting_as
+        from app.services.fleet_health_cards import past_due_answer_fields
+
+        # A fleet health past_due card's answer carries the due date its option or text names (#4304).
+        resolved = past_due_answer_fields(item.correlation_key, label, words, answered_at=now)
+        if resolved:
+            answer["past_due"] = resolved
         from app.services import ctem_decision_groups
         from app.services.ctem_decision_retarget import (
             NOT_APPLIED_KEY,
