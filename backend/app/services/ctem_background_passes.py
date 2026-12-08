@@ -152,6 +152,8 @@ async def _signal_inbox(deadline: float) -> None:
     ctem_signal_inbox_metrics.note_settled(drained)
     await ctem_signal_inbox_metrics.refresh_oldest_age()
     await ctem_signal_inbox_metrics.check_baseline()
+    # #4280: the dead-letter gauge follows the table, not only an administrator's read.
+    await ctem_signal_inbox.refresh_dead_letter_gauge(dead_lettered=int(drained.get("dead_lettered", 0) or 0))
 
 
 async def _paced_opening(_deadline: float) -> None:
