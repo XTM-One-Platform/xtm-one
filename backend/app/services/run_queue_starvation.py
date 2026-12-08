@@ -18,6 +18,8 @@ not due yet, and nobody was told when assignment runs waited for an hour and exp
 (``expired_not_started``, ``deadline_exceeded_before_start``) while chat was served.
 
 * :func:`queue_wait_line` - the reason and the place in the queue of a waiting run, for ``list_runs`` / ``get_run``;
+* :func:`open_starvation_episode` - the open episode, answered by ``get_fleet_health`` as ``worker_starvation``
+  (#4347), so a fleet's own health check sees it, not only the administrators' bell;
 * :func:`check_queue_starvation` - on the scheduler tick: when the oldest due assignment run has waited for a worker
   over :data:`STARVATION_ALERT_SECONDS`, or a run expired before start, every active administrator gets ONE
   notification-bell entry for the episode. The episode is a Redis key held while it lasts and dropped when the
@@ -146,6 +148,38 @@ async def _starvation(db: AsyncSession, now: datetime) -> tuple[int, float, int]
     oldest_at = _aware(oldest)
     wait = max(0.0, (now - oldest_at).total_seconds()) if oldest_at is not None else 0.0
     return int(waiting or 0), wait, int(expired or 0)
+
+
+async def open_starvation_episode(
+    db: AsyncSession, *, now: datetime | None = None, redis: Any = None
+) -> dict[str, Any] | None:
+    """The open starvation episode, for ``get_fleet_health`` (#4347); ``None`` when none is open.
+
+    An episode is open while :data:`EPISODE_KEY` is held (set by :func:`check_queue_starvation`):
+    ``{"since", "waiting", "oldest_wait_seconds", "expired_before_start"}`` read now. Never raises:
+    Redis or the database unreachable answers ``None``.
+    """
+    now = now or datetime.now(UTC)
+    try:
+        if redis is None:
+            from app.core.redis import redis_client
+
+            redis = await redis_client()
+        since = await redis.get(EPISODE_KEY)
+        if not since:
+            return None
+        waiting, wait, expired = await _starvation(db, now)
+    except Exception as exc:
+        logger.debug("starvation episode unreadable: %s", format_exception_message(exc))
+        return None
+    if isinstance(since, bytes):
+        since = since.decode("utf-8", "replace")
+    return {
+        "since": str(since),
+        "waiting": waiting,
+        "oldest_wait_seconds": int(wait),
+        "expired_before_start": expired,
+    }
 
 
 async def _notify_admins(db: AsyncSession, *, title: str, summary: str, extra: dict[str, Any]) -> int:
