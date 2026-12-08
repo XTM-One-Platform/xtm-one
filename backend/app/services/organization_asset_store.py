@@ -40,7 +40,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import String, and_, cast, func, or_, select
+from sqlalchemy import String, and_, cast, func, insert, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.organization_asset import (
@@ -174,8 +174,84 @@ async def rebuild_from_profile(db: AsyncSession, organization_id: uuid.UUID | No
     return await records.rebuild_from_records(db, org)
 
 
-#: Canonical assets :func:`write_canonical` builds between two flushes (#4152).
-WRITE_CHUNK = 200
+#: Rows :func:`write_canonical` sends in one INSERT statement (#4152, #4191).
+WRITE_CHUNK = 500
+
+
+def canonical_insert_rows(
+    organization_id: uuid.UUID,
+    things: Sequence[Mapping[str, Any]],
+    known: Mapping[str, uuid.UUID],
+    *,
+    profile_version: int,
+    now: datetime | None = None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], dict[identity.RecordRef, uuid.UUID]]:
+    """The asset, source and installation rows of *things* as plain column dicts (pure, #4191).
+
+    Built in a thread by :func:`write_canonical`: no ORM object per row, so no flush
+    listener walks them. Every column is given (the ORM defaults are not applied to a
+    Core INSERT). Answers the three row lists and the asset id of every source record.
+    """
+    stamp = now or datetime.now(UTC)
+    assets: list[dict[str, Any]] = []
+    sources: list[dict[str, Any]] = []
+    software: list[dict[str, Any]] = []
+    held: dict[identity.RecordRef, uuid.UUID] = {}
+    for thing in things:
+        asset_id = known.get(thing["canonical_key"]) or uuid.uuid4()
+        assets.append(
+            {
+                "id": asset_id,
+                "organization_id": organization_id,
+                "canonical_key": thing["canonical_key"],
+                "name": thing["name"],
+                "name_key": _key(thing["name"])[:300],
+                "fields": _jsonable(thing["fields"]),
+                "merged_on": thing["merged_on"],
+                "possible_matches": thing["possible_matches"],
+                "profile_version": profile_version,
+                "created_at": stamp,
+                "updated_at": stamp,
+            }
+        )
+        for rec in thing["sources"]:
+            held[identity.RecordRef(rec["source"], rec["external_id"])] = asset_id
+            sources.append(
+                {
+                    "id": uuid.uuid4(),
+                    "organization_id": organization_id,
+                    "asset_id": asset_id,
+                    "source": _cut(rec["source"], 80),
+                    "external_id": _cut(rec["external_id"], 200),
+                    "identifiers": rec["identifiers"],
+                    "fields": _jsonable(rec["fields"]),
+                    "last_seen_at": rec["last_seen"],
+                }
+            )
+        for soft in thing["software"]:
+            software.append(
+                {
+                    "id": uuid.uuid4(),
+                    "organization_id": organization_id,
+                    "asset_id": asset_id,
+                    "vendor": _cut(soft["vendor"], 200),
+                    "product": _cut(soft["product"], 200),
+                    "vendor_key": _key(soft["vendor"])[:200],
+                    "product_key": _key(soft["product"])[:200],
+                    "version": _cut(soft["version"], 100) or identity.UNKNOWN_VERSION,
+                    "cpe": _cut(soft["cpe"], 300),
+                    "purl": _cut(soft["purl"], 500),
+                    "raw_vendor": _cut(soft.get("raw_vendor"), 200),
+                    "raw_product": _cut(soft.get("raw_product"), 300),
+                    "install_date": _cut(soft["install_date"], 40),
+                    "bundled_in": _cut(soft.get("bundled_in"), 300),
+                    "first_seen_at": _seen(soft["first_seen"]),
+                    "last_seen_at": _seen(soft["last_seen"]),
+                    "sources": list(soft["sources"]),
+                    "software_version_id": None,
+                }
+            )
+    return assets, sources, software, held
 
 
 async def write_canonical(
@@ -186,66 +262,27 @@ async def write_canonical(
     *,
     profile_version: int,
 ) -> dict[identity.RecordRef, uuid.UUID]:
-    """Write *things* (:func:`canonical_rows`) as assets with their sources and installations; flushed.
+    """Write *things* (:func:`canonical_rows`) as assets with their sources and installations.
 
     The caller deleted the assets they replace. An asset whose canonical key is in
     *known* keeps that id. Answers the asset id of every source record written.
 
-    Flushed every :data:`WRITE_CHUNK` assets (#4152): a whole-organization rebuild built and
-    flushed every row in one turn of the event loop (2-5 s of a web worker held, its health
-    probe answering 503); each chunk's flush hands the loop back.
+    Core multi-row INSERTs of :data:`WRITE_CHUNK` rows (#4191): an ORM object per asset,
+    source and installation made every flush walk each attribute of each object in the
+    session's ``before_flush`` listeners, 2.5-7 s of the web worker's loop held per
+    organization sync on a production-sized inventory. The rows are built in a thread;
+    the engine guard still strips and redacts every bound string.
     """
-    held: dict[identity.RecordRef, uuid.UUID] = {}
-    for position, thing in enumerate(things):
-        if position and position % WRITE_CHUNK == 0:
-            await db.flush()
-        asset = OrganizationAsset(
-            id=known.get(thing["canonical_key"]) or uuid.uuid4(),
-            organization_id=organization_id,
-            canonical_key=thing["canonical_key"],
-            name=thing["name"],
-            name_key=_key(thing["name"])[:300],
-            fields=_jsonable(thing["fields"]),
-            merged_on=thing["merged_on"],
-            possible_matches=thing["possible_matches"],
-            profile_version=profile_version,
-        )
-        db.add(asset)
-        for rec in thing["sources"]:
-            held[identity.RecordRef(rec["source"], rec["external_id"])] = asset.id
-            db.add(
-                OrganizationAssetSource(
-                    organization_id=organization_id,
-                    asset_id=asset.id,
-                    source=_cut(rec["source"], 80),
-                    external_id=_cut(rec["external_id"], 200),
-                    identifiers=rec["identifiers"],
-                    fields=_jsonable(rec["fields"]),
-                    last_seen_at=rec["last_seen"],
-                )
-            )
-        for soft in thing["software"]:
-            db.add(
-                OrganizationAssetSoftware(
-                    organization_id=organization_id,
-                    asset_id=asset.id,
-                    vendor=_cut(soft["vendor"], 200),
-                    product=_cut(soft["product"], 200),
-                    vendor_key=_key(soft["vendor"])[:200],
-                    product_key=_key(soft["product"])[:200],
-                    version=_cut(soft["version"], 100) or identity.UNKNOWN_VERSION,
-                    cpe=_cut(soft["cpe"], 300),
-                    purl=_cut(soft["purl"], 500),
-                    raw_vendor=_cut(soft.get("raw_vendor"), 200),
-                    raw_product=_cut(soft.get("raw_product"), 300),
-                    install_date=_cut(soft["install_date"], 40),
-                    bundled_in=_cut(soft.get("bundled_in"), 300),
-                    first_seen_at=_seen(soft["first_seen"]),
-                    last_seen_at=_seen(soft["last_seen"]),
-                    sources=list(soft["sources"]),
-                )
-            )
-    await db.flush()
+    assets, sources, software, held = await asyncio.to_thread(
+        canonical_insert_rows, organization_id, things, known, profile_version=profile_version
+    )
+    for model, rows in (
+        (OrganizationAsset, assets),
+        (OrganizationAssetSource, sources),
+        (OrganizationAssetSoftware, software),
+    ):
+        for start in range(0, len(rows), WRITE_CHUNK):
+            await db.execute(insert(model), rows[start : start + WRITE_CHUNK])
     return held
 
 

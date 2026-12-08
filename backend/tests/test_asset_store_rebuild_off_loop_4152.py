@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from app.services import organization_asset_identity as identity
 from app.services import organization_asset_records as records
 from app.services import organization_asset_store as store
 
@@ -70,16 +71,20 @@ def test_the_hints_of_a_large_organization_read_each_holder_once_per_value() -> 
     assert canon.reads == sum(len(holders) for holders in by_value.values())
 
 
-class _CountingSession:
+class _RecordingSession:
+    """Records the Core statements; an ORM ``add`` or a flush fails the test (#4191)."""
+
     def __init__(self) -> None:
-        self.added = 0
-        self.flushes: list[int] = []
+        self.statements: list[tuple[str, int]] = []
+
+    async def execute(self, statement: Any, rows: Any = None) -> None:
+        self.statements.append((statement.table.name, len(rows or ())))
 
     def add(self, _row: Any) -> None:
-        self.added += 1
+        raise AssertionError("write_canonical builds no ORM object (#4191)")
 
     async def flush(self) -> None:
-        self.flushes.append(self.added)
+        raise AssertionError("write_canonical needs no flush (#4191)")
 
 
 def _thing(i: int) -> dict[str, Any]:
@@ -90,16 +95,49 @@ def _thing(i: int) -> dict[str, Any]:
         "merged_on": [],
         "possible_matches": [],
         "sources": [{"source": "s", "external_id": f"e{i}", "identifiers": {}, "fields": {}, "last_seen": None}],
-        "software": [],
+        "software": [
+            {
+                "vendor": "Acme",
+                "product": "Tool",
+                "version": "",
+                "cpe": "",
+                "purl": "",
+                "install_date": "",
+                "first_seen": "2026-12-08T08:00:00Z",
+                "last_seen": None,
+                "sources": ["s"],
+            }
+        ],
     }
 
 
 @pytest.mark.asyncio
-async def test_the_canonical_rows_are_flushed_in_chunks() -> None:
-    db = _CountingSession()
+async def test_the_canonical_rows_are_written_as_chunked_core_inserts() -> None:
+    db = _RecordingSession()
     count = store.WRITE_CHUNK * 2 + 5
     held = await store.write_canonical(db, uuid.uuid4(), [_thing(i) for i in range(count)], {}, profile_version=1)  # type: ignore[arg-type]
     assert len(held) == count
-    # Two chunk boundaries, then the final flush: never one flush for the whole organization.
-    assert len(db.flushes) == 3
-    assert db.flushes[-1] == db.added
+    # Three statements per table (two full chunks, then the rest), never one row per statement.
+    for table in ("organization_assets", "organization_asset_sources", "organization_asset_software"):
+        sizes = [n for name, n in db.statements if name == table]
+        assert sizes == [store.WRITE_CHUNK, store.WRITE_CHUNK, 5]
+
+
+def test_the_insert_rows_carry_every_column_and_keep_known_ids() -> None:
+    from app.models.organization_asset import OrganizationAsset, OrganizationAssetSoftware, OrganizationAssetSource
+
+    org, kept = uuid.uuid4(), uuid.uuid4()
+    assets, sources, software, held = store.canonical_insert_rows(
+        org, [_thing(0), _thing(1)], {"k1": kept}, profile_version=3
+    )
+    # A Core INSERT applies no ORM default: every column is given, none left to chance.
+    for rows, model in (
+        (assets, OrganizationAsset),
+        (sources, OrganizationAssetSource),
+        (software, OrganizationAssetSoftware),
+    ):
+        assert {c.name for c in model.__table__.columns} == set(rows[0])
+    assert assets[1]["id"] == kept and held[identity.RecordRef("s", "e1")] == kept
+    assert software[0]["version"] == "unknown" and software[0]["vendor_key"] == "acme"
+    assert software[0]["first_seen_at"] is not None and software[0]["asset_id"] == assets[0]["id"]
+    assert {r["profile_version"] for r in assets} == {3}
