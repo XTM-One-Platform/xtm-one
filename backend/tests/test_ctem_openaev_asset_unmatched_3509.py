@@ -33,7 +33,9 @@ ENDPOINT = {
 
 def _delivery(**facts: Any) -> dict[str, Any]:
     meta = {"event_type": "asset_created", "resource_type": "ASSET", "resource_id": ASSET_ID, "message": "m"}
-    return {"_openaev_event": {**meta, **facts}}
+    # #4307: only an exposed asset is drift; these tests read the identity keys of one.
+    exposed = {"asset_category": "HOST", "asset_internet_facing": True}
+    return {"_openaev_event": {**meta, **exposed, **facts}}
 
 
 def _fields(payload: dict[str, Any]) -> dict[str, Any]:

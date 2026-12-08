@@ -162,10 +162,30 @@ ASSET_FACT_FIELDS: tuple[str, ...] = (
 )
 #: #3509: the most MAC addresses one delivery carries (an endpoint reports one per interface).
 ASSET_MACS_KEPT = 20
+#: #4307: the OpenAEV fields that say what kind of asset was created and whether it is exposed:
+#: the persistence type (``endpoint`` / ``asset`` / ``security_platform``), the category
+#: (``HOST``, ``SOURCE_CODE``...), the internet-facing flag, its addresses and URL, the source
+#: that last saw it, its creation date, and whether an agent enrolled it.
+ASSET_KIND_TEXT_FIELDS: tuple[str, ...] = (
+    "asset_type",
+    "asset_category",
+    "asset_subcategory",
+    "asset_seen_ip",
+    "asset_url",
+    "asset_last_seen_source",
+    "asset_created_at",
+    "endpoint_platform",
+)
+#: #4307: the most addresses one delivery carries.
+ASSET_IPS_KEPT = 20
 
 
 def asset_facts(body: Any) -> dict[str, Any]:
-    """#3509: the identity keys of an OpenAEV asset read (pure): name, hostname, MACs, external reference."""
+    """#3509: the identity keys of an OpenAEV asset read (pure): name, hostname, MACs, external reference.
+
+    #4307: and what kind of asset it is (:data:`ASSET_KIND_TEXT_FIELDS`, ``asset_internet_facing``,
+    ``asset_ips``, ``asset_agent_enrolled``), so the listener tells an exposure from a new record.
+    """
     if not isinstance(body, dict):
         return {}
     out: dict[str, Any] = {}
@@ -178,7 +198,44 @@ def asset_facts(body: Any) -> dict[str, Any]:
         kept = [str(m).strip()[:64] for m in macs if str(m or "").strip()]
         if kept:
             out["asset_mac_addresses"] = list(dict.fromkeys(kept))[:ASSET_MACS_KEPT]
+    if not out:
+        return out
+    for name in ASSET_KIND_TEXT_FIELDS:
+        field = body.get(name)
+        if isinstance(field, str) and field.strip():
+            out[name] = field.strip()[:300]
+    if isinstance(body.get("asset_internet_facing"), bool):
+        out["asset_internet_facing"] = body["asset_internet_facing"]
+    ips = body.get("asset_ips")
+    if isinstance(ips, list):
+        kept = [str(i).strip()[:64] for i in ips if str(i or "").strip()]
+        if kept:
+            out["asset_ips"] = list(dict.fromkeys(kept))[:ASSET_IPS_KEPT]
+    agents = body.get("asset_agents")
+    if isinstance(agents, list):
+        out["asset_agent_enrolled"] = bool(agents)
     return out
+
+
+async def read_asset_facts(integration_id: str, asset_id: str) -> dict[str, Any] | None:
+    """#4307: one OpenAEV asset read for :func:`asset_facts` (``/api/endpoints/{id}``, else ``/api/assets/{id}``).
+
+    ``{}`` when OpenAEV answers the asset does not exist (or carries no identity key), ``None``
+    when it was not read. Raises what the read raises.
+    """
+    from urllib.parse import quote
+
+    facts: dict[str, Any] = {}
+    unread = False
+    for path in (f"/api/endpoints/{quote(asset_id, safe='')}", f"/api/assets/{quote(asset_id, safe='')}"):
+        body = await _read_object(integration_id, path)
+        if body is None:
+            unread = True
+            continue
+        facts = asset_facts(body) if body is not GONE else {}
+        if facts:
+            return facts
+    return None if unread else facts
 
 
 async def stamp_asset_facts(event: str, payload: dict[str, Any], *, integration_id: str, verified: bool) -> bool:
@@ -191,8 +248,6 @@ async def stamp_asset_facts(event: str, payload: dict[str, Any], *, integration_
     ``asset_created`` deliveries only; a delivery that already carries them is left as is. Never
     raises; ``True`` when written.
     """
-    from urllib.parse import quote
-
     from app.core.config import settings
 
     meta = payload.get("_openaev_event") if isinstance(payload, dict) else None
@@ -203,16 +258,11 @@ async def stamp_asset_facts(event: str, payload: dict[str, Any], *, integration_
         return False
     if any(meta.get(name) for name in ASSET_FACT_FIELDS):
         return False
-    facts: dict[str, Any] = {}
-    for path in (f"/api/endpoints/{quote(asset_id, safe='')}", f"/api/assets/{quote(asset_id, safe='')}"):
-        try:
-            body = await _read_object(integration_id, path)
-        except Exception:
-            logger.warning("OpenAEV asset %s not read for its identity keys", asset_id, exc_info=True)
-            return False
-        facts = asset_facts(body) if body is not GONE else {}
-        if facts:
-            break
+    try:
+        facts = await read_asset_facts(integration_id, asset_id)
+    except Exception:
+        logger.warning("OpenAEV asset %s not read for its identity keys", asset_id, exc_info=True)
+        return False
     if not facts:
         return False
     meta.update(facts)
