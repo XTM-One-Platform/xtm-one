@@ -102,6 +102,9 @@ KIND_PHASE: dict[str, str] = {
     "applied_change": STAGE_REMEDIATION,
     # A detection gap the detection desk proposed on the case, or its answer (#2393).
     "detection_gap": STAGE_REMEDIATION,
+    # A control a person accepted as unmet, and a gap seen again on it with no card (#4384).
+    "accepted_control": STAGE_REMEDIATION,
+    "accepted_residual": STAGE_REMEDIATION,
 }
 
 #: The phase a gate of the CTEM catalog (``builtin_fleet_docs.CTEM_GATE_KEYS``) belongs to.
