@@ -39,7 +39,8 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  */
 import { workspacePath } from "@/lib/task-routes";
 import { useEffect, useMemo, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
+import { useRouteClick } from "@/hooks/useRouteClick";
 import { Boxes, FolderKanban, Hash, LayoutGrid, Plus, Sparkles, User } from "lucide-react";
 
 import {
@@ -419,7 +420,6 @@ function workspaceAccess(w: Workspace, viewer: { id?: string; isAdmin: boolean }
 function WorkspaceRow({ workspace: w, userId, isAdmin }: { workspace: Workspace; userId?: string; isAdmin: boolean }) {
   const { t_i18n, locale } = useFormatter();
   const { user } = useAuth();
-  const navigate = useNavigate();
   const zone = viewerTimeZone(user?.timezone);
   const formatTime = (iso: string) => formatInZone(iso, zone, locale);
   const facts = workspaceFacts(w, { id: userId, isAdmin }, t_i18n, formatTime);
@@ -440,12 +440,13 @@ function WorkspaceRow({ workspace: w, userId, isAdmin }: { workspace: Workspace;
     (workspaceAccess(w, { id: userId, isAdmin }, t_i18n) ? 1 : 0) +
     (total > 0 ? 1 : 0);
   const hiddenFacts = Math.max(0, facts.length - shown);
-  const open = () => navigate(workspacePath(w.id));
+  const routeClick = useRouteClick();
+  const rowRoute = routeClick(workspacePath(w.id));
 
   return (
     <Card
       data-testid="workspace-row"
-      onClick={open}
+      {...rowRoute}
       className={cn(OPS_ROW_CARD, "group cursor-pointer overflow-hidden transition-all hover:border-elevation-default", w.is_archived && "opacity-60")}
     >
       <CardContent className="p-0">
@@ -520,7 +521,7 @@ function WorkspaceRow({ workspace: w, userId, isAdmin }: { workspace: Workspace;
                   <OpsToken icon={Hash} tone="muted" full={w.slug} copy={w.slug} copyLabel={t_i18n("Copy")} testId="workspace-slug" className="font-mono">
                     {w.slug}
                   </OpsToken>
-                  <OpsMoreToken count={hiddenFacts} title={w.name} facts={facts} onOpen={open} testId="workspace-more" />
+                  <OpsMoreToken count={hiddenFacts} title={w.name} facts={facts} route={rowRoute} testId="workspace-more" />
                 </span>
               </>
             }

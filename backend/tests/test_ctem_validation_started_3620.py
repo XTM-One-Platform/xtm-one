@@ -217,7 +217,7 @@ async def test_a_caseless_finish_closes_its_declared_window(monkeypatch, world) 
         "started_at": NOW.isoformat(),
     }
 
-    async def no_cases(db, resource_id):
+    async def no_cases(db, resource_id, scenario_id=None):
         return []
 
     monkeypatch.setattr(aev, "matching_cases", no_cases)
@@ -229,7 +229,7 @@ async def test_a_caseless_finish_closes_its_declared_window(monkeypatch, world) 
 
 
 async def test_an_undeclared_caseless_finish_still_raises_nothing(monkeypatch, world) -> None:
-    async def no_cases(db, resource_id):
+    async def no_cases(db, resource_id, scenario_id=None):
         return []
 
     monkeypatch.setattr(aev, "matching_cases", no_cases)

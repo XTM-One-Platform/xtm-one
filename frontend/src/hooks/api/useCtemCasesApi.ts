@@ -138,6 +138,12 @@ export interface CtemCaseSummary {
   waiting_on?: { gate: string | null; by: string | null; since: string | null } | null;
   /** When the case sweep found the case waiting on nobody, while nothing moved it since (#1736); null otherwise. */
   stalled_since?: string | null;
+  /**
+   * The armed loop reminder of an open case (#4309): when the loop looks again and the step it
+   * deferred (`action`, capped; null when the reminder names none). `after_sla`: due after the
+   * SLA due date. Absent when no reminder is armed.
+   */
+  next_check?: { kind: "time"; due_at: string; action: string | null; after_sla: boolean } | null;
   /** Its place in the catch-up backlog, on an open case still waiting for the loop's ask (#2345, #2811); absent otherwise. */
   catch_up?: CtemCaseCatchUp | null;
   /** True when the loop asked its owner the most times it asks, with no run and no open case item (#2811): an orphan. */
@@ -570,6 +576,8 @@ export interface CtemCaseAffectedAsset {
   in_inventory?: boolean;
   /** Upgrade and patch cases: whether the inventory reads the case's product on the asset (#4039). Absent on an older API. */
   product_read?: boolean;
+  /** The other names the issues give this inventory asset (hostname, FQDN, IP), folded to this one row (#4295). */
+  aliases?: string[];
   asset_id?: string;
   versions?: string[];
   sources?: string[];

@@ -35,6 +35,7 @@ import { TagFilter } from "@/components/ui/tag-filter";
 import { ViewToggle } from "@/components/ui/view-toggle";
 import { VisibilityFilter } from "@/components/ui/visibility-filter";
 import { useFitToViewport, usePageStickyHead } from "@/hooks/useFitToViewport";
+import { useRouteClick } from "@/hooks/useRouteClick";
 import type { ViewMode } from "@/hooks/useViewMode";
 import type { Visibility as VisibilityScope } from "@/lib/visibility";
 import { Pagination } from "@/components/ui/pagination";
@@ -448,6 +449,8 @@ export interface DataTableProps<T> {
   rowOpens?: (row: T) => boolean;
   /** Detail route of a row: the first non-interactive cell becomes a real link, the row opens it. Undefined: that row opens nothing. */
   rowHref?: (row: T) => string | undefined;
+  /** With `rowHref`: the router state a plain click passes (a back link); a new tab opens without it. */
+  rowHrefState?: unknown;
   rowClassName?: (row: T) => string | undefined;
   /** Rows kept above the others whatever the sort (favourites). */
   pinFirst?: (row: T) => boolean;
@@ -633,6 +636,7 @@ function DataTableView<T>({
   facetGrid = true,
   onRowClick,
   rowOpens,
+  rowHrefState,
   rowHref,
   rowClassName,
   pinFirst,
@@ -1011,12 +1015,15 @@ function DataTableView<T>({
               )}
             >
               {column.key === linkColumnKey && href ? (
-                <Link to={href} className="block" onClick={(event) => event.stopPropagation()}>
+                // A real <a href>: the context menu, the URL preview and the browser's own Ctrl/Cmd and
+                // middle click read it; the row's handler opens every other cell the same way (#4319).
+                <Link to={href} state={rowHrefState} className="block" onClick={(event) => event.stopPropagation()} onAuxClick={(event) => event.stopPropagation()}>
                   {cellContent(content)}
                 </Link>
               ) : column.interactive ? (
                 <div
                   onClick={(event) => event.stopPropagation()}
+                  onAuxClick={(event) => event.stopPropagation()}
                   className={cn("flex items-center gap-1", column.align === "right" && "justify-end")}
                 >
                   {content}
@@ -1029,7 +1036,7 @@ function DataTableView<T>({
         })}
         {rowActions && (
           <td className={cn(rowCellPadding, "text-right")}>
-            <div onClick={(event) => event.stopPropagation()} className="flex items-center justify-end gap-1">
+            <div onClick={(event) => event.stopPropagation()} onAuxClick={(event) => event.stopPropagation()} className="flex items-center justify-end gap-1">
               {rowActions(row)}
             </div>
           </td>
@@ -1058,7 +1065,7 @@ function DataTableView<T>({
       rowClassName?.(row),
     );
     const line = href ? (
-      <HrefRow key={key} href={href} className={className} testId={rowTestId} focusable={hrefFocusable}>
+      <HrefRow key={key} href={href} state={rowHrefState} className={className} testId={rowTestId} focusable={hrefFocusable} dataAttributes={rowDataAttributes?.(row)}>
         {cells}
       </HrefRow>
     ) : (
@@ -1689,34 +1696,44 @@ const COMPACT_TOOLBAR_BELOW_PX = 896;
  */
 const ONE_ROW_TOOLBAR_MIN_PX = 852;
 
-/** A row that opens its detail route; the router hook lives here so a table without links needs no router. */
+/**
+ * A row that opens its detail route; the router hook lives here so a table without links needs no router.
+ * The whole row behaves as a link (#4319): a plain click navigates, Ctrl/Cmd, Shift and middle click
+ * open a new tab and keep the list, a click that ends a text selection opens nothing.
+ */
 function HrefRow({
   href,
+  state,
   className,
   testId,
   focusable,
+  dataAttributes,
   children,
 }: {
   href: string;
+  state?: unknown;
   className: string;
   testId?: string;
   /** No link cell in the row: the row is the tab stop and Enter opens it. */
   focusable: boolean;
+  dataAttributes?: Record<`data-${string}`, string | undefined>;
   children: ReactNode;
 }) {
   const navigate = useNavigate();
+  const routeClick = useRouteClick();
   return (
     <tr
+      {...dataAttributes}
       data-testid={testId}
       className={className}
-      onClick={() => navigate(href)}
+      {...routeClick(href, state === undefined ? undefined : { state })}
       tabIndex={focusable ? 0 : undefined}
       onKeyDown={
         focusable
           ? (event) => {
               if (event.target !== event.currentTarget || event.key !== "Enter") return;
               event.preventDefault();
-              navigate(href);
+              navigate(href, state === undefined ? undefined : { state });
             }
           : undefined
       }

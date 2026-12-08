@@ -1586,6 +1586,10 @@ async def read_view(db: AsyncSession, user_id: str, vertical: str) -> Any:
             view.issues[issue.member_id] = issue
             view.open_ids.add(issue.member_id)
     lap("signals")
+    if primary is not None:
+        # #4295: one row per inventory asset, the record name and the hostname of one host folded together.
+        await fold_asset_identities(db, primary.id, view.issues)
+    lap("asset identities")
     # Where a slow view build spends its time (#2232): the product reads alone were 5-7 s of 60-616 s.
     logger.info(
         "CTEM cases: view read of %s: %s (%d members)",
@@ -1637,7 +1641,31 @@ async def read_case_view(db: AsyncSession, user_id: str, vertical: str, members:
     for issue in await signal_member_issues(db, user_id, wanted.get("signal") or []):
         view.issues[issue.member_id] = issue
         view.open_ids.add(issue.member_id)
+    # #4295: one row per inventory asset, as the whole view folds them (the organization read inside the fold).
+    await fold_asset_identities(db, None, view.issues)
     return view
+
+
+async def fold_asset_identities(db: AsyncSession, organization_id: uuid.UUID | None, issues: dict[str, Any]) -> None:
+    """Fold each issue's asset names by inventory identity, in place (#4295); never fails a view build.
+
+    No *organization_id*: the primary organization is read here, inside the guard, so a view build
+    without one (or whose read fails) keeps its names unfolded. No issue: nothing is read.
+    """
+    from app.services import ctem_case_assets
+    from app.services.organizations import get_primary
+
+    if not issues:
+        return
+    try:
+        if organization_id is None:
+            primary = await get_primary(db)
+            if primary is None:
+                return
+            organization_id = primary.id
+        await ctem_case_assets.fold_issues(db, organization_id, issues)
+    except Exception:
+        logger.info("CTEM cases: asset identities not folded", exc_info=True)
 
 
 async def signal_member_issues(db: AsyncSession, user_id: str, ids: list[str]) -> list[rules.SourceIssue]:
@@ -1654,7 +1682,11 @@ async def signal_member_issues(db: AsyncSession, user_id: str, ids: list[str]) -
     primary = await get_primary(db)
     if primary is None:
         return []
-    return await _signal_members(db, organization_id=primary.id, user_id=user_id, ids=list(ids))
+    found = await _signal_members(db, organization_id=primary.id, user_id=user_id, ids=list(ids))
+    # #4295: a signal read apart from a view folds its assets as the view does.
+    folded = {issue.member_id: issue for issue in found}
+    await fold_asset_identities(db, primary.id, folded)
+    return list(folded.values())
 
 
 def with_primary_assets(

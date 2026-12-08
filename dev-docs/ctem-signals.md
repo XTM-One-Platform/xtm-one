@@ -213,6 +213,22 @@ OpenAEV's line are read again by an administrator's one-off
 `dry_run` (default) counts them without reading OpenAEV; an apply reads one page,
 writes the live label and facts, decides each signal again and answers `next_cursor`.
 
+An OpenAEV `asset_created` delivery records `surface_drift` only for an exposed,
+network-reachable asset (#4307, `ctem_signal_listeners.asset_exposure`): OpenAEV's
+internet-facing flag, or a public address of its own on an asset of a reachable
+category no agent enrolled. A code-platform object (`SOURCE_CODE`), an identity, a
+container workload, an agent's endpoint or an asset whose kind was not read is a new
+record, not drift: nothing is recorded, the next OpenAEV asset sync brings it into
+the inventory. The label is composed from the observation (`New internet-facing host
+<hostname> (<ip>) seen by OpenAEV <source>, <date>`, `display_label: true`), OpenAEV's
+line kept as `openaev_message`. The administrator's one-off
+`POST /api/v1/ctem-signals/openaev/asset-created/redecide` (`dry_run` true by
+default; `cursor`, `limit`) reads every stored one again in OpenAEV: an exposed asset
+is relabelled, an unexposed one that holds no case is discarded `not_surface_drift`
+and re-keyed, an unexposed case member is flagged for the case re-scope
+(`POST /api/v1/ctem-cases/rescope`, reason `not_surface_drift`; a case another member
+holds stays open), an asset OpenAEV does not answer holds.
+
 GitHub sends no webhook when it deletes a Dependabot alert (an advisory revision
 replaces alert N by alert M for the same GHSA), so a deleted alert's member would
 stay open. The daily background pass "dependabot deleted alerts"

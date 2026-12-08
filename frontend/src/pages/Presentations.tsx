@@ -38,6 +38,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  */
 import { useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { useRouteClick } from "@/hooks/useRouteClick";
 import {
   BookOpen,
   Copy,
@@ -301,6 +302,7 @@ function DeckCard({
   const { t_i18n } = useFormatter();
   const schemeLabel = useSchemeLabel();
   const navigate = useNavigate();
+  const routeClick = useRouteClick();
   const viewerUrl = `/presentations/${deck.id}`;
   const isPage = deck.kind === "page";
   const KindIcon = isPage ? FileText : PresentationIcon;
@@ -309,7 +311,7 @@ function DeckCard({
     <Card
       data-testid="presentation-card"
       className="h-full cursor-pointer border-elevation-subtle transition-all hover:bg-elevation-hover"
-      onClick={() => navigate(viewerUrl)}
+      {...routeClick(viewerUrl)}
     >
       <CardContent className="flex h-full flex-col p-4">
         <div className="flex items-center gap-3">

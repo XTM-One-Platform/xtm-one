@@ -688,6 +688,29 @@ def _classify_request_too_large(exc: BaseException) -> FailureClassification | N
     return None
 
 
+#: Wordings of a provider refusing because the account behind the credential
+#: has run dry, whatever status carries them (a 402, a 429, or a 400
+#: ``invalid_request_error``): the account's state, not the request's. Each is
+#: a phrase or an error code, never a word a provider may echo back from the
+#: request (a function or model name): read on any 400, 404 or 422 here, and
+#: in the router's refused keywords.
+ACCOUNT_EXHAUSTED_KEYWORDS: tuple[str, ...] = (
+    "insufficient_quota",
+    "credit balance",
+)
+
+
+def _names_an_exhausted_account(exc: BaseException) -> bool:
+    """The refusal's message says the provider account has run dry.
+
+    Some providers send that as a plain 400 (``invalid_request_error``, "credit
+    balance is too low"): read as the request's fault, it would score the
+    agent 0 for the platform's account state.
+    """
+    message = str(exc).lower()
+    return any(keyword in message for keyword in ACCOUNT_EXHAUSTED_KEYWORDS)
+
+
 def _classify_by_status(exc: BaseException) -> FailureClassification | None:
     status = exception_status_code(exc)
     if status is None:
@@ -703,6 +726,9 @@ def _classify_by_status(exc: BaseException) -> FailureClassification | None:
         )
     if cause is None:
         return None
+    if cause is FailureCause.MODEL_REJECTED_REQUEST and _names_an_exhausted_account(exc):
+        # The status is structural, the account reading is not.
+        return _heuristic(FailureCause.PROVIDER_AUTH_REJECTED, _exception_label(exc, status))
     return _structural(cause, _exception_label(exc, status))
 
 
@@ -741,7 +767,7 @@ def _classify_by_message(exc: BaseException) -> FailureClassification | None:
         return _heuristic(FailureCause.CONTEXT_OVERFLOW, TOOL_OVERFLOW_DETAIL)
     for cause, keywords in _HEURISTIC_KEYWORDS:
         if any(keyword in message for keyword in keywords):
-            return _heuristic(cause, _exception_label(exc))
+            return _heuristic(_unless_account_exhausted(cause, exc), _exception_label(exc))
     match = _STATUS_IN_MESSAGE_RE.search(message)
     if match:
         status = int(match.group(1))
@@ -749,8 +775,17 @@ def _classify_by_message(exc: BaseException) -> FailureClassification | None:
         if cause is None and 500 <= status < 600:
             cause = FailureCause.PROVIDER_OVERLOADED
         if cause is not None:
-            return _heuristic(cause, f"{_exception_label(exc)} status~{status}")
+            return _heuristic(
+                _unless_account_exhausted(cause, exc), f"{_exception_label(exc)} status~{status}"
+            )
     return None
+
+
+def _unless_account_exhausted(cause: FailureCause, exc: BaseException) -> FailureCause:
+    """A rejected request whose message names an exhausted account is the account's refusal."""
+    if cause is FailureCause.MODEL_REJECTED_REQUEST and _names_an_exhausted_account(exc):
+        return FailureCause.PROVIDER_AUTH_REJECTED
+    return cause
 
 
 def classify_run_failure(

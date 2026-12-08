@@ -14,7 +14,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 */
 
 import { useState, useMemo, useCallback, type ReactNode } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import { useTick } from "@/hooks/useTick";
 import { Ban, PlayCircle, ShieldAlert } from "lucide-react";
 import { DataTable, TOOLBAR_CONTROL_HEIGHT, type DataTableColumn } from "@/components/ui/data-table";
@@ -151,7 +151,6 @@ export default function TaskHistory({
   const sortDir: SortDirection = searchParams.get("dir") === "asc" ? "asc" : searchParams.get("dir") === "desc" ? "desc" : DEFAULT_DIR;
   const runSort: ExecutionRunSort = SORTS[sortKey][sortDir];
   const PAGE_SIZE = Number(searchParams.get("size")) || storedPageSize(STORAGE_KEY, DEFAULT_PAGE_SIZE);
-  const navigate = useNavigate();
   const [viewMode, setViewMode] = useViewMode("operations-executions");
 
   const debouncedSearch = useDebounce(search, 300);
@@ -942,8 +941,8 @@ export default function TaskHistory({
   };
 
   const itemKey = (item: ExecutionItem) => item.run.id;
-  const openItem = (item: ExecutionItem) =>
-    navigate(item.kind === "flow" ? `/flows/library/${item.run.flow_id}?run=${item.run.id}` : `/operations/executions/${item.run.id}`);
+  const itemHref = (item: ExecutionItem) =>
+    item.kind === "flow" ? `/flows/library/${item.run.flow_id}?run=${item.run.id}` : `/operations/executions/${item.run.id}`;
 
   // layout="fixed" with the widths of EXECUTION_COLUMN_WIDTHS: the Run title takes what is
   // left and the long texts truncate with the DS tooltip, so the list never scrolls
@@ -1313,7 +1312,7 @@ export default function TaskHistory({
           isLoading={listLoading}
           emptyLabel={t_i18n("No runs match your filters.")}
           emptyContent={emptyState}
-          onRowClick={openItem}
+          rowHref={itemHref}
           rowActions={(item) =>
             item.kind === "assignment" ? (
               <RowRemoveButton label={t_i18n("Delete this run")} onClick={() => void handleDelete(item.run.id)} />
