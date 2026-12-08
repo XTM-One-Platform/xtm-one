@@ -2719,11 +2719,11 @@ def _answering(content: str = "the answer", stop_reason: str = "end_turn"):
     return _loop
 
 
-def _mcp_manager(*, failed: list[str] | None = None, lazily_failed: list[str] | None = None) -> SimpleNamespace:
+def _mcp_manager(*, failed: list[str] | None = None, unreachable: list[str] | None = None) -> SimpleNamespace:
     """What the MCP loader hands the turn: servers down at load, or at their first call."""
     return SimpleNamespace(
         failed_servers=failed or [],
-        lazily_failed_servers=lazily_failed or [],
+        unreachable_servers=unreachable or [],
         failed_server_durations={},
         auth_broken_servers=AsyncMock(return_value=[]),
     )
@@ -2809,7 +2809,7 @@ async def test_an_answer_given_after_the_budget_stopped_tool_use_is_recorded(sto
     [
         pytest.param(_mcp_manager(failed=["Shodan"]), ["Shodan"], id="one_server_down"),
         # Registered from its cached tools, it failed to connect at its first call.
-        pytest.param(_mcp_manager(lazily_failed=["Shodan"]), ["Shodan"], id="down_at_first_call"),
+        pytest.param(_mcp_manager(unreachable=["Shodan"]), ["Shodan"], id="down_at_first_call"),
         # The whole MCP loader failed: every server's tools are missing.
         pytest.param(None, None, id="loader_failed"),
     ],

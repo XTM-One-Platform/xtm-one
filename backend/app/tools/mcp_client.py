@@ -537,6 +537,21 @@ def _connect_error_detail(exc: BaseException) -> str | None:
     return None
 
 
+#: What a call raises once its transport went away: the stream it writes to or
+#: reads from is closed or broken.
+_TRANSPORT_GONE_NAMES = frozenset({"ClosedResourceError", "BrokenResourceError"})
+
+
+def _server_unreachable(exc: BaseException) -> bool:
+    """True when a call failed because its server could not be reached (a
+    connect failure, a closed connection, a lost transport), not because the
+    tool answered an error. Recurses into exception groups."""
+    subs = getattr(exc, "exceptions", None)
+    if subs:
+        return any(_server_unreachable(sub) for sub in subs)
+    return _connect_error_detail(exc) is not None or type(exc).__name__ in _TRANSPORT_GONE_NAMES
+
+
 # ---------------------------------------------------------------------------
 # Persistent MCP connection-failure tracking (Redis-backed, fail-open)
 #
@@ -1527,9 +1542,10 @@ class MCPConnection:
         self._exit_stack = AsyncExitStack()
         self._tools: list[ToolDefinition] = cached_tools or []
         self._connected: bool = False
-        #: A connect attempt of this run failed, or was skipped by an open
-        #: circuit: the server's tools answered errors.
-        self.connect_failed: bool = False
+        #: The server could not be reached during this run: a connect attempt
+        #: failed or was skipped by an open circuit, or the transport went away
+        #: during a call. Its tools answered errors.
+        self.unreachable: bool = False
         self._stderr_capture: _StderrCapture | None = None
         self._has_open_contexts: bool = False
         # Redis key for cross-run persistent failure tracking (stable DB
@@ -1693,7 +1709,7 @@ class MCPConnection:
         # next call is allowed through ("half-open").  ``force=True``
         # bypasses this so an explicit test/refresh always reaches the wire.
         if not force and await _is_mcp_circuit_open(self._failure_key):
-            self.connect_failed = True
+            self.unreachable = True
             logger.debug(
                 "MCP server '%s' circuit breaker open — skipping connection "
                 "attempt (cooling down after repeated failures)",
@@ -1867,7 +1883,7 @@ class MCPConnection:
         transport did not follow; otherwise returns and the caller re-raises
         *exc*.
         """
-        self.connect_failed = True
+        self.unreachable = True
         # A 401 is not "the server is broken" — it is the server telling us
         # to go and get a token. Surface it as its own error carrying the
         # RFC 9728 pointer, so the caller can say "authorize this server"
@@ -2375,6 +2391,9 @@ class MCPConnection:
                 call.name,
                 self.config.name,
             )
+            # The server, not the tool: the call never got its answer.
+            if _server_unreachable(exc):
+                self.unreachable = True
             # Track persistent auth failures across agent runs so a broken
             # credential (e.g. expired token) escalates to a high-signal
             # ERROR after several consecutive failures, making it easy to
@@ -2447,13 +2466,15 @@ class MCPManager(ToolExecutor):
         return list(self._failed_servers)
 
     @property
-    def lazily_failed_servers(self) -> list[str]:
-        """Servers registered from their cached tools whose connect on first use
-        failed during this run (never recorded in :attr:`failed_servers`)."""
+    def unreachable_servers(self) -> list[str]:
+        """Servers that could not be reached during this run after the load: a
+        connect on first use failed (cached tools), or the transport went away
+        during a call. Those the load recorded in :attr:`failed_servers` are not
+        repeated."""
         return [
             conn.config.name
             for conn in self._connections
-            if conn.connect_failed and conn.config.name not in self._failed_servers
+            if conn.unreachable and conn.config.name not in self._failed_servers
         ]
 
     @property

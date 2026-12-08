@@ -323,11 +323,11 @@ def test_load_mcp_tools_with_no_enabled_server_returns_an_empty_manager(ids):
     manager = asyncio.run(load_mcp_tools(_FakeDB([]), requested, SimpleNamespace(add_tools=lambda *_: None)))
 
     assert isinstance(manager, MCPManager)
-    assert manager.failed_servers == [] and manager.lazily_failed_servers == []
+    assert manager.failed_servers == [] and manager.unreachable_servers == []
 
 
 @pytest.mark.asyncio
-async def test_a_cached_server_that_fails_at_its_first_call_is_lazily_failed(monkeypatch):
+async def test_a_cached_server_that_fails_at_its_first_call_is_unreachable(monkeypatch):
     """A server registered from its cached tools connects on first use: a
     failure then, here an open circuit, is reported apart from the load's."""
     from app.tools.mcp_client import _MCPCircuitOpenError
@@ -342,16 +342,62 @@ async def test_a_cached_server_that_fails_at_its_first_call_is_lazily_failed(mon
             MCPServerRuntime(name=name, transport="streamable_http", url="http://localhost:9999/mcp"),
             [{"name": "lookup", "description": "", "input_schema": {"type": "object", "properties": {}}}],
         )
-    assert manager.lazily_failed_servers == []
+    assert manager.unreachable_servers == []
 
     shodan = manager._connections[0]
     with pytest.raises(_MCPCircuitOpenError):
         await shodan.connect()
 
     # Only the server that failed; one the load already recorded is not repeated.
-    assert manager.lazily_failed_servers == ["Shodan"]
+    assert manager.unreachable_servers == ["Shodan"]
     manager.record_failed_server("Shodan")
-    assert manager.lazily_failed_servers == []
+    assert manager.unreachable_servers == []
+
+
+class _DroppingSession:
+    """A connected session whose call raises *exc*."""
+
+    def __init__(self, exc: BaseException) -> None:
+        self._exc = exc
+
+    async def call_tool(self, _name, _arguments):
+        raise self._exc
+
+
+def _connected_server(manager: MCPManager, name: str, exc: BaseException):
+    manager.register_cached_server(
+        MCPServerRuntime(name=name, transport="streamable_http", url="http://localhost:9999/mcp"),
+        [{"name": "lookup", "description": "", "input_schema": {"type": "object", "properties": {}}}],
+    )
+    conn = manager._connections[-1]
+    conn._connected = True
+    conn._session = _DroppingSession(exc)
+    return conn
+
+
+@pytest.mark.asyncio
+async def test_a_server_that_drops_during_a_call_is_unreachable(monkeypatch):
+    """Connected, then gone mid-call: the tool answered an error because the
+    server could not be reached, as at a failed connect. A tool that answers its
+    own error leaves its server reachable."""
+    import anyio
+
+    from app.tools.base import ToolCall
+
+    async def _noop(_key):
+        return None
+
+    monkeypatch.setattr("app.tools.mcp_client._reset_mcp_auth_failures", _noop)
+    manager = MCPManager()
+    dropped = _connected_server(manager, "Shodan", ConnectionResetError("reset by peer"))
+    closed = _connected_server(manager, "Censys", anyio.ClosedResourceError())
+    erring = _connected_server(manager, "VirusTotal", ValueError("unknown indicator"))
+
+    for conn in (dropped, closed, erring):
+        result = await conn.execute_tool(ToolCall(id="c", name="lookup", arguments={}))
+        assert result.is_error
+
+    assert manager.unreachable_servers == ["Shodan", "Censys"]
 
 
 # ---------------------------------------------------------------------------

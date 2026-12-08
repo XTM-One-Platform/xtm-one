@@ -9818,11 +9818,12 @@ async def run_agent_chat(
         # counts them. Read after ``_finish_trace``, which flushes the spans
         # without clearing them. Never breaks teardown: an unreadable ledger is
         # handed back partial (totals unavailable), never as "no call made".
-        # A server registered from its cached tools connects on first use, so
-        # it fails at a call, not at load: its tools answered errors (#689).
-        # The published result holds this very list, so the state joins it.
-        if mcp_manager is not None and (_lazy_failed := mcp_manager.lazily_failed_servers):
-            _eval_degraded.append({"kind": DEGRADED_MCP_UNAVAILABLE, "servers": _lazy_failed})
+        # A server lost after the load (a cached one that failed its connect on
+        # first use, or one whose transport went away during a call) fails at a
+        # call, not at load: its tools answered errors (#689). The published
+        # result holds this very list, so the state joins it.
+        if mcp_manager is not None and (_unreachable := mcp_manager.unreachable_servers):
+            _eval_degraded.append({"kind": DEGRADED_MCP_UNAVAILABLE, "servers": _unreachable})
         if loop_outcome_out is not None:
             try:
                 ledger = ledger_from_trace(trace_ctx)
