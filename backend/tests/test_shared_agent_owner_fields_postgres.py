@@ -353,6 +353,29 @@ async def test_removing_a_grant_keeps_every_list_and_the_next_run_skips_the_agen
         assert any("Work-item peer" in r and "does not reach it" in r for r in reasons), reasons
         assert await _run_peers(sessions, ids["marie"], marie) == {target_id}
 
+        # Alice still edits her agent: re-sending the whole list (as the flow
+        # map and the agent page do) keeps the lapsed target, which her agent
+        # page flags; a target she never could open is still refused.
+        async with _client(sessions, alice) as client:
+            resent = await client.put(
+                f"/api/v1/agents/{ids['alice']}",
+                json={"name": "Alice desk 2", "handover_agent_ids": [str(target_id), str(other_id)]},
+            )
+            assert resent.status_code == 200, resent.text
+            assert resent.json()["handover_agent_ids"] == [str(target_id), str(other_id)]
+            read = (await client.get(f"/api/v1/agents/{ids['alice']}")).json()
+            assert read["lapsed_handovers"] == [{"id": str(target_id), "name": "Onboarding"}]
+            hidden = await client.put(
+                f"/api/v1/agents/{ids['alice']}",
+                json={"handover_agent_ids": [str(target_id), str(other_id), str(ids["sam"])]},
+            )
+            assert hidden.status_code == 400, hidden.text
+        added = await _tool(
+            alice, "update_agent", agent_id=str(ids["alice"]), handover_agent_ids=str(other_id), binding_mode="add"
+        )
+        assert "updated" in added, added
+        assert (await _references(sessions, ids["alice"], target_id))["handover_agent_ids"]
+
         # Then the group's: Marie's runs follow; the owner and an administrator
         # (who reaches every agent) still reach it.
         async with _client(sessions, sam) as client:
@@ -498,6 +521,23 @@ async def test_making_a_company_managed_agent_private_keeps_every_list() -> None
         # The company-managed agent's handover lapses with the target's tier.
         assert await _run_peers(sessions, company_id, marie) == set()
         assert await _run_peers(sessions, admins_id, admin) == {target_id}
+
+        # The company-managed agent is still edited, the full list re-sent,
+        # through the route and the agent builder, and flags the lapsed target.
+        async with _client(sessions, admin) as client:
+            renamed = await client.put(
+                f"/api/v1/agents/{company_id}",
+                json={"name": "Company desk 2", "handover_agent_ids": [str(target_id)]},
+            )
+            assert renamed.status_code == 200, renamed.text
+            read = (await client.get(f"/api/v1/agents/{company_id}")).json()
+            assert read["lapsed_handovers"] == [{"id": str(target_id), "name": "Onboarding"}]
+            assert (await client.get(f"/api/v1/agents/{admins_id}")).json()["lapsed_handovers"] == []
+        rebound = await _tool(
+            admin, "update_agent", agent_id=str(company_id), handover_agent_ids=str(target_id), binding_mode="add"
+        )
+        assert "not company-managed" not in rebound, rebound
+        assert (await _references(sessions, company_id, target_id))["handover_agent_ids"]
 
 
 async def test_a_company_managed_agent_keeps_a_company_managed_target_its_creator_does_not_reach() -> None:

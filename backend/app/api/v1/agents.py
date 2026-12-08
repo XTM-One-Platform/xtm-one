@@ -56,6 +56,7 @@ from app.api.v1.agent_import import (
     create_agent_from_bundle,
 )
 from app.api.v1.binding_access import (
+    added_entries,
     assert_channel_bot_additions_allowed,
     assert_trace_supervision_additions_allowed,
     assert_work_item_owner_additions_allowed,
@@ -222,6 +223,7 @@ from app.services.fleets import (
     FleetActionRefusedError,
     HomeFleet,
     home_fleets_of,
+    lapsed_handover_targets,
     refused_cross_fleet_handovers,
 )
 from app.services.health.read_only import HEALTH_READ_ONLY_REFUSAL, is_health_agent
@@ -1372,6 +1374,7 @@ async def get_agent(
         # tools (drop_orphaned_bindings), and the page says so to whoever
         # can unbind them (#11229).
         response.orphaned_integrations = await agent_orphaned_integrations(db, agent)
+        response.lapsed_handovers = await lapsed_handover_targets(db, agent)
     return response
 
 
@@ -2476,7 +2479,9 @@ async def update_agent(
             mcp_server_ids=agent.mcp_server_ids,
             knowledge_base_ids=agent.knowledge_base_ids,
             integration_bindings=agent.integration_bindings,
-            handover_agent_ids=agent.handover_agent_ids,
+            # A target already stored that has since gone private grants
+            # nothing at run time and must not block an unrelated edit.
+            handover_agent_ids=added_entries(agent.handover_agent_ids, stored_handover_agent_ids),
         )
     else:
         # Only validate binding fields that were explicitly set in this request.
@@ -2498,7 +2503,13 @@ async def update_agent(
                 if "integration_bindings" in body.model_fields_set
                 else None
             ),
-            handover_agent_ids=body.handover_agent_ids if "handover_agent_ids" in body.model_fields_set else None,
+            # Likewise a stored handover target: one its owner no longer
+            # reaches is kept, and grants again once shared back.
+            handover_agent_ids=(
+                added_entries(body.handover_agent_ids, stored_handover_agent_ids)
+                if "handover_agent_ids" in body.model_fields_set
+                else None
+            ),
             custom_tool_ids=body.custom_tool_ids if "custom_tool_ids" in body.model_fields_set else None,
             skill_ids=body.skill_ids if "skill_ids" in body.model_fields_set else None,
             prompt_ids=body.prompt_ids if "prompt_ids" in body.model_fields_set else None,

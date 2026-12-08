@@ -5897,6 +5897,7 @@ def build_agent_builder_tool(
 
             # What the REST update versions, versioned here too.
             versioned_before = versioned_agent_values(agent)
+            stored_handover_agent_ids = list(getattr(agent, "handover_agent_ids", None) or [])
             updated: list[str] = []
             text_read_back = ""
             if text_mode != "replace":
@@ -7416,6 +7417,7 @@ def build_agent_builder_tool(
             ) and agent.is_company_managed:
                 from fastapi import HTTPException
 
+                from app.api.v1.binding_access import added_entries
                 from app.services.agent_bindings import validate_company_managed_bindings
 
                 try:
@@ -7424,7 +7426,11 @@ def build_agent_builder_tool(
                         mcp_server_ids=agent.mcp_server_ids,
                         knowledge_base_ids=agent.knowledge_base_ids,
                         integration_bindings=agent.integration_bindings,
-                        handover_agent_ids=agent.handover_agent_ids,
+                        # Only a target this call adds: a stored one that has
+                        # since gone private grants nothing and blocks nothing.
+                        handover_agent_ids=added_entries(
+                            agent.handover_agent_ids, stored_handover_agent_ids
+                        ),
                     )
                 except HTTPException as exc:
                     await _db.rollback()
@@ -7459,6 +7465,7 @@ def build_agent_builder_tool(
             ):
                 from fastapi import HTTPException
 
+                from app.api.v1.binding_access import added_entries
                 from app.api.v1.helpers import get_user_group_ids
                 from app.services.agent_bindings import validate_personal_agent_bindings
 
@@ -7490,7 +7497,9 @@ def build_agent_builder_tool(
                             else None
                         ),
                         handover_agent_ids=(
-                            agent.handover_agent_ids
+                            added_entries(
+                                agent.handover_agent_ids, stored_handover_agent_ids
+                            )
                             if "handover_agent_ids" in updated
                             else None
                         ),

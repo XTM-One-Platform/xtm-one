@@ -1020,8 +1020,8 @@ def change_authority(
     (``delegate`` or ``transfer``: an orchestrator tidying its desk's actions),
     or when the item is a leftover nobody will run - blocked or missed - so a
     platform restart never leaves a row only a human click clears. The caller
-    passes only the handovers that still hold
-    (``fleets.handover_targets_held``).
+    passes only the handovers that still grant their target
+    (``fleets.configured_handover_reach``).
     """
     if acting_agent_id is None:
         return AUTHORITY_PERSON
@@ -1071,10 +1071,11 @@ async def _locked_changeable_item(
         and item.owner_agent_id is not None
         and hands_work_to(handover_ids, handover_types, item.owner_agent_id)
     ):
-        from app.services.fleets import handover_targets_held
+        from app.services.fleets import configured_handover_reach
 
-        # A handover whose holder no longer reaches its target grants nothing.
-        if item.owner_agent_id not in await handover_targets_held(db, agent.id, [item.owner_agent_id]):
+        # A handover grants only what it grants the agent's chat: nothing to a
+        # target its holder no longer reaches or the exposure rule refuses.
+        if item.owner_agent_id not in await configured_handover_reach(db, agent.id, [item.owner_agent_id]):
             handover_ids = None
     authority = change_authority(
         item,

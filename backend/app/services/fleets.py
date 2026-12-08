@@ -1755,9 +1755,8 @@ async def handover_targets_held(
 ) -> set[uuid.UUID]:
     """The *target_ids* the agent *source_agent_id* still reaches (:func:`handover_holder_reach_clause`).
 
-    What a configured handover of the source still grants: its peers
-    (:func:`configured_handover_reach`) and its authority over their
-    scheduled work (``scheduled_work_items``). Each lapsed target is logged.
+    The reach half of :func:`configured_handover_reach`, which also applies
+    the exposure rule. Each lapsed target is logged.
     """
     candidates = list(target_ids)
     if not candidates:
@@ -1787,6 +1786,21 @@ async def handover_targets_held(
             lapsed,
         )
     return held
+
+
+async def lapsed_handover_targets(db: AsyncSession, agent: Agent) -> list[dict[str, str]]:
+    """The stored handover targets of *agent* it no longer reaches
+    (:func:`handover_targets_held`), ``{id, name}`` each in name order: the
+    agent page flags them, since they grant nothing until shared back."""
+    targets = [t for t in _as_uuids(agent.handover_agent_ids) if t != agent.id]
+    if not targets:
+        return []
+    names = dict((await db.execute(select(Agent.id, Agent.name).where(Agent.id.in_(targets)))).all())
+    held = await handover_targets_held(db, agent.id, list(names))
+    return sorted(
+        ({"id": str(target), "name": name} for target, name in names.items() if target not in held),
+        key=lambda item: (item["name"] or "").lower(),
+    )
 
 
 def handover_holder_reach_clause(source: Any, target: Any) -> Any:

@@ -932,3 +932,46 @@ async def test_a_handover_its_owner_no_longer_reaches_gives_no_authority(allowed
             item["id"], user_id=str(user.id), agent_id=str(orchestrator_id)
         )
         assert cancelled["status"] == "cancelled"
+
+
+@pytest.mark.asyncio
+async def test_a_handover_to_a_non_exposed_member_of_another_fleet_gives_no_authority(allowed):
+    """The exposure rule that keeps such a desk out of the orchestrator's chat
+    peers keeps its one-offs out of the orchestrator's reach too."""
+    from app.models.fleet import FLEET_ROLE_MEMBER, FleetMember
+    from tests.test_work_item_handed_to_owner_postgres import _fleet
+
+    async with scratch_database("swi", tables=ALL_TABLES, extensions=("vector",)) as scratch:
+        user, _own_desk, _conversation = await _seed(scratch.sessions)
+        async with scratch.sessions() as db:
+            fleet_orchestrator = Agent(id=uuid.uuid4(), name="Fleet orchestrator", user_id=user.id)
+            desk = Agent(id=uuid.uuid4(), name="Fleet desk", user_id=user.id)
+            orchestrator = Agent(
+                id=uuid.uuid4(),
+                name="Orchestrator",
+                user_id=user.id,
+                handover_agent_ids=[str(desk.id)],
+                handover_types={str(desk.id): "delegate"},
+            )
+            db.add_all([fleet_orchestrator, desk, orchestrator])
+            await db.flush()
+            fleet = await _fleet(db, user, fleet_orchestrator, name="Other")
+            fleet.orchestrator_agent_id = fleet_orchestrator.id
+            db.add(FleetMember(id=uuid.uuid4(), fleet_id=fleet.id, agent_id=desk.id, role=FLEET_ROLE_MEMBER))
+            await db.commit()
+            desk_id, orchestrator_id = desk.id, orchestrator.id
+
+        item = await swi.create_scheduled_work_item(
+            user_id=str(user.id),
+            agent_id=str(desk_id),
+            agent_name="Fleet desk",
+            title="Desk retest",
+            due=swi.parse_due_at((datetime.now(UTC) + timedelta(hours=2)).isoformat()),
+            action=swi.build_action("instruction", prompt="Retest"),
+        )
+
+        assert (
+            await swi.cancel_scheduled_work_item(item["id"], user_id=str(user.id), agent_id=str(orchestrator_id))
+            is None
+        )
+        assert (await _item(scratch.sessions, item["id"])).status != "cancelled"

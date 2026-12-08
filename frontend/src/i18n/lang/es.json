@@ -17501,6 +17501,8 @@
   "Agents bound to it": "Agentes vinculados",
   "An agent you cannot open": "Un agente que no puede abrir",
   "Owner no longer has access": "El propietario ya no tiene acceso",
+  "No longer reachable": "Ya no es accesible",
+  "Inactive while this agent no longer reaches it; active again once it is shared back.": "Inactivo mientras este agente no tenga acceso; vuelve a estar activo cuando se comparta de nuevo.",
   "Its runs refuse this integration's tools until its owner gets access back or the agent is unbound.": "Sus ejecuciones rechazan las herramientas de esta integración hasta que su propietario recupere el acceso o se desvincule el agente.",
   "Reaches {who}.": "Llega a {who}.",
   "Unbind": "Desvincular",

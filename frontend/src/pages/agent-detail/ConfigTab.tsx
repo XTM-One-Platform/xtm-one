@@ -747,9 +747,13 @@ export function ConfigTab({
   };
   const handleSaveHandover = () => {
     // Until the agents are known a stale id cannot be told from a bound one.
+    // A target already stored is kept even when it is no longer selectable:
+    // it grants nothing while its owner does not reach it, and again once
+    // shared back.
+    const storedHandoverIds = new Set(agent.handover_agent_ids ?? []);
     const effectiveHandoverIds = allAgents === undefined
       ? handoverIds
-      : handoverIds.filter((id) => selectableHandoverIds.has(id));
+      : handoverIds.filter((id) => selectableHandoverIds.has(id) || storedHandoverIds.has(id));
     if (effectiveHandoverIds.length !== handoverIds.length) {
       setHandoverIds(effectiveHandoverIds);
     }

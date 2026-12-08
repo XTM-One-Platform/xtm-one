@@ -1412,11 +1412,15 @@ export function GeneralSection({
               {(agent.handover_agent_ids || []).length > 0 ? (
                 <div className="space-y-1.5">
                   {(agent.handover_agent_ids || [])
-                    .map((haId) => ({ haId, ha: allAgents?.find((a) => a.id === haId) }))
-                    .filter((x): x is { haId: string; ha: NonNullable<typeof x.ha> } => !!x.ha)
-                    .sort((a, b) => a.ha.name.localeCompare(b.ha.name))
-                    .map(({ haId, ha }) => {
-                    const HaIcon = ICON_MAP[ha.icon] ?? Bot;
+                    .map((haId) => {
+                      const ha = allAgents?.find((a) => a.id === haId);
+                      const lapsed = agent.lapsed_handovers?.find((l) => l.id === haId);
+                      return { haId, ha, lapsed, name: ha?.name ?? lapsed?.name ?? "" };
+                    })
+                    .filter((x) => !!x.ha || !!x.lapsed)
+                    .sort((a, b) => a.name.localeCompare(b.name))
+                    .map(({ haId, ha, lapsed, name }) => {
+                    const HaIcon = (ha && ICON_MAP[ha.icon]) ?? Bot;
                     const hType = shownHandoverType(agent.handover_types, haId, HANDOVER_TYPES);
                     const hCfg = handoverTypeConfig(hType);
                     const hCondition = hType === "mandatory_transfer" ? (agent.handover_conditions || {})[haId] : undefined;
@@ -1425,10 +1429,15 @@ export function GeneralSection({
                         <div className="flex items-center gap-3">
                           <HaIcon className="h-4 w-4 text-accent shrink-0" />
                           <div className="min-w-0 flex-1">
-                            <p className="content-base font-medium">{ha.name}</p>
-                            {ha.slug && <p className="content-caption text-default-secondary font-mono-plex">@{ha.slug}</p>}
+                            <p className="content-base font-medium">{name}</p>
+                            {ha?.slug && <p className="content-caption text-default-secondary font-mono-plex">@{ha.slug}</p>}
                           </div>
-                          <Tip content={consultsBackgroundDelegator(hType, ha) ? t_i18n("{name} delegates in the background: a consult may answer before its delegated tasks finish.", { name: ha.name }) : undefined}>
+                          {lapsed && (
+                            <Tip content={t_i18n("Inactive while this agent no longer reaches it; active again once it is shared back.")}>
+                              <Badge variant="warning" className="content-caption shrink-0">{t_i18n("No longer reachable")}</Badge>
+                            </Tip>
+                          )}
+                          <Tip content={ha && consultsBackgroundDelegator(hType, ha) ? t_i18n("{name} delegates in the background: a consult may answer before its delegated tasks finish.", { name }) : undefined}>
                             <Badge variant="outline" className={cn("text-[9px] shrink-0", hCfg.color)}>{t_i18n(hCfg.label)}</Badge>
                           </Tip>
                         </div>

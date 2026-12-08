@@ -17501,6 +17501,8 @@
   "Agents bound to it": "Agents bound to it",
   "An agent you cannot open": "An agent you cannot open",
   "Owner no longer has access": "Owner no longer has access",
+  "No longer reachable": "No longer reachable",
+  "Inactive while this agent no longer reaches it; active again once it is shared back.": "Inactive while this agent no longer reaches it; active again once it is shared back.",
   "Its runs refuse this integration's tools until its owner gets access back or the agent is unbound.": "Its runs refuse this integration's tools until its owner gets access back or the agent is unbound.",
   "Reaches {who}.": "Reaches {who}.",
   "Unbind": "Unbind",
