@@ -102,7 +102,8 @@ RERAISE = "attack_surface_reraise"
 SEVERITIES: tuple[str, ...] = ("P1", "P2", "P3")
 PASS_ALIASES: dict[str, str] = {"inside_state": "inventory_staleness"}
 #: The repairs ``repair_ctem_signals`` runs (#4249), each the service function of its REST route.
-REPAIR_KINDS: tuple[str, ...] = ("rolled_back_case_opened", "new_hosts")
+#: #4282: ``split_family_keys`` merges the (CVE, family) signals a range suffix split.
+REPAIR_KINDS: tuple[str, ...] = ("rolled_back_case_opened", "new_hosts", "split_family_keys")
 NOT_ADMIN = (
     "Refused: this CTEM tool is for an administrator, as its REST route, and the person this "
     "turn acts for is not one. Nothing was read or changed."
@@ -602,11 +603,12 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
     async def _repair(kind: str = "", dry_run: Any = True) -> str:
         """The attack-surface repair routes for an agent (#4249): same functions, dry run unless told."""
         from app.core.database import async_session
-        from app.services import ctem_attack_surface
+        from app.services import ctem_attack_surface, ctem_family_key_repair
 
         repairs = {
             "rolled_back_case_opened": ctem_attack_surface.repair_rolled_back_case_opened,
             "new_hosts": ctem_attack_surface.repair_partial_read_new_hosts,
+            "split_family_keys": ctem_family_key_repair.repair_split_family_keys,
         }
         wanted = str(kind or "").strip()
         if wanted not in repairs:

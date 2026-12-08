@@ -124,7 +124,11 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
 - Family dedupe (#3162, #4282): a version range opened inside a bracket
   (`Windows Server 2019 10.0.17763.0 (<10.0.17763.9487)`) is cut at the bracket,
   so the family is `windows server 2019` and a CVE holds one signal per release
-  family, not one per build.
+  family, not one per build. The signals split before the fix are merged by the
+  one-off repair `repair_ctem_signals` kind `split_family_keys`
+  (`ctem_family_key_repair.py`): dry run unless `dry_run` is false; evidence
+  merged, `seen_count` summed, nothing in a case, in `case_opened` or dismissed
+  merged away; 20,000 rows read per call, `more` says to run it again.
 - OS build against the fix (#4282, version rule 4282): a hop reached only by a
   bare OS family reference (`Windows`) compares each full OS build the device
   reports (`os_version` / `os_build` with four numbers, `10.0.17763.9000`) with
