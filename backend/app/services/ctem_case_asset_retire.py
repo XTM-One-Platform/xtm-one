@@ -38,9 +38,11 @@ of the inventory, rules only:
   a case whose chosen remediation option names owner preconditions keeps its
   state too (#2947): the archive is the fix being applied, a person closes it;
 - a case with an open gate decision whose gate waits for a person at the owning
-  fleet's autonomy level (``full_gates``, or a ``wait`` pin) is never resolved by
-  this pass (#3802): the close is proposed in the case history once and the
-  person decides;
+  fleet's autonomy level (``full_gates``, or a ``wait`` pin) is resolved by this
+  pass only on a lifecycle tag its source wrote (``asset archived``: the code
+  host's archive flag, #4381 and the #4330 ruling), its held decisions cancelled
+  with the evidence and the read time; a removal (a deleted record in the change
+  log) is proposed in the case history once and the person decides (#3802);
 - the case is resolved ``not_exposed`` with the evidence ``asset archived`` or
   ``asset removed`` and raises ``ctem_case.resolved``; the history names the
   record (id, source) and the status read; each open decision item of the case
@@ -104,6 +106,8 @@ PROPOSED_CLOSE_OPTION = "close_proposed"
 PROPOSED_CLOSE_PAYLOAD = "proposed_close"
 #: The result of the decision item whose person accepted the proposed close (#4194).
 PROPOSED_CLOSE_RESULT = "Closed: CTEM case {case_id} resolved {resolution}, {evidence}, on the answer of {who}."
+#: What the cancelled decision of a case resolved through a held gate on its source's lifecycle fact says (#4381).
+SOURCE_CLOSE = "closed on its source's evidence through the held gate (#4381)"
 #: The reason of a heal reopen (#3802).
 HEAL_REASON = "reopened: closed as asset archived on an activity status, no lifecycle fact in the inventory (#3802)"
 
@@ -946,8 +950,12 @@ async def _close_batch(
         evidence = REMOVED if all(r.evidence == REMOVED for r, _ in found) else ARCHIVED
         subject = ", ".join(dict.fromkeys(s for _, s in found))
         reason = _reason(found[0][0], subject) if len(found) == 1 else f"{evidence}: {subject}"[:300]
-        if await _gate_holds(db, case):
-            # #3802: a gate that waits for a person is never bypassed: the close is proposed, the person decides.
+        held = await _gate_holds(db, case)
+        if held and not all(r.evidence == ARCHIVED for r, _ in found):
+            # #3802: a gate that waits for a person is never bypassed on a removal inferred from the change
+            # log: the close is proposed, the person decides. A lifecycle tag the code host or the source
+            # wrote (archived, decommissioned, retired) is the source's own fact and resolves through the
+            # held gate (#4381, the #4330 ruling).
             if await propose_close(db, case, reason=reason, evidence=evidence, resolution=RESOLUTION, now=now):
                 logger.info("CTEM case %s: close proposed to its gate (%s)", case.id, reason)
             continue
@@ -966,7 +974,13 @@ async def _close_batch(
             )
         db.add(loop._transition(case, "resolved", now, reason=reason, evidence=evidence))
         case.resolution_kind = RESOLUTION
-        cancelled = await _cancel_decisions(db, case, evidence=evidence, subject=subject, now=now)
+        cancelled = await _cancel_decisions(
+            db,
+            case,
+            evidence=f"{evidence}, read {now.astimezone(UTC):%Y-%m-%dT%H:%M:%SZ}, {SOURCE_CLOSE}" if held else evidence,
+            subject=reason if held else subject,
+            now=now,
+        )
         resolved += 1
         logger.info("CTEM case %s resolved: %s, %d decision(s) cancelled", case.id, reason, cancelled)
         if events is not None:

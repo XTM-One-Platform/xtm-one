@@ -246,12 +246,21 @@ async def test_an_inactive_agent_on_an_asset_active_in_another_source_retires_no
 
 
 @pytest.mark.integration
-async def test_a_retired_asset_with_a_waiting_gate_proposes_the_close_and_never_resolves() -> None:
-    """#3802: under full_gates (here: no fleet resolved, fail closed) the person decides."""
+async def test_a_removed_asset_with_a_waiting_gate_proposes_the_close_and_never_resolves() -> None:
+    """#3802: under full_gates (here: no fleet resolved, fail closed) the person decides a removal (#4381)."""
     async with _database() as sessions:
         async with sessions() as session:
             org = await _org(session)
-            session.add(_record(org, "old-ci", "inactive", "789", tags=["archived"]))
+            session.add(
+                OrganizationAssetChange(
+                    organization_id=org,
+                    entity="record",
+                    entity_id=uuid.uuid4(),
+                    op="delete",
+                    before={"name": "old-ci", "source": "intune"},
+                    after=None,
+                )
+            )
             case, _ = await _case_on(session, org, "old-ci", path="stale_asset", kind="decommission")
             gate = _gate(case.id)
             session.add(gate)
@@ -276,6 +285,29 @@ async def test_a_retired_asset_with_a_waiting_gate_proposes_the_close_and_never_
                 .all()
             )
             assert len(notes) == 1 and notes[0].startswith(retire.PROPOSED_CLOSE)
+
+
+@pytest.mark.integration
+async def test_an_archived_asset_with_a_waiting_gate_resolves_and_cancels_it_4381() -> None:
+    """#4381: the archive tag is the source's fact: the case resolves through the held gate (fail closed here)."""
+    async with _database() as sessions:
+        async with sessions() as session:
+            org = await _org(session)
+            session.add(_record(org, "old-ci", "inactive", "789", tags=["archived"]))
+            case, _ = await _case_on(session, org, "old-ci", path="stale_asset", kind="decommission")
+            gate = _gate(case.id)
+            session.add(gate)
+            await session.commit()
+            ids = (case.id, gate.id)
+        async with sessions() as session:
+            assert await retire.close_retired_asset_cases(session, now=NOW) == 1
+            await session.commit()
+        async with sessions() as session:
+            assert (await session.get(CtemCase, ids[0])).state == "resolved"
+            item = await session.get(WorkItem, ids[1])
+            assert item.status == "cancelled" and item.needs_human is False
+            assert retire.SOURCE_CLOSE in item.result and "status inactive" in item.result
+            assert await retire.close_retired_asset_cases(session, now=NOW) == 0
 
 
 @pytest.mark.integration

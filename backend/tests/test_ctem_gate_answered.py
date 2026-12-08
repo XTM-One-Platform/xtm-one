@@ -101,6 +101,8 @@ _DESKS = {
     opencrq_risk_budget_desk.ORCHESTRATOR: (
         opencrq_risk_budget_desk.RECOMMENDATION_PREFIX,
         opencrq_risk_budget_desk.APPROVAL_PREFIX,
+        # Filed by the Gate answered run itself for an approved write (#4390).
+        opencrq_risk_budget_desk.FOLLOWUP_PREFIX,
     ),
     openaev_detection_desk.ORCHESTRATOR: (
         openaev_detection_desk.LAUNCH_PREFIX,
@@ -118,6 +120,8 @@ def test_every_desk_decision_resumes_its_orchestrator(slug: str) -> None:
     assert tuple(config["filter"]["correlation_key"]["starts_with"]) == _DESKS[slug]
     # The key the desk files is the key the trigger takes: named in its assignments' prompts.
     filed = " ".join(b["prompt"] for b in BUILTIN_ASSIGNMENTS if b["agent_slug"] == slug and b is not a)
+    # A key the listener's own run files (a follow-up of an applied answer) is named in its prompt.
+    filed += " " + " ".join(re.findall(r"keyed (\S+)", a["prompt"]))
     for prefix in _DESKS[slug]:
         assert prefix in filed, (slug, prefix)
     prompt = a["prompt"]

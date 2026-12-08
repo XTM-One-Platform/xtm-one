@@ -897,6 +897,41 @@ def dependabot_signal_name(package: object, repository: object, *, cve_id: objec
     return f"{advisory}: {name}" if advisory else name
 
 
+def _score_number(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, int | float | str):
+        return None
+    try:
+        number = float(value)
+    except ValueError:
+        return None
+    return number if number > 0 else None
+
+
+def dependabot_cvss(advisory: Mapping[str, Any]) -> float | None:
+    """The CVSS base score of a Dependabot alert's advisory, ``None`` when it gives none (#4362, pure).
+
+    ``cvss_severities`` v4 first, then v3, then the legacy ``cvss``; GitHub writes a score of 0 when
+    the advisory is not scored, read as none.
+    """
+    severities = _dict(advisory.get("cvss_severities"))
+    for entry in (severities.get("cvss_v4"), severities.get("cvss_v3"), advisory.get("cvss")):
+        score = _score_number(_dict(entry).get("score"))
+        if score is not None:
+            return score
+    return None
+
+
+def dependabot_epss(advisory: Mapping[str, Any]) -> float | None:
+    """The EPSS probability (0 to 1) of a Dependabot alert's advisory, ``None`` when GitHub gives none (#4362, pure)."""
+    raw = advisory.get("epss")
+    entries = raw if isinstance(raw, list) else [raw]
+    for entry in entries:
+        score = _score_number(_dict(entry).get("percentage"))
+        if score is not None and score <= 1:
+            return score
+    return None
+
+
 def _dependabot_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any] | None:
     """A GitHub Dependabot alert as a path 3 signal on its repository (#1331, slice 2).
 
@@ -933,6 +968,13 @@ def _dependabot_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, A
         "alert_url": _text(alert.get("html_url")),
     }
     evidence.update({k: v for k, v in facts.items() if v})
+    # #4362: the advisory's own scores, read by the case when OpenCTI holds none for the CVE.
+    cvss = dependabot_cvss(advisory)
+    if cvss is not None:
+        evidence["cvss_base_score"] = cvss
+    epss = dependabot_epss(advisory)
+    if epss is not None:
+        evidence["epss"] = epss
     fixed = _text(patched.get("identifier"))[:100]
     if fixed:
         evidence["fixed_version"] = fixed

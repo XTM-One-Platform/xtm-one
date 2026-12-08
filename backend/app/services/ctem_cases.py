@@ -182,6 +182,10 @@ class SourceIssue:
     kev_cves: tuple[str, ...] = ()
     #: A signal member (#2225): every CVE it names whose facts were not read (OpenCTI unread or silent on it).
     unknown_cves: tuple[str, ...] = ()
+    #: A signal member (#4362): the severity its advisory gives (``low`` ... ``critical``), else ``None``.
+    advisory_severity: str | None = None
+    #: A signal member (#4362): the dependency scope its alert names (``runtime``, ``development``), else ``None``.
+    dependency_scope: str | None = None
     assets: tuple[str, ...] = ()
     primary_assets: tuple[str, ...] = ()
     #: The names of ``primary_assets`` reached only through an inferred link (#2396): a rule link, a name
@@ -866,6 +870,8 @@ def aggregates(members: Iterable[SourceIssue]) -> dict[str, object]:
     inferred = reached - proven
     cvss = [m.cvss for m in members if m.cvss is not None]
     epss = [m.epss for m in members if m.epss is not None]
+    # #4362: the highest advisory severity, the case's word when no member carries a numeric score.
+    severities = [s for m in members if (s := (m.advisory_severity or "").lower()) in ADVISORY_SEVERITIES]
     seen = [m.first_seen_at for m in members if m.first_seen_at is not None]
     # #2635: a case that matched no asset and no primary asset says what put it in scope instead.
     unmatched = not assets and not proven and not inferred
@@ -879,5 +885,12 @@ def aggregates(members: Iterable[SourceIssue]) -> dict[str, object]:
         "kev_count": sum(1 for m in members if m.kev),
         "max_cvss": max(cvss) if cvss else None,
         "max_epss": max(epss) if epss else None,
+        "max_severity": max(severities, key=ADVISORY_SEVERITIES.index) if severities else None,
+        # #4362: every member is a development dependency (none runtime or unknown).
+        "development_only": bool(members) and all(m.dependency_scope == "development" for m in members),
         "first_seen_at": min(seen) if seen else None,
     }
+
+
+#: #4362: the advisory severities, lowest first.
+ADVISORY_SEVERITIES: tuple[str, ...] = ("low", "medium", "high", "critical")
