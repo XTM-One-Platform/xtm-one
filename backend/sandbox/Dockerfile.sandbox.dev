@@ -42,7 +42,7 @@
 # ---------------------------------------------------------------------------
 # Stage 1: python-builder - the backend's locked environment. Never shipped.
 # ---------------------------------------------------------------------------
-FROM docker.io/library/python:3.14-slim@sha256:fbecd461fc72d21b2143c6eaba25143738079154a6d0ea3da3aec724f50eed4a AS python-builder
+FROM docker.io/library/python:3.15-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e AS python-builder
 
 ARG APT_FILE=backend/sandbox/apt.sandbox.dev.txt
 
@@ -85,7 +85,7 @@ RUN mkdir -p /opt/tiktoken \
 # artefact by its pinned URL, checks its sha256 (a mismatch fails the build)
 # and unpacks it; this is the only network the stores ever see.
 # ---------------------------------------------------------------------------
-FROM docker.io/library/python:3.14-slim@sha256:fbecd461fc72d21b2143c6eaba25143738079154a6d0ea3da3aec724f50eed4a AS stores-fetch
+FROM docker.io/library/python:3.15-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e AS stores-fetch
 
 COPY .xtm-one/stores.py /tmp/stores.py
 RUN python /tmp/stores.py install /opt/stores
@@ -93,7 +93,7 @@ RUN python /tmp/stores.py install /opt/stores
 # ---------------------------------------------------------------------------
 # Stage 2: python-dev - Debian-slim, the venv, git, the stores. Non-root (sandboxuser).
 # ---------------------------------------------------------------------------
-FROM docker.io/library/python:3.14-slim@sha256:fbecd461fc72d21b2143c6eaba25143738079154a6d0ea3da3aec724f50eed4a AS python-dev
+FROM docker.io/library/python:3.15-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e AS python-dev
 
 ARG RUNTIME_APT_FILE=backend/sandbox/apt.sandbox.dev.runtime.txt
 
@@ -152,7 +152,7 @@ USER sandboxuser
 # Debian trixie, as python:3.14-slim: apt.sandbox.dev.runtime.txt names trixie
 # packages (libmagic1t64), and the interpreter copied into nodejs-dev below
 # links against trixie's glibc. node:24-slim is bookworm and fails both.
-FROM docker.io/library/node:24-trixie-slim@sha256:54f84b4cf8432b21aaffd5d3ce8d41e12cea0d10d33c09d2f3c9879d49d6b446 AS node-builder
+FROM docker.io/library/node:26-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 AS node-builder
 
 ENV COREPACK_HOME=/opt/corepack \
     YARN_ENABLE_GLOBAL_CACHE=true \
@@ -173,7 +173,7 @@ RUN corepack enable \
 # Stage 4: nodejs-dev - Node 24, yarn from the corepack cache, the yarn global
 # cache, git. Non-root (the image's own node user, 1000).
 # ---------------------------------------------------------------------------
-FROM docker.io/library/node:24-trixie-slim@sha256:54f84b4cf8432b21aaffd5d3ce8d41e12cea0d10d33c09d2f3c9879d49d6b446 AS nodejs-dev
+FROM docker.io/library/node:26-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 AS nodejs-dev
 
 ARG RUNTIME_APT_FILE=backend/sandbox/apt.sandbox.dev.runtime.txt
 
