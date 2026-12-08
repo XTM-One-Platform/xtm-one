@@ -2240,6 +2240,7 @@ class MCPConnection:
         try:
             result = await self._session.read_resource(uri, read_timeout_seconds=_RESOURCE_READ_TIMEOUT)
         except Exception as exc:
+            self._note_call_failure(exc)
             logger.warning(
                 "MCP resources/read failed on server '%s': %s",
                 self.config.name,
@@ -2280,6 +2281,13 @@ class MCPConnection:
         return ToolResult(
             tool_call_id=call.id, content=_sanitize_output("\n".join(parts)), files=file_refs or None
         )
+
+    def _note_call_failure(self, exc: BaseException) -> None:
+        """A request of this run failed: when the server, not the request, is
+        the cause (its transport went away), the server is unreachable. Every
+        request a connected session sends goes through here."""
+        if _server_unreachable(exc):
+            self.unreachable = True
 
     async def execute_tool(self, call: ToolCall) -> ToolResult:
         """Execute a tool call on this MCP server.
@@ -2391,9 +2399,7 @@ class MCPConnection:
                 call.name,
                 self.config.name,
             )
-            # The server, not the tool: the call never got its answer.
-            if _server_unreachable(exc):
-                self.unreachable = True
+            self._note_call_failure(exc)
             # Track persistent auth failures across agent runs so a broken
             # credential (e.g. expired token) escalates to a high-signal
             # ERROR after several consecutive failures, making it easy to

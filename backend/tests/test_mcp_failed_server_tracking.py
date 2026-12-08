@@ -363,6 +363,9 @@ class _DroppingSession:
     async def call_tool(self, _name, _arguments):
         raise self._exc
 
+    async def read_resource(self, _uri, **_kwargs):
+        raise self._exc
+
 
 def _connected_server(manager: MCPManager, name: str, exc: BaseException):
     manager.register_cached_server(
@@ -398,6 +401,26 @@ async def test_a_server_that_drops_during_a_call_is_unreachable(monkeypatch):
         assert result.is_error
 
     assert manager.unreachable_servers == ["Shodan", "Censys"]
+
+
+@pytest.mark.asyncio
+async def test_a_server_that_drops_during_a_resource_read_is_unreachable():
+    """``read_mcp_resource`` reads a link a tool returned: the same request
+    path as a tool call, the same rule."""
+    import anyio
+
+    from app.tools.base import ToolCall
+
+    manager = MCPManager()
+    dropped = _connected_server(manager, "Shodan", anyio.BrokenResourceError())
+    erring = _connected_server(manager, "VirusTotal", ValueError("no such resource"))
+    uri = "resource://report/1"
+    for conn in (dropped, erring):
+        conn._resource_links[uri] = SimpleNamespace(size=None, mimeType=None)
+        result = await conn.read_resource_link(ToolCall(id="r", name="read_mcp_resource", arguments={}), uri)
+        assert result.is_error
+
+    assert manager.unreachable_servers == ["Shodan"]
 
 
 # ---------------------------------------------------------------------------
