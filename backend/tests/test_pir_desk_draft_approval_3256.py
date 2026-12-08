@@ -92,6 +92,48 @@ def test_the_gate_answered_listener_applies_a_draft_and_a_lost_case() -> None:
     assert "revoke exactly the indicator the item names" in prompt
 
 
+@pytest.mark.parametrize("name", _DESK_RUNS)
+def test_a_draft_gone_from_opencti_closes_every_card_that_names_it_4382(name: str) -> None:
+    """#4382: a deleted or validated draft closes its approval card and the cards naming it."""
+    prompt = _seeded(name)["prompt"]
+    flat = prompt.replace("\n", " ")
+    # Every open approval card is read, the ones left open before the fix included (the orphans
+    # are closed by the first run after the upgrade, no migration).
+    assert f"correlation_key_prefix {pir.DRAFT_APPROVAL_PREFIX} and open_only true" in flat
+    assert "the cards an earlier run left open included" in flat
+    # Only a not found reads gone: an error keeps the cards.
+    assert "an error or a timeout is not an answer" in flat
+    # The approval card and every other open desk card naming the draft are closed.
+    assert f"the item keyed {pir.DRAFT_APPROVAL_PREFIX} followed by its id" in flat
+    assert f"every other open item under {pir.KEY_PREFIX} whose key, title or description names that draft id" in flat
+    # The lost-case card the same run files is never closed by the sweep.
+    assert f"except a key under {pir.LOST_CASE_PREFIX}" in flat
+    # Validated: done; deleted: cancelled; each with the reason.
+    assert f"status done and the result '{pir.DRAFT_VALIDATED_RESULT}' when its case is in the live data" in flat
+    assert f"status cancelled and the result '{pir.DRAFT_GONE_RESULT}'" in flat
+    assert "never asked about again" in flat
+    # A validated case files no person card, and the cards are closed before the lost-case rule.
+    assert "reuse the live case: no person card for it" in flat
+    assert prompt.index(pir.DRAFT_GONE_RESULT) < prompt.index(f"{pir.LOST_CASE_PREFIX} followed by the draft id")
+
+
+def test_the_desk_keys_share_one_namespace_4382() -> None:
+    for key in (pir.STATE_KEY, pir.APPROVAL_PREFIX, pir.FOLLOWUP_PREFIX):
+        assert key.startswith(pir.KEY_PREFIX)
+    assert pir.STATE_KEY == "opencti:pir-desk:state"
+    assert pir.FOLLOWUP_PREFIX == "opencti:pir-desk:followup:"
+
+
+def test_the_persona_closes_the_cards_of_a_gone_draft_4382() -> None:
+    text = _persona()
+    assert "Close the cards of a draft that is gone" in text
+    assert "`correlation_key_prefix`" in text and "`open_only: true`" in text
+    assert f"`{pir.DRAFT_VALIDATED_RESULT}`" in text
+    assert f"`{pir.DRAFT_GONE_RESULT}`" in text
+    assert "no person card for it" in text
+    assert "never a `opencti:pir-desk:approval:lost:` one" in text
+
+
 def test_the_persona_names_the_draft_check_the_approval_item_and_the_draft_id() -> None:
     text = _persona()
     assert "## Check the standing cases first" in text
