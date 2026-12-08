@@ -1410,6 +1410,12 @@ def affected_assets(issues: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
                 _key(name),
                 {"name": name, "issue_count": 0, "open_issue_count": 0, "kev": False, "max_cvss": None},
             )
+            # #4295: the other names the issue gives this inventory asset (hostname, FQDN), on its one row.
+            found = issue.get("asset_aliases")
+            if isinstance(found, Mapping) and found.get(name):
+                from app.services.ctem_case_assets import add_aliases
+
+                add_aliases(row, found[name])
             row["issue_count"] += 1
             row["open_issue_count"] += 1 if issue.get("open") else 0
             row["kev"] = row["kev"] or kev

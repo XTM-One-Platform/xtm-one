@@ -18,13 +18,18 @@ Rules:
 - a run saves a new profile version only when something changed, with the
   provenance of the import plus the sync that wrote it; rows typed by hand
   are never overwritten (the import's merge rules);
-- a Redis lock per sync: two runs of one sync never overlap;
+- a Redis lock per sync: two runs of one sync never overlap; a live run keeps
+  its lock alive (#4329), a run of a worker that died lets it expire within
+  :data:`LOCK_SECONDS`, and a tick that finds it held tries again soon;
+- a run cut by a worker shutdown (#4329: a cancellation, a closed connection)
+  is never recorded as an ordinary failure: it is retried within the hour;
 - an audit log entry for each run that changed the profile or failed;
 - no model call.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import uuid
@@ -55,8 +60,18 @@ SECTION_SCOPES: dict[str, tuple[str, ...]] = {
     "profile": (),
     "inventory": ("assets", "asset_groups", "software", "primary_assets"),
 }
-#: How long a run may hold its lock before another run may take it.
-LOCK_SECONDS = 900
+#: How long the run lock lives without a refresh: a run of a worker that died frees it after this (#4329).
+LOCK_SECONDS = 300
+#: How often a live run refreshes its lock (#4329), well inside :data:`LOCK_SECONDS`, so a run of any length keeps it.
+LOCK_REFRESH_SECONDS = 60
+#: The error a run cut by a worker shutdown records (#4329): retried, never a failure of the sync itself.
+INTERRUPTED_ERROR = "interrupted (worker shutdown), retried"
+#: Texts of a connection a cancellation closed or invalidated under the run (#4329), lower case.
+_INTERRUPTED_MARKERS = (
+    "connection is closed",
+    "can't reconnect until invalid transaction is rolled back",
+    "this session's transaction has been rolled back due to a previous exception",
+)
 #: Read errors that mean the owner cannot read the platform any more: the sync pauses.
 _PAUSING_ERRORS = ("not connected", "no token")
 #: Errors that pass by themselves (#2629): a statement timeout, a provider throttle or timeout, a dropped
@@ -72,6 +87,10 @@ _TRANSIENT_ERRORS = (
     "dbapierror",
     "connection reset",
     "connection was closed",
+    # #4329: a run cut by a worker shutdown, as an earlier build recorded it.
+    "connection is closed",
+    "pendingrollbackerror",
+    INTERRUPTED_ERROR,
 )
 #: HTTP throttle and unavailable statuses, matched as whole numbers: never digits inside an id or a count.
 _TRANSIENT_STATUSES = re.compile(r"\b(?:429|503)\b")
@@ -259,7 +278,7 @@ def is_transient(error: BaseException | str | None) -> bool:
     if error is None or error == "":
         return False
     if isinstance(error, BaseException):
-        if is_statement_timeout(error) or isinstance(error, TimeoutError | ConnectionError):
+        if is_statement_timeout(error) or isinstance(error, TimeoutError | ConnectionError) or is_interrupted(error):
             return True
         text = f"{type(error).__name__}: {error}"
     else:
@@ -268,6 +287,34 @@ def is_transient(error: BaseException | str | None) -> bool:
         return False
     lowered = text.lower()
     return any(marker in lowered for marker in _TRANSIENT_ERRORS) or bool(_TRANSIENT_STATUSES.search(lowered))
+
+
+def is_interrupted(error: BaseException | None) -> bool:
+    """Whether *error* means the run was cut under it (#4329): a cancellation or a dead session.
+
+    A worker shutdown cancels the in-flight run; the cancellation closes its database
+    connection, so what the run meets next is ``asyncio.CancelledError``, a closed or
+    invalidated connection (``InterfaceError``, ``connection_invalidated``) or SQLAlchemy's
+    ``PendingRollbackError``. Read along the exception chain. A statement timeout is not one:
+    the connection survives it and the recheck takes the batch again at half the size.
+    """
+    from sqlalchemy.exc import DBAPIError, InterfaceError, PendingRollbackError
+
+    seen: set[int] = set()
+    current: BaseException | None = error
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, asyncio.CancelledError | PendingRollbackError | InterfaceError):
+            return True
+        if isinstance(current, DBAPIError) and current.connection_invalidated:
+            return True
+        if type(current).__name__ in {"InterfaceError", "ConnectionDoesNotExistError"}:
+            return True  # asyncpg's own, before SQLAlchemy wraps it
+        lowered = str(current).lower()
+        if any(marker in lowered for marker in _INTERRUPTED_MARKERS):
+            return True
+        current = current.__cause__ or current.__context__
+    return False
 
 
 def schedule_after(sync: Any, result: dict[str, Any] | None, *, prior_attempts: int, now: datetime) -> datetime:
@@ -335,6 +382,50 @@ async def _take_lock(sync_id: uuid.UUID) -> bool:
     except Exception as exc:  # no Redis: the tick lock still serialises the scheduler
         logger.warning("Organization sync lock unavailable: %s", format_exception_message(exc))
         return True
+
+
+async def _refresh_lock(sync_id: uuid.UUID) -> None:
+    """Keep the run lock of *sync_id* alive while the run lives (#4329); cancelled when the run ends.
+
+    A run may last longer than :data:`LOCK_SECONDS` (a large asset sync and its recheck): without a
+    refresh a second run of the same sync could start while the first still writes. A refresh that
+    fails is logged and tried again at the next beat.
+    """
+    from app.core.redis import redis_client
+
+    while True:
+        await asyncio.sleep(LOCK_REFRESH_SECONDS)
+        try:
+            redis = await redis_client()
+            await redis.expire(f"copilot:org_context_sync:{sync_id}", LOCK_SECONDS)
+        except Exception as exc:
+            logger.warning("Organization sync lock refresh failed: %s", format_exception_message(exc))
+
+
+async def _stop(task: asyncio.Task[None]) -> None:
+    """Stop the lock refresh *task* and wait for it, so it never outlives the run."""
+    task.cancel()
+    # asyncio.wait never raises the task's own cancellation, and lets a cancellation of the run itself through.
+    await asyncio.wait([task])
+
+
+def _cancelling() -> bool:
+    """Whether the current task was asked to stop (#4329): a swallowed cancellation still counts."""
+    task = asyncio.current_task()
+    return bool(task is not None and task.cancelling())
+
+
+def _cut(exc: BaseException) -> bool:
+    """Whether a recheck error must end the run instead of becoming a warning (#4329)."""
+    return is_interrupted(exc) or _cancelling()
+
+
+def _session_usable(db: Any) -> bool:
+    """Whether *db* can still write (#4329): False once a failed flush or a cut connection left it to roll back."""
+    try:
+        return bool(getattr(db, "is_active", True))
+    except Exception:
+        return False
 
 
 async def lock_seconds_left(sync_id: uuid.UUID) -> int | None:
@@ -439,6 +530,8 @@ async def _recheck_held_signals(db: AsyncSession) -> dict[str, Any]:
             return {}
         await db.flush()
     except Exception as exc:
+        if _cut(exc):
+            raise  # #4329: the run was cut under it, never a recheck warning on a dead session
         logger.warning("CTEM held signals not decided again after the sync", exc_info=True)
         return {"error": format_exception_message(exc)[:300]}
     since = datetime.now(UTC)
@@ -453,6 +546,8 @@ async def _recheck_held_signals(db: AsyncSession) -> dict[str, Any]:
                     db, organization_id=primary.id, since=since, batch=batch, prefetched=True
                 )
         except Exception as exc:
+            if _cut(exc):
+                raise  # #4329
             if is_statement_timeout(exc) and batch > RECHECK_MIN_BATCH:
                 batch = max(RECHECK_MIN_BATCH, batch // 2)
                 logger.info("CTEM held signals: statement timeout, batch now %d", batch)
@@ -481,7 +576,9 @@ async def _mark_truncated(db: AsyncSession, counts: dict[str, Any], count: Calla
     try:
         async with db.begin_nested():
             remaining = await count()
-    except Exception:
+    except Exception as exc:
+        if _cut(exc):
+            raise  # #4329
         logger.info("CTEM recheck: the signals left after the round cap were not counted", exc_info=True)
         counts["truncated"] = True
         return
@@ -568,6 +665,8 @@ async def _recheck_source_unmatched(db: AsyncSession, source: str) -> dict[str, 
         async with db.begin_nested():
             primary = await get_primary(db)
     except Exception as exc:
+        if _cut(exc):
+            raise  # #4329
         logger.warning("CTEM unmatched signals of %s not decided again after the sync", source, exc_info=True)
         return {"error": format_exception_message(exc)[:300]}
     if primary is None:
@@ -583,6 +682,10 @@ async def _recheck_source_unmatched(db: AsyncSession, source: str) -> dict[str, 
                     db, organization_id=primary.id, source=source, since=since, batch=batch
                 )
         except Exception as exc:
+            if _cut(exc):
+                # #4329: a cancellation (a worker shutdown) closed the connection inside the savepoint: the run
+                # ends here and is retried, never carried on to its audit and commit on a dead session.
+                raise
             if is_statement_timeout(exc) and batch > RECHECK_MIN_BATCH:
                 batch = max(RECHECK_MIN_BATCH, batch // 2)
                 logger.info("CTEM unmatched signals of %s: statement timeout, batch now %d", source, batch)
@@ -619,8 +722,13 @@ async def run_sync(db: AsyncSession, sync: OrganizationContextSync, *, trigger: 
 
     result: dict[str, Any] = {"added": 0, "updated": 0, "removed": 0, "version": None, "error": None}
     previous = sync.last_result if isinstance(sync.last_result, dict) else {}
-    if not await _take_lock(sync.id):
+    # #4329: the id is read once, before the work: the finally never loads an attribute of a row
+    # a failed flush or a cut connection expired.
+    sync_id = sync.id
+    if not await _take_lock(sync_id):
         return {**result, "skipped": "another run of this sync is in progress"}
+    result["started_at"] = datetime.now(UTC).isoformat()
+    heartbeat = asyncio.create_task(_refresh_lock(sync_id))
     try:
         owner, reason = await _owner(db, sync)
         if owner is None:
@@ -723,7 +831,8 @@ async def run_sync(db: AsyncSession, sync: OrganizationContextSync, *, trigger: 
             or result.get("rows_written")
             or result["error"]
             or result.get("software_error")
-        ):
+        ) and _session_usable(db):
+            # #4329: never on a session left to roll back: its flush would only raise PendingRollbackError.
             await log_audit(
                 db,
                 user=owner,
@@ -753,9 +862,12 @@ async def run_sync(db: AsyncSession, sync: OrganizationContextSync, *, trigger: 
             )
         return result
     finally:
-        sync.last_run_at = datetime.now(UTC)
+        ended = datetime.now(UTC)
+        result["ended_at"] = ended.isoformat()
+        sync.last_run_at = ended
         sync.last_result = dict(result)
-        await _release_lock(sync.id)
+        await _stop(heartbeat)
+        await _release_lock(sync_id)
 
 
 async def _run_outbound(
@@ -865,38 +977,88 @@ async def run_due_syncs(db: AsyncSession, *, now: datetime | None = None) -> int
         if sync is None:
             continue
         prior = _prior_attempts(sync)
+        started = datetime.now(UTC)
         try:
             outcome = await run_now(db, sync, trigger="schedule" if not prior else f"retry {prior + 1}")
+            if isinstance(outcome, dict) and outcome.get("skipped"):
+                # #4329: another run of this sync holds its lock (a run still alive, or the lock of a worker that
+                # died, which expires within LOCK_SECONDS): this tick ran nothing, so it neither records a result nor
+                # spends the schedule; the sync is tried again after the first retry delay.
+                sync.next_run_at = now + RETRY_DELAYS[0]
+                await db.commit()
+                continue
             # #2629: a transient failure retries within the hour instead of waiting for the next day.
             result = dict(sync.last_result or outcome or {})
             sync.next_run_at = schedule_after(sync, result, prior_attempts=prior, now=now)
             sync.last_result = result
             await db.commit()
             ran += 1
-        except Exception as exc:  # one sync never stops the others
-            logger.error("Organization sync %s failed: %s", sync_id, format_exception_message(exc), exc_info=True)
-            await db.rollback()
-            failed = await db.get(OrganizationContextSync, sync_id)
-            if failed is not None:
-                # The failure is said with its message, and a timeout or a dropped connection retries (#2629).
-                result = {
-                    "added": 0,
-                    "updated": 0,
-                    "removed": 0,
-                    "version": None,
-                    "error": f"{type(exc).__name__}: {format_exception_message(exc)}"[:500],
-                    "transient": is_transient(exc),
-                }
-                # #3509: a recheck the last committed run owed survives this failure.
-                keep_source_recheck_owed(
-                    failed.section, result, failed.last_result if isinstance(failed.last_result, dict) else {}
+        except (Exception, asyncio.CancelledError) as exc:  # one sync never stops the others
+            interrupted = is_interrupted(exc)
+            if interrupted:
+                logger.warning(
+                    "Organization sync %s interrupted (worker shutdown), retried: %s",
+                    sync_id,
+                    format_exception_message(exc) or type(exc).__name__,
                 )
-                if isinstance(exc, records_busy_error()):
-                    # #4190: another writer held the organization's asset lock; a retry, never a failure.
-                    result["busy"] = True
-                    result["transient"] = True
-                failed.next_run_at = schedule_after(failed, result, prior_attempts=prior, now=now)
-                failed.last_run_at = now
-                failed.last_result = result
-                await db.commit()
+            else:
+                logger.error(
+                    "Organization sync %s failed: %s", sync_id, format_exception_message(exc), exc_info=True
+                )
+            try:
+                await _record_failure(db, sync_id, exc, interrupted=interrupted, prior=prior, started=started, now=now)
+            except Exception:
+                if not isinstance(exc, asyncio.CancelledError):
+                    raise
+                # #4329: the shutdown may close the database too: the retry is lost, the shutdown is not held up.
+                logger.warning(
+                    "Organization sync %s: the interrupted run could not be recorded", sync_id, exc_info=True
+                )
+            if isinstance(exc, asyncio.CancelledError):
+                raise  # #4329: the retry is recorded; the worker's shutdown goes on
     return ran
+
+
+async def _record_failure(
+    db: AsyncSession,
+    sync_id: uuid.UUID,
+    exc: BaseException,
+    *,
+    interrupted: bool,
+    prior: int,
+    started: datetime,
+    now: datetime,
+) -> None:
+    """Roll back a run that raised and record its failure, or its interruption (#4329), on the sync row; commits."""
+    await db.rollback()
+    failed = await db.get(OrganizationContextSync, sync_id)
+    if failed is None:
+        return
+    # The failure is said with its message, and a timeout or a dropped connection retries (#2629).
+    result: dict[str, Any] = {
+        "added": 0,
+        "updated": 0,
+        "removed": 0,
+        "version": None,
+        "error": f"{type(exc).__name__}: {format_exception_message(exc)}"[:500],
+        "transient": is_transient(exc),
+        "started_at": started.isoformat(),
+    }
+    if interrupted:
+        # #4329: a worker shutdown cut the run; its writes were one transaction, rolled back: nothing
+        # half-written, so the run is retried within the hour, never recorded as the sync's failure.
+        result["error"] = INTERRUPTED_ERROR
+        result["interrupted"] = True
+        result["transient"] = True
+    # #3509: a recheck the last committed run owed survives this failure.
+    keep_source_recheck_owed(failed.section, result, failed.last_result if isinstance(failed.last_result, dict) else {})
+    if isinstance(exc, records_busy_error()):
+        # #4190: another writer held the organization's asset lock; a retry, never a failure.
+        result["busy"] = True
+        result["transient"] = True
+    failed.next_run_at = schedule_after(failed, result, prior_attempts=prior, now=now)
+    ended = datetime.now(UTC)
+    result["ended_at"] = ended.isoformat()
+    failed.last_run_at = ended  # #4329: when the run ended, never the tick that started it
+    failed.last_result = result
+    await db.commit()

@@ -26,10 +26,12 @@ Rules here, no model call, run by the scheduled case sweep
 
 from __future__ import annotations
 
+import logging
 import os
+import uuid
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import ColumnElement, String, cast, exists, literal, or_, select
 
@@ -57,6 +59,13 @@ NOBODY = "nobody"
 PERSON = "person"
 TIME = "time"
 
+#: Longest step a case read serves from a reminder's payload (#4309).
+NEXT_CHECK_ACTION_MAX = 200
+#: The payload fields a reminder names its deferred step in, first found wins (#4309).
+NEXT_CHECK_ACTION_FIELDS: tuple[str, ...] = ("action", "note", "reason")
+
+logger = logging.getLogger(__name__)
+
 
 def stall_hours() -> int:
     """``CTEM_CASE_STALL_HOURS`` (at least 1), else :data:`DEFAULT_STALL_HOURS`."""
@@ -80,6 +89,103 @@ def waiting_on(case_id: str, gate_keys: Iterable[str], timer_keys: Iterable[str]
     if any(key in reminders for key in timer_keys):
         return TIME
     return NOBODY
+
+
+def reminder_action(payload: object) -> str | None:
+    """The step a loop reminder defers, from its payload's ``action`` (else ``note``, ``reason``), capped; ``None`` when none."""
+    if not isinstance(payload, dict):
+        return None
+    for field in NEXT_CHECK_ACTION_FIELDS:
+        value = payload.get(field)
+        if isinstance(value, str) and value.strip():
+            text = " ".join(value.split())
+            if len(text) > NEXT_CHECK_ACTION_MAX:
+                text = text[: NEXT_CHECK_ACTION_MAX - 3].rstrip() + "..."
+            return text
+    return None
+
+
+def _iso(value: object) -> str | None:
+    if isinstance(value, datetime):
+        return (value if value.tzinfo else value.replace(tzinfo=UTC)).isoformat()
+    return value if isinstance(value, str) and value else None
+
+
+def next_check_of(due_at: object, payload: object, sla_due_at: object = None) -> dict[str, Any] | None:
+    """``{kind: "time", due_at, action, after_sla}`` for one armed reminder (#4309); ``None`` without a due time.
+
+    ``after_sla``: the reminder falls after the case's SLA due date, so the deferral lands past the breach.
+    """
+    due = _iso(due_at)
+    if due is None:
+        return None
+    sla = _iso(sla_due_at)
+    after = False
+    if sla:
+        try:
+            after = datetime.fromisoformat(due) > datetime.fromisoformat(sla)
+        except ValueError:
+            after = False
+    return {"kind": TIME, "due_at": due, "action": reminder_action(payload), "after_sla": after}
+
+
+async def armed_reminders(db: AsyncSession, case_ids: Iterable[object]) -> dict[str, tuple[datetime, dict[str, Any]]]:
+    """The earliest armed loop reminder of each case, ``{case id: (due_at, payload)}`` (#4309).
+
+    One query over every reminder prefix of the loop; a case with none is absent.
+    """
+    from app.models.platform_timer import TIMER_ARMED, PlatformTimer
+
+    ids = sorted({str(cid) for cid in case_ids if cid})
+    if not ids:
+        return {}
+    keys = {key: cid for cid in ids for key in reminder_keys(cid)}
+    rows = (
+        await db.execute(
+            select(PlatformTimer.correlation_key, PlatformTimer.due_at, PlatformTimer.payload).where(
+                PlatformTimer.state == TIMER_ARMED,
+                PlatformTimer.correlation_key.in_(sorted(keys)),
+            )
+        )
+    ).all()
+    found: dict[str, tuple[datetime, dict[str, Any]]] = {}
+    for key, due_at, payload in rows:
+        cid = keys.get(key)
+        if cid is None or not isinstance(due_at, datetime):
+            continue
+        if cid not in found or due_at < found[cid][0]:
+            found[cid] = (due_at, payload if isinstance(payload, dict) else {})
+    return found
+
+
+async def with_next_check(db: AsyncSession, rows: list[dict[str, Any]]) -> None:
+    """Add ``next_check`` to each open case row waiting on an armed loop reminder (#4309), in place.
+
+    What a deferred case waits for and when the loop looks again: the reminder's due time and the step it
+    carries, next to the gate wait (``waiting_on``). Absent on a case with no armed reminder. A failed read
+    leaves the rows as they are: the case read answers without it.
+    """
+    ids: list[str] = []
+    for row in rows:
+        try:
+            if row.get("id") and row.get("state") in OPEN_STATES:
+                ids.append(str(uuid.UUID(str(row["id"]))))
+        except (ValueError, TypeError):
+            continue
+    if not ids:
+        return
+    try:
+        reminders = await armed_reminders(db, ids)
+    except Exception:
+        logger.warning("CTEM case loop reminders unreadable; the case read answers without them", exc_info=True)
+        return
+    for row in rows:
+        armed = reminders.get(str(row.get("id")))
+        if armed is None:
+            continue
+        check = next_check_of(armed[0], armed[1], row.get("sla_due_at"))
+        if check is not None:
+            row["next_check"] = check
 
 
 def _waits_on_someone(case_id_text: ColumnElement[str]) -> ColumnElement[bool]:

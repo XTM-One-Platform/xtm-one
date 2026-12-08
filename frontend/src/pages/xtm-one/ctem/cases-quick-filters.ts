@@ -113,10 +113,19 @@ export function isStalledCase(c: Pick<CtemCaseSummary, "state" | "stalled_since"
   return Boolean(c.stalled_since) && isOpenCaseState(c.state);
 }
 
-/** Whom an open case waits on, the "Waits on" facet of the list (#1736): a person (a gate), nobody (stalled), else none. */
-export function caseWaitFacet(c: Pick<CtemCaseSummary, "state" | "stalled_since" | "waiting_on">): ("person" | "nobody")[] {
-  if (c.state === "waiting_decision" && c.waiting_on) return ["person"];
-  return isStalledCase(c) ? ["nobody"] : [];
+/**
+ * Whom an open case waits on, the "Waits on" facet of the list (#1736): a person (a gate), time (an armed
+ * loop reminder, #4309), nobody (stalled), else none. A case with a gate and a reminder is in both; an armed
+ * reminder is never "nobody".
+ */
+export function caseWaitFacet(
+  c: Pick<CtemCaseSummary, "state" | "stalled_since" | "waiting_on" | "next_check">,
+): ("person" | "time" | "nobody")[] {
+  const facets: ("person" | "time" | "nobody")[] = [];
+  if (c.state === "waiting_decision" && c.waiting_on) facets.push("person");
+  if (c.next_check?.due_at && isOpenCaseState(c.state)) facets.push("time");
+  if (facets.length === 0 && isStalledCase(c)) facets.push("nobody");
+  return facets;
 }
 
 /** True when the case passes the toggle; `me` is the caller's user id. */
