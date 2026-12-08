@@ -61,6 +61,7 @@ import { exactCount, formatCount } from "@/lib/number-format";
 import { primaryAssetsLine } from "./ctem/case-primary-assets";
 import { useNow } from "@/hooks/useTick";
 import { CaseLoopLine, CaseUrgencyChip, RetestChip, hasRetestData, retestRank } from "./ctem/case-loop";
+import { CaseNextCheckLine } from "./ctem/case-next-check";
 import { CaseTicketChip, CaseTicketRelinkNotice } from "./ctem/case-ticket";
 import { acceptanceMaxDay } from "./ctem/case-acceptance";
 import { keyVersion } from "./ctem/case-version";
@@ -867,6 +868,7 @@ export default function CtemCaseDetail() {
             </span>
             <CaseOwnedBy owner={kase.owner_fleet} fleets={fleets.data} caseId={kase.id} />
             <CaseLoopLine c={kase} now={now} />
+            <CaseNextCheckLine c={kase} />
             <CaseTicketChip tickets={kase.tickets} ticketing={kase.ticketing} showNotConnected />
           </>
         }

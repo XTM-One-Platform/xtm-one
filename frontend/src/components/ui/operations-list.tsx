@@ -83,6 +83,7 @@ import { CopyIconButton } from "@/components/ui/copy-icon-button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { TIP_WRAP_FOCUS_RING, Tip } from "@/components/ui/tooltip";
 import { useAuth } from "@/hooks/useAuth";
+import { controlRouteClick, type RouteClickHandlers } from "@/hooks/useRouteClick";
 import { useFormatter } from "@/i18n";
 import { BUTTON_ROLE_FOCUS_RING } from "@/lib/button-role";
 import { formatTimeAgo } from "@/lib/relative-time";
@@ -248,12 +249,15 @@ export function OpsMoreToken({
   title,
   facts,
   onOpen,
+  route,
   testId,
 }: {
   count: number;
   title: string;
   facts: OpsFact[];
-  onOpen: () => void;
+  onOpen?: () => void;
+  /** The row's page: the token opens it with the row's gestures, Ctrl/Cmd and middle click in a new tab (#4319). */
+  route?: RouteClickHandlers;
   testId?: string;
 }) {
   const { t_i18n } = useFormatter();
@@ -262,10 +266,7 @@ export function OpsMoreToken({
     <OpsHoverCard title={title} facts={facts}>
       <button
         type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          onOpen();
-        }}
+        {...controlRouteClick(route, onOpen)}
         className={cn("shrink-0 rounded-sm px-1 content-compact text-default-secondary hover:text-accent", BUTTON_ROLE_FOCUS_RING)}
         aria-label={t_i18n("{count, plural, one {# more detail} other {# more details}}", { count })}
         data-testid={testId}

@@ -157,13 +157,15 @@ def _overflow_http_exc(exc: ContextOverflowError) -> HTTPException:
 def _provider_client_error(exc: Exception) -> HTTPException | None:
     """Return an HTTPException for provider 4xx errors, else None.
 
-    401, 402 and 403 are intentionally excluded: those reflect the *platform's*
-    own provider account (credentials invalid or expired, credits spent) and
-    must not be surfaced to callers (it would disclose internal configuration
-    state).
+    A refusal of the *platform's* own provider account (``provider_auth_rejected``:
+    a 401, 402 or 403, or a 400 naming an exhausted account) is intentionally
+    excluded: credentials invalid or expired, credits spent must not be surfaced
+    to callers (it would disclose internal configuration state).
     """
     status = getattr(exc, "status_code", None)
-    if not (status and 400 <= status < 500) or status in (401, 402, 403):
+    if not (status and 400 <= status < 500):
+        return None
+    if classify_run_failure(exc).cause is FailureCause.PROVIDER_AUTH_REJECTED:
         return None
     body = getattr(exc, "body", None) or {}
     # Prefer the structured provider error message; never fall back to str(exc)

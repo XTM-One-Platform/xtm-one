@@ -291,6 +291,55 @@ def test_a_bare_number_is_not_read_as_an_http_status(message):
     assert result.cause is FailureCause.UNKNOWN
 
 
+_CREDIT_BALANCE_400 = (
+    "Error code: 400 - {'type': 'error', 'error': {'type': 'invalid_request_error', "
+    "'message': 'Your credit balance is too low to access the Anthropic API. "
+    "Please go to Plans & Billing to upgrade or purchase credits.'}}"
+)
+
+
+def test_a_400_naming_an_exhausted_account_is_the_accounts_refusal():
+    """Some providers send an account out of credit as a 400: the account's
+    state, not the request. The status is structural, the reading is not."""
+    result = classify_run_failure(_StatusError(400, _CREDIT_BALANCE_400))
+    assert result.cause is FailureCause.PROVIDER_AUTH_REJECTED
+    assert result.determination is FailureDetermination.HEURISTIC
+    assert classify_run_failure(Exception(_CREDIT_BALANCE_400)).cause is (
+        FailureCause.PROVIDER_AUTH_REJECTED
+    )
+
+
+def test_a_plain_400_and_a_429_out_of_quota_keep_their_causes():
+    refused = classify_run_failure(_StatusError(400, "invalid_request_error: messages: empty"))
+    assert refused.cause is FailureCause.MODEL_REJECTED_REQUEST
+    assert refused.determination is FailureDetermination.STRUCTURAL
+    assert classify_run_failure(_StatusError(429, "insufficient_quota")).cause is (
+        FailureCause.PROVIDER_RATE_LIMITED
+    )
+
+
+@pytest.mark.parametrize(
+    ("status", "message"),
+    [
+        (400, "Invalid schema for function 'get_billing_info': 'type' is required"),
+        (404, "The model `billing-assistant-v2` does not exist"),
+        (422, "tools.0.name: 'billing_lookup' is not a valid tool name"),
+    ],
+)
+def test_a_4xx_echoing_a_billing_name_stays_a_rejected_request(status, message):
+    """A provider echoes the request's names back: ``billing`` in a function or
+    model name is not the account running dry."""
+    result = classify_run_failure(_StatusError(status, message))
+    assert result.cause is FailureCause.MODEL_REJECTED_REQUEST
+    assert result.determination is FailureDetermination.STRUCTURAL
+
+
+def test_a_status_less_rejected_request_naming_billing_stays_a_rejected_request():
+    """Through the message ladder: the same rule without a status."""
+    message = "invalid_request_error: Invalid schema for function 'get_billing_info'"
+    assert classify_run_failure(Exception(message)).cause is FailureCause.MODEL_REJECTED_REQUEST
+
+
 @pytest.mark.parametrize(
     ("message", "expected"),
     [

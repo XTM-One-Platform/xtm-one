@@ -24,6 +24,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  */
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { useRouteClick } from "@/hooks/useRouteClick";
 import {
   ArrowRight, Cable, Network, Plus, Route, Server, ShieldCheck, Workflow,
 } from "lucide-react";
@@ -66,12 +67,12 @@ export function RelayStatusDot({ online, total }: { online: number; total: numbe
 
 function GroupCard({ group, userId }: { group: RelayGroup; userId?: string }) {
   const { t_i18n, intl } = useFormatter();
-  const navigate = useNavigate();
+  const routeClick = useRouteClick();
   const restricted = group.allowed_destinations && group.allowed_destinations.length > 0;
   return (
     <Card
       className="cursor-pointer transition-all hover:bg-elevation-hover hover:shadow-glow h-full"
-      onClick={() => navigate(`/connections/relays/${group.id}`)}
+      {...routeClick(`/connections/relays/${group.id}`)}
     >
       <CardContent className="p-4 flex flex-col gap-3 h-full">
         <div className="flex items-start gap-3">
