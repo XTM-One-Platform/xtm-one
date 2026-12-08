@@ -160,6 +160,19 @@ describe("loop trace v2 (#1979)", () => {
     expect(evidence).toHaveTextContent("fixed version unknown");
   });
 
+  it("reads Case closed in the header chip for a signal of a closed case, as its list row does (#4277)", async () => {
+    await renderTrace({ ...signal, case_state: "closed" });
+    const reason = within(screen.getByTestId("ctem-loop-trace-initial-event")).getByTestId("ctem-decision-reason");
+    expect(reason).toHaveTextContent("Case closed");
+    expect(reason).not.toHaveTextContent("Case opened");
+  });
+
+  it("keeps Case opened in the header chip while the case is open (#4277)", async () => {
+    await renderTrace({ ...signal, case_state: "open" });
+    const reason = within(screen.getByTestId("ctem-loop-trace-initial-event")).getByTestId("ctem-decision-reason");
+    expect(reason).toHaveTextContent("Case opened");
+  });
+
   it("draws one funnel step per policy check with its value against the threshold, ending in the outcome", async () => {
     await renderTrace(signal);
     const funnel = screen.getByTestId("ctem-policy-funnel");

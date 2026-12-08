@@ -1316,6 +1316,8 @@ async def get_ctem_signal(
     if row is None:
         raise HTTPException(status_code=404, detail="No such signal")
     shape = signals.to_dict(row)
+    # #4277: the trace drawer's chip reads "Case closed" for a signal of a closed case, as its list row does.
+    shape["case_state"] = await signals.signal_case_state(db, row)
     if row.state == "to_validate":
         from app.services.coordination_retention import unmatched_signal_retention_days
 
