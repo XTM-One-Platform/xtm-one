@@ -334,6 +334,16 @@ class FixResolver:
 
     def _past_a_range(self, version: str) -> bool:
         """Whether *version* is on or above the fix of a range whose lower bounds it meets: upgraded out of it."""
+        return self.passed_range_fix(version) is not None
+
+    def passed_range_fix(self, version: str) -> str | None:
+        """The highest fix of the ranges *version* was upgraded out of (#4360, UX B1), else ``None``.
+
+        A version on or above a range's fix that meets the range's lower bounds is past that range;
+        the row names that fix (10.2.8 past ``>=10.0.0,<10.2.7`` names 10.2.7), the highest when
+        several ranges are passed (11.0.10 past both 10.x and 11.x names 11.0.10).
+        """
+        passed: list[str] = []
         for row in self.ranges:
             fix = str(row.get("fixed_version") or "")
             cmp = fixed_versions.compare_versions(version, fix)
@@ -346,8 +356,10 @@ class FixResolver:
                 if op in (">=", ">")
             ]
             if all(fixed_versions.in_range(version, f"{op}{bound}") for op, bound in lower):
-                return True
-        return False
+                passed.append(fix)
+        if not passed:
+            return None
+        return max(passed, key=lambda f: fixed_versions.parse_version(f) or ())
 
     def line_fix(self, version: str) -> str | None:
         """The fix of *version*'s release line when the fix is kept per line (#3954), else ``None``."""
@@ -571,7 +583,7 @@ def running_versions(
                 asset_seen.setdefault(asset, []).append((entry["version"], status, reason))
         ids = sorted(entry["assets"])
         row_fix = (
-            resolver.range_fix(entry["version"])
+            (resolver.range_fix(entry["version"]) or resolver.passed_range_fix(entry["version"]))
             if resolver.ranges
             else resolver.line_fix(entry["version"])
             if resolver.lines

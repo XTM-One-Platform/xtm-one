@@ -95,6 +95,21 @@ def test_only_versions_inside_a_range_are_below_the_fix() -> None:
     assert len(answer["fixed_ranges"]) == 2
 
 
+def test_a_version_past_a_range_names_that_range_fix() -> None:
+    """UX r1 B1 on #4372: 10.2.8 is past the 10.x range and names 10.2.7, never "Not known"."""
+    answer = versions.running_versions(
+        _rows("3.1.5", "10.2.8", "11.0.10"),
+        product_label="next",
+        fixed_version="11.0.10",
+        fixed_ranges=versions.signal_fix_ranges(EVIDENCES),
+    )
+    assert answer is not None
+    rows = _by_version(answer)
+    assert rows["10.2.8"]["status"] == "fixed" and rows["10.2.8"]["fixed_version"] == "10.2.7"
+    assert rows["11.0.10"]["status"] == "fixed" and rows["11.0.10"]["fixed_version"] == "11.0.10"
+    assert rows["3.1.5"]["status"] == versions.NOT_AFFECTED and "fixed_version" not in rows["3.1.5"]
+
+
 def test_assets_outside_every_range_count_as_not_exposed() -> None:
     rows = [
         {"vendor": "", "product": "next", "version": "3.1.5", "asset_ids": ["repo-a"], "sources": ["github"]},

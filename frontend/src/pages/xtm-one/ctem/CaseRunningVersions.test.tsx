@@ -330,3 +330,65 @@ describe("CaseRunningVersions (#1252)", () => {
     expect(screen.getByTestId("ctem-case-running-versions-summary")).toHaveTextContent(/The asset inventory reports Fortinet FortiOS/);
   });
 });
+
+const WITH_RANGES: CtemCaseRunningVersions = {
+  product_label: "next",
+  fixed_version: "11.0.10",
+  versions: [
+    {
+      version: "10.2.6",
+      asset_count: 1,
+      sources: ["github"],
+      status: "below_fixed",
+      fixed_version: "10.2.7",
+      manifests: [
+        { manifest_path: "apps/web/yarn.lock", scope: "runtime" },
+        { manifest_path: "apps/admin/yarn.lock", scope: "runtime" },
+      ],
+    },
+    { version: "10.2.8", asset_count: 1, sources: ["github"], status: "fixed", fixed_version: "10.2.7" },
+    { version: "3.1.5", asset_count: 2, sources: ["github"], status: "not_affected" },
+  ],
+  more_versions: 0,
+  version_count: 3,
+  asset_count: 4,
+  sources: ["github"],
+  assets_below_fixed: 1,
+  assets_on_fixed: 1,
+  assets_not_comparable: 0,
+  assets_not_affected: 2,
+  fixed_ranges: [
+    { range: ">= 10.0.0, < 10.2.7", fixed_version: "10.2.7" },
+    { range: ">= 11.0.0, < 11.0.10", fixed_version: "11.0.10" },
+  ],
+};
+
+describe("CaseRunningVersions with vulnerable ranges (#4360)", () => {
+  it("counts against the ranges and says the assets not affected (UX r1 B2 on #4372)", () => {
+    draw({ productLabel: "next", fixedVersion: "11.0.10", versions: WITH_RANGES });
+    const against = screen.getByTestId("ctem-case-running-versions-against-fixed");
+    expect(within(against).getByText("1 asset still runs a version inside a vulnerable range")).toBeInTheDocument();
+    expect(within(against).getByText("1 asset runs the fix of its vulnerable range or later")).toBeInTheDocument();
+    expect(screen.getByTestId("ctem-case-assets-not-affected").textContent).toBe(
+      "2 assets are not affected, their version is outside every vulnerable range",
+    );
+    expect(within(against).queryByText(/11\.0\.10 or later/)).toBeNull();
+  });
+
+  it("names the fix of a passed range and leaves a not affected row empty (UX r1 B1 on #4372)", () => {
+    draw({ productLabel: "next", fixedVersion: "11.0.10", versions: WITH_RANGES });
+    const rows = screen.getAllByTestId("ctem-case-running-version-row");
+    const past = rows.find((r) => r.textContent?.includes("10.2.8"))!;
+    expect(past).toHaveTextContent("10.2.7");
+    const outside = rows.find((r) => r.textContent?.includes("3.1.5"))!;
+    expect(outside).not.toHaveTextContent("Not known");
+  });
+
+  it("draws one manifest on one line with +N for the others (UX r1 B3 on #4372)", () => {
+    draw({ productLabel: "next", fixedVersion: "11.0.10", versions: WITH_RANGES });
+    const manifest = screen.getByTestId("ctem-case-version-manifest");
+    expect(manifest).toHaveTextContent("apps/web/yarn.lock (runtime)");
+    expect(manifest).toHaveTextContent("+1");
+    expect(manifest).not.toHaveTextContent("apps/admin/yarn.lock");
+  });
+});
