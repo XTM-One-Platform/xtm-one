@@ -55,7 +55,11 @@ export function isTrialLicense(license: { valid?: boolean; license_type?: string
  * pill is not offered. An administrator registers the platform (the
  * registration card); anyone else creates an XTM Hub integration of their own
  * (`/integrations/new`, no registration). With the Filigran Experience flag on
- * (#3596), a trial licence gets no pill: the card offers it no Connect either.
+ * (#3596), a trial licence gets no pill: a trial platform is the XTM Hub
+ * trial's own, registered by the deployer, so the pill has nothing to connect.
+ * That rule is an assumption of #3596, not asked by the ticket (to confirm with
+ * its owner): the card itself still offers `Register on the XTM Hub` to an
+ * unregistered trial, so the pill is hidden where the card is not.
  * With the flag off nothing changed in XTM One mode: the pill is always offered.
  * In Copilot mode an administrator falls back to the personal integration (the
  * registration card does not exist there); that path is unreachable in
