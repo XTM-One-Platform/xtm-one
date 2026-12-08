@@ -102,6 +102,7 @@ def _steps(monkeypatch: pytest.MonkeyPatch, ran: list[str], slow: dict[str, floa
     monkeypatch.setattr(loop, "merge_open_duplicates", step("merge"))
     monkeypatch.setattr(loop, "merge_first_measurement_cases", step("merge first"))
     monkeypatch.setattr(loop, "backfill_product_labels", step("labels"))
+    monkeypatch.setattr(loop, "repair_cve_cases", step("repair"))
     monkeypatch.setattr(loop, "announce_unannounced", step("announce"))
     monkeypatch.setattr(loop, "sweep_evidence_waits", step("evidence waits"))
     monkeypatch.setattr(ctem_case_stall, "sweep_stalled", step("stall"))
