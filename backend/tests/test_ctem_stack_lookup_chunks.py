@@ -249,3 +249,43 @@ async def test_the_relation_cap_marks_the_read_incomplete(monkeypatch: pytest.Mo
     relations, complete, err = await source._stack_relations(NO_CLIENT, "http://octi", {}, ids)
     assert err is None and complete is False
     assert [r["from"]["id"] for r in relations] == ids[:250]
+
+
+@pytest.mark.asyncio
+async def test_remediations_start_before_the_last_relation_chunk_answers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#4152: the remediations of a chunk are read while the other chunks are still in flight,
+    each vulnerability asked once even when several chunks name it."""
+    events: list[str] = []
+    asked: list[str] = []
+
+    async def graphql(
+        client: Any, base_url: str, headers: dict[str, str], query: str, variables: dict[str, Any]
+    ) -> Answer:
+        if "stixCyberObservables" in query:
+            values = [v for f in variables["filters"]["filters"] for v in f["values"]]
+            key = variables["filters"]["filters"][0]["key"]
+            names = [v if key == ["name"] else v.split(":")[4] for v in values]
+            nodes = [{"id": f"sw-{n}", "name": n, "vendor": "acme", "cpe": ""} for n in names]
+            return {"stixCyberObservables": {"edges": [{"node": n} for n in nodes], "pageInfo": {}}}, None
+        if "CtemCaseStackVulns" in query:
+            ids = variables["from"]
+            # The chunk of product-0 answers last.
+            slow = "sw-product-0" in ids
+            await asyncio.sleep(0.05 if slow else 0.0)
+            events.append("slow chunk" if slow else "chunk")
+            # Every Software has its own vulnerability, and all of them share one more.
+            rels = [{"from": {"id": i}, "to": {"id": f"v-{i}", "name": f"CVE-{i}"}} for i in ids]
+            rels += [{"from": {"id": i}, "to": {"id": "v-shared", "name": "CVE-shared"}} for i in ids]
+            return {"stixCoreRelationships": {"edges": [{"node": r} for r in rels], "pageInfo": {}}}, None
+        events.append("remediation")
+        asked.extend(variables["to"])
+        return {"stixCoreRelationships": {"edges": []}}, None
+
+    monkeypatch.setattr(source, "_graphql", graphql)
+    read = await source._read_opencti(NO_CLIENT, "http://octi", {}, _big_stack(8))
+    assert read is not None and read.complete is True
+    assert {i.product for i in read.issues} == {f"product-{n}" for n in range(8)}
+    assert events.count("chunk") >= 1
+    assert events.index("remediation") < events.index("slow chunk")
+    # Two reads per batch (courses of action, remediating Software): each vulnerability twice, never more.
+    assert sorted(asked) == sorted([f"v-sw-product-{n}" for n in range(8)] * 2 + ["v-shared"] * 2)
