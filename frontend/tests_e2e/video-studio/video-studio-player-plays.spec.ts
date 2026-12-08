@@ -52,12 +52,6 @@ const SCENE_START_PAUSE_MS = 400;
 
 let projectId = '';
 
-// Quarantined from the merge queue (#3988): a single `pictureWaits` hold of the multi-element compositor on a loaded
-// runner (one 250 ms sample, `stallEvents` picture -1, waits true) ejected backend-only entries (merge_group runs
-// 47577177607, 47589114434, 47589394141). The nightly and main runs keep measuring it with the same PLAYER-METRICS;
-// the quarantine is lifted once main runs this spec with SCENE_START_PAUSE_MS at 0 flaky (#3507).
-test.skip(process.env.GITHUB_EVENT_NAME === 'merge_group', 'quarantined from the merge queue until #3988');
-
 test.beforeAll(async () => {
   projectId = await withAdmin(async (apiCtx, headers) => {
     const upload = await ok(
