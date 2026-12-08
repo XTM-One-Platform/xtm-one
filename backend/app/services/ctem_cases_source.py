@@ -1974,10 +1974,50 @@ async def _signal_members(
             first_seen_at=s.first_seen_at,
             # #2755: the running version the signal itself reports judges its CVE, never "not reported".
             installed_version=signal_running_version(s.evidence),
+            # #4362: the signal's own scores, severity and dependency scope (a Dependabot alert's
+            # advisory), read at each view build; OpenCTI's scores replace them when it holds the CVE.
+            **signal_own_facts(s.evidence),
         )
         for s in rows
     ]
     return await _enrich_signals(db, user_id, issues, cves) if cves else issues
+
+
+#: #4362: the advisory severity words a signal's evidence may carry, as the case reads them.
+_SEVERITY_WORDS: dict[str, str] = {
+    "low": "low",
+    "medium": "medium",
+    "moderate": "medium",
+    "high": "high",
+    "critical": "critical",
+}
+
+
+def signal_own_facts(evidence: Any) -> dict[str, Any]:
+    """#4362: what a signal's own evidence says of its vulnerability, as case member fields (pure).
+
+    ``cvss`` and ``epss`` from the evidence score keys (``ctem_scope_gate.CVSS_EVIDENCE_KEYS`` /
+    ``EPSS_EVIDENCE_KEYS``), ``advisory_severity`` from ``severity`` when it is an advisory word
+    (``moderate`` read as medium), ``dependency_scope`` from ``scope``; a field it does not hold is left out.
+    """
+    from app.services.ctem_scope_gate import CVSS_EVIDENCE_KEYS, EPSS_EVIDENCE_KEYS, evidence_score
+
+    if not isinstance(evidence, dict):
+        return {}
+    out: dict[str, Any] = {}
+    cvss = evidence_score(evidence, CVSS_EVIDENCE_KEYS)
+    if cvss is not None and 0 < cvss <= 10:
+        out["cvss"] = cvss
+    epss = evidence_score(evidence, EPSS_EVIDENCE_KEYS)
+    if epss is not None and 0 <= epss <= 1:
+        out["epss"] = epss
+    severity = _SEVERITY_WORDS.get(str(evidence.get("severity") or "").strip().lower())
+    if severity:
+        out["advisory_severity"] = severity
+    scope = str(evidence.get("scope") or "").strip().lower()
+    if scope in ("runtime", "development"):
+        out["dependency_scope"] = scope
+    return out
 
 
 def signal_running_version(evidence: Any) -> str | None:
@@ -2019,6 +2059,8 @@ def enrich_signal_issues(
     OpenCTI access for the reader, OpenCTI failed: *vulns* empty), leaves those
     facts unknown: kept in ``unknown_cves`` and ``kev`` is ``None`` unless another
     of its CVEs is KEV (#2225), never "not KEV"; the member is kept either way.
+    OpenCTI's CVSS and EPSS win when it holds one; else the member keeps the score
+    its own signal carried (``signal_own_facts``, a Dependabot advisory's, #4362).
     """
     by_name: dict[str, dict[str, Any]] = {}
     for node in vulns:
@@ -2054,8 +2096,8 @@ def enrich_signal_issues(
                 kev=True if kev_cves else (None if unknown else False),
                 kev_cves=kev_cves,
                 unknown_cves=unknown,
-                cvss=max(cvss) if cvss else None,
-                epss=max(epss) if epss else None,
+                cvss=max(cvss) if cvss else issue.cvss,
+                epss=max(epss) if epss else issue.epss,
                 fixed_version=_highest(fixes),
             )
         )

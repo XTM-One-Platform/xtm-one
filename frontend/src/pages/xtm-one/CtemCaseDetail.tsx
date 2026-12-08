@@ -76,6 +76,7 @@ import {
   pqcDeadlineRiskText,
 } from "./ctem/pqc-compliance";
 import { GATE_LABEL, GATE_OUTCOME_LABEL, GATE_REASON_LABEL, gateReason, isGateOutcome, isUserId } from "./ctem/case-gates";
+import { advisorySeverityText } from "./ctem/case-severity";
 import { CaseRemediationDecision } from "./ctem/CaseRemediationDecision";
 import { CaseAnalystReview } from "./ctem/CaseAnalystReview";
 import { CaseValidation } from "./ctem/CaseValidation";
@@ -938,7 +939,10 @@ export default function CtemCaseDetail() {
           // The card agrees with the issues of the page; "-" always says why (#2630, UX round 1 on #2645, B1).
           subtitle={
             maxCvss.basis === "not_scored"
-              ? t_i18n("Not scored")
+              ? // An advisory's severity says how bad it is when no member carries a CVSS (#4362).
+                kase.max_severity
+                ? advisorySeverityText(kase.max_severity, t_i18n)
+                : t_i18n("Not scored")
               : maxCvss.basis === "facts_unread"
                 ? t_i18n("Unknown: CVE facts not readable for you")
                 : aggregatesSubtitle

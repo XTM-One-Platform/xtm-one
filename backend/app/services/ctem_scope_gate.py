@@ -345,6 +345,11 @@ def _score(evidence: dict[str, Any], keys: tuple[str, ...]) -> float | None:
     return None
 
 
+def evidence_score(evidence: Any, keys: tuple[str, ...]) -> float | None:
+    """#4362: the first number a signal's *evidence* holds under *keys*, ``None`` when none (pure)."""
+    return _score(evidence, keys) if isinstance(evidence, dict) else None
+
+
 def _kev(evidence: dict[str, Any]) -> bool:
     """Whether *evidence* flags the vulnerability in CISA KEV (a ``"true"`` string read too)."""
     for key in KEV_EVIDENCE_KEYS:
@@ -1167,11 +1172,13 @@ DISPLAY_LABEL = "display_label"
 
 
 def signal_cve_ids(subject_ref: str | None, subject_label: str | None, evidence: Any) -> list[str]:
-    """The CVE ids a signal names (its subject, label and evidence ``cve`` / ``cves``), upper case, in order.
+    """The CVE ids a signal names (its subject, label and evidence ``cve`` / ``cves`` / ``cve_id`` / ``cve_ids``), upper case, in order.
 
     A label the evidence flags :data:`DISPLAY_LABEL` is a display name and is not read (#3530).
+    ``cve_id`` is the key a Dependabot alert's signal writes (#4362): read at each view build, so a
+    signal stored before needs no re-ingest.
     """
-    listed = _evidence_list(evidence, "cve", "cves") if isinstance(evidence, dict) else []
+    listed = _evidence_list(evidence, "cve", "cves", "cve_id", "cve_ids") if isinstance(evidence, dict) else []
     display = isinstance(evidence, dict) and evidence.get(DISPLAY_LABEL) is True
     found = _CVE.findall(" ".join([subject_ref or "", "" if display else subject_label or "", *listed]))
     return list(dict.fromkeys(c.upper() for c in found))

@@ -69,6 +69,9 @@ export function ctemCaseClosedLine(state: string | null | undefined, resolutionK
 }
 export type CtemCasePriority = "critical" | "high" | "medium" | "low";
 
+/** The severity words an advisory gives (#4362), lowest first. */
+export type CtemAdvisorySeverity = "low" | "medium" | "high" | "critical";
+
 /** A case as one list row (`summary` in backend/app/services/ctem_cases_view.py). */
 export interface CtemCaseSummary {
   id: string;
@@ -107,6 +110,10 @@ export interface CtemCaseSummary {
   kev_count: number | null;
   max_cvss: number | null;
   max_epss: number | null;
+  /** The highest advisory severity of the members (#4362), shown when no CVSS is known; null when none or restricted. */
+  max_severity?: CtemAdvisorySeverity | null;
+  /** Every member is a development dependency (#4362). */
+  development_only?: boolean;
   first_seen_at: string | null;
   /** When the case was opened and last changed (#1176). */
   created_at?: string | null;
