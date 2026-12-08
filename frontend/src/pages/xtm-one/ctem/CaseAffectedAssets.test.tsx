@@ -8,7 +8,7 @@ import { MemoryRouter } from "react-router-dom";
 
 import { renderWithProviders } from "@/testing/providers";
 import type { CtemCaseAffectedAssets } from "@/hooks/api/useCtemCasesApi";
-import { affectedAssetCaps, CaseAffectedAssets, SHOW_FIXED_PARAM, shownAssets } from "./CaseAffectedAssets";
+import { affectedAssetCaps, CaseAffectedAssets, SHOW_APART_PARAM, SHOW_FIXED_PARAM, shownAssets } from "./CaseAffectedAssets";
 
 function draw(data: CtemCaseAffectedAssets | undefined, paired = false, url = "/") {
   return renderWithProviders(
@@ -210,6 +210,63 @@ describe("CaseAffectedAssets (#1176 slice 3b)", () => {
     expect(screen.queryByTestId("ctem-case-affected-assets-show-fixed")).toBeNull();
     expect(shownAssets(PATCH_CASE.assets, false).map((a) => a.name)).toEqual(["web-01", "lapt-02"]);
     expect(shownAssets(PATCH_CASE.assets, true)).toHaveLength(3);
+  });
+
+  // A multi-product patch case (#4331): a member running none of the affected products is set apart.
+  const WITH_APART: CtemCaseAffectedAssets = {
+    ...PATCH_CASE,
+    asset_count: 4,
+    not_affected_count: 1,
+    assets: [
+      ...PATCH_CASE.assets,
+      {
+        name: "mac-09",
+        issue_count: 1,
+        open_issue_count: 1,
+        kev: true,
+        max_cvss: 8.8,
+        in_inventory: true,
+        product_read: false,
+        asset_id: "a9",
+        affected: false,
+        apart_reason: "product_not_seen",
+        asset_seen: [{ source: "intune", seen_at: "2026-11-23T09:00:00Z" }],
+      },
+    ],
+  };
+
+  it("sets apart a member running no affected product, behind its own switch and out of the total (#4331)", () => {
+    draw(WITH_APART);
+    let names = screen.getAllByTestId("ctem-case-affected-asset-row").map((r) => r.textContent ?? "");
+    expect(names).toHaveLength(2);
+    expect(names.some((n) => n.includes("mac-09"))).toBe(false);
+    fireEvent.click(screen.getByTestId("ctem-case-affected-assets-show-apart"));
+    names = screen.getAllByTestId("ctem-case-affected-asset-row").map((r) => r.textContent ?? "");
+    expect(names).toHaveLength(3);
+    const apart = screen.getAllByTestId("ctem-case-affected-asset-row").find((r) => within(r).queryByText("mac-09"))!;
+    expect(within(apart).getByText("Not affected: product not seen")).toBeInTheDocument();
+    expect(shownAssets(WITH_APART.assets, true, false)).toHaveLength(3);
+  });
+
+  it("keeps the not-affected switch in the URL (#4331)", () => {
+    expect(SHOW_APART_PARAM).toBe("a_apart");
+    draw(WITH_APART, false, `/?${SHOW_APART_PARAM}=1`);
+    expect(screen.getByTestId("ctem-case-affected-assets-show-apart").getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("dates a row with no product reading by the asset's newest sighting, and names an older disagreeing reading (#4331)", () => {
+    const older = { sources: ["defender"], synced_at: "2026-11-20T08:00:00Z", versions: ["7.9.0"] };
+    draw(
+      {
+        ...WITH_APART,
+        assets: WITH_APART.assets.map((a) => (a.name === "web-01" ? { ...a, older_readings: [older] } : a)),
+      },
+      false,
+      `/?${SHOW_APART_PARAM}=1`,
+    );
+    const labels = screen.getAllByTestId("ctem-case-affected-asset-synced").map((s) => s.getAttribute("aria-label") ?? "");
+    expect(labels.some((l) => l.startsWith("Asset last seen by Microsoft Intune on "))).toBe(true);
+    expect(labels.some((l) => l.includes("; Older reading: ") && l.endsWith(": 7.9.0"))).toBe(true);
   });
 
   it("draws nothing when no visible issue names an asset", () => {

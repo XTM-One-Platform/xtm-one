@@ -1197,6 +1197,11 @@ async def _inventory_of(case: Any, rendered: dict[str, Any], events: list[Any]) 
         )
         # An affected asset the inventory holds opens it, even when it does not run the case's product (#4039).
         case_assets.mark_inventory_rows(affected.get("assets"))
+        if getattr(case, "remediation_kind", None) == "patch":
+            # #4331: a member no affected product runs on is set apart, out of the exposed count;
+            # a row with no product reading says when each source last saw the asset.
+            case_versions.set_apart_unaffected(affected)
+            await case_versions.with_asset_last_seen(db, affected.get("assets") or [])
         crypto = await _crypto_of(db, case, assets, rendered)
         return {
             # The cryptographic components the inventories stored on a post-quantum case's assets (#3976).

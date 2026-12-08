@@ -347,11 +347,14 @@ def draft_of(
     base_url: str = "",
     provider: str = "jira",
     preconditions: Sequence[str] = (),
+    assets: tuple[Sequence[str], int] | None = None,
 ) -> TicketDraft:
     """The ticket of *case*: mapped title, description, priority, due date, labels and the link back.
 
     *preconditions* are the owner checks of the remediation option chosen (#2947), written
-    before the fix line so whoever works the ticket reads them first.
+    before the fix line so whoever works the ticket reads them first. *assets* (#4331) are the
+    affected asset names of a patch case and how many more, the case page's affected set
+    (``ctem_case_versions.ticket_assets``): a member no affected product runs on is never listed.
     """
     link = f"{base_url.rstrip('/')}/xtm-one/ctem/cases/{case.id}" if base_url else ""
     severity = case.severity or ""
@@ -371,6 +374,9 @@ def draft_of(
     ]
     if due:
         lines.append(f"Due (SLA): {due}")
+    if assets is not None and assets[0]:
+        names, more = assets
+        lines.append("Affected assets: " + ", ".join(names) + (f" (+{more} more)" if more else ""))
     if link:
         lines.append(f"Case and loop trace: {link}")
     lines.append(f"Correlation: {correlation_of(case)} (keep it: XTM One finds this ticket by it)")
@@ -682,7 +688,13 @@ async def ensure_ticket(
     if managed_ticket(case) is not None or adopt_recorded_ticket(case, adapter, integration=integration, now=now):
         outcome.notes.append("already linked")
         return outcome
-    draft = draft_of(case, sync, base_url=base_url, provider=adapter.provider, preconditions=preconditions)
+    from app.services import ctem_case_versions
+
+    # #4331: the ticket lists the same affected set as the case page.
+    assets = await ctem_case_versions.ticket_assets(db, case)
+    draft = draft_of(
+        case, sync, base_url=base_url, provider=adapter.provider, preconditions=preconditions, assets=assets
+    )
     try:
         remote = await adapter.find(draft.correlation)
         if remote is None:

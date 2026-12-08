@@ -23692,5 +23692,11 @@
   "A flaw in a development or test dependency, as the source names its scope. Watchlist: it waits on the watchlist unless it is known exploited or critical. Weighed as any dependency: it follows the other rules. Read by the CTEM scope gate.": "A flaw in a development or test dependency, as the source names its scope. Watchlist: it waits on the watchlist unless it is known exploited or critical. Weighed as any dependency: it follows the other rules. Read by the CTEM scope gate.",
   "Reported by the source as {name}": "Reported by the source as {name}",
   "OpenCRQ's criticality of the supporting asset.": "OpenCRQ's criticality of the supporting asset.",
-  "This level and every level above it. Empty: every level, unknown included.": "This level and every level above it. Empty: every level, unknown included."
+  "This level and every level above it. Empty: every level, unknown included.": "This level and every level above it. Empty: every level, unknown included.",
+  "Not affected: product not seen": "Not affected: product not seen",
+  "Show assets not affected": "Show assets not affected",
+  "Assets not affected": "Assets not affected",
+  "{count, plural, =0 {No member is set apart} one {# member runs none of the affected products: not counted, not in the ticket} other {# members run none of the affected products: not counted, not in the ticket}}": "{count, plural, =0 {No member is set apart} one {# member runs none of the affected products: not counted, not in the ticket} other {# members run none of the affected products: not counted, not in the ticket}}",
+  "Older reading: {source}, synced {date}: {versions}": "Older reading: {source}, synced {date}: {versions}",
+  "Asset last seen by {source} on {date}": "Asset last seen by {source} on {date}"
 }
