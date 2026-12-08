@@ -237,6 +237,68 @@ async def test_one_read_per_instance_per_pass(instance):
     assert instance["reads"] == [CTEM]
 
 
+async def test_the_poll_stops_at_its_deadline_and_reads_nothing(instance, monkeypatch):
+    import time
+
+    class _Rows:
+        def all(self):
+            item = instance["item"]
+            return [(item.id, item.blocked_on_refs)]
+
+    class _S(_Session):
+        async def execute(self, statement):
+            return _Rows()
+
+    import app.core.database as database
+
+    monkeypatch.setattr(database, "async_session", lambda: _S(instance))
+    assert await refs_mod.poll_instance_deployments(NOW, deadline=time.monotonic() - 1) == 0
+    assert instance["reads"] == [] and instance["item"].status == "blocked"
+
+
+async def test_a_trickling_instance_is_cut_by_the_whole_read_bound(monkeypatch):
+    import asyncio
+
+    import app.services.web_fetch as web_fetch
+
+    async def admitted(url, *, allow_private=False):
+        return url
+
+    class _Response:
+        status_code = 200
+
+        async def aiter_bytes(self):
+            while True:
+                await asyncio.sleep(0.02)
+                yield b" "
+
+    class _Stream:
+        async def __aenter__(self):
+            return _Response()
+
+        async def __aexit__(self, *exc):
+            return False
+
+    class _Client:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        def stream(self, *a, **k):
+            return _Stream()
+
+    import app.core.egress as egress
+
+    monkeypatch.setattr(web_fetch, "validate_outbound_url_async", admitted)
+    monkeypatch.setattr(web_fetch, "guarded_client_options", lambda **k: {})
+    monkeypatch.setattr(egress, "egress_client", lambda **k: _Client())
+    monkeypatch.setattr(refs_mod, "INSTANCE_READ_TIMEOUT_SECONDS", 0.1)
+    with pytest.raises(ValueError, match="nothing whole within"):
+        await refs_mod.read_instance_version(CTEM)
+
+
 async def test_a_build_naming_no_commit_is_unread(instance):
     instance["served"] = "1.261208.0"
     unread: dict = {}

@@ -2111,7 +2111,10 @@ async def read_instance_version(instance: str) -> str:
     url = await validate_outbound_url_async(f"{instance}{OPENAPI_PATH}")
     timeout = httpx.Timeout(INSTANCE_READ_TIMEOUT_SECONDS, connect=5.0)
     try:
+        # The httpx timeout bounds each socket operation; this bounds the whole read,
+        # so a server trickling bytes never holds the pass up to the body cap.
         async with (
+            asyncio.timeout(INSTANCE_READ_TIMEOUT_SECONDS),
             egress_client(
                 timeout=timeout, follow_redirects=False, trust_env=False, **guarded_client_options(allow_private=False)
             ) as client,
@@ -2126,6 +2129,8 @@ async def read_instance_version(instance: str) -> str:
                 if size > INSTANCE_MAX_BODY_BYTES:
                     raise ValueError(f"{instance} answered more than {INSTANCE_MAX_BODY_BYTES} bytes")
                 chunks.append(chunk)
+    except TimeoutError:
+        raise ValueError(f"{instance} answered nothing whole within {INSTANCE_READ_TIMEOUT_SECONDS:.0f}s") from None
     except httpx.HTTPError as exc:
         raise ValueError(f"{instance} unreachable: {format_exception_message(exc)}") from None
     try:
@@ -2190,13 +2195,17 @@ async def _check_item_instances(
     return outcome
 
 
-async def poll_instance_deployments(now: datetime | None = None) -> dict[str, Any]:
+async def poll_instance_deployments(now: datetime | None = None, *, deadline: float | None = None) -> int:
     """Check the deployment references that wait for another instance's build (#4285).
 
     Each instance named is read once per pass (``info.version`` of its published
     schema), its build commit compared with each merge as the platform's own release
-    check does. ``{"read": r, "released": n, "noted": m}``. Never raises.
+    check does. Stops at *deadline* (``time.monotonic()``, the scheduler's housekeeping
+    budget); the items left wait for the next pass. Answers the number released.
+    Never raises.
     """
+    import time
+
     from app.core.database import async_session
 
     counts: dict[str, Any] = {"read": 0, "released": 0, "noted": 0}
@@ -2218,10 +2227,13 @@ async def poll_instance_deployments(now: datetime | None = None) -> dict[str, An
             ids = [row[0] for row in rows.all() if pending_instances(row[1])]
     except Exception as exc:
         logger.warning("Instance deployment references not read: %s", format_exception_message(exc))
-        return counts
+        return 0
     cache: dict[str, dict[str, Any] | str] = {}
     unread: dict[uuid.UUID, list[str]] = {}
-    for item_id in ids:
+    for checked, item_id in enumerate(ids):
+        if deadline is not None and time.monotonic() >= deadline:
+            counts["deferred"] = len(ids) - checked
+            break
         try:
             outcome = await _check_item_instances(item_id, cache, unread)
         except Exception as exc:
@@ -2237,9 +2249,9 @@ async def poll_instance_deployments(now: datetime | None = None) -> dict[str, An
         noted = await note_unread_references(unread, now)
         if noted:
             counts["failure_noted"] = noted
-    if counts["released"] or counts["noted"] or unread:
+    if counts["released"] or counts["noted"] or unread or counts.get("deferred"):
         logger.info("Instance deployment references polled: %s", counts)
-    return counts
+    return int(counts["released"])
 
 
 def _spawn(coro: Any) -> None:
