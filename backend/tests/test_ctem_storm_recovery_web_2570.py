@@ -64,7 +64,8 @@ async def test_record_hands_a_delivery_to_its_recorders(monkeypatch: pytest.Monk
         calls.append("mark")
         return []
 
-    async def aev_note(event_key, payload, *, verified):
+    async def aev_note(event_key, payload, *, verified, integration_id=None):
+        assert integration_id == "i"  # #4301: the delivery's integration reads the simulation's scenario
         calls.append("aev")
         return 0
 
