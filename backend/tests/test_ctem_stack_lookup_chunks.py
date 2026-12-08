@@ -289,3 +289,144 @@ async def test_remediations_start_before_the_last_relation_chunk_answers(monkeyp
     assert events.index("remediation") < events.index("slow chunk")
     # Two reads per batch (courses of action, remediating Software): each vulnerability twice, never more.
     assert sorted(asked) == sorted([f"v-sw-product-{n}" for n in range(8)] * 2 + ["v-shared"] * 2)
+
+
+class _FakeRedis:
+    """The subset of the Redis client the stack lookup cache uses, with no expiry."""
+
+    def __init__(self) -> None:
+        self.data: dict[str, str] = {}
+
+    async def get(self, key: str) -> str | None:
+        return self.data.get(key)
+
+    async def set(self, key: str, value: str, ex: int | None = None, nx: bool = False) -> bool:
+        if nx and key in self.data:
+            return False
+        self.data[key] = value
+        return True
+
+    async def delete(self, key: str) -> None:
+        self.data.pop(key, None)
+
+
+def test_the_stack_lookup_key_is_per_viewer_opencti_and_stack() -> None:
+    """#4152: one viewer's lookup never answers another viewer, OpenCTI or stack."""
+    stack = _big_stack(3)
+    key = source.stack_software_key("u1", "http://octi", stack)
+    assert key == source.stack_software_key("u1", "http://octi", list(stack))
+    assert key != source.stack_software_key("u2", "http://octi", stack)
+    assert key != source.stack_software_key("u1", "http://other", stack)
+    assert key != source.stack_software_key("u1", "http://octi", _big_stack(4))
+
+
+@pytest.mark.asyncio
+async def test_a_cached_stack_lookup_is_served_and_a_stale_one_refreshed_in_the_background(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#4152: the stack lookup of a view build answers from the viewer's last one (fresh, or stale
+    while the next one is read in the background); the relations are still read live."""
+    fake = _ClauseLimitedOpenCti()
+    lookups: list[int] = []
+
+    async def graphql(
+        client: Any, base_url: str, headers: dict[str, str], query: str, variables: dict[str, Any]
+    ) -> Answer:
+        if "stixCyberObservables" in query:
+            lookups.append(1)
+        return await fake(client, base_url, headers, query, variables)
+
+    redis = _FakeRedis()
+
+    async def stack_redis() -> _FakeRedis:
+        return redis
+
+    monkeypatch.setattr(source, "_graphql", graphql)
+    monkeypatch.setattr(source, "_stack_redis", stack_redis)
+    stack = _big_stack(3)
+    key = source.stack_software_key("u1", "http://octi", stack)
+    token = source._stack_viewer.set("u1")
+    try:
+        await _serve_and_refresh(monkeypatch, fake, lookups, redis, stack, key)
+    finally:
+        source._stack_viewer.reset(token)
+
+
+async def _serve_and_refresh(
+    monkeypatch: pytest.MonkeyPatch,
+    fake: _ClauseLimitedOpenCti,
+    lookups: list[int],
+    redis: _FakeRedis,
+    stack: list[dict[str, str]],
+    key: str,
+) -> None:
+    first = await source._read_opencti(NO_CLIENT, "http://octi", {}, stack)
+    assert first is not None and len(first.issues) == 3
+    read_once = len(lookups)
+    assert read_once >= 1 and f"{key}:fresh" in redis.data
+
+    # Fresh: no lookup, the relations read again.
+    relations_before = len(fake.vuln_calls)
+    second = await source._read_opencti(NO_CLIENT, "http://octi", {}, stack)
+    assert second is not None and {i.product for i in second.issues} == {i.product for i in first.issues}
+    assert len(lookups) == read_once
+    assert len(fake.vuln_calls) > relations_before
+
+    # Stale: served at once, refreshed in the background (its own HTTP client, faked out here).
+    del redis.data[f"{key}:fresh"]
+
+    class _NoHttp:
+        def __init__(self, **_: Any) -> None:
+            pass
+
+        async def __aenter__(self) -> None:
+            return None
+
+        async def __aexit__(self, *_: Any) -> None:
+            return None
+
+    monkeypatch.setattr("app.services.ctem_cases_source.httpx.AsyncClient", _NoHttp)
+    third = await source._read_opencti(NO_CLIENT, "http://octi", {}, stack)
+    assert third is not None and len(third.issues) == 3
+    # The refresh may already have ended while the relations were read: wait for it if not.
+    refresh = source._STACK_SOFTWARE_REFRESHES.get(key)
+    if refresh is not None:
+        await refresh
+    assert len(lookups) == read_once * 2
+    assert f"{key}:fresh" in redis.data and f"{key}:lock" not in redis.data
+
+
+@pytest.mark.asyncio
+async def test_a_failed_stack_lookup_is_never_cached(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def graphql(
+        client: Any, base_url: str, headers: dict[str, str], query: str, variables: dict[str, Any]
+    ) -> Answer:
+        return None, "boom"
+
+    redis = _FakeRedis()
+
+    async def stack_redis() -> _FakeRedis:
+        return redis
+
+    monkeypatch.setattr(source, "_graphql", graphql)
+    monkeypatch.setattr(source, "_stack_redis", stack_redis)
+    token = source._stack_viewer.set("u1")
+    try:
+        assert await source._read_opencti(NO_CLIENT, "http://octi", {}, _big_stack(3)) is None
+    finally:
+        source._stack_viewer.reset(token)
+    assert redis.data == {}
+
+
+@pytest.mark.asyncio
+async def test_a_read_outside_a_viewer_source_read_is_never_cached(monkeypatch: pytest.MonkeyPatch) -> None:
+    redis = _FakeRedis()
+
+    async def stack_redis() -> _FakeRedis:
+        return redis
+
+    monkeypatch.setattr(source, "_graphql", _ClauseLimitedOpenCti())
+    monkeypatch.setattr(source, "_stack_redis", stack_redis)
+    read = await source._read_opencti(NO_CLIENT, "http://octi", {}, _big_stack(3))
+    assert read is not None and len(read.issues) == 3
+    assert redis.data == {}
