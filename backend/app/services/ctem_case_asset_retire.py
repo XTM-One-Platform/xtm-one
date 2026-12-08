@@ -722,38 +722,63 @@ async def close_retired_asset_cases(
     Answers how many cases were resolved. The caller commits and publishes *events*
     (a ``ctem_case_loop.PendingEvents``). With *deadline* (a ``time.monotonic()`` value, #4094) the
     pass stops before the next inventory read or case past it; what it did not reach waits for the
-    next sweep.
+    next sweep. The candidates are read in signal id order, PASS_BATCH at a time, each batch after
+    the last id read (#4335), so a pass reaches every member its deadline leaves time for.
     """
     from app.services import ctem_case_loop as loop
-    from app.services import ctem_cases as rules
 
     now = now or datetime.now(UTC)
     await reopen_misretired_cases(db, events=events, now=now)
-    signals = list(
-        (
-            await db.execute(
-                select(CtemSignal)
-                .join(CtemCase, CtemCase.id == CtemSignal.case_id)
-                .join(
-                    CtemCaseIssue,
-                    (CtemCaseIssue.case_id == CtemSignal.case_id)
-                    & (CtemCaseIssue.source == "signal")
-                    & (CtemCaseIssue.external_id == cast(CtemSignal.id, String))
-                    & CtemCaseIssue.open.is_(True),
-                )
-                .where(
-                    CtemCase.state.in_(OPEN_STATES),
-                    CtemCase.demo.is_(False),
-                    CtemSignal.subject_kind.in_((ASSET_SUBJECT, CODE_SUBJECT)),
-                )
-                .limit(PASS_BATCH)
-            )
+    resolved = 0
+    after: uuid.UUID | None = None
+    while not loop._past_deadline(deadline):
+        # #4335: read the candidates in signal id order and go on after the last one read, so the
+        # members past the first PASS_BATCH are reached in the same pass instead of never.
+        signals = await _candidate_batch(db, after)
+        if not signals:
+            break
+        resolved += await _close_batch(db, signals, events=events, now=now, deadline=deadline)
+        if len(signals) < PASS_BATCH:
+            break
+        after = signals[-1].id
+    else:
+        if after is not None:
+            logger.info("CTEM retired close: the sweep reached its deadline after signal %s", after)
+    if resolved:
+        await db.flush()
+    return resolved
+
+
+async def _candidate_batch(db: AsyncSession, after: uuid.UUID | None) -> list[CtemSignal]:
+    """One batch of open asset and code members of open cases, in signal id order after *after* (#4335)."""
+    query = (
+        select(CtemSignal)
+        .join(CtemCase, CtemCase.id == CtemSignal.case_id)
+        .join(
+            CtemCaseIssue,
+            (CtemCaseIssue.case_id == CtemSignal.case_id)
+            & (CtemCaseIssue.source == "signal")
+            & (CtemCaseIssue.external_id == cast(CtemSignal.id, String))
+            & CtemCaseIssue.open.is_(True),
         )
-        .scalars()
-        .all()
+        .where(
+            CtemCase.state.in_(OPEN_STATES),
+            CtemCase.demo.is_(False),
+            CtemSignal.subject_kind.in_((ASSET_SUBJECT, CODE_SUBJECT)),
+        )
     )
-    if not signals:
-        return 0
+    if after is not None:
+        query = query.where(CtemSignal.id > after)
+    return list((await db.execute(query.order_by(CtemSignal.id).limit(PASS_BATCH))).scalars().all())
+
+
+async def _close_batch(
+    db: AsyncSession, signals: list[CtemSignal], *, events: Any, now: datetime, deadline: float | None
+) -> int:
+    """Close what one candidate batch shows retired; answers how many cases were resolved."""
+    from app.services import ctem_case_loop as loop
+    from app.services import ctem_cases as rules
+
     by_org: dict[uuid.UUID, list[CtemSignal]] = {}
     for signal in signals:
         by_org.setdefault(signal.organization_id, []).append(signal)
@@ -836,8 +861,6 @@ async def close_retired_asset_cases(
             )
             events.verticals.add(case.vertical)
             events.frame(case, "state", now)
-    if resolved:
-        await db.flush()
     return resolved
 
 
