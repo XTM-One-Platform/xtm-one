@@ -30,7 +30,12 @@ The ``surface_drift`` one (#4201), from both of its sources:
   longer holds.
 
 Declared is not safe (#4235): a declared host or asset whose drift evidence records an open port,
-a service or a CVE still holds, with the reason ``declared_but_exposed``.
+a service or a CVE still holds, with the reason ``declared_but_exposed``. That exposure is judged
+on the latest observation (#4300, the sweep's own rule:
+:func:`app.services.ctem_case_drift_declared.current_exposure`): a validation or an attack-surface
+pass newer than the drift that no longer shows it no longer holds (``exposure_gone``, the case
+resolves ``fixed``), and a passive sighting older than ``attack_surface.drift_exposure_max_age_days``
+with no newer evidence no longer holds (``exposure_not_current``).
 
 A record, host or asset the platform cannot read any more holds (never a close on missing
 evidence), and so does a member of another source, path or detail (a port drift, runZero). A case
@@ -91,6 +96,9 @@ OUT_OF_SCOPE = "out_of_scope"
 STILL_DRIFTING = "still_drifting"
 #: A declared host whose drift still records open ports, services or CVEs holds (#4235).
 DECLARED_BUT_EXPOSED = "declared_but_exposed"
+#: A declared host whose exposure newer evidence no longer shows, or only an old sighting records (#4300).
+EXPOSURE_GONE = "exposure_gone"
+EXPOSURE_NOT_CURRENT = "exposure_not_current"
 
 _INVENTORY = "stale_asset:xtm_one:"
 _SURFACE = "stale_asset:attack_surface:"
@@ -146,6 +154,8 @@ class DriftContext:
     domains: tuple[str, ...] = ()
     ranges: tuple[str, ...] = ()
     latest_pass_at: datetime | None = None
+    #: ``attack_surface.drift_exposure_max_age_days`` (#4300).
+    max_age_days: int = 14
 
 
 @dataclass(frozen=True)
@@ -251,21 +261,51 @@ def _declared_line(asset: Any, by: str) -> str:
     return f"record {str(getattr(asset, 'name', '') or '?')[:200]} ({', '.join(parts)})"
 
 
-def _declared_verdict(subject: str, evidence: dict[str, Any], line: str) -> Verdict:
-    """The verdict of a drift whose subject is now declared: it holds while its evidence records an exposure (#4235)."""
-    from app.services.ctem_case_drift_declared import exposure_of
+def _declared_verdict(
+    subject: str,
+    evidence: dict[str, Any],
+    line: str,
+    *,
+    signal: Any = None,
+    row: Any = None,
+    validations: Any = None,
+    now: datetime | None = None,
+    max_age_days: int = 14,
+) -> Verdict:
+    """The verdict of a drift whose subject is now declared: it holds while its exposure is current (#4235, #4300)."""
+    from app.services import ctem_case_drift_declared as declared
 
-    exposure = exposure_of(evidence)
-    if exposure:
+    seen = declared.current_exposure(
+        evidence,
+        seen_at=getattr(signal, "last_seen_at", None) or getattr(signal, "first_seen_at", None),
+        now=now or datetime.now(UTC),
+        baseline=row,
+        validations=validations,
+        max_age_days=max_age_days,
+    )
+    if seen.state == declared.EXPOSED:
         return Verdict(
             True,
             DECLARED_BUT_EXPOSED,
-            f"{subject} is now declared ({line}) and still answers on {', '.join(exposure[:8])}"[:300],
+            f"{subject} is now declared ({line}) and still answers on {', '.join(seen.exposure[:8])}"[:300],
         )
+    if seen.state == declared.GONE:
+        return Verdict(False, EXPOSURE_GONE, f"{subject} is now declared ({line}); {seen.line}"[:300])
+    if seen.state == declared.AGED:
+        return Verdict(False, EXPOSURE_NOT_CURRENT, f"{subject} is now declared ({line}); {seen.line}"[:300])
     return Verdict(False, DECLARED, f"{subject} is now declared: {line}")
 
 
-def _decide_drift_host(key: str, evidence: dict[str, Any], hosts: dict[str, Any], drift: DriftContext) -> Verdict:
+def _decide_drift_host(
+    key: str,
+    evidence: dict[str, Any],
+    hosts: dict[str, Any],
+    drift: DriftContext,
+    *,
+    signal: Any = None,
+    validations: Any = None,
+    now: datetime | None = None,
+) -> Verdict:
     from app.services.ctem_attack_surface import excluded_by, in_scope
     from app.services.ctem_case_drift_declared import declared_asset
 
@@ -275,7 +315,16 @@ def _decide_drift_host(key: str, evidence: dict[str, Any], hosts: dict[str, Any]
     ip = str(ips[0]) if ips else str(getattr(row, "ip", "") or "")
     asset, by = declared_asset(drift.declared, host, ip)
     if asset is not None:
-        return _declared_verdict(f"host {host}", evidence, _declared_line(asset, by))
+        return _declared_verdict(
+            f"host {host}",
+            evidence,
+            _declared_line(asset, by),
+            signal=signal,
+            row=row,
+            validations=validations,
+            now=now,
+            max_age_days=drift.max_age_days,
+        )
     pattern = excluded_by(host, drift.excluded)
     if pattern:
         return Verdict(False, EXCLUDED, f"host {host} is now excluded by attack_surface.excluded_hosts {pattern!r}")
@@ -291,7 +340,15 @@ def _decide_drift_host(key: str, evidence: dict[str, Any], hosts: dict[str, Any]
     return Verdict(True, STILL_DRIFTING)
 
 
-def _decide_drift_asset(key: str, evidence: dict[str, Any], drift: DriftContext) -> Verdict:
+def _decide_drift_asset(
+    key: str,
+    evidence: dict[str, Any],
+    drift: DriftContext,
+    *,
+    signal: Any = None,
+    validations: Any = None,
+    now: datetime | None = None,
+) -> Verdict:
     from app.services.ctem_case_drift_declared import declared_asset
 
     asset_id = key[len(_DRIFT_ASSET) :]
@@ -306,7 +363,15 @@ def _decide_drift_asset(key: str, evidence: dict[str, Any], drift: DriftContext)
     for value, kind in keys:
         asset, by = declared_asset(drift.declared, value, value if kind == "address" else "")
         if asset is not None:
-            return _declared_verdict(f"OpenAEV asset {asset_id} ({kind} {value})", evidence, _declared_line(asset, by))
+            return _declared_verdict(
+                f"OpenAEV asset {asset_id} ({kind} {value})",
+                evidence,
+                _declared_line(asset, by),
+                signal=signal,
+                validations=validations,
+                now=now,
+                max_age_days=drift.max_age_days,
+            )
     return Verdict(True, STILL_DRIFTING)
 
 
@@ -321,8 +386,11 @@ def decide_member(
     drift: DriftContext | None = None,
     coverage: CoverageContext | None = None,
     record_sources: tuple[str, ...] = (),
+    validations: Any = None,
 ) -> Verdict:
     """Whether *signal* still holds today (pure): see the module rule.
+
+    *validations* are the case's validation references, read by the declared drift rule (#4300).
 
     *record_sources* narrows the rule to inventory records of those sources (#4210): any other
     member holds (``no_rescope_rule``), so the case stays open.
@@ -347,7 +415,9 @@ def decide_member(
             return Verdict(True, NO_RULE)
         if drift is None:
             return Verdict(True, NOT_READABLE)
-        return _decide_drift_host(key, evidence, hosts, drift) if is_host else _decide_drift_asset(key, evidence, drift)
+        if is_host:
+            return _decide_drift_host(key, evidence, hosts, drift, signal=signal, validations=validations, now=now)
+        return _decide_drift_asset(key, evidence, drift, signal=signal, validations=validations, now=now)
     limit = now - timedelta(days=stale_days)
     evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
     if key.startswith(_INVENTORY):
@@ -538,6 +608,7 @@ async def _drift_context(db: AsyncSession, organization_id: uuid.UUID, profile: 
         domains=tuple(getattr(profile, "owned_domains", None) or ()),
         ranges=tuple(getattr(profile, "address_ranges", None) or ()),
         latest_pass_at=latest.at if latest is not None else None,
+        max_age_days=int(getattr(surface, "drift_exposure_max_age_days", None) or 14),
     )
 
 
@@ -757,6 +828,7 @@ async def rescope(
                 drift=drift,
                 coverage=coverage,
                 record_sources=record_sources,
+                validations=getattr(case, "validations", None),
             )
             for s in mine
         ]
@@ -821,7 +893,8 @@ async def rescope(
                 locked, "resolved", at, reason=member_reason, evidence=evidence_text, actor=actor or rules.SYSTEM_ACTOR
             )
         )
-        locked.resolution_kind = rules.NOT_RELEVANT
+        # #4300: newer evidence that no longer shows the exposure is a fix, not a re-scope.
+        locked.resolution_kind = "fixed" if why == EXPOSURE_GONE else rules.NOT_RELEVANT
         items, _ = await cancel_case_work(
             db,
             locked,
