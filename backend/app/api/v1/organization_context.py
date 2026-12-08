@@ -535,6 +535,9 @@ async def save_organization_context(
     # A save that does not send one keeps the stored value.
     # #1773: the PIR details are set by API or an agent too; a form save that leaves them out keeps them.
     kept = [key for key in ("fx_rates", "shipped_products", "pir_details") if key not in submitted]
+    # #4305: the reachability controls too (set by API or an agent; the form does not send them yet).
+    if "validation_reachability_controls" not in submitted:
+        kept.append("validation_reachability_controls")
     if kept:
         current = await org_context.current_version(db)
         for key in kept:
