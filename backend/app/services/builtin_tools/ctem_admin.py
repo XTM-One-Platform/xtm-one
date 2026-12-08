@@ -826,7 +826,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ),
         ToolDefinition(
             name=REPAIR_TOOL,
-            description="Admin: attack-surface repair; dry run unless dry_run false.",
+            description="Admin: repair; dry run by default.",
             input_schema={
                 "type": "object",
                 "properties": {

@@ -109,7 +109,7 @@ export function shownAssets(assets: CtemCaseAffectedAsset[], showFixed: boolean)
 }
 
 /** The other names of a row's inventory asset, one line under its name (#4295): the hostname or FQDN the issues used. */
-export function aliasText(asset: CtemCaseAffectedAsset): string {
+function aliasText(asset: CtemCaseAffectedAsset): string {
   return (asset.aliases ?? []).join(", ");
 }
 
