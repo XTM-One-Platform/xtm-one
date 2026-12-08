@@ -674,31 +674,6 @@ def merged_product_fixes(held: Any, offered: Any) -> dict[str, Any]:
     return {p: v[0] if len(v) == 1 else v for p, v in out.items()}
 
 
-def case_product_fixes(held: Any, signals: list[Any], opencti: Mapping[str, Any] | None = None) -> dict[str, Any]:
-    """The per-product fixes of a CVE patch case: what it holds, its signals' and OpenCTI's (#4331, pure).
-
-    *held* is the case's ``fixed_versions``; each of *signals* offers the products its
-    ``evidence.fixes`` names (#2883); *opencti* maps a CVE id to the ``{product, fixed_version}``
-    entries of the Software OpenCTI says ``remediates`` it, and only the CVEs the signals name are
-    read from it. Every product keeps one fix per release line (#3954), bounded by
-    :data:`MAX_FIXED_PLATFORMS`; the products the case holds come first, so a bound never drops one.
-    """
-    fixes = dict(held) if isinstance(held, dict) else {}
-    cves: list[str] = []
-    for signal in signals:
-        evidence = getattr(signal, "evidence", None)
-        if isinstance(evidence, dict) and signal_fixes_of(evidence):
-            offered = _with_product_fixes(CaseFix(key="", kind="patch", title=""), evidence).fixed_versions
-            fixes = merged_product_fixes(fixes, offered)
-        if (cve := signal_cve(signal)) and cve not in cves:
-            cves.append(cve)
-    entries = [e for cve in cves for e in (opencti or {}).get(cve) or () if isinstance(e, dict)]
-    if entries:
-        offered = _with_product_fixes(CaseFix(key="", kind="patch", title=""), {"fixes": entries}).fixed_versions
-        fixes = merged_product_fixes(fixes, offered)
-    return fixes
-
-
 def platform_fixes_of(raw: Any) -> dict[str, str]:
     """``{platform: version}`` read from evidence, bounded and cleaned (#1572); ``{}`` when it holds none."""
     if not isinstance(raw, dict):
@@ -1093,10 +1068,7 @@ async def open_from_signal(
             or fix.kind in RETEST_REMEDIATIONS,
             fixed_version=fix.fixed_version,
             fixed_versions=dict(fix.fixed_versions),
-            # #4331: a patch case whose fix map names several products names them all.
-            product_label=products_label(fix.fixed_versions, _product_label(signal))
-            if fix.kind == "patch"
-            else _product_label(signal),
+            product_label=_product_label(signal),
             created_at=now,
         )
         db.add(case)
@@ -1133,14 +1105,12 @@ async def open_from_signal(
             case.fixed_versions = dict(fix.fixed_versions)
             case.fixed_version = case.fixed_version or fix.fixed_version
         elif case.remediation_kind == "patch" and case.fixed_versions and fix.fixed_versions:
-            # #3954: a joining signal naming more release lines widens the case's fixes, one per line;
-            # #4331: a product it names that the case lacks is added with its own fix.
+            # #3954: a joining signal naming more release lines widens the case's fixes, one per line.
             merged = merged_product_fixes(case.fixed_versions, fix.fixed_versions)
             if merged != dict(case.fixed_versions):
                 case.fixed_versions = merged
-                if not shares_one_fix(merged):
+                if any(isinstance(v, list) for v in merged.values()):
                     case.fixed_version = None
-                case.product_label = products_label(merged, case.product_label)
     _link(db, signal, case, vertical=vertical, events=events, now=now, created=created)
     if not created and fix.key.startswith(FIRST_MEASUREMENT_PREFIX):
         # #3202: the roll-up title counts the assets the joining signal adds.
@@ -1294,50 +1264,13 @@ def _replaces_label(case: CtemCase, weighted: str) -> bool:
 
     Only when the case's fix map names the weighted product and not the current label: the
     label then disagrees with the fixed versions the case reads, so it came from an outlier.
-    A label that lists the products of the map (#4331, :func:`products_label`) already agrees.
     """
     keys = {_fold(k) for k in (case.fixed_versions or {})}
-    parts = {_fold(p) for p in str(case.product_label or "").split(PRODUCTS_LABEL_SEPARATOR)} - {""}
     return (
         _fold(weighted) != _fold(case.product_label)
         and _fold(weighted) in keys
         and _fold(case.product_label) not in keys
-        and not (len(parts) > 1 and parts <= keys)
     )
-
-
-#: #4331: how a patch case's label lists the products it fixes.
-PRODUCTS_LABEL_SEPARATOR = ", "
-
-
-def shares_one_fix(fixes: Mapping[str, Any]) -> bool:
-    """#4331: whether every product of a fix map has one line and they share one version (pure)."""
-    if any(isinstance(v, list) for v in fixes.values()):
-        return False
-    return len({str(v) for v in fixes.values()}) <= 1
-
-
-def products_label(fixes: Mapping[str, Any], current: str | None) -> str | None:
-    """The label of a patch case whose fix map names *fixes* (#4331, pure).
-
-    One product keeps *current*; several are listed, *current* first when it is one of them and
-    the others in the map's order, cut to the column (200), so the label, the title and the map
-    agree. A *current* label the map does not name is kept: the #3949 rule replaces it.
-    """
-    products = [str(p) for p in fixes if str(p).strip()]
-    folded = {_fold(p): p for p in products}
-    # A label that already lists products leads with its first one.
-    lead = _fold(str(current or "").split(PRODUCTS_LABEL_SEPARATOR)[0])
-    if len(products) < 2 or lead not in folded:
-        return current
-    ordered = [folded[lead], *(p for p in products if _fold(p) != lead)]
-    label = ""
-    for product in ordered:
-        candidate = f"{label}{PRODUCTS_LABEL_SEPARATOR}{product}" if label else product
-        if len(candidate) > 200:
-            break
-        label = candidate
-    return label or current
 
 
 def affected_package(evidence: object) -> str:
@@ -3013,9 +2946,100 @@ async def merge_first_measurement_cases(
 
 
 def breached(case: CtemCase, now: datetime) -> bool:
-    """True the first time an open case is past its SLA (the escalation is raised once)."""
+    """True the first time an open case is past its SLA (the breach note is raised once).
+
+    Never while the SLA is provisional (#4312): an unproven case has an indicative date only.
+    """
     due = rules.as_utc(case.sla_due_at)
-    return case.state in OPEN_STATES and due is not None and due <= now and case.sla_breached_at is None
+    return (
+        case.state in OPEN_STATES
+        and not getattr(case, "sla_provisional", False)
+        and due is not None
+        and due <= now
+        and case.sla_breached_at is None
+    )
+
+
+#: The scoping verdict a case note states (``Verdict scoping: <verdict>``), the newest one holding.
+_SCOPING_VERDICT = re.compile(r"verdict\s+scoping\s*:\s*`?\s*(proven not affected|proven affected|unproven)", re.I)
+#: The verdicts of the scoping phase.
+SCOPING_UNPROVEN = "unproven"
+SCOPING_NOT_AFFECTED = "proven not affected"
+SCOPING_AFFECTED = "proven affected"
+
+
+def scoping_verdict(note: str | None) -> str | None:
+    """The scoping verdict *note* states, lower-case, else None (#4312)."""
+    found = _SCOPING_VERDICT.search(note or "")
+    return found.group(1).lower() if found else None
+
+
+def apply_scoping_verdict(case: CtemCase, verdict: str | None) -> bool:
+    """Make the case's SLA follow its newest scoping verdict (#4312); True when the case changed.
+
+    ``unproven``: the SLA is provisional (indicative date, no breach, no escalated mark) and a
+    breach already raised is cleared. ``proven not affected``: the SLA holds no breach either.
+    ``proven affected``: the SLA runs (a later breach writes one note). The caller commits.
+    """
+    if verdict is None:
+        return False
+    provisional = verdict == SCOPING_UNPROVEN
+    changed = bool(getattr(case, "sla_provisional", False)) != provisional
+    case.sla_provisional = provisional
+    if verdict in (SCOPING_UNPROVEN, SCOPING_NOT_AFFECTED) and case.sla_breached_at is not None:
+        case.sla_breached_at = None
+        changed = True
+    return changed
+
+
+#: The case events that change its facts (#4312): a validation result, a new signal or member, a
+#: member reopened, a fix target moved. A person's cancel or answer of a decision holds until one of
+#: them, or a reopen.
+FACT_EVENT_KINDS: tuple[str, ...] = ("validation", "signal", "issue_added", "issue_reopened", "retargeted")
+
+
+def last_fact_change(events: list[CtemCaseEvent]) -> datetime | None:
+    """When the case's facts last changed (#4312): its newest fact event or reopen, else None."""
+    newest: datetime | None = None
+    for event in events:
+        reopen = event.kind == "state" and event.from_value in CLOSED_STATES and event.to_value in OPEN_STATES
+        if event.kind in FACT_EVENT_KINDS or reopen:
+            at = rules.as_utc(event.at)
+            if at is not None and (newest is None or at > newest):
+                newest = at
+    return newest
+
+
+async def held_decision(
+    db: AsyncSession, case: CtemCase, key: str, events: list[CtemCaseEvent]
+) -> tuple[str, datetime] | None:
+    """The newest decision *key* a person cancelled or answered since the facts last changed (#4312).
+
+    ``(status, completed_at)`` of that work item, else None. Such a decision is not filed
+    again by ``sla_breached``, ``stalled`` or a later run until a new validation result, a new
+    signal or member, or a reopen.
+    """
+    from app.models.work_item import WorkItem
+
+    row = (
+        await db.execute(
+            select(WorkItem.status, WorkItem.completed_at)
+            .where(
+                WorkItem.correlation_key == key,
+                WorkItem.status.in_(("done", "cancelled")),
+                WorkItem.completed_at.is_not(None),
+            )
+            .order_by(WorkItem.completed_at.desc())
+            .limit(1)
+        )
+    ).first()
+    if row is None:
+        return None
+    completed = rules.as_utc(row[1])
+    changed = last_fact_change(events)
+    if completed is None or (changed is not None and changed >= completed):
+        return None
+    return str(row[0]), completed
 
 
 async def sweep(
@@ -3125,6 +3149,8 @@ async def sweep(
                         CtemCase.sla_due_at.is_not(None),
                         CtemCase.sla_due_at <= now,
                         CtemCase.sla_breached_at.is_(None),
+                        # An unproven case's SLA is indicative only (#4312).
+                        CtemCase.sla_provisional.is_(False),
                     )
                 )
             )
@@ -3158,8 +3184,6 @@ async def sweep(
         counts["labelled"] = await backfill_product_labels(db)
         # #4213: the open CVE cases stored before #3949 / #3954 take the label and per-line fixes of their signals.
         counts["repaired"] = await repair_cve_cases(db, vertical=vertical, now=now)
-        # #4331: every open CVE patch case takes one fix per affected product (signals and OpenCTI).
-        counts["repaired"] += await repair_product_fixes(db, vertical=vertical, now=now)
 
     async def _announce() -> None:
         counts["announced"] = await announce_unannounced(db, events=events, now=now)
@@ -3543,222 +3567,6 @@ async def repair_cve_cases(
         )
         repaired += 1
     return repaired
-
-
-#: #4331: where the per-product fix pass resumes (``<created_at ISO>|<case id>``), or ``done``.
-PRODUCT_FIX_CURSOR_KEY = "ctem:cases:product-fixes-4331:{vertical}"
-#: How long a finished scan is not run again: a case opened since is read within this delay (its
-#: signals' own fixes are folded at once, on open and on join; OpenCTI's within this delay).
-PRODUCT_FIX_DONE_SECONDS = 3600
-#: Most open patch cases one sweep re-reads for the #4331 pass.
-PRODUCT_FIX_BATCH = 100
-#: The reason of the history note a case whose per-product fixes changed carries.
-PRODUCT_FIX_REASON = "repair #4331: one fix per affected product"
-
-
-def repaired_product_fixes(case: Any, signals: list[Any], opencti: Mapping[str, Any] | None) -> tuple[str, str] | None:
-    """Fold every product a CVE patch case's signals and OpenCTI fix into its map (#4331, pure).
-
-    :func:`case_product_fixes` over the attached *signals* and the OpenCTI ``remediates``
-    Software of their CVEs; the label then lists every product (:func:`products_label`) and a
-    title that quotes the old label quotes the new one. ``fixed_version`` is cleared once the map
-    holds several products or lines. Answers ``(before, after)`` summaries when the case changed,
-    ``None`` when nothing did, so a second pass is a no-op. Any other case is never read.
-    """
-    if case.remediation_kind != "patch":
-        return None
-    before_label, before_fixes = case.product_label, dict(case.fixed_versions or {})
-    fixes = case_product_fixes(before_fixes, signals, opencti)
-    label = products_label(fixes, before_label)
-    if fixes == before_fixes and label == before_label:
-        return None
-    case.fixed_versions = fixes
-    if not shares_one_fix(fixes):
-        case.fixed_version = None
-    case.product_label = label
-    if before_label and label != before_label and before_label in (case.title or ""):
-        case.title = case.title.replace(before_label, label or "", 1)[:COLUMN_MAX]
-
-    def summary(shown: str | None, held: dict[str, Any]) -> str:
-        return f"{shown or '-'}: {json.dumps(held, sort_keys=True)}"[:COLUMN_MAX]
-
-    return summary(before_label, before_fixes), summary(label, fixes)
-
-
-async def _product_fix_cursor(vertical: str) -> str | None:
-    """#4331: the stored cursor of the per-product fix pass, ``None`` without one or without Redis. Never raises."""
-    try:
-        from app.core.redis import redis_client
-
-        raw = await (await redis_client()).get(PRODUCT_FIX_CURSOR_KEY.format(vertical=vertical))
-    except Exception:
-        logger.debug("CTEM product fix cursor unreadable; the pass starts from the oldest case", exc_info=True)
-        return None
-    if raw is None:
-        return None
-    return raw.decode() if isinstance(raw, bytes) else str(raw)
-
-
-async def _write_product_fix_cursor(vertical: str, value: str, seconds: int) -> None:
-    """#4331: keep the per-product fix pass's cursor. Never raises."""
-    try:
-        from app.core.redis import redis_client
-
-        await (await redis_client()).set(PRODUCT_FIX_CURSOR_KEY.format(vertical=vertical), value, ex=seconds)
-    except Exception:
-        logger.debug("CTEM product fix cursor not kept: Redis unavailable", exc_info=True)
-
-
-async def _opencti_product_fixes(db: AsyncSession, cves: list[str]) -> Mapping[str, Any]:
-    """#4331: per CVE, the products and fixes OpenCTI's ``remediates`` Software give, ``{}`` when unread.
-
-    Read with the account that reads the platform's system signals (``default_scenario_reader``),
-    once for the batch's CVEs; a read that fails or has no reader answers ``{}``, so the pass
-    still folds the signals' own fixes. Never raises.
-    """
-    if not cves:
-        return {}
-    try:
-        from app.services import ctem_cve_software
-        from app.services.ctem_scope_gate_store import default_scenario_reader
-
-        async with db.begin_nested():
-            reader = await default_scenario_reader(db)
-        found: dict[str, Any] = {}
-        for start in range(0, len(cves), ctem_cve_software.MAX_CVES):
-            chunk, how = await ctem_cve_software.cve_product_fixes(
-                db, reader, cves[start : start + ctem_cve_software.MAX_CVES]
-            )
-            if how != ctem_cve_software.LOOKUP_READ:
-                logger.info("CTEM product fix pass: OpenCTI not read (%s); signal fixes only", how)
-                break
-            found.update(chunk)
-        return found
-    except Exception:
-        logger.info("CTEM product fix pass: OpenCTI read failed; signal fixes only", exc_info=True)
-        return {}
-
-
-async def repair_product_fixes(
-    db: AsyncSession,
-    *,
-    vertical: str = "cyber",
-    now: datetime | None = None,
-    batch: int = PRODUCT_FIX_BATCH,
-) -> int:
-    """Give every open CVE patch case one fix per affected product (#4331).
-
-    Reads up to *batch* open ``patch`` cases, oldest first from a Redis cursor, their attached
-    signals, and once for the batch the products and fixes OpenCTI's ``remediates`` Software give
-    for their CVEs (read before any write), then applies :func:`repaired_product_fixes`; each
-    changed case gets one ``note`` event (old and new label and fixes, reason
-    :data:`PRODUCT_FIX_REASON`). A scan that reaches the last case rests for
-    :data:`PRODUCT_FIX_DONE_SECONDS`, so a case opened since is read within that delay. Answers
-    how many cases changed. The caller commits.
-    """
-    from sqlalchemy import and_, or_
-
-    now = now or datetime.now(UTC)
-    cursor = await _product_fix_cursor(vertical)
-    if cursor == "done":
-        return 0
-    query = select(CtemCase).where(
-        CtemCase.vertical == vertical,
-        CtemCase.state.in_(OPEN_STATES),
-        CtemCase.remediation_kind == "patch",
-    )
-    after_at, _sep, after_id = (cursor or "").partition("|")
-    try:
-        at, case_id = datetime.fromisoformat(after_at), uuid.UUID(after_id)
-    except ValueError:
-        at, case_id = None, None
-    if at is not None and case_id is not None:
-        query = query.where(or_(CtemCase.created_at > at, and_(CtemCase.created_at == at, CtemCase.id > case_id)))
-    cases = list((await db.execute(query.order_by(CtemCase.created_at, CtemCase.id).limit(batch))).scalars().all())
-    if len(cases) < batch:
-        await _write_product_fix_cursor(vertical, "done", PRODUCT_FIX_DONE_SECONDS)
-    else:
-        last = cases[-1]
-        await _write_product_fix_cursor(vertical, f"{last.created_at.isoformat()}|{last.id}", SWEEP_STEP_SECONDS)
-    if not cases:
-        return 0
-    signals: dict[uuid.UUID, list[CtemSignal]] = {}
-    rows = await db.execute(select(CtemSignal).where(CtemSignal.case_id.in_([c.id for c in cases])))
-    for signal in rows.scalars().all():
-        if signal.case_id is not None:
-            signals.setdefault(signal.case_id, []).append(signal)
-    cves = list(dict.fromkeys(c for s in (x for v in signals.values() for x in v) if (c := signal_cve(s))))
-    opencti = await _opencti_product_fixes(db, cves)
-    repaired = 0
-    for case in cases:
-        attached = signals.get(case.id)
-        if not attached:
-            continue
-        if (change := repaired_product_fixes(case, attached, opencti)) is not None:
-            before, after = change
-            db.add(
-                _event(
-                    case.id,
-                    rules.SYSTEM_ACTOR,
-                    "note",
-                    now,
-                    from_value=before,
-                    to_value=after,
-                    reason=PRODUCT_FIX_REASON,
-                )
-            )
-            repaired += 1
-        repaired += await _record_set_apart(db, case, attached, now=now)
-    return repaired
-
-
-#: #4331: the reason of the history note that names the members no affected product runs on.
-SET_APART_REASON = "set apart #4331: no affected product read on these members"
-
-
-def set_apart_note(names: list[str], last: str | None) -> str | None:
-    """#4331: the ``to_value`` of the set-apart note for *names*, ``None`` when *last* already says it (pure)."""
-    text = (", ".join(sorted(dict.fromkeys(names), key=_fold)) or "none")[:COLUMN_MAX]
-    return None if text == (last or ("none" if not names else None)) else text
-
-
-async def _record_set_apart(db: AsyncSession, case: CtemCase, signals: list[Any], *, now: datetime) -> int:
-    """#4331: one ``note`` event naming the members of a patch case no affected product runs on, when it changed.
-
-    The members are the inventory assets the attached signals name; one is set apart when the
-    inventory holds it and reads none of the case's products on it (the case page shows it apart).
-    Nothing is removed from the signal links. Answers 1 when a note was written. Never raises.
-    """
-    from app.services import ctem_case_assets, ctem_case_owner
-    from app.services import ctem_case_versions as case_versions
-
-    names = list(dict.fromkeys(n for s in signals for n in ctem_case_owner.asset_names(s)))
-    if not names or not case_versions.patch_products(case):
-        return 0
-    try:
-        resolved = await ctem_case_assets.resolve_names(db, case.organization_id, names)
-        running = await case_versions.patch_versions(db, case, with_devices=True)
-        if resolved is None or running is None:
-            return 0
-        devices = set((running.get("devices") or {}).keys())
-        apart = sorted(str(hit["name"]) for hit in resolved.values() if hit["asset_id"] not in devices)
-        async with db.begin_nested():
-            last = (
-                await db.execute(
-                    select(CtemCaseEvent.to_value)
-                    .where(CtemCaseEvent.case_id == case.id, CtemCaseEvent.reason == SET_APART_REASON)
-                    .order_by(CtemCaseEvent.at.desc())
-                    .limit(1)
-                )
-            ).scalar_one_or_none()
-    except Exception:  # the inventory never breaks the sweep
-        logger.info("CTEM set-apart read unavailable for case %s", case.id, exc_info=True)
-        return 0
-    text = set_apart_note(apart, last)
-    if text is None:
-        return 0
-    db.add(_event(case.id, rules.SYSTEM_ACTOR, "note", now, to_value=text, reason=SET_APART_REASON))
-    return 1
 
 
 async def open_waiting(
