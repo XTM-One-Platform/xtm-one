@@ -2510,6 +2510,24 @@ async def create_work_item(
                 reason = f"{ctem_decision_groups.GROUPED_REASON_LEAD}{group_item.id}"
                 # The person is asked by the group's card alone.
                 waits_for, waits_for_groups = None, None
+        if key and grouped is None:
+            from app.services import ctem_execution_failure_link
+
+            # One OpenAEV execution fault, one decision (#4334): a case's re-run gate and the
+            # injector fault of the same case name each other, and the gate waits on the fault.
+            linked = await ctem_execution_failure_link.link_at_create(
+                db, correlation_key=key, payload=payload, new_item_id=new_item_id, now=now
+            )
+            if linked is not None:
+                payload = linked.payload
+                line = linked.note_for(bool(needs_human))
+                description = f"{line}\n\n{description}" if description else line
+                if linked.park_on and needs_human:
+                    needs_human = None
+                    status = "blocked"
+                    blockers = list(dict.fromkeys([*(blockers or []), *linked.park_on]))
+                    reason = ctem_execution_failure_link.parked_reason(linked.park_on)
+                    # Its recipient is kept: the card it gets back goes to the same person.
         item = WorkItem(
             id=new_item_id,
             user_id=user_uuid,
@@ -5673,6 +5691,11 @@ async def answer_work_item(
             item.needs_human = None
             item.ask = None
             item.last_activity_at = now
+            if not group_answer:
+                from app.services import ctem_execution_failure_link
+
+                # An injector fault answered fixed or accept gives the CTEM re-run gate it held its card (#4334).
+                await ctem_execution_failure_link.release_on_answer(db, item, option=key, now=now)
             unapplied = False
             if item.status == "open":
                 from app.services.work_item_answer_consumers import UNAPPLIED_KEY, has_answer_consumer
@@ -7981,6 +8004,7 @@ async def release_satisfied_dependencies(*, limit: int = _RELEASE_BATCH, blocker
     Returns how many items were reopened.
     """
     from app.core.database import async_session
+    from app.services import ctem_execution_failure_link
 
     now = datetime.now(UTC)
     reopened = 0
@@ -7998,6 +8022,7 @@ async def release_satisfied_dependencies(*, limit: int = _RELEASE_BATCH, blocker
                     WorkItem.blocked_on_refs,
                     WorkItem.payload,
                     WorkItem.needs_human,
+                    WorkItem.blocked_reason,
                 )
                 .where(
                     WorkItem.status == "blocked",
@@ -8011,7 +8036,9 @@ async def release_satisfied_dependencies(*, limit: int = _RELEASE_BATCH, blocker
         ).all()
         if not rows:
             return 0
-        wanted = {safe_uuid(str(b)) for _id, blockers, _notes, _refs, _payload, _human in rows for b in blockers or []}
+        wanted = {
+            safe_uuid(str(b)) for _id, blockers, _notes, _refs, _payload, _human, _reason in rows for b in blockers or []
+        }
         wanted.discard(None)
         statuses: dict[str, str] = {}
         verdicts: dict[str, str | None] = {}
@@ -8047,7 +8074,7 @@ async def release_satisfied_dependencies(*, limit: int = _RELEASE_BATCH, blocker
                     )
                 ).all()
             ]
-        for item_id, blockers, notes, refs, payload, waits_for_person in rows:
+        for item_id, blockers, notes, refs, payload, waits_for_person, why in rows:
             blockers = [str(b) for b in blockers or []]
             release_on = (payload or {}).get(RELEASE_ON_KEY) if isinstance(payload, dict) else None
             note = (
@@ -8079,6 +8106,11 @@ async def release_satisfied_dependencies(*, limit: int = _RELEASE_BATCH, blocker
                     .where(WorkItem.id == item_id, WorkItem.status == "blocked", WorkItem.blocked_on.is_not(None))
                     .values(blocked_on=followers, claim_notes=_with_note(notes, wait_note), updated_at=now)
                 )
+                continue
+            if unblocked and ctem_execution_failure_link.is_parked(why):
+                # A CTEM re-run gate parked behind an injector fault that ended unanswered (#4334):
+                # its card comes back instead of an open item nobody is asked about.
+                await ctem_execution_failure_link.restore_parked(db, item_id, note=note["text"], now=now)
                 continue
             if unblocked and ((refs and not all_refs_satisfied(refs)) or waits_for_person):
                 # Its items are done (or cancelled), its pull requests or issues

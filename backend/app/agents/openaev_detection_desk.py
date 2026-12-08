@@ -124,6 +124,10 @@ EXECUTION_FAILURE_STATUSES: tuple[str, ...] = ("ERROR", "TIMEOUT")
 #: Work-item key prefix of the one execution-failure item per injector (#3987), followed by the
 #: injector id: a failure that recurs in a later simulation adds to the same item.
 EXECUTION_FAILURE_PREFIX = "openaev:detection-desk:execution-failure:"
+#: The option keys of an execution-failure card (#4334): the platform releases the CTEM re-run gate
+#: parked behind the item on either (``services/ctem_execution_failure_link.py``); accept narrows it.
+EXECUTION_FAILURE_FIXED = "fixed"
+EXECUTION_FAILURE_ACCEPT = "accept"
 
 _TARGETS = ["xtm_one", "dev"]
 
@@ -457,11 +461,16 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "coverage figure: for the injects the analyst lists in execution_failures (status ERROR or "
             "TIMEOUT), even when the simulation measured no expectation, raise at most one work item per "
             f"injector, keyed {EXECUTION_FAILURE_PREFIX} followed by the injector id (create_work_item "
-            "dedupe true, dedupe_by key), owned by you, needs_human with an ask card (fix the injector, or "
-            "accept the failure), carrying each inject name, its status and the execution trace message. "
+            "dedupe true, dedupe_by key), owned by you, needs_human with an ask card whose options are "
+            f"{EXECUTION_FAILURE_FIXED} (the injector is fixed: the case re-runs as planned) and "
+            f"{EXECUTION_FAILURE_ACCEPT} (accept the failure: the case re-runs without this injector), "
+            "carrying each inject name, its status and the execution trace message. "
             "A failure already filed (the answer says deduplicated) gets a note naming this simulation, "
             "the inject, its status and its trace, never a second item. When the simulation validates a "
-            "CTEM case, the item's payload also names it as case_id, so its card opens the case. No "
+            "CTEM case, the item's payload also names it as case_id, so its card opens the case, and "
+            "the platform links it to the case's re-run gate: the gate waits on this item, and the item's "
+            "payload names the gate id as ctem_validation_gate_id; say in its context that the case's "
+            "re-run waits on this answer. No "
             f"inject failed: no execution-failure item. {CASE_LINK_RULE} Answer with the run JSON."
         ),
     },
@@ -530,7 +539,9 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             f"A configuration item ({CONFIGURATION_PREFIX}) answered: record the decision in {STATE_KEY}; "
             "it files no re-test, the next simulation measures the control once the platform is registered. "
             f"An execution failure ({EXECUTION_FAILURE_PREFIX}) answered: record the decision in {STATE_KEY}; "
-            "it files no re-test, the next simulation shows whether the inject runs. "
+            "it files no re-test, the next simulation shows whether the inject runs; the platform has already "
+            "given the CTEM re-run gate it held (payload.ctem_validation_gate_id) its card back, narrowed on "
+            f"{EXECUTION_FAILURE_ACCEPT}. "
             f"Rejected, declined or deferred: record the decision and the reason in {STATE_KEY}. "
             "Answer with the run JSON."
         ),
