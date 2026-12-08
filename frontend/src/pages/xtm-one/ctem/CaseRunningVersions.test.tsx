@@ -73,6 +73,13 @@ describe("CaseRunningVersions (#1252)", () => {
     expect(within(sources.closest("table")!).getAllByTestId("ctem-case-running-version-row")[0].lastElementChild).toHaveAttribute("data-fill", "fill");
   });
 
+  it("cuts a long Status label to one capped line with its tooltip, so fr and es fit 1080 (UX r2 B1 on #4372)", () => {
+    draw({ productLabel: "Microsoft Windows", fixedVersion: "10.0.22631.4317", versions: WITH_FIX });
+    const label = screen.getByText("On the fixed version or later");
+    expect(label).toHaveClass("truncate");
+    expect(label).toHaveClass("max-w-[5rem]");
+  });
+
   it("says no asset is below the fix at zero, never '0 assets'", () => {
     draw({
       productLabel: "Microsoft Windows",

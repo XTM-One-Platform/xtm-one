@@ -208,13 +208,16 @@ export function CaseRunningVersions({
           {
             key: "status",
             header: "Status",
-            // A platform with no known fix reads so, never "Cannot be compared" alone (#1572).
+            // A platform with no known fix reads so, never "Cannot be compared" alone (#1572). One line, cut with its
+            // tooltip as in CaseAffectedAssets, so fr and es fit 1080 with the Platform and Manifest columns (UX r2 B1 on #4372;
+            // 5rem measured at 1080: 7rem left the table 803 / 796 px in fr and 816 / 796 in es).
             cell: (r: CtemCaseRunningVersion) =>
-              !r.status
-                ? null
-                : r.status_reason === FIX_NOT_KNOWN_FOR_PLATFORM
-                  ? t_i18n("Fix not known for this platform")
-                  : t_i18n(STATUS_LABEL[r.status]),
+              !r.status ? null : (
+                <TruncatedText
+                  text={r.status_reason === FIX_NOT_KNOWN_FOR_PLATFORM ? t_i18n("Fix not known for this platform") : t_i18n(STATUS_LABEL[r.status])}
+                  className="max-w-[5rem]"
+                />
+              ),
             sortValue: (r: CtemCaseRunningVersion) => (r.status ? STATUS_RANK[r.status] : 9),
             csv: (r: CtemCaseRunningVersion) => r.status ?? "",
             hideable: true,
