@@ -35,6 +35,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CASE_STATES, CLOSED_STATES
 from app.models.ctem_signal import TRIGGER_PATHS
+from app.services import ctem_copy_simulation as copy_sim
 from app.services import ctem_remediation_decision as _rd
 from app.services.ctem_fixed_version import fixes_of_product
 from app.services.decision_ask import MAX_EFFECT_CHARS as _MAX_EFFECT_CHARS
@@ -807,8 +808,6 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         await ctem_ticketing.person_ticket_links(db, [rendered])
         # The detection gaps from the whole history (#2393), never the newest page alone.
         rendered["detection_gaps"] = view_of.detection_gaps_of(events)
-        # The controls accepted as unmet (#4384): a later simulation's gap on them asks nobody.
-        rendered["accepted_controls"] = view_of.accepted_controls_of(events)
         from app.services import ctem_case_assets as case_assets
 
         # Each attached host's module ids, rows stored before #2448 included: asset_id is the inventory id.
@@ -2157,27 +2156,16 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         recommendation: str = "done",
         outcome: str = "",
         by: str = "",
-        missing: list[str] | None = None,
-        until: str = "",
     ) -> str:
-        """#2393: a detection gap of the desk proposed on the case its simulation validates, or its answer.
-
-        #4384: ``accept`` records the controls a person accepted as unmet on the case (a residual
-        risk); a later ``propose`` whose every missing control is accepted files no decision item.
-        """
+        """#2393: a detection gap of the desk proposed on the case its simulation validates, or its answer."""
         from app.core.database import async_session
         from app.models.ctem_case import CtemCaseEvent as CtemCaseEventRow
         from app.services import ctem_cases_store as store
         from app.services import ctem_cases_view as view_of
 
-        if action not in ("propose", "answer", "accept"):
-            return "action is propose, answer or accept."
+        if action not in ("propose", "answer"):
+            return "action is propose or answer."
         inject, asset = str(inject_id or "").strip()[:120], str(asset_id or "").strip()[:120]
-        controls, bad = _gap_controls(missing)
-        if bad:
-            return f"missing holds controls among {', '.join(view_of.GAP_CONTROLS)}; not {', '.join(bad)}."
-        if action == "accept":
-            return await _accept_controls(case_id, asset, str(technique or "").strip(), controls, evidence, by, until)
         if not inject or not asset:
             return "inject_id and asset_id name the gap (the ids of its desk item key)."
         gap_key = f"{inject}:{asset}"
@@ -2212,12 +2200,18 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                             f"Simulation {simulation_id} validates several cases: "
                             f"{', '.join(str(f) for f in found)}. Pass case_id."
                         )
+                copy_of: str | None = None
+                if wanted is None and str(simulation_id or "").strip():
+                    # #4377: a copy of a case's validation scenario belongs to that case.
+                    copy_of, owners = await copy_sim.case_ids_for_copy(db, org_id, str(simulation_id).strip())
+                    if len(owners) > 1:
+                        return (
+                            f"Simulation {simulation_id} copies scenario {copy_of}, which several cases ran: "
+                            f"{', '.join(str(c) for c, _s in owners)}. Pass the case_id it belongs to; "
+                            "nothing was written."
+                        )
+                    wanted = owners[0][0] if owners else None
                 if wanted is None:
-                    if action == "propose":
-                        # #4384: a control a case accepted as unmet on this asset is not asked again.
-                        settled = await _residual_without_case(db, org_id, asset, technique, controls)
-                        if settled is not None:
-                            return settled
                     return "No case: this simulation validates no CTEM case. File your own decision item as before."
                 shown = await _shown(db, wanted, org_id, vertical)
                 if shown is None:
@@ -2226,7 +2220,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 if refused:
                     return refused
                 case = shown[0]
-                mismatch = _simulation_mismatch(case, case_id, simulation_id)
+                if copy_of is None and str(case_id or "").strip() and str(simulation_id or "").strip():
+                    copy_of = await _copied_scenario(db, case, str(simulation_id).strip())
+                mismatch = "" if copy_of else _simulation_mismatch(case, case_id, simulation_id)
                 if mismatch:
                     return mismatch
                 now = datetime.now(UTC)
@@ -2246,24 +2242,24 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     refreshed = await _shown(db, wanted, org_id, vertical)
                     gaps = (refreshed[2] if refreshed else {}).get("detection_gaps") or []
                     return _dump({"case_id": str(case.id), "gap": next((g for g in gaps if g["key"] == gap_key), None)})
-                detail: dict[str, Any] = {
+                detail = {
                     "technique": str(technique or "").strip()[:200] or None,
                     "simulation_id": str(simulation_id or "").strip()[:120] or None,
                     "evidence": str(evidence or "").strip()[:2000] or None,
                     "rule_draft": str(rule_draft or "").strip()[:20000] or None,
                     "rule_language": str(rule_language or "").strip()[:40] or None,
                 }
-                if controls:
-                    detail["missing"] = controls
-                # #4384: every missing control accepted as unmet on this case: evidence, no decision item.
-                accepted = await _accepted_on(db, org_id, asset, technique, controls, case_id=case.id)
-                if accepted:
-                    detail["accepted"] = [a["key"] for a in accepted]
+                if copy_of:
+                    # #4377: the copy is named on the gap, never a validation result of the case.
+                    detail["copy_of_scenario"] = copy_of
+                if case.state in CLOSED_STATES:
+                    # #4377: the case decided already: the gap goes to its history, no new person card.
+                    detail["closed_case_state"] = case.state
                     db.add(
                         CtemCaseEventRow(
                             case_id=case.id,
                             actor=agent_id,
-                            kind=view_of.ACCEPTED_RESIDUAL_KIND,
+                            kind=view_of.DETECTION_GAP_KIND,
                             at=now,
                             from_value=gap_key,
                             to_value=root_cause,
@@ -2272,7 +2268,17 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         )
                     )
                     await db.commit()
-                    return _dump(_residual_answer(str(case.id), gap_key, accepted))
+                    return _dump(
+                        {
+                            "case_id": str(case.id),
+                            "gap": gap_key,
+                            "decision_item_id": None,
+                            "recorded": "detection_gap",
+                            "case_closed": case.state,
+                            "note": "The case is closed: the gap is in its history and no decision item was filed. "
+                            "File none for it.",
+                        }
+                    )
                 # #3333: the case event is written first, then the decision item, then the commit,
                 # so a decision item never exists that its case does not record.
                 event = CtemCaseEventRow(
@@ -2311,160 +2317,17 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             answer = _write_failed(exc, wanted, "the detection gap could not be recorded")
             return answer + await _withdraw_desk_gap(filed)
 
-    def _gap_controls(missing: Any) -> tuple[list[str], list[str]]:
-        """The gap's missing controls, known ones in order (#4384), and the unknown values named."""
-        from app.services import ctem_cases_view as view_of
+    async def _copied_scenario(db: AsyncSession, case: Any, simulation_id: str) -> str | None:
+        """The scenario *simulation_id* copies when *case* ran it in its validation (#4377), else ``None``."""
+        from app.services.ctem_case_delete import case_simulations
 
-        values = [missing] if isinstance(missing, str) else list(missing or [])
-        names = [str(v or "").strip().lower() for v in values if str(v or "").strip()]
-        known = [n for n in dict.fromkeys(names) if n in view_of.GAP_CONTROLS]
-        return known, [n for n in names if n not in view_of.GAP_CONTROLS]
-
-    async def _accepted_on(
-        db: AsyncSession,
-        org_id: uuid.UUID,
-        asset: str,
-        technique: str,
-        controls: list[str],
-        *,
-        case_id: uuid.UUID | None = None,
-    ) -> list[dict[str, Any]]:
-        """The active acceptances covering every missing control of the gap (#4384), empty when one is not.
-
-        The case's own acceptances and those of every other case of the organization on the same
-        asset and technique (a copy simulation recorded on a new case honours them too).
-        """
-        from app.services import ctem_cases_store as store
-        from app.services import ctem_cases_view as view_of
-
-        technique = str(technique or "").strip()
-        if not controls or not technique:
-            return []
-        keys = [view_of.accepted_control_key(asset, technique, c) for c in controls]
-        events = list(await store.accepted_control_events(db, organization_id=org_id, keys=keys))
-        if case_id is not None:
-            events += (await store.events_of(db, [case_id])).get(case_id, [])
-        return view_of.accepted_residual(events, asset, technique, controls)
-
-    def _residual_answer(case_id: str | None, gap_key: str, accepted: list[dict[str, Any]]) -> dict[str, Any]:
-        return {
-            "case_id": case_id,
-            "gap": gap_key,
-            "decision_item_id": None,
-            "recorded": "accepted_residual",
-            "accepted": [{k: a.get(k) for k in ("key", "reason", "by", "until")} for a in accepted],
-            "note": "Every missing control of this gap is accepted as unmet: file no decision item for it.",
-        }
-
-    async def _residual_without_case(
-        db: AsyncSession, org_id: uuid.UUID, asset: str, technique: str, controls: list[str]
-    ) -> str | None:
-        """The answer for a case-less gap a case accepted as unmet (#4384), ``None`` when none did.
-
-        The acceptance is recorded as evidence on the newest case that accepted it.
-        """
-        from app.models.ctem_case import CtemCaseEvent as CtemCaseEventRow
-        from app.services import ctem_cases_store as store
-        from app.services import ctem_cases_view as view_of
-
-        accepted = await _accepted_on(db, org_id, asset, technique, controls)
-        if not accepted:
+        if simulation_id in case_simulations(case):
             return None
-        keys = [a["key"] for a in accepted]
-        rows = await store.accepted_control_events(db, organization_id=org_id, keys=keys)
-        owner = rows[-1].case_id if rows else None
-        gap_key = f"{asset}:{str(technique).strip()}"
-        if owner is not None:
-            db.add(
-                CtemCaseEventRow(
-                    case_id=owner,
-                    actor=agent_id,
-                    kind=view_of.ACCEPTED_RESIDUAL_KIND,
-                    at=datetime.now(UTC),
-                    from_value=gap_key[:300],
-                    to_value=None,
-                    evidence=json.dumps({"missing": controls, "accepted": keys}, ensure_ascii=False),
-                )
-            )
-            await db.commit()
-        return _dump(_residual_answer(str(owner) if owner else None, gap_key, accepted))
-
-    async def _accept_controls(
-        case_id: str, asset: str, technique: str, controls: list[str], reason: str, by: str, until: str
-    ) -> str:
-        """Record the controls a person accepted as unmet on one asset for one technique (#4384).
-
-        Written from a person's decision only (a remediation decision whose option leaves a control
-        as residual risk, or a gap card answered ``accepted``): ``by`` names that person, ``evidence``
-        carries why. A later simulation's gap on the same controls files no decision item.
-        """
-        from app.core.database import async_session
-        from app.models.ctem_case import CtemCaseEvent as CtemCaseEventRow
-        from app.services import ctem_cases_view as view_of
-
-        if not str(case_id or "").strip() or not asset or not technique or not controls:
-            return "accept needs case_id, asset_id, technique and missing (the controls accepted as unmet)."
-        who, why = str(by or "").strip()[:200], str(reason or "").strip()[:1000]
-        if not who or not why:
-            return "accept records a person's decision: by names the person, evidence says why. Nothing was written."
-        end: datetime | None = None
-        if str(until or "").strip():
-            try:
-                end = datetime.fromisoformat(str(until).strip())
-            except ValueError:
-                return "until is an ISO-8601 date or time. Nothing was written."
-            end = end if end.tzinfo else end.replace(tzinfo=UTC)
-            if end <= datetime.now(UTC):
-                return "until must be in the future. Nothing was written."
-        wanted: uuid.UUID | None = None
-        try:
-            async with async_session() as db:
-                org_id, vertical = await _context(db)
-                if org_id is None or scope is None:
-                    return "No case: no CTEM case is readable for this run."
-                wanted = _uuid(case_id)
-                if wanted is None:
-                    wanted, why_not = await resolve_case_id(db, case_id, org_id)
-                    if wanted is None:
-                        return why_not
-                shown = await _shown(db, wanted, org_id, vertical)
-                if shown is None:
-                    return await missing_case_answer(db, case_id, wanted, org_id)
-                refused = await _view_only(db, shown[1], vertical)
-                if refused:
-                    return refused
-                case, now = shown[0], datetime.now(UTC)
-                keys = []
-                for control in controls:
-                    key = view_of.accepted_control_key(asset, technique, control)
-                    keys.append(key)
-                    db.add(
-                        CtemCaseEventRow(
-                            case_id=case.id,
-                            actor=agent_id,
-                            kind=view_of.ACCEPTED_CONTROL_KIND,
-                            at=now,
-                            from_value=key,
-                            to_value=end.isoformat() if end else None,
-                            reason=why,
-                            evidence=json.dumps(
-                                {"asset_id": asset, "technique": technique.upper(), "control": control, "by": who},
-                                ensure_ascii=False,
-                            ),
-                        )
-                    )
-                await db.commit()
-                return _dump(
-                    {
-                        "case_id": str(case.id),
-                        "recorded": "accepted_control",
-                        "accepted": keys,
-                        "until": end.isoformat() if end else None,
-                    }
-                )
-        except Exception as exc:
-            logger.warning("CTEM case accepted control failed", exc_info=True)
-            return _write_failed(exc, wanted, "the accepted control could not be recorded")
+        scenario = await copy_sim.read_scenario(db, simulation_id)
+        if not scenario:
+            return None
+        owners = await copy_sim.scenario_owners(db, scenario, organization_id=getattr(case, "organization_id", None))
+        return scenario if any(c == case.id for c, _s in owners) else None
 
     def _simulation_mismatch(case: Any, case_id: str, simulation_id: str) -> str:
         """Why *simulation_id* cannot record a gap on *case*, empty when it can (#3333).
@@ -3002,13 +2865,14 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ToolDefinition(
             name="record_ctem_case_detection_gap",
             description=(
-                "CTEM case detection gap (case_id, or validation_provider+simulation_id): propose files it "
-                "under decision_key, answer records the answer, accept the controls a person accepted unmet."
+                "Detection gap on the CTEM case a simulation validates (case_id, or validation_provider and "
+                "simulation_id). propose records it, files its decision under decision_key; "
+                "answer records the answer. No case: file your own item."
             ),
             input_schema={
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string", "enum": ["propose", "answer", "accept"]},
+                    "action": {"type": "string", "enum": ["propose", "answer"]},
                     "case_id": {"type": "string"},
                     "decision_key": {"type": "string"},
                     "validation_provider": {"type": "string"},
@@ -3024,10 +2888,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "recommendation": {"type": "string", "enum": ["done", "declined"]},
                     "outcome": {"type": "string", "description": "done, declined or deferred."},
                     "by": {"type": "string"},
-                    "missing": {"type": "array"},
-                    "until": {"type": "string"},
                 },
-                "required": ["asset_id"],
+                "required": ["inject_id", "asset_id"],
             },
             source=_SOURCE,
         ),
