@@ -345,6 +345,11 @@ def _score(evidence: dict[str, Any], keys: tuple[str, ...]) -> float | None:
     return None
 
 
+def evidence_score(evidence: Any, keys: tuple[str, ...]) -> float | None:
+    """#4362: the first number a signal's *evidence* holds under *keys*, ``None`` when none (pure)."""
+    return _score(evidence, keys) if isinstance(evidence, dict) else None
+
+
 def _kev(evidence: dict[str, Any]) -> bool:
     """Whether *evidence* flags the vulnerability in CISA KEV (a ``"true"`` string read too)."""
     for key in KEV_EVIDENCE_KEYS:
@@ -419,9 +424,18 @@ def dependency_scope(evidence: dict[str, Any]) -> str:
 def score_cve_ids(facts: SignalFacts) -> list[str]:
     """#4125: the CVEs whose scores the gate weighs: :func:`signal_cve_ids`, plus the advisory CVE a
     listener records as ``cve_id`` (Dependabot, repository advisories), which names no software."""
-    found = signal_cve_ids(facts.subject_ref, facts.subject_label, facts.evidence)
-    evidence = facts.evidence if isinstance(facts.evidence, dict) else {}
-    extra = _CVE.findall(" ".join(_evidence_list(evidence, "cve_id", "cve_ids")))
+    return case_cve_ids(facts.subject_ref, facts.subject_label, facts.evidence)
+
+
+def case_cve_ids(subject_ref: str | None, subject_label: str | None, evidence: Any) -> list[str]:
+    """:func:`signal_cve_ids` plus the advisory ``cve_id`` / ``cve_ids`` (#4125, #4362), upper case, in order.
+
+    The CVEs whose scores a signal and its case carry: a Dependabot alert's signal names its CVE as
+    ``cve_id`` only, read at each view build, so a signal stored before needs no re-ingest.
+    """
+    found = signal_cve_ids(subject_ref, subject_label, evidence)
+    listed = _evidence_list(evidence, "cve_id", "cve_ids") if isinstance(evidence, dict) else []
+    extra = _CVE.findall(" ".join(listed))
     return list(dict.fromkeys([*found, *(c.upper() for c in extra)]))
 
 
@@ -1170,6 +1184,8 @@ def signal_cve_ids(subject_ref: str | None, subject_label: str | None, evidence:
     """The CVE ids a signal names (its subject, label and evidence ``cve`` / ``cves``), upper case, in order.
 
     A label the evidence flags :data:`DISPLAY_LABEL` is a display name and is not read (#3530).
+    The advisory CVE a listener records as ``cve_id`` names no software and is not read here
+    (#4125): :func:`case_cve_ids` adds it where a score or a case fact is wanted.
     """
     listed = _evidence_list(evidence, "cve", "cves") if isinstance(evidence, dict) else []
     display = isinstance(evidence, dict) and evidence.get(DISPLAY_LABEL) is True

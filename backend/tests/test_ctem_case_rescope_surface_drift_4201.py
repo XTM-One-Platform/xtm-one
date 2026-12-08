@@ -289,16 +289,19 @@ async def test_the_per_case_form_decides_one_case(drift_world: SimpleNamespace) 
     assert out["matched"] == 1 and out["case_ids_closing"] == [str(declared[0].id)]
 
 
-async def test_a_person_held_gate_gets_the_close_proposed_never_made(drift_world: SimpleNamespace) -> None:
+async def test_a_person_held_gate_gets_a_judged_close_proposed_never_made(drift_world: SimpleNamespace) -> None:
+    # #4307's "no exposure fact" is a reading of the asset, not its source's record: still proposed (#4381).
+    judged = _drift_case(drift_world, [_asset_signal(not_surface_drift=True, asset_category="Endpoint")])
     declared, _ = _three(drift_world)
-    drift_world.gated.add(declared[0].id)
+    drift_world.gated.update({judged.id, declared[0].id})
     dry = await _run(drift_world, _Db())
-    assert dry["would_close"] == 1 and dry["would_propose_close"] == 1 and drift_world.proposed == []
-    out = await _run(drift_world, _Db(), dry_run=False)
-    assert out["closed"] == 1 and out["close_proposed"] == 1
-    assert declared[0].state == "waiting_decision" and declared[0].id not in drift_world.cancelled
-    assert [case_id for case_id, _r in drift_world.proposed] == [declared[0].id]
-    assert "declared" in drift_world.proposed[0][1]
+    assert dry["would_close"] == 2 and dry["would_propose_close"] == 1 and drift_world.proposed == []
+    assert dry["would_close_through_held_gate"] == 1
+    out = await _run(drift_world, _Db(), dry_run=False, case_ids=[judged.id])
+    assert out["closed"] == 0 and out["close_proposed"] == 1
+    assert judged.state == "waiting_decision" and judged.id not in drift_world.cancelled
+    assert [case_id for case_id, _r in drift_world.proposed] == [judged.id]
+    assert rescope.NOT_SURFACE in drift_world.proposed[0][1]
 
 
 @pytest.fixture

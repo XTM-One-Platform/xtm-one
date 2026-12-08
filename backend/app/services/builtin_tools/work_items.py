@@ -218,6 +218,14 @@ _NO_OWNER_NO_INBOX_WARNING = (
 )
 
 
+async def _answer_consumer_lines(work_item_id: str) -> list[str]:
+    """The warning line of a person's decision whose answer no automation of its owner applies (#4390)."""
+    from app.services.work_item_answer_consumers import answer_consumer_warning
+
+    warning = await answer_consumer_warning(work_item_id)
+    return [f"  - Warning: {warning}"] if warning else []
+
+
 def _owner_pickup_line(owner: str, state: str | None, not_before: str | None) -> str:
     """What happens to a new item routed to *owner*, from its pickup *state*
     (``work_item_context.PICKUP_STATES``; ``None`` when it could not be read)."""
@@ -1207,6 +1215,8 @@ def build_work_item_tools(
             lines.append(_blocked_on_line(item["blocked_on"]))
         lines.extend(_blocked_why_lines(item))
         lines.extend(f"  - Warning: {w}" for w in item.get("warnings") or ())
+        if needs_human and item.get("owner_agent_id") and not terminal:
+            lines.extend(await _answer_consumer_lines(item["id"]))
         if item.get("fleet_impact"):
             lines.append(_fleet_impact_line(item["fleet_impact"]))
         if attached:
@@ -1422,6 +1432,9 @@ def build_work_item_tools(
         )
         for warning in item.get("warnings") or ():
             msg += f"\n  - Warning: {warning}"
+        if needs_human and item.get("owner_agent_id"):
+            for line in await _answer_consumer_lines(item["id"]):
+                msg += f"\n{line}"
         # Another writer finished the item this run held: the read-back says stop (#11554).
         from app.services.work_item_preflight import finished_under_holder_text
 

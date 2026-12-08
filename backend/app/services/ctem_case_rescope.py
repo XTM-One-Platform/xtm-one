@@ -45,6 +45,13 @@ key, so a record or host that crosses
 the threshold again raises a fresh signal and opens a fresh case. The kept ``unseen`` signals
 of the inventory have their label rewritten with the current threshold.
 
+A case whose gate waits for a person (#3802, #4201) gets the close proposed, never made, unless every
+member's verdict is proven by its own source (#4381, :data:`SOURCE_EVIDENCE`): the record or host seen
+again or under the threshold, the sync restored, the sensor or agent reporting again, the host declared,
+excluded or out of scope. Such a case resolves ``not_relevant`` through the held gate, its open
+decisions cancelled with the evidence line. A verdict that rests on doubt or on an exposure judgement
+(``exposure_gone``, ``exposure_not_current``, ``not_surface_drift``) keeps the proposal.
+
 ``dry_run`` (the default) writes nothing. The caller commits, then publishes ``pending``.
 """
 
@@ -118,6 +125,24 @@ _SENSOR_GAP = "blind_spot:xtm_one:"
 _AGENT_GAP = "blind_spot:openaev-agent:"
 #: Evidence fields an OpenAEV agent gap names its asset by.
 _AGENT_ID_FIELDS: tuple[str, ...] = ("openaev_asset_id", "asset_id")
+
+#: #4381: the verdicts a fact read from the subject's own source proves (inventory record, sensor or agent
+#: record, the profile's declared and excluded hosts, the latest committed pass). A case whose every member
+#: no longer holds on one of them resolves through a gate held by a person; any other verdict proposes.
+SOURCE_EVIDENCE: frozenset[str] = frozenset(
+    {
+        SEEN_AGAIN,
+        UNDER_THRESHOLD,
+        SYNC_RESTORED,
+        SENSOR_REPORTING,
+        AGENT_REPORTING,
+        DECLARED,
+        EXCLUDED,
+        OUT_OF_SCOPE,
+    }
+)
+#: The lead of the note on a decision a source-evidence close cancelled (#4381).
+SOURCE_CLOSE_LEAD = "closed on its source's evidence (#4381)"
 
 
 @dataclass(frozen=True)
@@ -492,6 +517,11 @@ def case_outcome(validation_plan: bool, signal_verdicts: list[Verdict], other_me
     return True, Counter(v.reason for v in signal_verdicts).most_common(1)[0][0]
 
 
+def proven_by_source(signal_verdicts: list[Verdict]) -> bool:
+    """Whether every member verdict no longer holds on a fact read from its own source (pure, #4381)."""
+    return bool(signal_verdicts) and all(not v.holds and v.reason in SOURCE_EVIDENCE for v in signal_verdicts)
+
+
 def _cursor(value: str | None) -> uuid.UUID | None:
     if not value:
         return None
@@ -834,6 +864,8 @@ async def rescope(
     pending = loop.PendingEvents()
     closing: list[str] = []
     proposing: list[str] = []
+    #: #4381: the closes made through a gate held by a person, on source evidence (counted in closing too).
+    through_held: list[str] = []
     kept: list[str] = []
     by_reason: Counter[str] = Counter()
     kept_by_reason: Counter[str] = Counter()
@@ -876,9 +908,11 @@ async def rescope(
                     labels_refreshed += 1
             continue
         lines = [v.evidence for v in verdicts if v.evidence]
-        if await _gate_holds(db, case):
-            # #4201: a gate that waits for a person is never bypassed (the sweep's rule, #3802 / #4194):
-            # the close is proposed in the case history, the person decides.
+        held = await _gate_holds(db, case)
+        if held and not proven_by_source(verdicts):
+            # #4201: a gate that waits for a person is never bypassed on a judgement (the sweep's rule,
+            # #3802 / #4194): the close is proposed in the case history, the person decides. A close every
+            # member's own source proves resolves through the held gate (#4381).
             proposing.append(str(case.id))
             if not dry_run:
                 await _propose_close(
@@ -887,12 +921,16 @@ async def rescope(
             continue
         by_reason[why] += 1
         closing.append(str(case.id))
+        if held:
+            through_held.append(str(case.id))
         if dry_run:
             continue
         locked = await loop.locked_case(db, case.id)
         if locked is None or locked.state not in OPEN_STATES or locked.validation_plan:
             closing.pop()
             by_reason[why] -= 1
+            if held:
+                through_held.pop()
             continue
         evidence_text = (
             f"{lead}; threshold {stale_days} days (profile version {version_no}); decided {at.isoformat()}: "
@@ -920,10 +958,17 @@ async def rescope(
         )
         # #4300: newer evidence that no longer shows the exposure is a fix, not a re-scope.
         locked.resolution_kind = "fixed" if why == EXPOSURE_GONE else rules.NOT_RELEVANT
+        item_result = f"Cancelled: CTEM case {locked.id} closed as not relevant ({why}, #4181)."
+        if held:
+            # #4381: the person's decision is cancelled with the evidence that made it moot.
+            item_result = (
+                f"Cancelled: CTEM case {locked.id} {SOURCE_CLOSE_LEAD}: {why}, read {at.isoformat()}: "
+                + "; ".join(lines)
+            )[:1000]
         items, _ = await cancel_case_work(
             db,
             locked,
-            item_result=f"Cancelled: CTEM case {locked.id} closed as not relevant ({why}, #4181).",
+            item_result=item_result,
             timer_outcome=f"cancelled: CTEM case {locked.id} closed as not relevant ({REASON_CODE})",
             now=at,
             count_decision=True,
@@ -961,6 +1006,8 @@ async def rescope(
         # #4201: cases that no longer hold but whose gate waits for a person: the close is proposed, never made.
         "would_propose_close" if dry_run else "close_proposed": len(proposing),
         "case_ids_close_proposed": proposing[:ID_CAP],
+        # #4381: of the closes, those made through a gate held by a person on their source's evidence.
+        "would_close_through_held_gate" if dry_run else "closed_through_held_gate": len(through_held),
         "by_reason": dict(by_reason),
         "kept_open_by_reason": dict(kept_by_reason),
         "by_path": dict(by_path),
@@ -986,8 +1033,8 @@ async def daily_blind_spot_pass(
 ) -> dict[str, Any]:
     """#4216: the ``blind_spot`` re-scope at the end of the daily inventory evaluation, committed page by page.
 
-    A case whose coverage gap is gone resolves ``not_relevant`` (a gate held by a person gets the close
-    proposed); the counts of every page are summed. A failure is logged and answered, never raised into
+    A case whose coverage gap is gone resolves ``not_relevant``, through a gate held by a person too when
+    the sensor or agent record proves it (#4381); the counts of every page are summed. A failure is logged and answered, never raised into
     the evaluation that called it.
     """
     from app.services import ctem_case_loop as loop
@@ -1014,7 +1061,7 @@ async def daily_blind_spot_pass(
             pending = out.pop("pending", None)
             if pending is not None:
                 await loop.publish_pending(pending)
-            for name in ("cases_read", "closed", "kept_open", "close_proposed", "gates_cancelled"):
+            for name in ("cases_read", "closed", "kept_open", "close_proposed", "closed_through_held_gate", "gates_cancelled"):
                 totals[name] += int(out.get(name) or 0)
             by_reason.update(out.get("by_reason") or {})
             kept_by_reason.update(out.get("kept_open_by_reason") or {})
