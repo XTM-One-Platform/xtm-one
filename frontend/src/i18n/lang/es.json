@@ -19834,8 +19834,8 @@
   "AI is off on this platform.": "La IA está desactivada en esta plataforma.",
   "Ceiling not set: a cleared ceiling refuses every analysis.": "Límite no definido: un límite vacío rechaza todo análisis.",
   "Ceiling reached: this analysis would cross a daily or monthly ceiling.": "Límite alcanzado: este análisis superaría un límite diario o mensual.",
-  "No routing model is configured.": "No hay ningún modelo de enrutamiento configurado.",
-  "The routing model has no price, so its cost cannot be held under the ceiling.": "El modelo de enrutamiento no tiene precio, así que su coste no puede mantenerse bajo el límite.",
+  "No model is available for the analysis: set a routing or default model in Settings > AI and models.": "No hay ningún modelo disponible para el análisis: defina un modelo de enrutamiento o predeterminado en Configuración > IA y modelos.",
+  "The model has no price, so its cost cannot be held under the ceiling.": "El modelo no tiene precio, así que su coste no puede mantenerse bajo el límite.",
   "The model call failed. It is tried again tomorrow, or now with Analyse now.": "La llamada al modelo falló. Se reintenta mañana, o ahora con Analizar ahora.",
   "The analysis could not be started.": "No se pudo iniciar el análisis.",
   "A short explanation of each module's open findings by the routing model, within hard daily and monthly ceilings. Never counted in agentic quotas.": "Una breve explicación de los hallazgos abiertos de cada módulo por el modelo de enrutamiento, dentro de límites estrictos diarios y mensuales. Nunca cuenta en las cuotas agénticas.",
@@ -22551,7 +22551,7 @@
   "Cannot run while Platform Health for XTM One is off.": "No puede ejecutarse mientras Platform Health para XTM One esté desactivado.",
   "Cannot run: no run-as user is set below.": "No puede ejecutarse: no hay ningún usuario de ejecución definido abajo.",
   "Cannot run: AI is off on this platform.": "No puede ejecutarse: la IA está desactivada en esta plataforma.",
-  "Cannot run: no routing model is set in AI models.": "No puede ejecutarse: no hay ningún modelo de enrutamiento definido en los modelos de IA.",
+  "Cannot run: no routing or default model is set in AI models.": "No puede ejecutarse: no hay ningún modelo de enrutamiento ni predeterminado definido en los modelos de IA.",
   "Cannot run: a spend ceiling of the analysis is empty.": "No puede ejecutarse: un límite de gasto del análisis está vacío.",
   "Emails the recipients set in Alerts about health findings.": "Envía por correo los hallazgos de salud a los destinatarios definidos en Alertas.",
   "Cannot send: the platform email (SMTP) is not configured.": "No se puede enviar: el correo de la plataforma (SMTP) no está configurado.",
@@ -23740,5 +23740,8 @@
   "Assets not affected": "Activos no afectados",
   "{count, plural, =0 {No member is set apart} one {# member runs none of the affected products: not counted, not in the ticket} other {# members run none of the affected products: not counted, not in the ticket}}": "{count, plural, =0 {Ningún miembro está apartado} one {# miembro no ejecuta ninguno de los productos afectados: no contado, fuera del ticket} other {# miembros no ejecutan ninguno de los productos afectados: no contados, fuera del ticket}}",
   "Older reading: {source}, synced {date}: {versions}": "Lectura anterior: {source}, sincronizada el {date}: {versions}",
-  "Asset last seen by {source} on {date}": "Activo visto por última vez por {source} el {date}"
+  "Asset last seen by {source} on {date}": "Activo visto por última vez por {source} el {date}",
+  "{model} has no price, so its cost cannot be held under the ceiling.": "{model} no tiene precio, así que su coste no puede mantenerse bajo el límite.",
+  "Open the model settings": "Abrir la configuración de modelos",
+  "Model {model}": "Modelo {model}"
 }
