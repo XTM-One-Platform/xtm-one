@@ -353,7 +353,7 @@ export function useChangePassword() {
 
 /** Send a code to a new address (`202` whether or not the address is free). */
 export function useRequestEmailChange() {
-  return useMutation<{ status: string }, Error, { email: string; current_password: string }>({
+  return useMutation<{ status: string; expires_in_minutes: number }, Error, { email: string; current_password: string }>({
     mutationFn: (body) => api.post("/settings/email-change", body),
   });
 }

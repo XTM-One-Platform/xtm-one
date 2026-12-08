@@ -5012,6 +5012,7 @@ _EMAIL_ADDRESS = TypeAdapter(EmailStr)
 _EMAIL_CHANGE_BLOCKED: dict[str, tuple[int, str]] = {
     "identity_provider": (400, "The email of this account is managed by your identity provider"),
     "platform_admin": (400, "The platform admin account's email is set by ADMIN_EMAIL and cannot be changed"),
+    "no_password": (400, "This account has no password: ask an administrator to change your email"),
     "no_email": (503, "The platform sends no email: ask an administrator to change your email"),
 }
 
@@ -5023,7 +5024,9 @@ def email_change_blocked(user: User) -> str | None:
     the profile offers no change it would refuse. An identity provider owns the
     address of an SSO account and of one SCIM provisioned or linked
     (``models.user.provisioning_source``): its next sync writes its own address back. Platform administrator standing follows
-    ``ADMIN_EMAIL``, and the boot finds the account by it.
+    ``ADMIN_EMAIL``, and the boot finds the account by it. An account without a
+    password (one created from another platform's token) cannot prove it is
+    its holder asking.
     """
     from app.services import email as email_service
 
@@ -5031,6 +5034,8 @@ def email_change_blocked(user: User) -> str | None:
         return "identity_provider"
     if is_platform_admin(user):
         return "platform_admin"
+    if not user.hashed_password:
+        return "no_password"
     if not email_service.is_email_configured():
         return "no_email"
     return None
@@ -5114,6 +5119,7 @@ async def request_email_change(
     holder = (
         await db.execute(select(User.email).where(func.lower(User.email) == email, User.id != user.id))
     ).scalar_one_or_none()
+    ttl_minutes = token_store.EMAIL_CHANGE_TTL_SECONDS // 60
     if holder is not None or _email_change_target_refused(user, email, domain_list):
         await token_store.drop_email_change(user.id)
         if holder is not None:
@@ -5127,11 +5133,11 @@ async def request_email_change(
             )
     else:
         code = await token_store.create_email_change(user_id=user.id, email=email, from_email=user.email)
-        html, text = email_service.email_change_code_email(code, token_store.EMAIL_CHANGE_TTL_SECONDS // 60)
+        html, text = email_service.email_change_code_email(code, ttl_minutes)
         background.add_task(
             email_service.send_email, to=email, subject="Your email change code", html=html, text=text
         )
-    return {"status": "pending"}
+    return {"status": "pending", "expires_in_minutes": ttl_minutes}
 
 
 @router.post("/email-change/confirm")

@@ -7,7 +7,7 @@
  * new one is proven before it is written: the person gives it with their
  * current password, then types the code sent to it. When the platform would
  * refuse the change (an address the identity provider owns, the ADMIN_EMAIL
- * account, no mail server), the row is read-only and says why.
+ * account, an account without a password, no mail server), the row is read-only and says why.
  */
 
 import { useState } from "react";
@@ -38,6 +38,7 @@ export function EmailRow({ email, blocked, impersonated }: {
   const [currentPassword, setCurrentPassword] = useState("");
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
+  const [codeMinutes, setCodeMinutes] = useState(0);
 
   const reset = () => {
     setStep("idle");
@@ -52,7 +53,8 @@ export function EmailRow({ email, blocked, impersonated }: {
     requestChange.mutate(
       { email: newEmail.trim(), current_password: currentPassword },
       {
-        onSuccess: () => {
+        onSuccess: (data) => {
+          setCodeMinutes(data.expires_in_minutes);
           setCurrentPassword("");
           setCode("");
           setStep("code");
@@ -80,6 +82,7 @@ export function EmailRow({ email, blocked, impersonated }: {
   const blockedReason: Record<EmailChangeBlocked, string> = {
     identity_provider: t_i18n("Your identity provider manages your email: change it there."),
     platform_admin: t_i18n("This account's email is set by ADMIN_EMAIL: it cannot be changed here."),
+    no_password: t_i18n("This account has no password: ask an administrator to change your email."),
     no_email: t_i18n("The platform sends no email: ask an administrator to change your email."),
   };
 
@@ -126,7 +129,7 @@ export function EmailRow({ email, blocked, impersonated }: {
       {step === "code" && (
         <div className="mt-3 space-y-3 max-w-sm pl-7">
           <p className="content-compact text-default-secondary">
-            {t_i18n("If {email} can be used, a 6-digit code was sent to it. It works once, within 10 minutes.", { email: newEmail.trim() })}
+            {t_i18n("If {email} can be used, a 6-digit code was sent to it. It works once, within {minutes} minutes.", { email: newEmail.trim(), minutes: codeMinutes })}
           </p>
           <div className="space-y-1">
             <Label id="profile-email-code-label" htmlFor="profile-email-code">{t_i18n("Code")}</Label>

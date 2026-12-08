@@ -61,7 +61,7 @@ export interface MfaState {
 }
 
 /** Why a person cannot change their own email (`email_change_blocked` on `/auth/me`). */
-export type EmailChangeBlocked = "identity_provider" | "platform_admin" | "no_email";
+export type EmailChangeBlocked = "identity_provider" | "platform_admin" | "no_password" | "no_email";
 
 export interface User {
   id: string;

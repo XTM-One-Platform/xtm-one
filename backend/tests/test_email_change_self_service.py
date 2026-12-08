@@ -262,7 +262,7 @@ class TestARequestIsRefused:
         assert not any(k.startswith("emailchange:") for k in env.redis.store)
 
     async def test_for_an_account_without_a_password(self, env):
-        await _refused(_ask(_user(hashed_password=None), "jane.doe@corp.com"), 401)
+        await _refused(_ask(_user(hashed_password=None), "jane.doe@corp.com"), 400)
 
 
 class TestAFreeAddressGetsACode:
@@ -271,7 +271,7 @@ class TestAFreeAddressGetsACode:
 
         answer = await _ask(user, " Jane.Doe@Corp.com ")
 
-        assert answer == {"status": "pending"}
+        assert answer == {"status": "pending", "expires_in_minutes": 10}
         (code_mail,) = env.mail
         assert code_mail["to"] == "jane.doe@corp.com"
         assert user.email == "jane@corp.com", "nothing changes before the code"
@@ -352,7 +352,7 @@ class TestATakenAddressGetsNoCode:
 
         answer = await _ask(user, "Boss@Corp.com", holder="boss@corp.com")
 
-        assert answer == {"status": "pending"}
+        assert answer == {"status": "pending", "expires_in_minutes": 10}
         (notice,) = env.mail
         assert notice["to"] == "boss@corp.com"
         assert not re.search(r"\b\d{6}\b", notice["text"]), "no code"
@@ -378,7 +378,7 @@ class TestATakenAddressGetsNoCode:
 
         answer = await _ask(user, "Robot@Corp.com")
 
-        assert answer == {"status": "pending"}
+        assert answer == {"status": "pending", "expires_in_minutes": 10}
         assert len(env.mail) == 1, "no code, no notice"
         assert not any(k.startswith("emailchange:") for k in env.redis.store), "the pending change is dropped"
 
@@ -395,7 +395,7 @@ class TestATakenAddressGetsNoCode:
 
         answer = await _ask(_user(), "Admin@Corp.com")
 
-        assert answer == {"status": "pending"}
+        assert answer == {"status": "pending", "expires_in_minutes": 10}
         assert not env.mail
         assert not any(k.startswith("emailchange:") for k in env.redis.store)
 
@@ -517,6 +517,7 @@ class TestTheProfileIsTold:
             ({}, None),
             ({"sso_provider": "oidc"}, "identity_provider"),
             ({"scim_external_id": "idp-42"}, "identity_provider"),
+            ({"hashed_password": None}, "no_password"),
         ],
     )
     def test_the_reason_follows_the_account(self, env, extra, blocked):

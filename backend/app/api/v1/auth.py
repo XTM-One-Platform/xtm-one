@@ -250,7 +250,7 @@ class UserResponse(BaseModel):
     role: str
     sso_provider: str | None = None
     # Why the person cannot change their own email (`identity_provider`,
-    # `platform_admin`, `no_email`), or null when they can
+    # `platform_admin`, `no_password`, `no_email`), or null when they can
     # (`settings.email_change_blocked`).
     email_change_blocked: str | None = None
     default_agent_id: str | None = None
