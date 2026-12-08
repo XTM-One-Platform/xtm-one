@@ -42,7 +42,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import and_, case, delete, distinct, func, or_, select, tuple_
+from sqlalchemy import and_, case, delete, distinct, func, or_, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.organization_asset import (
@@ -486,6 +486,10 @@ async def has_certificate_publisher_record(db: AsyncSession, organization_id: uu
     return record.first() is not None
 
 
+#: Installation links written per bulk UPDATE statement by :func:`sync_software` (#4191 S4).
+LINK_CHUNK = 2000
+
+
 async def sync_software(
     db: AsyncSession,
     organization_id: uuid.UUID,
@@ -508,15 +512,27 @@ async def sync_software(
     Runs after a rebuild wrote the installations (the caller commits). Answers
     counts: ``software``, ``versions``, ``dependencies`` written and ``removed``.
     """
+    # Plain rows, never ORM objects (#4191 S4): one object per installation, then one dirty attribute each,
+    # held the event loop through the flush hooks (~0.8 s on 24,000 installations). Links are written below
+    # with one bulk UPDATE of the rows that change.
     installs = (
-        (
-            await db.execute(
-                select(OrganizationAssetSoftware).where(OrganizationAssetSoftware.organization_id == organization_id)
-            )
+        await db.execute(
+            select(
+                OrganizationAssetSoftware.id,
+                OrganizationAssetSoftware.vendor,
+                OrganizationAssetSoftware.product,
+                OrganizationAssetSoftware.vendor_key,
+                OrganizationAssetSoftware.product_key,
+                OrganizationAssetSoftware.version,
+                OrganizationAssetSoftware.cpe,
+                OrganizationAssetSoftware.purl,
+                OrganizationAssetSoftware.sources,
+                OrganizationAssetSoftware.first_seen_at,
+                OrganizationAssetSoftware.last_seen_at,
+                OrganizationAssetSoftware.software_version_id,
+            ).where(OrganizationAssetSoftware.organization_id == organization_id)
         )
-        .scalars()
-        .all()
-    )
+    ).all()
     records = list(
         (await db.execute(select(OrganizationSoftware).where(OrganizationSoftware.organization_id == organization_id)))
         .scalars()
@@ -644,10 +660,16 @@ async def sync_software(
             await db.delete(ver)
             removed += 1
     await db.flush()
+    links: list[dict[str, Any]] = []
     for inst in installs:
         version = inst.version or identity.UNKNOWN_VERSION
         raw = (inst.vendor_key, inst.product_key, purl_ecosystem(inst.purl))
-        inst.software_version_id = by_version_key.get((*alias.get(raw, raw), version))
+        linked = by_version_key.get((*alias.get(raw, raw), version))
+        if linked != inst.software_version_id:
+            links.append({"id": inst.id, "software_version_id": linked})
+    for start in range(0, len(links), LINK_CHUNK):
+        # ORM bulk UPDATE by primary key: one executemany, no object loaded, no flush hook per row.
+        await db.execute(update(OrganizationAssetSoftware), links[start : start + LINK_CHUNK])
     # The edges are rebuilt whole with the installations: an SBOM removed takes its edges with it.
     await db.execute(
         delete(OrganizationSoftwareDependency).where(OrganizationSoftwareDependency.organization_id == organization_id)
