@@ -317,6 +317,29 @@ def test_a_plain_400_and_a_429_out_of_quota_keep_their_causes():
         FailureCause.PROVIDER_RATE_LIMITED
     )
 
+
+@pytest.mark.parametrize(
+    ("status", "message"),
+    [
+        (400, "Invalid schema for function 'get_billing_info': 'type' is required"),
+        (404, "The model `billing-assistant-v2` does not exist"),
+        (422, "tools.0.name: 'billing_lookup' is not a valid tool name"),
+    ],
+)
+def test_a_4xx_echoing_a_billing_name_stays_a_rejected_request(status, message):
+    """A provider echoes the request's names back: ``billing`` in a function or
+    model name is not the account running dry."""
+    result = classify_run_failure(_StatusError(status, message))
+    assert result.cause is FailureCause.MODEL_REJECTED_REQUEST
+    assert result.determination is FailureDetermination.STRUCTURAL
+
+
+def test_a_status_less_rejected_request_naming_billing_stays_a_rejected_request():
+    """Through the message ladder: the same rule without a status."""
+    message = "invalid_request_error: Invalid schema for function 'get_billing_info'"
+    assert classify_run_failure(Exception(message)).cause is FailureCause.MODEL_REJECTED_REQUEST
+
+
 @pytest.mark.parametrize(
     ("message", "expected"),
     [

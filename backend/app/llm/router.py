@@ -103,7 +103,7 @@ from app.llm.tei_embedding_provider import TEIEmbeddingProvider
 from app.llm.vertex_ai_provider import VertexAIProvider
 from app.llm.xai_provider import XAIProvider
 from app.models.llm_config import LLMProviderConfig
-from app.services.failure_causes import exception_status_code
+from app.services.failure_causes import ACCOUNT_EXHAUSTED_KEYWORDS, exception_status_code
 from app.services.vault import get_resolver, reveal_field, stored_reference_providers
 from app.tools.base import tool_retention_key
 
@@ -844,17 +844,6 @@ _PROVIDER_UNAVAILABLE_KEYWORDS: tuple[str, ...] = (
     "not configured",
 )
 
-#: Wordings of a provider refusing because the account behind the credential
-#: has run dry: persistent and self-inflicted, every call fails the same way
-#: until someone tops it up. Whatever status carries it (a 402, a 429, or a
-#: 400 ``invalid_request_error``), it is the account's state, not the request's;
-#: ``failure_causes`` reads the same list.
-ACCOUNT_EXHAUSTED_KEYWORDS: tuple[str, ...] = (
-    "insufficient_quota",
-    "credit balance",
-    "billing",
-)
-
 # Substrings that mean "the provider IS reachable and did answer — it just
 # refused THIS traffic or THIS account". Checked first, so none of them can
 # reach the unbounded path: a rate limit tracks how much the caller is asking
@@ -881,7 +870,12 @@ _PROVIDER_REFUSED_KEYWORDS: tuple[str, ...] = (
     "permission_denied",
     "status code: 401",
     "error code: 401",
+    # The account behind the credential has run dry. Persistent and
+    # self-inflicted: every run fails the same way until someone tops it up.
     *ACCOUNT_EXHAUSTED_KEYWORDS,
+    # Only where the status already says the account refused: in a 4xx's
+    # message it may be a name the provider echoes back (``get_billing_info``).
+    "billing",
 )
 
 

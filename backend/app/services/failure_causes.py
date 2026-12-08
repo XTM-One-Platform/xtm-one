@@ -688,6 +688,18 @@ def _classify_request_too_large(exc: BaseException) -> FailureClassification | N
     return None
 
 
+#: Wordings of a provider refusing because the account behind the credential
+#: has run dry, whatever status carries them (a 402, a 429, or a 400
+#: ``invalid_request_error``): the account's state, not the request's. Each is
+#: a phrase or an error code, never a word a provider may echo back from the
+#: request (a function or model name): read on any 400, 404 or 422 here, and
+#: in the router's refused keywords.
+ACCOUNT_EXHAUSTED_KEYWORDS: tuple[str, ...] = (
+    "insufficient_quota",
+    "credit balance",
+)
+
+
 def _names_an_exhausted_account(exc: BaseException) -> bool:
     """The refusal's message says the provider account has run dry.
 
@@ -695,8 +707,6 @@ def _names_an_exhausted_account(exc: BaseException) -> bool:
     balance is too low"): read as the request's fault, it would score the
     agent 0 for the platform's account state.
     """
-    from app.llm.router import ACCOUNT_EXHAUSTED_KEYWORDS
-
     message = str(exc).lower()
     return any(keyword in message for keyword in ACCOUNT_EXHAUSTED_KEYWORDS)
 
