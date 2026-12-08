@@ -20,7 +20,7 @@ from app.services import ctem_cases as rules
 from app.services import ctem_cases_source as source
 from app.services import ctem_cases_view as view_of
 from app.services import ctem_signal_listeners as listeners
-from app.services.ctem_scope_gate import signal_cve_ids
+from app.services.ctem_scope_gate import case_cve_ids, signal_cve_ids
 
 NOW = datetime.now(UTC)
 
@@ -61,7 +61,7 @@ def _member(external_id: str, evidence: dict[str, Any]) -> tuple[rules.SourceIss
         first_seen_at=NOW,
         **source.signal_own_facts(evidence),
     )
-    return issue, signal_cve_ids("tar", "CVE-X: tar in xtm-one", evidence)
+    return issue, case_cve_ids("tar", "CVE-X: tar in xtm-one", evidence)
 
 
 def _summary(issues: list[rules.SourceIssue], state: str = "new") -> dict[str, Any]:
@@ -117,8 +117,10 @@ def test_an_unscored_advisory_keeps_no_cvss() -> None:
 def test_a_signal_stored_before_the_fix_names_its_cve() -> None:
     """Evidence ``cve_id`` only, the display label flagged: the CVE is read at the next view."""
     stored = {"cve_id": "cve-2026-0002", "display_label": True, "severity": "medium"}
-    assert signal_cve_ids("tar", "CVE-2026-0002: tar in xtm-one", stored) == ["CVE-2026-0002"]
-    assert signal_cve_ids("tar", None, {"cve_ids": ["CVE-2026-0003", "CVE-2026-0004"]}) == [
+    assert case_cve_ids("tar", "CVE-2026-0002: tar in xtm-one", stored) == ["CVE-2026-0002"]
+    # #4125: the gate's software CVEs stay off the advisory cve_id; the case reads it.
+    assert signal_cve_ids("tar", "CVE-2026-0002: tar in xtm-one", stored) == []
+    assert case_cve_ids("tar", None, {"cve_ids": ["CVE-2026-0003", "CVE-2026-0004"]}) == [
         "CVE-2026-0003",
         "CVE-2026-0004",
     ]

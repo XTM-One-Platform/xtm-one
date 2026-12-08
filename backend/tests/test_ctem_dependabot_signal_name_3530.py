@@ -79,7 +79,7 @@ def test_a_dependabot_signal_keeps_its_package_reference_and_reads_distinctly() 
 def test_the_gate_reads_no_cve_out_of_the_display_label() -> None:
     """The scope gate's CVE inputs are those of the package-named signal (Aikido review on #3531).
 
-    The CVE comes from the evidence ``cve_id`` (#4362), never from the display label.
+    The advisory CVE in ``cve_id`` names no software (#4125); the case reads it (#4362), never the label.
     """
     signal = _signal(_alert(cve_id="CVE-2026-1234", ghsa_id="GHSA-x"))
     assert signal["evidence"][listeners.DISPLAY_LABEL] is True
@@ -88,9 +88,10 @@ def test_the_gate_reads_no_cve_out_of_the_display_label() -> None:
     before = ctem_scope_gate.signal_cve_ids(
         signal["ref"], signal["ref"], {k: v for k, v in signal["evidence"].items() if k != listeners.DISPLAY_LABEL}
     )
-    assert named == before == ["CVE-2026-1234"]
+    assert named == before == []
+    assert ctem_scope_gate.case_cve_ids(signal["ref"], signal["label"], signal["evidence"]) == ["CVE-2026-1234"]
     no_cve = _signal(_alert(ghsa_id="GHSA-x"))
-    assert ctem_scope_gate.signal_cve_ids(no_cve["ref"], "CVE-2026-9999: tar", no_cve["evidence"]) == []
+    assert ctem_scope_gate.case_cve_ids(no_cve["ref"], "CVE-2026-9999: tar", no_cve["evidence"]) == []
 
 
 def test_a_label_without_the_flag_is_still_read() -> None:

@@ -1991,18 +1991,19 @@ async def _signal_members(
         decision_unmatched_assets,
         decision_unmatched_assets_more,
     )
-    from app.services.ctem_scope_gate import signal_cve_ids
+    from app.services.ctem_scope_gate import case_cve_ids
 
     # #2396: each primary asset the gate decision reached, with its link basis (proven or inferred).
     reached = {s.id: decision_primary_assets(s.decision or {}) for s in rows}
     # #2635: the inventory assets the gate matched, read from the decision at each view build, so the
     # cases opened before this change count them too (no backfill, no purge).
     matched = {s.id: decision_assets(s.decision or {}) for s in rows}
-    # The CVE ids each signal names: enriched from OpenCTI like an OpenCTI issue (#2041).
+    # The CVE ids each signal names, its advisory cve_id included (#4362): enriched from OpenCTI like
+    # an OpenCTI issue (#2041).
     cves = {
         f"signal:{s.id}": found
         for s in rows
-        if (found := signal_cve_ids(s.subject_ref, s.subject_label, s.evidence or {}))
+        if (found := case_cve_ids(s.subject_ref, s.subject_label, s.evidence or {}))
     }
     issues = [
         rules.SourceIssue(
