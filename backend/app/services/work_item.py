@@ -5604,38 +5604,39 @@ async def answer_work_item(
                 for fanned_id in fanned:
                     await publish_transition(fanned_id, previous_status="blocked", note=note, answered=True)
                 return await _read_back(work_item_id, user_id=user_id, writer=writer)
-        previous_status = item.status
-        # A group answered whole is done, even when each case went back to its own card (#2801).
-        item.status = "done" if fanned or group_answer else "open"
-        if fanned or group_answer:
-            item.completed_at = now
-            item.result = f"Answered for {len(fanned)} grouped case(s): {said}"
-        item.claimed_by_agent_id = None
-        item.claimed_by_run_id = None
-        item.claimed_at = None
-        item.blocked_on = None
-        item.blocked_on_refs = None
-        item.blocked_reason = None
-        item.needs_human = None
-        item.ask = None
-        item.last_activity_at = now
-        unapplied = False
-        if item.status == "open":
-            from app.services.work_item_answer_consumers import UNAPPLIED_KEY, has_answer_consumer
-
-            # Nothing enabled to apply it (#3127): recorded, flagged, replayed when one is enabled.
-            unapplied = not await has_answer_consumer(db, item, previous_status=previous_status)
-            if unapplied:
-                item.payload = {**payload, "answer": {**answer, UNAPPLIED_KEY: True}}
-                warn = stamped_note(UNAPPLIED_ANSWER_NOTE, now)
-                # The ANSWERED note stays the first line (#2891 reads it there); the warning follows it.
-                rest = item.description[len(note) :]
-                item.description = f"{note}\n\n{warn}{rest}"
         from app.models.decision_hooks import answer_actor
 
-        # The decisions row (#842, S2) records who answered by id, not by name.
+        # The decisions row (#842, S2) records who answered by id, not by name: set before
+        # needs_human clears, since a query below autoflushes and may close the row (#4179).
         token = answer_actor.set(uid)
         try:
+            previous_status = item.status
+            # A group answered whole is done, even when each case went back to its own card (#2801).
+            item.status = "done" if fanned or group_answer else "open"
+            if fanned or group_answer:
+                item.completed_at = now
+                item.result = f"Answered for {len(fanned)} grouped case(s): {said}"
+            item.claimed_by_agent_id = None
+            item.claimed_by_run_id = None
+            item.claimed_at = None
+            item.blocked_on = None
+            item.blocked_on_refs = None
+            item.blocked_reason = None
+            item.needs_human = None
+            item.ask = None
+            item.last_activity_at = now
+            unapplied = False
+            if item.status == "open":
+                from app.services.work_item_answer_consumers import UNAPPLIED_KEY, has_answer_consumer
+
+                # Nothing enabled to apply it (#3127): recorded, flagged, replayed when one is enabled.
+                unapplied = not await has_answer_consumer(db, item, previous_status=previous_status)
+                if unapplied:
+                    item.payload = {**payload, "answer": {**answer, UNAPPLIED_KEY: True}}
+                    warn = stamped_note(UNAPPLIED_ANSWER_NOTE, now)
+                    # The ANSWERED note stays the first line (#2891 reads it there); the warning follows it.
+                    rest = item.description[len(note) :]
+                    item.description = f"{note}\n\n{warn}{rest}"
             await db.commit()
         finally:
             answer_actor.reset(token)
