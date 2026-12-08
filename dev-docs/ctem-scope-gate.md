@@ -311,6 +311,16 @@ So a critical asset seen by one lens is P2, by two lenses P1; a high asset
 proven by a test is P1. The SLA is `sla_hours` of the policy for that
 severity; the case step sets the case's due date from it.
 
+#4243, no exposure recorded: a `surface_drift` or `new_exposure` signal whose
+evidence records `ports` as an empty list and names no port (`port`,
+`new_port`), no service (`services`) and no CVE (a `new_host` drift answering
+on nothing) is capped at P3, whatever the scope criticality and its basis (a
+primary asset reached by an inferred rule link included). The record keeps the
+severity the table gave in `severity_uncapped` and names the cap in
+`severity_capped_by` (`no_exposure_recorded`). Evidence that does not record
+ports at all (a manual signal) is not read as no exposure; a host answering on
+a port, or a new port finding, follows the table.
+
 ## 5. Policy fields (prioritization policy of the profile)
 
 | Field | Default | Meaning |
@@ -340,6 +350,8 @@ Stored as `decision` on the signal (version 1), with the state:
   "scope": {"criticality", "sources": [{"from", "name", "criticality"}], "threshold", "require_risk_scenario", "opencrq": {"connected", "note"}, "risk_scenarios": [{"id", "name"}]},
   "policy_checks": [{"rule", "value", "threshold", "passed"}],
   "severity": "P1 | P2 | P3 | null",
+  "severity_capped_by": "no_exposure_recorded (#4243, only when capped)",
+  "severity_uncapped": "P1 | P2 (#4243, only when capped)",
   "sla_hours": 24,
   "outcome": "case | watchlist | to_validate | discarded",
   "state": "confirmed | watchlist | to_validate | discarded",

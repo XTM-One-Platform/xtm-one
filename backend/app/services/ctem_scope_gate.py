@@ -1307,6 +1307,31 @@ def severity_of(criticality: str, confidence: str) -> str:
     return "P1" if points >= 5 else "P2" if points == 4 else "P3"
 
 
+#: #4243: the attack surface paths whose signal is a host or a port seen from outside.
+SURFACE_PATHS: frozenset[str] = frozenset({"surface_drift", "new_exposure"})
+#: #4243: the severity a surface signal recording no exposure is capped at (``P1`` < ``P2`` < ``P3`` as
+#: strings, so a severity below it is a more urgent one), and the name of the cap.
+NO_EXPOSURE_SEVERITY = "P3"
+NO_EXPOSURE_CAP = "no_exposure_recorded"
+
+
+def records_no_exposure(facts: SignalFacts) -> bool:
+    """#4243: a surface signal whose evidence records its ports and lists none (pure).
+
+    True only on a :data:`SURFACE_PATHS` signal whose evidence carries ``ports`` as an empty list and
+    names no port (``port``, ``new_port``), no service and no CVE: a ``new_host`` drift answering on
+    nothing. Evidence that does not record ports at all (a manual signal) is not read as no exposure.
+    """
+    if facts.trigger_path not in SURFACE_PATHS or not isinstance(facts.evidence, dict):
+        return False
+    ports = facts.evidence.get("ports")
+    if not isinstance(ports, list) or any(str(p or "").strip() for p in ports):
+        return False
+    if _evidence_list(facts.evidence, "port", "new_port", "services"):
+        return False
+    return not _cve_ids(facts)
+
+
 def decide(
     profile: OrganizationProfile,
     facts: SignalFacts,
@@ -1698,6 +1723,12 @@ def decide(
             params={"criticality": criticality, "threshold": threshold},
         )
     severity = severity_of(criticality, confidence)
+    if records_no_exposure(facts) and severity < NO_EXPOSURE_SEVERITY:
+        # #4243: a host answering on no port, service or CVE exposes nothing yet: never P1 or P2 on the
+        # criticality of a primary asset alone (an inferred rule link in the case seen), the cap named.
+        record["severity_uncapped"] = severity
+        record["severity_capped_by"] = NO_EXPOSURE_CAP
+        severity = NO_EXPOSURE_SEVERITY
     record["severity"] = severity
     record["sla_hours"] = getattr(policy.sla_hours, severity.lower())
     return done(
