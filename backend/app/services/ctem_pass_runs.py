@@ -17,8 +17,14 @@ Each pass named in :data:`PASS_NAMES` now goes through :func:`track`:
 
 :func:`read` answers a ``running`` record whose heartbeat expired as ``interrupted``: its
 process ended before the pass did (a restart, a lost pod), and what it did is rolled back
-to its last committed batch. Records live in Redis for 30 days; without Redis nothing is
-kept and the reads answer ``None``.
+to its last committed batch. The latest record lives in Redis for 30 days; without Redis
+nothing is kept and the reads answer ``None``.
+
+The latest record is overwritten by each run, so each finished run is also appended to a
+bounded history (#4236): a sorted set per pass scored by ``started_at``, trimmed to the
+last :data:`HISTORY_MAX` runs and to :data:`KEEP_SECONDS`. A run cut by a restart has no
+end: it enters the history as ``interrupted`` when the next run of the same pass starts.
+:func:`history` reads a window of it, newest first.
 """
 
 from __future__ import annotations
@@ -52,8 +58,22 @@ INTERRUPTED_NOTE = "cut by a restart: its process ended mid-pass, rolled back to
 
 _KEY = "ctem:pass-run:{name}"
 _ALIVE_KEY = "ctem:pass-run:{name}:alive"
+_HISTORY_KEY = "ctem:pass-run:{name}:history"
 #: How long a record is kept (the outcomes' own window).
 KEEP_SECONDS = 30 * 24 * 3600
+#: How many finished runs the history of one pass keeps.
+HISTORY_MAX = 500
+#: The fields of a run the history answers (the settings stay on the latest record).
+HISTORY_FIELDS: tuple[str, ...] = (
+    "started_at",
+    "finished_at",
+    "duration_s",
+    "state",
+    "trigger",
+    "error",
+    "note",
+    "outcome",
+)
 #: The heartbeat's lifetime; refreshed every third of it while the pass runs.
 HEARTBEAT_SECONDS = 60
 
@@ -85,6 +105,31 @@ async def _write(name: str, record: dict[str, Any]) -> None:
         await (await _redis()).set(_KEY.format(name=name), json.dumps(record, default=str), ex=KEEP_SECONDS)
     except Exception:  # no Redis: the read says the pass has no run kept
         logger.debug("CTEM pass run of %s not kept: Redis unavailable", name)
+
+
+def _epoch(value: Any) -> float | None:
+    try:
+        moment = datetime.fromisoformat(str(value))
+    except (TypeError, ValueError):
+        return None
+    return (moment if moment.tzinfo else moment.replace(tzinfo=UTC)).timestamp()
+
+
+async def _append_history(name: str, record: dict[str, Any]) -> None:
+    """Add the finished *record* to pass *name*'s history, trimmed by count and age."""
+    score = _epoch(record.get("started_at"))
+    if score is None:
+        return
+    key = _HISTORY_KEY.format(name=name)
+    entry = {field: record[field] for field in HISTORY_FIELDS if record.get(field) is not None}
+    try:
+        client = await _redis()
+        await client.zadd(key, {json.dumps(entry, default=str, sort_keys=True): score})
+        await client.zremrangebyscore(key, "-inf", time.time() - KEEP_SECONDS)
+        await client.zremrangebyrank(key, 0, -(HISTORY_MAX + 1))
+        await client.expire(key, KEEP_SECONDS)
+    except Exception:  # no Redis: the history says the pass has no run kept
+        logger.debug("CTEM pass run history of %s not kept: Redis unavailable", name)
 
 
 async def _beat(name: str, started_at: str) -> None:
@@ -126,6 +171,9 @@ async def track[T](name: str, settings: dict[str, Any], work: Awaitable[T]) -> T
     An exception (a cancellation past the pass budget included) is kept as ``failed`` and raised again.
     """
     started = time.monotonic()
+    previous = await read(name)
+    if previous is not None and previous.get("state") == INTERRUPTED:
+        await _append_history(name, previous)
     record: dict[str, Any] = {
         "pass": name,
         "state": RUNNING,
@@ -146,6 +194,7 @@ async def track[T](name: str, settings: dict[str, Any], work: Awaitable[T]) -> T
             **fields,
         )
         await _write(name, record)
+        await _append_history(name, record)
         await _stop_beat(name)
 
     try:
@@ -178,6 +227,35 @@ async def read(name: str) -> dict[str, Any] | None:
 async def read_all() -> dict[str, dict[str, Any] | None]:
     """The last run of every pass of :data:`PASS_NAMES`."""
     return {name: await read(name) for name in PASS_NAMES}
+
+
+async def history(
+    name: str,
+    since: datetime | None = None,
+    until: datetime | None = None,
+    limit: int = 50,
+) -> tuple[list[dict[str, Any]], bool]:
+    """Pass *name*'s finished runs started in [*since*, *until*], newest first, at most *limit*.
+
+    Answers the runs and whether the window holds more than *limit*; ``([], False)`` without Redis.
+    """
+    floor = time.time() - KEEP_SECONDS
+    low = max(floor, since.timestamp()) if since else floor
+    high: float | str = until.timestamp() if until else "+inf"
+    limit = max(1, int(limit))
+    try:
+        raw = await (await _redis()).zrevrangebyscore(_HISTORY_KEY.format(name=name), high, low, start=0, num=limit + 1)
+    except Exception:
+        return [], False
+    runs: list[dict[str, Any]] = []
+    for item in raw or ():
+        try:
+            run = json.loads(item)
+        except (TypeError, ValueError):
+            continue
+        if isinstance(run, dict):
+            runs.append(run)
+    return runs[:limit], len(runs) > limit
 
 
 # ── the settings each pass runs with ────────────────────────────────────
