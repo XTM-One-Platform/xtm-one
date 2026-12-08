@@ -162,12 +162,13 @@ export function CaseRunningVersions({
             key: "manifest",
             header: "Manifest",
             // One line, cut with an ellipsis and named whole in the tooltip, "+N" for the other manifests,
-            // so a long path never pushes Status and Sources off a 1080 screen (UX r1 B3 on #4372).
+            // so a long path never pushes Status and Sources off a 1080 screen (UX r1 B3 on #4372; 6rem measured
+            // in en/fr/es/ja at 1080: 16rem left the table 844 / 796 px in en, 10rem 848 / 796 in es).
             cell: (r: CtemCaseRunningVersion) => {
               const all = manifestsOf(r);
               if (all.length === 0) return null;
               return (
-                <span className="flex max-w-[16rem] items-center gap-1" data-testid="ctem-case-version-manifest">
+                <span className="flex max-w-[6rem] items-center gap-1" data-testid="ctem-case-version-manifest">
                   <TruncatedText text={all[0]} className="font-mono text-xs" tip={all.length > 1 ? all.slice(1).join("; ") : undefined} />
                   {all.length > 1 && <span className="shrink-0 whitespace-nowrap text-xs text-default-secondary">{`+${formatCount(intl.locale, all.length - 1)}`}</span>}
                 </span>
