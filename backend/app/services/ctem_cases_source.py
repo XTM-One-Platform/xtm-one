@@ -1348,7 +1348,19 @@ async def read_open_issues(
     out = SourceRead()
     if normalize_vertical(vertical) != VERTICAL_CYBER:
         return out
+    # Where the products step of a view build spends its time (#4152): the OpenCTI read logs its
+    # own phases, the stack, the credentials and the closed-member lookups were unmeasured.
+    phases: dict[str, float] = {}
+    started = time.perf_counter()
+
+    def lap(name: str) -> None:
+        nonlocal started
+        now_at = time.perf_counter()
+        phases[name] = (now_at - started) * 1000
+        started = now_at
+
     stack = await _matcher_stack(db)
+    lap("stack")
     out.no_stack = not stack
     creds: dict[str, tuple[str, dict[str, str]] | None] = {}
     try:
@@ -1379,7 +1391,9 @@ async def read_open_issues(
                 user_id, "openaev", lambda client: _read_openaev(client, aev_url, aev_headers, now)
             )
         await release_before_network(db)
+        lap("creds")
         answers = dict(zip(reads, await asyncio.gather(*reads.values()), strict=True))
+        lap("reads")
         if "opencti" in answers:
             found, error = answers["opencti"]
             if found is None:
@@ -1404,10 +1418,21 @@ async def read_open_issues(
             logger.info("CTEM cases: OpenAEV missing for user %s: %s", user_id, REASON_NOT_CONNECTED)
         if members:
             await _read_closed_members(out, creds, members)
+            lap("closed lookup")
         if remap and "openaev" not in out.missing:
             await _remap_gone_openaev(db, out, creds.get("openaev"))
+            lap("remap")
     finally:
         _clear_read_context()
+    logger.info(
+        "CTEM cases: source read of %s: %s (%d members, %d open, %d closed, %d looked up)",
+        user_id,
+        ", ".join(f"{name} {ms:.0f} ms" for name, ms in phases.items()),
+        len(members or []),
+        len(out.issues),
+        len(out.closed),
+        len(out.looked_up),
+    )
     return out
 
 
@@ -1423,7 +1448,22 @@ async def _read_closed_members(
             wanted.setdefault(source, []).append(external_id)
     # The products are looked up at once (#1986).
     lookups = {s: cred for s in wanted if s in _BY_ID_READERS and (cred := creds.get(s)) is not None}
-    answers = await asyncio.gather(*(_lookup_by_id(s, cred, wanted[s]) for s, cred in lookups.items()))
+    took: dict[str, float] = {}
+
+    async def timed(source: str, cred: tuple[str, dict[str, str]]) -> Any:
+        begun = time.perf_counter()
+        try:
+            return await _lookup_by_id(source, cred, wanted[source])
+        finally:
+            took[source] = (time.perf_counter() - begun) * 1000
+
+    answers = await asyncio.gather(*(timed(s, cred) for s, cred in lookups.items()))
+    if lookups:
+        # Which product's by-id lookup weighs on a view build, and for how many ids (#4152).
+        logger.info(
+            "CTEM cases: closed-member lookup: %s",
+            ", ".join(f"{s} {len(wanted[s])} ids {took.get(s, 0.0):.0f} ms" for s in lookups),
+        )
     for source, found in zip(lookups, answers, strict=True):
         ids = wanted[source]
         if found is None:

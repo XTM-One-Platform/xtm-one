@@ -157,6 +157,44 @@ async def test_the_products_are_read_at_once(monkeypatch: pytest.MonkeyPatch) ->
     assert read.missing == ["opencti"] and read.reasons == {"opencti": "rejected"}
 
 
+@pytest.mark.asyncio
+async def test_the_source_read_logs_its_phases(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """#4152: the products step names its stack, credentials, reads and closed-member lookup."""
+
+    async def stack(db: Any) -> list[dict[str, str]]:
+        return STACK
+
+    async def creds(db: Any, user_id: str, provider: str) -> tuple[str, dict[str, str]]:
+        return (f"https://{provider}", {})
+
+    async def read_opencti(client: Any, base_url: str, headers: Any, stack: Any) -> source.OpenCtiRead:
+        return source.OpenCtiRead([_octi_issue("v1")], True)
+
+    async def read_openaev(client: Any, base_url: str, headers: Any, now: Any) -> list[Any]:
+        return []
+
+    async def lookup(source_name: str, cred: Any, ids: list[str]) -> Any:
+        return [] if source_name == "opencti" else ([], [])
+
+    monkeypatch.setattr(source, "_organization_software", stack)
+    monkeypatch.setattr(source, "_user_creds", creds)
+    monkeypatch.setattr(source, "_read_opencti", read_opencti)
+    monkeypatch.setattr(source, "_read_openaev", read_openaev)
+    monkeypatch.setattr(source, "_lookup_by_id", lookup)
+    monkeypatch.setattr(source, "attach_probe", lambda headers, base_url: headers)
+    caplog.set_level("INFO", logger=source.logger.name)
+    await source.read_open_issues(NO_DB, "u-1", "cyber", members=["opencti:v1", "opencti:v2", "openaev:f9"])
+    lines = [r.getMessage() for r in caplog.records]
+    read_line = next(m for m in lines if m.startswith("CTEM cases: source read of u-1:"))
+    for phase in ("stack ", "creds ", "reads ", "closed lookup "):
+        assert phase in read_line
+    assert "(3 members, 1 open, 0 closed, 0 looked up)" in read_line
+    lookup_line = next(m for m in lines if m.startswith("CTEM cases: closed-member lookup:"))
+    assert "opencti 1 ids" in lookup_line and "openaev 1 ids" in lookup_line
+
+
 class _Response:
     def __init__(self, fid: str) -> None:
         self.status_code = 200
