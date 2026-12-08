@@ -1033,6 +1033,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         scenario: dict[str, Any] | None = None,
         evidence_request: dict[str, Any] | None = None,
         risk: dict[str, Any] | None = None,
+        request_loop: bool = False,
     ) -> str:
         from app.core.database import async_session
         from app.services import ctem_case_loop as case_loop
@@ -1040,6 +1041,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         from app.services import ctem_cases_store as store
         from app.services import ctem_cases_view as view_of
 
+        if request_loop and not reason.strip():
+            return "Refused: request_loop needs a reason (what changed, e.g. an approved re-scope). Nothing was changed."
         bad_id = case_id_shape_error(case_id)
         if bad_id:
             return bad_id
@@ -1199,6 +1202,16 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     )
                 if risk is not None:
                     case_loop.record_risk(db, case, risk, actor=agent_id)
+                if request_loop:
+                    # #4353: the supported way to run the loop again on one open case.
+                    if case.state in CLOSED_STATES:
+                        raise rules.CaseRuleError(
+                            f"case {case.id} is closed ({case.state}): reopen it with a state and a reason instead"
+                        )
+                    if not case_loop.request_loop(
+                        db, owner_events, case, actor=agent_id, reason=reason, history=before, now=datetime.now(UTC)
+                    ):
+                        unchanged.append("request_loop")
                 if threat_package is not None:
                     from app.services import ctem_threat_package_live as package_live
 
@@ -1259,6 +1272,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                                     ("scenario", scenario),
                                     ("evidence_request", evidence_request),
                                     ("risk", risk),
+                                    ("request_loop", request_loop or None),
                                 )
                                 if value not in (None, "") and name not in unchanged
                             ),
@@ -2561,6 +2575,10 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                             "status": {"type": "string", "enum": ["open", "answered"]},
                         },
                         "required": ["what"],
+                    },
+                    "request_loop": {
+                        "type": "boolean",
+                        "description": "Open case: run the loop again (ctem_case.rescope_requested); needs reason.",
                     },
                 },
                 "required": ["case_id"],
