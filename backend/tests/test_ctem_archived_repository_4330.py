@@ -132,6 +132,11 @@ async def test_the_pass_closes_an_archived_repository_and_counts_no_error(monkey
         return None
 
     monkeypatch.setattr(gone, "open_members", members)
+
+    async def no_closed(_db: Any, _org: Any) -> dict[str, list[gone.Member]]:
+        return {}
+
+    monkeypatch.setattr(gone, "closed_members", no_closed)
     monkeypatch.setattr(loop, "publish_pending", publish)
     closed: list[tuple[str, str]] = []
 

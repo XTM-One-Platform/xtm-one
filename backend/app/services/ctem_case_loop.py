@@ -2704,6 +2704,108 @@ async def close_signal_members(
     return closed
 
 
+#: The reason a member reopens on when its source reopens the object (#4363).
+REOPENED_AT_SOURCE = "reopened at source"
+
+
+async def _closed_by_source(db: AsyncSession, case: CtemCase) -> bool:
+    """Whether *case* is resolved by a source close (#4363): the platform's provider re-scan, nothing else.
+
+    The newest state event moved it to ``resolved`` as the system, and the newest validation
+    entry is a passing :data:`RESCAN_KIND`. A person's close (accepted risk, a resolve by hand)
+    or a check that proved the fix is never undone by a source reopening its object.
+    """
+    if case.state != "resolved":
+        return False
+    validations = [v for v in (case.validations or []) if isinstance(v, dict)]
+    if not validations or validations[-1].get("kind") != RESCAN_KIND or validations[-1].get("result") != "passed":
+        return False
+    last = (
+        await db.execute(
+            select(CtemCaseEvent)
+            .where(CtemCaseEvent.case_id == case.id, CtemCaseEvent.kind == "state")
+            .order_by(CtemCaseEvent.at.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    return last is not None and last.to_value == "resolved" and last.actor == rules.SYSTEM_ACTOR
+
+
+async def reopen_signal_members(
+    db: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    provider: str,
+    external_id: str,
+    events: PendingEvents | None = None,
+    now: datetime | None = None,
+    note: str | None = None,
+) -> int:
+    """The source reopened its object: reopen the closed case members of its signals (#4363).
+
+    The mirror of :func:`close_signal_members`. Each closed member a signal recorded
+    for *external_id* holds is set open again with an ``issue_reopened`` event whose
+    reason is *note* (the delivery). A case resolved by a source close
+    (:func:`_closed_by_source`) reopens to ``ctem_case_status.reopen_target`` and
+    raises ``ctem_case.reopened``; any other closed case (accepted risk, a person's
+    resolve) keeps its state, the member counting under ``open_at_source_count``. A
+    member already open writes nothing. How many members reopened. The caller commits.
+    """
+    if not (provider or "").strip() or not (external_id or "").strip():
+        return 0
+    now = now or datetime.now(UTC)
+    signals = (
+        (
+            await db.execute(
+                select(CtemSignal).where(
+                    CtemSignal.organization_id == organization_id,
+                    CtemSignal.source_provider == provider,
+                    CtemSignal.source_external_id == external_id,
+                    CtemSignal.case_id.is_not(None),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    reopened = 0
+    for signal in signals:
+        case_id = signal.case_id
+        if case_id is None:
+            continue
+        member = (
+            await db.execute(
+                select(CtemCaseIssue).where(
+                    CtemCaseIssue.case_id == case_id,
+                    CtemCaseIssue.source == SIGNAL_SOURCE,
+                    CtemCaseIssue.external_id == str(signal.id),
+                    CtemCaseIssue.open.is_(False),
+                )
+            )
+        ).scalar_one_or_none()
+        if member is None:
+            continue
+        case = await locked_case(db, case_id)
+        if case is None:
+            continue
+        member.open = True
+        reopened += 1
+        reason = (note or f"{REOPENED_AT_SOURCE}: {provider} {external_id}")[:300]
+        db.add(_event(case_id, rules.SYSTEM_ACTOR, "issue_reopened", now, issue=f"{SIGNAL_SOURCE}:{signal.id}", reason=reason))
+        if case.state in OPEN_STATES or not await _closed_by_source(db, case):
+            await db.flush()
+            continue
+        db.add(_transition(case, case_status.reopen_target(case), now, reason=reason))
+        case.resolution_kind = None
+        logger.info("CTEM case %s reopened: %s", case.id, reason)
+        if events is not None:
+            events.add(CASE_REOPENED, case_data(case), _event_id(CASE_REOPENED, case, f"source-reopen:{signal.id}:{now.isoformat()}"))
+            events.verticals.add(case.vertical)
+            events.frame(case, "state", now)
+        await db.flush()
+    return reopened
+
+
 #: The case event kind of a source that says fixed while the code still pins the vulnerable version (#4207).
 SOURCE_CONTRADICTION = "source_contradiction"
 
