@@ -989,6 +989,16 @@ the path counted nothing; per source `count_30d` and `last_signal_at`
 in `subject_ref`, `subject_label` and the evidence text, never a longer id;
 anything but a CVE id is refused.
 
+`list_ctem_signals` takes `compact` and `fields` for a bulk read (#4225).
+`compact=true` answers one short row per signal (`ctem_signals.to_compact`,
+keys `COMPACT_SIGNAL_KEYS`: `id`, `trigger_path`, `state`, `decision`,
+`case_id`, `subject_label`, `last_seen_at`, `seen_count` and `facts`, the
+`routing_facts` of the evidence) and never the evidence; `fields` keeps only
+the named top-level keys of the shape asked for (`SIGNAL_KEYS` for the full
+shape), an unknown key refused with the valid list. `total`, `counts` and the
+`scope` block are the same as the full read; a `signal_id` read and a call
+without these arguments keep the full `to_dict` shape.
+
 ## 6bis. Signal events and the CTEM signal trigger (#1409)
 
 Two platform events (`services/platform_events.PLATFORM_EVENTS`, listed by
