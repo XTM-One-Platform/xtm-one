@@ -58,6 +58,16 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   cannot complete it (a provider error, a failed recheck, an exception) records
   `source_recheck_pending` on its `last_result`, so the obligation survives
   until a run decides the backlog. Signals of another source are never read.
+  A run cut under the recheck (#4329: a worker shutdown cancels it, its
+  connection closes inside a savepoint) ends there instead of logging a recheck
+  warning: its writes roll back, the sync row records `interrupted: true`,
+  `transient: true`, `error: "interrupted (worker shutdown), retried"` and its
+  own `started_at` / `ended_at`, and the scheduler retries it after the first
+  retry delay (5 minutes). A live run refreshes its Redis lock every
+  `LOCK_REFRESH_SECONDS` (60 s; the lock lives `LOCK_SECONDS`, 300 s), so a run
+  of any length keeps it and a second run of the same sync is `skipped`; a
+  scheduler tick that finds the lock held records nothing and tries again after
+  the first retry delay.
 - Identity keys (#3509): an evidence's `macs` (normalized, virtual-interface
   prefixes ignored) and `external_references` match an inventory row's `mac`
   and `external_id`, so a machine one source created (OpenAEV fed by Defender)
