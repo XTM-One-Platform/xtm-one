@@ -1374,7 +1374,7 @@ async def get_agent(
         # tools (drop_orphaned_bindings), and the page says so to whoever
         # can unbind them (#11229).
         response.orphaned_integrations = await agent_orphaned_integrations(db, agent)
-        response.lapsed_handovers = await lapsed_handover_targets(db, agent)
+        response.lapsed_handovers = await lapsed_handover_targets(db, agent, user.id)
     return response
 
 

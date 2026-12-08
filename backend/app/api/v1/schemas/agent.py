@@ -414,7 +414,8 @@ class AgentResponse(BaseModel):
     orphaned_integrations: list[dict] | None = None
     #: The handover targets it no longer reaches ({id, name}): its owner may
     #: not open them, or, on a company-managed agent, they are no longer
-    #: company-managed. Kept, granting nothing until shared back. Sent by
+    #: company-managed, or the fleet exposure rule refuses them; the name
+    #: only for one the viewer may open. Kept, granting nothing until shared back. Sent by
     #: ``GET /agents/{id}`` to a viewer who may edit it; ``None`` otherwise.
     lapsed_handovers: list[dict] | None = None
     integration_template_bindings: list[str] | None = None

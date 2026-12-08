@@ -1117,10 +1117,9 @@ export function ConfigTab({
     );
   };
   const startEditingHandover = () => {
-    const existingHandoverIds = agent.handover_agent_ids || [];
-    const draftIds = allAgents === undefined
-      ? existingHandoverIds
-      : existingHandoverIds.filter((id) => selectableHandoverIds.has(id));
+    // Every stored target starts in the draft, a lapsed one included: it is
+    // kept unless removed, and grants again once shared back.
+    const draftIds = agent.handover_agent_ids || [];
     const draftTypes = Object.fromEntries(
       Object.entries(agent.handover_types || {}).filter(([id]) => draftIds.includes(id)),
     );

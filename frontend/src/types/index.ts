@@ -2231,7 +2231,7 @@ export interface Agent {
    *  refuse their tools. Sent by GET /agents/{id} to a viewer who may edit it. */
   orphaned_integrations?: { id: string; name: string; provider: string }[] | null;
   /** Handover targets this agent no longer reaches: kept, inactive until shared back. */
-  lapsed_handovers?: { id: string; name: string }[] | null;
+  lapsed_handovers?: { id: string; name: string | null }[] | null;
   integration_template_bindings: string[] | null;
   mcp_server_ids: string[] | null;
   custom_tool_ids: string[] | null;

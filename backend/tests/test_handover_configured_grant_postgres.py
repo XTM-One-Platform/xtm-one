@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 from sqlalchemy import select
 
-from app.services.fleets import configured_handover_reach, handover_peer_clause
+from app.services.fleets import configured_handover_reach, lapsed_handover_targets, handover_peer_clause
 from tests.test_work_item_handed_to_owner_postgres import _fleet, _private_agent
 from tests.test_work_item_workspace_scope_postgres import _make_user, _temp_database
 
@@ -113,8 +113,11 @@ async def test_a_non_exposed_member_of_another_fleet_is_not_granted() -> None:
         await session.commit()
 
         loaded = await _peers(session, source, person)
+        lapsed = await lapsed_handover_targets(session, source, holder.id)
 
     assert loaded == {orchestrator.id}
+    # The agent page flags the refused one.
+    assert lapsed == [{"id": str(hidden.id), "name": "Hidden"}]
 
 
 @pytest.mark.asyncio

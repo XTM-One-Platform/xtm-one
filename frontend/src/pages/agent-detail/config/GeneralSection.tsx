@@ -1415,7 +1415,7 @@ export function GeneralSection({
                     .map((haId) => {
                       const ha = allAgents?.find((a) => a.id === haId);
                       const lapsed = agent.lapsed_handovers?.find((l) => l.id === haId);
-                      return { haId, ha, lapsed, name: ha?.name ?? lapsed?.name ?? "" };
+                      return { haId, ha, lapsed, name: ha?.name ?? lapsed?.name ?? t_i18n("Unknown agent") };
                     })
                     .filter((x) => !!x.ha || !!x.lapsed)
                     .sort((a, b) => a.name.localeCompare(b.name))

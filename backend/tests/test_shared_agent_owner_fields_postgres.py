@@ -364,7 +364,8 @@ async def test_removing_a_grant_keeps_every_list_and_the_next_run_skips_the_agen
             assert resent.status_code == 200, resent.text
             assert resent.json()["handover_agent_ids"] == [str(target_id), str(other_id)]
             read = (await client.get(f"/api/v1/agents/{ids['alice']}")).json()
-            assert read["lapsed_handovers"] == [{"id": str(target_id), "name": "Onboarding"}]
+            # Flagged, unnamed: Alice may no longer open it.
+            assert read["lapsed_handovers"] == [{"id": str(target_id), "name": None}]
             hidden = await client.put(
                 f"/api/v1/agents/{ids['alice']}",
                 json={"handover_agent_ids": [str(target_id), str(other_id), str(ids["sam"])]},

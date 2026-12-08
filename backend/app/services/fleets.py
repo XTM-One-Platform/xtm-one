@@ -1788,19 +1788,32 @@ async def handover_targets_held(
     return held
 
 
-async def lapsed_handover_targets(db: AsyncSession, agent: Agent) -> list[dict[str, str]]:
-    """The stored handover targets of *agent* it no longer reaches
-    (:func:`handover_targets_held`), ``{id, name}`` each in name order: the
-    agent page flags them, since they grant nothing until shared back."""
+async def lapsed_handover_targets(
+    db: AsyncSession, agent: Agent, viewer_id: uuid.UUID
+) -> list[dict[str, str | None]]:
+    """The stored handover targets of *agent* its handovers no longer grant
+    (:func:`configured_handover_reach`: its holder does not reach them, or
+    the exposure rule refuses them), ``{id, name}`` each: the agent page flags
+    them, since they grant nothing until shared back. The name is given only
+    for a target *viewer_id* may open (``None`` otherwise), named ones first
+    in name order."""
+    from sqlalchemy import literal
+
+    from app.api.v1.helpers import visible_to_user_column_clause
+
     targets = [t for t in _as_uuids(agent.handover_agent_ids) if t != agent.id]
     if not targets:
         return []
-    names = dict((await db.execute(select(Agent.id, Agent.name).where(Agent.id.in_(targets)))).all())
-    held = await handover_targets_held(db, agent.id, list(names))
-    return sorted(
-        ({"id": str(target), "name": name} for target, name in names.items() if target not in held),
-        key=lambda item: (item["name"] or "").lower(),
-    )
+    rows = (
+        await db.execute(
+            select(Agent.id, Agent.name, visible_to_user_column_clause(Agent, literal(viewer_id)).label("seen")).where(
+                Agent.id.in_(targets)
+            )
+        )
+    ).all()
+    held = await configured_handover_reach(db, agent.id, [row.id for row in rows])
+    lapsed = [{"id": str(row.id), "name": row.name if row.seen else None} for row in rows if row.id not in held]
+    return sorted(lapsed, key=lambda item: (item["name"] is None, (item["name"] or "").lower(), item["id"]))
 
 
 def handover_holder_reach_clause(source: Any, target: Any) -> Any:
