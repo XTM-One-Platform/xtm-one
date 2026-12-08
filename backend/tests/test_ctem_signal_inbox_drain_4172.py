@@ -221,6 +221,51 @@ async def test_a_build_still_running_at_the_deadline_claims_nothing_and_keeps_ru
     assert drained == [inbox.DRAIN_BATCH] and inbox._prepare_task is None
 
 
+async def test_a_refresh_never_blocks_the_pass_while_the_kept_copy_is_usable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    org = uuid.uuid4()
+    release = asyncio.Event()
+    builds: list[Any] = []
+
+    async def primary() -> Any:
+        return org
+
+    async def prepare(organization_id: Any) -> None:
+        builds.append(organization_id)
+        await release.wait()
+        inbox._SHARED_GATE_READS[("profile", organization_id)] = (time.monotonic(), "refreshed")
+
+    drained: list[int] = []
+
+    async def drain(limit: int, *, deadline: float | None = None) -> dict[str, int]:
+        drained.append(limit)
+        return dict.fromkeys(("recorded", "retried", "dropped", "coalesced", "deferred"), 0)
+
+    # Kept copy past the refresh margin but still inside READ_CACHE_SECONDS.
+    aged = time.monotonic() - (gate_store.READ_CACHE_SECONDS - inbox.PREPARE_MARGIN_SECONDS / 2)
+    monkeypatch.setattr(inbox, "_SHARED_GATE_READS", {("profile", org): (aged, "profile")})
+    monkeypatch.setattr(inbox, "_prepare_task", None)
+    monkeypatch.setattr(inbox, "_primary_organization_id", primary)
+    monkeypatch.setattr(inbox, "_prepare", prepare)
+    monkeypatch.setattr(inbox, "drain", drain)
+    started = time.monotonic()
+    await inbox.drain_within(5.0)
+    # The pass recorded on the usable copy at once while the refresh runs in the background.
+    assert time.monotonic() - started < 1.0
+    assert drained == [inbox.DRAIN_BATCH]
+    assert inbox._prepare_task is not None and not inbox._prepare_task.done()
+    await inbox.drain_within(5.0)
+    await asyncio.sleep(0)  # let the background refresh start
+    # A second pass during the same refresh joins it, never starts another, never waits.
+    assert builds == [org] and drained == [inbox.DRAIN_BATCH, inbox.DRAIN_BATCH]
+    release.set()
+    await inbox._prepare_task
+    await inbox.drain_within(5.0)
+    assert inbox._prepare_task is None
+    assert inbox._SHARED_GATE_READS[("profile", org)][1] == "refreshed"
+
+
 def test_a_kept_store_drops_its_stale_values_on_entry() -> None:
     kept: dict[tuple[Any, ...], tuple[float, Any]] = {
         ("profile", "old"): (time.monotonic() - gate_store.READ_CACHE_SECONDS - 1, "stale"),

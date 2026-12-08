@@ -349,8 +349,10 @@ async def _gate_reads_ready(deadline: float) -> bool:
     The build (the organization's software profile, link index and OpenCRQ reads) runs in a task of
     its own, never under a delivery's :data:`RECORD_TIMEOUT_SECONDS`: a build cancelled with the
     delivery that started it was lost, and the next delivery started it again, so on a large
-    inventory no delivery recorded. A build still running at the pass deadline keeps running; the pass
-    records nothing (claims nothing) and the next pass takes the result. ``True`` without an organization.
+    inventory no delivery recorded. A refresh ahead of expiry runs in the background while the kept
+    copy is still usable (under ``READ_CACHE_SECONDS``): the pass records on that copy and never waits.
+    Without a usable copy, a build still running at the pass deadline keeps running; the pass records
+    nothing (claims nothing) and the next pass takes the result. ``True`` without an organization.
     """
     from app.services import ctem_scope_gate_store as gate_store
 
@@ -358,18 +360,23 @@ async def _gate_reads_ready(deadline: float) -> bool:
     organization_id = await _primary_organization_id()
     if organization_id is None:
         return True
+    if _prepare_task is not None and _prepare_task.done():
+        _prepare_task = None
     kept = _SHARED_GATE_READS.get(("profile", organization_id))
-    fresh = kept is not None and time.monotonic() - kept[0] < gate_store.READ_CACHE_SECONDS - PREPARE_MARGIN_SECONDS
-    if fresh and _prepare_task is None:
+    age = time.monotonic() - kept[0] if kept is not None else None
+    if age is not None and age < gate_store.READ_CACHE_SECONDS - PREPARE_MARGIN_SECONDS:
         return True
     if _prepare_task is None:
         _prepare_task = asyncio.ensure_future(_prepare(organization_id))
+    if age is not None and age < gate_store.READ_CACHE_SECONDS:
+        # A usable copy records while the refresh builds in the background: never wait on it.
+        return True
     left = deadline - time.monotonic()
     if left > 0 and not _prepare_task.done():
         await asyncio.wait({_prepare_task}, timeout=left)
     if not _prepare_task.done():
-        # Still building: a usable older copy records meanwhile, else this pass waits for it.
-        return kept is not None and time.monotonic() - kept[0] < gate_store.READ_CACHE_SECONDS
+        # No usable copy and still building: this pass claims nothing, the next one takes the result.
+        return False
     _prepare_task = None
     return True
 
