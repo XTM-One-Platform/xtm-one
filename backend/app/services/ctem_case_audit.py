@@ -271,20 +271,22 @@ NOTE_HEADLINE_MAX = 120
 REFERENCES_HEAD = "References:"
 
 _ADDRESS = re.compile(r"\bhttps?://\S+|[\w.+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+", re.IGNORECASE)
-_QUALIFIER = r"(?:(?:the\s+)?(?:decision\s+item|work\s+item|item|task|run|gate|key|tool|via)\s+)?"
+#: The word that names a reference (``run``, ``work item``): kept in the prose before the marker
+#: and repeated on the References line, so ``refs`` still reads ``run <id>`` there.
+_QUALIFIER = r"(?P<qualifier>(?:the\s+)?(?:decision\s+item|work\s+item|item|task|run|gate|key|tool|via)\s+)?"
 _REFERENCE_TOKENS = (
     # A UUID, then a hexadecimal id of 8 characters or more (one digit and one letter at least).
     _UUID,
     r"(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{8,}(?:\.{2,3}|\u2026)?",
     # A work item or correlation key (``office:x``, ``ctem:remediation:<id>``), never a time (``10:30``).
-    r"[a-z][a-z0-9_-]*:[a-z0-9][a-z0-9_.:-]*",
+    r"[a-z][a-z0-9_-]*:[a-z0-9](?:[a-z0-9_.:-]*[a-z0-9_])?",
     # A gate key of the CTEM catalog (``ctem.remediation.decision``).
     r"ctem(?:\.[a-z0-9_]+){1,4}",
     # A tool or option key (``find_assets_running``, ``act_now``).
     r"[a-z][a-z0-9]*(?:_[a-z0-9]+)+",
 )
 _REFERENCE = re.compile(
-    r"(?<![\w./:-])" + _QUALIFIER + r"`?(" + "|".join(_REFERENCE_TOKENS) + r")`?(?![\w/:-])",
+    r"(?<![\w./:\[-])" + _QUALIFIER + r"`?(?P<token>" + "|".join(_REFERENCE_TOKENS) + r")`?(?![\w/:\]-])",
     re.IGNORECASE,
 )
 _RUNNING_VERSION = re.compile(r"\brunning\b[^\n]{0,80}?\b\d+\.\d+(?:\.\d+)+\b", re.IGNORECASE)
@@ -314,8 +316,10 @@ def readable_note(text: str, *, now: datetime | None = None) -> str:
     """*text* as a person reads it on the case page (#4361). Pure.
 
     Ids, work item keys, gate keys and tool names in the prose move to a trailing
-    ``References:`` line (each once, with the word that named it, so ``refs`` still
-    reads ``run <id>``); a URL or an email address stays. The first line is a
+    ``References:`` line (each once, numbered, with the word that named it, so ``refs``
+    still reads ``run <id>``); the prose keeps a numbered marker in its place
+    (``run [1]``), so no sentence is left with a dangling word (UX round 1 on #4375,
+    B1). A URL or an email address stays. The first line is a
     headline of at most :data:`NOTE_HEADLINE_MAX` characters (a longer one is split
     after its first sentence). A note quoting running versions without a read
     time gets ``as of`` *now*. Code blocks and an existing References line are
@@ -349,18 +353,28 @@ def readable_note(text: str, *, now: datetime | None = None) -> str:
     if now is not None and _RUNNING_VERSION.search(body) and not _AS_OF.search(body):
         body += f"\n\nRunning versions as of {now.astimezone(UTC):%Y-%m-%d %H:%M} UTC."
     if found:
-        body += f"\n\n{REFERENCES_HEAD} " + "; ".join(found)
+        body += f"\n\n{REFERENCES_HEAD} " + "; ".join(f"[{n}] {ref}" for n, ref in enumerate(found, 1))
     return body.strip()
 
 
 def _move(prose: str, found: list[str]) -> str:
-    """*prose* without its reference tokens, each appended to *found* once."""
+    """*prose* with each reference token replaced by its marker ``[n]``, each appended to *found* once.
+
+    The word that named the token stays in the prose (``run [1]``, ``via [2]``); the
+    References line repeats it without ``the`` or ``via`` (``[1] run <id>``).
+    """
 
     def _out(match: re.Match[str]) -> str:
-        token = re.sub(r"\s+", " ", match.group(0).replace("`", "")).strip()
-        if token.lower() not in {t.lower() for t in found}:
-            found.append(token)
-        return ""
+        qualifier = match.group("qualifier") or ""
+        named = re.sub(r"^(?:the\s+)?(?:via\s+)?", "", qualifier.strip(), flags=re.IGNORECASE)
+        ref = re.sub(r"\s+", " ", f"{named} {match.group('token')}").strip()
+        keys = [t.lower() for t in found]
+        if ref.lower() in keys:
+            n = keys.index(ref.lower()) + 1
+        else:
+            found.append(ref)
+            n = len(found)
+        return f"{qualifier}[{n}]"
 
     return _REFERENCE.sub(_out, prose)
 

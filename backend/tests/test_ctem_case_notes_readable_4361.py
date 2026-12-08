@@ -80,6 +80,33 @@ def test_ids_keys_and_tool_names_move_to_the_references_line() -> None:
     assert {"kind": "run", "id": run, "full": True} in audit.refs({"kind": "note", "reason": note})
 
 
+_DANGLING = re.compile(r"\b(in|on|with|via|and|of)\s*(?:[.,;:)]|$)", re.IGNORECASE | re.MULTILINE)
+
+
+def test_no_sentence_is_left_on_a_dangling_word_after_the_guard() -> None:
+    """UX round 1 on #4375, B1: a moved token leaves a numbered marker, never a broken sentence."""
+    for text in (
+        "Read with find_assets_running in run 1b2c3d4e-0000-4a4a-8b8b-1234567890ab.",
+        "Next: the remediation decision (gate ctem.remediation.decision) waits on work item ctem:remediation:8697dab6.",
+        "Run 1b2c3d4e-0000-4a4a-8b8b-1234567890ab checked work item office:x via find_assets_running and gate ctem.remediation.decision.",
+    ):
+        prose, refs = _prose_and_refs(audit.readable_note(text, now=NOW))
+        assert not _DANGLING.search(prose), prose
+        assert "[1]" in prose and "[1] " in refs
+    note = audit.readable_note("Read with find_assets_running in run 1b2c3d4e-0000-4a4a-8b8b-1234567890ab.", now=NOW)
+    assert note.splitlines()[0] == "Read with [1] in run [2]."
+    assert note.endswith("References: [1] find_assets_running; [2] run 1b2c3d4e-0000-4a4a-8b8b-1234567890ab")
+
+
+def test_a_token_named_twice_keeps_one_marker() -> None:
+    note = audit.readable_note(
+        "Run 1b2c3d4e-0000-4a4a-8b8b-1234567890ab failed; run 1b2c3d4e-0000-4a4a-8b8b-1234567890ab retried."
+    )
+    prose, refs = _prose_and_refs(note)
+    assert prose.count("[1]") == 2 and "[2]" not in prose
+    assert refs.strip() == "[1] Run 1b2c3d4e-0000-4a4a-8b8b-1234567890ab"
+
+
 def test_the_first_line_is_a_short_headline_and_nothing_is_dropped() -> None:
     long = "Scoping verdict: proven affected. " + "The asset runs the vulnerable build on every node " * 4
     note = audit.readable_note(long.strip(), now=NOW)

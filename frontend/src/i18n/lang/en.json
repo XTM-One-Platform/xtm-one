@@ -12513,6 +12513,7 @@
   "The secret can be read.": "The secret can be read.",
   "The secret cannot be read: {reason}": "The secret cannot be read: {reason}",
   "Reference": "Reference",
+  "References": "References",
   "Paste a reference instead": "Paste a reference instead",
   "Use this secret": "Use this secret",
   "The reference names a vault provider an administrator disabled.": "The reference names a vault provider an administrator disabled.",
