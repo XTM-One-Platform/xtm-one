@@ -205,6 +205,7 @@ _RUN_KEYS = (
     "stop_reason",
     "partial",
     "lost_to_restarts",
+    "resumed",
 )
 _TASK_KEYS = ("task_id", "agent_id", "parent_run_id", "work_item_id", "outcome_preview")
 _A2A_DELEGATION_KEYS = (
@@ -391,7 +392,9 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
             "names the run that delegated it). stop_reason names why a run stopped before its task was done "
             "(deadline, budget_exhausted, max_iterations, timeout, waiting_on_tasks...): the run still "
             "completes with a partial result; null when it ended on its own terms. partial is true exactly "
-            "when stop_reason is set."
+            "when stop_reason is set. resumes counts its resumes after worker restarts, resumed is true when "
+            "it resumed at least once, completed_calls counts the tool calls its earlier attempts completed; "
+            "a resume alone never makes it partial or lost_to_restarts."
         ),
         "filter_keys": _RUN_KEYS,
     },
@@ -405,7 +408,8 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
             "and completed_calls. "
             "A run whose deadline was reached after worker restarts, once it had worked, carries "
             "lost_to_restarts true, partial true, resumes and completed_calls (partial work may be staged); "
-            "it is queued once more with a fresh budget."
+            "it is queued once more with a fresh budget. "
+            "Any failed or cancelled run carries resumes, resumed and completed_calls from its resume history."
         ),
         "filter_keys": (*_RUN_KEYS, "error", "cancelled"),
     },
@@ -1064,9 +1068,11 @@ def run_data(
 ) -> dict[str, Any]:
     """The payload of a ``run.*`` event.
 
-    *prior_work*: ``(resumes, completed calls)`` of a failed run's earlier attempts, read off its
-    record whatever its cause (#4228): ``resumes`` says them, and ``partial`` is true when calls
-    completed, so a run cut after three restarts never reads ``resumes: 0``.
+    *prior_work*: ``(resumes, completed calls)`` of the run's earlier attempts, read off its record
+    whatever ended it (#4228, #4266): ``resumes``, ``resumed`` and ``completed_calls`` say them on a
+    completed, failed or cancelled run alike, so a resumed run never reads ``resumes: 0``. On a failed
+    run ``partial`` is also true when calls completed; a completed or cancelled run is never marked
+    partial (nor lost to restarts) only because it resumed.
 
     *lost_to_restarts*: a failed run whose deadline was reached after worker restarts, once it had
     worked (#3378): ``{"resumes": N, "completed_calls": N}``. The event then says ``lost_to_restarts``
@@ -1118,9 +1124,11 @@ def run_data(
         or lost is not None
         or worked is not None
         or cancelled_calls > 0
-        or prior_calls > 0,
+        or (reason == "failed" and prior_calls > 0),
         "lost_to_restarts": lost is not None,
         "resumes": resumes,
+        # The run was resumed at least once after a worker restart (#4266): filter on it.
+        "resumed": resumes > 0,
         "completed_calls": completed_calls,
         # A run stopped on purpose (its task cancelled, #2721), not a failure.
         "cancelled": reason == "cancelled",

@@ -76,7 +76,11 @@ restarts" (its resumes, tool calls and the time given back), never "before
 any model output" or "before it could run"; its `run.failed` event carries
 `lost_to_restarts`, `partial`, `resumes` and `completed_calls`, and it is
 queued once more with a fresh budget (`requeued_after_restarts`, once per
-trigger; a work item run is dispatched again by its inbox instead). A
+trigger; a work item run is dispatched again by its inbox instead). Every
+`run.completed`, `run.failed` and cancelled run event carries `resumes`,
+`resumed` and `completed_calls` read off the run's resume history
+(`assignment_run_resume.prior_work`, #4266); a completed run that resumed is
+never `partial` nor `lost_to_restarts` for the resume alone. A
 background task whose parent run has ended is cancelled, not run again after
 a hand-back (`cancel_task_of_gone_parent`), and its linked child run ends
 `cancelled` with it (`_cancel_child_run`). A task cancelled once its turn had

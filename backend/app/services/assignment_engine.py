@@ -699,8 +699,8 @@ async def publish_run_event(run: Any, name: str, *, reason: str, error: str | No
                 stop_reason=getattr(run, "stop_reason", None) if reason == "completed" else None,
                 # A run failed on a deadline lost to restarts after it worked (#3378).
                 lost_to_restarts=(assignment_run_resume.lost_to_restarts_of(context) if reason == "failed" else None),
-                # The resumes and calls of its earlier attempts, whatever ended it (#4228).
-                prior_work=(assignment_run_resume.prior_work(context) if reason == "failed" else None),
+                # The resumes and calls of its earlier attempts, whatever ended it (#4228, #4266).
+                prior_work=assignment_run_resume.prior_work(context),
                 # A delegated run cancelled after its task had worked (#3574).
                 cancelled_after_work=(
                     assignment_run_resume.cancelled_after_work_of(context) if reason == "cancelled" else None
