@@ -244,7 +244,13 @@ async def _case_sweep(deadline: float) -> None:
     every call however large the parked backlog is.
     """
     from app.core.database import async_session
-    from app.services import ctem_case_loop, ctem_cases_store, ctem_decision_groups, ctem_scope_gate_store
+    from app.services import (
+        ctem_case_loop,
+        ctem_cases_store,
+        ctem_decision_groups,
+        ctem_retest_launches,
+        ctem_scope_gate_store,
+    )
     from app.services.ctem_case_routing import catch_up
 
     # #2528: no recheck and no case sweep while a purge of every signal runs.
@@ -285,6 +291,9 @@ async def _case_sweep(deadline: float) -> None:
                 await db.commit()
                 # #2816: group cards left with deleted cases by an earlier delete heal here.
                 counts["groups_pruned"] = await ctem_decision_groups.prune_open_groups(db)
+                await db.commit()
+                # #4386: duplicate re-test launch approvals of one scenario and asset fold into the oldest.
+                counts["launches_folded"] = await ctem_retest_launches.fold_open_launches(db)
                 await db.commit()
             # #4084: every sweep is logged, a stopped one (its ``stopped_at_step`` may be 0, falsy) and a
             # complete one with nothing to do (``steps_done`` names how many steps ran), so a quiet log
