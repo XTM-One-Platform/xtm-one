@@ -3353,6 +3353,41 @@ CTEM_STALE_ASSET_PROOF_RULE = (
     "read at the source, or a ticket to the asset's owner team to confirm it."
 )
 
+#: The scoping proof rule of an exposure case (paths surface_drift and new_exposure, every
+#: close_exposure case, #4306): a passive internet-scan sighting proves nothing about a port
+#: today, so two runs on the same facts write the same verdict and the same first decision,
+#: and no port closure or decommission is proposed on a port no active check read open.
+CTEM_EXPOSURE_PROOF_RULE = (
+    "A case whose trigger_path is surface_drift or new_exposure (any case whose remediation is "
+    "close_exposure) is scoped on one rule: a passive sighting alone (an internet-scan lookup, an "
+    "attack-surface pass, a cached banner, a last_seen that is the lookup time) is `Verdict "
+    "scoping: unproven`. `proven affected` is written only for a port an active check read open: "
+    "an OpenAEV inject or simulation result, or a host-side read in this loop, named in the "
+    "evidence line (the tool, the target, the port and the date); a port seen only passively is "
+    "listed as unconfirmed. While the scoping is unproven, the first and only decision is the "
+    "validation gate (`ctem:validation:` followed by the case id) for a one-off active port check "
+    "of the case's assets and ports (TCP connect, -Pn, the case's ports) with the organization's "
+    "reachability control target scanned in the same run, so an all-filtered result is decidable; "
+    "no remediation decision is filed before it. A recurring scan already covering the asset is "
+    "reused or waited on (a `ctem-loop-reminder:` timer) only when its last run on that group "
+    "was conclusive for the case's hosts (a port read open or closed, or every port filtered "
+    "while a reachability control target answered in that same run) and its next run is due "
+    "well before the SLA; an all-filtered run with no control target in it is never reused or "
+    "waited on: file the one-off check with the control now; a control that failed in that run "
+    "is a scanner egress fault, never a case result. A remediation option (port closure, "
+    "decommission) is offered only for the ports an active check read open; an inconclusive "
+    "check is stated as inconclusive, never as exposure. The re-test written in a remediation "
+    "decision is an active scan of those ports, never a passive lookup or an attack-surface "
+    "pass re-reading them. On ctem_case.sla_breached, ctem_case.stalled or ctem_case.reopened of "
+    "such a case: an open `ctem:remediation:` decision for it that rests only on passive "
+    "evidence is cancelled once with a note saying the exposure was never actively confirmed, "
+    "and the validation decision above is filed in its place; while the scoping is unproven, "
+    "ctem_case.sla_breached files or refiles no remediation decision for it: it notes the "
+    "breach and files or keeps the validation decision. When the reachability control is "
+    "missing from a recurring port-scan scenario, the validation decision may also propose "
+    "adding it, so that scenario's results become reusable."
+)
+
 
 def _case_assignment(common: dict[str, Any], *, fleet_key: str, owner_filter: dict[str, Any]) -> dict[str, Any]:
     """The "Case opened or reopened" listener; *owner_filter* is its whole payload filter on ``owner_fleet``."""
@@ -3396,6 +3431,8 @@ def _case_assignment(common: dict[str, Any], *, fleet_key: str, owner_filter: di
             "name, the same CVEs and assets) is merged with merge_ctem_cases into the case a person holds, "
             "else the oldest one, never deleted. " + CTEM_CONTROL_DECAY_RECONCILE + " "
             + CTEM_STALE_ASSET_PROOF_RULE
+            + " "
+            + CTEM_EXPOSURE_PROOF_RULE
             + " "
             "On ctem_case.sla_breached: add a note to that work item "
             "and to the case naming the breach and the next step, raise its priority, and file one "
@@ -3863,7 +3900,9 @@ CTEM_F1_ASSIGNMENTS.append(
             "results are not in), write why on the case and arm the next `ctem-loop-reminder:CASE_ID` "
             "with the same action, only if the case's SLA has not passed; past it, file a needs_human "
             "`ctem:` item for the case owner instead. A reminder armed before this change counts the "
-            "same. End on exactly one of: a needs_human `ctem:` work item for the case, an armed "
+            "same. "
+            + CTEM_EXPOSURE_PROOF_RULE
+            + " End on exactly one of: a needs_human `ctem:` work item for the case, an armed "
             "`ctem-loop-reminder:` timer for the case id, or a terminal case state. Only when the case "
             "is closed or a newer run already moved it past the step, do nothing and end with one line "
             "saying so. Never remind twice for the same gate in one run."
