@@ -94,7 +94,7 @@ import { LifecycleHeader } from "./ctem/LifecycleHeader";
 import { ActivityFeed } from "./ctem/ActivityFeed";
 import { ActivityRow } from "./ctem/ActivityRow";
 import { deterministicActivity, feedCapacity, mergeActivity, signalActivity } from "./ctem/activity-feed";
-import { useRecentCtemSignals, type CtemSignalState } from "@/hooks/api/useCtemSignalsApi";
+import { useRecentCtemSignals, type CtemSignalFilterState } from "@/hooks/api/useCtemSignalsApi";
 import { signalsHref } from "./ctem/loop/signals-route";
 import { CoverageMatrixCard } from "./ctem/CoverageMatrixCard";
 import { ExposureStatsCard } from "./ctem/ExposureStatsCard";
@@ -596,7 +596,7 @@ export default function CtemCommandCenter({
   const openSignalTrace = useCallback((signalId: string) => navigate(signalsHref({ signal: signalId })), [navigate]);
   // CTEM-01-UI: the signals counter of the lifecycle card opens the Signals
   // page filtered on the state clicked.
-  const openSignalList = useCallback((state: CtemSignalState | null) => navigate(signalsHref({ state })), [navigate]);
+  const openSignalList = useCallback((state: CtemSignalFilterState | null) => navigate(signalsHref({ state })), [navigate]);
   const signalCounter = useMemo(
     () => (recentSignals ? { counts: recentSignals.counts, onOpen: openSignalList } : null),
     [recentSignals, openSignalList],

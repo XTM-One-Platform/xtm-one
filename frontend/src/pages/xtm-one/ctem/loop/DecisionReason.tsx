@@ -12,7 +12,7 @@
 import { type HotTone, ToneBadge } from "@/components/ui/tone-badge";
 import { TIP_WRAP_FOCUS_RING, Tip } from "@/components/ui/tooltip";
 import { TruncatedText } from "@/components/ui/truncated-text";
-import type { CtemDecisionRecord, CtemSignalState } from "@/hooks/api/useCtemSignalsApi";
+import type { CtemDecisionRecord, CtemSignalFilterState, CtemSignalState } from "@/hooks/api/useCtemSignalsApi";
 import { useFormatter } from "@/i18n";
 import { formatCount } from "@/lib/number-format";
 import { formatDayIntl } from "@/lib/relative-time";
@@ -21,8 +21,8 @@ import { primaryAssetsRow, thresholdSource, thresholdWithSource } from "./decisi
 
 type Translate = (id: string, values?: Record<string, string | number>) => string;
 
-/** English labels of the signal states, translated where drawn. */
-export const SIGNAL_STATE_LABEL: Record<CtemSignalState, string> = {
+/** English labels of the signal states, translated where drawn; `case_closed` is a case_opened signal of a closed case (#4241). */
+export const SIGNAL_STATE_LABEL: Record<CtemSignalFilterState, string> = {
   new: "New",
   confirmed: "Confirmed",
   // The stored state keeps its name; it reads as what it is, never as a task (Sam, 23 Nov 2026, #1505).
@@ -30,16 +30,19 @@ export const SIGNAL_STATE_LABEL: Record<CtemSignalState, string> = {
   discarded: "Discarded",
   watchlist: "Watchlist",
   case_opened: "Case opened",
+  case_closed: "Case closed",
 };
 
 /** A signal state in the hot tones of the case states (#1267). */
-const SIGNAL_STATE_TONE: Record<CtemSignalState, HotTone> = {
+const SIGNAL_STATE_TONE: Record<CtemSignalFilterState, HotTone> = {
   new: "blue",
   confirmed: "blue",
   to_validate: "neutral",
   discarded: "neutral",
   watchlist: "yellow",
   case_opened: "orange",
+  // A closed case is no live work: neutral, as a stopped signal (#4241).
+  case_closed: "neutral",
 };
 
 /**
@@ -204,7 +207,7 @@ function policyCheckLabel(rule: string, passed: boolean, t_i18n: Translate): str
  * taken while OpenCTI did not answer is not final and says so (UX r1 B1 on #2548):
  * "Waiting for OpenCTI" while a retry is scheduled, "OpenCTI not read" once retries stopped.
  */
-export function signalStateLabel(state: CtemSignalState, decision: CtemDecisionRecord | null | undefined): string {
+export function signalStateLabel(state: CtemSignalFilterState, decision: CtemDecisionRecord | null | undefined): string {
   if (state === "to_validate") {
     const lookup = lookupRetry(decision);
     if (lookup === "scheduled") return "Waiting for OpenCTI";
@@ -213,7 +216,7 @@ export function signalStateLabel(state: CtemSignalState, decision: CtemDecisionR
   return SIGNAL_STATE_LABEL[state] ?? state;
 }
 
-function SignalStateChip({ state, decision }: { state: CtemSignalState; decision?: CtemDecisionRecord | null }) {
+function SignalStateChip({ state, decision }: { state: CtemSignalFilterState; decision?: CtemDecisionRecord | null }) {
   const { t_i18n } = useFormatter();
   return <ToneBadge tone={SIGNAL_STATE_TONE[state] ?? "neutral"}>{t_i18n(signalStateLabel(state, decision))}</ToneBadge>;
 }
@@ -565,7 +568,8 @@ export function DecisionReason({
   showInputs = false,
   showNextStep = showInputs,
 }: {
-  state: CtemSignalState;
+  /** The state the signal reads as (`signalShownState`): `case_closed` for a signal of a closed case. */
+  state: CtemSignalFilterState;
   decision: CtemDecisionRecord | null | undefined;
   /** The loop trace lists the inputs; a row keeps the chip and the sentence. */
   showInputs?: boolean;

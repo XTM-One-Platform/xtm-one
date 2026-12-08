@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import String, cast, func, or_, select
+from sqlalchemy import String, and_, case, cast, exists, func, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
@@ -574,6 +574,57 @@ def _visible(statement: Any, *, organization_id: uuid.UUID, recorded_by: str | N
     return statement
 
 
+#: The count key of a signal stored ``case_opened`` whose case is closed (#4241). A closed case keeps
+#: its signals (a failed retest or a person reopens it, and they count as live work again), but the
+#: counts by state never read them as open work: they count under this key, apart from ``case_opened``.
+CASE_CLOSED_COUNT = "case_closed"
+#: The states a list or a count filters on: the stored states, and :data:`CASE_CLOSED_COUNT` for the
+#: ``case_opened`` signals of a closed case, so the count a tab shows opens its own rows (UX r1 B1 on #4262).
+SIGNAL_FILTER_STATES: tuple[str, ...] = (*SIGNAL_STATES, CASE_CLOSED_COUNT)
+#: The ``case_state`` values :func:`count_signals` groups by (#4241): ``None`` for a signal in no case.
+CASE_STATE_OPEN = "open"
+CASE_STATE_CLOSED = "closed"
+
+
+def _case_open_condition() -> Any:
+    """SQL: the signal's case exists and is in an open state (#4241)."""
+    from app.models.ctem_case import OPEN_STATES, CtemCase
+
+    return exists().where(CtemCase.id == CtemSignal.case_id, CtemCase.state.in_(OPEN_STATES))
+
+
+def _counted_state_column() -> Any:
+    """The state a signal counts under: its stored state, :data:`CASE_CLOSED_COUNT` for a ``case_opened``
+    signal whose case is no longer open (#4241)."""
+    return case(
+        (and_(CtemSignal.state == "case_opened", ~_case_open_condition()), CASE_CLOSED_COUNT),
+        else_=CtemSignal.state,
+    )
+
+
+def _case_state_column() -> Any:
+    """``open`` or ``closed`` by the state of the signal's case, ``NULL`` for a signal in no case (#4241)."""
+    return case(
+        (CtemSignal.case_id.is_(None), None),
+        (_case_open_condition(), CASE_STATE_OPEN),
+        else_=CASE_STATE_CLOSED,
+    )
+
+
+def _state_condition(state: str) -> Any:
+    """SQL: the signals a state filter keeps; ``case_opened`` keeps those of an open case only (#4241)."""
+    if state == "case_opened":
+        return and_(CtemSignal.state == "case_opened", _case_open_condition())
+    if state == CASE_CLOSED_COUNT:
+        return and_(CtemSignal.state == "case_opened", ~_case_open_condition())
+    return CtemSignal.state == state
+
+
+def _empty_state_counts() -> dict[str, int]:
+    """Every state at 0, with :data:`CASE_CLOSED_COUNT` (#4241)."""
+    return {**{s: 0 for s in SIGNAL_STATES}, CASE_CLOSED_COUNT: 0}
+
+
 #: The sorts the signal list takes (#3158), each a column of ``ctem_signals``; ``last_seen`` is the default.
 SIGNAL_SORTS: tuple[str, ...] = ("last_seen", "first_seen", "subject", "path", "source", "state", "case")
 #: The longest search term the list takes.
@@ -671,7 +722,7 @@ def _filtered(
 
 def _check_filters(state: str | None, trigger_paths: list[str], lens: str | None) -> None:
     for name, values, allowed in (
-        ("state", [state] if state is not None else [], SIGNAL_STATES),
+        ("state", [state] if state is not None else [], SIGNAL_FILTER_STATES),
         ("trigger_path", trigger_paths, TRIGGER_PATHS),
         ("lens", [lens] if lens is not None else [], LENSES),
     ):
@@ -724,11 +775,13 @@ async def list_signals(
         cve=cve,
         q=q,
     )
-    counted = base.with_only_columns(CtemSignal.state, func.count()).group_by(CtemSignal.state)
-    counts = {s: 0 for s in SIGNAL_STATES}
+    # #4241: a case_opened signal of a closed case counts under case_closed, never as live work.
+    counted_state = _counted_state_column()
+    counted = base.with_only_columns(counted_state, func.count()).group_by(counted_state)
+    counts = _empty_state_counts()
     for value, number in (await db.execute(counted)).all():
         counts[value] = int(number)
-    page = base.where(CtemSignal.state == state) if state else base
+    page = base.where(_state_condition(state)) if state else base
     total = counts.get(state, 0) if state else sum(counts.values())
     order = _sort_columns(sort, direction)
     page = page.order_by(*order).limit(max(1, min(int(limit), MAX_PAGE))).offset(max(0, int(offset)))
@@ -738,7 +791,10 @@ async def list_signals(
         # on the page's ids alone: the JSON columns are parsed for the rows shown, never for the
         # rows an OFFSET skips (448 ms at offset 2,000 of 10,000 signals when they were).
         ids = page.with_only_columns(CtemSignal.id).scalar_subquery()
-        summary = [expression.label(name) for name, expression in _ROW_SUMMARY.items()]
+        # #4241 (UX r1 B1 on #4262): the row says whether its case is still open, so a closed case's
+        # signal reads "Case closed", never "Case opened".
+        columns = {**_ROW_SUMMARY, "case_state": _case_state_column()}
+        summary = [expression.label(name) for name, expression in columns.items()]
         statement = (
             select(CtemSignal, *summary)
             .options(defer(CtemSignal.decision), defer(CtemSignal.evidence))
@@ -746,7 +802,7 @@ async def list_signals(
             .order_by(*order)
         )
         found = (await db.execute(statement)).all()
-        shaped = [to_row_dict(record[0], dict(zip(_ROW_SUMMARY, record[1:], strict=True))) for record in found]
+        shaped = [to_row_dict(record[0], dict(zip(columns, record[1:], strict=True))) for record in found]
         return shaped, total, counts
     rows = (await db.execute(page)).scalars()
     return list(rows), total, counts
@@ -819,6 +875,8 @@ def to_row_dict(signal: CtemSignal, summary: dict[str, Any]) -> dict[str, Any]:
         "state": signal.state,
         "decision": _row_decision(summary),
         "case_id": str(signal.case_id) if signal.case_id else None,
+        # #4241: "open" or "closed" by the state of the signal's case, None for a signal in no case.
+        "case_state": summary.get("case_state"),
         "recorded_via": signal.recorded_via,
     }
 
@@ -868,10 +926,10 @@ async def signal_facets(
             q=q if with_table and with_search else None,
         )
         if state and with_table:
-            statement = statement.where(CtemSignal.state == state)
+            statement = statement.where(_state_condition(state))
         return statement.group_by(column)
 
-    out: dict[str, dict[str, int]] = {"trigger_path": {}, "source": {}, "state": {s: 0 for s in SIGNAL_STATES}}
+    out: dict[str, dict[str, int]] = {"trigger_path": {}, "source": {}, "state": _empty_state_counts()}
     # Every source of the state is listed, at 0 when the path filter or the search keeps none of
     # it, so the Filters panel dims it instead of dropping it (#2578, UX round 1 of #3165).
     if paths or q:
@@ -894,14 +952,14 @@ async def signal_facets(
         for key in provider_keys(str(value)) or [str(value)]:
             out["source"][key] = out["source"].get(key, 0) + int(number)
     for value, number in (
-        await db.execute(grouped(CtemSignal.state, with_paths=False, with_providers=False, with_table=False))
+        await db.execute(grouped(_counted_state_column(), with_paths=False, with_providers=False, with_table=False))
     ).all():
         out["state"][str(value)] = int(number)
     return out
 
 
 #: The dimensions ``count_signals`` groups by (#2830).
-COUNT_DIMENSIONS: tuple[str, ...] = ("trigger_path", "state", "reason_code", "source", "decided_hour")
+COUNT_DIMENSIONS: tuple[str, ...] = ("trigger_path", "state", "reason_code", "source", "decided_hour", "case_state")
 
 
 def _reason_code_column() -> Any:
@@ -940,26 +998,29 @@ async def count_signals(
     Same visibility and filters as :func:`list_signals`; rows sorted by count, the largest first.
     A signal the gate has not decided yet counts under ``reason_code`` ``None``. ``decided_hour``
     and *decided_since* read the latest decision only (#3042): a signal decided twice counts once,
-    at its last decision; there is no transition history.
+    at its last decision; there is no transition history. ``state`` counts a ``case_opened`` signal
+    of a closed case under :data:`CASE_CLOSED_COUNT` and the ``case_opened`` filter keeps the signals
+    of an open case only; ``case_state`` groups by the state of the signal's case (#4241).
     """
     dimensions = list(dict.fromkeys(group_by))
     unknown = [d for d in dimensions if d not in COUNT_DIMENSIONS]
     if unknown or not dimensions:
         raise SignalError(f"group_by takes one or more of: {', '.join(COUNT_DIMENSIONS)}")
-    for name, value, allowed in (("state", state, SIGNAL_STATES), ("trigger_path", trigger_path, TRIGGER_PATHS)):
+    for name, value, allowed in (("state", state, SIGNAL_FILTER_STATES), ("trigger_path", trigger_path, TRIGGER_PATHS)):
         if value is not None and value not in allowed:
             raise SignalError(f"{name} must be one of: {', '.join(allowed)}")
     columns = {
         "trigger_path": CtemSignal.trigger_path,
-        "state": CtemSignal.state,
+        "state": _counted_state_column(),
         "reason_code": _reason_code_column(),
         "source": CtemSignal.source_provider,
         "decided_hour": _decided_hour_column(),
+        "case_state": _case_state_column(),
     }
     chosen = [columns[d] for d in dimensions]
     statement = _visible(select(*chosen, func.count()), organization_id=organization_id, recorded_by=recorded_by)
     if state:
-        statement = statement.where(CtemSignal.state == state)
+        statement = statement.where(_state_condition(state))
     if trigger_path:
         statement = statement.where(CtemSignal.trigger_path == trigger_path)
     if source_provider and source_provider.strip():
@@ -989,14 +1050,16 @@ async def counts_by_path(
     """The signals the reader may see, counted by trigger path then state (CTEM-30, #937).
 
     Same visibility as :func:`list_signals`, so a path never counts a signal
-    the reader cannot open. Every path and state is present, zeros included.
+    the reader cannot open. Every path and state is present, zeros included; a
+    ``case_opened`` signal of a closed case counts under :data:`CASE_CLOSED_COUNT` (#4241).
     """
+    counted_state = _counted_state_column()
     statement = _visible(
-        select(CtemSignal.trigger_path, CtemSignal.state, func.count()),
+        select(CtemSignal.trigger_path, counted_state, func.count()),
         organization_id=organization_id,
         recorded_by=recorded_by,
-    ).group_by(CtemSignal.trigger_path, CtemSignal.state)
-    counts = {path: {s: 0 for s in SIGNAL_STATES} for path in TRIGGER_PATHS}
+    ).group_by(CtemSignal.trigger_path, counted_state)
+    counts = {path: _empty_state_counts() for path in TRIGGER_PATHS}
     for path, state, number in (await db.execute(statement)).all():
         if path in counts and state in counts[path]:
             counts[path][state] = int(number)
@@ -1549,7 +1612,7 @@ def path_catalog(
             "sources_available": sum(1 for s in sources if _available_here(s)),
         }
         if counts is not None:
-            by_state = counts.get(path) or {s: 0 for s in SIGNAL_STATES}
+            by_state = counts.get(path) or _empty_state_counts()
             row["counts"] = by_state
             row["total"] = sum(by_state.values())
             row["configured"] = row["listener"] or row["total"] > 0
