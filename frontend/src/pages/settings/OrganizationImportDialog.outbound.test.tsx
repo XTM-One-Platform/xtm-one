@@ -30,6 +30,8 @@ const SOURCES = {
       sources: [
         { source: "openaev", available: true, reason: "", filters: ["tags", "category"] },
         { source: "opencti", available: true, reason: "", filters: ["labels", "category"] },
+        // #4230: OpenCRQ supporting assets, readable (#4193) and pushable.
+        { source: "opencrq", available: true, reason: "", filters: ["tenant_id", "min_criticality"] },
         { source: "intune", available: true, reason: "", filters: [] },
       ],
     },
@@ -40,6 +42,7 @@ const SOURCES = {
 const DIRECTIONS = [
   { section: "assets", source: "openaev", directions: ["inbound", "outbound"], reason: "" },
   { section: "assets", source: "opencti", directions: ["inbound", "outbound"], reason: "" },
+  { section: "assets", source: "opencrq", directions: ["inbound", "outbound"], reason: "" },
   { section: "primary_assets", source: "opencrq", directions: ["inbound"], reason: "OpenCRQ owns its primary assets." },
 ];
 
@@ -105,6 +108,26 @@ describe("OrganizationImportDialog, Push to a platform (#1982 S4)", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Save the sync" }));
     await waitFor(() =>
       expect(post).toHaveBeenCalledWith("/organization-context/syncs", expect.objectContaining({ section: "assets", source: "opencti", direction: "outbound", remove_gone: false })),
+    );
+  });
+
+  it("lists OpenCRQ as a target of an Assets push and saves an outbound sync to it (#4230)", async () => {
+    renderWithProviders(
+      <MemoryRouter>
+        <OrganizationImportDialog open onOpenChange={() => {}} />
+      </MemoryRouter>,
+    );
+    fireEvent.click(await choice("outbound"));
+    fireEvent.click(await choice("assets"));
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await choice("openaev");
+    await choice("opencti");
+    fireEvent.click(await choice("opencrq"));
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Save the sync" }));
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith("/organization-context/syncs", expect.objectContaining({ section: "assets", source: "opencrq", direction: "outbound", remove_gone: false })),
     );
   });
 
