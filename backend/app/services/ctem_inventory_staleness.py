@@ -226,17 +226,16 @@ async def evaluate(
     started = _resumed_from(resume, organization_id)
     at: datetime = started["at"] if started else (now or datetime.now(UTC))
     if is_excluded(parse_excluded(profile), PATH, PROVIDER, KIND):
-        from app.services import ctem_sensor_coverage
-
-        # #3927 slice 4b: path 12's device coverage has its own switch; path 6 off does not stop it.
+        # #3927 slice 4b: path 12's device coverage has its own switch; path 6 off does not stop it,
+        # nor the #4216 re-scope of the blind_spot cases that coverage raises.
         return {
             "at": at.isoformat(),
             "stale_after_days": stale_days,
             "recorded": 0,
             "skipped": "excluded",
             "complete": True,
-            "sensor_coverage": await ctem_sensor_coverage.evaluate(
-                db, organization_id=organization_id, profile=profile, stale_days=stale_days, now=at
+            **await _coverage_passes(
+                db, organization_id=organization_id, profile=profile, stale_days=stale_days, at=at
             ),
         }
     syncs = await _read_syncs(db)
@@ -331,12 +330,26 @@ async def evaluate(
     if complete:
         out["truncated"] = max(0, await _count(db, organization_id) - counts["evaluated"])
         # #3927 slice 4b: once the inventory was read whole, its devices no EDR sensor reports (path 12).
-        from app.services import ctem_sensor_coverage
-
-        out["sensor_coverage"] = await ctem_sensor_coverage.evaluate(
-            db, organization_id=organization_id, profile=profile, stale_days=stale_days, now=at
+        out.update(
+            await _coverage_passes(db, organization_id=organization_id, profile=profile, stale_days=stale_days, at=at)
         )
     return out
+
+
+async def _coverage_passes(
+    db: AsyncSession, *, organization_id: uuid.UUID, profile: Any, stale_days: int, at: datetime
+) -> dict[str, Any]:
+    """Path 12's device coverage, then the #4216 re-scope of the open blind_spot cases (EDR sensor or agent).
+
+    Run on both branches of :func:`evaluate`: path 6 excluded or the inventory read whole.
+    """
+    from app.services import ctem_case_rescope, ctem_sensor_coverage
+
+    coverage = await ctem_sensor_coverage.evaluate(
+        db, organization_id=organization_id, profile=profile, stale_days=stale_days, now=at
+    )
+    rescoped = await ctem_case_rescope.daily_blind_spot_pass(db, organization_id=organization_id, now=at)
+    return {"sensor_coverage": coverage, "blind_spot_rescope": rescoped}
 
 
 async def _redis() -> Any:
