@@ -1028,9 +1028,15 @@ def fleet_past_due_trigger() -> dict[str, object]:
     """The work items of the fleet's members that crossed their due date (#1662).
 
     An open decision is left out (#3085): the platform reminded its recipient
-    and its own card is the decision, so the listener has nothing to ask.
+    and its own card is the decision, so the listener has nothing to ask. So is an
+    item that waits on an open decision of its CTEM case alone (#4388): that
+    decision got the note, and a card would ask the same person twice.
     """
-    return {"event": "work_item.past_due", "scope": "fleet", "filter": {"needs_human": False}}
+    return {
+        "event": "work_item.past_due",
+        "scope": "fleet",
+        "filter": {"needs_human": False, "waits_on_case_decision": {"ne": True}},
+    }
 
 
 def fleet_past_due_prompt(fleet: Fleet) -> str:
