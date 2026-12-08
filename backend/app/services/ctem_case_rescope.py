@@ -9,7 +9,7 @@ no longer holds, through the close path of the #3950 rollback (pending gates and
 cancelled, decision groups pruned, open evidence requests answered, ``ctem_case.resolved``
 raised with the kind).
 
-The rule decided today is the ``stale_asset`` one, from both of its sources:
+Two rules are decided today. The ``stale_asset`` one, from both of its sources:
 
 - the inventory pass (``stale_asset:xtm_one:<detail>:<record id>``): an ``unseen`` record whose
   ``last_seen_at`` is now within ``attack_surface.stale_after_days`` no longer holds (seen
@@ -18,10 +18,21 @@ The rule decided today is the ``stale_asset`` one, from both of its sources:
 - the attack-surface pass (``stale_asset:attack_surface:<host>:unseen``): a host whose baseline
   ``last_seen_at`` is within the threshold no longer holds.
 
-A record or host the platform cannot read any more holds (never a close on missing evidence),
-and so does a member of another source or path. A case with a validation plan is never closed
-by it (#857: it closes on its passing validation). A closed case's signals carry the decision and
-are re-keyed, and the attack-surface baseline forgets their key, so a record or host that crosses
+The ``surface_drift`` one (#4201), from both of its sources:
+
+- the attack-surface pass (``surface_drift:attack_surface:<host>:new_host``): a host the inventory
+  now declares (the pass's own matcher, :func:`app.services.ctem_attack_surface.declared_match`),
+  a host ``attack_surface.excluded_hosts`` now names, or a host the latest committed pass saw out
+  of the owned domains and ranges no longer holds;
+- OpenAEV (``surface_drift:openaev:<asset id>``, an ``asset_created`` delivery): an asset the
+  inventory now declares, matched on its name, hostname, external reference or address, no
+  longer holds.
+
+A record, host or asset the platform cannot read any more holds (never a close on missing
+evidence), and so does a member of another source, path or detail (a port drift, runZero). A case
+with a validation plan is never closed by it (#857: it closes on its passing validation). A closed
+case's signals carry the decision and are re-keyed, and the attack-surface baseline forgets their
+key, so a record or host that crosses
 the threshold again raises a fresh signal and opens a fresh case. The kept ``unseen`` signals
 of the inventory have their label rewritten with the current threshold.
 
@@ -30,7 +41,7 @@ of the inventory have their label rewritten with the current threshold.
 
 from __future__ import annotations
 
-import re
+import logging
 import time
 import uuid
 from collections import Counter, defaultdict
@@ -44,8 +55,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 
+logger = logging.getLogger(__name__)
+
 #: The trigger paths a rule decides again today.
-RESCOPED_PATHS: tuple[str, ...] = ("stale_asset",)
+RESCOPED_PATHS: tuple[str, ...] = ("stale_asset", "surface_drift")
 #: Open cases one call reads at most, oldest id first; ``next_cursor`` continues.
 PAGE = 200
 #: The seconds one call spends before it answers what it counted and the next cursor.
@@ -66,8 +79,17 @@ VALIDATION_PLAN = "validation_plan"
 NOT_READABLE = "not_readable"
 NO_RULE = "no_rescope_rule"
 
+#: What a ``surface_drift`` member's verdict says (#4201).
+DECLARED = "declared_since"
+EXCLUDED = "excluded_host"
+OUT_OF_SCOPE = "out_of_scope"
+STILL_DRIFTING = "still_drifting"
+
 _INVENTORY = "stale_asset:xtm_one:"
 _SURFACE = "stale_asset:attack_surface:"
+_DRIFT_HOST = "surface_drift:attack_surface:"
+_NEW_HOST = ":new_host"
+_DRIFT_ASSET = "surface_drift:openaev:"
 
 
 @dataclass(frozen=True)
@@ -99,6 +121,74 @@ def _seen_reason(signal: Any, seen: datetime) -> str:
     return SEEN_AGAIN if before is None or seen > before else UNDER_THRESHOLD
 
 
+@dataclass(frozen=True)
+class DriftContext:
+    """What the ``surface_drift`` rule reads (#4201): the declared index, the exclusions, the scope, the latest pass."""
+
+    declared: Any
+    excluded: tuple[str, ...] = ()
+    domains: tuple[str, ...] = ()
+    ranges: tuple[str, ...] = ()
+    latest_pass_at: datetime | None = None
+
+
+def _declared_line(asset: Any, by: str) -> str:
+    parts = [f"source {getattr(asset, 'source', '') or 'manual'}"]
+    owner = str(getattr(asset, "owner", "") or "")
+    if owner:
+        parts.append(f"owner {owner[:200]}")
+    parts.append(f"matched on {by}")
+    return f"record {str(getattr(asset, 'name', '') or '?')[:200]} ({', '.join(parts)})"
+
+
+def _decide_drift_host(key: str, evidence: dict[str, Any], hosts: dict[str, Any], drift: DriftContext) -> Verdict:
+    from app.services.ctem_attack_surface import declared_match, excluded_by, in_scope
+
+    host = key[len(_DRIFT_HOST) : -len(_NEW_HOST)]
+    ips = evidence.get("ips") or []
+    row = hosts.get(host)
+    ip = str(ips[0]) if ips else str(getattr(row, "ip", "") or "")
+    asset, by = declared_match(drift.declared, host, ip)
+    if asset is not None:
+        return Verdict(False, DECLARED, f"host {host} is now declared: {_declared_line(asset, by)}")
+    pattern = excluded_by(host, drift.excluded)
+    if pattern:
+        return Verdict(False, EXCLUDED, f"host {host} is now excluded by attack_surface.excluded_hosts {pattern!r}")
+    seen = _utc(getattr(row, "last_seen_at", None)) if row is not None else None
+    if seen is None or drift.latest_pass_at is None:
+        return Verdict(True, NOT_READABLE)
+    if seen >= drift.latest_pass_at and not in_scope(host, ip, drift.domains, drift.ranges):
+        return Verdict(
+            False,
+            OUT_OF_SCOPE,
+            f"host {host} seen by the pass of {drift.latest_pass_at.isoformat()} outside the owned domains and ranges",
+        )
+    return Verdict(True, STILL_DRIFTING)
+
+
+def _decide_drift_asset(key: str, evidence: dict[str, Any], drift: DriftContext) -> Verdict:
+    from app.services.ctem_attack_surface import declared_match
+
+    asset_id = key[len(_DRIFT_ASSET) :]
+    keys: list[tuple[str, str]] = []
+    for field, kind in (("external_references", "external reference"), ("hostnames", "hostname"), ("assets", "name")):
+        values = evidence.get(field) or []
+        keys.extend((str(v), kind) for v in (values if isinstance(values, list) else [values]) if str(v or "").strip())
+    ips = evidence.get("ips") or []
+    keys.extend((str(v), "address") for v in (ips if isinstance(ips, list) else [ips]) if str(v or "").strip())
+    if not keys:
+        return Verdict(True, NOT_READABLE)
+    for value, kind in keys:
+        asset, by = declared_match(drift.declared, value, value if kind == "address" else "")
+        if asset is not None:
+            return Verdict(
+                False,
+                DECLARED,
+                f"OpenAEV asset {asset_id} ({kind} {value}) is now declared: {_declared_line(asset, by)}",
+            )
+    return Verdict(True, STILL_DRIFTING)
+
+
 def decide_member(
     signal: Any,
     *,
@@ -107,26 +197,26 @@ def decide_member(
     hosts: dict[str, Any],
     now: datetime,
     stale_days: int,
-    record_sources: tuple[str, ...] = (),
+    drift: DriftContext | None = None,
 ) -> Verdict:
-    """Whether *signal* still holds today (pure): see the module rule.
-
-    *record_sources* narrows the rule to inventory records of those sources (#4210): any other
-    member holds (``no_rescope_rule``), so the case stays open.
-    """
+    """Whether *signal* still holds today (pure): see the module rule."""
     key = str(signal.dedupe_key or "")
     if signal.trigger_path not in RESCOPED_PATHS:
         return Verdict(True, NO_RULE)
-    if record_sources and not key.startswith(_INVENTORY):
-        return Verdict(True, NO_RULE)
+    if signal.trigger_path == "surface_drift":
+        evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
+        is_host = key.startswith(_DRIFT_HOST) and key.endswith(_NEW_HOST)
+        if not (is_host or key.startswith(_DRIFT_ASSET)):
+            return Verdict(True, NO_RULE)
+        if drift is None:
+            return Verdict(True, NOT_READABLE)
+        return _decide_drift_host(key, evidence, hosts, drift) if is_host else _decide_drift_asset(key, evidence, drift)
     limit = now - timedelta(days=stale_days)
     evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
     if key.startswith(_INVENTORY):
         record = records.get(str(evidence.get("record_id") or ""))
         if record is None:
             return Verdict(True, NOT_READABLE)
-        if record_sources and str(record.source or "") not in record_sources:
-            return Verdict(True, NO_RULE)
         where = f"record {record.name} (source {record.source})"
         if str(evidence.get("detail") or "") == "orphaned":
             sync_id = str(record.sync_id or "")
@@ -253,11 +343,7 @@ async def _records(db: AsyncSession, organization_id: uuid.UUID, signals: list[C
 async def _hosts(db: AsyncSession, organization_id: uuid.UUID, signals: list[CtemSignal]) -> dict[str, Any]:
     from app.models.ctem_surface_observation import CtemSurfaceObservation
 
-    names = [
-        s.dedupe_key[len(_SURFACE) : -len(":unseen")]
-        for s in signals
-        if s.dedupe_key.startswith(_SURFACE) and s.dedupe_key.endswith(":unseen")
-    ]
+    names = [host for host in (_surface_host(str(s.dedupe_key or "")) for s in signals) if host]
     if not names:
         return {}
     rows = await db.execute(
@@ -266,6 +352,51 @@ async def _hosts(db: AsyncSession, organization_id: uuid.UUID, signals: list[Cte
         )
     )
     return {r.host: r for r in rows.scalars()}
+
+
+async def _gate_holds(db: AsyncSession, case: Any) -> bool:
+    """Whether an automatic close of *case* must go to its person (the sweep's helper, #3802)."""
+    from app.services import ctem_case_asset_retire as retire
+
+    return await retire._gate_holds(db, case)
+
+
+async def _propose_close(db: AsyncSession, case: Any, *, reason: str, now: datetime) -> bool:
+    """Write the proposed close in the case history once (the sweep's helper, #3802)."""
+    from app.services import ctem_case_asset_retire as retire
+
+    return await retire._propose_close(db, case, reason=reason[:300], evidence=EVIDENCE_LEAD, now=now)
+
+
+def _surface_host(key: str) -> str:
+    """The attack-surface host a ``stale_asset`` unseen or ``surface_drift`` new-host key names, else ``""``."""
+    if key.startswith(_SURFACE) and key.endswith(":unseen"):
+        return key[len(_SURFACE) : -len(":unseen")]
+    if key.startswith(_DRIFT_HOST) and key.endswith(_NEW_HOST):
+        return key[len(_DRIFT_HOST) : -len(_NEW_HOST)]
+    return ""
+
+
+async def _drift_context(db: AsyncSession, organization_id: uuid.UUID, profile: Any) -> DriftContext | None:
+    """The ``surface_drift`` rule's reads (#4201), or ``None`` when the inventory is unreadable (every drift holds)."""
+    from app.services.ctem_attack_surface import _declared, _previous_pass
+
+    try:
+        declared = _declared(profile)
+        latest = await _previous_pass(db, organization_id)
+    except Exception:
+        logger.warning(
+            "CTEM re-scope: the inventory or the latest pass of %s is unreadable", organization_id, exc_info=True
+        )
+        return None
+    surface = getattr(profile, "attack_surface", None)
+    return DriftContext(
+        declared=declared,
+        excluded=tuple(getattr(surface, "excluded_hosts", None) or ()),
+        domains=tuple(getattr(profile, "owned_domains", None) or ()),
+        ranges=tuple(getattr(profile, "address_ranges", None) or ()),
+        latest_pass_at=latest.at if latest is not None else None,
+    )
 
 
 async def _sync_ids(db: AsyncSession) -> set[str]:
@@ -281,10 +412,7 @@ def _rekeyed(key: str, at: datetime) -> str:
 
 
 def _refreshed_label(signal: CtemSignal, record: Any, now: datetime, stale_days: int) -> str | None:
-    """The label of a kept inventory ``unseen`` signal as the pass writes it today, or ``None`` when unchanged.
-
-    Since #4210 the label carries no day count and no threshold (they are in the evidence).
-    """
+    """The label of a kept inventory ``unseen`` signal under the current threshold, or ``None`` when unchanged."""
     from app.services.ctem_inventory_staleness import _reason
 
     evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
@@ -296,19 +424,6 @@ def _refreshed_label(signal: CtemSignal, record: Any, now: datetime, stale_days:
     days = max(stale_days, (now - seen).days)
     label = f"{record.name}: {_reason('unseen', {'days_unseen': days}, stale_days)}"[:300]
     return None if label == signal.subject_label else label
-
-
-#: The day count and threshold an inventory case title carried before #4210.
-_TITLE_COUNT = re.compile(r": not seen by its source for \d+ days \(threshold \d+\)")
-
-
-def refreshed_title(title: str) -> str | None:
-    """A ``stale_asset`` case title without the day count and threshold it was opened with (#4210, pure).
-
-    ``None`` when the title carries none.
-    """
-    new = _TITLE_COUNT.sub(": not seen by its source", title or "")
-    return None if new == title else new
 
 
 async def rescope(
@@ -326,12 +441,8 @@ async def rescope(
     actor: str | None = None,
     clock: Any = time.monotonic,
     now: datetime | None = None,
-    record_sources: tuple[str, ...] = (),
 ) -> dict[str, Any]:
-    """Re-scope the matched open cases; see the module rule. ``ValueError`` on a bad filter or cursor.
-
-    *record_sources* (#4210): only inventory records of those sources may close a case.
-    """
+    """Re-scope the matched open cases; see the module rule. ``ValueError`` on a bad filter or cursor."""
     from app.services import ctem_case_loop as loop
     from app.services import ctem_cases as rules
     from app.services import organization_context as org_context
@@ -379,8 +490,10 @@ async def rescope(
     records = await _records(db, organization_id, every)
     hosts = await _hosts(db, organization_id, every)
     sync_ids = await _sync_ids(db)
+    drift = await _drift_context(db, organization_id, profile) if "surface_drift" in paths else None
     pending = loop.PendingEvents()
     closing: list[str] = []
+    proposing: list[str] = []
     kept: list[str] = []
     by_reason: Counter[str] = Counter()
     kept_by_reason: Counter[str] = Counter()
@@ -397,13 +510,7 @@ async def rescope(
         others = len(rows) - len(mine)
         verdicts = [
             decide_member(
-                s,
-                records=records,
-                sync_ids=sync_ids,
-                hosts=hosts,
-                now=at,
-                stale_days=stale_days,
-                record_sources=record_sources,
+                s, records=records, sync_ids=sync_ids, hosts=hosts, now=at, stale_days=stale_days, drift=drift
             )
             for s in mine
         ]
@@ -420,10 +527,16 @@ async def rescope(
                         s.subject_label = label
                         s.updated_at = at
                         labels_refreshed += 1
-                title = refreshed_title(case.title)
-                if title:
-                    case.title = title
-                    labels_refreshed += 1
+            continue
+        lines = [v.evidence for v in verdicts if v.evidence]
+        if await _gate_holds(db, case):
+            # #4201: a gate that waits for a person is never bypassed (the sweep's rule, #3802 / #4194):
+            # the close is proposed in the case history, the person decides.
+            proposing.append(str(case.id))
+            if not dry_run:
+                await _propose_close(
+                    db, case, reason=f"{EVIDENCE_LEAD}: no longer holds: {why}; " + "; ".join(lines), now=at
+                )
             continue
         by_reason[why] += 1
         closing.append(str(case.id))
@@ -434,7 +547,6 @@ async def rescope(
             closing.pop()
             by_reason[why] -= 1
             continue
-        lines = [v.evidence for v in verdicts if v.evidence]
         evidence_text = (
             f"{lead}; threshold {stale_days} days (profile version {version_no}); decided {at.isoformat()}: "
             + "; ".join(lines)
@@ -492,6 +604,9 @@ async def rescope(
         "cases_read": read,
         "would_close" if dry_run else "closed": len(closing),
         "kept_open": len(kept),
+        # #4201: cases that no longer hold but whose gate waits for a person: the close is proposed, never made.
+        "would_propose_close" if dry_run else "close_proposed": len(proposing),
+        "case_ids_close_proposed": proposing[:ID_CAP],
         "by_reason": dict(by_reason),
         "kept_open_by_reason": dict(kept_by_reason),
         "by_path": dict(by_path),
@@ -521,8 +636,9 @@ async def _release(
     freed: dict[str, list[str]] = defaultdict(list)
     for s in signals:
         old = str(s.dedupe_key)
-        if old.startswith(_SURFACE) and old.endswith(":unseen"):
-            freed[old[len(_SURFACE) : -len(":unseen")]].append(old)
+        host = _surface_host(old)
+        if host:
+            freed[host].append(old)
         s.dedupe_key = _rekeyed(old, at)
         # As the #3950 rollback: a signal bound to the case keeps case_opened (the resolved case owns it),
         # its decision says why; the re-key alone frees the next sighting.
