@@ -11,10 +11,12 @@ import CtemAssetDetail from "./CtemAssetDetail";
 
 const OPENAEV_URL = "https://aev.example/admin/assets/69ffa9e0-31a2-4bf2-a3c2-03e6349e123d";
 const OPENCTI_URL = "https://cti.example/dashboard/id/system--1";
+const GITHUB_URL = "https://github.com/acme/api";
 
 const RECORDS: AssetSourceRecord[] = [
   { source: "openaev", external_id: "69ffa9e0-31a2-4bf2-a3c2-03e6349e123d", identifiers: {}, fields: {}, last_seen: null, url: OPENAEV_URL },
   { source: "opencti", external_id: "system--1", identifiers: {}, fields: {}, last_seen: null, url: OPENCTI_URL },
+  { source: "github", external_id: "acme/api", identifiers: {}, fields: {}, last_seen: null, url: GITHUB_URL },
   { source: "csv", external_id: "row-1", identifiers: {}, fields: {}, last_seen: null, url: null },
   { source: "manual", external_id: "row-2", identifiers: {}, fields: {}, last_seen: null, url: "javascript:alert(1)" },
 ];
@@ -35,7 +37,7 @@ vi.mock("@/hooks/api/useOrganizationAssetsApi", async (importOriginal) => ({
       owner: null,
       os_family: null,
       os_version: null,
-      sources: ["openaev", "opencti", "csv", "manual"],
+      sources: ["openaev", "opencti", "github", "csv", "manual"],
       software_count: 0,
       merged_on: [],
       fields: {},
@@ -80,7 +82,7 @@ describe("CtemAssetDetail source record links", () => {
   it("opens each record with a url in its product, in a new tab", () => {
     renderPage();
     const links = screen.getAllByTestId("asset-record-source-link");
-    expect(links.map((a) => a.getAttribute("href"))).toEqual([OPENAEV_URL, OPENCTI_URL]);
+    expect(links.map((a) => a.getAttribute("href")).sort()).toEqual([GITHUB_URL, OPENAEV_URL, OPENCTI_URL].sort());
     for (const link of links) {
       expect(link.getAttribute("target")).toBe("_blank");
       expect(link.getAttribute("rel")).toBe("noopener noreferrer");
@@ -91,12 +93,15 @@ describe("CtemAssetDetail source record links", () => {
     renderPage();
     expect(screen.getByRole("link", { name: "Open in OpenAEV" }).getAttribute("href")).toBe(OPENAEV_URL);
     expect(screen.getByRole("link", { name: "Open in OpenCTI" }).getAttribute("href")).toBe(OPENCTI_URL);
+    // UX round 1 on #4314, B1: the product name, never the source key.
+    expect(screen.getByRole("link", { name: "Open in GitHub" }).getAttribute("href")).toBe(GITHUB_URL);
+    expect(screen.queryByRole("link", { name: "Open in github" })).toBeNull();
   });
 
   it("draws no link for a record without a url or with an unsafe one", () => {
     renderPage();
     expect(screen.getByText("row-1")).toBeInTheDocument();
     expect(screen.getByText("row-2")).toBeInTheDocument();
-    expect(screen.getAllByTestId("asset-record-source-link")).toHaveLength(2);
+    expect(screen.getAllByTestId("asset-record-source-link")).toHaveLength(3);
   });
 });
