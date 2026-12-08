@@ -3,7 +3,8 @@
 PostgreSQL 16 + pgvector (and the contrib extensions of CONTRIB_EXTENSIONS), a
 Redis-API store and an S3 store, the three services
 CI gives the ``integration`` tests (``.github/workflows/ci.yml``), started on
-loopback inside one sandbox container. Standard library only.
+loopback inside one sandbox container. Standard library only, but for the
+smoke test, which uses the backend's S3 client of the image.
 
 Three uses:
 
@@ -21,7 +22,9 @@ Three uses:
 
 ``python stores.py --smoke``
     The image smoke test (``sandbox-images.yml``, ``--network none``): start
-    the three stores, check pgvector, PING and the S3 health route, stop.
+    the three stores, check pgvector, PING, an S3 round trip with the backend's
+    client and the credentials above, and that nothing listens off loopback,
+    stop.
 
 The lab (``.xtm-one/lab/lab.py``) starts the same stores through
 :func:`start_all`. dev-docs/sandbox-image-hardening.md names the stores as a
@@ -32,6 +35,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import ipaddress
 import json
 import os
 import re
@@ -58,10 +62,11 @@ PGSERVER = (
     "sha256",
     "5577ba9112506f1eaad82ec79843fd62f9a852902acbc23fa306413aa5f28de4",
 )
-SILO = (
-    "https://github.com/pgsty/silo/releases/download/RELEASE.2026-10-26T00-00-00Z/silo_20261026000000.0.0_linux_amd64.tar.gz",
+# RustFS 1.0.7, its static (musl) build: the RustFS version the XTM suite stacks run (FiligranHQ/xtm-docker).
+RUSTFS = (
+    "https://github.com/rustfs/rustfs/releases/download/1.0.7/rustfs-linux-x86_64-musl-v1.0.7.zip",
     "sha256",
-    "4119e6da79be4f1b9ec9c619f72752f2e26e7447191dba969c02e4795fed8f92",
+    "c90a40ba8cdc1468c71029a4d65fdd13449720183d3a8e00bc61ab09fcd448a5",
 )
 DRAGONFLY = (
     "https://github.com/dragonflydb/dragonfly/releases/download/v2.0.2/dragonfly-x86_64.tar.gz",
@@ -81,7 +86,7 @@ PG_CONTRIB = (
 )
 #: Contrib extensions copied from PG_CONTRIB: each needs libc alone at load.
 CONTRIB_EXTENSIONS = ("unaccent", "pg_trgm", "citext", "btree_gin", "btree_gist", "hstore", "fuzzystrmatch")
-ARTEFACTS = {"postgres": PGSERVER, "postgres-contrib": PG_CONTRIB, "redis": DRAGONFLY, "s3": SILO}
+ARTEFACTS = {"postgres": PGSERVER, "postgres-contrib": PG_CONTRIB, "redis": DRAGONFLY, "s3": RUSTFS}
 
 STORES_DIR = Path(os.environ.get("XTM_STORES", "/opt/stores"))
 MANIFEST = "MANIFEST.json"
@@ -126,6 +131,29 @@ def installed(dest: Path, names: tuple[str, ...] | None = None) -> bool:
         return False
     wanted = pins()
     return all(manifest.get(name) == wanted[name] for name in (names or tuple(wanted)))
+
+
+def _pin_differences(dest: Path, names: tuple[str, ...] | None = None) -> str:
+    """The artefacts (all, or those of *names*) whose pin differs between *dest*'s manifest and this file, never empty."""
+    try:
+        theirs = json.loads((dest / MANIFEST).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return f"no readable {MANIFEST} under {dest}"
+    if not isinstance(theirs, dict):
+        return f"an unreadable {MANIFEST} under {dest}"
+
+    def name(spec: object) -> str:
+        url = spec.get("url") if isinstance(spec, dict) else None
+        return url.rsplit("/", 1)[-1] if isinstance(url, str) else "none"
+
+    ours = pins()
+    differences = []
+    for store in sorted(names or (ours.keys() | theirs.keys())):
+        if theirs.get(store) == ours.get(store):
+            continue
+        there, here = name(theirs.get(store)), name(ours.get(store))
+        differences.append(f"{store}: {there}, another sha256" if there == here else f"{store}: {there} there, {here} here")
+    return "; ".join(differences) or f"a {MANIFEST} under {dest} that differs from the pins"
 
 
 def pg_bindir(dest: Path) -> Path:
@@ -184,6 +212,15 @@ def _binary_from_tar(data: bytes, matches: Callable[[str], bool], target: Path) 
     target.chmod(0o755)
 
 
+def _binary_from_zip(data: bytes, name: str, target: Path) -> None:
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        if name not in archive.namelist():
+            raise SystemExit(f"stores: no {name} binary in the archive")
+        with archive.open(name) as source, open(target, "wb") as output:
+            shutil.copyfileobj(source, output)
+    target.chmod(0o755)
+
+
 def contrib_members(names: list[str]) -> dict[str, str]:
     """The members of the PG_CONTRIB archive to copy, mapped to their path under the pgserver install.
 
@@ -234,7 +271,7 @@ def install(dest: Path) -> Path:
     install_contrib(fetch(PG_CONTRIB), pg_bindir(dest).parent)
     (dest / "bin").mkdir(exist_ok=True)
     _binary_from_tar(fetch(DRAGONFLY), lambda name: name.startswith("dragonfly"), dest / "bin" / "dragonfly")
-    _binary_from_tar(fetch(SILO), lambda name: name in ("silo", "minio"), dest / "bin" / "silo")
+    _binary_from_zip(fetch(RUSTFS), "rustfs", dest / "bin" / "rustfs")
     (dest / MANIFEST).write_text(json.dumps(pins(), indent=2, sort_keys=True) + "\n", encoding="utf-8")
     # The runner beside the stores (#1858): a check of ANY repository wraps its command in
     # `python /opt/stores/stores.py exec -- ...` (checks.STORES_RUNNER), its checkout holding no copy.
@@ -421,16 +458,22 @@ def start_redis(dest: Path, run_dir: Path, spawn: Spawn) -> None:
 
 
 def start_s3(dest: Path, run_dir: Path, spawn: Spawn) -> None:
+    # RustFS stops with "Volume not found" when its data directory does not exist.
+    (run_dir / "s3").mkdir(parents=True, exist_ok=True)
     process = spawn(
         "s3",
-        [str(dest / "bin" / "silo"), "server", str(run_dir / "s3"), "--address", f"127.0.0.1:{S3_PORT}", "--quiet"],
-        {"MINIO_ROOT_USER": S3_USER, "MINIO_ROOT_PASSWORD": S3_PASSWORD, "MINIO_BROWSER": "off"},
+        [str(dest / "bin" / "rustfs"), "server", str(run_dir / "s3"), "--address", f"127.0.0.1:{S3_PORT}"],
+        # No console (it would listen on every interface), an empty log directory logs to the spawn's output
+        # (no file anywhere), no update check. The default log level stays: it logs failed requests only (the
+        # readiness polls while it starts), not the requests of the tests.
+        {"RUSTFS_ACCESS_KEY": S3_USER, "RUSTFS_SECRET_KEY": S3_PASSWORD, "RUSTFS_CONSOLE_ENABLE": "false",
+         "RUSTFS_OBS_LOG_DIRECTORY": "", "RUSTFS_CHECK_UPDATE": "false"},
     )
     deadline = time.monotonic() + 60
     while True:
         _alive(process, "s3")
         try:
-            with urllib.request.urlopen(f"http://127.0.0.1:{S3_PORT}/minio/health/live", timeout=2) as response:
+            with urllib.request.urlopen(f"http://127.0.0.1:{S3_PORT}/health/ready", timeout=2) as response:
                 if response.status == 200:
                     break
         except (OSError, urllib.error.URLError):
@@ -540,6 +583,15 @@ def reset_leftovers(dest: Path, tmp: Path | None = None, proc_root: Path = Path(
     )
 
 
+def store_log_tail(store_log: Path, size: int = 1500) -> str:
+    """The end of a store's log for a failed start; s3.log without RustFS' readiness polls (logged at ERROR while it
+    starts, they would fill the tail)."""
+    lines = store_log.read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
+    if store_log.name == "s3.log":
+        lines = [line for line in lines if "/health/ready" not in line]
+    return "".join(lines)[-size:]
+
+
 def _file_spawn(run_dir: Path, processes: list[subprocess.Popen]) -> Spawn:
     """A spawn that writes each store's output to <run_dir>/<name>.log, out of pytest's way."""
 
@@ -550,6 +602,31 @@ def _file_spawn(run_dir: Path, processes: list[subprocess.Popen]) -> Spawn:
         return process
 
     return spawn
+
+
+def _listening(proc_net: Path = Path("/proc/net")) -> list[tuple[ipaddress.IPv4Address | ipaddress.IPv6Address, int]]:
+    """The TCP sockets listening in this network namespace, as (address, port) (Linux)."""
+    if not (proc_net / "tcp").exists():
+        raise SystemExit(f"stores: no {proc_net / 'tcp'}, the listening sockets cannot be checked")
+    found = []
+    for name in ("tcp", "tcp6"):
+        table = proc_net / name
+        if not table.exists():  # no IPv6
+            continue
+        for row in table.read_text(encoding="ascii").splitlines()[1:]:
+            fields = row.split()
+            if fields[3] != "0A":  # TCP_LISTEN
+                continue
+            address, port = fields[1].split(":")
+            raw = bytes.fromhex(address)
+            # Each 32-bit word in host (little-endian) order: the image is amd64 only.
+            found.append((ipaddress.ip_address(b"".join(raw[i : i + 4][::-1] for i in range(0, len(raw), 4))), int(port, 16)))
+    return found
+
+
+def _off_loopback(listening: list[tuple[ipaddress.IPv4Address | ipaddress.IPv6Address, int]]) -> list[str]:
+    # Python 3.13+ counts ::ffff:127.0.0.1 as loopback.
+    return [f"{ip}:{port}" for ip, port in listening if not ip.is_loopback]
 
 
 def _smoke() -> None:
@@ -568,10 +645,31 @@ def _smoke() -> None:
         answer = connection.recv(64)
     if not answer.startswith(b"+PONG"):
         raise SystemExit(f"stores: redis answered {answer!r} to PING")
-    with urllib.request.urlopen(f"http://127.0.0.1:{S3_PORT}/minio/health/live", timeout=5) as response:
-        if response.status != 200:
-            raise SystemExit(f"stores: s3 health answered {response.status}")
-    print(f"ok: postgres with pgvector {version} and {len(CONTRIB_EXTENSIONS)} contrib extensions, redis PONG, s3 healthy, offline")
+    # The backend's S3 client (in the image's venv), with the credentials it is given: a store that
+    # ignored them would answer with its defaults and refuse this.
+    from minio import Minio
+
+    client = Minio(f"127.0.0.1:{S3_PORT}", access_key=S3_USER, secret_key=S3_PASSWORD, secure=False)
+    client.make_bucket("smoke")
+    client.put_object("smoke", "object", io.BytesIO(b"smoke"), 5)
+    response = client.get_object("smoke", "object")
+    try:
+        if response.read() != b"smoke":
+            raise SystemExit("stores: s3 read back another object")
+    finally:
+        response.close()
+        response.release_conn()
+    listening = _listening()
+    # Proves the table read is the stores' own network namespace.
+    if (ipaddress.ip_address("127.0.0.1"), S3_PORT) not in listening:
+        raise SystemExit(f"stores: s3 not seen listening on 127.0.0.1:{S3_PORT} in /proc/net/tcp")
+    exposed = _off_loopback(listening)
+    if exposed:
+        raise SystemExit(f"stores: listening off loopback: {', '.join(exposed)}")
+    print(
+        f"ok: postgres with pgvector {version} and {len(CONTRIB_EXTENSIONS)} contrib extensions, redis PONG, "
+        "s3 round trip, loopback only, offline"
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -586,10 +684,13 @@ def main(argv: list[str] | None = None) -> int:
     smoke = args[:1] == ["--smoke"]
     if not installed(STORES_DIR, None if smoke else CHECK_ARTEFACTS):
         raise SystemExit(
-            f"stores: {STORES_DIR} holds no stores matching the pins of .xtm-one/stores.py. The sandbox has no "
-            "network: the stores come with the python-dev image built from this checkout's "
-            "backend/sandbox/Dockerfile.sandbox.dev; an older image cannot run this check "
-            "(dev.version of backend/sandbox/published-images.json names the image to run)."
+            f"stores: {STORES_DIR} holds no stores matching the pins of this checkout's .xtm-one/stores.py "
+            f"({_pin_differences(STORES_DIR, None if smoke else CHECK_ARTEFACTS)}). The sandbox has no network: the "
+            "stores come with the python-dev image built from backend/sandbox/Dockerfile.sandbox.dev, and the image "
+            "and the checkout must carry the same pins. A checkout older than the image: rebase it. An image older "
+            "than the checkout: the check runs once the deployment runs the python-dev image of dev.version of "
+            "backend/sandbox/published-images.json (the merge to main that bumps it publishes the image, then the "
+            "python-dev Pools of the deployments move to it: backend/sandbox/SANDBOX.md)."
         )
     if not smoke and not installed(STORES_DIR):
         log("this image predates the postgres-contrib pin: the integration tests run without the contrib extensions")
@@ -604,7 +705,7 @@ def main(argv: list[str] | None = None) -> int:
             start_all(STORES_DIR, run_dir, _file_spawn(run_dir, processes))
         except SystemExit:
             for store_log in sorted(run_dir.glob("*.log")):
-                log(f"{store_log.name}: {store_log.read_text(encoding='utf-8', errors='replace')[-1500:]}")
+                log(f"{store_log.name}: {store_log_tail(store_log)}")
             raise
         log(f"stores up in {time.monotonic() - started:.1f}s")
         if smoke:

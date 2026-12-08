@@ -534,7 +534,7 @@ jobs:
         if: matrix.target == 'python-dev'
         run: |
           docker run --rm --network none --entrypoint sh "$IMAGE" -c '
-            for f in /opt/stores/MANIFEST.json /opt/stores/bin/dragonfly /opt/stores/bin/silo; do
+            for f in /opt/stores/MANIFEST.json /opt/stores/bin/dragonfly /opt/stores/bin/rustfs; do
               [ "$(stat -c %u "$f")" = "0" ] || { echo "FAIL: $f not owned by root"; exit 1; }
             done
             [ -w /opt/stores ] && { echo "FAIL: /opt/stores writable by $(id -un)"; exit 1; }

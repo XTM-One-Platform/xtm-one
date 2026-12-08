@@ -80,7 +80,7 @@ The product labs' preview Fronts (`opencti_ask_ariane.py`, `opencti_pr_head.py`,
 |---|---|---|
 | PostgreSQL 16 + pgvector 0.8 | 127.0.0.1:5432 | the `pixeltable-pgserver` 0.7.1 wheel (pgvector 0.8 has `halfvec`, which the HNSW index migration needs; the older `pgserver` 0.1.4 wheel does not) |
 | Dragonfly (Redis API) | 127.0.0.1:6379 | GitHub release |
-| Silo (S3 API) | 127.0.0.1:9000 | GitHub release |
+| RustFS (S3 API) | 127.0.0.1:9000 | GitHub release |
 | stub model (OpenAI API) | 127.0.0.1:9099 | the script: one fixed answer, no network |
 | backend (uvicorn, migrations, seeded administrator) | 127.0.0.1:8100 | the checkout's `backend/` |
 | Vite dev server, `/api` proxied to the backend | 0.0.0.0:3100 (the preview port) | the checkout's `frontend/` |
@@ -89,7 +89,7 @@ Every lab also answers `/api/v1/lab/locale/<en|fr|es|ja|default>?next=<path>` (`
 Every lab also answers `/api/v1/lab/theme/<light|dark>?next=<path>` (`lab_asgi`, from `.xtm-one/lab/lab_locale.py`, #1848): it stores that theme as the preference of every user of the lab and redirects to `next` (same-origin, `/` by default), so one browser `navigate` repaints the app light or dark for the second pass of a self-check without a second lab. The browser's `emulate_media` color scheme cannot do it: the app reads the account preference, then its `copilot-theme` cache, never `prefers-color-scheme`. `[service.lab-light]` and `LAB_THEME` remain the seed-time choice.
 Every lab also answers `/api/v1/lab/whatsapp-decision` (`lab_asgi`, from `.xtm-one/lab/whatsapp_decision_preview.py`): the WhatsApp decision message of the human gates drawn in every state from its real payload builder, by `lang`, `theme`, `width` and `state` (`/index` lists the links), since WhatsApp has no surface a review can open (`dev-docs/human-gates.md`, S12).
 
-- Readiness is the Vite port; the frontend starts only once `/api/health/ready` answers, and while it waits the script prints the readiness answer (the `startup_error` included) every 15 s. The backend's own access lines for those polls are dropped from the output. A readiness answer that names a `startup_error` stops the lab at once (`startup_failure`): the backend keeps its process alive after a failed startup and would answer 503 until the 600 s wait ran out, so the start answer reports the failure in seconds, with `lab: backend startup failed: <error>` in `sandbox_service_logs`.
+- Readiness is the Vite port; the frontend starts only once `/api/health/ready` answers, and while it waits the script prints the readiness answer (the `startup_error` included) every 15 s. The backend's own access lines for those polls are dropped from the output, as are RustFS's lines for the readiness polls of `stores.py` (logged at ERROR while it starts). A readiness answer that names a `startup_error` stops the lab at once (`startup_failure`): the backend keeps its process alive after a failed startup and would answer 503 until the 600 s wait ran out, so the start answer reports the failure in seconds, with `lab: backend startup failed: <error>` in `sandbox_service_logs`.
 - `PLATFORM_MODE=xtm_one`: the lab carries no licence, and the Copilot mode puts every page behind the licence wall. `ENABLED_FEATURES=*`.
 - Three declarations run the same script, because no single mode serves every page:
 
