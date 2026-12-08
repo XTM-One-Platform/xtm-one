@@ -98,6 +98,14 @@ def test_no_sentence_is_left_on_a_dangling_word_after_the_guard() -> None:
     assert note.endswith("References: [1] find_assets_running; [2] run 1b2c3d4e-0000-4a4a-8b8b-1234567890ab")
 
 
+def test_a_tool_named_via_is_listed_by_its_name_alone() -> None:
+    """UX round 2 on #4375, B4: "via" stays in the prose and never on the References entry."""
+    note = audit.readable_note("Checked again via find_assets_running.", now=NOW)
+    assert note.splitlines()[0] == "Checked again via [1]."
+    assert note.endswith("References: [1] find_assets_running")
+    assert "[1] via" not in note
+
+
 def test_a_token_named_twice_keeps_one_marker() -> None:
     note = audit.readable_note(
         "Run 1b2c3d4e-0000-4a4a-8b8b-1234567890ab failed; run 1b2c3d4e-0000-4a4a-8b8b-1234567890ab retried."

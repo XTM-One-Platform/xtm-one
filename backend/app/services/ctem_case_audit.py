@@ -366,7 +366,7 @@ def _move(prose: str, found: list[str]) -> str:
 
     def _out(match: re.Match[str]) -> str:
         qualifier = match.group("qualifier") or ""
-        named = re.sub(r"^(?:the\s+)?(?:via\s+)?", "", qualifier.strip(), flags=re.IGNORECASE)
+        named = re.sub(r"^(?:the\s+)?(?:via\b\s*)?", "", qualifier.strip(), flags=re.IGNORECASE)
         ref = re.sub(r"\s+", " ", f"{named} {match.group('token')}").strip()
         keys = [t.lower() for t in found]
         if ref.lower() in keys:

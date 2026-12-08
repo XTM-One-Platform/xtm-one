@@ -57,8 +57,9 @@ function referenceOf(entry: string): NoteReference | null {
   const marker = marked ? `[${marked[1]}]` : null;
   const rest = (marked ? marked[2] : entry).trim().replace(/\.$/, "");
   if (!rest) return null;
-  const named = /^(decision item|work item|item|task|run|gate|key|tool)\s+(\S+)$/i.exec(rest);
-  const word = named?.[1].toLowerCase() ?? "";
+  // A legacy entry may still read "via <tool>" or "the run <id>": "via" names a tool.
+  const named = /^(?:the\s+)?(decision item|work item|item|task|run|gate|key|tool|via)\s+(\S+)$/i.exec(rest);
+  const word = named?.[1].toLowerCase() === "via" ? "tool" : (named?.[1].toLowerCase() ?? "");
   const id = named ? named[2] : rest;
   if (word === "run" || word === "task") return { marker, kind: "run", id };
   if (word.endsWith("item")) return { marker, kind: "work_item", id };

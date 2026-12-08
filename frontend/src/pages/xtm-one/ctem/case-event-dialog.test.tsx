@@ -109,6 +109,14 @@ describe("CaseEventDialog", () => {
     expect(refs.querySelectorAll("li")).toHaveLength(4);
   });
 
+  it("reads a legacy 'via <tool>' entry as the tool by name (UX round 2 on #4375, B4)", () => {
+    const reason = "Checked again via [5].\n\nReferences: [5] via find_assets_running";
+    const dialog = open(row(ev({ kind: "note", reason })), "Added a note");
+    const refs = within(dialog).getByTestId("ctem-case-event-references");
+    expect(refs.textContent).toContain("Find assets running");
+    expect(refs.textContent).not.toMatch(/Reference(?!s)/);
+  });
+
   it("never prints an applied change's evidence JSON (UX round 1 on #2076, B2)", () => {
     const evidence = JSON.stringify({ ids: ["ioc-1"], rollback: "Delete the indicator" });
     const dialog = open(row(ev({ kind: "applied_change", from: "Microsoft Defender", to: "ioc_prevention", evidence })), "Applied a change");
