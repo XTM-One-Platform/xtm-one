@@ -400,6 +400,64 @@ def _sync_flow_run(session: Session, run: Any) -> None:
     _apply(session, "flow_run", run.id, transition, lambda: flow_opening(run, new_state))
 
 
+def _answer_time(answer: Any) -> datetime | None:
+    """The ``answered_at`` of a stored work item answer as an aware datetime, ``None`` when absent (pure)."""
+    raw = answer.get("answered_at") if isinstance(answer, dict) else None
+    if not raw:
+        return None
+    try:
+        stamped = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return stamped if stamped.tzinfo else stamped.replace(tzinfo=UTC)
+
+
+def answers_open_decision(answer: Any, opened_at: Any, ask: Any = None) -> bool:
+    """Whether a stored answer was given for the decision opened at *opened_at* and closes it (pure).
+
+    An answer stamped at or after the open decision's asking time answers it;
+    an older one, left in the payload by an earlier decision, never does. An
+    answer recorded but not applied (#3496) or a keep-waiting option of *ask*
+    (#1719) left the decision open: the item leaving it later is no answer.
+    """
+    if not isinstance(answer, dict) or answer.get("not_applied"):
+        return False
+    option = str(answer.get("option") or "").casefold()
+    options = ask.get("options") if isinstance(ask, dict) else None
+    for choice in options if isinstance(options, list) else []:
+        if (
+            isinstance(choice, dict)
+            and choice.get("keeps_waiting") is True
+            and option
+            and str(choice.get("key") or "").casefold() == option
+        ):
+            return False
+    stamped = _answer_time(answer)
+    if stamped is None or not isinstance(opened_at, datetime):
+        return False
+    opened = opened_at if opened_at.tzinfo else opened_at.replace(tzinfo=UTC)
+    return stamped >= opened
+
+
+def _open_created_at(session: Session, source_type: str, source_id: Any) -> datetime | None:
+    table = Decision.__table__
+    if not isinstance(table, Table):  # pragma: no cover - a mapped class always has one
+        raise TypeError("decisions is not a table")
+    sid = source_id if isinstance(source_id, uuid.UUID) else _uuid_or_none(source_id)
+    if sid is None:
+        return None
+    return (
+        session.connection()
+        .execute(
+            select(table.c.created_at)
+            .where(table.c.source_type == source_type, table.c.source_id == sid, table.c.status == "open")
+            .order_by(table.c.created_at.desc())
+            .limit(1)
+        )
+        .scalar_one_or_none()
+    )
+
+
 def _sync_work_item(session: Session, item: Any) -> None:
     old_needs, new_needs, changed = _old_new(item, "needs_human")
     _, _, ask_changed = _old_new(item, "ask")
@@ -407,9 +465,21 @@ def _sync_work_item(session: Session, item: Any) -> None:
         return
     payload = item.payload if isinstance(item.payload, dict) else {}
     _, _, payload_changed = _old_new(item, "payload")
-    # Only an answer this flush stores counts: an older one left in the payload
-    # by an earlier decision never answers a later one.
-    answer = payload.get("answer") if (payload_changed and not new_needs) else None
+    answer = None
+    if old_needs and not new_needs:
+        stored = payload.get("answer")
+        old_ask, _, _ = _old_new(item, "ask")
+        # Only an answer given for the open decision counts: an older one left in the
+        # payload by an earlier decision never answers a later one. The flush that
+        # clears needs_human is not always the one that stored the answer: a query run
+        # between the two writes autoflushes the payload first and resets its history
+        # (#4179), so the answer's own time is read against the open decision's.
+        if payload_changed or (
+            stored
+            and _store_ready(session)
+            and answers_open_decision(stored, _open_created_at(session, "work_item", item.id), old_ask)
+        ):
+            answer = stored
     transition = work_item_transition(old_needs, new_needs, answer=answer, ask_changed=ask_changed)
     _apply(session, "work_item", item.id, transition, lambda: work_item_opening(item))
 
