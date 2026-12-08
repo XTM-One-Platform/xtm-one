@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
-from sqlalchemy import select
+from sqlalchemy import Connection, select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 import app.models  # noqa: F401 - registers every table
@@ -42,15 +42,18 @@ def _load_revision():
     return module
 
 
-def _upgrade(connection) -> None:
+def _upgrade(connection: Connection, page: int | None = None) -> None:
     module = _load_revision()
+    if page is not None:
+        module._PAGE = page
     context = MigrationContext.configure(connection)
     with Operations.context(context):
         module.upgrade()
 
 
 @pytest.mark.asyncio
-async def test_the_lost_answer_is_repaired_and_the_others_stay_cancelled() -> None:
+@pytest.mark.parametrize("page", [None, 1])
+async def test_the_lost_answer_is_repaired_and_the_others_stay_cancelled(page: int | None) -> None:
     decision_hooks._HAS_TABLE.clear()
     asked = datetime(2026, 12, 8, 7, 0, tzinfo=UTC)
     async with scratch_database(
@@ -104,10 +107,10 @@ async def test_the_lost_answer_is_repaired_and_the_others_stay_cancelled() -> No
             await session.commit()
 
         async with db.engine.begin() as connection:
-            await connection.run_sync(_upgrade)
+            await connection.run_sync(_upgrade, page)
         # Idempotent: a second run repairs nothing more.
         async with db.engine.begin() as connection:
-            await connection.run_sync(_upgrade)
+            await connection.run_sync(_upgrade, page)
 
         async with make() as session:
             found = {

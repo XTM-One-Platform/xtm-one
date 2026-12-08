@@ -21,9 +21,12 @@ path stores a name); the surface is unknown. An ``answered`` event marked
 ``repaired`` is added; the ``cancelled`` event stays as history.
 
 The rows are read and parsed in Python (no cast of a JSON column in SQL: one
-malformed value never aborts the statement) and updated by id. Bounded: only
-cancelled work item decisions with that exact reason are read. Idempotent: a
-repaired row is no longer ``cancelled``.
+malformed value never aborts the statement) and updated by id. Bounded
+(backend/AGENTS.md, migrations rule 4): only cancelled work item decisions
+with that exact reason whose item payload carries a stamped answer are read,
+in pages of ``_PAGE`` rows keyed by decision id, so the memory held is one
+page whatever the number of plain cancellations. Idempotent: a repaired row
+is no longer ``cancelled``.
 
 Downgrade is a no-op: turning a recorded answer back into a cancellation would
 restore the defect this repairs.
@@ -35,7 +38,7 @@ Revises: r4164livever01
 import json
 import logging
 import uuid
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -56,6 +59,7 @@ logger = logging.getLogger("alembic.runtime.migration")
 #: keeps meaning what it meant on the day it ran).
 _REASON = "no longer waiting for a person"
 _WINDOW = timedelta(minutes=5)
+_PAGE = 500
 
 
 def _loads(raw: Any) -> Any:
@@ -114,21 +118,8 @@ def upgrade() -> None:
     inspector = sa.inspect(conn)
     if not all(inspector.has_table(t) for t in ("decisions", "decision_events", "work_items", "users")):
         return
-    rows = conn.execute(
-        sa.text(
-            """
-            SELECT d.id, d.ask::text, d.created_at, e.created_at, w.payload::text
-            FROM decisions d
-            JOIN decision_events e ON e.decision_id = d.id AND e.event = 'cancelled'
-            JOIN work_items w ON w.id = d.source_id
-            WHERE d.source_type = 'work_item'
-              AND d.status = 'cancelled'
-              AND e.detail::text LIKE :reason
-            """
-        ).bindparams(reason=f"%{_REASON}%")
-    ).all()
     repaired = 0
-    for decision_id, ask, asked_at, cancelled_at, payload in rows:
+    for decision_id, ask, asked_at, cancelled_at, payload in _candidates(conn):
         found = repaired_answer(payload, ask, asked_at, cancelled_at)
         if found is None:
             continue
@@ -172,6 +163,35 @@ def upgrade() -> None:
         )
         repaired += 1
     logger.info("r4179decans01: %d work item decision(s) repaired from cancelled to answered", repaired)
+
+
+def _candidates(conn: sa.Connection) -> Iterator[Any]:
+    """Cancelled work item decisions with the hook's reason whose item holds a stamped answer, paged by id."""
+    query = sa.text(
+        """
+        SELECT d.id, d.ask::text, d.created_at, e.created_at, w.payload::text
+        FROM decisions d
+        JOIN decision_events e ON e.decision_id = d.id AND e.event = 'cancelled'
+        JOIN work_items w ON w.id = d.source_id
+        WHERE d.source_type = 'work_item'
+          AND d.status = 'cancelled'
+          AND e.detail::text LIKE :reason
+          AND w.payload::text LIKE :stamped
+          AND (CAST(:after AS uuid) IS NULL OR d.id > CAST(:after AS uuid))
+        ORDER BY d.id
+        LIMIT :page
+        """
+    )
+    after: uuid.UUID | None = None
+    while True:
+        page = conn.execute(
+            query,
+            {"reason": f"%{_REASON}%", "stamped": '%"answered_at"%', "after": after, "page": _PAGE},
+        ).all()
+        yield from page
+        if len(page) < _PAGE:
+            return
+        after = page[-1][0]
 
 
 def downgrade() -> None:
