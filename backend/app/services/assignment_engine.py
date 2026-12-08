@@ -6117,6 +6117,13 @@ async def execute_assignment_run(
                     enforced=_fleet_enforced,
                 )
 
+            # Who in the fleet reads EDR and device-management facts (#4311): stated
+            # to a member that routes work, so it delegates the read instead of
+            # writing the fact "not readable" and gating a person.
+            from app.services.fleet_source_holders import fleet_source_holders_block
+
+            rendered_prompt += await fleet_source_holders_block(db, agent, getattr(_run_fleet, "fleet_id", None))
+
             # ── Memory (load enabled tiers + user memory before building prompt) ──
             agent_memory_text, user_memory_text = await _load_memory_context(
                 db,

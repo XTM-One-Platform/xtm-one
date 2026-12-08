@@ -4049,6 +4049,16 @@ async def run_agent_chat(
         _fleet_block = await turn_fleet_autonomy_block(db, agent, _visited_agents)
         if _fleet_block:
             _call_parts.append(_fleet_block)
+            # Who in the fleet reads EDR and device-management facts (#4311), for a
+            # member that routes work; empty for every other agent.
+            from app.services.fleet_autonomy import turn_fleet_id
+            from app.services.fleet_source_holders import fleet_source_holders_block
+
+            _sources_block = await fleet_source_holders_block(
+                db, agent, await turn_fleet_id(db, agent, _visited_agents)
+            )
+            if _sources_block:
+                _call_parts.append(_sources_block)
 
         # ── Element bindings (target element scoping) ─────────────────────
         # When the agent has target elements configured (e.g. specific Slack
