@@ -159,6 +159,22 @@ with a source issue or one live asset left keeps its state. The same pass first
 reopens a case it closed `asset archived` under the earlier activity-status rule
 when its records carry no lifecycle fact (`reopen_misretired_cases`).
 
+A code repository learns its lifecycle from every source that holds it (#4186).
+The GitHub and GitLab syncs list archived repositories whatever
+`include_archived` says: a repository the filter leaves out only updates the
+record the source already holds (tag `archived`, status `inactive`,
+`ReadResult.update_only`), never adds one, and is never reported gone. The
+OpenAEV import maps the lifecycle a collector states
+(`openaev_lifecycle_tags`: metadata `<prefix>_archived`, `<prefix>_state`
+`archived` or `deleted`, a past `<prefix>_end_date`, tag names
+`<prefix>-state:<value>`) to the same tags. A lifecycle-tagged record never
+raises `stale_asset` (`ctem_inventory_staleness.findings`, counted
+`lifecycle_ended`). When a code host record (GitHub, GitLab) of the asset states
+a lifecycle end, a sibling record of another source that states neither a
+lifecycle nor the status `active` does not keep the asset alive
+(`ctem_case_asset_retire._silent_sibling`); a sibling reporting `active`, or a
+code host record with no end, still does.
+
 A GitHub Dependabot alert (#1331, slice 2 of the code repository sources) is
 a path 3 signal keyed `<repository id>:<alert number>` (alert numbers restart
 per repository). Its evidence names the package, ecosystem, manifest, vulnerable
