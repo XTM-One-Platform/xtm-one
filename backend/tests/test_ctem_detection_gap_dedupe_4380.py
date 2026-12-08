@@ -172,8 +172,8 @@ T0 = datetime(2026, 12, 1, tzinfo=UTC)
 
 
 def _item(n: int, key: str, *, technique: str | None = "T1059.001", root: str | None = "no_rule", **kw: Any) -> dict:
-    payload = {"root_cause": root, "simulation_id": f"sim-{n}"}
-    identity = merge.item_identity(key, payload, [f"Detection gap on case: x. {technique or ''}"], None)
+    payload = {"root_cause": root, "simulation_id": f"sim-{n}", "technique": technique}
+    identity = merge.item_identity(key, payload, ["Detection gap on case: x."], None)
     return {
         "id": f"item-{n}",
         "created_at": T0 + timedelta(minutes=n),
@@ -202,6 +202,13 @@ def test_open_duplicates_merge_into_the_oldest_by_identity() -> None:
     # Idempotent: the merged item under its new key, alone, plans nothing.
     again = [_item(1, plans["item-1"]["key"])]
     assert merge.plan_item_merges(again) == []
+
+
+def test_a_technique_named_only_in_the_text_is_never_guessed() -> None:
+    key = f"{merge.GAP_PREFIX}inj-1:host-1"
+    text = ["Detection gap. Drafted rule: detect T1059.001 then T1003. Root cause: no_rule"]
+    assert merge.item_identity(key, {"root_cause": "no_rule"}, text, None) is None
+    assert merge.item_identity(key, {}, text, {"technique": "T1003"}) == ("host-1", "T1003", "no_rule")
 
 
 def test_configuration_items_are_never_merged() -> None:

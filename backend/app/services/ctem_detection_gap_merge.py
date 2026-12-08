@@ -10,9 +10,10 @@ gap is now keyed by what a person fixes, ``<asset>:<technique>:<root cause>``
 key left behind:
 
 - the open desk gap items that share an asset, a technique and a root cause (read from the item's
-  payload, else from the case's ``detection_gap`` event that names the item, else from the key and
-  the text) are merged into the oldest: it takes the new key, gets a note naming each merged item
-  and its simulation, and every other one is cancelled with a result naming it;
+  payload, else from the case's ``detection_gap`` event that names the item; the technique is never
+  guessed from the item's text) are merged into the oldest: it takes the new key, gets a note
+  naming each merged item and its simulation, and every other one is cancelled with a result
+  naming it;
 - the case's ``detection_gap`` events stored under an ``<inject>:<asset>`` key are re-keyed to the
   gap's identity, and an event naming a cancelled item names the kept one, so the case lists one
   gap with every simulation as a sighting.
@@ -67,7 +68,10 @@ def item_identity(
     """``(asset, technique, root cause)`` of one desk gap item, ``None`` when it cannot be read. Pure.
 
     The item's own payload first (written since #4380), then the case event that names the item,
-    then the key (``<inject>:<asset>`` before #4380) and the item's title and description.
+    then the key (``<inject>:<asset>`` before #4380); the root cause may also come from the item's
+    ``Root cause:`` line. The technique is read only from the payload or the event, never from the
+    title or description (they hold the drafted rule and remediation prose): an item without one is
+    unreadable and stays apart, as the tool keeps a gap without a technique apart (``inject-<id>``).
     """
     from app.services.ctem_cases_view import normalised_technique
 
@@ -84,9 +88,6 @@ def item_identity(
         found = next((m for t in texts if (m := _ROOT_CAUSE_LINE.search(t or ""))), None)
         root = found.group(1).lower() if found else ""
     technique = normalised_technique(technique_text) if technique_text else ""
-    if not technique:
-        joined = " ".join(t or "" for t in texts)
-        technique = normalised_technique(joined) if re.search(r"\bT\d{4}", joined, re.IGNORECASE) else ""
     if not asset or not technique or not root:
         return None
     return asset, technique, root
