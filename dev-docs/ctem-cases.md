@@ -595,6 +595,27 @@ current threshold. One call reads at most 200 cases within 60 seconds and
 answers `matched`, `would_close` / `closed`, `kept_open`, `by_reason`,
 `kept_open_by_reason`, `by_path`, the case ids (200 each) and `next_cursor`.
 
+**Re-scoping the stale_asset signals that opened no case (#4283).** A
+`stale_asset` signal the gate left in `to_validate` or `watchlist` holds no
+case, so the case re-scope never reached it: a raised
+`attack_surface.stale_after_days` left it standing on the old threshold, and
+its dedupe key silenced the next sighting of the same record or host.
+`services/ctem_stale_signal_rescope.py` decides those signals with the same
+member rule, plus two a case-less signal takes: an inventory record deleted
+since (`record_gone`) and a record that now carries a lifecycle tag
+(`lifecycle_ended`) no longer hold. A signal that no longer holds is
+`discarded` with the reason code `threshold_rescoped` and re-keyed
+(`:rescoped:<ts>`), its attack-surface key forgotten, so a later crossing
+records a new signal; a kept inventory `unseen` signal gets today's label (no
+threshold, no day count). The re-scope route and tool walk them too when the
+filter takes `stale_asset` and names no case (`include_caseless_signals`,
+default true): the answer's `caseless_signals` carries `would_withdraw` /
+`withdrawn`, `kept`, `by_reason`, `by_state`, the signal ids and its own
+`next_cursor`, sent back as `signal_cursor` (500 signals, half the time
+budget). A profile save (`PUT` or `PATCH /organization-context`) that changes
+`stale_after_days` answers `stale_threshold_rescope`: the dry-run counts of
+both walks against the new threshold, nothing written.
+
 **Every resolved case says how it was closed (#2675).** `update_case` never
 leaves `resolution_kind` null on a move to `resolved`: the kind given is kept;
 with none, it is derived from the newest validation reference when that one
