@@ -66,7 +66,9 @@ FIX_NOT_KNOWN_FOR_PLATFORM = "fix not known for this platform"
 FIX_NOT_KNOWN_FOR_LINE = "fix not known for this release line"
 #: Said on every answer: an asset running several versions is counted in each of their rows.
 VERSION_ROWS_NOTE = "version rows may sum above asset_count: an asset running several versions is counted in each row"
-_RANK = {"below_fixed": 0, "not_comparable": 1, "fixed": 2}
+_RANK = {"below_fixed": 0, "not_comparable": 1, "fixed": 2, "not_affected": 3}
+#: The status of a version outside every vulnerable range its case's advisories name (#4360).
+NOT_AFFECTED = "not_affected"
 #: A package identity name: dotted segments, no space (``Microsoft.MicrosoftEdge.Stable``), the
 #: ``raw_product`` of a Store package registration (:mod:`app.services.software_names`, #4148).
 PACKAGE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*(?:\.[A-Za-z0-9][A-Za-z0-9-]*)+$")
@@ -296,7 +298,11 @@ class FixResolver:
         *,
         platform_neutral: bool = False,
         lines: Iterable[str] = (),
+        ranges: Iterable[Mapping[str, Any]] = (),
     ) -> None:
+        # #4360: the vulnerable ranges of a package case's advisories decide first: a version inside
+        # one is below its fix, a version outside every one is not affected, whatever the fix.
+        self.ranges = [dict(r) for r in ranges if fixed_versions.parse_range(r.get("range")) is not None]
         # #3954: one fix per release line of the product (Node.js 22.x, 24.x, 26.x); a version is
         # compared with the fix of its own line, and a line no fix names is not comparable.
         self.lines = fixed_versions.fixes_of_product(list(lines))
@@ -310,11 +316,38 @@ class FixResolver:
         }
         known = {_key(p) for p in platforms if p}
         # A patch case's fix is the product's fixed build (#3885): one version whatever the platform.
-        self.unverified = bool(self.generic) and not self.by_platform and len(known) > 1 and not platform_neutral
+        self.unverified = (
+            bool(self.generic) and not self.by_platform and len(known) > 1 and not platform_neutral and not self.ranges
+        )
 
     @property
     def known(self) -> bool:
-        return bool(self.generic or self.by_platform or self.lines)
+        return bool(self.generic or self.by_platform or self.lines or self.ranges)
+
+    def matching_ranges(self, version: str) -> list[dict[str, Any]]:
+        """The vulnerable ranges *version* falls in (#4360), ``[]`` when none or no range is kept."""
+        return [r for r in self.ranges if fixed_versions.in_range(version, r.get("range"))]
+
+    def range_fix(self, version: str) -> str | None:
+        """The smallest fix of the ranges *version* falls in (#4360), else ``None``."""
+        return fixed_versions.smallest_fix_above((r.get("fixed_version") for r in self.matching_ranges(version)), None)
+
+    def _past_a_range(self, version: str) -> bool:
+        """Whether *version* is on or above the fix of a range whose lower bounds it meets: upgraded out of it."""
+        for row in self.ranges:
+            fix = str(row.get("fixed_version") or "")
+            cmp = fixed_versions.compare_versions(version, fix)
+            if cmp is None or cmp < 0:
+                continue
+            lower = [
+                (op, bound)
+                for terms in fixed_versions.parse_range(row.get("range")) or ()
+                for op, bound in terms
+                if op in (">=", ">")
+            ]
+            if all(fixed_versions.in_range(version, f"{op}{bound}") for op, bound in lower):
+                return True
+        return False
 
     def line_fix(self, version: str) -> str | None:
         """The fix of *version*'s release line when the fix is kept per line (#3954), else ``None``."""
@@ -322,6 +355,12 @@ class FixResolver:
 
     def status(self, version: str, platform: str | None) -> tuple[str, str | None]:
         """``(status, reason)`` of *version* on *platform*; reason only for a fix not known there."""
+        if self.ranges:
+            if fixed_versions.parse_version(version) is None:
+                return "not_comparable", None
+            if self.matching_ranges(version):
+                return "below_fixed", None
+            return ("fixed" if self._past_a_range(version) else NOT_AFFECTED), None
         if self.lines:
             line_fix = self.line_fix(version)
             if line_fix is None:
@@ -453,8 +492,14 @@ def running_versions(
     platform_neutral: bool = False,
     fixed_lines: Iterable[str] = (),
     one_reading: Iterable[str] = (),
+    fixed_ranges: Iterable[Mapping[str, Any]] = (),
 ) -> dict[str, Any] | None:
     """The running versions of the case's product (pure); ``None`` when no asset runs it.
+
+    *fixed_ranges* (#4360): ``{range, fixed_version, manifest_path?, scope?}`` per advisory of a
+    package case (:func:`signal_fix_ranges`). A version inside a range is ``below_fixed`` (the row
+    names the smallest fix of its ranges and the ``manifests`` they come from), a version past a
+    range's fix is ``fixed``, any other parsed version is :data:`NOT_AFFECTED`.
 
     *one_reading* (#4183): the asset ids whose rows are ONE reading (every row tied on the asset's
     newest ``last_seen``, :func:`one_reading_assets`). Such an asset reporting the product at several
@@ -506,6 +551,7 @@ def running_versions(
         (e["platform"] for e in merged.values()),
         platform_neutral=platform_neutral,
         lines=fixed_lines,
+        ranges=fixed_ranges,
     )
     # Per asset, its status (:func:`asset_verdict`): the worst of its versions, or within one
     # reading the highest version's.
@@ -525,7 +571,9 @@ def running_versions(
                 asset_seen.setdefault(asset, []).append((entry["version"], status, reason))
         ids = sorted(entry["assets"])
         row_fix = (
-            resolver.line_fix(entry["version"])
+            resolver.range_fix(entry["version"])
+            if resolver.ranges
+            else resolver.line_fix(entry["version"])
             if resolver.lines
             else resolver.by_platform.get(_key(entry["platform"]))
             if resolver.by_platform
@@ -542,6 +590,7 @@ def running_versions(
                 **({"status": status} if status else {}),
                 **({"status_reason": reason} if reason else {}),
                 **({"fixed_version": row_fix} if row_fix else {}),
+                **_row_manifests(resolver.matching_ranges(entry["version"]) if resolver.ranges else ()),
             }
         )
     asset_status: dict[str, str] = {}
@@ -578,6 +627,11 @@ def running_versions(
     }
     if resolver.lines:
         answer["fixed_lines"] = list(resolver.lines)
+    if resolver.ranges:
+        answer["fixed_ranges"] = [
+            {k: str(r[k]) for k in ("range", "fixed_version", "manifest_path", "scope") if r.get(k)}
+            for r in resolver.ranges
+        ]
     if resolver.by_platform:
         answer["fixed_versions"] = {
             str(p): str(v).strip()
@@ -590,6 +644,8 @@ def running_versions(
         answer["assets_below_fixed"] = statuses.count("below_fixed")
         answer["assets_on_fixed"] = statuses.count("fixed")
         answer["assets_not_comparable"] = statuses.count("not_comparable")
+        if resolver.ranges:
+            answer["assets_not_affected"] = statuses.count(NOT_AFFECTED)
         answer["assets_fix_not_known_for_platform"] = sum(
             1
             for a, s in asset_status.items()
@@ -620,6 +676,52 @@ def running_versions(
     return answer
 
 
+def _row_manifests(ranges: Iterable[Mapping[str, Any]]) -> dict[str, list[dict[str, str]]]:
+    """``{manifests: [{manifest_path, scope}]}`` of the vulnerable ranges a version falls in (#4360), ``{}`` when none."""
+    seen: list[dict[str, str]] = []
+    for row in ranges:
+        item = {k: str(row[k]) for k in ("manifest_path", "scope") if row.get(k)}
+        if item and item not in seen:
+            seen.append(item)
+    return {"manifests": seen} if seen else {}
+
+
+def signal_fix_ranges(evidences: Iterable[Mapping[str, Any]]) -> list[dict[str, str]]:
+    """One ``{range, fixed_version, manifest_path?, scope?}`` per signal that names a vulnerable range (pure, #4360).
+
+    Dependabot, the GitHub advisory database and GitLab give, per alert, the range of versions
+    the advisory affects and its first patched version. A range no version parser reads is left
+    out, so a case whose signals hold none keeps its comparison with the fixed version.
+    """
+    out: list[dict[str, str]] = []
+    for evidence in evidences:
+        if not isinstance(evidence, Mapping):
+            continue
+        text = str(evidence.get("vulnerable_range") or "").strip()
+        if not text or fixed_versions.parse_range(text) is None:
+            continue
+        row = {"range": text}
+        for key in ("fixed_version", "manifest_path", "scope"):
+            value = str(evidence.get(key) or "").strip()
+            if value:
+                row[key] = value
+        if row not in out:
+            out.append(row)
+    return out
+
+
+def affected_text(ranges: Iterable[Mapping[str, Any]]) -> str | None:
+    """The vulnerable ranges in words (``>= 10.0.0, < 10.2.7 (fixed in 10.2.7); ...``), ``None`` when none (#4360)."""
+    parts = list(
+        dict.fromkeys(
+            str(r.get("range") or "") + (f" (fixed in {r['fixed_version']})" if r.get("fixed_version") else "")
+            for r in ranges
+            if r.get("range")
+        )
+    )
+    return "; ".join(parts) or None
+
+
 def _also_reported(versions: Iterable[str], runs: str | None) -> dict[str, list[str]]:
     """``{also_reported: [...]}``: the versions one reading lists beside the one that decided (#4183)."""
     others = sorted(v for v in versions if runs and v != runs)
@@ -633,10 +735,22 @@ def all_on_fixed(answer: Mapping[str, Any] | None) -> bool:
     asset is below the fix or runs a version that cannot be compared: an
     unknown version is never read as fixed.
     """
-    if not answer or not (answer.get("fixed_version") or answer.get("fixed_versions") or answer.get("fixed_lines")):
+    if not answer or not (
+        answer.get("fixed_version")
+        or answer.get("fixed_versions")
+        or answer.get("fixed_lines")
+        or answer.get("fixed_ranges")
+    ):
         return False
     if answer.get("platform_unverified"):
         return False
+    if answer.get("fixed_ranges"):
+        # #4360: an asset outside every vulnerable range is not exposed, as one on the fix.
+        return (
+            int(answer.get("assets_on_fixed") or 0) + int(answer.get("assets_not_affected") or 0) > 0
+            and int(answer.get("assets_below_fixed") or 0) == 0
+            and int(answer.get("assets_not_comparable") or 0) == 0
+        )
     return (
         int(answer.get("assets_on_fixed") or 0) > 0
         and int(answer.get("assets_below_fixed") or 0) == 0
@@ -854,6 +968,8 @@ async def for_case(db: AsyncSession, case: Any, *, with_devices: bool = False) -
     evidences = await _signal_evidences(db, case) or []
     label = getattr(case, "product_label", None)
     ecosystems, scope = package_case_scope(evidences)
+    # #4360: read at view time, so an open case is corrected without a new joining signal.
+    ranges = signal_fix_ranges(evidences)
     return await read_running_versions(
         db,
         case.organization_id,
@@ -864,6 +980,7 @@ async def for_case(db: AsyncSession, case: Any, *, with_devices: bool = False) -
         case_id=getattr(case, "id", None),
         ecosystems=ecosystems,
         scope_names=scope,
+        fixed_ranges=tuple(ranges),
     )
 
 
@@ -887,10 +1004,12 @@ async def read_running_versions(
     ecosystems: frozenset[str] = frozenset(),
     scope_names: list[str] | None = None,
     fixed_lines: tuple[str, ...] = (),
+    fixed_ranges: tuple[Mapping[str, Any], ...] = (),
 ) -> dict[str, Any] | None:
     """:func:`running_versions` over the organization's asset software (one grouped read).
 
     *fixed_lines* (#3954): the product's fixes per release line, see :func:`running_versions`.
+    *fixed_ranges* (#4360): the vulnerable ranges of a package case's advisories, idem.
 
     ``None`` when the case names no product, no asset runs it, or the store
     cannot be read (a case read never fails on the inventory). With *case_id*, a
@@ -959,6 +1078,7 @@ async def read_running_versions(
         with_devices=with_devices,
         platform_neutral=platform_neutral,
         fixed_lines=fixed_lines,
+        fixed_ranges=fixed_ranges,
     )
     if answer is None and with_devices:
         answer = {"devices": {}}
