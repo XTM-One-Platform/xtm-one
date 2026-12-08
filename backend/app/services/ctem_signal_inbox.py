@@ -383,7 +383,7 @@ async def drain_within(
     The deadline is *deadline* when given, else now plus *budget_seconds*. It is read before
     every row (#2774), so a slow recorder never holds the pass past it by more than one row.
     """
-    from app.services.ctem_scope_gate_store import shared_reads
+    from app.services.ctem_scope_gate_store import local_record_time_gate, shared_reads
 
     totals = _counts()
     stop = deadline if deadline is not None else time.monotonic() + budget_seconds
@@ -393,7 +393,9 @@ async def drain_within(
     # software profile and link index for every one (seconds each on a large inventory: every
     # delivery ran past RECORD_TIMEOUT_SECONDS). One pass shares them, as the purge resync does (#3139).
     # #4172: and the passes keep them from one to the next, built ahead of any recording.
-    with shared_reads(_SHARED_GATE_READS):
+    # #4280: and no delivery waits on an OpenCTI read at record time: a signal that needs one is
+    # recorded ``new`` and decided by the scope gate's bulk pass (``drain_new``), reads taken up front.
+    with shared_reads(_SHARED_GATE_READS), local_record_time_gate():
         if not await _gate_reads_ready(stop):
             return totals
         while True:
