@@ -20,7 +20,8 @@ import pytest
 from app.agents import builtin_agents, openaev_detection_desk
 from app.services import ctem_execution_failure_link as link
 
-CASE = str(uuid.uuid4())
+# A fixed id: a random one at import names the parametrized cases differently on each xdist worker.
+CASE = "5d8f3c2a-1b4e-4a6f-9c7d-2e1f0a9b8c7d"
 INJECTOR = "injector-nmap"
 NOW = datetime(2026, 12, 8, 18, 0, tzinfo=UTC)
 
@@ -184,6 +185,7 @@ async def test_a_fault_ended_unanswered_gives_the_card_back_through_the_sweep() 
         (f"{link.EXECUTION_FAILURE_PREFIX}{INJECTOR}", {"simulation_id": "no case"}),
         ("openaev:detection-desk:gap:a:b", {"case_id": CASE}),
     ],
+    ids=["review-gate", "fault-without-case", "desk-gap"],
 )
 async def test_items_outside_the_pair_are_never_linked(key: str, payload: dict) -> None:
     db = _Db([_failure(), _row(_gate_key())])
