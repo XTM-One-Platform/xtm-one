@@ -568,7 +568,17 @@ drift whose asset the inventory now declares (name, hostname, external
 reference or address), no longer hold; a port drift or another source has
 no rule. A record, host or asset it cannot read holds (no baseline row, no
 committed pass, an unreadable inventory); so does a member of another
-source. A case whose gate waits for a person (the sweep's rule) is never
+source. The `blind_spot` rule (#4216): an EDR pass `sensor_silent` gap
+whose device's EDR record now has `last_seen_at` within the threshold, a
+`no_sensor` gap whose device now has an EDR record, and an OpenAEV agent
+gap (`blind_spot:openaev-agent:<host>`, or evidence naming an OpenAEV asset
+id) whose inventory OpenAEV record was seen after the gap's sighting and
+within the threshold, no longer hold; the record's `last_seen_at` decides,
+not its copied `status`, which can lag one sync behind. An unreadable record
+holds; OpenCRQ evidence health gaps keep their own path. The daily inventory
+evaluation runs this rule (`daily_blind_spot_pass`, committed page by page)
+once it has read the inventory whole, after the EDR coverage pass.
+A case whose gate waits for a person (the sweep's rule) is never
 closed: the close is proposed in its history and counted
 `would_propose_close` / `close_proposed`. `case_ids` with one id is the
 per-case form.
