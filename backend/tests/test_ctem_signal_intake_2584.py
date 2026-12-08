@@ -160,7 +160,7 @@ def test_a_growing_inbox_is_logged_once_per_growth_step(monkeypatch: Any, caplog
 
 async def test_a_tick_drains_batch_after_batch_until_the_inbox_is_empty(monkeypatch: Any) -> None:
     # #2584 gate line 2: one batch per tick drained a 10,000-update catch-up in about 50 minutes.
-    batches = [{"recorded": 150, "retried": 0, "dropped": 0, "coalesced": 50}] * 3
+    batches = [{"recorded": 150, "retried": 0, "dead_lettered": 0, "coalesced": 50}] * 3
     calls: list[int] = []
 
     async def drain(limit: int, *, deadline: float | None = None) -> dict[str, int]:
@@ -170,7 +170,7 @@ async def test_a_tick_drains_batch_after_batch_until_the_inbox_is_empty(monkeypa
     monkeypatch.setattr(inbox, "drain", drain)
     totals = await inbox.drain_within(60)
     assert len(calls) == 4
-    assert totals == {"recorded": 450, "retried": 0, "dropped": 0, "coalesced": 150, "deferred": 0}
+    assert totals == {"recorded": 450, "retried": 0, "dead_lettered": 0, "coalesced": 150, "deferred": 0}
 
 
 async def test_a_tick_stops_at_its_budget_and_on_retries_alone(monkeypatch: Any) -> None:
@@ -178,7 +178,7 @@ async def test_a_tick_stops_at_its_budget_and_on_retries_alone(monkeypatch: Any)
 
     async def busy(limit: int, *, deadline: float | None = None) -> dict[str, int]:
         calls.append(limit)
-        return {"recorded": 200, "retried": 0, "dropped": 0, "coalesced": 0}
+        return {"recorded": 200, "retried": 0, "dead_lettered": 0, "coalesced": 0}
 
     monkeypatch.setattr(inbox, "drain", busy)
     await inbox.drain_within(0)
@@ -188,7 +188,7 @@ async def test_a_tick_stops_at_its_budget_and_on_retries_alone(monkeypatch: Any)
 
     async def failing(limit: int, *, deadline: float | None = None) -> dict[str, int]:
         calls.append(limit)
-        return {"recorded": 0, "retried": 200, "dropped": 0, "coalesced": 0}
+        return {"recorded": 0, "retried": 200, "dead_lettered": 0, "coalesced": 0}
 
     monkeypatch.setattr(inbox, "drain", failing)
     assert (await inbox.drain_within(60))["retried"] == 200

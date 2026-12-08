@@ -964,6 +964,53 @@ async def repair_ctem_repository_scope(
     return result
 
 
+@router.get("/signal-inbox/dead-letters")
+async def list_ctem_signal_inbox_dead_letters(
+    limit: int = 50,
+    db: AsyncSession = Depends(get_db),
+    _admin: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """The signal source deliveries past an attempt cap, newest first, and their count (#4280).
+
+    Administrators, read only: a delivery the drain could not record within its caps is kept here,
+    out of the drain, never deleted (OpenCTI never resends a webhook).
+    """
+    _require_xtm_one()
+    from app.services import ctem_signal_inbox
+
+    return await ctem_signal_inbox.dead_letters(db, limit=limit)
+
+
+class DeadLetterReplay(BaseModel):
+    #: The dead-lettered deliveries to put back in the drain; empty: every one.
+    ids: list[uuid.UUID] = []
+    #: ``true`` (default) answers how many would be replayed and writes nothing.
+    dry_run: bool = True
+
+
+@router.post("/signal-inbox/dead-letters/replay")
+async def replay_ctem_signal_inbox_dead_letters(
+    body: DeadLetterReplay,
+    db: AsyncSession = Depends(get_db),
+    _admin: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Put dead-lettered deliveries back in the signal inbox drain, attempts at zero (#4280).
+
+    Administrators, ``dry_run`` by default: the answer counts the rows the replay takes.
+    """
+    _require_xtm_one()
+    from app.services import ctem_signal_inbox
+
+    ids = list(body.ids) or None
+    if body.dry_run:
+        listed = await ctem_signal_inbox.dead_letters(db, limit=1)
+        wanted = listed["count"] if ids is None else len(ids)
+        return {"dry_run": True, "replayable": min(wanted, listed["count"])}
+    replayed = await ctem_signal_inbox.replay_dead_letters(db, ids)
+    await db.commit()
+    return {"dry_run": False, "replayed": replayed}
+
+
 class SurfaceRollback(BaseModel):
     #: ``true`` (default) answers what the rollback would discard and close, and writes nothing.
     dry_run: bool = True
