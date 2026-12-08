@@ -159,6 +159,22 @@ with a source issue or one live asset left keeps its state. The same pass first
 reopens a case it closed `asset archived` under the earlier activity-status rule
 when its records carry no lifecycle fact (`reopen_misretired_cases`).
 
+A code repository learns its lifecycle from every source that holds it (#4186).
+The GitHub and GitLab syncs list archived repositories whatever
+`include_archived` says: a repository the filter leaves out only updates the
+record the source already holds (tag `archived`, status `inactive`,
+`ReadResult.update_only`), never adds one, and is never reported gone. The
+OpenAEV import maps the lifecycle a collector states
+(`openaev_lifecycle_tags`: metadata `<prefix>_archived`, `<prefix>_state`
+`archived` or `deleted`, a past `<prefix>_end_date`, tag names
+`<prefix>-state:<value>`) to the same tags. A lifecycle-tagged record never
+raises `stale_asset` (`ctem_inventory_staleness.findings`, counted
+`lifecycle_ended`). When a code host record (GitHub, GitLab) of the asset states
+a lifecycle end, a sibling record of another source that states neither a
+lifecycle nor the status `active` does not keep the asset alive
+(`ctem_case_asset_retire._silent_sibling`); a sibling reporting `active`, or a
+code host record with no end, still does.
+
 A GitHub Dependabot alert (#1331, slice 2 of the code repository sources) is
 a path 3 signal keyed `<repository id>:<alert number>` (alert numbers restart
 per repository). Its evidence names the package, ecosystem, manifest, vulnerable
@@ -949,7 +965,7 @@ anyone else is answered `Refused: ...` and nothing is read or changed.
 | `run_ctem_pass` | `module.release_pass_slot` then `module.scheduled_pass`, as the resync step | `attack_surface`, `evidence_health` (control decay, blind spot), `inventory_staleness` (alias `inside_state`); refused while a purge job runs or intake is paused; a pass off in the profile answers `skipped`; the answer carries `settings` (the profile values the pass runs with, `ctem_pass_runs.pass_settings`: the profile stays the source of truth, no settings argument) and `run` (the kept run, below); `dry_run: true` answers `settings` alone and runs nothing (#3059); `attack_surface_reraise` (#3079) runs `ctem_attack_surface.reraise_baseline` as `POST /ctem-signals/attack-surface/reraise-baseline` does (commit, then `publish_pending`), `dry_run` answering the hosts |
 | `evaluate_ctem_signals` | `POST /ctem-signals/evaluate`, `POST /ctem-signals/{id}/evaluate` | one `signal_id`, or one page of the gated signals (#2882): optional `state` (one gated state, `watchlist` for a held-signal recheck), `limit` (default 200, cap `MAX_BULK`) and `cursor`; rows are read oldest id first after the cursor and decided until `TRIAGE_DEADLINE_SECONDS` (60 s), the decided rows committed; the answer is `evaluated`, `counts` (by state after), `deferred`, `total` (the whole selection, never cut), `next_cursor` (`null` at the end) and `truncated`; the caller calls again with `next_cursor` until it is `null`; a signal that opened a case is refused |
 | `count_ctem_signals` | `ctem_signals.count_signals` | counts grouped by `trigger_path`, `state`, `reason_code` (the gate decision's, `null` before a decision), `source`, `decided_hour` (the UTC hour of the gate's latest `decision.decided_at`, #3042); filter `decided_since` on that time; no rows. A signal decided twice counts once, at its latest decision: there is no transition history, so decisions per hour are the latest decision of each signal |
-| `get_ctem_pass_outcomes` | `ctem_admin.pass_outcomes` | read only (#3042): the attack surface's latest committed pass (`pass_to_dict` without `coverage`, or `never_run` with `why_no_pass`), the inventory evaluation's kept outcome (`ctem_inventory_staleness.last_outcome`) and the evidence health pass's kept outcome (`ctem_evidence_health.last_outcome`: `at`, `scenarios`, `recorded`, `new`, the events, `by_state` per OpenCRQ state, or `skipped`); `null` for a pass with no outcome kept (never ran, or older than the 30-day Redis key); `runs` (#3059): the last run of `attack_surface`, `evidence_health`, `inventory_staleness`, `lookup_retry` and `new_signal_recheck` (`ctem_pass_runs.read_all`: `started_at`, `finished_at`, `duration_s`, `settings`, `trigger` `schedule` / `run_ctem_pass` / `purge_resync`, `state` `running` / `completed` / `skipped` / `failed` / `interrupted`, `outcome` or `error`); never runs a pass |
+| `get_ctem_pass_outcomes` | `ctem_admin.pass_outcomes` | read only (#3042): the attack surface's latest committed pass (`pass_to_dict` without `coverage`, or `never_run` with `why_no_pass`), the inventory evaluation's kept outcome (`ctem_inventory_staleness.last_outcome`) and the evidence health pass's kept outcome (`ctem_evidence_health.last_outcome`: `at`, `scenarios`, `recorded`, `new`, the events, `by_state` per OpenCRQ state, or `skipped`); `null` for a pass with no outcome kept (never ran, or older than the 30-day Redis key); `runs` (#3059): the last run of `attack_surface`, `evidence_health`, `inventory_staleness`, `lookup_retry`, `new_signal_recheck` and `signal_inbox` (#4172) (`ctem_pass_runs.read_all`: `started_at`, `finished_at`, `duration_s`, `settings`, `trigger` `schedule` / `run_ctem_pass` / `purge_resync`, `state` `running` / `completed` / `skipped` / `failed` / `interrupted`, `outcome` or `error`); `signal_inbox_depth` (#4172): the verified deliveries waiting in the signal inbox, `null` when unreadable; never runs a pass |
 | `ctem_ticket_priorities` | `ctem_admin.ticket_priority_view`; a save as `PATCH /organization-context` with `ticketing` | read (#3079): `priority_map`, the provider's `defaults` (`DEFAULT_JIRA_PRIORITY` or `DEFAULT_SERVICENOW_URGENCY`), and for Jira `allowed`, the priority names the project offers for `record_type` (`null`: the scheme could not be read); `priority_map` `{P1, P2, P3: name}` replaces the map, checked by `ctem_ticketing.target_problem` as the settings save is (a name the project lacks is refused with the allowed ones), and saves the next profile version (`saved_version`); refused with no ticketing target |
 
 A pass run (#3059, `services/ctem_pass_runs.py`) is written `running` at its

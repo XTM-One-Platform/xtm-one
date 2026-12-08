@@ -224,7 +224,9 @@ def _plan_stubs(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, kept_render:
     monkeypatch.setattr(kept_previews, "kept", kept)
     monkeypatch.setattr(render_cache, "get_file", get_file)
     monkeypatch.setattr(preview_picture, "_DIR", tmp_path)
-    monkeypatch.setattr(preview_picture, "_start_cut", lambda piece, rid, _c, sid: calls["cut"].append((sid, rid)))
+    monkeypatch.setattr(
+        preview_picture, "_start_cut", lambda piece, rid, _c, sid, **_kw: calls["cut"].append((sid, rid))
+    )
     monkeypatch.setattr(preview_picture, "_queue_preview", lambda d, _p, _u, sid: calls["queued"].append(sid))
     monkeypatch.setattr(preview_picture, "_FAILED", {})
     monkeypatch.setattr(preview_picture, "_CUTTING", {})
@@ -295,6 +297,101 @@ def test_a_piece_that_failed_is_said_and_not_cut_again(tmp_path: Path, monkeypat
     assert again[0].state == preview_picture.FAILED
     assert again[0].error == "its scene preview could not be read"
     assert len(calls["cut"]) == 1
+
+
+# ── #4143: a source preview replaced before its piece is cut ─────────────────
+
+
+class _Rows:
+    """The ``VideoRender`` rows a session reads by id: a render deleted by its scene's newer preview is absent."""
+
+    def __init__(self, rows: dict[str, object]) -> None:
+        self.rows = rows
+
+    async def get(self, _model, key):
+        return self.rows.get(str(key))
+
+
+def test_a_replaced_source_is_read_from_the_newer_preview_made_from_the_same_inputs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import uuid
+    from types import SimpleNamespace
+
+    from app.services.video_studio import kept_previews
+
+    old, new = str(uuid.uuid4()), str(uuid.uuid4())
+    made_from = kept_previews.KeptInputs("d" * 40)
+    asked: list[str] = []
+
+    async def kept(_db, _project_id, *, scene_id, quality, made_from):
+        asked.append(scene_id)
+        return kept_previews.Kept(new, made_from, 10)
+
+    monkeypatch.setattr(kept_previews, "kept", kept)
+    db = _Rows({new: SimpleNamespace(file_id="file-of-the-newer-preview")})
+
+    found = asyncio.run(
+        preview_picture._source_file(
+            db, old, project_id=uuid.uuid4(), scene_id="s1", quality="draft", made_from=made_from
+        )
+    )
+
+    assert found == "file-of-the-newer-preview"
+    assert asked == ["s1"]
+
+
+def test_a_source_with_no_ready_preview_left_is_gone_not_failed(monkeypatch: pytest.MonkeyPatch) -> None:
+    import uuid
+
+    from app.services.video_studio import kept_previews
+
+    async def kept(*_a, **_kw):
+        return None
+
+    monkeypatch.setattr(kept_previews, "kept", kept)
+
+    with pytest.raises(preview_picture.SourceGoneError):
+        asyncio.run(
+            preview_picture._source_file(
+                _Rows({}), str(uuid.uuid4()), project_id=uuid.uuid4(), scene_id="s1", quality="draft", made_from=None
+            )
+        )
+
+
+def test_a_piece_whose_source_went_is_never_recorded_failed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#4143: a piece marked failed for a source deleted meanwhile kept the film on the compositor for good."""
+    import contextlib
+    import uuid
+    from types import SimpleNamespace
+
+    from app.core import database
+    from app.services.video_studio import render
+
+    async def gone(*_a, **_kw):
+        raise preview_picture.SourceGoneError("its scene preview is no longer stored")
+
+    @contextlib.asynccontextmanager
+    async def session():
+        yield None
+
+    monkeypatch.setattr(preview_picture, "_source_file", gone)
+    monkeypatch.setattr(database, "async_session", session)
+    monkeypatch.setattr(render, "scene_window", lambda *_a: ({"scenes": [{"id": "s1"}]}, 0))
+    monkeypatch.setattr(preview_picture, "_FAILED", {})
+    monkeypatch.setattr(preview_picture, "_CUTTING", {})
+    monkeypatch.setattr(preview_picture, "_GATE", None)
+    piece = preview_picture.Piece("s1", "d" * 40, 9.5)
+    context = SimpleNamespace(effective={}, full={})
+
+    async def run() -> None:
+        preview_picture._start_cut(piece, str(uuid.uuid4()), context, "s1", project_id=uuid.uuid4())
+        await preview_picture._CUTTING[piece.digest()]
+
+    asyncio.run(run())
+
+    assert preview_picture._FAILED == {}
+    assert preview_picture._CUTTING == {}
 
 
 def test_a_picture_token_is_not_a_soundtrack_token() -> None:

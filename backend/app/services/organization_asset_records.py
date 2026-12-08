@@ -28,6 +28,8 @@ The first touch of an organization imports its profile rows
 
 from __future__ import annotations
 
+import asyncio
+import functools
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -36,6 +38,7 @@ from typing import Any
 
 from sqlalchemy import and_, delete, func, or_, select, text, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.attributes import set_committed_value
 
 from app.models.organization_asset import OrganizationAsset
 from app.models.organization_asset_record import (
@@ -1586,12 +1589,14 @@ async def _write_things(
     sources = [_source_record(r) for r in records]
     refs = {s.ref for s in sources}
     sboms = {ref: docs for ref, docs in (await store.load_sboms(db, organization_id)).items() if ref in refs}
-    things = store.canonical_rows(
-        [record_row(r) for r in records],
-        key_order=key_order,
-        precedence=precedence,
-        decisions=await store.load_decisions(db, organization_id),
-        sboms=sboms,
+    decisions = await store.load_decisions(db, organization_id)
+    rows = [record_row(r) for r in records]
+    # Pure and CPU-bound over the whole organization on a rebuild (#4152): off the event loop, so a
+    # rebuild never stalls the web worker's requests and health probes.
+    things = await asyncio.to_thread(
+        functools.partial(
+            store.canonical_rows, rows, key_order=key_order, precedence=precedence, decisions=decisions, sboms=sboms
+        )
     )
     for thing in things:
         thing["possible_matches"] = []  # recomputed against the whole organization below
@@ -1599,11 +1604,16 @@ async def _write_things(
         db, organization_id, things, known, profile_version=await imported_version(db, organization_id)
     )
     by_ref = {s.ref: r for s, r in zip(sources, records, strict=True)}
+    pointed: list[dict[str, Any]] = []
     for ref, asset_id in held.items():
         record = by_ref.get(ref)
         if record is not None:
-            record.asset_id = asset_id
-    await db.flush()
+            pointed.append({"id": record.id, "asset_id": asset_id})
+            # Kept in step without being dirtied (#4191): the next flush's listeners never walk
+            # every record of the organization again.
+            set_committed_value(record, "asset_id", asset_id)
+    for start in range(0, len(pointed), store.WRITE_CHUNK):
+        await db.execute(update(OrganizationAssetRecord), pointed[start : start + store.WRITE_CHUNK])
     return set(held.values())
 
 
@@ -1649,18 +1659,44 @@ async def _refresh_possible_matches(db: AsyncSession, organization_id: uuid.UUID
             )
         ).all()
     )
-    hints: dict[uuid.UUID, list[dict[str, str]]] = {a: [] for a in concerned}
-    for (kind, value), holders in sorted(by_value.items()):
-        for here in holders:
-            for there in sorted(holders - {here}, key=lambda a: canon.get(a, "")):
-                hint = {"kind": kind, "value": value, "with": canon.get(there, "")}
-                if hint not in hints[here]:
-                    hints[here].append(hint)
-    for asset_id, items in hints.items():
+    # Off the event loop (#4152): on a whole-organization rebuild this loop held the web worker 3-5 s.
+    hints = await asyncio.to_thread(weak_key_hints, by_value, canon, concerned)
+    for start, (asset_id, items) in enumerate(hints.items()):
         if asset_id in canon:
             await db.execute(
                 update(OrganizationAsset).where(OrganizationAsset.id == asset_id).values(possible_matches=items)
             )
+        if start % _YIELD_EVERY == _YIELD_EVERY - 1:
+            await asyncio.sleep(0)
+
+
+#: Rows a rebuild writes between two turns it hands back to the event loop (#4152).
+_YIELD_EVERY = 200
+
+
+def weak_key_hints(
+    by_value: Mapping[tuple[str, str], set[uuid.UUID]],
+    canon: Mapping[uuid.UUID, str],
+    concerned: Iterable[uuid.UUID],
+) -> dict[uuid.UUID, list[dict[str, str]]]:
+    """The weak-key hints of each *concerned* asset (pure, #4152): for every weak identifier value two or
+    more assets hold, one ``{kind, value, with}`` per other holder, ordered by value then canonical key,
+    each hint once. A membership set replaces the list scan and the holders of a value are ordered once
+    (one canonical-key read per holder), so the cost is linear in the hints."""
+    hints: dict[uuid.UUID, list[dict[str, str]]] = {a: [] for a in concerned}
+    seen: dict[uuid.UUID, set[tuple[str, str, str]]] = {a: set() for a in hints}
+    for (kind, value), holders in sorted(by_value.items()):
+        ordered = sorted(((canon.get(a, ""), a) for a in holders), key=lambda pair: pair[0])
+        for here in holders:
+            bucket, keys = hints.setdefault(here, []), seen.setdefault(here, set())
+            for with_key, there in ordered:
+                if there == here:
+                    continue
+                key = (kind, value, with_key)
+                if key not in keys:
+                    keys.add(key)
+                    bucket.append({"kind": kind, "value": value, "with": with_key})
+    return hints
 
 
 async def _sync_software(db: AsyncSession, organization_id: uuid.UUID) -> None:
@@ -1687,11 +1723,22 @@ async def _sync_software(db: AsyncSession, organization_id: uuid.UUID) -> None:
         bucket = by_asset.setdefault(record.asset_id, [])  # type: ignore[arg-type]
         bucket.append(source)
         bucket.extend(sboms.get(source.ref, ()))
-    merged = [identity.merge_software(records) for records in by_asset.values()]
+    # Pure and CPU-bound over every asset (#4152): off the event loop.
+    edges, types = await asyncio.to_thread(_software_edges_and_types, list(by_asset.values()))
+    await software_store.sync_software(db, organization_id, edges, types)
+
+
+def _software_edges_and_types(
+    by_asset: list[list[identity.SourceRecord]],
+) -> tuple[list[Any], Any]:
+    """The dependency edges and the declared software types of each asset's merged software (pure)."""
+    from app.services import organization_software_store as software_store
+
+    merged = [identity.merge_software(records) for records in by_asset]
     edges = [edge for software in merged for edge in software_store.dependency_edges(software)]
     # Software as an entity (#1495): the type the sources declare (library, operating system, ...).
     types = software_store.software_types(soft for software in merged for soft in software)
-    await software_store.sync_software(db, organization_id, edges, types)
+    return edges, types
 
 
 async def rebuild_from_records(db: AsyncSession, organization_id: uuid.UUID, *, locked: bool = False) -> int:

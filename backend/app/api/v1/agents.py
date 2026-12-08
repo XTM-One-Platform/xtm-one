@@ -166,6 +166,7 @@ from app.services.agent_bindings import (
     filter_integration_bindings,
     retain_agent_bindings,
     retain_copier_channels,
+    retain_copier_pipeline_refs,
     revert_company_managed_to_private,
     sanitize_handover_config,
     strip_personal_bindings,
@@ -3819,6 +3820,7 @@ async def copy_agent_for_user(
             db, user, new_agent.trace_supervision_target_agent_ids or [], user_group_ids
         )
         dropped = retain_agent_bindings(new_agent, keep)
+        dropped["pipeline_tool_refs"] = await retain_copier_pipeline_refs(db, new_agent, user_id=user.id)
         original_channels = new_agent.channel_config or {}
         kept_channels, dropped["channel_config"] = await retain_copier_channels(
             db, new_agent.channel_config, user=user, user_group_ids=user_group_ids

@@ -33,13 +33,14 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import time
 import uuid
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import String, and_, cast, func, or_, select
+from sqlalchemy import String, and_, cast, func, insert, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.organization_asset import (
@@ -173,6 +174,86 @@ async def rebuild_from_profile(db: AsyncSession, organization_id: uuid.UUID | No
     return await records.rebuild_from_records(db, org)
 
 
+#: Rows :func:`write_canonical` sends in one INSERT statement (#4152, #4191).
+WRITE_CHUNK = 500
+
+
+def canonical_insert_rows(
+    organization_id: uuid.UUID,
+    things: Sequence[Mapping[str, Any]],
+    known: Mapping[str, uuid.UUID],
+    *,
+    profile_version: int,
+    now: datetime | None = None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], dict[identity.RecordRef, uuid.UUID]]:
+    """The asset, source and installation rows of *things* as plain column dicts (pure, #4191).
+
+    Built in a thread by :func:`write_canonical`: no ORM object per row, so no flush
+    listener walks them. Every column is given (the ORM defaults are not applied to a
+    Core INSERT). Answers the three row lists and the asset id of every source record.
+    """
+    stamp = now or datetime.now(UTC)
+    assets: list[dict[str, Any]] = []
+    sources: list[dict[str, Any]] = []
+    software: list[dict[str, Any]] = []
+    held: dict[identity.RecordRef, uuid.UUID] = {}
+    for thing in things:
+        asset_id = known.get(thing["canonical_key"]) or uuid.uuid4()
+        assets.append(
+            {
+                "id": asset_id,
+                "organization_id": organization_id,
+                "canonical_key": thing["canonical_key"],
+                "name": thing["name"],
+                "name_key": _key(thing["name"])[:300],
+                "fields": _jsonable(thing["fields"]),
+                "merged_on": thing["merged_on"],
+                "possible_matches": thing["possible_matches"],
+                "profile_version": profile_version,
+                "created_at": stamp,
+                "updated_at": stamp,
+            }
+        )
+        for rec in thing["sources"]:
+            held[identity.RecordRef(rec["source"], rec["external_id"])] = asset_id
+            sources.append(
+                {
+                    "id": uuid.uuid4(),
+                    "organization_id": organization_id,
+                    "asset_id": asset_id,
+                    "source": _cut(rec["source"], 80),
+                    "external_id": _cut(rec["external_id"], 200),
+                    "identifiers": rec["identifiers"],
+                    "fields": _jsonable(rec["fields"]),
+                    "last_seen_at": rec["last_seen"],
+                }
+            )
+        for soft in thing["software"]:
+            software.append(
+                {
+                    "id": uuid.uuid4(),
+                    "organization_id": organization_id,
+                    "asset_id": asset_id,
+                    "vendor": _cut(soft["vendor"], 200),
+                    "product": _cut(soft["product"], 200),
+                    "vendor_key": _key(soft["vendor"])[:200],
+                    "product_key": _key(soft["product"])[:200],
+                    "version": _cut(soft["version"], 100) or identity.UNKNOWN_VERSION,
+                    "cpe": _cut(soft["cpe"], 300),
+                    "purl": _cut(soft["purl"], 500),
+                    "raw_vendor": _cut(soft.get("raw_vendor"), 200),
+                    "raw_product": _cut(soft.get("raw_product"), 300),
+                    "install_date": _cut(soft["install_date"], 40),
+                    "bundled_in": _cut(soft.get("bundled_in"), 300),
+                    "first_seen_at": _seen(soft["first_seen"]),
+                    "last_seen_at": _seen(soft["last_seen"]),
+                    "sources": list(soft["sources"]),
+                    "software_version_id": None,
+                }
+            )
+    return assets, sources, software, held
+
+
 async def write_canonical(
     db: AsyncSession,
     organization_id: uuid.UUID,
@@ -181,58 +262,27 @@ async def write_canonical(
     *,
     profile_version: int,
 ) -> dict[identity.RecordRef, uuid.UUID]:
-    """Write *things* (:func:`canonical_rows`) as assets with their sources and installations; flushed.
+    """Write *things* (:func:`canonical_rows`) as assets with their sources and installations.
 
     The caller deleted the assets they replace. An asset whose canonical key is in
     *known* keeps that id. Answers the asset id of every source record written.
+
+    Core multi-row INSERTs of :data:`WRITE_CHUNK` rows (#4191): an ORM object per asset,
+    source and installation made every flush walk each attribute of each object in the
+    session's ``before_flush`` listeners, 2.5-7 s of the web worker's loop held per
+    organization sync on a production-sized inventory. The rows are built in a thread;
+    the engine guard still strips and redacts every bound string.
     """
-    held: dict[identity.RecordRef, uuid.UUID] = {}
-    for thing in things:
-        asset = OrganizationAsset(
-            id=known.get(thing["canonical_key"]) or uuid.uuid4(),
-            organization_id=organization_id,
-            canonical_key=thing["canonical_key"],
-            name=thing["name"],
-            name_key=_key(thing["name"])[:300],
-            fields=_jsonable(thing["fields"]),
-            merged_on=thing["merged_on"],
-            possible_matches=thing["possible_matches"],
-            profile_version=profile_version,
-        )
-        db.add(asset)
-        for rec in thing["sources"]:
-            held[identity.RecordRef(rec["source"], rec["external_id"])] = asset.id
-            db.add(
-                OrganizationAssetSource(
-                    organization_id=organization_id,
-                    asset_id=asset.id,
-                    source=_cut(rec["source"], 80),
-                    external_id=_cut(rec["external_id"], 200),
-                    identifiers=rec["identifiers"],
-                    fields=_jsonable(rec["fields"]),
-                    last_seen_at=rec["last_seen"],
-                )
-            )
-        for soft in thing["software"]:
-            db.add(
-                OrganizationAssetSoftware(
-                    organization_id=organization_id,
-                    asset_id=asset.id,
-                    vendor=_cut(soft["vendor"], 200),
-                    product=_cut(soft["product"], 200),
-                    vendor_key=_key(soft["vendor"])[:200],
-                    product_key=_key(soft["product"])[:200],
-                    version=_cut(soft["version"], 100) or identity.UNKNOWN_VERSION,
-                    cpe=_cut(soft["cpe"], 300),
-                    purl=_cut(soft["purl"], 500),
-                    install_date=_cut(soft["install_date"], 40),
-                    bundled_in=_cut(soft.get("bundled_in"), 300),
-                    first_seen_at=_seen(soft["first_seen"]),
-                    last_seen_at=_seen(soft["last_seen"]),
-                    sources=list(soft["sources"]),
-                )
-            )
-    await db.flush()
+    assets, sources, software, held = await asyncio.to_thread(
+        canonical_insert_rows, organization_id, things, known, profile_version=profile_version
+    )
+    for model, rows in (
+        (OrganizationAsset, assets),
+        (OrganizationAssetSource, sources),
+        (OrganizationAssetSoftware, software),
+    ):
+        for start in range(0, len(rows), WRITE_CHUNK):
+            await db.execute(insert(model), rows[start : start + WRITE_CHUNK])
     return held
 
 
@@ -641,6 +691,8 @@ async def replace_endpoint_software(
                 "cpe": _cut(e.get("cpe"), 500),
                 "purl": _cut(e.get("purl"), 500),
                 "bundled_in": "",
+                # The strings the source reported before they were made readable (#4148).
+                **{k: _cut(e.get(k), 300) for k in ("raw_vendor", "raw_product") if e.get(k)},
             }
             for e in entries
             if isinstance(e, Mapping) and str(e.get("product") or "").strip()
@@ -776,17 +828,40 @@ async def ensure_built(db: AsyncSession, organization_id: uuid.UUID | None = Non
     from app.services import organization_asset_records as records
 
     org = await records.ensure_records(db, organization_id)
-    if org is not None and await needs_upgrade_rebuild(db, org):
+    if org is None or _probed_clean(org):
+        return org
+    if await needs_upgrade_rebuild(db, org):
         schedule_upgrade_rebuild(org)
+    else:
+        _mark_clean(org)
     return org
+
+
+#: When this process last found each organization's store clean (``time.monotonic``), #4162.
+_CLEAN_SINCE: dict[uuid.UUID, float] = {}
+#: How long a clean answer of :func:`needs_upgrade_rebuild` is trusted before the probes run again (#4162).
+#: The probes scan every installation and software of the organization (regular expressions no index
+#: serves), so a read never pays them more than once per window and per process.
+CLEAN_PROBE_SECONDS = 600.0
+
+
+def _probed_clean(organization_id: uuid.UUID) -> bool:
+    """Whether this process found *organization_id*'s store clean less than :data:`CLEAN_PROBE_SECONDS` ago."""
+    since = _CLEAN_SINCE.get(organization_id)
+    return since is not None and time.monotonic() - since < CLEAN_PROBE_SECONDS
+
+
+def _mark_clean(organization_id: uuid.UUID) -> None:
+    _CLEAN_SINCE[organization_id] = time.monotonic()
 
 
 async def needs_upgrade_rebuild(db: AsyncSession, organization_id: uuid.UUID) -> bool:
     """Whether the store of *organization_id* was built by an older release and needs one rebuild.
 
     A store built before software was an entity (#1495), before a language package was keyed by
-    its ecosystem (#3910), or before publishers were folded (#4119): one rebuild links it, splits
-    the mixed records and merges the twins of one product. A few bounded probes.
+    its ecosystem (#3910), before publishers were folded (#4119), or before a Store app's
+    certificate publisher was read (#4148): one rebuild links it, splits the mixed records,
+    renames the installations and merges the twins of one product. A few bounded probes.
     """
     from app.services import organization_software_store as software_store
 
@@ -794,6 +869,7 @@ async def needs_upgrade_rebuild(db: AsyncSession, organization_id: uuid.UUID) ->
         await _unlinked_installation(db, organization_id)
         or await software_store.has_legacy_package_record(db, organization_id)
         or await software_store.has_unfolded_publisher_record(db, organization_id)
+        or await software_store.has_certificate_publisher_record(db, organization_id)
     )
 
 
@@ -861,6 +937,7 @@ async def _upgrade_rebuild(organization_id: uuid.UUID) -> None:
             await db.execute(text(_UPGRADE_REBUILD_TIMEOUT_SQL))
             if await rebuild_if_needed(db, organization_id, wait=False):
                 await db.commit()
+                _mark_clean(organization_id)
                 logger.info("Asset store of %s rebuilt after an upgrade", organization_id)
             else:
                 await db.rollback()
@@ -1228,9 +1305,16 @@ async def list_assets(
 
 
 def _software_dict(row: OrganizationAssetSoftware) -> dict[str, Any]:
+    from app.services.organization_software_store import display_name
+
     return {
         "vendor": row.vendor,
         "product": row.product,
+        # The name shown (#4148): ``vendor product`` unless the product already says the vendor.
+        "name": display_name(row.vendor, row.product),
+        # What the source reported before it was made readable (a Store app's certificate and package id).
+        "raw_vendor": row.raw_vendor or None,
+        "raw_product": row.raw_product or None,
         "version": row.version,
         "cpe": row.cpe,
         "purl": row.purl,
@@ -1292,6 +1376,8 @@ async def get_asset(
                         OrganizationAssetSoftware.product,
                         OrganizationAssetSoftware.version,
                         OrganizationAssetSoftware.purl,
+                        # A Store app is still found by the package identity it was reported with (#4148).
+                        OrganizationAssetSoftware.raw_product,
                     )
                 )
             ),

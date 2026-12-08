@@ -42,6 +42,7 @@ PASS_NAMES: tuple[str, ...] = (
     "inventory_staleness",
     "lookup_retry",
     "new_signal_recheck",
+    "signal_inbox",
 )
 #: What started a pass.
 TRIGGERS: tuple[str, ...] = ("schedule", "run_ctem_pass", "purge_resync")
@@ -239,6 +240,20 @@ def new_signal_recheck_settings() -> dict[str, Any]:
     }
 
 
+def signal_inbox_settings() -> dict[str, Any]:
+    """#4172: the constants the signal inbox pass drains with."""
+    from app.services import ctem_background_passes as passes
+    from app.services import ctem_signal_inbox as inbox
+
+    return {
+        "batch": inbox.DRAIN_BATCH,
+        "record_timeout_seconds": inbox.RECORD_TIMEOUT_SECONDS,
+        "attempts_max": inbox.MAX_ATTEMPTS,
+        "slow_attempts_max": inbox.MAX_SLOW_ATTEMPTS,
+        "budget_seconds": passes.PASS_BUDGET_SECONDS,
+    }
+
+
 async def pass_settings(db: Any, name: str) -> dict[str, Any]:
     """The settings pass *name* would run with now, read from the primary organization's profile."""
     from app.services import ctem_evidence_health
@@ -249,6 +264,8 @@ async def pass_settings(db: Any, name: str) -> dict[str, Any]:
         return lookup_retry_settings()
     if name == "new_signal_recheck":
         return new_signal_recheck_settings()
+    if name == "signal_inbox":
+        return signal_inbox_settings()
     primary = await get_primary(db)
     if primary is None:
         return {}

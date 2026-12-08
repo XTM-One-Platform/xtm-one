@@ -281,30 +281,33 @@ class _EmptyDB:
         return _Savepoint()
 
 
-def _loop_agent() -> SimpleNamespace:
-    """Agent stub reaching all the way to ``run_agent_loop``."""
+def _loop_agent(**overrides) -> SimpleNamespace:
+    """Agent stub reaching all the way to ``run_agent_loop``; ``overrides`` replace its defaults."""
     return _traced_agent(
-        persona=None,
-        output_schema=None,
-        output_format=None,
-        guardrails=None,
-        prompt_ids=[],
-        skill_ids=[],
-        channel_config=None,
-        integration_bindings=[],
-        handover_agent_ids=[],
-        handover_types=None,
-        writable_knowledge_base_ids=[],
-        builtin_tool_ids=None,
-        integration_template_bindings=None,
-        custom_tool_ids=None,
-        mcp_allowed_tools=None,
-        tool_deny_list=None,
-        max_iterations=None,
-        reasoning_effort=None,
-        config=None,
-        temperature=None,
-        budget_config=None,
+        **{
+            "persona": None,
+            "output_schema": None,
+            "output_format": None,
+            "guardrails": None,
+            "prompt_ids": [],
+            "skill_ids": [],
+            "channel_config": None,
+            "integration_bindings": [],
+            "handover_agent_ids": [],
+            "handover_types": None,
+            "writable_knowledge_base_ids": [],
+            "builtin_tool_ids": None,
+            "integration_template_bindings": None,
+            "custom_tool_ids": None,
+            "mcp_allowed_tools": None,
+            "tool_deny_list": None,
+            "max_iterations": None,
+            "reasoning_effort": None,
+            "config": None,
+            "temperature": None,
+            "budget_config": None,
+            **overrides,
+        }
     )
 
 
@@ -518,7 +521,15 @@ def _generation_span(output_tokens: int) -> dict:
     }
 
 
-async def _run_turn_with_outcome(loop, *, loop_outcome_out: dict | None, trace_ctx: dict | None, **run_kwargs):
+async def _run_turn_with_outcome(
+    loop,
+    *,
+    loop_outcome_out: dict | None,
+    trace_ctx: dict | None,
+    user_id: str = "anon-participant",
+    agent_overrides: dict | None = None,
+    **run_kwargs,
+):
     captured: dict = {}
 
     async def _capturing_loop(**kwargs):
@@ -535,8 +546,8 @@ async def _run_turn_with_outcome(loop, *, loop_outcome_out: dict | None, trace_c
     ):
         text, _ = await agent_chat_mod.run_agent_chat(
             db=_EmptyDB(),  # type: ignore[arg-type]
-            user_id="anon-participant",
-            agent=_loop_agent(),  # type: ignore[arg-type]
+            user_id=user_id,
+            agent=_loop_agent(**(agent_overrides or {})),  # type: ignore[arg-type]
             history=[],
             user_message="hello",
             conversation_id="conv-1",
@@ -2585,3 +2596,107 @@ async def test_an_evaluated_turns_spawns_are_counted_under_a_scope_of_its_own():
     assert first[0]["cap_scope"]
     # Another turn, another scope: tasks a turn left running never count against the next.
     assert second[0]["cap_scope"] != first[0]["cap_scope"]
+
+
+async def _evaluated_turn(
+    user_id: str, *, ownerless: bool, session=None, calls: list[tuple[str, dict]] | None = None
+) -> tuple[set[str], list[str]]:
+    """The tools an evaluated turn offers the model, and the answers to *calls*
+    made through the turn's own executor, called as the evaluation engine calls
+    it: as ``"anonymous"`` inside the scope of an evaluation with no owning user,
+    its turn bound to *session* (a sandbox case) when given."""
+    import contextlib
+
+    from app.api.v1 import helpers
+    from app.llm.base import ChatResponse
+    from app.services.health.sandbox.session import sandbox_session
+    from app.tools.base import ToolCall
+
+    offered: set[str] = set()
+    answers: list[str] = []
+
+    async def _loop(**kwargs):
+        offered.update(tool.name for tool in kwargs["tools"] or [])
+        for index, (name, arguments) in enumerate(calls or []):
+            result = await kwargs["executor"].execute_tool(ToolCall(id=f"c{index}", name=name, arguments=arguments))
+            answers.append(result.content)
+        return ChatResponse(content="the answer", model="fake-model", stop_reason="end_turn")
+
+    agent = _loop_agent()
+    agent.builtin_tool_ids = ["inspect_my_traces"]
+    agent.trace_supervision_target_agent_ids = None
+    with contextlib.ExitStack() as stack:
+        if ownerless:
+            stack.enter_context(helpers.keeping_company_managed_tier(helpers.OWNERLESS_EVALUATION))
+        if session is not None:
+            stack.enter_context(sandbox_session(session))
+        stack.enter_context(patch("app.services.quota.check_agentic_quota", new=AsyncMock()))
+        stack.enter_context(patch("app.services.quota.increment_agentic_usage", new=AsyncMock()))
+        stack.enter_context(patch("app.core.redis.redis_client", new=AsyncMock(return_value=_FakeRedis())))
+        stack.enter_context(
+            patch(
+                "app.services.langfuse_tracing.trace_llm_call",
+                new=AsyncMock(return_value={"trace": None, "local_spans": []}),
+            )
+        )
+        stack.enter_context(patch("app.services.langfuse_tracing.end_trace", new=MagicMock()))
+        stack.enter_context(patch("app.services.langfuse_tracing.annotate_current_tool_span", new=MagicMock()))
+        stack.enter_context(patch.object(agent_chat_mod, "run_agent_loop", new=_loop))
+        await agent_chat_mod.run_agent_chat(
+            db=_EmptyDB(),  # type: ignore[arg-type]
+            user_id=user_id,
+            agent=agent,  # type: ignore[arg-type]
+            history=[],
+            user_message="hello",
+            prebuilt_llm=(SimpleNamespace(provider_name="fake"), "fake-model"),
+            evaluation_mode=True,
+            eval_result_out={},
+        )
+    return offered, answers
+
+
+def _sandbox_case(recorded: list[tuple[str, dict, str]]):
+    """A sandbox case replaying *recorded* ``(tool, arguments, output)`` calls
+    and simulating any write it does not replay."""
+    from app.services.health.sandbox.replay import RecordedCall, ReplayIndex
+    from app.services.health.sandbox.session import SandboxSession
+
+    async def _simulate(tool, arguments, recordings, description):
+        return "simulated trace content", 1
+
+    return SandboxSession(
+        mode="sandbox",
+        replay=ReplayIndex([RecordedCall(tool=t, arguments=a, output=o) for t, a, o in recorded]),
+        simulate=_simulate,
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_platform_health_evaluation_s_sandbox_case_answers_trace_tools_only_from_recordings():
+    """An evaluation with no owning user (Platform Health's) runs a sandbox copy
+    as nobody. The trace tools the copy carries are offered: a call matching a
+    recording of its source replays it, and any other is a read that runs live
+    and is refused for want of an account, never content a model made up."""
+    recorded = '{"traces": [{"id": "t-1", "status": "ok"}]}'
+    session = _sandbox_case([("inspect_my_traces", {"period": "24h"}, recorded)])
+    offered, answers = await _evaluated_turn(
+        "anonymous",
+        ownerless=True,
+        session=session,
+        calls=[("inspect_my_traces", {"period": "24h"}), ("inspect_my_traces", {"period": "30d"})],
+    )
+    assert {"inspect_my_traces", "get_trace_payload"} <= offered
+    assert answers[0] == recorded
+    assert "requires an authenticated user context" in answers[1]
+    report = session.report
+    assert (report.replayed, report.live_reads, report.simulated_writes, report.intercepted_writes) == (1, 1, 0, 0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ownerless", [True, False])
+async def test_a_no_person_turn_outside_an_ownerless_sandbox_case_gets_no_trace_tools(ownerless):
+    """Without a sandbox case nothing would answer a trace call, and outside an
+    ownerless evaluation a turn with no person reads for nobody."""
+    session = None if ownerless else _sandbox_case([])
+    offered, _answers = await _evaluated_turn("anonymous", ownerless=ownerless, session=session)
+    assert not {"inspect_my_traces", "get_trace_payload"} & offered

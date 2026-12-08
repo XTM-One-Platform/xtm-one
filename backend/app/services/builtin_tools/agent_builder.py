@@ -3874,6 +3874,7 @@ def build_agent_builder_tool(
             copy_warnings,
             retain_agent_bindings,
             retain_copier_channels,
+            retain_copier_pipeline_refs,
             validate_personal_agent_bindings,
         )
         from app.services.agent_config_versioning import seed_initial_agent_versions
@@ -4029,6 +4030,7 @@ def build_agent_builder_tool(
                     _db, caller, clone.trace_supervision_target_agent_ids or [], group_ids
                 )
                 dropped = retain_agent_bindings(clone, keep)
+                dropped["pipeline_tool_refs"] = await retain_copier_pipeline_refs(_db, clone, user_id=uid)
                 original_channels = clone.channel_config or {}
                 kept_channels, dropped["channel_config"] = await retain_copier_channels(
                     _db, clone.channel_config, user=caller, user_group_ids=group_ids

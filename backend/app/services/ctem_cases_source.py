@@ -54,10 +54,10 @@ from app.services import ctem_product_identity as product_identity
 from app.services.ctem_cases import VERSION_AFFECTED, VERSION_NOT_AFFECTED, VERSION_UNKNOWN
 from app.services.ctem_metrics_collector import (
     _AEV_VALIDATION_WINDOW_DAYS,
+    StackMatcher,
     _fg,
     _organization_software,
     _read_stack_software,
-    _stack_matches,
     _user_creds,
 )
 from app.services.ctem_verticals import VERTICAL_CYBER, normalize_vertical
@@ -128,6 +128,13 @@ AEV_FINDING_CAP = 5000
 _PAGE = 500
 #: Software ids per ``fromId`` list of the stack vulnerabilities read (#1811).
 _STACK_IDS_CHUNK = 200
+#: Remediation batches (courses of action and remediating Software) sent to OpenCTI at once (#4152).
+_REMEDIATION_CONCURRENCY = 4
+#: Stack lookup batches a case view read keeps in flight (#4152): an 8,189-row stack is 82 name
+#: and CPE batches, read four at a time in 3 to 6 s on ctem.one.
+_STACK_READ_CONCURRENCY = 8
+#: ``fromId`` chunks of the stack vulnerabilities read at once (#4152).
+_STACK_VULNS_CONCURRENCY = 4
 
 # The stack's Software observables with their version (CTEM-11, #946): the
 # declared version of a stack entry is the Software node of that version.
@@ -401,11 +408,17 @@ def _remediating_node(node: dict[str, Any]) -> dict[str, Any]:
 #: Seconds a matcher stack is shared by every viewer build and pod of an organization (#2232): the
 #: stack is the organization's software and inventory, never the viewer's, so one build computes it.
 MATCHER_STACK_TTL_SECONDS = 300
+#: Seconds the last computed stack is still served once it is no longer fresh, while the next one
+#: is computed in the background (#4152): a view build past the fresh window read 3 to 6 s of
+#: inventory on the request path at every expiry on ctem.one (8,016 software).
+MATCHER_STACK_STALE_SECONDS = 3600
 #: Seconds a build waits for the stack another pod is computing before it computes its own.
 MATCHER_STACK_WAIT_SECONDS = 180.0
 _MATCHER_STACK_POLL_SECONDS = 0.5
 #: One computation of a stack key at a time on this worker.
 _MATCHER_STACK_LOCKS: dict[str, asyncio.Lock] = {}
+#: The background refresh of each stale stack key on this worker (#4152), one at a time.
+_MATCHER_STACK_REFRESHES: dict[str, asyncio.Task[None]] = {}
 
 
 def _matcher_stack_key(organization_id: uuid.UUID, profile_version: int) -> str:
@@ -437,9 +450,71 @@ async def _cached_stack(client: Any, key: str) -> list[dict[str, Any]] | None:
     return value if isinstance(value, list) else None
 
 
+async def _stack_is_fresh(client: Any, key: str) -> bool:
+    """Whether the cached stack of *key* is within :data:`MATCHER_STACK_TTL_SECONDS` (#4152).
+
+    An unreadable marker counts as fresh: an outage never starts a refresh per read.
+    """
+    try:
+        return await client.get(f"{key}:fresh") is not None
+    except Exception:
+        return True
+
+
+async def _store_stack(client: Any, key: str, stack: list[dict[str, Any]]) -> None:
+    """Cache *stack*: served for :data:`MATCHER_STACK_STALE_SECONDS`, fresh for the TTL (#4152)."""
+    try:
+        await client.set(key, json.dumps(stack), ex=MATCHER_STACK_STALE_SECONDS)
+        await client.set(f"{key}:fresh", "1", ex=MATCHER_STACK_TTL_SECONDS)
+    except Exception:
+        logger.info("CTEM cases: matcher stack not cached", exc_info=True)
+
+
+def _open_session() -> Any:
+    """A database session of its own, for a refresh that outlives the request that started it."""
+    from app.core.database import async_session
+
+    return async_session()
+
+
+def _refresh_stack_later(client: Any, key: str) -> asyncio.Task[None]:
+    """Compute the stack of *key* again in the background, once per key on this worker and once
+    across pods (the ``SET NX`` lock of :func:`_matcher_stack`), the stale one answering meanwhile (#4152)."""
+    running = _MATCHER_STACK_REFRESHES.get(key)
+    if running is not None:
+        return running
+
+    async def refresh() -> None:
+        lock_key = f"{key}:lock"
+        try:
+            owner = bool(await client.set(lock_key, "1", ex=int(MATCHER_STACK_WAIT_SECONDS), nx=True))
+        except Exception:
+            return
+        if not owner:
+            return  # another pod computes it: its answer replaces the stale one
+        try:
+            async with _open_session() as db:
+                stack = await _compute_matcher_stack(db)
+            await _store_stack(client, key, stack)
+        except Exception:
+            logger.info("CTEM cases: matcher stack refresh failed", exc_info=True)
+        finally:
+            try:
+                await client.delete(lock_key)
+            except Exception:
+                logger.info("CTEM cases: matcher stack lock not released", exc_info=True)
+
+    task = asyncio.create_task(refresh(), name=f"ctem-matcher-stack-refresh:{key}")
+    _MATCHER_STACK_REFRESHES[key] = task
+    task.add_done_callback(lambda _t: _MATCHER_STACK_REFRESHES.pop(key, None))
+    return task
+
+
 async def _matcher_stack(db: AsyncSession) -> list[dict[str, Any]]:
     """The organization's matcher stack (:func:`_compute_matcher_stack`), computed once per
     organization and profile version and shared across viewers and pods through Redis (#2232).
+    Past its fresh window the last stack still answers and the next one is computed in the
+    background (#4152), so only a cold cache (first read, or none for an hour) computes it inline.
 
     A view build after a case-opening drain read it once per viewer and per pod (150 s each on
     ctem.one). A build that finds another pod computing it (``SET NX`` lock) waits for its answer
@@ -458,6 +533,8 @@ async def _matcher_stack(db: AsyncSession) -> list[dict[str, Any]]:
     key = _matcher_stack_key(row.organization_id, int(row.version))
     cached = await _cached_stack(client, key)
     if cached is not None:
+        if not await _stack_is_fresh(client, key):
+            _refresh_stack_later(client, key)
         return cached
     local = _MATCHER_STACK_LOCKS.setdefault(key, asyncio.Lock())
     async with local:
@@ -478,10 +555,7 @@ async def _matcher_stack(db: AsyncSession) -> list[dict[str, Any]]:
                     return cached
         try:
             stack = await _compute_matcher_stack(db)
-            try:
-                await client.set(key, json.dumps(stack), ex=MATCHER_STACK_TTL_SECONDS)
-            except Exception:
-                logger.info("CTEM cases: matcher stack not cached", exc_info=True)
+            await _store_stack(client, key, stack)
             return stack
         finally:
             if owner:
@@ -593,6 +667,8 @@ def opencti_issues(
       still exposed. No range is computed here: the outcome is OpenCTI's.
     """
     entry_by_label = {e["label"]: e for e in stack}
+    # Indexed once (#4152): a scan of the whole stack per node was 6-23 s of a view build at 8,000 software.
+    match = StackMatcher(stack)
     product_of: dict[str, dict[str, Any]] = {}
     # The language ecosystem each stack Software is a package of, else ``None`` (#2223).
     ecosystem_of: dict[str, str | None] = {}
@@ -601,7 +677,7 @@ def opencti_issues(
     # The OpenCTI Software ids of each installed version, per stack entry.
     version_ids: dict[tuple[str, str], set[str]] = {}
     for node in software:
-        label = _stack_matches(node, stack)
+        label = match(node)
         if not label or not node.get("id"):
             continue
         entry = entry_by_label[label]
@@ -641,11 +717,11 @@ def opencti_issues(
     for rel in fixes or []:
         node = rel.get("from") or {}
         vuln = (rel.get("to") or {}).get("id")
-        label = _stack_matches(node, stack)
+        label = match(node)
         if label is None:
             # ``Chrome 148.0.7778.168``: the product name carries its version (#2038).
             node = _remediating_node(node)
-            label = _stack_matches(node, stack)
+            label = match(node)
         version = (node.get("version") or "").strip()
         if vuln and label and version:
             fixed_of.setdefault((vuln, label), []).append(version)
@@ -840,52 +916,98 @@ async def _read_opencti(
     """
     started = time.perf_counter()
     software, complete, err = await _read_stack_software(
-        client, base_url, headers, _OCTI_STACK_SOFTWARE, stack, graphql=_graphql
+        client,
+        base_url,
+        headers,
+        _OCTI_STACK_SOFTWARE,
+        stack,
+        graphql=_graphql,
+        concurrency=_STACK_READ_CONCURRENCY,
     )
     if err:
         logger.info("CTEM cases: OpenCTI stack software unavailable: %s", err)
         _failed(err)
         return None
-    ids = [n["id"] for n in software if n.get("id") and _stack_matches(n, stack)]
+    stack_at = time.perf_counter()
+    match = StackMatcher(stack)
+    ids = [n["id"] for n in software if n.get("id") and match(n)]
     if not ids:
         return OpenCtiRead([], complete)
-    relations: list[dict[str, Any]] = []
-    for start in range(0, len(ids), _STACK_IDS_CHUNK):
-        after: str | None = None
-        while len(relations) < OCTI_ISSUE_CAP:
-            variables = {"from": ids[start : start + _STACK_IDS_CHUNK], "first": _PAGE, "after": after}
-            data, err = await _graphql(client, base_url, headers, _OCTI_STACK_VULNS, variables)
-            if err:
-                logger.info("CTEM cases: OpenCTI stack vulnerabilities unavailable: %s", err)
-                _failed(err)
-                return None
-            conn = (data or {}).get("stixCoreRelationships") or {}
-            relations.extend((e or {}).get("node") or {} for e in conn.get("edges") or [])
-            info = conn.get("pageInfo") or {}
-            after = info.get("endCursor")
-            if not info.get("hasNextPage") or not after:
-                break
-        if len(relations) >= OCTI_ISSUE_CAP:
-            complete = False
-            break
-    relations = relations[:OCTI_ISSUE_CAP]
+    relations, rel_complete, err = await _stack_relations(client, base_url, headers, ids)
+    if err:
+        logger.info("CTEM cases: OpenCTI stack vulnerabilities unavailable: %s", err)
+        _failed(err)
+        return None
+    complete = complete and rel_complete
     read_at = time.perf_counter()
     remediations, fixes = await _remediations_of(client, base_url, headers, _vulnerability_ids(relations))
     built_at = time.perf_counter()
     # Pure CPU work over every relation (#2232): off the event loop, so the web worker keeps answering.
     issues = await asyncio.to_thread(opencti_issues, software, stack, relations, remediations, fixes)
     logger.info(
-        "CTEM cases: OpenCTI read of %d software, %d relations, %d fixes: stack+relations %.0f ms, "
-        "remediations %.0f ms, issues %.0f ms (%d issues)",
+        "CTEM cases: OpenCTI read of %d software, %d relations, %d fixes: stack+relations %.0f ms "
+        "(stack %.0f ms, relations %.0f ms), remediations %.0f ms, issues %.0f ms (%d issues)",
         len(software),
         len(relations),
         len(fixes),
         (read_at - started) * 1000,
+        (stack_at - started) * 1000,
+        (read_at - stack_at) * 1000,
         (built_at - read_at) * 1000,
         (time.perf_counter() - built_at) * 1000,
         len(issues),
     )
     return OpenCtiRead(issues, complete and len(issues) < OCTI_ISSUE_CAP)
+
+
+async def _stack_relations(
+    client: httpx.AsyncClient, base_url: str, headers: dict[str, str], ids: list[str]
+) -> tuple[list[dict[str, Any]], bool, str | None]:
+    """The ``has`` relations of the stack Software *ids* to their vulnerabilities, at most
+    :data:`OCTI_ISSUE_CAP`: ``(relations, complete, error)``.
+
+    The ``fromId`` chunks (#1811) are read at once, :data:`_STACK_VULNS_CONCURRENCY` in flight
+    (#4152); the pages of one chunk follow its cursor. The relations keep the chunk order, so the
+    cap keeps the same relations as a read one chunk after another.
+    """
+    gate = asyncio.Semaphore(_STACK_VULNS_CONCURRENCY)
+
+    async def chunk(from_ids: list[str]) -> tuple[list[dict[str, Any]], bool, str | None]:
+        found: list[dict[str, Any]] = []
+        after: str | None = None
+        async with gate:
+            while len(found) < OCTI_ISSUE_CAP:
+                variables = {"from": from_ids, "first": _PAGE, "after": after}
+                data, err = await _graphql(client, base_url, headers, _OCTI_STACK_VULNS, variables)
+                if err:
+                    return [], False, err
+                conn = (data or {}).get("stixCoreRelationships") or {}
+                found.extend((e or {}).get("node") or {} for e in conn.get("edges") or [])
+                info = conn.get("pageInfo") or {}
+                after = info.get("endCursor")
+                if not info.get("hasNextPage") or not after:
+                    return found, True, None
+        return found, False, None
+
+    chunks = [ids[start : start + _STACK_IDS_CHUNK] for start in range(0, len(ids), _STACK_IDS_CHUNK)]
+    tasks = [asyncio.ensure_future(chunk(c)) for c in chunks]
+    relations: list[dict[str, Any]] = []
+    try:
+        for task in tasks:
+            found, done, err = await task
+            if err:
+                return [], False, err
+            relations.extend(found)
+            if len(relations) >= OCTI_ISSUE_CAP:
+                return relations[:OCTI_ISSUE_CAP], False, None
+            if not done:
+                return relations, False, None
+        return relations, True, None
+    finally:
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 def _vulnerability_ids(relations: list[dict[str, Any]]) -> list[str]:
@@ -898,13 +1020,23 @@ async def _remediations_of(
     """The courses of action and the remediating Software of *vuln_ids*; a failed read is a known empty state."""
     remediations: list[dict[str, Any]] = []
     fixes: list[dict[str, Any]] = []
-    for start in range(0, len(vuln_ids), _PAGE):
-        batch = {"to": vuln_ids[start : start + _PAGE], "first": _PAGE * 2}
-        # The courses of action and the remediating Software of a batch are independent reads (#1986).
-        (data, err), (fix_data, fix_err) = await asyncio.gather(
-            _graphql(client, base_url, headers, _OCTI_REMEDIATIONS, batch),
-            _graphql(client, base_url, headers, _OCTI_SOFTWARE_REMEDIATES, batch),
-        )
+    gate = asyncio.Semaphore(_REMEDIATION_CONCURRENCY)
+
+    async def one(ids: list[str]) -> list[tuple[Any, str | None]]:
+        batch = {"to": ids, "first": _PAGE * 2}
+        async with gate:
+            # The courses of action and the remediating Software of a batch are independent reads (#1986).
+            return list(
+                await asyncio.gather(
+                    _graphql(client, base_url, headers, _OCTI_REMEDIATIONS, batch),
+                    _graphql(client, base_url, headers, _OCTI_SOFTWARE_REMEDIATES, batch),
+                )
+            )
+
+    # The batches are read at once too (#4152): one after another they were 1.5 to 2.1 s of a view
+    # build on ctem.one (1,378 vulnerabilities, three batches). The answers keep the batch order.
+    batches = [vuln_ids[start : start + _PAGE] for start in range(0, len(vuln_ids), _PAGE)]
+    for (data, err), (fix_data, fix_err) in await asyncio.gather(*(one(b) for b in batches)):
         if err:  # no course of action is a known state: R2 still answers
             logger.info("CTEM cases: OpenCTI courses of action unavailable: %s", err)
         else:
@@ -942,7 +1074,8 @@ async def _read_opencti_scoped(
         logger.info("CTEM cases: OpenCTI stack software unavailable: %s", err)
         _failed(err)
         return None
-    ids = [n["id"] for n in software if n.get("id") and _stack_matches(n, stack)]
+    match = StackMatcher(stack)
+    ids = [n["id"] for n in software if n.get("id") and match(n)]
     if not ids or not vuln_ids:
         return OpenCtiRead([], complete)
     relations: list[dict[str, Any]] = []

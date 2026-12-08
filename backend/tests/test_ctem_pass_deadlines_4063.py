@@ -7,7 +7,7 @@
 * a step left running by a cancelled sweep runs last at the next sweep;
 * the scheduled recompute stops at its deadline, keeps the identities left, and resumes them;
 * the cases recompute pass only starts the detached recompute, never waits on it;
-* one slow recorder call in the signal inbox is given back as a retry within its timeout.
+* one slow recorder call in the signal inbox is left for a retry within its timeout.
 """
 
 from __future__ import annotations
@@ -282,10 +282,14 @@ async def test_the_cases_recompute_pass_starts_the_recompute_detached_once(monke
 
 
 @pytest.mark.parametrize("attempts", [0, 4])
-async def test_a_slow_recorder_is_given_back_as_a_retry_within_its_timeout(
+async def test_a_slow_recorder_is_left_for_a_retry_within_its_timeout(
     monkeypatch: pytest.MonkeyPatch, attempts: int
 ) -> None:
-    """A timeout gives the claimed attempt back: even on the last attempt the delivery is kept, never dropped."""
+    """A timeout leaves the delivery for a retry, past MAX_ATTEMPTS too: a slow recording is not a failed one.
+
+    #4152: the claimed attempt is kept (never given back), so the drain, which reads the fewest
+    attempts first, puts a delivery slow every time behind the others; MAX_SLOW_ATTEMPTS drops it.
+    """
     from app.core import database
     from app.services import ctem_signal_inbox as inbox
 
@@ -299,6 +303,7 @@ async def test_a_slow_recorder_is_given_back_as_a_retry_within_its_timeout(
             payload={},
             verified=True,
             attempts=attempts,
+            created_at=i,
         )
         for i in range(2)
     ]
@@ -340,4 +345,4 @@ async def test_a_slow_recorder_is_given_back_as_a_retry_within_its_timeout(
     assert time.monotonic() - started < 1.0
     assert counts["retried"] == 2 and counts["recorded"] == 0 and counts["dropped"] == 0
     assert deleted == []
-    assert given_back == [0, 1]
+    assert given_back == []

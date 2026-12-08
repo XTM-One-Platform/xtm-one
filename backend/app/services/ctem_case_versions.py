@@ -67,6 +67,40 @@ FIX_NOT_KNOWN_FOR_LINE = "fix not known for this release line"
 #: Said on every answer: an asset running several versions is counted in each of their rows.
 VERSION_ROWS_NOTE = "version rows may sum above asset_count: an asset running several versions is counted in each row"
 _RANK = {"below_fixed": 0, "not_comparable": 1, "fixed": 2}
+#: A package identity name: dotted segments, no space (``Microsoft.MicrosoftEdge.Stable``), the
+#: ``raw_product`` of a Store package registration (:mod:`app.services.software_names`, #4148).
+PACKAGE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*(?:\.[A-Za-z0-9][A-Za-z0-9-]*)+$")
+
+
+def is_package_identity(value: Any) -> bool:
+    """Whether *value* is a package identity name, as a Store package registration reports its product."""
+    return bool(PACKAGE_ID.match(str(value or "").strip()))
+
+
+def asset_verdict(
+    seen: Iterable[tuple[str, str, str | None]], *, highest: bool
+) -> tuple[str | None, str | None, str | None]:
+    """``(status, reason, deciding version)`` of one asset from its ``(version, status, reason)`` readings (pure).
+
+    Without *highest*, the worst status wins (below_fixed, then not_comparable, then fixed): the
+    rows come from readings of different dates or sources, and one still below the fix is exposure.
+    With *highest* (#4183), the rows are ONE reading of the asset (its newest, :func:`newest_readings`):
+    one product reported twice by one sync, such as a Store package registration next to the Win32
+    install, is the version that runs, the highest parsed one; the other rows stay listed. An asset
+    with no parsed version keeps the worst status. The deciding version is named only under *highest*.
+    """
+    status: str | None = None
+    reason: str | None = None
+    rows = list(seen)
+    if highest:
+        parsed = [(key, r) for r in rows if (key := fixed_versions.parse_version(r[0])) is not None]
+        if parsed:
+            top = max(parsed, key=lambda p: p[0])[1]
+            return top[1], top[2], top[0]
+    for _version, row_status, row_reason in rows:
+        if status is None or _RANK[row_status] < _RANK[status]:
+            status, reason = row_status, row_reason
+    return status, reason, None
 
 
 def _key(value: str | None) -> str:
@@ -111,8 +145,15 @@ PUBLISHER_SUFFIXES: frozenset[str] = frozenset(
 
 
 def publisher_key(value: str | None) -> str:
-    """A publisher folded without its company form and commas: ``Google, LLC`` reads ``google`` (#1736)."""
-    words = _key(str(value or "").replace(",", " ")).split()
+    """A publisher folded without its company form and commas: ``Google, LLC`` reads ``google`` (#1736).
+
+    A package signing certificate subject (``CN=Microsoft Corporation, O=Microsoft Corporation, ...``,
+    what Intune reports for a Store app) folds to the publisher it names (#4148): ``microsoft``.
+    """
+    from app.services.software_names import certificate_vendor
+
+    named = certificate_vendor(value)
+    words = _key(str(value if named is None else named).replace(",", " ")).split()
     while len(words) > 1 and words[-1] in PUBLISHER_SUFFIXES:
         words.pop()
     return " ".join(words)
@@ -395,8 +436,15 @@ def running_versions(
     with_devices: bool = False,
     platform_neutral: bool = False,
     fixed_lines: Iterable[str] = (),
+    one_reading: Iterable[str] = (),
 ) -> dict[str, Any] | None:
     """The running versions of the case's product (pure); ``None`` when no asset runs it.
+
+    *one_reading* (#4183): the asset ids whose rows are ONE reading (every row tied on the asset's
+    newest ``last_seen``, :func:`one_reading_assets`). Such an asset reporting the product at several
+    versions takes the status of its highest version (:func:`asset_verdict`); its other versions stay
+    in ``versions`` and the device names them in ``also_reported``. Any other asset takes the worst
+    status of its versions (#3885).
 
     *fixed_lines* (#3954): the product's fixes, one per release line; each version is then
     compared with the fix of its own line (the row names it in ``fixed_version``), and a version
@@ -420,6 +468,7 @@ def running_versions(
     running the product.
     """
     platform_of = {str(k): _platform(v) for k, v in (asset_platforms or {}).items()}
+    single = {str(a) for a in one_reading}
     merged: dict[tuple[str, str | None], dict[str, Any]] = {}
     for row in rows:
         if not matches_case(product_label, row.get("vendor"), row.get("product")):
@@ -442,9 +491,9 @@ def running_versions(
         platform_neutral=platform_neutral,
         lines=fixed_lines,
     )
-    # Per asset, the worst status of its versions: below_fixed, then not_comparable, then fixed.
-    asset_status: dict[str, str] = {}
-    asset_reason: dict[str, str] = {}
+    # Per asset, its status (:func:`asset_verdict`): the worst of its versions, or within one
+    # reading the highest version's.
+    asset_seen: dict[str, list[tuple[str, str, str | None]]] = {}
     asset_versions: dict[str, set[str]] = {}
     asset_sources: dict[str, set[str]] = {}
     versions: list[dict[str, Any]] = []
@@ -457,13 +506,7 @@ def running_versions(
         if resolver.known:
             status, reason = resolver.status(entry["version"], entry["platform"])
             for asset in entry["assets"]:
-                current = asset_status.get(asset)
-                if current is None or _RANK[status] < _RANK[current]:
-                    asset_status[asset] = status
-                    if reason:
-                        asset_reason[asset] = reason
-                    else:
-                        asset_reason.pop(asset, None)
+                asset_seen.setdefault(asset, []).append((entry["version"], status, reason))
         ids = sorted(entry["assets"])
         row_fix = (
             resolver.line_fix(entry["version"])
@@ -485,6 +528,17 @@ def running_versions(
                 **({"fixed_version": row_fix} if row_fix else {}),
             }
         )
+    asset_status: dict[str, str] = {}
+    asset_reason: dict[str, str] = {}
+    asset_runs: dict[str, str] = {}
+    for asset, seen in asset_seen.items():
+        verdict, why, runs = asset_verdict(seen, highest=asset in single)
+        if verdict:
+            asset_status[asset] = verdict
+        if why:
+            asset_reason[asset] = why
+        if runs:
+            asset_runs[asset] = runs
     versions.sort(
         key=lambda v: (
             -v["asset_count"],
@@ -533,16 +587,27 @@ def running_versions(
             )
     else:
         answer["fixed_version_checked"] = list(FIXED_VERSION_SOURCES)
+    if asset_runs:
+        answer["assets_status_from_highest_version"] = sum(
+            1 for a, v in asset_versions.items() if len(v) > 1 and a in asset_runs
+        )
     if with_devices:
         answer["devices"] = {
             asset: {
                 "versions": sorted(asset_versions[asset]),
                 "status": asset_status.get(asset),
                 "sources": sorted(asset_sources.get(asset, ())),
+                **_also_reported(asset_versions[asset], asset_runs.get(asset)),
             }
             for asset in sorted(asset_versions)
         }
     return answer
+
+
+def _also_reported(versions: Iterable[str], runs: str | None) -> dict[str, list[str]]:
+    """``{also_reported: [...]}``: the versions one reading lists beside the one that decided (#4183)."""
+    others = sorted(v for v in versions if runs and v != runs)
+    return {"also_reported": others} if others else {}
 
 
 def all_on_fixed(answer: Mapping[str, Any] | None) -> bool:
@@ -927,7 +992,8 @@ async def _read_newest_versions(
         return _NOT_READ
     if len(found) >= MAX_INVENTORY_JOIN_ROWS:
         return _NOT_READ
-    rows = await asyncio.to_thread(reading_rows, newest_readings(found))
+    newest = newest_readings(found)
+    rows = await asyncio.to_thread(reading_rows, newest)
     answer = running_versions(
         rows,
         product_label=product_label,
@@ -935,6 +1001,7 @@ async def _read_newest_versions(
         with_devices=with_devices,
         platform_neutral=platform_neutral,
         fixed_lines=fixed_lines,
+        one_reading=one_reading_assets(newest, product_label),
     )
     if answer is None and with_devices:
         return {"devices": {}}
@@ -1351,10 +1418,13 @@ def versions_on_assets(
     fixed_versions_by_platform: Mapping[str, str] | None = None,
     platform_neutral: bool = False,
     fixed_lines: Iterable[str] = (),
+    one_reading: Iterable[str] = (),
 ) -> dict[str, dict[str, Any]]:
     """Per asset name key, the versions of the case's product it runs (pure).
 
     *fixed_lines* (#3954): one fix per release line, each version compared with its own line's.
+    *one_reading* (#4183): the asset ids whose rows are one reading; such an asset takes the status
+    of its highest version and lists the others in ``also_reported``, as :func:`running_versions`.
 
     *rows* hold ``name``, ``asset_id``, ``vendor``, ``product``, ``version``,
     ``sources`` and optionally ``platform`` (one software entry of one asset).
@@ -1373,13 +1443,14 @@ def versions_on_assets(
         platform_neutral=platform_neutral,
         lines=fixed_lines,
     )
+    single = {str(a) for a in one_reading}
     out: dict[str, dict[str, Any]] = {}
+    seen: dict[str, list[tuple[str, str, str | None]]] = {}
     for row in kept:
         version = str(row.get("version") or "").strip() or UNKNOWN
         platform = _platform(row.get("platform"))
-        entry = out.setdefault(
-            _key(row.get("name")), {"asset_id": str(row.get("asset_id") or ""), "versions": [], "sources": []}
-        )
+        name = _key(row.get("name"))
+        entry = out.setdefault(name, {"asset_id": str(row.get("asset_id") or ""), "versions": [], "sources": []})
         if platform and not entry.get("platform"):
             entry["platform"] = platform
         if version not in entry["versions"]:
@@ -1389,14 +1460,14 @@ def versions_on_assets(
                 entry["sources"].append(str(source))
         if resolver.known:
             status, reason = resolver.status(version, platform)
-            current = entry.get("status")
-            if current is None or _RANK[status] < _RANK[current]:
-                entry["status"] = status
-                if reason:
-                    entry["status_reason"] = reason
-                else:
-                    entry.pop("status_reason", None)
-    for entry in out.values():
+            seen.setdefault(name, []).append((version, status, reason))
+    for name, entry in out.items():
+        if name in seen:
+            verdict, why, runs = asset_verdict(seen[name], highest=entry["asset_id"] in single)
+            entry["status"] = verdict
+            if why:
+                entry["status_reason"] = why
+            entry.update(_also_reported(entry["versions"], runs))
         entry["versions"].sort(key=lambda v: (fixed_versions.parse_version(v) is None, v))
         entry["sources"].sort()
     return out
@@ -1549,6 +1620,43 @@ def newest_readings(rows: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
+def one_reading_assets(rows: Iterable[Mapping[str, Any]], product_label: str | None) -> list[str]:
+    """The asset ids whose rows of the case's product are ONE reading of one install (pure, #4183).
+
+    *rows* are already cut to each asset's newest reading (:func:`newest_readings`). An asset counts
+    when every row of the product on it is dated with the same ``last_seen`` (one sync), exactly one
+    row is an install and every other row is a Store package registration (``raw_product`` a package
+    identity such as ``Microsoft.MicrosoftEdge.Stable``), and the install holds the highest parsed
+    version: the registration lags the install that runs. Two installs of one sync (a side-by-side
+    install of an older version), rows of different dates, an undated row, or a registration above
+    the install keep the worst status (#3885, #3895): an older install still present is exposure.
+    """
+    grouped: dict[str, list[Mapping[str, Any]]] = {}
+    for row in rows:
+        asset = str(row.get("asset_id") or "")
+        if asset and matches_case(product_label, row.get("vendor"), row.get("product")):
+            grouped.setdefault(asset, []).append(row)
+    return sorted(a for a, found in grouped.items() if _one_install_with_registrations(found))
+
+
+def _one_install_with_registrations(found: list[Mapping[str, Any]]) -> bool:
+    """Whether *found* (one asset's rows of one product) is one dated sync of ONE install and its Store registrations."""
+    dates = {_seen_at(r.get("last_seen")) for r in found}
+    if len(found) < 2 or len(dates) != 1 or None in dates:
+        return False
+    installs = [r for r in found if not is_package_identity(r.get("raw_product"))]
+    if len(installs) != 1:
+        return False
+    top = fixed_versions.parse_version(str(installs[0].get("version") or ""))
+    if top is None:
+        return False
+    for row in found:
+        key = fixed_versions.parse_version(str(row.get("version") or ""))
+        if key is not None and key > top:
+            return False
+    return True
+
+
 def reading_provenance(rows: Iterable[Mapping[str, Any]]) -> dict[str, Any] | None:
     """``{sources, synced_at}`` of the newest reading among *rows*, ``None`` when none is dated (pure)."""
     dated = [(s, r) for r in rows if (s := _seen_at(r.get("last_seen")))]
@@ -1620,6 +1728,7 @@ def patch_product_states(
         fixed_version=None if lines or isinstance(fixed, list) else fixed,
         platform_neutral=True,
         fixed_lines=lines,
+        one_reading=one_reading_assets(found, product),
     )
     grouped: dict[str, list[dict[str, Any]]] = {}
     for row in found:
@@ -1955,6 +2064,7 @@ async def _read_asset_rows(
         soft.sources.label("sources"),
         asset.fields["os_family"]["value"].astext.label("platform"),
         soft.last_seen_at.label("last_seen"),
+        soft.raw_product.label("raw_product"),
     )
     where = (
         soft.organization_id == organization_id,
@@ -1991,8 +2101,9 @@ async def _read_asset_rows(
             "sources": sources,
             "platform": _platform(platform),
             "last_seen": last_seen,
+            "raw_product": raw_product,
         }
-        for name, display, asset_id, vendor, product, version, sources, platform, last_seen in result.all()
+        for name, display, asset_id, vendor, product, version, sources, platform, last_seen, raw_product in result.all()
     ]
 
 

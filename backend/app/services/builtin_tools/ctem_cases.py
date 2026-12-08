@@ -61,6 +61,7 @@ CTEM_CASE_TOOL_NAMES: tuple[str, ...] = (
     "delete_ctem_cases",
     "clone_ctem_case",
     "record_ctem_case_detection_gap",
+    "rescope_ctem_cases",
 )
 _SOURCE = "builtin:ctem_cases"
 #: The built-in agents that carry the tools (design section 8): the two loop
@@ -1007,6 +1008,15 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         scoping = evidence_pending_refusal(gate_key, case.state, pending)
                     if scoping:
                         raise rules.CaseRuleError(scoping)
+                # The review gate is bound to the threat package it was filed for (#4177): the package
+                # this call records, else the one the case records now.
+                current_package = (
+                    threat_package if isinstance(threat_package, dict) else view_of.threat_package_of(before)
+                )
+                if isinstance(gate, dict):
+                    bound_refusal = case_loop.review_package_refusal(before, gate, current_package)
+                    if bound_refusal:
+                        raise rules.CaseRuleError(bound_refusal)
                 if isinstance(gate, dict) and str(gate.get("outcome") or "") == "waited":
                     from app.agents.builtin_fleet_docs import CTEM_GATE_KEYS
                     from app.services import ctem_gate_order
@@ -1078,6 +1088,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         by=str(gate.get("by") or ""),
                         option=str(gate.get("option") or ""),
                         actor=agent_id,
+                        package=case_loop.gate_package_ref(before, gate, current_package),
                     )
                 if applied_change is not None:
                     case_loop.record_applied_change(db, case, applied_change, actor=agent_id)
@@ -1099,7 +1110,12 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     # case's analyst review approved the package (#1573).
                     history = (await store.events_of(db, [case.id])).get(case.id, [])
                     threat_package = await package_live.verify_package(
-                        db, str(scope), threat_package, view_of.review_outcome(history)
+                        db,
+                        str(scope),
+                        threat_package,
+                        view_of.review_outcome(history),
+                        approved=view_of.approved_package(history),
+                        previous=view_of.threat_package_of(history),
                     )
                     case_loop.record_threat_package(
                         db, case, threat_package, view_of.threat_package_of(history), actor=agent_id
@@ -1690,7 +1706,11 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             return "Error: the ticket could not be synced right now. Say so; the scheduled sync retries it."
 
     async def _bulk_update(case_ids: list[str] | None = None, **change: Any) -> str:
-        """One change on several cases (#1723): each case is checked and written as update_ctem_case does."""
+        """One change on several cases (#1723): each case is checked and written as update_ctem_case does.
+
+        ``resolution_kind`` (#4200) goes to each case's update: an unknown kind fails per case
+        with update_ctem_case's reason, none keeps the kind a resolve derives.
+        """
         ids = list(dict.fromkeys(case_ids or []))
         if not 1 <= len(ids) <= 200:
             return "case_ids must hold 1 to 200 case ids."
@@ -1802,6 +1822,57 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         except Exception:
             logger.warning("CTEM case delete failed", exc_info=True)
             return "Error: the cases could not be deleted right now. Say so; nothing was changed."
+
+    async def _rescope(
+        trigger_path: list[str] | None = None,
+        states: list[str] | None = None,
+        case_ids: list[str] | None = None,
+        reason: str = "",
+        cursor: str = "",
+        dry_run: bool = True,
+    ) -> str:
+        """Re-scope open cases as the acting administrator (#4181), as POST /ctem-cases/rescope."""
+        from app.core.database import async_session
+        from app.models.user import User
+        from app.services import ctem_case_loop as loop
+        from app.services import ctem_case_rescope as rescope
+
+        ids = [_uuid(c) for c in case_ids or []]
+        if any(i is None for i in ids):
+            return "case_ids must be ids list_ctem_cases answers."
+        if len(ids) > rescope.ID_CAP:
+            return f"At most {rescope.ID_CAP} cases at once."
+        try:
+            async with async_session() as db:
+                user = await db.get(User, scope) if scope else None
+                if user is None or not getattr(user, "is_admin", False):
+                    return "Refused: re-scoping CTEM cases needs an administrator as the acting person."
+                org_id, _vertical = await _context(db)
+                if org_id is None:
+                    return "No organization is set up yet: there are no cases."
+                try:
+                    result = await rescope.rescope(
+                        db,
+                        organization_id=org_id,
+                        trigger_paths=list(trigger_path or []),
+                        states=list(states or []),
+                        case_ids=[i for i in ids if i],
+                        dry_run=bool(dry_run),
+                        cursor=cursor or None,
+                        reason=reason or f"by agent {agent_id}",
+                        actor=agent_id,
+                    )
+                except ValueError as exc:
+                    return f"Refused: {exc}. Nothing was changed."
+                if not dry_run:
+                    await db.commit()
+                pending = result.pop("pending", None)
+            if pending is not None:
+                await loop.publish_pending(pending)
+            return _dump(result)
+        except Exception:
+            logger.warning("CTEM case re-scope failed", exc_info=True)
+            return "Error: the cases could not be re-scoped right now. Say so; nothing was changed."
 
     async def _clone(case_id: str = "", title: str = "", reset_to_gate: str = "") -> str:
         """#3475: a demo copy of a case as the acting administrator; the source is not changed.
@@ -2092,6 +2163,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
     executor = CallableToolExecutor()
     executor.register("record_ctem_case_detection_gap", _detection_gap)
     executor.register("bulk_update_ctem_cases", _bulk_update)
+    executor.register("rescope_ctem_cases", _rescope)
     executor.register("merge_ctem_cases", _merge)
     executor.register("delete_ctem_cases", _delete)
     executor.register("clone_ctem_case", _clone)
@@ -2457,6 +2529,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "reason": {"type": "string"},
                     "evidence": {"type": "string"},
                     "note": {"type": "string"},
+                    "resolution_kind": {"type": "string", "description": "As update_ctem_case."},
                 },
                 "required": ["case_ids"],
             },
@@ -2540,6 +2613,25 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "by": {"type": "string"},
                 },
                 "required": ["inject_id", "asset_id"],
+            },
+            source=_SOURCE,
+        ),
+        ToolDefinition(
+            name="rescope_ctem_cases",
+            description=(
+                "Admin: re-decide open cases on today's inventory; a stale_asset case whose asset is seen "
+                "again closes not_relevant. dry_run default true; next_cursor pages."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "trigger_path": {"type": "array", "items": {"type": "string"}},
+                    "states": {"type": "array", "items": {"type": "string"}},
+                    "case_ids": {"type": "array", "items": {"type": "string"}},
+                    "reason": {"type": "string"},
+                    "cursor": {"type": "string"},
+                    "dry_run": {"type": "boolean"},
+                },
             },
             source=_SOURCE,
         ),

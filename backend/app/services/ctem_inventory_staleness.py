@@ -66,6 +66,19 @@ def _failed(sync: Any) -> bool:
     return bool(sync.paused_reason or result.get("error"))
 
 
+#: The inventory tags that state a lifecycle end (``ctem_case_asset_retire.LIFECYCLE_TAGS``).
+LIFECYCLE_TAGS: frozenset[str] = frozenset({"archived", "decommissioned", "retired"})
+
+
+def _lifecycle_ended(record: Any) -> bool:
+    """Whether *record* carries a lifecycle tag (#4186): such a record never raises ``stale_asset``."""
+    fields = getattr(record, "fields", None)
+    tags = fields.get("tags") if isinstance(fields, dict) else None
+    if not isinstance(tags, list):
+        return False
+    return any(str(t).strip().lower() in LIFECYCLE_TAGS for t in tags)
+
+
 def findings(
     records: list[Any], syncs: list[Any], *, now: datetime, stale_days: int
 ) -> tuple[list[tuple[Any, str, dict[str, Any]]], dict[str, int]]:
@@ -80,6 +93,10 @@ def findings(
     out: list[tuple[Any, str, dict[str, Any]]] = []
     counts = {"evaluated": len(records), "unseen": 0, "orphaned": 0, "withheld_sync_failed": 0}
     for record in records:
+        if _lifecycle_ended(record):
+            # #4186: an archived, retired or decommissioned asset is decommissioned, not stale.
+            counts["lifecycle_ended"] = counts.get("lifecycle_ended", 0) + 1
+            continue
         sync_id = str(record.sync_id or "")
         if sync_id and sync_id not in by_id:
             counts["orphaned"] += 1

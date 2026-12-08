@@ -9595,7 +9595,13 @@ planned and its preview downloaded on a session of its own); one without is
 `previewing`, and a manager's draft plan queues that scene's preview
 (`projects.start_scene_render` in a background task, once per kept digest and
 worker), the piece cut on a later plan; a piece that could not be cut is
-`failed` with why, never retried on every plan. At most
+`failed` with why, never retried on every plan. A source preview replaced
+before its piece is cut (a newer ready preview of the scene deletes the older
+ones, `render_retention.replaced_previews`) is read from the newest ready
+preview made from the same inputs (`_source_file`); with none left it is
+`SourceGoneError`, never a failure: the next plan cuts the piece or asks for
+its preview again (#4143: pieces recorded `failed` for a deleted source kept
+film 83ecc30d on the compositor for good). At most
 `preview_picture.CONCURRENCY` cuts or preview starts run at once per worker.
 The editor ignores `picture` until the one-stream player (3d).
 

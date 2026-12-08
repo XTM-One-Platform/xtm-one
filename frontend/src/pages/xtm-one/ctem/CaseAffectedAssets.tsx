@@ -242,8 +242,8 @@ export function CaseAffectedAssets({ data, paired = false }: { data: CtemCaseAff
             ),
             csv: (a: CtemCaseAffectedAsset) => (a.sources ?? []).map(versionSourceName).join("; "),
             hideable: true,
-            // The last column takes the free width: the others hug their content (#2750).
-            headerClassName: "w-full",
+            // The last column takes the free width; the others stay on one line beside it (#2750, #4188).
+            fill: true,
           } satisfies DataTableColumn<CtemCaseAffectedAsset>,
         ]
       : []),

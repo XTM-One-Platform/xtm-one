@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import Mapping
 from typing import Any
 
@@ -35,10 +36,21 @@ MAX_ATTEMPTS = 5
 #: recorded 10,000 catch-up updates in about 50 minutes in the lab; about 1,100 rows fit in 20 s
 #: there, a third of the tick's window, so the scheduler's other steps keep theirs.
 DRAIN_BUDGET_SECONDS = 20.0
-#: #4063: how long one delivery may take to record before it is given back as a retry: under the
+#: #4063: how long one delivery may take to record before it is left for a retry: under the
 #: grace of the background passes, so one slow recorder never runs the pass into its cancellation.
-#: A timeout gives the claimed attempt back: it never counts toward :data:`MAX_ATTEMPTS`.
 RECORD_TIMEOUT_SECONDS = 5.0
+#: #4152: timeouts a delivery may take before it is dropped with a log line naming it. A timeout
+#: keeps its claimed attempt and the drain reads the fewest attempts first, so a delivery that is
+#: slow every time goes behind the others instead of heading every batch (on ctem.one four such
+#: deliveries took the whole budget of every pass and left 196 behind them, recorded never).
+MAX_SLOW_ATTEMPTS = 10
+#: #4172: the gate reads (software profile, link index, OpenCRQ) the drain keeps from one pass to the next,
+#: so a large inventory is built once every few minutes, never once per delivery.
+_SHARED_GATE_READS: dict[tuple[Any, ...], tuple[float, Any]] = {}
+#: #4172: values past which the kept reads are dropped whole (a catch-up names many CVE lists).
+SHARED_GATE_READS_MAX = 5000
+#: #4172: seconds before the kept profile expires at which a pass builds it again, outside any recording.
+PREPARE_MARGIN_SECONDS = 120.0
 
 
 async def accept(
@@ -164,7 +176,10 @@ def coalesce(batch: list[tuple[Any, ...]]) -> tuple[list[tuple[Any, ...]], list[
 
 
 async def drain(limit: int = DRAIN_BATCH, *, deadline: float | None = None) -> dict[str, int]:
-    """Record up to *limit* waiting deliveries, oldest first; the counts recorded, retried and dropped.
+    """Record up to *limit* waiting deliveries; the counts recorded, retried and dropped.
+
+    The rows are selected by the fewest attempts, then the oldest (#4152), and recorded oldest
+    first, so :func:`coalesce` always keeps the latest update of an object.
 
     Rows are read with ``SKIP LOCKED`` so two pods never record one delivery twice, and
     each row is deleted in its own short transaction once recorded: no connection is
@@ -180,12 +195,17 @@ async def drain(limit: int = DRAIN_BATCH, *, deadline: float | None = None) -> d
     from app.models.ctem_signal_inbox import CtemSignalInbox
 
     counts = {"recorded": 0, "retried": 0, "dropped": 0, "coalesced": 0, "deferred": 0}
+    if deadline is not None and deadline - time.monotonic() < RECORD_TIMEOUT_SECONDS:
+        # #4172: no time left to record one delivery: claim nothing, so nothing is given back or cancelled.
+        return counts
     async with async_session() as db:
         rows = (
             (
                 await db.execute(
                     select(CtemSignalInbox)
-                    .order_by(CtemSignalInbox.created_at)
+                    # #4152: the fewest attempts first, so a delivery retried again and again never
+                    # heads every batch; oldest first among equals.
+                    .order_by(CtemSignalInbox.attempts, CtemSignalInbox.created_at)
                     .limit(limit)
                     .with_for_update(skip_locked=True)
                 )
@@ -195,6 +215,9 @@ async def drain(limit: int = DRAIN_BATCH, *, deadline: float | None = None) -> d
         )
         if not rows:
             return counts
+        # #4159 review: only the selection reads the attempts first; the batch is put back oldest
+        # first, as coalesce() keeps the last delivery of an object and folds the earlier ones.
+        rows = sorted(rows, key=lambda row: row.created_at)
         ids = [row.id for row in rows]
         batch = [
             (row.id, row.provider, row.integration_id, row.event_key, row.payload, row.verified, row.attempts)
@@ -205,52 +228,82 @@ async def drain(limit: int = DRAIN_BATCH, *, deadline: float | None = None) -> d
             update(CtemSignalInbox).where(CtemSignalInbox.id.in_(ids)).values(attempts=CtemSignalInbox.attempts + 1)
         )
         await db.commit()
-    batch, folded = coalesce(batch)
-    for row_id in folded:
-        await _delete(row_id)
-    counts["coalesced"] = len(folded)
-    for index, (row_id, provider, integration_id, event_key, payload, verified, attempts) in enumerate(batch):
-        if deadline is not None and time.monotonic() >= deadline:
-            left = [row[0] for row in batch[index:]]
-            counts["deferred"] = len(left)
-            await _give_back(left)
-            break
-        try:
-            await asyncio.wait_for(
-                record(provider, integration_id, event_key, payload or {}, verified=verified),
-                timeout=RECORD_TIMEOUT_SECONDS,
-            )
-        except TimeoutError:
-            # A slow recording is not a failed one: its attempt is given back, so a delivery that
-            # only took long is retried by the next pass and never dropped after MAX_ATTEMPTS.
-            logger.warning(
-                "CTEM signal inbox: delivery %s (%s %s) took over %.0fs to record; left for a retry",
+    # #4172: the rows claimed and not yet settled; a cancellation gives every one its attempt back.
+    unsettled = [row[0] for row in batch]
+    try:
+        batch, folded = coalesce(batch)
+        for row_id in folded:
+            await _delete(row_id)
+            unsettled.remove(row_id)
+        counts["coalesced"] = len(folded)
+        for row in batch:
+            # #4172: a recording is started only with RECORD_TIMEOUT_SECONDS left before the deadline, so
+            # the pass ends inside its budget instead of running into the grace and its cancellation.
+            if deadline is not None and deadline - time.monotonic() < RECORD_TIMEOUT_SECONDS:
+                counts["deferred"] = len(unsettled)
+                await _give_back(list(unsettled))
+                unsettled.clear()
+                break
+            await _record_row(row, counts)
+            unsettled.remove(row[0])
+    except asyncio.CancelledError:
+        # #4172: a cancelled pass never counts as an attempt: the claimed rows it did not settle, the one
+        # being recorded included, get their attempt back (shielded, the cancellation is already under way).
+        if unsettled:
+            await asyncio.shield(_give_back(list(unsettled)))
+        raise
+    return counts
+
+
+async def _record_row(row: tuple[Any, ...], counts: dict[str, int]) -> None:
+    """Record one claimed row within :data:`RECORD_TIMEOUT_SECONDS` and settle it: deleted, kept or dropped."""
+    row_id, provider, integration_id, event_key, payload, verified, attempts = row
+    try:
+        await asyncio.wait_for(
+            record(provider, integration_id, event_key, payload or {}, verified=verified),
+            timeout=RECORD_TIMEOUT_SECONDS,
+        )
+    except TimeoutError:
+        # #4152: a slow recording keeps its attempt, so it goes behind the fresh deliveries of the
+        # next batch; past MAX_SLOW_ATTEMPTS it is dropped, never retried forever ahead of the rest.
+        if attempts + 1 >= MAX_SLOW_ATTEMPTS:
+            logger.error(
+                "CTEM signal inbox: delivery %s (%s %s) dropped after %d attempts over %.0fs each",
                 row_id,
                 provider,
                 event_key,
+                attempts + 1,
                 RECORD_TIMEOUT_SECONDS,
             )
-            await _give_back([row_id])
+            counts["dropped"] += 1
+            await _delete(row_id)
+            return
+        logger.warning(
+            "CTEM signal inbox: delivery %s (%s %s) took over %.0fs to record; left for a retry",
+            row_id,
+            provider,
+            event_key,
+            RECORD_TIMEOUT_SECONDS,
+        )
+        counts["retried"] += 1
+        return
+    except Exception as exc:
+        if attempts + 1 >= MAX_ATTEMPTS:
+            logger.error(
+                "CTEM signal inbox: delivery %s (%s %s) dropped after %d attempts: %s",
+                row_id,
+                provider,
+                event_key,
+                attempts + 1,
+                format_exception_message(exc),
+            )
+            counts["dropped"] += 1
+            await _delete(row_id)
+        else:
             counts["retried"] += 1
-            continue
-        except Exception as exc:
-            if attempts + 1 >= MAX_ATTEMPTS:
-                logger.error(
-                    "CTEM signal inbox: delivery %s (%s %s) dropped after %d attempts: %s",
-                    row_id,
-                    provider,
-                    event_key,
-                    attempts + 1,
-                    format_exception_message(exc),
-                )
-                counts["dropped"] += 1
-                await _delete(row_id)
-            else:
-                counts["retried"] += 1
-            continue
-        counts["recorded"] += 1
-        await _delete(row_id)
-    return counts
+        return
+    counts["recorded"] += 1
+    await _delete(row_id)
 
 
 async def drain_within(
@@ -263,16 +316,97 @@ async def drain_within(
     """
     import time
 
+    from app.services.ctem_scope_gate_store import shared_reads
+
     totals = {"recorded": 0, "retried": 0, "dropped": 0, "coalesced": 0, "deferred": 0}
     stop = deadline if deadline is not None else time.monotonic() + budget_seconds
-    while True:
-        counts = await drain(limit, deadline=stop)
-        for key, value in counts.items():
-            totals[key] = totals.get(key, 0) + value
-        handled = counts["recorded"] + counts["dropped"] + counts["coalesced"]
-        # Empty, or only retries left (a batch that recorded nothing): wait for the next pass.
-        if handled == 0 or counts.get("deferred") or time.monotonic() >= stop:
+    if len(_SHARED_GATE_READS) > SHARED_GATE_READS_MAX:
+        _SHARED_GATE_READS.clear()
+    # #4152: each delivery records in its own session, so the scope gate rebuilt the organization's
+    # software profile and link index for every one (seconds each on a large inventory: every
+    # delivery ran past RECORD_TIMEOUT_SECONDS). One pass shares them, as the purge resync does (#3139).
+    # #4172: and the passes keep them from one to the next, built ahead of any recording.
+    with shared_reads(_SHARED_GATE_READS):
+        if not await _gate_reads_ready(stop):
             return totals
+        while True:
+            counts = await drain(limit, deadline=stop)
+            for key, value in counts.items():
+                totals[key] = totals.get(key, 0) + value
+            handled = counts["recorded"] + counts["dropped"] + counts["coalesced"]
+            # Empty, or only retries left (a batch that recorded nothing): wait for the next pass.
+            if handled == 0 or counts.get("deferred") or time.monotonic() >= stop:
+                return totals
+
+
+#: #4172: the build of the gate reads under way, kept across passes so a build longer than one pass completes.
+_prepare_task: asyncio.Task[Any] | None = None
+
+
+async def _gate_reads_ready(deadline: float) -> bool:
+    """#4172: whether the drain may record: the kept gate reads are fresh, built again ahead of expiry.
+
+    The build (the organization's software profile, link index and OpenCRQ reads) runs in a task of
+    its own, never under a delivery's :data:`RECORD_TIMEOUT_SECONDS`: a build cancelled with the
+    delivery that started it was lost, and the next delivery started it again, so on a large
+    inventory no delivery recorded. A refresh ahead of expiry runs in the background while the kept
+    copy is still usable (under ``READ_CACHE_SECONDS``): the pass records on that copy and never waits.
+    Without a usable copy, a build still running at the pass deadline keeps running; the pass records
+    nothing (claims nothing) and the next pass takes the result. ``True`` without an organization.
+    """
+    from app.services import ctem_scope_gate_store as gate_store
+
+    global _prepare_task
+    organization_id = await _primary_organization_id()
+    if organization_id is None:
+        return True
+    if _prepare_task is not None and _prepare_task.done():
+        _prepare_task = None
+    kept = _SHARED_GATE_READS.get(("profile", organization_id))
+    age = time.monotonic() - kept[0] if kept is not None else None
+    if age is not None and age < gate_store.READ_CACHE_SECONDS - PREPARE_MARGIN_SECONDS:
+        return True
+    if _prepare_task is None:
+        _prepare_task = asyncio.ensure_future(_prepare(organization_id))
+    if age is not None and age < gate_store.READ_CACHE_SECONDS:
+        # A usable copy records while the refresh builds in the background: never wait on it.
+        return True
+    left = deadline - time.monotonic()
+    if left > 0 and not _prepare_task.done():
+        await asyncio.wait({_prepare_task}, timeout=left)
+    if not _prepare_task.done():
+        # No usable copy and still building: this pass claims nothing, the next one takes the result.
+        return False
+    _prepare_task = None
+    return True
+
+
+async def _prepare(organization_id: Any) -> None:
+    """Build the gate reads of *organization_id* into the kept cache, in a session of its own; never raises."""
+    from app.core.database import intake_session
+    from app.services import ctem_scope_gate_store as gate_store
+
+    started = time.monotonic()
+    try:
+        async with intake_session() as db:
+            await gate_store.prepare_shared_reads(db, organization_id)
+    except Exception:
+        logger.warning("CTEM signal inbox: gate reads not prepared", exc_info=True)
+        return
+    logger.info("CTEM signal inbox: gate reads prepared in %.1fs", time.monotonic() - started)
+
+
+async def _primary_organization_id() -> Any:
+    """The primary organization's id, ``None`` when none is set up or the database cannot be read."""
+    from app.core.database import intake_session
+    from app.services.organizations import get_primary
+
+    try:
+        async with intake_session() as db:
+            primary = await get_primary(db)
+    except Exception:
+        return None
+    return getattr(primary, "id", None)
 
 
 #: Waiting deliveries past which a growing inbox is logged (#2584 point 4): a catch-up the drain does not keep up with.

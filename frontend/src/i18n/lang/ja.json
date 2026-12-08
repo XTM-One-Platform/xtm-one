@@ -23679,5 +23679,6 @@
   "The severity the source gives a code flaw or a new vulnerability, else the one its CVSS gives: low, medium, high or critical. Example: High keeps a high Dependabot alert and watches a low one, whatever the criticality of its asset. A known exploited vulnerability, or one whose EPSS reaches the EPSS minimum, passes it. Read by the CTEM scope gate.": "ソースがコードの欠陥や新しい脆弱性に付けた重大度、なければ CVSS による重大度: 低、中、高、重大。例: 高は、資産の重要度にかかわらず、重大度が高い Dependabot アラートを残し、低いものをウォッチリストに入れます。既知の悪用がある脆弱性、または EPSS が EPSS の最小値に達するものは通過します。CTEM スコープゲートが読み取ります。",
   "Development dependencies": "開発用の依存関係",
   "A flaw in a package the product does not ship.": "製品に含まれないパッケージの欠陥。",
-  "A flaw in a development or test dependency, as the source names its scope. Watchlist: it waits on the watchlist unless it is known exploited or critical. Weighed as any dependency: it follows the other rules. Read by the CTEM scope gate.": "ソースが示す範囲による、開発またはテストの依存関係の欠陥。ウォッチリスト: 既知の悪用または重大でない限りウォッチリストで待機します。他の依存関係と同様に評価: 他のルールに従います。CTEM スコープゲートが読み取ります。"
+  "A flaw in a development or test dependency, as the source names its scope. Watchlist: it waits on the watchlist unless it is known exploited or critical. Weighed as any dependency: it follows the other rules. Read by the CTEM scope gate.": "ソースが示す範囲による、開発またはテストの依存関係の欠陥。ウォッチリスト: 既知の悪用または重大でない限りウォッチリストで待機します。他の依存関係と同様に評価: 他のルールに従います。CTEM スコープゲートが読み取ります。",
+  "Reported by the source as {name}": "ソースからの報告名：{name}"
 }

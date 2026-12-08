@@ -120,9 +120,16 @@ async def pass_outcomes(db: Any, organization_id: uuid.UUID) -> dict[str, Any]:
     The attack surface from its latest committed pass record; the inventory evaluation and the
     evidence health pass from the outcome each keeps after a run (30 days). ``runs`` (#3059): the
     last run of every pass of ``ctem_pass_runs.PASS_NAMES``, the lookup retry and new-signal
-    recheck passes included.
+    recheck passes included. ``signal_inbox_depth`` (#4172): the verified deliveries waiting in the
+    signal inbox (``None`` when it cannot be read), beside the inbox pass's last run.
     """
-    from app.services import ctem_attack_surface, ctem_evidence_health, ctem_inventory_staleness, ctem_pass_runs
+    from app.services import (
+        ctem_attack_surface,
+        ctem_evidence_health,
+        ctem_inventory_staleness,
+        ctem_pass_runs,
+        ctem_signal_inbox,
+    )
 
     latest = await ctem_attack_surface.list_passes(db, organization_id, limit=1)
     surface: dict[str, Any] | None
@@ -136,6 +143,7 @@ async def pass_outcomes(db: Any, organization_id: uuid.UUID) -> dict[str, Any]:
         "inventory_staleness": await ctem_inventory_staleness.last_outcome(),
         "evidence_health": await ctem_evidence_health.last_outcome(),
         "runs": await ctem_pass_runs.read_all(),
+        "signal_inbox_depth": await ctem_signal_inbox.depth(),
     }
 
 

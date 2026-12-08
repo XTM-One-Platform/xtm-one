@@ -125,6 +125,16 @@ RUN for attempt in 1 2 3; do \
 # system library fails the build here, never an agent at runtime.
 RUN python -c "import pycti"
 
+# tiktoken's cl100k_base encoding (document chunking, workset search): its first
+# use otherwise downloads it with a blocking HTTP read on the web worker's event
+# loop (#4191). Fetched at build time with the locked tiktoken, which checks the
+# file's sha256, and read offline at runtime for any user.
+ENV TIKTOKEN_CACHE_DIR=/opt/tiktoken
+RUN mkdir -p /opt/tiktoken \
+    && python -c "import tiktoken; tiktoken.get_encoding('cl100k_base')" \
+    && test -n "$(ls -A /opt/tiktoken)" \
+    && chmod -R a+rX /opt/tiktoken
+
 # Chromium for the Playwright-backed PDF renderer (generate_file) and the
 # browser automation tool. The Python package alone is NOT enough — the browser
 # binary and its OS-level libraries must be present or chromium.launch()

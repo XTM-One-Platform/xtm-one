@@ -609,14 +609,19 @@ def fleet_autonomy_block(
     if enforced:
         lines.append(
             "An action that waits needs a person's approval before it runs, as your instructions say; the "
-            "platform also pauses the tool calls the fleet maps to it until a person approves. An action that "
+            "platform also pauses the tool calls the fleet maps to it until a person approves. A decision "
+            "already waiting keeps waiting for its person when this level changes; a new level applies to the "
+            "decisions filed after the change. An action that "
             "runs without approval is still reported in the case. Only an administrator can raise this level."
         )
     else:
         lines.append(
             "An action that waits is one decision item for a person (a needs_human work item with its "
             "ask), filed between steps: never a pause inside a run. Ask once; once a person has answered "
-            "that decision, you decide what it means and do it without asking again. An action that runs "
+            "that decision, you decide what it means and do it without asking again, for the very thing it "
+            "was filed for: an answer never covers what changed since. A decision already waiting keeps "
+            "waiting for its person when this level changes; the level in force at its filing wins, and a "
+            "new level applies to the decisions filed after the change. An action that runs "
             "without approval is still reported in the case. Only an administrator can raise this level."
         )
     if instructions:

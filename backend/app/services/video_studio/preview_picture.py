@@ -366,7 +366,15 @@ async def ranges(
             continue
         source = await kept_previews.kept(db, project.id, scene_id=span.scene_id, quality=quality, made_from=made_from)
         if source is not None:
-            _start_cut(piece, source.render_id, context, span.scene_id)
+            _start_cut(
+                piece,
+                source.render_id,
+                context,
+                span.scene_id,
+                project_id=project.id,
+                quality=quality,
+                made_from=made_from,
+            )
             out.append(Range(span.scene_id, span.start, span.end, CUTTING, digest))
             continue
         if queue:
@@ -381,9 +389,49 @@ def _url(token: str) -> str:
     return with_base_path(f"/api/v1/video-studio/picture/{token}")
 
 
-def _start_cut(piece: Piece, render_id: str, context: Any, scene_id: str) -> None:
-    """Cut *piece* in the background from the ready preview *render_id*: its window planned on a session of its own
-    (where the scene starts in it), its MP4 downloaded, the piece encoded and kept. One task per digest."""
+class SourceGoneError(RuntimeError):
+    """The scene preview a piece was to be cut from is gone (deleted, its file removed): not a failure of the piece."""
+
+
+async def _source_file(
+    db: Any, render_id: str, *, project_id: object, scene_id: str, quality: str, made_from: Any
+) -> Any:
+    """The stored file of the ready preview *render_id*, else of the newest ready preview of *scene_id* made from the
+    same inputs (*made_from*): a preview that ends ready replaces the older previews of its scene
+    (``render_retention.replaced_previews``), the one served from a kept preview included, which carries the same
+    inputs. Raises :class:`SourceGoneError` when none is stored (#4143)."""
+    from app.models.video_studio import VideoRender
+    from app.services.video_studio import kept_previews
+
+    row = await db.get(VideoRender, uuid.UUID(render_id))
+    if row is not None and row.file_id is not None:
+        return row.file_id
+    if made_from is not None:
+        newer = await kept_previews.kept(db, project_id, scene_id=scene_id, quality=quality, made_from=made_from)
+        if newer is not None and newer.render_id != render_id:
+            row = await db.get(VideoRender, uuid.UUID(newer.render_id))
+            if row is not None and row.file_id is not None:
+                return row.file_id
+    raise SourceGoneError("its scene preview is no longer stored")
+
+
+def _start_cut(
+    piece: Piece,
+    render_id: str,
+    context: Any,
+    scene_id: str,
+    *,
+    project_id: object = None,
+    quality: str = "draft",
+    made_from: Any = None,
+) -> None:
+    """Cut *piece* in the background from the ready preview *render_id* (or the newest ready preview of the scene made
+    from the same inputs, when that one was replaced meanwhile): its window planned on a session of its own (where
+    the scene starts in it), its MP4 downloaded, the piece encoded and kept. One task per digest.
+
+    A source gone before it is read is never a failure of the piece (#4143): recorded as failed, the piece stayed
+    ``failed`` on that worker for good and the editor never left the compositor. The next plan reads the scene's
+    ready previews again and cuts the piece, or asks for its preview."""
     digest = piece.digest()
     if digest in _CUTTING:
         return
@@ -393,23 +441,23 @@ def _start_cut(piece: Piece, render_id: str, context: Any, scene_id: str) -> Non
 
     async def _run() -> None:
         from app.core.database import async_session
-        from app.models.video_studio import VideoRender
         from app.services.video_studio import assets
         from app.services.video_studio.projects import estimate
 
         try:
             async with _gate():
                 async with async_session() as db:
-                    row = await db.get(VideoRender, uuid.UUID(render_id))
-                    file_id = row.file_id if row is not None else None
+                    file_id = await _source_file(
+                        db, render_id, project_id=project_id, scene_id=scene_id, quality=quality, made_from=made_from
+                    )
                     offset = window_offset((await estimate(db, window)).document, target)
-                if file_id is None:
-                    raise RuntimeError("its scene preview is no longer stored")
                 with tempfile.TemporaryDirectory(prefix="xtm-preview-picture-src-") as work:
                     source = Path(work) / "preview.mp4"
                     if await assets.download_file(file_id, str(source)) is None:
                         raise RuntimeError("its scene preview could not be read")
                     await cut(piece, str(source), offset)
+        except SourceGoneError as exc:  # cut on a later plan, from the scene's preview as it is then
+            logger.info("The preview picture piece %s waits for its scene preview: %s", digest[:12], exc)
         except Exception as exc:  # said on the next plan, never retried on every one
             reason = str(exc) or type(exc).__name__
             logger.warning("The preview picture piece %s was not cut: %s", digest[:12], reason)

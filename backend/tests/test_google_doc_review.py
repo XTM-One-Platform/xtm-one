@@ -248,7 +248,9 @@ async def test_a_quote_found_once_is_commented_on_its_exact_range(api):
     assert body == {
         "requests": [
             {"insertComment": {"content": "Source?", "range": {"startIndex": 24, "endIndex": 32, "tabId": "t.0"}}}
-        ]
+        ],
+        # Pinned to the revision the quote was found on: a live edit cannot shift it.
+        "writeControl": {"requiredRevisionId": "rev-1"},
     }
     assert api.sent("GET", DOC_PATH)[0].url.params["suggestionsViewMode"] == "SUGGESTIONS_INLINE"
     assert not api.sent("POST", COMMENTS_PATH)
@@ -309,6 +311,25 @@ async def test_a_quote_on_a_file_that_is_not_a_doc_is_refused(api):
 
 
 @pytest.mark.asyncio
+async def test_a_doc_edited_while_the_quote_is_located_posts_nothing(api):
+    api.on("GET", DOCS, DOC_PATH, _json(_document("Only once here.")))
+    api.on(
+        "POST",
+        DOCS,
+        BATCH_PATH,
+        _json(
+            {"error": {"code": 400, "message": "The required revision ID 'rev-1' does not match the latest revision."}},
+            400,
+        ),
+    )
+
+    result = await _call("add_google_doc_comment", file_id=DOC_ID, content="x", quoted_text="once")
+
+    assert result.is_error
+    assert "changed while the quote was being located, so nothing was posted" in result.content
+
+
+@pytest.mark.asyncio
 async def test_a_failed_save_is_not_reported_as_a_comment(api):
     api.on("GET", DOCS, DOC_PATH, _json(_document("Only once here.")))
     api.on("POST", DOCS, BATCH_PATH, _json({"replies": [{}], "commentUpdateState": "ALL_FAILED_UNKNOWN_REASON"}))
@@ -325,6 +346,7 @@ async def test_a_failed_save_is_not_reported_as_a_comment(api):
 async def test_reply_and_resolve_post_drive_replies(api):
     replies = f"{COMMENTS_PATH}/AAAAc1/replies"
     api.on("POST", DRIVE, replies, _json({"id": "rNew"}))
+    api.on("GET", DRIVE, f"{COMMENTS_PATH}/AAAAc1", _json({"id": "AAAAc1", "resolved": True}))
 
     replied = await _call("reply_google_doc_comment", file_id=DOC_ID, comment_id="AAAAc1", content="Approved.")
     resolved = await _call("resolve_google_doc_comment", file_id=DOC_ID, comment_id="AAAAc1", reply="Done, thanks.")
@@ -339,9 +361,44 @@ async def test_reply_and_resolve_post_drive_replies(api):
     ]
     assert "Replied to comment AAAAc1 on 'Q3 plan'. Reply ID: rNew" in replied.content
     assert "and resolved the thread" in resolved.content
-    assert bare.content.startswith("Resolved comment AAAAc1 on 'Q3 plan'.")
+    assert bare.content.startswith("Resolved comment AAAAc1 on 'Q3 plan'. Read back: the thread is now resolved.")
     assert reopened.content.startswith("Reopened comment AAAAc1")
+    # The fake still reads it resolved: the reopen is reported as not taken.
+    assert "Warning: read back, the thread is still resolved" in reopened.content
+    assert "Read back" not in replied.content
     assert all(r.url.params["fields"] for r in api.sent("POST", replies))
+
+
+@pytest.mark.parametrize(
+    ("given", "listed"),
+    [("doco.AAAAc9", "doco.AAAAc9"), ("AAAAc9", "doco.AAAAc9"), ("doco.AAAAc9", "AAAAc9")],
+)
+@pytest.mark.asyncio
+async def test_a_docs_api_thread_is_reached_with_or_without_its_doco_prefix(api, given, listed):
+    # Drive knows the thread under one form only; the other answers 404.
+    for form in ("doco.AAAAc9", "AAAAc9"):
+        reply = (
+            _json({"id": "rX"})
+            if form == listed
+            else _json({"error": {"code": 404, "message": "Comment not found"}}, 404)
+        )
+        api.on("POST", DRIVE, f"{COMMENTS_PATH}/{form}/replies", reply)
+    api.on("GET", DRIVE, f"{COMMENTS_PATH}/{listed}", _json({"id": listed, "resolved": True}))
+
+    result = await _call("resolve_google_doc_comment", file_id=DOC_ID, comment_id=given)
+
+    assert not result.is_error, result.content
+    assert f"Resolved comment {listed} on 'Q3 plan'. Read back: the thread is now resolved." in result.content
+    assert api.bodies("POST", f"{COMMENTS_PATH}/{listed}/replies") == [{"action": "resolve"}]
+
+
+@pytest.mark.parametrize("bad", ["", "doco.", "a b", "../x", "doco..x"])
+@pytest.mark.asyncio
+async def test_a_malformed_comment_id_is_refused_before_any_call(api, bad):
+    result = await _call("reply_google_doc_comment", file_id=DOC_ID, comment_id=bad, content="x")
+
+    assert result.is_error and "comment_id is required" in result.content
+    assert api.requests == []
 
 
 @pytest.mark.asyncio
@@ -355,11 +412,240 @@ async def test_a_reply_needs_content_or_an_action(api):
 
 @pytest.mark.asyncio
 async def test_an_unknown_comment_is_named(api):
-    api.on("POST", DRIVE, f"{COMMENTS_PATH}/AAAAzz/replies", _json({"error": {"code": 404, "message": "Comment not found"}}, 404))
+    for form in ("AAAAzz", "doco.AAAAzz"):
+        api.on(
+            "POST",
+            DRIVE,
+            f"{COMMENTS_PATH}/{form}/replies",
+            _json({"error": {"code": 404, "message": "Comment not found"}}, 404),
+        )
 
     result = await _call("resolve_google_doc_comment", file_id=DOC_ID, comment_id="AAAAzz")
 
     assert result.is_error and "'Q3 plan' has no comment AAAAzz" in result.content
+
+
+# ── format_google_doc: locate first, refuse the whole call ───────────────
+
+
+@pytest.mark.asyncio
+async def test_format_turns_an_answer_plain_a_question_bulleted_and_a_line_into_a_heading(api):
+    # "Agency\n" 1..8, "Why now?\n" 8..17, "Because.\n" 17..26
+    api.on("GET", DOCS, DOC_PATH, _json(_document("Agency", "Why now?", "Because.")))
+    api.on("POST", DOCS, BATCH_PATH, _json({"replies": []}))
+
+    result = await _call(
+        "format_google_doc",
+        file_id=DOC_ID,
+        operations=[
+            {"target": {"text": "Agency"}, "paragraph_style": "heading_1"},
+            {"target": {"text": "Why now?"}, "bullets": "bullet", "text_style": {"bold": True}},
+            {"target": {"text": "Because."}, "bullets": "none", "page_break_before": True},
+        ],
+    )
+
+    assert not result.is_error, result.content
+    assert "Formatted 'Q3 plan': 3 operation(s) on 3 range(s)." in result.content
+    [body] = api.bodies("POST", BATCH_PATH)
+    assert body["writeControl"] == {"requiredRevisionId": "rev-1"}
+    tab = {"tabId": "t.0"}
+    assert body["requests"] == [
+        {
+            "updateParagraphStyle": {
+                "range": {"startIndex": 1, "endIndex": 7, **tab},
+                "paragraphStyle": {"namedStyleType": "HEADING_1"},
+                "fields": "namedStyleType",
+            }
+        },
+        {
+            "updateTextStyle": {
+                "range": {"startIndex": 8, "endIndex": 16, **tab},
+                "textStyle": {"bold": True},
+                "fields": "bold",
+            }
+        },
+        {"deleteParagraphBullets": {"range": {"startIndex": 17, "endIndex": 25, **tab}}},
+        {
+            "updateParagraphStyle": {
+                "range": {"startIndex": 17, "endIndex": 25, **tab},
+                "paragraphStyle": {},
+                "fields": "indentStart,indentFirstLine",
+            }
+        },
+        # Index-moving requests last, the highest index first.
+        {"insertPageBreak": {"location": {"index": 17, **tab}}},
+        {
+            "createParagraphBullets": {
+                "range": {"startIndex": 8, "endIndex": 16, **tab},
+                "bulletPreset": "BULLET_DISC_CIRCLE_SQUARE",
+            }
+        },
+    ]
+
+
+@pytest.mark.asyncio
+async def test_format_with_a_target_that_matches_nothing_changes_nothing(api):
+    api.on("GET", DOCS, DOC_PATH, _json(_document("Agency", "Why now?")))
+
+    result = await _call(
+        "format_google_doc",
+        file_id=DOC_ID,
+        operations=[
+            {"target": {"text": "Agency"}, "paragraph_style": "HEADING_1"},
+            {"target": {"text": "Why later?"}, "bullets": "bullet"},
+        ],
+    )
+
+    assert result.is_error
+    assert "refused to format 'Q3 plan'; nothing was changed" in result.content
+    assert "REFUSED: no match in the Doc's body" in result.content
+    assert not api.sent("POST", BATCH_PATH)
+
+
+@pytest.mark.asyncio
+async def test_format_dry_run_and_expected_count(api):
+    api.on("GET", DOCS, DOC_PATH, _json(_document("Q: one", "Q: two")))
+
+    dry = await _call(
+        "format_google_doc", file_id=DOC_ID, operations=[{"target": {"text": "Q:"}, "bullets": "bullet"}], dry_run=True
+    )
+    capped = await _call(
+        "format_google_doc",
+        file_id=DOC_ID,
+        operations=[{"target": {"text": "Q:", "expected_count": 1}, "bullets": "bullet"}],
+    )
+
+    assert (
+        not dry.is_error and "Dry run on 'Q3 plan': nothing was changed" in dry.content and "2 match(es)" in dry.content
+    )
+    assert capped.is_error and "2 matches, more than expected_count=1" in capped.content
+    assert not api.sent("POST", BATCH_PATH)
+
+
+@pytest.mark.asyncio
+async def test_format_on_a_doc_changed_meanwhile_says_so(api):
+    api.on("GET", DOCS, DOC_PATH, _json(_document("Agency")))
+    api.on("POST", DOCS, BATCH_PATH, _json({"error": {"code": 400, "message": "Required revision is stale"}}, 400))
+
+    result = await _call(
+        "format_google_doc", file_id=DOC_ID, operations=[{"target": {"text": "Agency"}, "paragraph_style": "TITLE"}]
+    )
+
+    assert result.is_error and "changed since it was read, so nothing was applied" in result.content
+
+
+@pytest.mark.parametrize(
+    ("operations", "message"),
+    [
+        (None, "operations is required"),
+        ([{"target": {"text": "a"}}], "changes nothing"),
+        ([{"target": {"text": "a"}, "paragraph_style": "HEADING_9"}], "paragraph_style must be one of"),
+        ([{"target": {"text": "a"}, "bullets": "stars"}], "bullets must be"),
+        ([{"target": {"text": "a"}, "text_style": {"color": "red"}}], "hex colour"),
+        ([{"target": {"text": "a"}, "text_style": {"glow": True}}], "unknown: glow"),
+        ([{"target": {"start_index": 5, "end_index": 3}, "bullets": "none"}], "start_index < end_index"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_malformed_format_operations_are_refused_before_any_call(api, operations, message):
+    result = await _call("format_google_doc", file_id=DOC_ID, operations=operations)
+
+    assert result.is_error and message in result.content
+    assert api.requests == []
+
+
+# ── replace_google_doc_content / upload convert ──────────────────────────
+
+_DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+
+
+class _Files:
+    def __init__(self, name: str, mime: str, data: bytes = b"PK-docx-bytes") -> None:
+        self.file = (data, name, mime)
+
+    async def resolve_upload(self, _file_id: str):
+        return self.file
+
+
+@pytest.mark.asyncio
+async def test_a_doc_body_is_replaced_in_place_from_a_docx(api):
+    upload = f"/upload/drive/v3/files/{DOC_ID}"
+    api.on(
+        "PATCH",
+        DRIVE,
+        upload,
+        _json({"id": DOC_ID, "name": "Q3 plan", "mimeType": DOC_MIME, "webViewLink": _META["webViewLink"]}),
+    )
+    executor = _executor()
+    executor.file_context = _Files("final.docx", _DOCX)
+
+    result = await executor.execute_tool(
+        ToolCall(id="c", name="replace_google_doc_content", arguments={"doc_id": DOC_ID, "file_id": "f-1"})
+    )
+
+    assert not result.is_error, result.content
+    assert f"Replaced the whole content of Google Doc {DOC_ID}" in result.content
+    [sent] = api.sent("PATCH", upload)
+    assert sent.url.params["uploadType"] == "multipart"
+    assert f"Content-Type: {_DOCX}".encode() in sent.content and b"PK-docx-bytes" in sent.content
+    assert not api.sent("POST", "/upload/drive/v3/files")
+
+
+@pytest.mark.asyncio
+async def test_a_large_doc_body_replacement_goes_through_a_resumable_session(api, monkeypatch):
+    monkeypatch.setattr(google, "_DRIVE_MULTIPART_MAX_BYTES", 4)
+    upload = f"/upload/drive/v3/files/{DOC_ID}"
+    session = "https://www.googleapis.com/upload/drive/v3/session-1"
+    api.on("PATCH", DRIVE, upload, _json({}, headers={"location": session}))
+    api.on(
+        "PUT",
+        DRIVE,
+        "/upload/drive/v3/session-1",
+        _json({"id": DOC_ID, "name": "Q3 plan", "mimeType": DOC_MIME, "webViewLink": _META["webViewLink"]}),
+    )
+    executor = _executor()
+    executor.file_context = _Files("final.docx", _DOCX)
+
+    result = await executor.execute_tool(
+        ToolCall(id="c", name="replace_google_doc_content", arguments={"doc_id": DOC_ID, "file_id": "f-1"})
+    )
+
+    assert not result.is_error, result.content
+    [opened] = api.sent("PATCH", upload)
+    assert opened.url.params["uploadType"] == "resumable"
+    assert opened.headers["X-Upload-Content-Type"] == _DOCX
+    [put] = api.sent("PUT", "/upload/drive/v3/session-1")
+    assert put.content == b"PK-docx-bytes"
+    assert not api.sent("POST", "/upload/drive/v3/files")
+
+
+@pytest.mark.asyncio
+async def test_a_body_replacement_refuses_a_file_drive_cannot_convert_to_a_doc(api):
+    executor = _executor()
+    executor.file_context = _Files("data.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+    result = await executor.execute_tool(
+        ToolCall(id="c", name="replace_google_doc_content", arguments={"doc_id": DOC_ID, "file_id": "f-1"})
+    )
+
+    assert result.is_error and "Nothing was changed" in result.content
+    assert api.requests == []
+
+
+@pytest.mark.asyncio
+async def test_an_upload_with_convert_becomes_a_native_doc(api):
+    api.on("POST", DRIVE, "/upload/drive/v3/files", _json({"id": "new", "name": "final", "mimeType": DOC_MIME}))
+    executor = _executor()
+    executor.file_context = _Files("final.docx", _DOCX)
+
+    result = await executor.execute_tool(
+        ToolCall(id="c", name="upload_google_drive_file", arguments={"file_id": "f-1", "convert": True})
+    )
+
+    assert not result.is_error, result.content
+    [sent] = api.sent("POST", "/upload/drive/v3/files")
+    assert b'"mimeType": "application/vnd.google-apps.document"' in sent.content
+    assert b'"name": "final"' in sent.content
 
 
 # ── edit_google_doc: count first, refuse the whole call ───────────────────
@@ -516,6 +802,7 @@ async def test_a_missing_scope_is_named_and_nothing_is_written(api, tool, argume
 @pytest.mark.asyncio
 async def test_the_token_scopes_are_read_once_per_token(api):
     api.on("POST", DRIVE, f"{COMMENTS_PATH}/AAAAc1/replies", _json({"id": "r"}))
+    api.on("GET", DRIVE, f"{COMMENTS_PATH}/AAAAc1", _json({"id": "AAAAc1", "resolved": True}))
     executor = _executor()
 
     for _ in range(3):
@@ -691,7 +978,14 @@ async def test_unreadable_comments_do_not_fail_the_read(api):
 # ── Read / write, scopes in the catalog ───────────────────────────────────
 
 _READS = {"list_google_doc_comments", "read_google_doc"}
-_WRITES = {"add_google_doc_comment", "reply_google_doc_comment", "resolve_google_doc_comment", "edit_google_doc"}
+_WRITES = {
+    "add_google_doc_comment",
+    "reply_google_doc_comment",
+    "resolve_google_doc_comment",
+    "edit_google_doc",
+    "format_google_doc",
+    "replace_google_doc_content",
+}
 
 
 def test_the_comment_tools_are_classified_read_or_write():

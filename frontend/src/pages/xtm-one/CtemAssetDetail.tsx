@@ -47,6 +47,11 @@ const SOFTWARE_PAGE_SIZE = 25;
 /* The library glyph handed to NotFoundState (no direct lucide-react import, src/no-direct-lucide-import.test.ts). */
 const AssetGlyph = ({ className }: { className?: string }) => <Icon name="server" size={16} className={className} />;
 
+/** The name a software row shows (#4148): the store's readable name, else vendor and product on an older API. */
+const softwareName = (s: AssetSoftware) => s.name || [s.vendor, s.product].filter(Boolean).join(" ");
+/** What the source reported for a row it was made readable from (a Store app's certificate and package id). */
+const reportedName = (s: AssetSoftware) => [s.raw_vendor, s.raw_product].filter(Boolean).join(" ");
+
 /** The cases still to work: a resolved one is history, read from the Cases page. */
 const OPEN_STATES = new Set(["new", "analyzing", "waiting_decision", "remediating", "validating", "mitigated_watching", "accepted_risk"]);
 
@@ -167,8 +172,14 @@ export default function CtemAssetDetail() {
     {
       key: "product",
       header: isRepository ? "Package" : "Software",
-      cell: (s) => <TruncatedText text={[s.vendor, s.product].filter(Boolean).join(" ")} className="max-w-[18rem] font-medium" />,
-      csv: (s) => [s.vendor, s.product].filter(Boolean).join(" "),
+      cell: (s) => (
+        <TruncatedText
+          text={softwareName(s)}
+          tip={reportedName(s) ? t_i18n("Reported by the source as {name}", { name: reportedName(s) }) : undefined}
+          className="max-w-[18rem] font-medium"
+        />
+      ),
+      csv: (s) => softwareName(s),
       // The store pages the software by vendor and product: the page reads in that order.
       sortValue: (s) => `${s.vendor} ${s.product}`.toLowerCase(),
     },
@@ -437,10 +448,10 @@ export default function CtemAssetDetail() {
               ? (s) =>
                   s.software_id && s.sources.includes("manual") ? (
                     <InventoryDeleteAction
-                      name={[s.vendor, s.product].filter(Boolean).join(" ")}
+                      name={softwareName(s)}
                       label={t_i18n("Remove from this asset")}
-                      ariaLabel={t_i18n("Remove {name} from this asset", { name: [s.vendor, s.product].filter(Boolean).join(" ") })}
-                      title={t_i18n("Remove {name} from this asset?", { name: [s.vendor, s.product].filter(Boolean).join(" ") })}
+                      ariaLabel={t_i18n("Remove {name} from this asset", { name: softwareName(s) })}
+                      title={t_i18n("Remove {name} from this asset?", { name: softwareName(s) })}
                       description={t_i18n("The software entered by hand at this version leaves this asset. The software itself stays in the inventory.")}
                       pending={detachSoftware.isPending}
                       onConfirm={() => onDetach(s)}
