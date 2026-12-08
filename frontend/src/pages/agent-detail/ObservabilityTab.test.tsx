@@ -19,6 +19,12 @@ vi.mock("@/lib/api", async (importOriginal) => ({
   api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn() },
 }));
 
+// The view row publishes its tabs to the command palette, which these tests do not mount.
+vi.mock("@/lib/commands/CommandsProvider", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/commands/CommandsProvider")>()),
+  useCommandSections: () => {},
+}));
+
 /** Stands for the page boundary: a read that throws past its table lands here. */
 class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> {
   state = { failed: false };

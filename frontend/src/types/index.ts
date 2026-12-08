@@ -7360,6 +7360,70 @@ export interface AgentFeedbackCommentListResponse {
   offset: number;
 }
 
+/** A window of the agent Adoption view: the trace analytics windows, no custom range. */
+export type AgentAdoptionPeriod = "24h" | "7d" | "30d" | "90d" | "180d" | "1y";
+
+/** One person's activity with an agent in the window (`GET /agents/{id}/adoption`). */
+export interface AgentAdoptionUser {
+  user_id: string;
+  name: string;
+  email: string | null;
+  is_active: boolean;
+  messages: number;
+  conversations: number;
+  feedback_positive: number;
+  feedback_negative: number;
+  last_active_at: string | null;
+  first_seen_at: string | null;
+}
+
+/** Someone who may use the agent and did not in the window. */
+interface AgentAdoptionInactiveUser {
+  user_id: string;
+  name: string;
+  email: string | null;
+  /** Their last message to the agent before the window, if any. */
+  last_active_at: string | null;
+}
+
+/** Who uses an agent and how much: mirrors `AgentAdoptionResponse` in backend/app/api/v1/agent_adoption.py. */
+export interface AgentAdoption {
+  period_start: string;
+  period_end: string;
+  audience_scope: "company" | "shared" | "private";
+  users_with_access: number;
+  active_users: number;
+  prev_active_users: number;
+  active_users_change: number | null;
+  new_users: number;
+  lapsed_users: number;
+  lifetime_users: number;
+  adoption_rate: number | null;
+  inactive_users_count: number;
+  inactive_users: AgentAdoptionInactiveUser[];
+  messages: number;
+  prev_messages: number;
+  messages_change: number | null;
+  anonymous_messages: number;
+  conversations: number;
+  prev_conversations: number;
+  avg_messages_per_user: number | null;
+  feedback_positive: number;
+  feedback_negative: number;
+  feedback_comments: number;
+  satisfaction_rate: number | null;
+  feedback_rate: number | null;
+  /** Agentic executions of the quota periods overlapping the window, counted from `agentic_executions_since`. */
+  agentic_executions: number;
+  agentic_executions_since: string;
+  top_users: AgentAdoptionUser[];
+  least_active_users: AgentAdoptionUser[];
+  users: AgentAdoptionUser[];
+  users_total: number;
+  channels: { channel: string; messages: number; conversations: number; users: number }[];
+  daily: { date: string; active_users: number; messages: number }[];
+}
+
 // Annotations — one user's rating of a piece of agent work.
 // Mirrors `AnnotationTargetType` in backend/app/services/annotations.py.
 export type AnnotationTargetType =
