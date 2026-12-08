@@ -122,6 +122,29 @@ def _identity_only() -> bool:
     return identity_only()
 
 
+def records_busy_message() -> str:
+    """The organization asset lock's busy text (#4190), one text with the records module."""
+    from app.services.organization_asset_records import BUSY_MESSAGE
+
+    return BUSY_MESSAGE
+
+
+def _run_sync_failure(exc: BaseException) -> str:
+    """The answer of a run_organization_sync call that raised (#4190): busy, transient, or the class named."""
+    from app.services import organization_context_sync as osync
+    from app.services.organization_asset_records import OrganizationAssetsBusyError
+
+    if isinstance(exc, OrganizationAssetsBusyError):
+        return f"Not queued: busy, {exc}. Nothing was changed."
+    if osync.is_transient(exc):
+        logger.warning("Organization sync queue failed transiently: %s", type(exc).__name__)
+        return (
+            f"Not queued: a transient error ({type(exc).__name__}); retry in a few minutes. Nothing was changed."
+        )
+    logger.warning("Organization sync queue failed", exc_info=True)
+    return f"Error: the sync could not be queued ({type(exc).__name__}). Say so; nothing was changed."
+
+
 def build_organization_context_write_tools(
     *,
     user_id: str | None,
@@ -820,6 +843,7 @@ def build_organization_context_write_tools(
         from app.core.database import async_session
         from app.models.organization_context import OrganizationContextSync
         from app.services import organization_context_sync as osync
+        from app.services.audit import log_audit
 
         try:
             wanted = uuid.UUID(str(sync_id))
@@ -833,14 +857,50 @@ def build_organization_context_write_tools(
                 sync = await db.get(OrganizationContextSync, wanted)
                 if sync is None:
                     return "Not run: no sync with that id. Read list_organization_syncs."
-                outcome = await osync.run_now(db, sync, trigger=f"run now by agent {agent_name or 'unknown'}")
-                await db.commit()
-                return json.dumps(
-                    {"result": outcome, "sync": _sync_dict(sync), "notice": SHARED_CONTEXT_NOTICE}, default=str
+                if not sync.enabled or sync.paused_reason:
+                    reason = sync.paused_reason or "the sync is disabled"
+                    return f"Not run: {reason}. Save it again with update_organization_sync, then run it."
+                # #4190: the run never happens in the tool call. It is queued for the scheduler's next
+                # tick, which records the outcome on last_run_at / last_result; the answer says why it
+                # may wait (the same sync running, another writer of the organization's assets).
+                left = await osync.lock_seconds_left(sync.id)
+                if left is not None:
+                    return json.dumps(
+                        {
+                            "queued": False,
+                            "skipped": "another run of this sync is in progress",
+                            "retry_after_seconds": left,
+                            "poll_with": ORGANIZATION_LIST_SYNCS_TOOL,
+                            "sync": _sync_dict(sync),
+                        },
+                        default=str,
+                    )
+                busy = await osync.assets_busy(db)
+                queued_at = osync.queue_now(sync)
+                await log_audit(
+                    db,
+                    user=person,
+                    action="trigger",
+                    entity_type="organization_context_sync",
+                    entity_id=sync.id,
+                    entity_name=f"{sync.section} from {sync.source or 'every source'}",
+                    summary=f"Organization sync of {sync.section} queued to run now by agent "
+                    f"{agent_name or 'unknown'}"[:500],
+                    details={"agent": agent_name, "queued_at": queued_at.isoformat()},
                 )
-        except Exception:
-            logger.warning("Organization sync run failed", exc_info=True)
-            return "Error: the sync could not run right now. Say so; nothing was changed."
+                await db.commit()
+                answer: dict[str, Any] = {
+                    "queued": True,
+                    "queued_at": queued_at,
+                    "poll_with": ORGANIZATION_LIST_SYNCS_TOOL,
+                    "sync": _sync_dict(sync),
+                    "notice": SHARED_CONTEXT_NOTICE,
+                }
+                if busy:
+                    answer["busy"] = records_busy_message()
+                return json.dumps(answer, default=str)
+        except Exception as exc:
+            return _run_sync_failure(exc)
 
     def _proposal_dict(row: Any) -> dict[str, Any]:
         return {
@@ -1186,7 +1246,7 @@ def build_organization_context_write_tools(
         ),
         ToolDefinition(
             name=ORGANIZATION_RUN_SYNC_TOOL,
-            description="Run a scheduled sync now (its schedule unchanged): added, updated, removed, version, error."
+            description="Queue a sync to run now; answers at once. Poll list_organization_syncs (last_result)."
             + SHARED_CONTEXT_CLAUSE,
             input_schema={
                 "type": "object",
