@@ -42,7 +42,9 @@ an administrator, else nothing is read or changed.
   only (#3042): what ``run_ctem_pass`` answers, without running one; since
   #3059 also each pass's last run (``ctem_pass_runs``: start, end, duration,
   settings, trigger, state, ``interrupted`` when a restart cut it), the lookup
-  retry and new-signal recheck passes included.
+  retry and new-signal recheck passes included; since #4236 ``name``,
+  ``since``, ``until`` and ``limit`` add the finished runs of a window
+  (``history``), newest first; without them the answer is unchanged.
 
 XTM One mode only (the group is). Design: ``dev-docs/ctem-signals.md``.
 """
@@ -92,6 +94,14 @@ PURGE_RUNNING = "Refused: a purge of the signals is running; wait for it to end 
 OUTCOMES_NOTE = (
     "null: no outcome kept (never ran, or older than 30 days); an outcome is kept only from the build "
     "carrying #3046, a run (runs) only from the build carrying #3059; a run interrupted was cut by a restart"
+)
+#: The runs ``get_ctem_pass_outcomes`` answers per pass in a window (#4236), and their ceiling.
+HISTORY_LIMIT = 20
+HISTORY_LIMIT_MAX = 200
+HISTORY_NOTE = (
+    "history: finished runs started in the window, newest first, kept 30 days (last 500 per pass) from the "
+    "build carrying #4236; a run cut by a restart enters it as interrupted at the next start of its pass; "
+    "truncated names the passes whose window holds more than limit"
 )
 
 
@@ -170,6 +180,24 @@ async def ticket_priority_view(db: Any, profile: Any) -> dict[str, Any]:
         return answer
     answer.update(await ticketing.priority_options(adapter, sync))
     return answer
+
+
+async def pass_history(name: str, since: Any, until: Any, limit: Any) -> dict[str, Any]:
+    """The finished runs of pass *name* (every pass when blank) started in the window (#4236)."""
+    from app.services import ctem_pass_runs
+
+    try:
+        bound = min(max(int(limit), 1), HISTORY_LIMIT_MAX)
+    except (TypeError, ValueError):
+        bound = HISTORY_LIMIT
+    history: dict[str, list[dict[str, Any]]] = {}
+    truncated: list[str] = []
+    for each in (name,) if name else ctem_pass_runs.PASS_NAMES:
+        runs, more = await ctem_pass_runs.history(each, since, until, bound)
+        history[each] = runs
+        if more:
+            truncated.append(each)
+    return {"history": history, "truncated": truncated, "history_note": HISTORY_NOTE}
 
 
 def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], CallableToolExecutor]:
@@ -539,16 +567,30 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
             logger.warning("CTEM signal count failed", exc_info=True)
             return "Error: the signals could not be counted right now. Say so; do not guess them."
 
-    async def _pass_outcomes() -> str:
+    async def _pass_outcomes(name: str = "", since: str = "", until: str = "", limit: int = HISTORY_LIMIT) -> str:
         from app.core.database import async_session
+        from app.services import ctem_pass_runs
 
+        from .ctem_signals import _since
+
+        wanted = (name or "").strip()
+        if wanted and wanted not in ctem_pass_runs.PASS_NAMES:
+            return f"name must be one of {', '.join(ctem_pass_runs.PASS_NAMES)}."
+        since_at, until_at = _since(since), _since(until)
+        if since and since_at is None:
+            return "since must be an ISO-8601 date or time, e.g. 2026-11-20 or 2026-11-20T08:00:00Z."
+        if until and until_at is None:
+            return "until must be an ISO-8601 date or time, e.g. 2026-11-20T09:00:00Z."
         try:
             async with async_session() as db:
                 _user, org_id, fact = await _admin(db)
                 if fact or org_id is None:
                     return fact
                 outcomes = await pass_outcomes(db, org_id)
-            return _dump({"passes": outcomes, "note": OUTCOMES_NOTE})
+            answer: dict[str, Any] = {"passes": outcomes, "note": OUTCOMES_NOTE}
+            if wanted or since or until:
+                answer.update(await pass_history(wanted, since_at, until_at, limit))
+            return _dump(answer)
         except Exception:
             logger.warning("CTEM pass outcomes read failed", exc_info=True)
             return "Error: the pass outcomes could not be read right now. Say so; do not guess them."
@@ -652,8 +694,17 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ),
         ToolDefinition(
             name=PASS_OUTCOMES_TOOL,
-            description="Admin: last outcome, run per CTEM pass.",
-            input_schema={"type": "object", "properties": {}, "required": []},
+            description="Admin: last outcome, run per CTEM pass; since/until: run history.",
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "since": {"type": "string"},
+                    "until": {"type": "string"},
+                    "limit": {"type": "integer"},
+                },
+                "required": [],
+            },
             source=_SOURCE,
             read_only=True,
         ),
