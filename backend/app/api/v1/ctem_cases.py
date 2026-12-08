@@ -716,11 +716,11 @@ async def rescope_ctem_cases(
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    if body.dry_run:
-        return result
+    # A dry run rolled back inside the service, so the commit is a no-op there; committing on
+    # every path keeps the writes of a real run committed before the response is built.
     await db.commit()
     pending = result.pop("pending", None)
-    if pending is not None:
+    if pending is not None and not body.dry_run:
         await case_loop.publish_pending(pending)
     return result
 
