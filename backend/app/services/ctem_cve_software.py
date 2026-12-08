@@ -18,7 +18,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any
 
 import httpx
@@ -39,6 +43,35 @@ LOOKUP_READ = "read"
 LOOKUP_NO_READER = "no reader"
 LOOKUP_NO_ACCESS = "no OpenCTI access"
 LOOKUP_FAILED = "OpenCTI did not answer"
+
+#: #4293: the ``time.monotonic()`` value the OpenCTI and OpenCRQ reads of a bulk pass must end by;
+#: ``None`` outside one (a read then gets its whole :data:`LOOKUP_TIMEOUT_SECONDS`).
+_READ_DEADLINE: ContextVar[float | None] = ContextVar("ctem_gate_read_deadline", default=None)
+
+
+@contextmanager
+def read_deadline(deadline: float | None) -> Iterator[None]:
+    """#4293: the reads taken within the block end by *deadline* (a ``time.monotonic()`` value; ``None``: unbounded)."""
+    token = _READ_DEADLINE.set(deadline)
+    try:
+        yield
+    finally:
+        _READ_DEADLINE.reset(token)
+
+
+def read_timeout() -> float | None:
+    """#4293: the seconds the next read may take, ``None`` when the read deadline has passed.
+
+    :data:`LOOKUP_TIMEOUT_SECONDS` cut to the time left before the deadline :func:`read_deadline` set, so
+    the reads of one row never carry a pass past its budget: a pass that ran its reads one after the
+    other at the full timeout was cancelled at the hard limit and lost every decision it had taken.
+    """
+    deadline = _READ_DEADLINE.get()
+    if deadline is None:
+        return LOOKUP_TIMEOUT_SECONDS
+    left = deadline - time.monotonic()
+    return min(LOOKUP_TIMEOUT_SECONDS, left) if left > 0 else None
+
 
 _OCTI_VULNS = """
 query CtemGateCveVulns($filters: FilterGroup, $first: Int) {
@@ -257,6 +290,10 @@ async def _read_with_access(
     """``(answer, how the read went)``: *read* run with *reader*'s own OpenCTI access (#2631)."""
     if reader is None:
         return None, LOOKUP_NO_READER
+    timeout = read_timeout()
+    if timeout is None:
+        logger.info("CTEM scope gate: OpenCTI %s not read, the pass deadline has passed", what)
+        return None, LOOKUP_FAILED
     from app.integrations.providers.opencti.capabilities import attach_probe
     from app.services.ctem_metrics_collector import _user_creds
 
@@ -269,13 +306,13 @@ async def _read_with_access(
         return None, LOOKUP_NO_ACCESS
     base_url, headers = cred
     try:
-        async with httpx.AsyncClient(timeout=LOOKUP_TIMEOUT_SECONDS) as client:
+        async with httpx.AsyncClient(timeout=timeout) as client:
             found = await asyncio.wait_for(
                 read(client, base_url, attach_probe(headers, base_url), cves[:MAX_CVES]),
-                timeout=LOOKUP_TIMEOUT_SECONDS,
+                timeout=timeout,
             )
     except TimeoutError:
-        logger.warning("CTEM scope gate: OpenCTI %s timed out after %ss", what, LOOKUP_TIMEOUT_SECONDS)
+        logger.warning("CTEM scope gate: OpenCTI %s timed out after %.1fs", what, timeout)
         found = None
     except Exception as exc:
         logger.warning("CTEM scope gate: OpenCTI %s failed: %s", what, format_exception_message(exc))
@@ -317,6 +354,10 @@ async def cve_software(
     """
     if reader is None:
         return (), LOOKUP_NO_READER
+    timeout = read_timeout()
+    if timeout is None:
+        logger.info("CTEM scope gate: OpenCTI CVE lookup not read, the pass deadline has passed")
+        return (), LOOKUP_FAILED
     from app.integrations.providers.opencti.capabilities import attach_probe
     from app.services.ctem_metrics_collector import _user_creds
 
@@ -332,13 +373,13 @@ async def cve_software(
         return (), LOOKUP_NO_ACCESS
     base_url, headers = cred
     try:
-        async with httpx.AsyncClient(timeout=LOOKUP_TIMEOUT_SECONDS) as client:
+        async with httpx.AsyncClient(timeout=timeout) as client:
             found = await asyncio.wait_for(
                 read_cve_software(client, base_url, attach_probe(headers, base_url), cves[:MAX_CVES]),
-                timeout=LOOKUP_TIMEOUT_SECONDS,
+                timeout=timeout,
             )
     except TimeoutError:
-        logger.warning("CTEM scope gate: OpenCTI CVE lookup timed out after %ss", LOOKUP_TIMEOUT_SECONDS)
+        logger.warning("CTEM scope gate: OpenCTI CVE lookup timed out after %.1fs", timeout)
         found = None
     except Exception as exc:
         logger.warning("CTEM scope gate: OpenCTI CVE lookup failed: %s", format_exception_message(exc))
