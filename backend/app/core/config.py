@@ -1254,6 +1254,10 @@ class Settings(BaseSettings):
     # The connections of the signal inbox drain's own engine (#2584), never the
     # web pool: an OpenCTI catch-up waits on these, the UI does not.
     ctem_signal_intake_db_pool_size: int = 4
+    # Signal-source webhook deliveries one process handles at once (#4354); past it the
+    # sender gets 429 + Retry-After before the body is read. Clamped to 1..64 and to half
+    # of db_pool_size + db_max_overflow, so a burst never exhausts the web pool.
+    ctem_signal_source_webhook_concurrency: int = 8
     # How many entities a purge resync gates at once (#3139), across every route it
     # reads at the same time; each holds one web pool connection. Clamped to 1..20.
     ctem_signal_resync_concurrency: int = 12

@@ -283,6 +283,7 @@ from app.services.vault import SecretOwner, SecretUnavailableError, reveal_ciphe
 
 if TYPE_CHECKING:
     from app.integrations.pull_request_events import PullRequestEvent
+    from app.services.ctem_signal_source_admission import SourceFacts
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -4941,24 +4942,73 @@ async def receive_signal_source_webhook(
     (``database.intake_session``), so an OpenCTI catch-up never holds the web
     pool, and a verified delivery is never throttled: the per-source limit
     applies to an unsigned one only.
+
+    #4354: a burst is bounded per process before anything is read
+    (``ctem_signal_source_admission``): past the bound the sender gets ``429``
+    with ``Retry-After`` at once, never a pool timeout answered 503, and the
+    gate facts of a source are read in one narrow query (never the whole
+    ``state``).
     """
     source_uuid = safe_uuid(source_id)
     if not is_valid_uuid(integration_id) or source_uuid is None:
         return {"status": "ignored", "reason": "invalid integration or source id"}
-    body = await request.body()
-    from app.models.ctem_signal_source import CtemSignalSource
+    from app.services.ctem_signal_source_admission import ADMISSION
 
+    ADMISSION.enter()
+    try:
+        return await _receive_signal_source_delivery(integration_id, source_uuid, source_id, request, response)
+    finally:
+        ADMISSION.leave()
+
+
+async def _load_signal_source_facts(integration_id: str, source_uuid: _uuid_mod.UUID) -> "SourceFacts | None":
+    """The gate facts of one signal source in one narrow query (#4354), ``None`` when it is not found.
+
+    The third-party path's organization ids are read out of ``state`` by PostgreSQL: the
+    rest of the provisioning state is never decoded on the request path.
+    """
+    from app.models.ctem_signal_source import CtemSignalSource
+    from app.services.ctem_signal_source_admission import SourceFacts as Facts
+
+    # One path read (``#>``): PostgreSQL returns the organizations alone, never the whole state.
+    organizations = CtemSignalSource.state[("paths", "third_party_event", "organizations")]
     async with async_session() as db:
-        integration = (
+        row = (
             await db.execute(
-                select(Integration)
-                .options(load_only(Integration.id, Integration.provider, Integration.extra_config_enc))
-                .where(Integration.id == integration_id)
+                select(
+                    Integration.id,
+                    Integration.provider,
+                    Integration.extra_config_enc,
+                    CtemSignalSource.enabled,
+                    organizations.label("organizations"),
+                )
+                .join(CtemSignalSource, CtemSignalSource.integration_id == Integration.id)
+                .where(Integration.id == integration_id, CtemSignalSource.id == source_uuid)
             )
-        ).scalar_one_or_none()
-        source = await db.get(CtemSignalSource, source_uuid)
-    if integration is None or source is None or str(source.integration_id) != str(integration.id):
+        ).first()
+    if row is None:
+        return None
+    return Facts(
+        integration_id=str(row.id),
+        provider=row.provider,
+        extra_config_enc=row.extra_config_enc,
+        enabled=bool(row.enabled),
+        organizations=row.organizations,
+    )
+
+
+async def _receive_signal_source_delivery(
+    integration_id: str,
+    source_uuid: _uuid_mod.UUID,
+    source_id: str,
+    request: Request,
+    response: Response,
+) -> dict:
+    """One admitted delivery of :func:`receive_signal_source_webhook`."""
+    facts = await _load_signal_source_facts(integration_id, source_uuid)
+    if facts is None:
         return {"status": "ignored", "reason": "signal source not found"}
+    body = await request.body()
     context = f"integration={integration_id} signal_source={source_id}"
 
     async def _throttle() -> None:
@@ -4970,20 +5020,20 @@ async def receive_signal_source_webhook(
             bucket=str(source_uuid),
         )
 
-    verified = _signed_with_webhook_secret(integration.extra_config_enc)
+    verified = _signed_with_webhook_secret(facts.extra_config_enc)
     if not verified:
         # Unsigned: no secret to check, so every delivery counts against the per-source limit.
         await _throttle()
     try:
-        _try_verify_webhook_signature(body, integration.extra_config_enc, request, context=context)
-        _verify_opencti_token_header(integration.extra_config_enc, request, context=context)
+        _try_verify_webhook_signature(body, facts.extra_config_enc, request, context=context)
+        _verify_opencti_token_header(facts.extra_config_enc, request, context=context)
     except HTTPException:
         # A delivery that fails verification still counts against the limit (review of #2592):
         # only a verified delivery is never throttled. A flood of bad tokens is answered 429.
         if verified:
             await _throttle()
         raise
-    if not source.enabled:
+    if not facts.enabled:
         return {"status": "ignored", "reason": "signal source is off"}
     is_duplicate, cached_response, dedup_key = await _claim_webhook_dedup_slot(
         request, body, scope=f"integrations:{integration_id}:signal-sources:{source_id}"
@@ -4996,7 +5046,7 @@ async def receive_signal_source_webhook(
         except ValueError:
             payload_raw = {"raw_body": body.decode("utf-8", errors="replace")}
         payload = payload_raw if isinstance(payload_raw, dict) else {"raw_body": str(payload_raw)}
-        provider = integration.provider
+        provider = facts.provider
         event_key = _extract_event_key(request, payload)
         if provider == "opencti":
             _normalize_opencti_payload(payload)
@@ -5004,15 +5054,15 @@ async def receive_signal_source_webhook(
             # source's third-party trigger resolved at provisioning; recorded as path 11 by the drain.
             from app.services.ctem_signal_inbox import TRACKED_KEY, tracked_named
 
-            named = tracked_named(source.state, payload)
+            named = tracked_named(facts.tracking_state(), payload)
             if named:
                 payload[TRACKED_KEY] = named
         elif provider == "openaev":
             event_key = _normalize_openaev_payload(payload) or event_key
-        # #2570: written to the durable inbox and answered at once. OpenCTI never retries a
-        # webhook, so a delivery is never answered 429/503 nor held while it is recorded; the
-        # autonomous tick records it off the request path (ctem_signal_inbox.drain), on the
-        # intake engine's own connections (#2584).
+        # #2570: written to the durable inbox and answered at once, never held while it is
+        # recorded; the autonomous tick records it off the request path (ctem_signal_inbox.drain),
+        # on the intake engine's own connections (#2584). The only refusal under a burst is the
+        # admission's 429 + Retry-After before the body is read (#4354).
         await ctem_signal_inbox.accept(provider, str(integration_id), event_key, payload, verified=verified)
         # #4281: counted per minute and per source, the inbox's accepted rate and baseline (never raises).
         from app.services.ctem_signal_inbox_metrics import note_accepted
