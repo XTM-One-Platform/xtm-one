@@ -2393,7 +2393,10 @@ async def create_work_item(
                 found = await get_work_item(str(carriers[0].id), user_id=user_id)
                 if found is not None:
                     return {**found, "deduplicated": True, "dedupe_by": "main_red"}
-        if dedupe and key:
+        from app.services import ctem_retest_launches
+
+        # A re-test launch approval is joined below, never returned unchanged here (#4386).
+        if dedupe and key and not ctem_retest_launches.skips_generic_dedupe(key, needs_human):
             await _lock_dedupe_scope(db, owner_uuid, user_id, key)
             existing = await _same_open_item(db, user_id, key, match_title, named_workspace)
             if existing is None and workspace_id != named_workspace:
@@ -2511,31 +2514,22 @@ async def create_work_item(
                 # The person is asked by the group's card alone.
                 waits_for, waits_for_groups = None, None
         if needs_human and key and grouped is None:
-            # One person, one open decision per CTEM case (#4388): a card about a case that already
-            # waits on that person is a note on the decision, whatever agent or assignment files it.
-            from app.services.work_item_case_decision_fold import fold_into_open_decision
-
-            fold = await fold_into_open_decision(
+            # One launch approval per scenario and asset (#4386): a re-test joins the one still waiting.
+            joined = await ctem_retest_launches.join_open_launch(
                 db,
-                key=key,
-                payload=payload,
+                correlation_key=key,
+                user_id=user_uuid,
+                owner_agent_id=owner_uuid,
+                workspace_id=workspace_id,
                 title=title,
-                description=description,
-                person=waits_for or user_uuid,
+                payload=payload,
                 now=now,
             )
-            if fold is not None:
+            if joined is not None:
                 await db.commit()
-                found = await get_work_item(str(fold.decision_id), user_id=user_id)
+                found = await get_work_item(str(joined.id), user_id=user_id)
                 if found is not None:
-                    return {
-                        **found,
-                        "folded_into": str(fold.decision_id),
-                        "warnings": [
-                            "Not created (#4388): the case already has this open decision for the same person; "
-                            "your card's text is a note on it."
-                        ],
-                    }
+                    return {**found, "deduplicated": True, "dedupe_by": "retest_launch"}
         if key and grouped is None:
             from app.services import ctem_execution_failure_link
 
