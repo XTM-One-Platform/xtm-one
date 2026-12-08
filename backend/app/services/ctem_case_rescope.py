@@ -646,6 +646,22 @@ def _refreshed_label(signal: CtemSignal, record: Any, now: datetime, stale_days:
     return None if label == signal.subject_label else label
 
 
+def _relabel(signals: list[CtemSignal], records: dict[str, Any], now: datetime, stale_days: int) -> int:
+    """Write :func:`_refreshed_label` on each of *signals* that has one; answers how many changed (#4308).
+
+    Kept, withdrawn and released signals alike: a signal whose record is gone keeps its label.
+    """
+    changed = 0
+    for s in signals:
+        evidence = s.evidence if isinstance(s.evidence, dict) else {}
+        label = _refreshed_label(s, records.get(str(evidence.get("record_id") or "")), now, stale_days)
+        if label:
+            s.subject_label = label
+            s.updated_at = now
+            changed += 1
+    return changed
+
+
 #: The day count and threshold an inventory case title carried before #4210.
 _TITLE_COUNT = re.compile(r": not seen by its source for \d+ days \(threshold \d+\)")
 
@@ -766,13 +782,7 @@ async def rescope(
             kept.append(str(case.id))
             kept_by_reason[why] += 1
             if not dry_run:
-                for s in mine:
-                    evidence = s.evidence if isinstance(s.evidence, dict) else {}
-                    label = _refreshed_label(s, records.get(str(evidence.get("record_id") or "")), at, stale_days)
-                    if label:
-                        s.subject_label = label
-                        s.updated_at = at
-                        labels_refreshed += 1
+                labels_refreshed += _relabel(mine, records, at, stale_days)
                 title = refreshed_title(case.title)
                 if title:
                     case.title = title
@@ -832,6 +842,12 @@ async def rescope(
         )
         gates_cancelled += len(items)
         await answer_open_evidence_requests(db, locked, now=at)
+        # #4308: the released signals and the closed case lose the old day count and threshold too.
+        labels_refreshed += _relabel(mine, records, at, stale_days)
+        title = refreshed_title(locked.title)
+        if title:
+            locked.title = title
+            labels_refreshed += 1
         await _release(db, organization_id, mine, at=at, why=why)
         pending.add(
             loop.CASE_RESOLVED,
