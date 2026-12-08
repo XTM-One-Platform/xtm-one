@@ -174,6 +174,7 @@ from app.api.v1 import (
     xtm_hub_registration,
 )
 from app.api.v1 import settings as settings_api
+from app.api.v1.agent_adoption import router as agent_adoption_router
 from app.api.v1.agent_chats import router as agent_chat_router
 from app.api.v1.agent_memory import router as agent_memory_router
 from app.api.v1.agent_skills import router as agent_skill_router
@@ -4527,6 +4528,7 @@ application.include_router(
 application.include_router(memory_consolidations_agent_router, prefix="/api/v1/agents", tags=["agents"])
 application.include_router(memory_consolidations_me_router, prefix="/api/v1/settings", tags=["settings"])
 application.include_router(agent_chat_router, prefix="/api/v1/agents", tags=["agents"])
+application.include_router(agent_adoption_router, prefix="/api/v1/agents", tags=["agents"])
 application.include_router(agent_skill_router, prefix="/api/v1/skills", tags=["skills"])
 application.include_router(agents.router, prefix="/api/v1/agents", tags=["agents"])
 # Platform Health (#101 S1): served under /api/v1/health; the former

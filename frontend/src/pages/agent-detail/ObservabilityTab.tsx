@@ -15,7 +15,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 
 import { useMemo } from "react";
 import { useSearchParams } from "react-router-dom";
-import { AlertTriangle, Clock3, Coins, Gauge, MessageSquare, Scan, ThumbsDown, ThumbsUp } from "lucide-react";
+import { Activity, AlertTriangle, Clock3, Coins, Gauge, MessageSquare, Scan, ThumbsDown, ThumbsUp, Users } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { DataTable, type DataTableColumn, type DataTableFilter } from "@/components/ui/data-table";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -25,6 +25,7 @@ import { Badge } from "@/components/ui/badge";
 import { MaskedCost } from "@/components/ui/masked-cost";
 import { DateTimeCell } from "@/components/ui/date-time-cell";
 import { CellTipText } from "@/components/ui/cell-tip-text";
+import { DetailTabs } from "@/components/ui/detail-tabs";
 import CostOverTimeChart from "@/components/ui/charts/cost-over-time-chart";
 import { REFETCH_INTERVAL_SLOW, CHANNEL_TYPE_LABELS } from "@/lib/constants";
 import { readTableState, storedPageSize } from "@/lib/data-table-state";
@@ -39,6 +40,8 @@ import {
 } from "@/hooks/api/useTraceApi";
 import { useAgentFeedbackComments } from "@/hooks/api/useAgentApi";
 import { useFormatter } from "@/i18n";
+import { AdoptionTab } from "./AdoptionTab";
+import { OBSERVABILITY_ADOPTION_SEGMENT } from "./tabs";
 import type {
   Agent,
   AgentFeedbackCommentListResponse,
@@ -245,7 +248,8 @@ function useFeedbackColumns() {
   );
 }
 
-export function ObservabilityTab({ agent }: { agent: Agent }) {
+/** The agent's traces, cost, latency and feedback: the Performance view of the tab. */
+function PerformanceView({ agent }: { agent: Agent }) {
   const { t_i18n } = useFormatter();
   const costDataAvailable = useCostDataAvailability();
   const summaryFilters: TraceAnalyticsFilters = { period: "7d", agent_ids: [agent.id] };
@@ -505,6 +509,32 @@ export function ObservabilityTab({ agent }: { agent: Agent }) {
           emptyLabel={t_i18n("No feedback comments for this agent.")}
         />
       </section>
+    </div>
+  );
+}
+
+type ObservabilityView = "performance" | "adoption";
+
+/**
+ * The agent Observability tab: a row of views under the agent tabs, each its own
+ * address (`/agents/:id/observability` and `/agents/:id/observability/adoption`).
+ * `section` is the path segment after the tab; the page refuses any other.
+ */
+export function ObservabilityTab({ agent, section }: { agent: Agent; section?: string }) {
+  const { t_i18n } = useFormatter();
+  const view: ObservabilityView = section === OBSERVABILITY_ADOPTION_SEGMENT ? "adoption" : "performance";
+  const base = `/agents/${agent.id}/observability`;
+  return (
+    <div className="space-y-4">
+      <DetailTabs<ObservabilityView>
+        ariaLabel={t_i18n("Observability views")}
+        active={view}
+        tabs={[
+          { key: "performance", label: "Performance", icon: Activity, to: base },
+          { key: "adoption", label: "Adoption", icon: Users, to: `${base}/${OBSERVABILITY_ADOPTION_SEGMENT}` },
+        ]}
+      />
+      {view === "adoption" ? <AdoptionTab agent={agent} /> : <PerformanceView agent={agent} />}
     </div>
   );
 }
