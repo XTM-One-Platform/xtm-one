@@ -964,14 +964,39 @@ async def _read_opencti(
     ids = [n["id"] for n in software if n.get("id") and match(n)]
     if not ids:
         return OpenCtiRead([], complete)
-    relations, rel_complete, err = await _stack_relations(client, base_url, headers, ids)
-    if err:
-        logger.info("CTEM cases: OpenCTI stack vulnerabilities unavailable: %s", err)
-        _failed(err)
-        return None
-    complete = complete and rel_complete
-    read_at = time.perf_counter()
-    remediations, fixes = await _remediations_of(client, base_url, headers, _vulnerability_ids(relations))
+    # The remediations of each relation chunk are read as soon as that chunk answers (#4152): read
+    # after every chunk, they were 0.7 to 1.0 s more of a view build on ctem.one (1,383 relations).
+    gate = asyncio.Semaphore(_REMEDIATION_CONCURRENCY)
+    asked: set[str] = set()
+    pending: list[asyncio.Future[tuple[list[dict[str, Any]], list[dict[str, Any]]]]] = []
+
+    def remediate(found: list[dict[str, Any]]) -> None:
+        fresh = [vid for vid in _vulnerability_ids(found) if vid not in asked]
+        asked.update(fresh)
+        for start in range(0, len(fresh), _PAGE):
+            batch = fresh[start : start + _PAGE]
+            pending.append(asyncio.ensure_future(_remediation_batch(client, base_url, headers, batch, gate)))
+
+    try:
+        relations, rel_complete, err = await _stack_relations(client, base_url, headers, ids, on_chunk=remediate)
+        if err:
+            logger.info("CTEM cases: OpenCTI stack vulnerabilities unavailable: %s", err)
+            _failed(err)
+            return None
+        complete = complete and rel_complete
+        read_at = time.perf_counter()
+        # A chunk cut at the cap never reached *on_chunk*: its vulnerabilities are asked now.
+        remediate(relations)
+        remediations: list[dict[str, Any]] = []
+        fixes: list[dict[str, Any]] = []
+        for found_coa, found_fixes in await asyncio.gather(*pending):
+            remediations.extend(found_coa)
+            fixes.extend(found_fixes)
+    finally:
+        for task in pending:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
     built_at = time.perf_counter()
     # Pure CPU work over every relation (#2232): off the event loop, so the web worker keeps answering.
     issues = await asyncio.to_thread(opencti_issues, software, stack, relations, remediations, fixes)
@@ -992,7 +1017,12 @@ async def _read_opencti(
 
 
 async def _stack_relations(
-    client: httpx.AsyncClient, base_url: str, headers: dict[str, str], ids: list[str]
+    client: httpx.AsyncClient,
+    base_url: str,
+    headers: dict[str, str],
+    ids: list[str],
+    *,
+    on_chunk: Callable[[list[dict[str, Any]]], None] | None = None,
 ) -> tuple[list[dict[str, Any]], bool, str | None]:
     """The ``has`` relations of the stack Software *ids* to their vulnerabilities, at most
     :data:`OCTI_ISSUE_CAP`: ``(relations, complete, error)``.
@@ -1004,6 +1034,9 @@ async def _stack_relations(
     The ids are spread over the concurrency (:func:`_relation_chunks`): a stack that matches fewer
     Software than one chunk holds was one chunk whose pages followed one another (ctem.one, 46
     Software and 1,382 relations: three pages, 1.2 to 2.7 s); each smaller chunk now reads its own.
+
+    *on_chunk* is given the relations of each chunk read in full, as soon as it answers (#4152), so
+    the caller starts the reads that depend on them while the other chunks are still in flight.
     """
     gate = asyncio.Semaphore(_STACK_VULNS_CONCURRENCY)
 
@@ -1021,6 +1054,8 @@ async def _stack_relations(
                 info = conn.get("pageInfo") or {}
                 after = info.get("endCursor")
                 if not info.get("hasNextPage") or not after:
+                    if on_chunk is not None:
+                        on_chunk(found)
                     return found, True, None
         return found, False, None
 
@@ -1062,36 +1097,48 @@ async def _remediations_of(
     remediations: list[dict[str, Any]] = []
     fixes: list[dict[str, Any]] = []
     gate = asyncio.Semaphore(_REMEDIATION_CONCURRENCY)
-
-    async def one(ids: list[str]) -> list[tuple[Any, str | None]]:
-        batch = {"to": ids, "first": _PAGE * 2}
-        async with gate:
-            # The courses of action and the remediating Software of a batch are independent reads (#1986).
-            return list(
-                await asyncio.gather(
-                    _graphql(client, base_url, headers, _OCTI_REMEDIATIONS, batch),
-                    _graphql(client, base_url, headers, _OCTI_SOFTWARE_REMEDIATES, batch),
-                )
-            )
-
     # The batches are read at once too (#4152): one after another they were 1.5 to 2.1 s of a view
     # build on ctem.one (1,378 vulnerabilities, three batches). The answers keep the batch order.
     batches = [vuln_ids[start : start + _PAGE] for start in range(0, len(vuln_ids), _PAGE)]
-    for (data, err), (fix_data, fix_err) in await asyncio.gather(*(one(b) for b in batches)):
-        if err:  # no course of action is a known state: R2 still answers
-            logger.info("CTEM cases: OpenCTI courses of action unavailable: %s", err)
-        else:
-            remediations.extend(
-                (e or {}).get("node") or {}
-                for e in ((data or {}).get("stixCoreRelationships") or {}).get("edges") or []
-            )
-        if fix_err:  # no remediating Software is a known state: the fixed version stays unknown
-            logger.info("CTEM cases: OpenCTI remediating software unavailable: %s", fix_err)
-        else:
-            fixes.extend(
-                (e or {}).get("node") or {}
-                for e in ((fix_data or {}).get("stixCoreRelationships") or {}).get("edges") or []
-            )
+    for found_coa, found_fixes in await asyncio.gather(
+        *(_remediation_batch(client, base_url, headers, b, gate) for b in batches)
+    ):
+        remediations.extend(found_coa)
+        fixes.extend(found_fixes)
+    return remediations, fixes
+
+
+async def _remediation_batch(
+    client: httpx.AsyncClient,
+    base_url: str,
+    headers: dict[str, str],
+    ids: list[str],
+    gate: asyncio.Semaphore,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """The courses of action and the remediating Software of one batch of vulnerability *ids*, at most
+    :data:`_REMEDIATION_CONCURRENCY` batches in flight under *gate*; a failed read is a known empty state."""
+    batch = {"to": ids, "first": _PAGE * 2}
+    async with gate:
+        # The courses of action and the remediating Software of a batch are independent reads (#1986).
+        (data, err), (fix_data, fix_err) = await asyncio.gather(
+            _graphql(client, base_url, headers, _OCTI_REMEDIATIONS, batch),
+            _graphql(client, base_url, headers, _OCTI_SOFTWARE_REMEDIATES, batch),
+        )
+    remediations: list[dict[str, Any]] = []
+    fixes: list[dict[str, Any]] = []
+    if err:  # no course of action is a known state: R2 still answers
+        logger.info("CTEM cases: OpenCTI courses of action unavailable: %s", err)
+    else:
+        remediations.extend(
+            (e or {}).get("node") or {} for e in ((data or {}).get("stixCoreRelationships") or {}).get("edges") or []
+        )
+    if fix_err:  # no remediating Software is a known state: the fixed version stays unknown
+        logger.info("CTEM cases: OpenCTI remediating software unavailable: %s", fix_err)
+    else:
+        fixes.extend(
+            (e or {}).get("node") or {}
+            for e in ((fix_data or {}).get("stixCoreRelationships") or {}).get("edges") or []
+        )
     return remediations, fixes
 
 
@@ -1373,6 +1420,8 @@ async def read_open_issues(
                     "CTEM cases: creds error for %s as user %s: %s", provider, user_id, format_exception_message(exc)
                 )
                 creds[provider] = None
+            # Each product's credentials apart (#4152): the phase was 0.03 to 1.7 s on ctem.one.
+            lap(f"creds {provider}")
         octi = creds.get("opencti")
         aev = creds.get("openaev")
         # The two products are read at once (#1986), each in its own task: the read context
@@ -1391,7 +1440,7 @@ async def read_open_issues(
                 user_id, "openaev", lambda client: _read_openaev(client, aev_url, aev_headers, now)
             )
         await release_before_network(db)
-        lap("creds")
+        lap("release")
         answers = dict(zip(reads, await asyncio.gather(*reads.values()), strict=True))
         lap("reads")
         if "opencti" in answers:
