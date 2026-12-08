@@ -105,9 +105,6 @@ Contract = Literal["EE", "CE"]
 #: The width of the two name columns (``connected_by_name``, ``hub_organization_name``).
 _NAME_COLUMN_WIDTH = 255
 
-#: The code an Apollo-style GraphQL server gives a query it does not validate (a field it lacks).
-_GRAPHQL_VALIDATION_CODE = "GRAPHQL_VALIDATION_FAILED"
-
 #: Why a registration is not connected (``RegistrationView.not_connected_reason``).
 REASON_PLATFORM_ID_CHANGED = "platform_id_changed"
 REASON_CONNECTIVITY_LOST = "connectivity_lost"
@@ -198,9 +195,7 @@ async def check_registration(hub_url: str, platform_id: uuid.UUID, token: str, c
 
     *contract* is declared with it: the Hub records a move between ``CE`` and
     ``EE`` and keeps the contract of a trial as it is. In XTM One mode the
-    Hub is also asked for the name of the organization the platform is linked
-    to; a Hub whose schema does not validate that query (it lacks the field)
-    is asked again with the legacy one, which it answers as before, without a name.
+    Hub is also asked for the name of the organization the platform is linked to.
     """
     variables = {
         "input": {
@@ -211,17 +206,12 @@ async def check_registration(hub_url: str, platform_id: uuid.UUID, token: str, c
             "platformContract": contract,
         }
     }
-    action = "check the platform registration"
-    if settings.is_xtm_one:
-        data, err = await hub.xtm_hub_graphql(hub_url, REFRESH_MUTATION_WITH_ORGANIZATION, variables, action)
-        if not (hub.is_refusal(err) and _GRAPHQL_VALIDATION_CODE in (err or "")):
-            return _read_check(data, err)
-    data, err = await hub.xtm_hub_graphql(hub_url, REFRESH_MUTATION, variables, action)
-    return _read_check(data, err)
-
-
-def _read_check(data: dict | None, err: str | None) -> HubAnswer:
-    """The check result a Hub answer to the refresh mutation reads as."""
+    data, err = await hub.xtm_hub_graphql(
+        hub_url,
+        REFRESH_MUTATION_WITH_ORGANIZATION if settings.is_xtm_one else REFRESH_MUTATION,
+        variables,
+        "check the platform registration",
+    )
     if hub.is_transient_error(err):
         return HubAnswer("unreachable")
     if err:

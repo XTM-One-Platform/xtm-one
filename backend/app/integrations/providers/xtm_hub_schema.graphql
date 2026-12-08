@@ -1535,7 +1535,6 @@ input CanUnregisterPlatformInput {
 
 type RegistrationResponse {
   token: String!
-  organizationName: String
 }
 
 enum PlatformRegistrationStatus {
