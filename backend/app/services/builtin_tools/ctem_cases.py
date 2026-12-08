@@ -709,7 +709,19 @@ def _recorded_validation(case: Any, provider: str, ref: str) -> dict[str, Any] |
         if (entry.get("provider"), entry.get("ref")) == wanted:
             shown = {
                 k: entry.get(k)
-                for k in ("provider", "kind", "ref", "result", "reported_result", "conclusive", "evidence_type", "at")
+                for k in (
+                    "provider",
+                    "kind",
+                    "ref",
+                    "result",
+                    "reported_result",
+                    "conclusive",
+                    "evidence_type",
+                    "source_mode",
+                    "observed_at",
+                    "not_conclusive_reason",
+                    "at",
+                )
                 if entry.get(k) is not None
             }
             if entry.get("mitigation_only"):
@@ -1278,6 +1290,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         evidence_type: str = "",
         running_versions: list[Any] | None = None,
         scope: dict[str, Any] | None = None,
+        source_mode: str = "",
+        observed_at: str = "",
     ) -> str:
         from app.core.database import async_session
         from app.services import ctem_case_loop as case_loop
@@ -1331,6 +1345,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     evidence_type=(evidence_type or "").strip() or None,
                     running_versions=running_versions if isinstance(running_versions, list) else None,
                     **_validation_scope(scope),
+                    source_mode=(source_mode or "").strip() or None,
+                    observed_at=(observed_at or "").strip() or None,
                     actor=agent_id,
                     actor_kind="agent",
                     events=pending,
@@ -1348,6 +1364,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 newest = recorded or {}
                 if untested:
                     answer["not_tested"] = untested
+                if newest.get("not_conclusive_reason"):
+                    # A stale or undated passive exposure read (#4303): why it proves nothing.
+                    answer["not_conclusive"] = newest["not_conclusive_reason"]
                 kept_versions = newest.get("running_versions") or []
                 if kept_versions:
                     answer["running_versions_recorded"] = kept_versions
@@ -2516,9 +2535,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ToolDefinition(
             name="record_ctem_case_validation",
             description=(
-                "Write a validation or re-test result on a case. passed or not_exposed resolves it "
-                "(mitigation_only: mitigated, re-test on) unless conclusive is false; failed reopens; "
-                "pending records."
+                "Record a case validation or retest: passed or not_exposed resolves "
+                "(mitigation_only: mitigated) unless conclusive is false; failed reopens."
             ),
             input_schema={
                 "type": "object",
@@ -2542,15 +2560,13 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         "type": "string",
                         "enum": ["remediation", "validation", "exposure"],
                         "description": (
-                            "remediation: all endpoints at or above the fixed build; validation: a detection "
-                            "test, never resolves a patch; exposure: endpoints below it (failed, conclusive)."
+                            "remediation: all endpoints at or above the fixed build; validation: a test, "
+                            "never resolves a patch; exposure: endpoints below it (failed)."
                         ),
                     },
                     "conclusive": {
                         "type": "boolean",
-                        "description": (
-                            "Proves its claim: fixed version read (pass), exposure present (exposure)."
-                        ),
+                        "description": ("Proves its claim; stale passive reads never do."),
                     },
                     "run_order": {
                         "type": "array",
@@ -2566,6 +2582,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         "type": "object",
                         "description": "{kind: case_assets|default|sample|custom, assets, label}",
                     },
+                    "source_mode": {"type": "string", "enum": ["active", "passive"]},
+                    "observed_at": {"type": "string"},
                 },
                 "required": ["case_id", "provider", "ref", "result"],
             },

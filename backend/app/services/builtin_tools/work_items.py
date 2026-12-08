@@ -607,6 +607,7 @@ _BLOCKED_WHY_SCHEMA: dict[str, dict] = {
                 "carries": {"type": "string"},
                 "pattern": {"type": "string"},
                 "task": {"type": "string"},
+                "instance": {"type": "string"},
                 "release_on": {
                     "type": "string",
                     "enum": ["merged", "closed", "merged_or_closed", "deployed", "succeeded", "completed", "terminal"],

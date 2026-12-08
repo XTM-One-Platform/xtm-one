@@ -2089,6 +2089,13 @@ async def _run_autonomous_tick_inner() -> int:
                 from app.services.work_item_a2a_refs import release_ended_a2a_tasks
 
                 await release_ended_a2a_tasks()
+                # Deployments awaited on another instance's build (#4285).
+                from app.services.work_item_blocked_refs import poll_instance_deployments
+
+                await _within_housekeeping_budget(
+                    "instance deployment references",
+                    lambda deadline: poll_instance_deployments(deadline=deadline),
+                )
                 # The class of defect: every reference met, the item still blocked.
                 await release_satisfied_blocks()
                 # Items waiting on each other through items or gated pull requests (#606).

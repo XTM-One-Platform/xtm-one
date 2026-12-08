@@ -18,6 +18,8 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import logging
+import time
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -54,6 +56,8 @@ from app.services import ctem_version_match as version_match
 from app.services.ctem_verticals import normalize_vertical
 from app.services.organizations import get_primary
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter()
 
 CaseState = Literal[
@@ -87,6 +91,10 @@ class CaseValidation(BaseModel):
     #: #1500: remediation (a version inventory) or validation (a test); a patch or upgrade case resolves
     #: only on remediation evidence. #2118: exposure, a passive read confirming the case affected (failed only).
     evidence_type: Literal["remediation", "validation", "exposure"] | None = None
+    #: #4303: how the evidence was read (an active scan or a passive third-party lookup) and when the
+    #: source itself observed it; a stale or undated passive exposure read is stored not conclusive.
+    source_mode: Literal["active", "passive"] | None = None
+    observed_at: datetime | None = None
 
 
 class CaseUpdate(BaseModel):
@@ -352,6 +360,8 @@ async def list_ctem_cases(
         "signal_types": SIGNAL_TYPE_LABELS,
     }
     response.headers["Server-Timing"] = view_of.server_timing(phases)
+    # The same phases in the logs (#4152): the list p90 is read from them, never from a browser.
+    logger.info("CTEM cases: list page of %s: %s", user.id, view_of.server_timing(phases))
     return body
 
 
@@ -415,15 +425,31 @@ async def _list_read_own_session(filters: _ListFilters) -> _ListRead:
 
 
 async def _list_read(db: AsyncSession, filters: _ListFilters) -> _ListRead:
-    """Every case of the read the viewer sees, in list order."""
+    """Every case of the read the viewer sees, in list order.
+
+    The time of each phase is logged (#4152), so a slow list read names its slow phase: the
+    ``Server-Timing`` header reaches the browser only, never the logs the p90 is read from.
+    """
+    laps: dict[str, float] = {}
+    started = time.perf_counter()
+
+    def lap(name: str) -> None:
+        nonlocal started
+        now = time.perf_counter()
+        laps[name] = (now - started) * 1000
+        started = now
+
     async with view_of.timed("cases"):
         cases = await store.list_cases(
             db, organization_id=filters.organization_id, vertical=filters.vertical, include_demo=filters.include_demo
         )
+    lap("cases")
     view = await list_view(db, filters.user_id, filters.vertical)
+    lap("view")
     # A case deleted between the case read and the view read is gone, never hidden (#2113).
     async with view_of.timed("gone"):
         cases = await view_of.drop_gone(db, cases, view)
+    lap("gone")
     # The owner filter also keeps the cases a team the person belongs to owns (#2577).
     owner_groups: list[str] = []
     if filters.owner_user_id:
@@ -444,8 +470,17 @@ async def _list_read(db: AsyncSession, filters: _ListFilters) -> _ListRead:
             offset=0,
             owner_group_ids=owner_groups,
         )
+    lap("rows")
     with view_of.timed_sync("visibility"):
         visibility = view_of.list_visibility(cases, view)
+    lap("visibility")
+    logger.info(
+        "CTEM cases: list read of %s: %s (%d cases, %d rows)",
+        filters.user_id,
+        ", ".join(f"{name} {ms:.0f} ms" for name, ms in laps.items()),
+        len(cases),
+        len(rows),
+    )
     return _ListRead(view=view, rows=rows, counts=counts, visibility=visibility)
 
 
@@ -1339,6 +1374,8 @@ async def record_ctem_case_validation(
             note=body.note,
             run_order=body.run_order,
             evidence_type=body.evidence_type,
+            source_mode=body.source_mode,
+            observed_at=body.observed_at,
             actor=str(user.id),
             actor_kind="user",
             events=pending,

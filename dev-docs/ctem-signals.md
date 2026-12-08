@@ -197,6 +197,22 @@ the count and a sample): only the label and that flag change, a signal whose lab
 moved since it was read is left to its newer name, a second run renames nothing,
 nothing runs it at startup.
 
+OpenAEV finding labels (#4292). A live `finding_created` finding is read
+(`ctem_openaev_events._read_object`) as the first identity OpenAEV accepts: on a
+`platform_managed` row, whose JWT is minted per person and whose owner is often the
+seed account OpenAEV does not know, the run-as users of the integration's OpenAEV
+signal sources, then the active administrators, the owner last
+(`organization_pirs.ordered_identities`); the identity accepted is tried first next
+time, and a read no identity could make logs a warning naming the integration. A
+stored credential is the owner's, as before. The label is per type
+(`ctem_signal_listeners.finding_label`): a host, IP or port shows its value; a `text`
+finding its `finding_name` and the first host of the value (`discovered_hosts
+chat.example.com`); a credential its type alone. The signals recorded before with
+OpenAEV's line are read again by an administrator's one-off
+`POST /api/v1/ctem-signals/openaev/finding-labels` (`ctem_openaev_finding_relabel`):
+`dry_run` (default) counts them without reading OpenAEV; an apply reads one page,
+writes the live label and facts, decides each signal again and answers `next_cursor`.
+
 GitHub sends no webhook when it deletes a Dependabot alert (an advisory revision
 replaces alert N by alert M for the same GHSA), so a deleted alert's member would
 stay open. The daily background pass "dependabot deleted alerts"

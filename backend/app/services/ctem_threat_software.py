@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 import uuid
 from typing import Any
 
@@ -30,6 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.utils import format_exception_message
 from app.services.ctem_cve_software import (
     _OCTI_CVE_SOFTWARE,
+    _READ_DEADLINE,
     LOOKUP_FAILED,
     LOOKUP_NO_ACCESS,
     LOOKUP_NO_READER,
@@ -115,6 +117,15 @@ async def read_threat_software(
     return found[:MAX_SOFTWARE]
 
 
+def read_timeout() -> float | None:
+    """#4293: this module's :data:`LOOKUP_TIMEOUT_SECONDS` cut to the pass read deadline, ``None`` past it."""
+    deadline = _READ_DEADLINE.get()
+    if deadline is None:
+        return LOOKUP_TIMEOUT_SECONDS
+    left = deadline - time.monotonic()
+    return min(LOOKUP_TIMEOUT_SECONDS, left) if left > 0 else None
+
+
 async def threat_software(
     db: AsyncSession, reader: uuid.UUID | None, threat_id: str, *, release: bool = False
 ) -> tuple[tuple[str, ...], str]:
@@ -125,6 +136,10 @@ async def threat_software(
     """
     if reader is None:
         return (), LOOKUP_NO_READER
+    timeout = read_timeout()
+    if timeout is None:
+        logger.info("CTEM scope gate: OpenCTI threat lookup not read, the pass deadline has passed")
+        return (), LOOKUP_FAILED
     from app.integrations.providers.opencti.capabilities import attach_probe
     from app.services.ctem_metrics_collector import _user_creds
 
@@ -137,13 +152,13 @@ async def threat_software(
         return (), LOOKUP_NO_ACCESS
     base_url, headers = cred
     try:
-        async with httpx.AsyncClient(timeout=LOOKUP_TIMEOUT_SECONDS) as client:
+        async with httpx.AsyncClient(timeout=timeout) as client:
             found = await asyncio.wait_for(
                 read_threat_software(client, base_url, attach_probe(headers, base_url), threat_id),
-                timeout=LOOKUP_TIMEOUT_SECONDS,
+                timeout=timeout,
             )
     except TimeoutError:
-        logger.warning("CTEM scope gate: OpenCTI threat lookup timed out after %ss", LOOKUP_TIMEOUT_SECONDS)
+        logger.warning("CTEM scope gate: OpenCTI threat lookup timed out after %.1fs", timeout)
         found = None
     except Exception as exc:
         logger.warning("CTEM scope gate: OpenCTI threat lookup failed: %s", format_exception_message(exc))

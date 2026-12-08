@@ -101,7 +101,7 @@ async def stamp_finding_facts(event: str, payload: dict[str, Any], *, integratio
     """#3208: write a delivered finding's type, value and assets on the normalized event.
 
     OpenAEV's notification names the finding by id and a free-text message only, so the
-    finding is read once with the integration owner's credential and its facts are carried
+    finding is read once (:func:`_read_object`, #4292: as a person OpenAEV knows) and its facts are carried
     as the resync carries them (``ctem_signal_listeners.finding_meta``): the scope gate then
     resolves the signal on its host, IP and assets. Verified ``finding_created`` deliveries
     only; a delivery that already carries them is left as is. Never raises; ``True`` when written.
@@ -138,7 +138,7 @@ async def stamp_finding_facts(event: str, payload: dict[str, Any], *, integratio
     original = str(meta.get("message") or "").strip()
     if original:
         meta["openaev_message"] = original
-    meta["message"] = finding_label(finding.type, finding.value, finding.asset_labels)
+    meta["message"] = finding_label(finding.type, finding.value, finding.asset_labels, finding.name)
     return True
 
 
@@ -231,11 +231,71 @@ async def _read_assertion_flag(integration_id: str, scenario_id: str) -> bool | 
 #: told apart from ``None`` (unread: unreachable, 5xx, no credential), which fails open.
 GONE: Any = object()
 
+#: #4292: the identity OpenAEV last accepted for an integration's receiver reads, by integration id
+#: (process-local): tried first, so a read pays the refused identities once per process.
+_ACCEPTED_READER: dict[str, str | None] = {}
 
-async def owner_connection(integration_id: str) -> tuple[str, Any] | None:
-    """The base URL and request headers of an OpenAEV integration, with its owner's credential.
 
-    ``None`` when the integration is not an OpenAEV one or no credential is held.
+async def reader_ids(db: AsyncSession, integration: Any) -> list[str | None]:
+    """#4292: the identities a receiver read of *integration* tries, in order.
+
+    A stored credential (API key, OAuth) is the owner's, as before: ``[owner]``. A
+    ``platform_managed`` row mints a JWT per person, and its owner is often the seed account
+    (a company-managed row), which OpenAEV does not know (401 on every read). So the people
+    OpenAEV can know come first, the same order as the PIR read (``organization_pirs``):
+    the run-as users of the integration's OpenAEV signal sources, then the active
+    administrators, the owner last; the seed account and inactive users are left out. The
+    identity OpenAEV last accepted is tried first.
+    """
+    owner = str(integration.user_id) if integration.user_id else None
+    if getattr(integration, "auth_type", None) != "platform_managed":
+        return [owner]
+    from app.models.ctem_signal_source import CtemSignalSource
+    from app.models.user import User
+    from app.services.organization_pirs import ordered_identities
+
+    async def user(user_id: Any) -> Any:
+        return await db.get(User, user_id) if user_id else None
+
+    sources = (
+        (
+            await db.execute(
+                select(CtemSignalSource.run_as_user_id)
+                .where(
+                    CtemSignalSource.provider == PROVIDER,
+                    CtemSignalSource.integration_id == integration.id,
+                    CtemSignalSource.run_as_user_id.is_not(None),
+                )
+                .order_by(CtemSignalSource.enabled.desc(), CtemSignalSource.created_at)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    admins = (
+        (
+            await db.execute(
+                select(User).where(User.role == "admin", User.is_active.is_(True)).order_by(User.created_at).limit(20)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    people = ordered_identities(
+        None, [await user(u) for u in dict.fromkeys(sources)], list(admins), await user(integration.user_id)
+    )
+    ids: list[str | None] = [str(p.id) for p in people]
+    accepted = _ACCEPTED_READER.get(str(integration.id))
+    if accepted in ids:
+        ids.remove(accepted)
+        ids.insert(0, accepted)
+    return ids
+
+
+async def reader_connection(integration_id: str, user_id: str | None) -> tuple[str, Any] | None:
+    """The base URL and request headers of an OpenAEV integration with *user_id*'s credential.
+
+    ``None`` when the integration is not an OpenAEV one or no credential resolves for them.
     """
     import uuid
 
@@ -248,32 +308,78 @@ async def owner_connection(integration_id: str) -> tuple[str, Any] | None:
         integration = await db.get(Integration, uuid.UUID(integration_id))
         if integration is None or integration.provider != PROVIDER:
             return None
-        owner = str(integration.user_id) if integration.user_id else None
-        token = await _get_token(db, integration_id, PROVIDER, user_id=owner, integ=integration)
+        token = await _get_token(db, integration_id, PROVIDER, user_id=user_id, integ=integration)
     if not token or "||" not in str(token):
         return None
     base_url, _, api_token = str(token).partition("||")
     return base_url.strip().rstrip("/"), _headers(api_token.strip())
 
 
-async def _read_object(integration_id: str, path: str) -> Any:
-    """One OpenAEV object read with the integration owner's credential.
+async def _readers(integration_id: str) -> tuple[str, list[str | None]] | None:
+    """The integration's name and :func:`reader_ids`; ``None`` when it is no OpenAEV integration."""
+    import uuid
 
-    ``GONE`` when OpenAEV answers not found, ``None`` when unread for any other reason.
+    from app.core.database import async_session
+    from app.models.integration import Integration
+
+    async with async_session() as db:
+        integration = await db.get(Integration, uuid.UUID(integration_id))
+        if integration is None or integration.provider != PROVIDER:
+            return None
+        return str(integration.name or integration_id), await reader_ids(db, integration)
+
+
+def refused(err: str | None) -> bool:
+    """#4292: whether *err* is OpenAEV refusing the identity (401 or 403), worded by ``format_http_error``."""
+    return bool(err) and (" authentication failed" in str(err) or " access denied" in str(err))
+
+
+#: #4292: the most identities one receiver read tries before it gives up.
+MAX_READERS = 5
+
+
+async def _read_object(integration_id: str, path: str) -> Any:
+    """One OpenAEV object read with the first identity OpenAEV accepts (:func:`reader_ids`).
+
+    ``GONE`` when OpenAEV answers not found, ``None`` when unread for any other reason; an
+    identity OpenAEV refuses (401, 403) hands the read to the next one. A read no identity
+    could make is logged with the integration and why (#4292: it was silent).
     """
     from app.integrations.http import is_not_found_error
     from app.integrations.providers.openaev._common import _api
 
-    connection = await owner_connection(integration_id)
-    if connection is None:
+    found = await _readers(integration_id)
+    if found is None:
         return None
-    base_url, headers = connection
-    resp, err = await _api(base_url, headers, "get", path, f"GET {path}")
-    if err and is_not_found_error(err):
-        return GONE
-    if err or resp is None:
-        return None
-    return resp.json()
+    name, ids = found
+    tried = refusals = 0
+    for user_id in ids[:MAX_READERS]:
+        connection = await reader_connection(integration_id, user_id)
+        if connection is None:
+            continue
+        tried += 1
+        base_url, headers = connection
+        resp, err = await _api(base_url, headers, "get", path, f"GET {path}")
+        if refused(err):
+            refusals += 1
+            continue
+        _ACCEPTED_READER[integration_id] = user_id
+        if err and is_not_found_error(err):
+            return GONE
+        if err or resp is None:
+            return None
+        return resp.json()
+    _ACCEPTED_READER.pop(integration_id, None)
+    logger.warning(
+        "OpenAEV integration %s (%s): %s not read, %s",
+        name,
+        integration_id,
+        path,
+        f"OpenAEV refused all {refusals} identities tried"
+        if tried
+        else f"no credential resolved for any of {len(ids[:MAX_READERS])} identities",
+    )
+    return None
 
 
 #: The events OpenAEV delivers again on every later update of the same object: its live
