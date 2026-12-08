@@ -292,6 +292,19 @@ async def test_the_real_run_resolves_two_not_relevant_and_raises_resolved(
     assert all(not m.open for c in seen for m in world.members[c.id])
 
 
+async def test_a_closed_case_and_its_released_signals_lose_the_old_count_4308(
+    world: SimpleNamespace, no_case_data: None
+) -> None:
+    case = _case(world, [0])
+    case.title = "Stale asset srv-01: not seen by its source for 20 days (threshold 14)"
+    out = await _run(world, _Db(), dry_run=False)
+    assert out["closed"] == 1 and case.state == "resolved"
+    (signal,) = world.signals.values()
+    assert signal.subject_label == "srv-01: not seen by its source"
+    assert case.title == "Stale asset srv-01: not seen by its source"
+    assert out["labels_refreshed"] == 2 and world.released == [signal.id]
+
+
 async def test_a_case_whose_second_member_holds_stays_open(world: SimpleNamespace) -> None:
     _case(world, [0, 30])
     out = await _run(world, _Db())

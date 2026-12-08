@@ -727,6 +727,9 @@ class CaseRescope(BaseModel):
     #: when the filter takes ``stale_asset`` and names no case; ``signal_cursor`` continues that walk.
     include_caseless_signals: bool = True
     signal_cursor: str | None = Field(default=None, max_length=64)
+    #: #4308: also relabel the signals an earlier re-scope withdrew or released with the old day count
+    #: and threshold (one-shot, follows ``dry_run``).
+    relabel_withdrawn: bool = False
 
 
 @router.post("/rescope")
@@ -762,6 +765,11 @@ async def rescope_ctem_cases(
             if body.include_caseless_signals and caseless.wanted(body.trigger_path, body.case_ids)
             else None
         )
+        relabelled = (
+            await caseless.relabel_withdrawn(db, organization_id=organization_id, dry_run=body.dry_run)
+            if body.relabel_withdrawn
+            else None
+        )
         result = await rescope.rescope(
             db,
             organization_id=organization_id,
@@ -783,6 +791,8 @@ async def rescope_ctem_cases(
         await case_loop.publish_pending(pending)
     if signals is not None:
         result["caseless_signals"] = signals
+    if relabelled is not None:
+        result["relabelled_withdrawn"] = relabelled
     return result
 
 
