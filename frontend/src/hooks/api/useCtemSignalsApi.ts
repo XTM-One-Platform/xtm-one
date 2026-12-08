@@ -10,7 +10,7 @@ import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClie
 import { api, notFoundIsOrdinary } from "@/lib/api";
 import { ctemCasesPollInterval, ctemCasesRetry } from "./useCtemCasesApi";
 
-export const CTEM_SIGNAL_STATES = ["new", "confirmed", "to_validate", "discarded", "watchlist", "case_opened"] as const;
+const CTEM_SIGNAL_STATES = ["new", "confirmed", "to_validate", "discarded", "watchlist", "case_opened"] as const;
 export type CtemSignalState = (typeof CTEM_SIGNAL_STATES)[number];
 type CtemLens = "inside" | "outside" | "world";
 
@@ -84,6 +84,8 @@ export interface CtemSignal {
   state: CtemSignalState;
   decision: CtemDecisionRecord | null;
   case_id: string | null;
+  /** #4241: on a list row, "open" or "closed" by the state of the signal's case, null for a signal in no case. */
+  case_state?: "open" | "closed" | null;
   recorded_via: string;
   /** #2726: on one unmatched signal read by id, the days after which an unseen one is deleted (0: kept). */
   unmatched_retention_days?: number;
@@ -91,12 +93,24 @@ export interface CtemSignal {
 
 /**
  * The count key of a signal stored `case_opened` whose case is closed (#4241): the server counts it
- * apart, so `case_opened` is the live work of open cases only. Never a state a signal is filtered on.
+ * apart, so `case_opened` is the live work of open cases only. The list filters on it too (`state=case_closed`).
  */
 const CTEM_CASE_CLOSED_COUNT = "case_closed";
 
+/**
+ * What the Signals list filters and counts on (#4241, UX r1 B1 on #4262): the stored states, and
+ * `case_closed` for the signals of a closed case, so every count on screen opens its own rows.
+ */
+export type CtemSignalFilterState = CtemSignalState | typeof CTEM_CASE_CLOSED_COUNT;
+export const CTEM_SIGNAL_FILTER_STATES: readonly CtemSignalFilterState[] = [...CTEM_SIGNAL_STATES, CTEM_CASE_CLOSED_COUNT];
+
 /** The counts by state a signal read answers, with the closed-case signals apart (#4241). */
-export type CtemSignalStateCounts = Partial<Record<CtemSignalState | typeof CTEM_CASE_CLOSED_COUNT, number>>;
+export type CtemSignalStateCounts = Partial<Record<CtemSignalFilterState, number>>;
+
+/** The state a signal reads as: `case_closed` for a `case_opened` signal whose case is closed (#4241). */
+export function signalShownState(signal: Pick<CtemSignal, "state" | "case_state">): CtemSignalFilterState {
+  return signal.state === "case_opened" && signal.case_state === "closed" ? CTEM_CASE_CLOSED_COUNT : signal.state;
+}
 
 /** Every signal the counts hold, the signals of closed cases included (#4241). */
 export function signalCountsTotal(counts: CtemSignalStateCounts): number {
@@ -192,7 +206,7 @@ export interface CtemSignalPage extends CtemSignalList {
 
 /** What the Signals page asks the server for one page (#3158): its state, filters, search, sort and page. */
 export interface CtemSignalPageQuery {
-  state: CtemSignalState | null;
+  state: CtemSignalFilterState | null;
   triggerPaths: string[];
   sources: string[];
   q: string;

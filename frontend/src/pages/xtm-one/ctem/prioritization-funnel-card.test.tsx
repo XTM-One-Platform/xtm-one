@@ -361,7 +361,7 @@ describe("the gate counts", () => {
     signalsRead.value = { data: { total: 3, counts: { to_validate: 1, watchlist: 1, confirmed: 1 }, signals: [] } };
     draw(<PrioritizationFunnelWithCases funnel={SAMPLE_FUNNEL} openctiUrl="https://cti.example" />);
     expect(screen.getByTestId("ctem-funnel-gate-counts").textContent).toBe(
-      "Signals: 3 in, 2 confirmed, 1 in scope, 0 opened a case, 1 on the watchlist Show the watchlist",
+      "Signals: 3 in, 2 confirmed, 1 in scope, 0 in an open case, 1 on the watchlist Show the watchlist",
     );
     signalsRead.value = { data: undefined };
   });
@@ -387,7 +387,7 @@ describe("the gate counts", () => {
     draw(<PrioritizationFunnelWithCases funnel={SAMPLE_FUNNEL} openctiUrl="https://cti.example" />);
     const line = screen.getByTestId("ctem-funnel-gate-counts").textContent ?? "";
     expect(line.startsWith("Signals: ")).toBe(true);
-    expect(line).toContain("1 opened a case");
+    expect(line).toContain("1 in an open case");
     expect(line).not.toMatch(/\d+ cases?\b/);
     signalsRead.value = { data: undefined };
   });

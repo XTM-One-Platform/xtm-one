@@ -38,9 +38,10 @@ import { TruncatedText } from "@/components/ui/truncated-text";
 import { useAuth } from "@/hooks/useAuth";
 import { useCompactToolbar } from "@/hooks/useCompactToolbar";
 import {
-  CTEM_SIGNAL_STATES,
+  CTEM_SIGNAL_FILTER_STATES,
   readEverySignal,
   signalCountsTotal,
+  signalShownState,
   useAddCtemSignalsToInventory,
   useCtemSignalPage,
   useTriageCtemSignals,
@@ -48,7 +49,7 @@ import {
   type CtemSignalTriageAction,
   useCtemSignalPaths,
   type CtemSignal,
-  type CtemSignalState,
+  type CtemSignalFilterState,
 } from "@/hooks/api/useCtemSignalsApi";
 import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { readTableState, storedPageSize } from "@/lib/data-table-state";
@@ -64,7 +65,7 @@ import { SignalsSummaryStrip } from "./ctem/loop/SignalsSummaryStrip";
 import { connectedCount, PATH_ICON } from "./ctem/loop/signal-sources";
 import { readSignalsView, SIGNAL_SOURCES_PATH, SIGNALS_PARAMS, SIGNALS_PATH, SIGNALS_TABLE_URL_KEY, selectAllScope } from "./ctem/loop/signals-route";
 
-type StateFilter = CtemSignalState | "all";
+type StateFilter = CtemSignalFilterState | "all";
 
 /** The table's default page size and its per-user storage key: the server answers that many rows (#3158). */
 const PAGE_SIZE = 25;
@@ -171,7 +172,8 @@ function SignalsTab() {
   const facets = data?.facets;
   // The state tabs keep the counts of every signal (the table's own filters never narrow them).
   const counts = facets?.state;
-  // #4241: "All" holds the signals of closed cases too; the case_opened tab counts open cases only.
+  // #4241: "All" holds the signals of closed cases too; the case_opened tab counts open cases only and
+  // the case_closed tab the rest, so the tabs add up to All (UX r1 B1 on #4262).
   const all = counts ? signalCountsTotal(counts) : undefined;
   const signals = useMemo(() => data?.signals ?? [], [data]);
   const anyConnected = connectedCount(paths) > 0;
@@ -191,7 +193,8 @@ function SignalsTab() {
   const scopeKey = JSON.stringify(scope);
   // Under that scope the server's total is every signal "select all" reaches (the state and one path).
   const stateTotal = view.state && data && scope ? data.total : 0;
-  const matchingFilter = view.state && scope ? { state: view.state, ...scope } : null;
+  // A signal of a case (open or closed, #4241) is never triaged, so the case_closed view offers no "select all".
+  const matchingFilter = view.state && view.state !== "case_closed" && scope ? { state: view.state, ...scope } : null;
   useEffect(() => {
     setSelected([]);
     setAllMatching(false);
@@ -335,9 +338,9 @@ function SignalsTab() {
       key: "state",
       header: "State and why",
       width: COLUMN_WIDTH.state,
-      cell: (s) => <DecisionReason state={s.state} decision={s.decision} />,
-      sortValue: (s) => CTEM_SIGNAL_STATES.indexOf(s.state),
-      csv: (s) => `${s.state}: ${decisionSentence(s.decision, t_i18n, (iso) => iso.slice(0, 10))}`,
+      cell: (s) => <DecisionReason state={signalShownState(s)} decision={s.decision} />,
+      sortValue: (s) => CTEM_SIGNAL_FILTER_STATES.indexOf(signalShownState(s)),
+      csv: (s) => `${signalShownState(s)}: ${decisionSentence(s.decision, t_i18n, (iso) => iso.slice(0, 10))}`,
     },
     {
       key: "first_seen",
@@ -357,8 +360,13 @@ function SignalsTab() {
       hideBelow: "6xl",
       width: COLUMN_WIDTH.case,
       className: "whitespace-nowrap",
-      cell: (s) => <span className={s.case_id ? undefined : "text-default-secondary"}>{s.case_id ? t_i18n("Case opened") : t_i18n("None")}</span>,
-      sortValue: (s) => (s.case_id ? 1 : 0),
+      // #4241: a signal of a closed case reads "Case closed" (UX r1 B1 on #4262).
+      cell: (s) => (
+        <span className={s.case_id ? undefined : "text-default-secondary"}>
+          {s.case_id ? (s.case_state === "closed" ? t_i18n("Case closed") : t_i18n("Case opened")) : t_i18n("None")}
+        </span>
+      ),
+      sortValue: (s) => (s.case_id ? (s.case_state === "closed" ? 1 : 2) : 0),
       csv: (s) => s.case_id ?? "",
     },
   ];
@@ -392,7 +400,7 @@ function SignalsTab() {
         onChange={(next) => setParam(SIGNALS_PARAMS.state, next === "all" ? null : next)}
         options={[
           { key: "all", label: "All", count: all, countPending: all === undefined },
-          ...CTEM_SIGNAL_STATES.map((s) => ({
+          ...CTEM_SIGNAL_FILTER_STATES.map((s) => ({
             key: s as StateFilter,
             label: SIGNAL_STATE_LABEL[s],
             count: counts?.[s],

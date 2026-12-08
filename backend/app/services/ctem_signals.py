@@ -578,6 +578,9 @@ def _visible(statement: Any, *, organization_id: uuid.UUID, recorded_by: str | N
 #: its signals (a failed retest or a person reopens it, and they count as live work again), but the
 #: counts by state never read them as open work: they count under this key, apart from ``case_opened``.
 CASE_CLOSED_COUNT = "case_closed"
+#: The states a list or a count filters on: the stored states, and :data:`CASE_CLOSED_COUNT` for the
+#: ``case_opened`` signals of a closed case, so the count a tab shows opens its own rows (UX r1 B1 on #4262).
+SIGNAL_FILTER_STATES: tuple[str, ...] = (*SIGNAL_STATES, CASE_CLOSED_COUNT)
 #: The ``case_state`` values :func:`count_signals` groups by (#4241): ``None`` for a signal in no case.
 CASE_STATE_OPEN = "open"
 CASE_STATE_CLOSED = "closed"
@@ -612,6 +615,8 @@ def _state_condition(state: str) -> Any:
     """SQL: the signals a state filter keeps; ``case_opened`` keeps those of an open case only (#4241)."""
     if state == "case_opened":
         return and_(CtemSignal.state == "case_opened", _case_open_condition())
+    if state == CASE_CLOSED_COUNT:
+        return and_(CtemSignal.state == "case_opened", ~_case_open_condition())
     return CtemSignal.state == state
 
 
@@ -717,7 +722,7 @@ def _filtered(
 
 def _check_filters(state: str | None, trigger_paths: list[str], lens: str | None) -> None:
     for name, values, allowed in (
-        ("state", [state] if state is not None else [], SIGNAL_STATES),
+        ("state", [state] if state is not None else [], SIGNAL_FILTER_STATES),
         ("trigger_path", trigger_paths, TRIGGER_PATHS),
         ("lens", [lens] if lens is not None else [], LENSES),
     ):
@@ -786,7 +791,10 @@ async def list_signals(
         # on the page's ids alone: the JSON columns are parsed for the rows shown, never for the
         # rows an OFFSET skips (448 ms at offset 2,000 of 10,000 signals when they were).
         ids = page.with_only_columns(CtemSignal.id).scalar_subquery()
-        summary = [expression.label(name) for name, expression in _ROW_SUMMARY.items()]
+        # #4241 (UX r1 B1 on #4262): the row says whether its case is still open, so a closed case's
+        # signal reads "Case closed", never "Case opened".
+        columns = {**_ROW_SUMMARY, "case_state": _case_state_column()}
+        summary = [expression.label(name) for name, expression in columns.items()]
         statement = (
             select(CtemSignal, *summary)
             .options(defer(CtemSignal.decision), defer(CtemSignal.evidence))
@@ -794,7 +802,7 @@ async def list_signals(
             .order_by(*order)
         )
         found = (await db.execute(statement)).all()
-        shaped = [to_row_dict(record[0], dict(zip(_ROW_SUMMARY, record[1:], strict=True))) for record in found]
+        shaped = [to_row_dict(record[0], dict(zip(columns, record[1:], strict=True))) for record in found]
         return shaped, total, counts
     rows = (await db.execute(page)).scalars()
     return list(rows), total, counts
@@ -867,6 +875,8 @@ def to_row_dict(signal: CtemSignal, summary: dict[str, Any]) -> dict[str, Any]:
         "state": signal.state,
         "decision": _row_decision(summary),
         "case_id": str(signal.case_id) if signal.case_id else None,
+        # #4241: "open" or "closed" by the state of the signal's case, None for a signal in no case.
+        "case_state": summary.get("case_state"),
         "recorded_via": signal.recorded_via,
     }
 
@@ -996,7 +1006,7 @@ async def count_signals(
     unknown = [d for d in dimensions if d not in COUNT_DIMENSIONS]
     if unknown or not dimensions:
         raise SignalError(f"group_by takes one or more of: {', '.join(COUNT_DIMENSIONS)}")
-    for name, value, allowed in (("state", state, SIGNAL_STATES), ("trigger_path", trigger_path, TRIGGER_PATHS)):
+    for name, value, allowed in (("state", state, SIGNAL_FILTER_STATES), ("trigger_path", trigger_path, TRIGGER_PATHS)):
         if value is not None and value not in allowed:
             raise SignalError(f"{name} must be one of: {', '.join(allowed)}")
     columns = {

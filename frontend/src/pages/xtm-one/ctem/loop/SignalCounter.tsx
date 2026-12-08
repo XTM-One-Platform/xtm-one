@@ -12,15 +12,18 @@
  */
 import { Icon } from "@filigran/design-system";
 import { Tip } from "@/components/ui/tooltip";
-import type { CtemSignalState, CtemSignalStateCounts } from "@/hooks/api/useCtemSignalsApi";
+import type { CtemSignalFilterState, CtemSignalStateCounts } from "@/hooks/api/useCtemSignalsApi";
 import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { useFormatter } from "@/i18n";
 import { BUTTON_ROLE_FOCUS_RING } from "@/lib/button-role";
 import { cn } from "@/lib/utils";
 import { SIGNAL_STATE_LABEL } from "./DecisionReason";
 
-/** The states the counter names, in loop order; `confirmed` is the step between reconcile and the gate, counted under All. */
-const COUNTED_SIGNAL_STATES: readonly CtemSignalState[] = ["new", "to_validate", "watchlist", "discarded", "case_opened"];
+/**
+ * The states the counter names, in loop order; `confirmed` is the step between reconcile and the gate, counted under All.
+ * `case_closed` counts the signals of a closed case apart from the live work of `case_opened` (#4241, UX r1 B1 on #4262).
+ */
+const COUNTED_SIGNAL_STATES: readonly CtemSignalFilterState[] = ["new", "to_validate", "watchlist", "discarded", "case_opened", "case_closed"];
 
 export function SignalCounter({
   counts,
@@ -28,7 +31,7 @@ export function SignalCounter({
 }: {
   counts: CtemSignalStateCounts;
   /** `null` opens every signal. */
-  onOpen: (state: CtemSignalState | null) => void;
+  onOpen: (state: CtemSignalFilterState | null) => void;
 }) {
   const { t_i18n } = useFormatter();
   const { count: formatCount, exactCount } = useNumberFormat();
@@ -50,9 +53,12 @@ export function SignalCounter({
       {COUNTED_SIGNAL_STATES.map((state) => {
         const count = counts[state] ?? 0;
         const label = t_i18n(SIGNAL_STATE_LABEL[state]);
-        // "Case opened" counts the signals that opened a case, all time (#1621): a case the vulnerability
-        // readers built from your software is not a signal, so it is counted in Cases, never here.
-        const why = state === "case_opened" ? t_i18n("Signals that opened a case, all time. Cases built from vulnerabilities on your software are counted in Cases.") : null;
+        // "Case opened" counts the signals of an open case (#4241; those of a closed case count under "Case
+        // closed"); a case the vulnerability readers built from your software is not a signal (#1621).
+        const why =
+          state === "case_opened"
+            ? t_i18n("Signals of an open case. Signals of closed cases are counted under Case closed. Cases built from vulnerabilities on your software are counted in Cases.")
+            : null;
         const button = (
           <button
             key={state}

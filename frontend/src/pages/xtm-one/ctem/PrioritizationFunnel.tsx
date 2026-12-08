@@ -883,7 +883,8 @@ function SignalGateCounts() {
     <p className="content-compact text-default-secondary tabular-nums" data-testid="ctem-funnel-gate-counts">
       {/* UX r1 B1 on #875: the card already counts open cases; this line names its
           scope (signals) so its "opened a case" never reads as a second case total. */}
-      {t_i18n("Signals: {total} in, {confirmed} confirmed, {inScope} in scope, {cases} opened a case, {watchlist} on the watchlist", gate)}
+      {/* #4241 (UX r1 A1 on #4262): {cases} counts the signals of an open case only. */}
+      {t_i18n("Signals: {total} in, {confirmed} confirmed, {inScope} in scope, {cases} in an open case, {watchlist} on the watchlist", gate)}
       {/* #874 S2: the watchlist is a filter of the signals list (`/ctem/signals?state=watchlist`). */}
       {gate.watchlist > 0 && (
         <>

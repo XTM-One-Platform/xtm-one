@@ -37,6 +37,8 @@ router = APIRouter()
 TriggerPath = Literal[TRIGGER_PATHS]  # type: ignore[valid-type]
 Lens = Literal[LENSES]  # type: ignore[valid-type]
 SignalState = Literal[SIGNAL_STATES]  # type: ignore[valid-type]
+#: The states the list filters on: the stored ones and ``case_closed``, the signals of a closed case (#4241).
+SignalFilterState = Literal[signals.SIGNAL_FILTER_STATES]  # type: ignore[valid-type]
 SubjectKind = Literal[SUBJECT_KINDS]  # type: ignore[valid-type]
 
 
@@ -497,7 +499,7 @@ async def delete_ctem_webhook_source(
 
 @router.get("")
 async def list_ctem_signals(
-    state: SignalState | None = Query(default=None),
+    state: SignalFilterState | None = Query(default=None),
     trigger_path: list[TriggerPath] | None = Query(default=None),
     lens: Lens | None = Query(default=None),
     case_id: uuid.UUID | None = Query(default=None),
@@ -530,9 +532,10 @@ async def list_ctem_signals(
         raise HTTPException(status_code=422, detail="source_provider takes at most 40 characters")
     primary = await get_primary(db)
     if primary is None:
-        empty: dict[str, Any] = {"total": 0, "counts": {s: 0 for s in SIGNAL_STATES}, "signals": []}
+        zeros = {s: 0 for s in signals.SIGNAL_FILTER_STATES}
+        empty: dict[str, Any] = {"total": 0, "counts": zeros, "signals": []}
         if facets:
-            empty["facets"] = {"trigger_path": {}, "source": {}, "state": {s: 0 for s in SIGNAL_STATES}}
+            empty["facets"] = {"trigger_path": {}, "source": {}, "state": dict(zeros)}
         return empty
     reader = await _reader(db, user)
     since = since if since is None or since.tzinfo else since.replace(tzinfo=UTC)

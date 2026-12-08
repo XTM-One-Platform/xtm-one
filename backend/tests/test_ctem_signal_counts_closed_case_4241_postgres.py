@@ -101,6 +101,12 @@ async def test_a_closed_case_signal_counts_apart_and_again_once_the_case_reopens
         _all, by_case = await signals.count_signals(
             session, organization_id=org, recorded_by=None, group_by=["case_state"]
         )
+        # UX r1 B1 on #4262: the case_closed count opens its own rows, and a row says its case's state.
+        closed_rows, n_closed, _ = await signals.list_signals(
+            session, organization_id=org, recorded_by=None, state=signals.CASE_CLOSED_COUNT
+        )
+        compact, _n, _c = await signals.list_signals(session, organization_id=org, recorded_by=None, compact=True)
+        row_case_state = {r["case_id"]: r["case_state"] for r in compact}
 
         # A person reopens the resolved case: its signal is live work again.
         closed.state = "remediating"
@@ -122,6 +128,8 @@ async def test_a_closed_case_signal_counts_apart_and_again_once_the_case_reopens
         "watchlist": 1,
     }
     assert n_open == 1
+    assert n_closed == 1 and [r.case_id for r in closed_rows] == [closed.id]
+    assert row_case_state == {str(closed.id): "closed", str(opened.id): "open", None: None}
     assert {r["case_state"]: r["count"] for r in by_case} == {"open": 1, "closed": 1, None: 1}
     assert (reopened["case_opened"], reopened[signals.CASE_CLOSED_COUNT]) == (2, 0)
     assert n_after == 2

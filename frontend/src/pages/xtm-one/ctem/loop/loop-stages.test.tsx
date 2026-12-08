@@ -66,7 +66,7 @@ describe("SignalCounter", () => {
     const onOpen = vi.fn();
     renderWithProviders(<SignalCounter counts={{ new: 2, to_validate: 1, watchlist: 0, discarded: 3, case_opened: 0, confirmed: 1 }} onOpen={onOpen} />);
     const counter = screen.getByTestId("ctem-signal-counter");
-    expect(counter.querySelectorAll("[data-state]")).toHaveLength(5);
+    expect(counter.querySelectorAll("[data-state]")).toHaveLength(6);
     expect(counter.querySelector('[data-state="watchlist"]')?.textContent).toContain("0");
     fireEvent.click(counter.querySelector('[data-state="to_validate"]') as Element);
     expect(onOpen).toHaveBeenCalledWith("to_validate");
@@ -74,6 +74,18 @@ describe("SignalCounter", () => {
     expect(onOpen).toHaveBeenLastCalledWith(null);
     // All counts every state, confirmed included.
     expect(screen.getByRole("button", { name: "Open all signals" }).textContent).toContain("7");
+  });
+
+  it("counts the signals of a closed case apart, so the states add up to All (#4241, UX r1 B1 on #4262)", () => {
+    const onOpen = vi.fn();
+    renderWithProviders(<SignalCounter counts={{ new: 1, watchlist: 2, case_opened: 5, case_closed: 4 }} onOpen={onOpen} />);
+    const counter = screen.getByTestId("ctem-signal-counter");
+    const closed = counter.querySelector('[data-state="case_closed"]') as Element;
+    expect(closed.textContent).toContain("4");
+    expect(closed.textContent).toContain("Case closed");
+    expect(screen.getByRole("button", { name: "Open all signals" }).textContent).toContain("12");
+    fireEvent.click(closed);
+    expect(onOpen).toHaveBeenCalledWith("case_closed");
   });
 });
 

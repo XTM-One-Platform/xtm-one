@@ -35,7 +35,7 @@ import { Spinner } from "@filigran/design-system";
 import { Card, CardContent } from "@/components/ui/card";
 import { Tip } from "@/components/ui/tooltip";
 import { useCtemStageAssessments } from "@/hooks/api/useCtemMetricsApi";
-import type { CtemSignalState, CtemSignalStateCounts } from "@/hooks/api/useCtemSignalsApi";
+import type { CtemSignalFilterState, CtemSignalStateCounts } from "@/hooks/api/useCtemSignalsApi";
 import type { AiLockReason } from "@/hooks/useAiLockReason";
 import { useFormatter } from "@/i18n";
 import { BUTTON_ROLE_FOCUS_RING } from "@/lib/button-role";
@@ -106,7 +106,7 @@ export interface LifecycleBandProps {
    */
   signals?: {
     counts: CtemSignalStateCounts;
-    onOpen: (state: CtemSignalState | null) => void;
+    onOpen: (state: CtemSignalFilterState | null) => void;
   } | null;
   /**
    * The open cases of each stage and those waiting for a decision (`GET /ctem-cases/overview`, #1621),
