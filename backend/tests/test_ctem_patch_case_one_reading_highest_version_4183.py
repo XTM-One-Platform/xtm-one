@@ -5,9 +5,12 @@
 Intune reports Microsoft Edge twice on one laptop in one sync: the Store package registration
 (``Microsoft.MicrosoftEdge.Stable``, folded into ``Microsoft Edge`` since #4149) at 152 and the
 Win32 install at 158. Both rows carry the same ``last_seen``. The laptop runs 158: it is fixed,
-counted in ``assets_multi_version``, its 152 row kept visible in ``also_reported``. Readings of
-different dates keep the rule of #3885 / #3895 (newest wins, worst status among undated or mixed
-rows), and ``Microsoft Edge WebView2 Runtime`` never counts for a Microsoft Edge case.
+counted in ``assets_multi_version``, its 152 row kept visible in ``also_reported``. Only a Store
+registration (``raw_product`` a package identity) beside ONE install is decided that way: two
+installs of one sync (a side-by-side older install) keep the worst status (review of #4189).
+Readings of different dates keep the rule of #3885 / #3895 (newest wins, worst status among
+undated or mixed rows), and ``Microsoft Edge WebView2 Runtime`` never counts for a Microsoft
+Edge case.
 """
 
 from __future__ import annotations
@@ -26,10 +29,16 @@ from app.services.software_names import normalize_software
 SYNC = datetime(2026, 12, 8, 5, 22, 5, tzinfo=UTC)
 OLD = datetime(2026, 12, 1, tzinfo=UTC)
 FIX = "158.0.4370.50"
+STORE = "Microsoft.MicrosoftEdge.Stable"
 
 
 def _row(
-    asset: str, version: str, seen: datetime | None, product: str = "Edge", source: str = "intune"
+    asset: str,
+    version: str,
+    seen: datetime | None,
+    product: str = "Edge",
+    source: str = "intune",
+    raw_product: str = "",
 ) -> dict[str, Any]:
     return {
         "name": asset,
@@ -41,7 +50,12 @@ def _row(
         "sources": [source],
         "platform": "windows",
         "last_seen": seen,
+        "raw_product": raw_product,
     }
+
+
+def _store(asset: str, version: str, seen: datetime | None) -> dict[str, Any]:
+    return _row(asset, version, seen, raw_product=STORE)
 
 
 class _Db:
@@ -69,7 +83,9 @@ async def _running(monkeypatch: pytest.MonkeyPatch, found: list[dict[str, Any]])
 
 @pytest.mark.asyncio
 async def test_a_store_row_beside_the_install_in_one_reading_reads_fixed(monkeypatch: pytest.MonkeyPatch) -> None:
-    answer = await _running(monkeypatch, [_row("laptop", "152.0.4191.53", SYNC), _row("laptop", "158.0.4370.61", SYNC)])
+    answer = await _running(
+        monkeypatch, [_store("laptop", "152.0.4191.53", SYNC), _row("laptop", "158.0.4370.61", SYNC)]
+    )
     device = answer["devices"]["id-laptop"]
     assert device["status"] == "fixed"
     assert device["also_reported"] == ["152.0.4191.53"]
@@ -82,7 +98,7 @@ async def test_a_store_row_beside_the_install_in_one_reading_reads_fixed(monkeyp
 
 @pytest.mark.asyncio
 async def test_the_store_row_alone_reads_below_the_fix(monkeypatch: pytest.MonkeyPatch) -> None:
-    answer = await _running(monkeypatch, [_row("laptop", "152.0.4191.53", SYNC)])
+    answer = await _running(monkeypatch, [_store("laptop", "152.0.4191.53", SYNC)])
     assert answer["devices"]["id-laptop"]["status"] == "below_fixed"
     assert "also_reported" not in answer["devices"]["id-laptop"]
     assert not versions.all_on_fixed(answer)
@@ -96,11 +112,35 @@ async def test_readings_of_two_dates_keep_the_newest(monkeypatch: pytest.MonkeyP
     assert answer["devices"]["id-laptop"]["status"] == "fixed"
 
 
+@pytest.mark.asyncio
+async def test_a_side_by_side_older_install_in_one_reading_keeps_the_worst_status(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Two installs (no package identity) of one sync: the older one is still on disk and exposed.
+    answer = await _running(monkeypatch, [_row("laptop", "152.0.4191.53", SYNC), _row("laptop", "158.0.4370.61", SYNC)])
+    device = answer["devices"]["id-laptop"]
+    assert device["status"] == "below_fixed"
+    assert "also_reported" not in device
+    assert not answer.get("assets_status_from_highest_version")
+    assert not versions.all_on_fixed(answer)
+
+
+def test_one_reading_needs_one_install_holding_the_highest_version() -> None:
+    edge = "Microsoft Edge"
+    assert versions.one_reading_assets([_store("l", "152.0.1", SYNC), _row("l", "158.0.1", SYNC)], edge) == ["id-l"]
+    # A registration above the install, two installs beside a registration, registrations alone.
+    assert versions.one_reading_assets([_store("l", "158.0.1", SYNC), _row("l", "152.0.1", SYNC)], edge) == []
+    two = [_store("l", "150.0.1", SYNC), _row("l", "152.0.1", SYNC), _row("l", "158.0.1", SYNC)]
+    assert versions.one_reading_assets(two, edge) == []
+    assert versions.one_reading_assets([_store("l", "152.0.1", SYNC), _store("l", "158.0.1", SYNC)], edge) == []
+    assert versions.one_reading_assets([_store("l", "152.0.1", SYNC), _row("l", "unknown", SYNC)], edge) == []
+
+
 def test_rows_of_different_readings_keep_the_worst_status() -> None:
     # The grouped read (no newest-reading cut): an undated row beside a dated one, or two dates.
-    rows = [_row("laptop", "152.0.4191.53", None), _row("laptop", "158.0.4370.61", SYNC)]
+    rows = [_store("laptop", "152.0.4191.53", None), _row("laptop", "158.0.4370.61", SYNC)]
     assert versions.one_reading_assets(rows, "Microsoft Edge") == []
-    mixed = [_row("laptop", "152.0.4191.53", OLD), _row("laptop", "158.0.4370.61", SYNC)]
+    mixed = [_store("laptop", "152.0.4191.53", OLD), _row("laptop", "158.0.4370.61", SYNC)]
     assert versions.one_reading_assets(mixed, "Microsoft Edge") == []
     answer = versions.running_versions(
         versions.reading_rows(mixed), product_label="Microsoft Edge", fixed_version=FIX, with_devices=True
@@ -119,10 +159,17 @@ def test_the_highest_version_decides_only_among_parsed_versions() -> None:
 
 
 def test_the_case_assets_read_the_same_rule() -> None:
-    rows = [_row("laptop", "152.0.4191.53", SYNC), _row("laptop", "158.0.4370.61", SYNC), _row("old", "150.0.1", SYNC)]
+    rows = [
+        _store("laptop", "152.0.4191.53", SYNC),
+        _row("laptop", "158.0.4370.61", SYNC),
+        _row("side", "152.0.4191.53", SYNC),
+        _row("side", "158.0.4370.61", SYNC),
+        _row("old", "150.0.1", SYNC),
+    ]
     states = versions.patch_product_states("Microsoft Edge", FIX, rows)
     assert states["laptop"]["seen"]["status"] == "fixed"
     assert states["laptop"]["seen"]["also_reported"] == ["152.0.4191.53"]
+    assert states["side"]["seen"]["status"] == "below_fixed"
     assert states["old"]["seen"]["status"] == "below_fixed"
 
 

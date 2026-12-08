@@ -67,6 +67,14 @@ FIX_NOT_KNOWN_FOR_LINE = "fix not known for this release line"
 #: Said on every answer: an asset running several versions is counted in each of their rows.
 VERSION_ROWS_NOTE = "version rows may sum above asset_count: an asset running several versions is counted in each row"
 _RANK = {"below_fixed": 0, "not_comparable": 1, "fixed": 2}
+#: A package identity name: dotted segments, no space (``Microsoft.MicrosoftEdge.Stable``), the
+#: ``raw_product`` of a Store package registration (:mod:`app.services.software_names`, #4148).
+PACKAGE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*(?:\.[A-Za-z0-9][A-Za-z0-9-]*)+$")
+
+
+def is_package_identity(value: Any) -> bool:
+    """Whether *value* is a package identity name, as a Store package registration reports its product."""
+    return bool(PACKAGE_ID.match(str(value or "").strip()))
 
 
 def asset_verdict(
@@ -1613,20 +1621,40 @@ def newest_readings(rows: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
 
 
 def one_reading_assets(rows: Iterable[Mapping[str, Any]], product_label: str | None) -> list[str]:
-    """The asset ids whose rows of the case's product are ONE reading (pure, #4183).
+    """The asset ids whose rows of the case's product are ONE reading of one install (pure, #4183).
 
     *rows* are already cut to each asset's newest reading (:func:`newest_readings`). An asset counts
-    when every row of the product on it is dated and carries the same ``last_seen``: one sync reported
-    the product at several versions (a Store package registration beside the Win32 install), and the
-    highest is the one that runs. Rows of different dates, or an undated row, are readings of
-    different sources: the worst status still wins there (#3885, #3895).
+    when every row of the product on it is dated with the same ``last_seen`` (one sync), exactly one
+    row is an install and every other row is a Store package registration (``raw_product`` a package
+    identity such as ``Microsoft.MicrosoftEdge.Stable``), and the install holds the highest parsed
+    version: the registration lags the install that runs. Two installs of one sync (a side-by-side
+    install of an older version), rows of different dates, an undated row, or a registration above
+    the install keep the worst status (#3885, #3895): an older install still present is exposure.
     """
-    dates: dict[str, set[str | None]] = {}
+    grouped: dict[str, list[Mapping[str, Any]]] = {}
     for row in rows:
         asset = str(row.get("asset_id") or "")
         if asset and matches_case(product_label, row.get("vendor"), row.get("product")):
-            dates.setdefault(asset, set()).add(_seen_at(row.get("last_seen")))
-    return sorted(a for a, seen in dates.items() if len(seen) == 1 and None not in seen)
+            grouped.setdefault(asset, []).append(row)
+    return sorted(a for a, found in grouped.items() if _one_install_with_registrations(found))
+
+
+def _one_install_with_registrations(found: list[Mapping[str, Any]]) -> bool:
+    """Whether *found* (one asset's rows of one product) is one dated sync of ONE install and its Store registrations."""
+    dates = {_seen_at(r.get("last_seen")) for r in found}
+    if len(found) < 2 or len(dates) != 1 or None in dates:
+        return False
+    installs = [r for r in found if not is_package_identity(r.get("raw_product"))]
+    if len(installs) != 1:
+        return False
+    top = fixed_versions.parse_version(str(installs[0].get("version") or ""))
+    if top is None:
+        return False
+    for row in found:
+        key = fixed_versions.parse_version(str(row.get("version") or ""))
+        if key is not None and key > top:
+            return False
+    return True
 
 
 def reading_provenance(rows: Iterable[Mapping[str, Any]]) -> dict[str, Any] | None:
@@ -2036,6 +2064,7 @@ async def _read_asset_rows(
         soft.sources.label("sources"),
         asset.fields["os_family"]["value"].astext.label("platform"),
         soft.last_seen_at.label("last_seen"),
+        soft.raw_product.label("raw_product"),
     )
     where = (
         soft.organization_id == organization_id,
@@ -2072,8 +2101,9 @@ async def _read_asset_rows(
             "sources": sources,
             "platform": _platform(platform),
             "last_seen": last_seen,
+            "raw_product": raw_product,
         }
-        for name, display, asset_id, vendor, product, version, sources, platform, last_seen in result.all()
+        for name, display, asset_id, vendor, product, version, sources, platform, last_seen, raw_product in result.all()
     ]
 
 

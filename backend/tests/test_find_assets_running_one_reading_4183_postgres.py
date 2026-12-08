@@ -33,13 +33,17 @@ pytestmark = pytest.mark.integration
 SYNC = datetime(2026, 12, 8, 5, 22, 5, tzinfo=UTC)
 OLD = datetime(2026, 12, 1, tzinfo=UTC)
 
-#: (asset, version, last_seen) installs of Microsoft Edge.
+STORE = "Microsoft.MicrosoftEdge.Stable"
+#: (asset, version, last_seen, raw_product) rows of Microsoft Edge: a Store registration carries
+#: its package identity, an install its display name.
 _INSTALLS = [
-    ("both", "152.0.4191.53", SYNC),
-    ("both", "158.0.4370.61", SYNC),
-    ("store-only", "152.0.4191.53", SYNC),
-    ("two-dates", "152.0.4191.53", SYNC),
-    ("two-dates", "158.0.4370.61", OLD),
+    ("both", "152.0.4191.53", SYNC, STORE),
+    ("both", "158.0.4370.61", SYNC, "Microsoft Edge"),
+    ("store-only", "152.0.4191.53", SYNC, STORE),
+    ("two-dates", "152.0.4191.53", SYNC, STORE),
+    ("two-dates", "158.0.4370.61", OLD, "Microsoft Edge"),
+    ("side-by-side", "152.0.4191.53", SYNC, "Microsoft Edge"),
+    ("side-by-side", "158.0.4370.61", SYNC, "Microsoft Edge"),
 ]
 
 
@@ -71,7 +75,7 @@ async def test_a_bound_reads_the_highest_version_of_one_reading() -> None:
                 }
             ],
         )
-        version_ids = {v: uuid.uuid4() for v in {v for _a, v, _s in _INSTALLS}}
+        version_ids = {v: uuid.uuid4() for v in {v for _a, v, _s, _r in _INSTALLS}}
         await session.execute(
             insert(OrganizationSoftwareVersion),
             [
@@ -80,7 +84,7 @@ async def test_a_bound_reads_the_highest_version_of_one_reading() -> None:
             ],
         )
         assets: dict[str, uuid.UUID] = {}
-        for name in dict.fromkeys(a for a, _v, _s in _INSTALLS):
+        for name in dict.fromkeys(a for a, _v, _s, _r in _INSTALLS):
             assets[name] = uuid.uuid4()
             session.add(
                 OrganizationAsset(
@@ -101,13 +105,15 @@ async def test_a_bound_reads_the_highest_version_of_one_reading() -> None:
                     "version": version,
                     "software_version_id": version_ids[version],
                     "last_seen_at": seen,
+                    "raw_product": raw,
                 }
-                for name, version, seen in _INSTALLS
+                for name, version, seen, raw in _INSTALLS
             ],
         )
         await session.commit()
         found = await q.find_assets_running(session, org.id, product="Microsoft Edge", max_version="158.0.4370.50")
-        assert {item["asset_name"] for item in found["items"]} == {"store-only", "two-dates"}
-        assert found["total"] == 2
+        # The side-by-side 152 install is still exposed: only the Store registration is set aside.
+        assert {item["asset_name"] for item in found["items"]} == {"store-only", "two-dates", "side-by-side"}
+        assert found["total"] == 3
         every = await q.find_assets_running(session, org.id, product="Microsoft Edge")
-        assert every["total"] == 3
+        assert every["total"] == 4

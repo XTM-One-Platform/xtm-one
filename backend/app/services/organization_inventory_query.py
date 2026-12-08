@@ -50,7 +50,7 @@ from app.models.organization_asset_record import (
 )
 from app.services import organization_asset_store as store
 from app.services import organization_software_store as software_store
-from app.services.ctem_case_versions import keys_match, publisher_key
+from app.services.ctem_case_versions import PACKAGE_ID, keys_match, publisher_key
 from app.services.ctem_fixed_version import compare_versions
 
 #: Rows one page answers by default and at most.
@@ -668,20 +668,23 @@ async def find_assets_running(
     inst = OrganizationAssetSoftware
     base = [inst.organization_id == organization_id, inst.software_version_id.in_(list(reach))]
     if above:
-        # #4183: one reading (one sync, the same last_seen) that also reports the product above the
-        # bound runs that higher version (a Store package registration beside the Win32 install):
-        # the asset is not below the bound, as a case's running versions read it.
+        # #4183: a Store package registration (raw_product a package identity) below the bound is
+        # not counted when the same sync (the same last_seen) reports an install of the product
+        # above the bound on the asset: the registration lags the install that runs. An install
+        # below the bound always counts, a side-by-side older install included (review of #4189).
         tied = OrganizationAssetSoftware.__table__.alias("tied")
-        base.append(
-            ~select(tied.c.id)
+        install_above = (
+            select(tied.c.id)
             .where(
                 tied.c.organization_id == organization_id,
                 tied.c.asset_id == inst.asset_id,
                 tied.c.last_seen_at == inst.last_seen_at,
                 tied.c.software_version_id.in_(above),
+                ~tied.c.raw_product.regexp_match(PACKAGE_ID.pattern),
             )
             .exists()
         )
+        base.append(~(inst.raw_product.regexp_match(PACKAGE_ID.pattern) & install_above))
     wanted = _filters(**filters)
     if wanted:
         matching = select(OrganizationAsset.id).where(*store._asset_where(organization_id, filters=wanted))
