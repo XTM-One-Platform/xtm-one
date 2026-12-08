@@ -241,7 +241,9 @@ async def close_declared_drift_cases(
         reason = f"{DECLARED_SINCE}: {reason}"[:300]
         if await retire._gate_holds(db, case):
             # A gate that waits for a person is never bypassed: the close is proposed, the person decides.
-            if await retire._propose_close(db, case, reason=reason, evidence=DECLARED_SINCE, now=now):
+            if await retire.propose_close(
+                db, case, reason=reason, evidence=DECLARED_SINCE, resolution=RESOLUTION, now=now
+            ):
                 logger.info("CTEM case %s: close proposed to its gate (%s)", case.id, reason)
             continue
         for member, (record, host) in zip(members, found, strict=True):

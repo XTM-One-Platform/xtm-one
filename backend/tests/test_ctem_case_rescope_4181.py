@@ -202,6 +202,9 @@ def world(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     async def _answer(*_a: Any, **_k: Any) -> int:
         return 0
 
+    async def _no_gate(_db: Any, _case: Any) -> bool:
+        return False
+
     async def _release(_db: Any, _org: Any, signals: Any, *, at: Any, why: str) -> None:
         state.released.extend(s.id for s in signals)
 
@@ -213,6 +216,7 @@ def world(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     monkeypatch.setattr(rescope, "_hosts", _empty)
     monkeypatch.setattr(rescope, "_sync_ids", _syncs)
     monkeypatch.setattr(rescope, "_release", _release)
+    monkeypatch.setattr(rescope, "_gate_holds", _no_gate)
     monkeypatch.setattr(ctem_case_loop, "locked_case", _locked)
     monkeypatch.setattr(ctem_case_delete, "cancel_case_work", _cancel)
     monkeypatch.setattr(ctem_cases_store, "answer_open_evidence_requests", _answer)
@@ -331,6 +335,8 @@ async def test_the_deadline_defers_the_rest_and_the_cursor_resumes_there(world: 
 async def test_an_unknown_path_or_a_closed_state_is_refused(world: SimpleNamespace) -> None:
     with pytest.raises(ValueError, match="no re-scope rule"):
         await _run(world, _Db(), trigger_paths=["new_vulnerability"])
+    with pytest.raises(ValueError, match="no re-scope rule"):
+        await _run(world, _Db(), trigger_paths=["new_exposure"])
     with pytest.raises(ValueError, match="not an open state"):
         await _run(world, _Db(), states=["resolved"])
 

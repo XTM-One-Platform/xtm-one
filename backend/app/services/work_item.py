@@ -5595,6 +5595,46 @@ async def answer_work_item(
             await db.commit()
             await publish_transition(wid, previous_status=previous_status, note=note, answered=False)
             return await _read_back(work_item_id, user_id=user_id, writer=writer)
+        from app.services import ctem_case_asset_retire
+
+        if (
+            key == ctem_case_asset_retire.PROPOSED_CLOSE_OPTION
+            and not ctem_decision_groups.is_group_key(item.correlation_key)
+            and isinstance((item.payload or {}).get(ctem_case_asset_retire.PROPOSED_CLOSE_PAYLOAD), dict)
+        ):
+            # The close the case sweep proposed (#4194): the person accepted it, the case closes now
+            # through the sweep's own close path; nothing is left for an owner run to apply.
+            from app.models.decision_hooks import answer_actor as close_actor
+            from app.services import ctem_case_loop
+
+            pending = ctem_case_loop.PendingEvents()
+            previous_status = item.status
+            # The decisions row records who answered by id (#4179), as every other answer does.
+            close_token = close_actor.set(uid)
+            item.needs_human = None
+            item.ask = None
+            item.blocked_on = None
+            item.blocked_on_refs = None
+            item.blocked_reason = None
+            item.claimed_by_agent_id = None
+            item.claimed_by_run_id = None
+            item.claimed_at = None
+            item.last_activity_at = now
+            try:
+                closed = await ctem_case_asset_retire.apply_proposed_close(
+                    db, item, answered_by=answered_by or acting_as or "", now=now, events=pending
+                )
+                if not closed:
+                    # The case closed meanwhile: the decision has nothing left to decide.
+                    item.status = "done"
+                    item.completed_at = now
+                    item.result = f"Answered: {said} (the case was already closed)"
+                await db.commit()
+            finally:
+                close_actor.reset(close_token)
+            await ctem_case_loop.publish_pending(pending)
+            await publish_transition(wid, previous_status=previous_status, note=note, answered=False)
+            return await _read_back(work_item_id, user_id=user_id, writer=writer)
         fanned: list[uuid.UUID] = []
         group_answer = bool(ctem_decision_groups.is_group_key(item.correlation_key) and key)
         if group_answer:
