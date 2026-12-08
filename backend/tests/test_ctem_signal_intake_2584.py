@@ -15,8 +15,20 @@ import uuid
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
+
 from app.services import ctem_signal_inbox as inbox
 from app.services.ctem_signal_listeners import OPENCTI_EXTENSION
+
+
+@pytest.fixture(autouse=True)
+def _gate_reads_ready(monkeypatch: Any) -> None:
+    """#4172: the drain builds the gate reads before it records; no organization here, nothing to build."""
+
+    async def ready(_deadline: float) -> bool:
+        return True
+
+    monkeypatch.setattr(inbox, "_gate_reads_ready", ready)
 
 
 def _row(object_id: str, description: str, *, provider: str = "opencti", event_key: str = "update") -> tuple[Any, ...]:
@@ -243,6 +255,8 @@ async def test_a_batch_stops_at_its_deadline_row_by_row_and_leaves_the_rest(monk
     monkeypatch.setattr(inbox, "record", slow_record)
     monkeypatch.setattr(inbox, "_delete", delete)
     monkeypatch.setattr(inbox, "_give_back", give_back)
+    # #4172: a recording starts only with its timeout left before the deadline.
+    monkeypatch.setattr(inbox, "RECORD_TIMEOUT_SECONDS", 0.02)
     budget = 0.2
     started = time.monotonic()
     totals = await inbox.drain_within(deadline=started + budget)
