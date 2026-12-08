@@ -108,11 +108,11 @@ async def test_a_recheck_that_spends_the_budget_still_lets_one_sweep_step_run(wo
 async def test_over_one_call_per_step_every_sweep_step_runs(world: dict[str, Any], redis: _Redis) -> None:
     for _ in loop.SWEEP_STEPS:
         await passes._case_sweep(time.monotonic() + 0.05)
-    ran = {"merge first": "merge"}
+    ran = {"merge first": "merge", "repair": "labels"}
     # The SLA step is inline (a query on the fake session), so no stub records it; the merge step records
-    # two calls: one step per call over the steps, so ten names recorded once and "merge first" once more.
+    # two calls ("merge first") and the labels step two (#4213: "repair"): one step per call over the steps.
     assert {ran.get(name, name) for name in world["ran"]} == set(loop.SWEEP_STEPS) - {"sla"}
-    assert len(world["ran"]) == len(loop.SWEEP_STEPS)
+    assert len(world["ran"]) == len(loop.SWEEP_STEPS) + 1
     assert world["released"] == len(loop.SWEEP_STEPS)
 
 
