@@ -266,7 +266,8 @@ export function ActNowCard({ rows, briefingActions = [], aiLockReason, onContent
   const queue = useMemo(() => {
     const extra: ActNowRow[] = [];
     loopCases.forEach((c, index) => {
-      const countdown = slaCountdown(c.sla_due_at, now);
+      // An unproven case's SLA is indicative (#4312, UX r1 B1): no countdown here.
+      const countdown = c.sla_provisional ? null : slaCountdown(c.sla_due_at, now);
       const scope = scopes.get(c.id);
       const parts = [
         decisionCases.has(c.id) ? t_i18n("Remediation decision waits") : "",

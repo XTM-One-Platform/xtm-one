@@ -106,7 +106,7 @@ function inCaseScope(scope: CaseScope, c: Pick<CtemCaseSummary, "state">): boole
   return c.state === scope;
 }
 
-type ToggleCase = Pick<CtemCaseSummary, "state" | "owner_user_id" | "due_at" | "accepted_until" | "priority" | "sla_breached_at">;
+type ToggleCase = Pick<CtemCaseSummary, "state" | "owner_user_id" | "due_at" | "accepted_until" | "priority" | "sla_breached_at" | "sla_provisional">;
 
 /** True when an open case waits on nobody: the sweep found no gate and no reminder, and nothing moved it since (#1736). */
 export function isStalledCase(c: Pick<CtemCaseSummary, "state" | "stalled_since">): boolean {
@@ -132,7 +132,8 @@ export function caseWaitFacet(
 function passesCaseToggle(toggle: CaseToggle, c: ToggleCase, now: number, me: string | null): boolean {
   if (toggle === "mine") return me !== null && c.owner_user_id === me;
   if (toggle === "unassigned") return !c.owner_user_id;
-  if (toggle === "overdue") return Boolean(c.sla_breached_at && isOpenCaseState(c.state)) || caseDueFlags(c, now).includes("overdue");
+  // An unproven case's SLA is indicative (#4312): a breach recorded before the verdict never counts.
+  if (toggle === "overdue") return Boolean(c.sla_breached_at && !c.sla_provisional && isOpenCaseState(c.state)) || caseDueFlags(c, now).includes("overdue");
   return c.priority === "critical" || c.priority === "high";
 }
 

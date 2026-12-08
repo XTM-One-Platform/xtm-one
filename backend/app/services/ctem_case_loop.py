@@ -2946,9 +2946,100 @@ async def merge_first_measurement_cases(
 
 
 def breached(case: CtemCase, now: datetime) -> bool:
-    """True the first time an open case is past its SLA (the escalation is raised once)."""
+    """True the first time an open case is past its SLA (the breach note is raised once).
+
+    Never while the SLA is provisional (#4312): an unproven case has an indicative date only.
+    """
     due = rules.as_utc(case.sla_due_at)
-    return case.state in OPEN_STATES and due is not None and due <= now and case.sla_breached_at is None
+    return (
+        case.state in OPEN_STATES
+        and not getattr(case, "sla_provisional", False)
+        and due is not None
+        and due <= now
+        and case.sla_breached_at is None
+    )
+
+
+#: The scoping verdict a case note states (``Verdict scoping: <verdict>``), the newest one holding.
+_SCOPING_VERDICT = re.compile(r"verdict\s+scoping\s*:\s*`?\s*(proven not affected|proven affected|unproven)", re.I)
+#: The verdicts of the scoping phase.
+SCOPING_UNPROVEN = "unproven"
+SCOPING_NOT_AFFECTED = "proven not affected"
+SCOPING_AFFECTED = "proven affected"
+
+
+def scoping_verdict(note: str | None) -> str | None:
+    """The scoping verdict *note* states, lower-case, else None (#4312)."""
+    found = _SCOPING_VERDICT.search(note or "")
+    return found.group(1).lower() if found else None
+
+
+def apply_scoping_verdict(case: CtemCase, verdict: str | None) -> bool:
+    """Make the case's SLA follow its newest scoping verdict (#4312); True when the case changed.
+
+    ``unproven``: the SLA is provisional (indicative date, no breach, no escalated mark) and a
+    breach already raised is cleared. ``proven not affected``: the SLA holds no breach either.
+    ``proven affected``: the SLA runs (a later breach writes one note). The caller commits.
+    """
+    if verdict is None:
+        return False
+    provisional = verdict == SCOPING_UNPROVEN
+    changed = bool(getattr(case, "sla_provisional", False)) != provisional
+    case.sla_provisional = provisional
+    if verdict in (SCOPING_UNPROVEN, SCOPING_NOT_AFFECTED) and case.sla_breached_at is not None:
+        case.sla_breached_at = None
+        changed = True
+    return changed
+
+
+#: The case events that change its facts (#4312): a validation result, a new signal or member, a
+#: member reopened, a fix target moved. A person's cancel or answer of a decision holds until one of
+#: them, or a reopen.
+FACT_EVENT_KINDS: tuple[str, ...] = ("validation", "signal", "issue_added", "issue_reopened", "retargeted")
+
+
+def last_fact_change(events: list[CtemCaseEvent]) -> datetime | None:
+    """When the case's facts last changed (#4312): its newest fact event or reopen, else None."""
+    newest: datetime | None = None
+    for event in events:
+        reopen = event.kind == "state" and event.from_value in CLOSED_STATES and event.to_value in OPEN_STATES
+        if event.kind in FACT_EVENT_KINDS or reopen:
+            at = rules.as_utc(event.at)
+            if at is not None and (newest is None or at > newest):
+                newest = at
+    return newest
+
+
+async def held_decision(
+    db: AsyncSession, case: CtemCase, key: str, events: list[CtemCaseEvent]
+) -> tuple[str, datetime] | None:
+    """The newest decision *key* a person cancelled or answered since the facts last changed (#4312).
+
+    ``(status, completed_at)`` of that work item, else None. Such a decision is not filed
+    again by ``sla_breached``, ``stalled`` or a later run until a new validation result, a new
+    signal or member, or a reopen.
+    """
+    from app.models.work_item import WorkItem
+
+    row = (
+        await db.execute(
+            select(WorkItem.status, WorkItem.completed_at)
+            .where(
+                WorkItem.correlation_key == key,
+                WorkItem.status.in_(("done", "cancelled")),
+                WorkItem.completed_at.is_not(None),
+            )
+            .order_by(WorkItem.completed_at.desc())
+            .limit(1)
+        )
+    ).first()
+    if row is None:
+        return None
+    completed = rules.as_utc(row[1])
+    changed = last_fact_change(events)
+    if completed is None or (changed is not None and changed >= completed):
+        return None
+    return str(row[0]), completed
 
 
 async def sweep(
@@ -3058,6 +3149,8 @@ async def sweep(
                         CtemCase.sla_due_at.is_not(None),
                         CtemCase.sla_due_at <= now,
                         CtemCase.sla_breached_at.is_(None),
+                        # An unproven case's SLA is indicative only (#4312).
+                        CtemCase.sla_provisional.is_(False),
                     )
                 )
             )

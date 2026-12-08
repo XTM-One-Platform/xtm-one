@@ -101,7 +101,7 @@ const DAY_MS = 24 * 3600 * 1000;
 
 type AttentionInput = Pick<
   CtemCaseSummary,
-  "state" | "priority" | "kev_count" | "asset_count" | "primary_asset_count" | "due_at" | "sla_due_at" | "sla_breached_at" | "owner_user_id" | "created_at" | "first_seen_at"
+  "state" | "priority" | "kev_count" | "asset_count" | "primary_asset_count" | "due_at" | "sla_due_at" | "sla_breached_at" | "sla_provisional" | "owner_user_id" | "created_at" | "first_seen_at"
 >;
 
 function isOpenCase(c: Pick<CtemCaseSummary, "state">): boolean {
@@ -130,9 +130,10 @@ export function caseAttention(c: AttentionInput, now: number, weights: CaseAtten
     score += weights.primaryAsset;
     reasons.push({ kind: "primary_asset", count: primaryAssets });
   }
-  const due = c.sla_due_at ?? c.due_at;
+  // An unproven case's SLA is indicative (#4312): it never makes the case overdue or due soon.
+  const due = (c.sla_provisional ? null : c.sla_due_at) ?? c.due_at;
   const dueMs = due ? Date.parse(due) : Number.NaN;
-  const overdue = Boolean(c.sla_breached_at) || (!Number.isNaN(dueMs) && dueMs < now);
+  const overdue = (!c.sla_provisional && Boolean(c.sla_breached_at)) || (!Number.isNaN(dueMs) && dueMs < now);
   if (overdue) {
     if (weights.overdue > 0) {
       score += weights.overdue;

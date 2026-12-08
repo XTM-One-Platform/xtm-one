@@ -598,6 +598,21 @@ describe("the work item detail", () => {
         expect(within(card).getByTestId("work-item-case-sla").textContent).toBe("10 h left");
       });
 
+      it("shows an unproven case's SLA as an indicative date, never a countdown (#4312, UX r1 B1)", () => {
+        const due = new Date(Date.now() + 10 * 3_600_000 + 30 * 60_000).toISOString();
+        openDialog(
+          waiting({
+            correlation_key: `ctem:remediation:${CASE_ID}`,
+            ctem_case: { ...kase, state: "new", priority: "critical", severity: "P1", sla_due_at: due, sla_provisional: true },
+            ask,
+          }),
+          { answer: true },
+        );
+        const card = screen.getByTestId("work-item-decision");
+        expect(within(card).queryByTestId("work-item-case-sla")).toBeNull();
+        expect(within(card).getByTestId("work-item-case-sla-indicative").textContent).toMatch(/^Indicative SLA: /);
+      });
+
       it("shows the priority without a severity and no SLA once the case is closed (#2876)", () => {
         openDialog(
           waiting({

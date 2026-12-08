@@ -1432,6 +1432,8 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
         "severity": case.severity,
         "sla_due_at": case.sla_due_at.isoformat() if case.sla_due_at else None,
         "sla_breached_at": case.sla_breached_at.isoformat() if case.sla_breached_at else None,
+        # #4312: the newest scoping verdict is unproven, so the SLA date is indicative only.
+        "sla_provisional": bool(getattr(case, "sla_provisional", False)),
         "risk_scenario_ids": list(case.risk_scenario_ids or []),
         # The OpenCRQ expected loss of a priced post-quantum case (#3879): orders the list.
         "risk_expected_loss": case.risk_expected_loss if view.opencrq else None,

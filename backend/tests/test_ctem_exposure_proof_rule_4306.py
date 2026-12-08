@@ -83,7 +83,7 @@ def test_a_passive_remediation_decision_is_replaced_once_and_never_refiled_on_br
     assert "files or refiles no remediation decision" in rule
     # The rule is read before the generic sla_breached instruction of the listener.
     prompt = ba.CTEM_F1_CASE_ASSIGNMENT["prompt"]
-    assert prompt.index(rule) < prompt.index("On ctem_case.sla_breached: add a note")
+    assert prompt.index(rule) < prompt.index("On ctem_case.sla_breached: the SLA is indicative")
 
 
 def test_the_rule_is_one_constant_so_two_runs_read_the_same_text() -> None:

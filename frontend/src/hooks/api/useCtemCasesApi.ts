@@ -126,6 +126,8 @@ export interface CtemCaseSummary {
   severity?: CtemCaseSeverity | null;
   sla_due_at?: string | null;
   sla_breached_at?: string | null;
+  /** The newest scoping verdict is unproven: the SLA date is indicative, no countdown (#4312). */
+  sla_provisional?: boolean;
   validations?: CtemCaseValidation[];
   resolution_kind?: string | null;
   /** Ticket references (#891); the one with `sync` is the ticket the sync manages (#917). */

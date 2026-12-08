@@ -20188,6 +20188,7 @@
   "{shown} d {shownHours} h left": "Quedan {shown} d {shownHours} h",
   "{shown} d {shownHours} h past the SLA": "{shown} d {shownHours} h tras el SLA",
   "SLA due {date}": "Vencimiento del SLA: {date}",
+  "Indicative SLA: {date}": "SLA indicativo: {date}",
   "{count, plural, one {{shown} min past the SLA} other {{shown} min past the SLA}}": "{count, plural, one {{shown} min tras el SLA} other {{shown} min tras el SLA}}",
   "{count, plural, one {{shown} h past the SLA} other {{shown} h past the SLA}}": "{count, plural, one {{shown} h tras el SLA} other {{shown} h tras el SLA}}",
   "{count, plural, one {{shown} day past the SLA} other {{shown} days past the SLA}}": "{count, plural, one {{shown} día tras el SLA} other {{shown} días tras el SLA}}",
