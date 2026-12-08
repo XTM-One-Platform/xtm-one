@@ -67,7 +67,7 @@ import { acceptanceMaxDay } from "./ctem/case-acceptance";
 import { keyVersion } from "./ctem/case-version";
 import { CaseAttackPath } from "./ctem/CaseAttackPath";
 import { CaseExploitation } from "./ctem/CaseExploitation";
-import { CASE_EVENT_LABEL } from "./ctem/case-events";
+import { caseEventLabel, caseEventSubject, evidenceRequestStep } from "./ctem/case-events";
 import {
   PQC_DEADLINE_RISK_LABELS,
   PQC_REQUIREMENT_LABELS,
@@ -91,7 +91,7 @@ import { CaseAffectedAssets } from "./ctem/CaseAffectedAssets";
 import { CaseAssetsNotInInventory } from "./ctem/CaseAssetsNotInInventory";
 import { CaseVersionsAssetsRow, pairVersionsAndAssets, versionsOrAssetsRender } from "./ctem/CaseVersionsAssetsRow";
 import { CaseOpenedBy } from "./ctem/CaseOpenedBy";
-import { eventIssueLabel, isSignalIssue, issueLabel, memberAssetCount, memberKev, signalCaption, signalLensLabel, signalPathLabel, signalPivot } from "./ctem/case-issue-label";
+import { isSignalIssue, issueLabel, memberAssetCount, memberKev, signalCaption, signalLensLabel, signalPathLabel, signalPivot } from "./ctem/case-issue-label";
 import { signalSourcePhrase } from "./ctem/loop/SignalLoopTrace";
 import { ToneBadge } from "@/components/ui/tone-badge";
 import { CaseOwnedBy } from "./ctem/CaseOwnedBy";
@@ -377,7 +377,8 @@ export default function CtemCaseDetail() {
     // A past compliance deadline is overdue, never "at risk" (UX round 5 on #3981, B1).
     const risk = pqcDeadlineRiskOf(e);
     if (risk) return t_i18n(PQC_DEADLINE_RISK_LABELS[risk.status]);
-    return t_i18n(CASE_EVENT_LABEL[e.kind] ?? "Changed the case");
+    // An evidence request reads by its step: asked, received, or closed by the platform (#4352).
+    return t_i18n(caseEventLabel(e) ?? "Changed the case");
   };
   // The from -> to in words (UX round 2 on #1520, B1): the owner by name, the due date in
   // the user's locale on screen and as an ISO date in the CSV, a state by its label.
@@ -415,8 +416,11 @@ export default function CtemCaseDetail() {
       const target = changeWord("state", e.to);
       return target ? `${eventLabel(e)} ${t_i18n(target)}` : eventLabel(e);
     }
-    // "A signal joined the case" names the signal (#1936), on screen and in the CSV.
-    if (e.kind === "signal" && eventIssueLabel(e, t_i18n)) return `${eventLabel(e)}: ${eventIssueLabel(e, t_i18n)}`;
+    // Every member event names its member (#1936, #4352: two "Closed an issue" rows of one pass
+    // read as a double write), and an evidence request what it asked or why it closed, on
+    // screen and in the CSV.
+    const subject = caseEventSubject(e, t_i18n);
+    if (subject) return t_i18n("{label}: {detail}", { label: eventLabel(e), detail: subject });
     // An applied change names its kind, on screen and in the CSV (UX round 1 on #2076, B1).
     const changeKind = appliedChangeKindLabel(e);
     if (changeKind) return `${eventLabel(e)}: ${t_i18n(changeKind)}`;
@@ -496,7 +500,11 @@ export default function CtemCaseDetail() {
         {e.kind === "applied_change" && isAppliedChangeKind(e.to) && (
           <span className="font-medium" data-testid="ctem-case-applied-change-event">{t_i18n(APPLIED_CHANGE_KIND_LABEL[e.to])}</span>
         )}
-        {e.evidence && e.kind !== "ticket" && e.kind !== "retest_requested" && e.kind !== "treatment_plan" && e.kind !== "risk" && e.kind !== "threat_package" && e.kind !== "applied_change" && e.kind !== "data_context" && (
+        {/* A request the platform closed says so in its label, never its stored evidence (#4352). */}
+        {evidenceRequestStep(e) === "closed" && (
+          <span className="text-default-secondary" data-testid="ctem-case-evidence-request-closed">{t_i18n("Case closed by the platform")}</span>
+        )}
+        {e.evidence && evidenceRequestStep(e) !== "closed" && e.kind !== "ticket" && e.kind !== "retest_requested" && e.kind !== "treatment_plan" && e.kind !== "risk" && e.kind !== "threat_package" && e.kind !== "applied_change" && e.kind !== "data_context" && (
           <span className="text-default-secondary">{e.kind === "gate" ? t_i18n("Option {option}", { option: e.evidence }) : e.evidence}</span>
         )}
       </>

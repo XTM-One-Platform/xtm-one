@@ -22422,6 +22422,8 @@
   "Asked for evidence": "Evidencia solicitada",
   "Evidence requested": "Evidencia solicitada",
   "Evidence received": "Evidencia recibida",
+  "Case closed by the platform": "Caso cerrado por la plataforma",
+  "Evidence request closed": "Solicitud de evidencia cerrada",
   "Evidence requests": "Solicitudes de evidencia",
   "On {assets}": "En {assets}",
   "Re-test and closure": "Nueva prueba y cierre",
