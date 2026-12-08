@@ -20111,6 +20111,7 @@
   "Matched on Software {software}": "Matched on Software {software}",
   "OpenCTI relates no vulnerability to version {version}": "OpenCTI relates no vulnerability to version {version}",
   "Fixed version": "Fixed version",
+  "Manifest": "Manifest",
   "Validate: create or launch an OpenAEV scenario or atomic test": "Validate: create or launch an OpenAEV scenario or atomic test",
   "Review: an analyst checks the threat package": "Review: an analyst checks the threat package",
   "Decide: choose the remediation option": "Decide: choose the remediation option",

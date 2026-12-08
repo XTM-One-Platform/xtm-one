@@ -47,9 +47,16 @@ const STATUS_LABEL: Record<NonNullable<CtemCaseRunningVersion["status"]>, string
   below_fixed: "Below the fixed version",
   fixed: "On the fixed version or later",
   not_comparable: "Cannot be compared",
+  // Outside every vulnerable range of the case's advisories (#4360).
+  not_affected: "Not affected",
 };
 
-const STATUS_RANK: Record<NonNullable<CtemCaseRunningVersion["status"]>, number> = { below_fixed: 0, not_comparable: 1, fixed: 2 };
+const STATUS_RANK: Record<NonNullable<CtemCaseRunningVersion["status"]>, number> = { below_fixed: 0, not_comparable: 1, fixed: 2, not_affected: 3 };
+
+/** "path (scope)" per manifest whose advisories name the row's version vulnerable (#4360). */
+function manifestsOf(row: CtemCaseRunningVersion): string[] {
+  return (row.manifests ?? []).map((m) => [m.manifest_path, m.scope ? `(${m.scope})` : ""].filter(Boolean).join(" ")).filter(Boolean);
+}
 
 /** The backend's status_reason when no fixed version applies to the row's platform (ctem_case_versions.FIX_NOT_KNOWN_FOR_PLATFORM). */
 const FIX_NOT_KNOWN_FOR_PLATFORM = "fix not known for this platform";
@@ -116,6 +123,8 @@ export function CaseRunningVersions({
   // A per-platform map alone (no generic version) is a known fix too (#1572).
   const hasFix = Boolean(fixed) || byPlatform.length > 0;
   const withPlatform = rows.some((r) => r.platform);
+  // Package cases name the manifest and scope of each vulnerable version (#4360).
+  const withManifest = rows.some((r) => manifestsOf(r).length > 0);
   // Versions a validation read are not compared with the fixed version: no count is served, so none is said (#3316).
   const compared = versions?.assets_below_fixed != null || versions?.assets_on_fixed != null;
   // No row carries a status (validated versions only): no dead Status column, no filter matching nothing (UX r1 B2 on #3318).
@@ -144,7 +153,27 @@ export function CaseRunningVersions({
           } satisfies DataTableColumn<CtemCaseRunningVersion>,
         ]
       : []),
-    ...(byPlatform.length > 0
+    ...(withManifest
+      ? [
+          {
+            key: "manifest",
+            header: "Manifest",
+            cell: (r: CtemCaseRunningVersion) => (
+              <span className="flex flex-col">
+                {manifestsOf(r).map((m) => (
+                  <span key={m} className="whitespace-nowrap font-mono text-xs">
+                    {m}
+                  </span>
+                ))}
+              </span>
+            ),
+            sortValue: (r: CtemCaseRunningVersion) => manifestsOf(r)[0] ?? "",
+            csv: (r: CtemCaseRunningVersion) => manifestsOf(r).join("; "),
+            hideable: true,
+          } satisfies DataTableColumn<CtemCaseRunningVersion>,
+        ]
+      : []),
+    ...(byPlatform.length > 0 || (versions?.fixed_ranges?.length ?? 0) > 0
       ? [
           {
             key: "fixed",
