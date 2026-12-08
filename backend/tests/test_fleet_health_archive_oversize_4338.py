@@ -100,7 +100,7 @@ async def test_repeated_roll_overs_never_refuse_a_write_and_stay_under_the_bound
         source = _state({"history": _history(roll * 100, 50)})
         source.retention = {"keep_last": 50, "archive_key": desk.STATE_ARCHIVE_KEY}
         queue = [_Session(source), _Session(archive)]
-        monkeypatch.setattr("app.core.database.async_session", lambda: queue.pop(0))
+        monkeypatch.setattr("app.core.database.async_session", lambda queue=queue: queue.pop(0))
         out = await shared_state_service.upsert_state(
             user_id=str(uuid.uuid4()),
             key=desk.STATE_KEY,
