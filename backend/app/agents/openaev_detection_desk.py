@@ -448,7 +448,9 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "rule, and propose each gap on the CTEM case the simulation validates with "
             "record_ctem_case_detection_gap (validation_provider openaev, the simulation id, decision_key "
             f"{REMEDIATION_PREFIX} followed by the inject and asset ids): it lists the gap on the case and "
-            "files its decision with payload.ctem_case_id. A simulation with no case: raise one "
+            "files its decision with payload.ctem_case_id. A copy of a case's validation scenario counts as "
+            "that case: the answer names it; an answer saying the case is closed files no item. A simulation "
+            "with no case: raise one "
             f"remediation work item per gap (keyed {REMEDIATION_PREFIX}, owned by you, "
             "needs_human with an ask card: a person makes the fix), except a no_platform gap. A "
             "no_platform gap is a configuration gap, never a per-host remediation: group them into at "
@@ -515,7 +517,10 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
         "prompt": (
             "A re-test is due for the gap in the work item below. Propose the re-run of the "
             "simulation (or the atomic test) that found it as an approval keyed "
-            f"{LAUNCH_PREFIX} followed by the scenario id: a launch waits for a person. Record the "
+            f"{LAUNCH_PREFIX} followed by the scenario id, a colon and the asset id, with "
+            "dedupe_by key and the re-test item id and gap key in its payload as retest_ids and "
+            "gap_keys: a launch waits for a person, and one approval covers every gap of that "
+            "scenario and asset (a re-test filed while it waits joins it; the answer says so). Record the "
             f"re-test in shared state {STATE_KEY}; the gap closes only when the "
             "re-run result shows the control. Answer with the run JSON."
         ),
@@ -529,8 +534,10 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "simulation or schedule the re-test, or record the decision."
         ),
         apply=(
-            f"A launch ({LAUNCH_PREFIX}) approved: launch exactly the simulation the approval named, and "
-            f"record it in shared state {STATE_KEY}; its results come back through Simulation finished. "
+            f"A launch ({LAUNCH_PREFIX}) approved: launch exactly the simulation the approval named, once, and "
+            f"record it in shared state {STATE_KEY} with every re-test its payload lists (retest_ids, gap_keys); "
+            "its results come back through Simulation finished, which closes or keeps open each gap it covers. "
+            "Declined: record the decline on every re-test it lists. "
             f"A remediation ({REMEDIATION_PREFIX}) answered: when its payload names a ctem_case_id, record "
             "the answer on the case with record_ctem_case_detection_gap (action answer). Answered done: "
             "create the re-test work item keyed "

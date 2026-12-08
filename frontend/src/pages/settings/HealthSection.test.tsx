@@ -111,6 +111,7 @@ beforeEach(() => {
         day: { tokens: 4763, cost_usd: "0.031852", reserved_tokens: 0 },
         month: { tokens: 9526, cost_usd: "0.063704", reserved_tokens: 0 },
         modules: [],
+        model: "m",
       });
     if (url === "/health/name") return Promise.resolve({ name: "Platform Health", default_name: "Platform Health" });
     if (url === "/health/settings/spend-limits")
