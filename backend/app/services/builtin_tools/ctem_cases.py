@@ -34,6 +34,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CASE_STATES, CLOSED_STATES
+from app.models.ctem_signal import TRIGGER_PATHS
 from app.services import ctem_remediation_decision as _rd
 from app.services.ctem_fixed_version import fixes_of_product
 from app.services.decision_ask import MAX_EFFECT_CHARS as _MAX_EFFECT_CHARS
@@ -78,6 +79,9 @@ CTEM_CASE_AGENT_SLUGS: frozenset[str] = frozenset(
 _GAP_ROOT_CAUSES: tuple[str, ...] = ("no_rule", "no_log", "broken_collector", "matching_defect", "unknown")
 #: Every case state, read from the model so a new state reaches the counts and the enum (#857).
 _STATES: tuple[str, ...] = CASE_STATES
+#: The ``signal_type`` values of ``list_ctem_cases`` (#4208): the REST list's, a trigger path or
+#: ``none`` (``ctem_cases_view.NO_SIGNAL_TYPE``) for a case with no signal the caller sees.
+_SIGNAL_TYPE_VALUES: tuple[str, ...] = (*TRIGGER_PATHS, "none")
 #: History events one ``get_ctem_case`` answer carries.
 _HISTORY_PAGE = 20
 #: Issues one ``get_ctem_case`` answer lists at most (#2092): a 700-issue case answered 300k characters.
@@ -124,6 +128,18 @@ def offers_ctem_case_tools(agent_slug: str | None, *, is_builtin: bool) -> bool:
         return False
     return bool(is_builtin and (agent_slug or "") in CTEM_CASE_AGENT_SLUGS)
 
+
+def _signal_type_values(value: list[str] | str | None) -> tuple[list[str], str | None]:
+    """The trigger paths of a ``signal_type`` argument, or the refusal naming the allowed values (#4208)."""
+    raw = [value] if isinstance(value, str) else list(value or [])
+    wanted = [str(v).strip() for v in raw if v is not None and str(v).strip()]
+    unknown = sorted({v for v in wanted if v not in _SIGNAL_TYPE_VALUES})
+    if unknown:
+        return [], (
+            f"Unknown signal_type {', '.join(unknown)}: a trigger path ({', '.join(TRIGGER_PATHS)}) or none. "
+            "Nothing was listed."
+        )
+    return list(dict.fromkeys(wanted)), None
 
 
 def _uuid(value: object) -> uuid.UUID | None:
@@ -753,6 +769,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         limit: int = 20,
         offset: int = 0,
         asset: str = "",
+        signal_type: list[str] | str | None = None,
     ) -> str:
         from app.core.database import async_session
         from app.services import ctem_cases_store as store
@@ -760,6 +777,12 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
 
         if state and state not in _STATES:
             return f"Unknown state {state!r}: one of {', '.join(_STATES)}."
+        # The trigger paths of the REST list's signal_type (#4208): OR inside, none for no signal.
+        signal_types, refusal = _signal_type_values(signal_type)
+        if refusal:
+            return refusal
+        page_size = max(1, min(int(limit or 20), 50))
+        start = max(0, int(offset or 0))
         try:
             async with async_session() as db:
                 org_id, vertical = await _context(db)
@@ -774,7 +797,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     return f"Not available yet: {exc} Nothing is wrong with the cases; do not guess them."
                 # A case deleted between the case read and the view read is gone, never hidden (#2113).
                 cases = await view_of.drop_gone(db, cases, view)
-                rows, counts = view_of.list_for_viewer(
+                # Every row matching the filters, then the page (#4208): matched is the filtered total.
+                matching, counts = view_of.list_for_viewer(
                     cases,
                     view,
                     state=state or None,
@@ -782,9 +806,11 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     owner_user_id=str(owner) if owner else None,
                     # The cases on one asset (#2103): a duplicate check reads them all in one call.
                     asset=str(asset or "").strip() or None,
-                    limit=max(1, min(int(limit or 20), 50)),
-                    offset=max(0, int(offset or 0)),
+                    signal_type=signal_types or None,
+                    limit=len(cases) + 1,
+                    offset=0,
                 )
+                rows = matching[start : start + page_size]
                 from app.services import ctem_case_version_history as version_history
 
                 # Issues that name no asset: the inventory count, else "unknown" with its reason (#1694).
@@ -811,6 +837,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     {
                         "vertical": vertical,
                         "counts": {s: counts.get(s, 0) for s in _STATES},
+                        # The cases matching every filter before paging (#4208): no paging to count them.
+                        "matched": len(matching),
                         "cases": rows,
                         "scope": scope_block,
                     }
@@ -2191,6 +2219,11 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "priority": {"type": "string", "enum": ["critical", "high", "medium", "low"]},
                     "owner_user_id": {"type": "string", "description": "Only the cases this user owns."},
                     "asset": {"type": "string", "description": "Only the cases with an issue on this asset name."},
+                    "signal_type": {
+                        "type": "array",
+                        "items": {"type": "string", "enum": list(_SIGNAL_TYPE_VALUES)},
+                        "description": "Signal trigger paths (OR); none: no signal.",
+                    },
                     "limit": {"type": "integer", "description": "Cases a page (default 20, max 50)."},
                     "offset": {"type": "integer"},
                 },
