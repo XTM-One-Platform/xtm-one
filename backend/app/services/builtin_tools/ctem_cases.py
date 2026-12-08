@@ -2471,7 +2471,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "case_id": {"type": "string"},
                     "state": state_enum,
                     "owner_user_id": {"type": "string"},
-                    "due_at": {"type": "string", "description": "ISO-8601; without an offset it is read as UTC."},
+                    "due_at": {"type": "string", "description": "ISO-8601; UTC without an offset."},
                     "reason": {"type": "string"},
                     "evidence": {"type": "string"},
                     "note": {"type": "string"},
@@ -2496,7 +2496,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "attack_path": {
                         "type": "object",
-                        "description": "As get_opencrq_attack_path_reach answers it; replaces the stored one.",
+                        "description": "As get_opencrq_attack_path_reach answers it; replaces it.",
                         "properties": {
                             "origin": {"type": "object"},
                             "hops": {"type": "array", "items": {"type": "object"}},
@@ -2509,7 +2509,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         "type": "object",
                         "description": ("A catalog gate outcome; by: level|pin when automatic."),
                         "properties": {
-                            "key": {"type": "string", "description": "The gate key, e.g. ctem.mobilize."},
+                            "key": {"type": "string", "description": "e.g. ctem.mobilize."},
                             "outcome": {"type": "string", "enum": ["passed_automatically", "waited", "answered"]},
                             "by": {"type": "string"},
                             "option": {"type": "string"},
@@ -2518,7 +2518,6 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "treatment_plan": {
                         "type": "object",
-                        "description": "The decision's risk treatment plan.",
                         "properties": {
                             "id": {"type": "string"},
                             "name": {"type": "string"},
@@ -2528,7 +2527,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "threat_package": {
                         "type": "object",
-                        "description": ("The drafted Grouping; refused until the analyst review approves."),
+                        "description": "Drafted Grouping; refused until analyst review approves.",
                         "properties": {
                             "grouping_id": {"type": "string"},
                             "name": {"type": "string"},
@@ -2546,7 +2545,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "applied_change": {
                         "type": "object",
-                        "description": ("A fix pushed through a bound integration, read back."),
+                        "description": "A fix pushed through a bound integration.",
                         "properties": {
                             "integration": {"type": "string"},
                             "kind": {
@@ -2578,7 +2577,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "request_loop": {
                         "type": "boolean",
-                        "description": "Open case: run the loop again (ctem_case.rescope_requested); needs reason.",
+                        "description": "Open case: rerun the loop; needs reason.",
                     },
                 },
                 "required": ["case_id"],
