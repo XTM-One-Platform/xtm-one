@@ -2308,13 +2308,13 @@ async def _do_all_startup_work() -> None:
     _BACKGROUND_ONE_OFFS.add(_family_repair_task)
     _family_repair_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
 
-    # #4380: the detection desk's duplicate gap items (one per inject before, one per asset x
-    # technique x root cause now) merged into the oldest, once per merge version, one replica.
-    from app.services.ctem_detection_gap_merge import run_upgrade_merge
+    # #4379: the open items and armed timers of cases merged away before the merge ended them,
+    # cancelled once (a Redis marker, one replica under an advisory lock); idempotent.
+    from app.services.ctem_cases_store import run_merged_work_cleanup
 
-    _gap_merge_task = asyncio.create_task(run_upgrade_merge(), name="ctem-detection-gap-merge")
-    _BACKGROUND_ONE_OFFS.add(_gap_merge_task)
-    _gap_merge_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
+    _merged_work_task = asyncio.create_task(run_merged_work_cleanup(), name="ctem-merged-work-cleanup")
+    _BACKGROUND_ONE_OFFS.add(_merged_work_task)
+    _merged_work_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
 
     # Start the Discord gateway bot (if configured).  Like the S3 / branding /
     # telemetry blocks around it, the gateway is OPTIONAL: a failure here
