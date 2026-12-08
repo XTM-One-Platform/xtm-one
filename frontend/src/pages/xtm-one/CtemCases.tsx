@@ -204,7 +204,8 @@ export default function CtemCases() {
       // 22rem at 1280 and up keeps every default column inside the container at 1728 in FR
       // (prod retest of #1182, gap ctem-cases-fr-columns-overflow).
       // A demo copy reads exactly like a live case: no mark on its row (#3528).
-      cell: (c) => <TruncatedText text={c.title} className="max-w-[15rem] min-[1280px]:max-w-[22rem] font-medium" />,
+      // 13rem below 1280 leaves room for Last change, the default sort column, at 1080 in FR (UX round 1 on #4198, B1).
+      cell: (c) => <TruncatedText text={c.title} className="max-w-[13rem] min-[1280px]:max-w-[22rem] font-medium" />,
       sortValue: (c) => c.title.toLowerCase(),
       csv: (c) => c.title,
     },
@@ -302,6 +303,8 @@ export default function CtemCases() {
         ),
       sortValue: (c) => c.due_at ?? "",
       csv: (c) => c.due_at ?? "",
+      // Steps aside below 6xl so Last change, the default sort column, keeps its arrow on screen (UX round 1 on #4198, B1).
+      hideBelow: "6xl",
       hideable: true,
     },
     {
