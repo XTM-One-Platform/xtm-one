@@ -549,6 +549,31 @@ is unknown never leaves the scope on the inventory; an asset that falls back
 below the fix (or a new one running an old version) brings the case back
 through the usual reopen rule.
 
+**Re-scoping the open cases (#4181).** A case opened on a subject that
+later stops being true stays open: the gate never moves a `case_opened`
+signal. `POST /api/v1/ctem-cases/rescope` (administrators; the agent tool
+`rescope_ctem_cases` for an acting administrator; `services/ctem_case_rescope.py`)
+decides again the member signals of the matched open, non-demo cases
+(`trigger_path`, `states`, `case_ids`; `dry_run` default true) against
+today's profile and inventory. The rule decided today is `stale_asset`: an
+inventory `unseen` record whose `last_seen_at` is within
+`attack_surface.stale_after_days` (seen again, or under a raised threshold),
+an `orphaned` record whose sync exists again, and an attack-surface host
+whose baseline `last_seen_at` is within the threshold no longer hold. A
+record or host it cannot read holds; so does a member of another source.
+A case closes only when every open member no longer holds, resolved with
+`resolution_kind` `not_relevant` and the evidence of each member (threshold,
+profile version, sighting), through the rollback close path: gates and
+timers cancelled, decision groups pruned, open evidence requests answered,
+`ctem_case.resolved` raised. A case with a validation plan is never closed
+by it (#857). The closed case's signals keep `case_opened` with the decision
+`rescoped_no_longer_holds` and are re-keyed, and the attack-surface baseline
+forgets their key, so the next staleness of the same record or host opens a
+new case. Kept inventory `unseen` signals get their label rewritten with the
+current threshold. One call reads at most 200 cases within 60 seconds and
+answers `matched`, `would_close` / `closed`, `kept_open`, `by_reason`,
+`kept_open_by_reason`, `by_path`, the case ids (200 each) and `next_cursor`.
+
 **Every resolved case says how it was closed (#2675).** `update_case` never
 leaves `resolution_kind` null on a move to `resolved`: the kind given is kept;
 with none, it is derived from the newest validation reference when that one
