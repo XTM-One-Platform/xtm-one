@@ -159,11 +159,16 @@ export function useSpanPayload(
   traceId: string,
   spanId: string,
   field: PayloadField,
-  options: TraceQueryOptions = {},
+  options: TraceQueryOptions & {
+    /** A model call's input comes back as the whole prompt, not only what changed since the previous call. */
+    rebuild?: boolean;
+  } = {},
 ) {
+  const rebuild = options.rebuild === true;
   return useQuery<TracePayloadResponse>({
-    queryKey: ["trace-span-payload", traceId, spanId, field],
-    queryFn: () => api.get(`/traces/${traceId}/spans/${spanId}/payload?field=${field}`),
+    queryKey: ["trace-span-payload", traceId, spanId, field, rebuild],
+    queryFn: () =>
+      api.get(`/traces/${traceId}/spans/${spanId}/payload?field=${field}${rebuild ? "&rebuild=true" : ""}`),
     enabled: (options.enabled ?? true) && !!traceId && !!spanId,
     // A payload is immutable once written: never refetch it.
     staleTime: Infinity,

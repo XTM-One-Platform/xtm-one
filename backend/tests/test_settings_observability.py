@@ -325,3 +325,191 @@ def test_observability_config_update_accepts_valid_retention_days(good_value):
         trace_store_payloads=True,
     )
     assert model.trace_retention_days == good_value
+
+
+# ---------------------------------------------------------------------------
+# Store size readout (#1535, FR-010)
+# ---------------------------------------------------------------------------
+
+
+def test_storage_route_requires_admin_dependency():
+    route = next(
+        route
+        for route in router.routes
+        if getattr(route, "path", "") == "/observability/storage" and "GET" in getattr(route, "methods", set())
+    )
+    assert require_admin in {dependency.call for dependency in route.dependant.dependencies}
+
+
+@pytest.mark.asyncio
+async def test_storage_returns_the_report(monkeypatch):
+    from app.api.v1.settings import TraceStoreSizeResponse, get_trace_store_size
+    from app.services.tracing import store_size
+
+    async def _fake_load_ps(_db):
+        return SimpleNamespace(trace_retention_days=30)
+
+    async def _fake_report(_db, *, provider, retention_days, clickhouse=None):
+        assert retention_days == 30
+        return {
+            "backend": provider,
+            "tables": [{"store": "postgres", "name": "llm_spans", "rows_estimate": 3, "bytes": 10}],
+            "history_days": 2,
+            "retention_days": retention_days,
+        }
+
+    monkeypatch.setattr("app.api.v1.platform_settings_helpers.get_platform_settings", _fake_load_ps)
+    monkeypatch.setattr(store_size, "build_report", _fake_report)
+
+    response = TraceStoreSizeResponse.model_validate(await get_trace_store_size(user=SimpleNamespace(), db=object()))
+
+    assert response.tables[0].bytes == 10
+    assert response.steady_state_bytes_estimate is None
+
+
+@pytest.mark.asyncio
+async def test_storage_is_503_when_the_store_is_unreachable(monkeypatch):
+    from fastapi import HTTPException
+
+    from app.api.v1.settings import get_trace_store_size
+
+    async def _down(_provider):
+        return "unhealthy", "ClickHouse runtime credentials are incomplete."
+
+    monkeypatch.setattr("app.api.v1.settings._resolve_trace_store_health", _down)
+
+    with pytest.raises(HTTPException) as exc:
+        await get_trace_store_size(user=SimpleNamespace(), db=object())
+
+    assert exc.value.status_code == 503
+    assert "incomplete" in exc.value.detail
+
+
+# ---------------------------------------------------------------------------
+# Trace archive settings (#1535, FR-012, FR-015)
+# ---------------------------------------------------------------------------
+
+
+def _archive_ps(**overrides):
+    values = {
+        "trace_storage_enabled": True,
+        "trace_retention_days": 90,
+        "trace_store_payloads": True,
+        "last_aggregation_at": datetime.now(UTC),
+        "trace_archive_enabled": False,
+        "trace_archive_prefix": "trace-archive/",
+        "trace_archive_retention_days": 365,
+    }
+    values.update(overrides)
+    return SimpleNamespace(**values)
+
+
+def _pricing_rows():
+    return _MockSession(
+        execute_results=[
+            _RowResult([SimpleNamespace(pricing_last_updated_at=datetime.now(UTC))]),
+            _RowResult([]),
+            _RowResult([]),
+        ]
+    )
+
+
+async def _save_archive(monkeypatch, ps, *, object_storage=True, **fields):
+    from app.core.config import settings as app_settings
+
+    async def _fake_load_ps(_db):
+        return ps
+
+    audit_calls: list[dict] = []
+
+    async def _fake_log_audit(*_args, **kwargs):
+        audit_calls.append(kwargs)
+
+    monkeypatch.setattr("app.api.v1.platform_settings_helpers.get_platform_settings", _fake_load_ps)
+    monkeypatch.setattr("app.api.v1.settings.log_audit", _fake_log_audit)
+    monkeypatch.setattr(app_settings, "s3_secret_key", "secret" if object_storage else "")
+    monkeypatch.setattr(app_settings, "s3_use_aws_role", False)
+    response = await update_observability_config(
+        body=ObservabilityConfigUpdate(
+            trace_storage_enabled=True, trace_retention_days=90, trace_store_payloads=True, **fields
+        ),
+        request=SimpleNamespace(),
+        user=SimpleNamespace(id="admin-id", email="admin@example.com"),
+        db=_pricing_rows(),
+    )
+    return response, audit_calls
+
+
+@pytest.mark.asyncio
+async def test_archive_settings_round_trip_and_are_audited(monkeypatch):
+    ps = _archive_ps()
+
+    response, audit_calls = await _save_archive(
+        monkeypatch,
+        ps,
+        trace_archive_enabled=True,
+        trace_archive_prefix="audit/traces/",
+        trace_archive_retention_days=730,
+    )
+
+    assert (ps.trace_archive_enabled, ps.trace_archive_prefix, ps.trace_archive_retention_days) == (
+        True,
+        "audit/traces/",
+        730,
+    )
+    assert response.trace_archive_enabled is True
+    assert response.trace_archive_prefix == "audit/traces/"
+    assert response.trace_archive_retention_days == 730
+    assert response.object_storage_configured is True
+    assert audit_calls[0]["details"]["trace_archive_enabled"] == {"from": False, "to": True}
+    assert audit_calls[0]["details"]["trace_archive_retention_days"] == {"from": 365, "to": 730}
+
+
+@pytest.mark.asyncio
+async def test_enabling_the_archive_without_object_storage_is_refused(monkeypatch):
+    from fastapi import HTTPException
+
+    ps = _archive_ps()
+
+    with pytest.raises(HTTPException) as exc:
+        await _save_archive(monkeypatch, ps, object_storage=False, trace_archive_enabled=True)
+
+    assert exc.value.status_code == 422
+    assert exc.value.detail == "Archiving needs object storage (S3 settings)."
+    assert ps.trace_archive_enabled is False
+
+
+@pytest.mark.asyncio
+async def test_an_archive_left_on_without_object_storage_does_not_block_other_saves(monkeypatch):
+    # Only turning it on is refused: the form resends the switch with every save.
+    ps = _archive_ps(trace_archive_enabled=True, trace_retention_days=60)
+
+    await _save_archive(monkeypatch, ps, object_storage=False, trace_archive_enabled=True)
+
+    assert ps.trace_retention_days == 90
+
+
+@pytest.mark.parametrize("bad_prefix", ["", "archive", "traces/archive/", "/archive/"])
+def test_archive_prefix_must_end_with_a_slash_outside_traces(bad_prefix):
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        ObservabilityConfigUpdate(
+            trace_storage_enabled=True,
+            trace_retention_days=90,
+            trace_store_payloads=True,
+            trace_archive_prefix=bad_prefix,
+        )
+
+
+@pytest.mark.parametrize("bad_days", [0, 3651])
+def test_archive_retention_is_bounded(bad_days):
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        ObservabilityConfigUpdate(
+            trace_storage_enabled=True,
+            trace_retention_days=90,
+            trace_store_payloads=True,
+            trace_archive_retention_days=bad_days,
+        )

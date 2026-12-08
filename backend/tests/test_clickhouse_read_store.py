@@ -758,3 +758,38 @@ async def test_clickhouse_list_traces_counts_and_pages_within_the_assignment():
     # assignment's, never the whole table's.
     assert count_query.partition(" WHERE ")[2] == predicate
     assert page_query.partition(" WHERE ")[2].partition(" ORDER BY ")[0] == predicate
+
+
+@pytest.mark.asyncio
+async def test_clickhouse_generation_inputs_reads_two_columns():
+    """A prompt rebuild reads model-call inputs only, not whole span rows (#1535)."""
+    trace_id = uuid.uuid4()
+    span_id = str(uuid.uuid4())
+    user = _user(is_admin=True)
+    client = _FakeClickHouseClient(
+        query_results=[
+            [_trace_row(trace_id=trace_id, user_id=user.id)],
+            [{"id": span_id, "input": '{"format": 2, "messages": []}'}],
+        ]
+    )
+    store = ClickHouseTraceReadStore(_client_factory=lambda: client)
+
+    inputs = await store.get_generation_inputs(_FakeDb(execute_results=[]), user=user, user_group_ids=[], trace_id=trace_id)
+
+    assert inputs == {span_id: {"format": 2, "messages": []}}
+    assert client.queries[-1].startswith("SELECT toString(id) AS id, input FROM llm_spans")
+    assert "type = 'GENERATION'" in client.queries[-1]
+
+
+@pytest.mark.asyncio
+async def test_clickhouse_table_sizes_read_active_parts():
+    client = _FakeClickHouseClient(query_results=[[{"table": "llm_spans", "rows": "12", "bytes": "3456"}]])
+    store = ClickHouseTraceReadStore(_client_factory=lambda: client)
+
+    sizes = await store.table_sizes(("llm_traces", "llm_spans"))
+
+    assert sizes == [
+        {"store": "clickhouse", "name": "llm_traces", "rows_estimate": 0, "bytes": 0},
+        {"store": "clickhouse", "name": "llm_spans", "rows_estimate": 12, "bytes": 3456},
+    ]
+    assert "FROM system.parts WHERE active" in client.queries[-1]

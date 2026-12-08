@@ -5513,6 +5513,24 @@ export interface ScannableToolsResponse {
   groups: ScannableToolGroup[];
 }
 
+/** Trace store size readout, Settings → Observability (#1535). */
+export interface TraceStoreSize {
+  backend: "postgres" | "clickhouse";
+  tables: {
+    store: "postgres" | "clickhouse";
+    name: string;
+    rows_estimate: number;
+    bytes: number;
+    steady_state_bytes_estimate: number | null;
+  }[];
+  offloaded_bytes: number | null;
+  offloaded_measured_at: string | null;
+  history_days: number;
+  retention_days: number;
+  /** PostgreSQL bytes at a full retention window; null below 7 days of history. */
+  steady_state_bytes_estimate: number | null;
+}
+
 export interface ObservabilityConfig {
   trace_store_provider: "postgres" | "clickhouse";
   trace_store_health_status: "healthy" | "unhealthy";
@@ -5535,6 +5553,11 @@ export interface ObservabilityConfig {
     ctem_signal_unmatched_days?: number;
   } | null;
   trace_store_payloads: boolean;
+  /** Expired traces are copied to object storage before deletion (#1535). */
+  trace_archive_enabled: boolean;
+  trace_archive_prefix: string;
+  trace_archive_retention_days: number;
+  object_storage_configured: boolean;
   last_aggregation_at: string | null;
   aggregation_stale: boolean;
   pricing_last_updated_at: string | null;

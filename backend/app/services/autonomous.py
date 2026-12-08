@@ -3564,15 +3564,23 @@ async def _run_trace_storage_maintenance(db: AsyncSession) -> None:
         _trace_purge_tick_counter = 0
         try:
             from app.api.v1.platform_settings_helpers import get_platform_settings
+            from app.core.config import settings as app_settings
             from app.services.trace_storage import (
                 purge_expired_clickhouse_traces,
                 purge_expired_traces,
                 sync_clickhouse_trace_retention,
             )
+            from app.services.tracing import trace_archive
 
             ps = await get_platform_settings(db)
             retention_days = int(ps.trace_retention_days or 90)
-            await purge_expired_traces(db, retention_days)
+            archive_config = trace_archive.ArchiveConfig(
+                prefix=getattr(ps, "trace_archive_prefix", None) or "trace-archive/",
+                retention_days=int(getattr(ps, "trace_archive_retention_days", None) or 365),
+                live_retention_days=retention_days,
+            )
+            archive = archive_config if getattr(ps, "trace_archive_enabled", False) else None
+            await purge_expired_traces(db, retention_days, archive)
             # Both ClickHouse steps run in this same cycle, and both are no-ops
             # under the postgres provider. The TTL is re-declared because the
             # trace DDL runs before any session can read trace_retention_days
@@ -3582,7 +3590,10 @@ async def _run_trace_storage_maintenance(db: AsyncSession) -> None:
             # PostgreSQL purge above leaves them alone under this provider,
             # because the ClickHouse rows are what still serve those payloads.
             await sync_clickhouse_trace_retention(retention_days)
-            await purge_expired_clickhouse_traces(retention_days)
+            await purge_expired_clickhouse_traces(retention_days, archive=archive)
+            # Even with archiving off: what an earlier "on" wrote holds personal data.
+            if app_settings.object_storage_configured:
+                await trace_archive.sweep_archive_retention(archive_config)
         except Exception as e:
             logger.error("Trace retention purge error: %s", format_exception_message(e), exc_info=True)
             await db.rollback()

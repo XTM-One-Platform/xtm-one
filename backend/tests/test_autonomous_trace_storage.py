@@ -63,7 +63,7 @@ async def test_trace_purge_runs_hourly_with_retention_days(monkeypatch):
     async def _fake_get_platform_settings(_db):
         return ps
 
-    async def _fake_purge(_db, retention_days: int) -> int:
+    async def _fake_purge(_db, retention_days: int, _archive=None) -> int:
         calls.append(retention_days)
         return 5
 
@@ -102,7 +102,7 @@ async def test_purge_tick_runs_both_clickhouse_retention_steps(monkeypatch):
     async def _fake_get_platform_settings(_db):
         return ps
 
-    async def _fake_purge(_db, retention_days: int) -> int:
+    async def _fake_purge(_db, retention_days: int, _archive=None) -> int:
         order.append(f"postgres:{retention_days}")
         return 0
 
@@ -143,7 +143,7 @@ async def test_daily_stats_backfill_runs_when_due(monkeypatch):
     async def _fake_get_platform_settings(_db):
         return ps
 
-    async def _fake_purge(_db, retention_days: int) -> int:
+    async def _fake_purge(_db, retention_days: int, _archive=None) -> int:
         _ = retention_days
         return 0
 
@@ -182,7 +182,7 @@ async def test_daily_stats_backfill_fires_on_first_tick_after_restart(monkeypatc
     async def _fake_get_platform_settings(_db):
         return ps
 
-    async def _fake_purge(_db, retention_days: int) -> int:
+    async def _fake_purge(_db, retention_days: int, _archive=None) -> int:
         _ = retention_days
         return 0
 
@@ -242,7 +242,7 @@ async def test_audit_log_purge_runs_hourly_with_its_own_retention(monkeypatch, _
     async def _fake_get_platform_settings(_db):
         return ps
 
-    async def _fake_purge(_db, retention_days: int) -> int:
+    async def _fake_purge(_db, retention_days: int, _archive=None) -> int:
         _ = retention_days
         return 0
 
@@ -306,7 +306,7 @@ async def test_backfill_runs_before_the_purge_on_the_same_tick(monkeypatch):
     async def _fake_get_platform_settings(_db):
         return ps
 
-    async def _fake_purge(_db, retention_days: int) -> int:
+    async def _fake_purge(_db, retention_days: int, _archive=None) -> int:
         _ = retention_days
         order.append("purge")
         return 0
@@ -326,3 +326,56 @@ async def test_backfill_runs_before_the_purge_on_the_same_tick(monkeypatch):
     await autonomous._run_trace_storage_maintenance(db)
 
     assert order == ["backfill", "purge"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("enabled", [True, False])
+async def test_purge_tick_archives_when_on_and_always_sweeps_the_archive(monkeypatch, enabled):
+    # Off, the purges delete unarchived, but what an earlier "on" wrote still
+    # holds personal data and must still age out.
+    from app.core.config import settings as app_settings
+    from app.services.tracing.trace_archive import ArchiveConfig
+
+    autonomous = _load_autonomous_module()
+    ps = SimpleNamespace(
+        trace_retention_days=45,
+        last_aggregation_at=None,
+        trace_archive_enabled=enabled,
+        trace_archive_prefix="audit/",
+        trace_archive_retention_days=200,
+    )
+    seen: dict[str, object] = {}
+
+    async def _fake_get_platform_settings(_db):
+        return ps
+
+    async def _fake_purge(_db, _retention_days, archive=None):
+        seen["postgres"] = archive
+        return 0
+
+    async def _fake_ch_purge(_retention_days, **kwargs):
+        seen["clickhouse"] = kwargs.get("archive")
+        return 0
+
+    async def _fake_sync(_retention_days, **_kwargs):
+        return []
+
+    async def _fake_sweep(config, now=None):
+        seen["sweep"] = config
+        return 0
+
+    monkeypatch.setattr(app_settings, "s3_secret_key", "secret")
+    monkeypatch.setattr("app.api.v1.platform_settings_helpers.get_platform_settings", _fake_get_platform_settings)
+    monkeypatch.setattr("app.services.trace_storage.purge_expired_traces", _fake_purge)
+    monkeypatch.setattr("app.services.trace_storage.sync_clickhouse_trace_retention", _fake_sync)
+    monkeypatch.setattr("app.services.trace_storage.purge_expired_clickhouse_traces", _fake_ch_purge)
+    monkeypatch.setattr("app.services.tracing.trace_archive.sweep_archive_retention", _fake_sweep)
+    monkeypatch.setattr(autonomous, "_trace_purge_tick_counter", autonomous._TRACE_PURGE_INTERVAL - 1)
+    monkeypatch.setattr(autonomous, "_daily_stats_tick_counter", 0)
+
+    await autonomous._run_trace_storage_maintenance(_FakeDB())
+
+    expected = ArchiveConfig(prefix="audit/", retention_days=200, live_retention_days=45)
+    assert seen["sweep"] == expected
+    assert seen["postgres"] == (expected if enabled else None)
+    assert seen["clickhouse"] == (expected if enabled else None)

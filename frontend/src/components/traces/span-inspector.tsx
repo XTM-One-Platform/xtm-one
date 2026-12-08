@@ -618,6 +618,7 @@ function derivePayloadState(
   query: UseQueryResult<TracePayloadResponse>,
 ) {
   const envelope = readOffloadEnvelope(value);
+  const chained = readChainedInput(value);
   // Deliberately keyed on the data being in hand, not on `requested`: a
   // disabled query still reads its cache, so revisiting a span whose payload
   // was loaded a moment ago shows it again without a second fetch. `value` is
@@ -626,10 +627,13 @@ function derivePayloadState(
   // it a preview and offering to load what is already there.
   const loaded = query.data !== undefined;
   const unavailable = Boolean(envelope?.offload_failed || query.data?.unavailable);
-  const bounded = Boolean(meta?.truncated || envelope);
+  const bounded = Boolean(meta?.truncated || envelope || chained);
+  const earlierContextUnavailable = loaded && asRecord(query.data?.value)?.earlier_context_unavailable === true;
   const showLoadAction = !loaded && !unavailable && bounded;
   return {
     envelope,
+    chained,
+    earlierContextUnavailable,
     loaded,
     unavailable,
     // An offloaded payload's row value is a pointer: show its captured preview
@@ -643,7 +647,7 @@ function derivePayloadState(
     // Whether `PayloadNotice` renders anything at all — one flag per branch it
     // takes, so a caller that has to reserve layout for the notice asks here
     // rather than restating the branches and drifting from them.
-    hasNotice: unavailable || showLoadAction || (loaded && bounded),
+    hasNotice: unavailable || showLoadAction || (loaded && bounded) || earlierContextUnavailable,
   };
 }
 
@@ -665,11 +669,8 @@ function PayloadNotice({
   requested,
   onLoad,
 }: PayloadNoticeProps) {
-  const { envelope, size, unavailable, showLoadAction, hasNotice } = derivePayloadState(
-    value,
-    meta,
-    query,
-  );
+  const { envelope, chained, earlierContextUnavailable, size, unavailable, showLoadAction, hasNotice } =
+    derivePayloadState(value, meta, query);
 
   // The value in hand is already complete: nothing to state.
   if (!hasNotice) return null;
@@ -693,10 +694,16 @@ function PayloadNotice({
     return (
       <div className="flex flex-wrap items-center gap-2 rounded-sm border border-elevation-subtle-soft bg-elevation-hover p-2 content-compact text-default-secondary">
         <span>
-          {envelope
-            ? `The ${field} payload is stored outside the trace row`
-            : `Showing a preview of ${field}`}
-          {size ? ` — ${size} in full` : ""}
+          {chained
+            ? chained.priorMessageCount > 0
+              ? `Showing what changed since the previous model call — ${chained.priorMessageCount} earlier ${
+                  chained.priorMessageCount === 1 ? "message" : "messages"
+                } not shown`
+              : "The system prompt and tools are stored once per trace"
+            : envelope
+              ? `The ${field} payload is stored outside the trace row`
+              : `Showing a preview of ${field}`}
+          {size && !chained ? ` — ${size} in full` : ""}
         </span>
         <Button
           type="button"
@@ -706,13 +713,24 @@ function PayloadNotice({
           disabled={query.isFetching}
           onClick={() => onLoad(field)}
         >
-          {requested && query.isFetching ? "Loading…" : "Load full payload"}
+          {requested && query.isFetching ? "Loading…" : chained ? "Show full prompt" : "Load full payload"}
         </Button>
         {query.isError ? (
           <span className="text-feedback-warning-primary">
             Could not load the payload. Retry, or check object storage.
           </span>
         ) : null}
+      </div>
+    );
+  }
+
+  if (earlierContextUnavailable) {
+    return (
+      <div className="flex items-start gap-2 rounded-sm border border-feedback-alert-primary/30 bg-warning-box p-2 content-compact text-default-primary">
+        <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-feedback-warning-primary" />
+        <span>
+          Earlier messages of this prompt are no longer stored. Showing the part that could be rebuilt.
+        </span>
       </div>
     );
   }
@@ -1122,6 +1140,37 @@ interface OffloadEnvelope {
  * user `__xtm_offload__`/`object_name` noise, so the panes detect it and show
  * the preview with a load action instead.
  */
+/**
+ * Read a model call's input that stores only what changed since the previous
+ * call of its trace (format 2): its messages start after `prior_message_count`
+ * identical ones, and its system prompt and tools are references. The full
+ * prompt is loaded on demand (`?rebuild=true`).
+ */
+function readChainedInput(value: unknown): { priorMessageCount: number } | null {
+  const record = asRecord(value);
+  if (!record || record.format !== 2) return null;
+  const prior = record.prior_message_count;
+  return { priorMessageCount: typeof prior === "number" ? prior : 0 };
+}
+
+/**
+ * A chained input's system messages hold a reference, not their text, until
+ * the full prompt is loaded: name them rather than render an empty message.
+ */
+function withPromptRefPlaceholders(value: unknown): unknown {
+  const record = asRecord(value);
+  if (!record || !readChainedInput(record) || !Array.isArray(record.messages)) return value;
+  return {
+    ...record,
+    messages: record.messages.map((message: unknown) => {
+      const m = asRecord(message);
+      return m && "content_ref" in m && !("content" in m)
+        ? { ...m, content: "(stored once per trace — use Show full prompt to read it)" }
+        : message;
+    }),
+  };
+}
+
 function readOffloadEnvelope(value: unknown): OffloadEnvelope | null {
   const record = asRecord(value);
   if (!record || !(OFFLOAD_ENVELOPE_KEY in record)) return null;
@@ -1383,6 +1432,7 @@ export function SpanInspector({
   const payloadQueries = {
     input: useSpanPayload(span?.trace_id ?? "", span?.id ?? "", "input", {
       enabled: requestedFields.includes("input"),
+      rebuild: true,
     }),
     output: useSpanPayload(span?.trace_id ?? "", span?.id ?? "", "output", {
       enabled: requestedFields.includes("output"),
@@ -1393,7 +1443,7 @@ export function SpanInspector({
   } as const;
   // The loaded payload wins over the preview everywhere it is consumed — the
   // Output pane, and the Reasoning pane that reads `output.reasoning`.
-  const effectiveInput = payloadQueries.input.data?.value ?? span?.input;
+  const effectiveInput = payloadQueries.input.data?.value ?? withPromptRefPlaceholders(span?.input);
   const effectiveOutput = payloadQueries.output.data?.value ?? span?.output;
   const effectiveMetadata = payloadQueries.metadata.data?.value ?? span?.metadata;
   const isSyntheticSession = useMemo(() => {

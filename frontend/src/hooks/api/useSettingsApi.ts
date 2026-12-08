@@ -31,6 +31,7 @@ import type {
   ScannableToolsResponse,
   UpdateSecurityOptionsRequest,
   ObservabilityConfig,
+  TraceStoreSize,
   OAuthDefault,
   EmbeddingModelTestResult,
   ProviderModelsResponse,
@@ -643,6 +644,15 @@ export function useObservabilityConfig() {
   });
 }
 
+/** Admin only: render it behind an admin check. */
+export function useTraceStoreSize() {
+  return useQuery<TraceStoreSize>({
+    queryKey: ["observability-config", "storage"],
+    queryFn: () => api.get("/settings/observability/storage"),
+    refetchInterval: REFETCH_INTERVAL_SLOW,
+  });
+}
+
 export function useUpdateObservabilityConfig() {
   const qc = useQueryClient();
   return useMutation<
@@ -652,6 +662,9 @@ export function useUpdateObservabilityConfig() {
       trace_storage_enabled: boolean;
       trace_retention_days: number;
       trace_store_payloads: boolean;
+      trace_archive_enabled?: boolean;
+      trace_archive_prefix?: string;
+      trace_archive_retention_days?: number;
       audit_log_retention_days?: number;
       coordination_retention?: NonNullable<ObservabilityConfig["coordination_retention"]>;
     }
