@@ -35,10 +35,9 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
 - After a profile change (assets, groups, primary assets, owned domains, tech
   stack, shipped products): the autonomous tick decides again the unmatched
   signals last decided before the newest profile version, 500 per tick
-  (`recheck_parked`), only those seen within the unmatched retention window
-  (#2726, `ctem_signal_unmatched_days`, 30 by default; 0 takes every one): an
-  older one is left as it is and decided again at its next sighting. A signal
-  it confirms opens its case at the next case sweep, grouped by case key,
+  (`recheck_parked`), every one whatever its age (#4282: no retention window
+  bounds it any more, so a CVE parked for months is placed the day its product
+  is added). A signal it confirms opens its case at the next case sweep, grouped by case key,
   never one case per host.
 - After an inbound asset sync (#3509): an asset sync writes records, never a
   profile version, so the pass above never sees it. A run of an inbound
@@ -113,11 +112,44 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   OpenCRQ connection; the pass at recording time does not (no user to read
   them for), and its decision says so.
 - A signal in `case_opened` is never moved back: the case step owns it.
-- Retention (#2581, #2726, `ctem-signals.md` section 6quater): a gate-discarded
-  signal not seen for 30 days, a watchlist signal not seen for 90 days and an
-  unmatched signal not seen for 30 days are deleted by the hourly retention
-  pass; a later sighting records the signal again and this gate decides it as a first sighting. A signal a person
-  dismissed (`dismissed_by_user`) or in a case is never deleted.
+- Retention (#2581, #4282, `ctem-signals.md` section 6quater): a gate-discarded
+  signal not seen for 30 days and a watchlist signal not seen for 90 days are
+  deleted by the hourly retention pass; a later sighting records the signal again
+  and this gate decides it as a first sighting. A parked (`to_validate`:
+  `subject_unresolved`, `version_not_verified`) signal is never deleted, whatever
+  its age and `ctem_signal_unmatched_days` (#4282: parked signals are the archive;
+  no event is lost). A signal a person dismissed (`dismissed_by_user`) or in a
+  case is never deleted.
+- One gate only (#4282): nothing decides relevance before a signal is recorded.
+  Every delivery that passes the source and integration exclusions becomes a
+  signal or a sighting of one, and this gate places it.
+- Sightings (#4282): an OpenCTI `update` of an object already recorded (same
+  dedupe key) is a sighting of its signal (`seen_count`, `last_seen_at`, evidence
+  merged), never a new row. A sighting that changes a field the gate reads
+  (`GATE_EVIDENCE_KEYS`: CVSS, EPSS, KEV, CPE, software, fixed versions,
+  `remediates`) is decided again in any gated state but a dismissal; any other
+  sighting of a `to_validate` or `watchlist` signal is decided again as before
+  (#1505, #2581). The check reads only the row already locked by the upsert: no
+  network or LLM call on the record path.
+- Family dedupe (#3162, #4282): a version range opened inside a bracket
+  (`Windows Server 2019 10.0.17763.0 (<10.0.17763.9487)`) is cut at the bracket,
+  so the family is `windows server 2019` and a CVE holds one signal per release
+  family, not one per build. The signals split before the fix are merged by the
+  one-off repair `repair_ctem_signals` kind `split_family_keys`
+  (`ctem_family_key_repair.py`): dry run unless `dry_run` is false; evidence
+  merged, `seen_count` summed, nothing in a case, in `case_opened` or dismissed
+  merged away; one call reads every row in pages of 20,000 (keyset on the key)
+  and looks each corrected key up in the whole table, so an existing family
+  signal is merged into, never collided with.
+- OS build against the fix (#4282, version rule 4282): a hop reached only by a
+  bare OS family reference (`Windows`) compares each full OS build the device
+  reports (`os_version` / `os_build` with four numbers, `10.0.17763.9000`) with
+  the CVE's fix of the same release line (`10.0.17763.9487`): below it the hop is
+  `version_verified` with basis `below_fix` and is no longer `family_only`; at or
+  above every fix of its line the device is not affected and is not reached. A
+  device with no full build, or on a line no fix names, stays family-only and
+  unverified (`version_not_verified`). The rule bump makes the lookup retry pass
+  decide the held backlog again.
 
 ## 2. Reconcile
 
