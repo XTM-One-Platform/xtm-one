@@ -868,7 +868,7 @@ async def _refile_for_executor(
     """
     from app.services import ctem_case_loop as loop
     from app.services import ctem_cases as rules
-    from app.services.ctem_decision_executor import flag_agent_decisions
+    from app.services.ctem_decision_executor import flag_agent_decisions, refile_reason
 
     flagged = await flag_agent_decisions(db, case, executors=mode.executors, now=now)
     if not flagged:
@@ -879,10 +879,7 @@ async def _refile_for_executor(
         pending,
         case,
         actor=actor or rules.SYSTEM_ACTOR,
-        reason=(
-            f"OpenAEV runs endpoints through {names}, not its agent: {len(flagged)} agent-based decision(s) "
-            "to refile with executor options (#4391)"
-        ),
+        reason=refile_reason(names, len(flagged)),
         history=[],
         now=now,
     )
