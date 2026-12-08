@@ -72,7 +72,7 @@ def world(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     async def _none(*_a: Any, **_k: Any) -> None:
         return None
 
-    async def _scenarios(_db: Any, *, user_id: Any) -> Any:
+    async def _scenarios(_db: Any, *, user_id: Any, **_kw: Any) -> Any:
         return gate.ScenarioIndex(note="")
 
     monkeypatch.setattr(backfill, "_case_page", _page)

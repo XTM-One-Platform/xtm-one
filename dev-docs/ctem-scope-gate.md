@@ -225,7 +225,14 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    `LOOKUP_RETRY_CHUNK` (25) at a time and commits each chunk before the next,
    starting none past the deadline less the reserve: a decided row leaves the
    selection by its backoff, so a pass under a slow OpenCTI keeps what it decided
-   and the next pass takes other rows (#4293). On its own background pass (`lookup
+   and the next pass takes other rows (#4293). Since the #4293 reopen the OpenCRQ
+   risk scenarios, the profile and the link index are read once per session (not
+   once per chunk), the scenarios bounded by the pass deadline (a read it cuts
+   defers its rows: `OpenCRQ not read: the read timed out`), the OpenCRQ score read
+   resolves its tenant inside its timeout, and the pass stops itself
+   `LOOKUP_RETRY_STOP_SECONDS` (5 s) past its budget, inside the grace: its run is
+   kept `partial`, the rows committed counted and the rest `deferred`, never
+   cancelled at the hard limit. On its own background pass (`lookup
    retry`, after `new-signal recheck`, its own budget, #3044),
    `recheck_lookup_failed` decides again, 500 per call, the
    `to_validate` / `subject_unresolved` rows flagged incomplete (or, written by
