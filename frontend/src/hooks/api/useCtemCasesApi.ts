@@ -126,6 +126,8 @@ export interface CtemCaseSummary {
   severity?: CtemCaseSeverity | null;
   sla_due_at?: string | null;
   sla_breached_at?: string | null;
+  /** The newest scoping verdict is unproven: the SLA date is indicative, no countdown (#4312). */
+  sla_provisional?: boolean;
   validations?: CtemCaseValidation[];
   resolution_kind?: string | null;
   /** Ticket references (#891); the one with `sync` is the ticket the sync manages (#917). */
@@ -136,6 +138,12 @@ export interface CtemCaseSummary {
   waiting_on?: { gate: string | null; by: string | null; since: string | null } | null;
   /** When the case sweep found the case waiting on nobody, while nothing moved it since (#1736); null otherwise. */
   stalled_since?: string | null;
+  /**
+   * The armed loop reminder of an open case (#4309): when the loop looks again and the step it
+   * deferred (`action`, capped; null when the reminder names none). `after_sla`: due after the
+   * SLA due date. Absent when no reminder is armed.
+   */
+  next_check?: { kind: "time"; due_at: string; action: string | null; after_sla: boolean } | null;
   /** Its place in the catch-up backlog, on an open case still waiting for the loop's ask (#2345, #2811); absent otherwise. */
   catch_up?: CtemCaseCatchUp | null;
   /** True when the loop asked its owner the most times it asks, with no run and no open case item (#2811): an orphan. */
@@ -568,6 +576,8 @@ export interface CtemCaseAffectedAsset {
   in_inventory?: boolean;
   /** Upgrade and patch cases: whether the inventory reads the case's product on the asset (#4039). Absent on an older API. */
   product_read?: boolean;
+  /** The other names the issues give this inventory asset (hostname, FQDN, IP), folded to this one row (#4295). */
+  aliases?: string[];
   asset_id?: string;
   versions?: string[];
   sources?: string[];
@@ -576,14 +586,6 @@ export interface CtemCaseAffectedAsset {
   version_reading?: { sources: string[]; synced_at: string } | null;
   /** Patch cases (#3885): set when the issues do not name the asset and the inventory runs it below the fix. */
   joined_from?: "inventory";
-  /** Patch cases (#4331): false for a member no affected product runs on, or one on the fix. Absent on an older API. */
-  affected?: boolean;
-  /** Patch cases (#4331): why the member is set apart: the inventory reads none of the case's products on it. */
-  apart_reason?: "product_not_seen";
-  /** Patch cases (#4331): the older readings the newest one won over, newest first. */
-  older_readings?: { sources: string[]; synced_at: string; versions: string[] }[];
-  /** Patch cases (#4331): with no product reading, when each source last saw the asset, newest first. */
-  asset_seen?: { source: string; seen_at: string }[];
 }
 
 /** The assets of a case and where their versions come from: the asset inventory, or none yet. */
@@ -597,8 +599,6 @@ export interface CtemCaseAffectedAssets {
   fixed_count?: number;
   /** Patch cases (#3885): inventory assets the issues do not name that joined the case. */
   joined_count?: number;
-  /** Patch cases (#4331): members no affected product runs on, listed apart and out of exposed_count. */
-  not_affected_count?: number;
 }
 
 export interface CtemCaseDetail extends CtemCaseSummary {
