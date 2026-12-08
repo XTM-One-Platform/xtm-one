@@ -23745,8 +23745,8 @@
   "{count, plural, =0 {No member is set apart} one {# member runs none of the affected products: not counted, not in the ticket} other {# members run none of the affected products: not counted, not in the ticket}}": "{count, plural, =0 {Ningún miembro está apartado} one {# miembro no ejecuta ninguno de los productos afectados: no contado, fuera del ticket} other {# miembros no ejecutan ninguno de los productos afectados: no contados, fuera del ticket}}",
   "Older reading: {source}, synced {date}: {versions}": "Lectura anterior: {source}, sincronizada el {date}: {versions}",
   "Asset last seen by {source} on {date}": "Activo visto por última vez por {source} el {date}",
-  "Delete document (its content can never be embedded)": "Eliminar documento (su contenido nunca podrá vectorizarse)",
+  "Delete document (its content can never be embedded)": "Eliminar documento (su contenido nunca podrá incrustarse)",
   "Delete this document?": "¿Eliminar este documento?",
-  "{name} holds no text that can be embedded, so a re-embed fails again. Deleting it clears the error.": "{name} no contiene texto vectorizable, así que una nueva vectorización volvería a fallar. Eliminarlo borra el error.",
-  "{count, plural, one {# document holds} other {# documents hold}} no text that can ever be embedded, so a re-embed fails again: delete {count, plural, one {it} other {them}} from the document list.": "{count, plural, one {# documento no contiene} other {# documentos no contienen}} texto vectorizable, así que una nueva vectorización volvería a fallar: {count, plural, one {elimínelo} other {elimínelos}} desde la lista de documentos."
+  "{name} holds no text that can be embedded, so a re-embed fails again. Deleting it clears the error.": "{name} no contiene texto que pueda incrustarse, así que una nueva re-incrustación volvería a fallar. Eliminarlo borra el error.",
+  "{count, plural, one {# document holds} other {# documents hold}} no text that can ever be embedded, so a re-embed fails again: delete {count, plural, one {it} other {them}} from the document list.": "{count, plural, one {# documento no contiene} other {# documentos no contienen}} texto que pueda incrustarse, así que una nueva re-incrustación volvería a fallar: {count, plural, one {elimínelo} other {elimínelos}} desde la lista de documentos."
 }
