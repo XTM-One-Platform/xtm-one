@@ -340,7 +340,7 @@ async def _visible_video_names_file(db: AsyncSession, file_id: uuid.UUID, user: 
         .where(user_visible_filter(VideoProject, user.id, group_ids), retention.uses_media(keys))
         .limit(1)
     )
-    return rows.scalars().first() is not None
+    return rows.scalar_one_or_none() is not None
 
 
 async def _readable_presentation_names_file(
