@@ -35,6 +35,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CASE_STATES, CLOSED_STATES
 from app.models.ctem_signal import TRIGGER_PATHS
+from app.services import ctem_copy_simulation as copy_sim
 from app.services import ctem_remediation_decision as _rd
 from app.services.ctem_fixed_version import fixes_of_product
 from app.services.decision_ask import MAX_EFFECT_CHARS as _MAX_EFFECT_CHARS
@@ -2197,6 +2198,17 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                             f"Simulation {simulation_id} validates several cases: "
                             f"{', '.join(str(f) for f in found)}. Pass case_id."
                         )
+                copy_of: str | None = None
+                if wanted is None and str(simulation_id or "").strip():
+                    # #4377: a copy of a case's validation scenario belongs to that case.
+                    copy_of, owners = await copy_sim.case_ids_for_copy(db, org_id, str(simulation_id).strip())
+                    if len(owners) > 1:
+                        return (
+                            f"Simulation {simulation_id} copies scenario {copy_of}, which several cases ran: "
+                            f"{', '.join(str(c) for c, _s in owners)}. Pass the case_id it belongs to; "
+                            "nothing was written."
+                        )
+                    wanted = owners[0][0] if owners else None
                 if wanted is None:
                     return "No case: this simulation validates no CTEM case. File your own decision item as before."
                 shown = await _shown(db, wanted, org_id, vertical)
@@ -2206,7 +2218,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 if refused:
                     return refused
                 case = shown[0]
-                mismatch = _simulation_mismatch(case, case_id, simulation_id)
+                if copy_of is None and str(case_id or "").strip() and str(simulation_id or "").strip():
+                    copy_of = await _copied_scenario(db, case, str(simulation_id).strip())
+                mismatch = "" if copy_of else _simulation_mismatch(case, case_id, simulation_id)
                 if mismatch:
                     return mismatch
                 now = datetime.now(UTC)
@@ -2233,6 +2247,36 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "rule_draft": str(rule_draft or "").strip()[:20000] or None,
                     "rule_language": str(rule_language or "").strip()[:40] or None,
                 }
+                if copy_of:
+                    # #4377: the copy is named on the gap, never a validation result of the case.
+                    detail["copy_of_scenario"] = copy_of
+                if case.state in CLOSED_STATES:
+                    # #4377: the case decided already: the gap goes to its history, no new person card.
+                    detail["closed_case_state"] = case.state
+                    db.add(
+                        CtemCaseEventRow(
+                            case_id=case.id,
+                            actor=agent_id,
+                            kind=view_of.DETECTION_GAP_KIND,
+                            at=now,
+                            from_value=gap_key,
+                            to_value=root_cause,
+                            reason=str(remediation or "").strip()[:1000] or None,
+                            evidence=json.dumps(detail, ensure_ascii=False),
+                        )
+                    )
+                    await db.commit()
+                    return _dump(
+                        {
+                            "case_id": str(case.id),
+                            "gap": gap_key,
+                            "decision_item_id": None,
+                            "recorded": "detection_gap",
+                            "case_closed": case.state,
+                            "note": "The case is closed: the gap is in its history and no decision item was filed. "
+                            "File none for it.",
+                        }
+                    )
                 # #3333: the case event is written first, then the decision item, then the commit,
                 # so a decision item never exists that its case does not record.
                 event = CtemCaseEventRow(
@@ -2270,6 +2314,18 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             logger.warning("CTEM case detection gap failed", exc_info=True)
             answer = _write_failed(exc, wanted, "the detection gap could not be recorded")
             return answer + await _withdraw_desk_gap(filed)
+
+    async def _copied_scenario(db: AsyncSession, case: Any, simulation_id: str) -> str | None:
+        """The scenario *simulation_id* copies when *case* ran it in its validation (#4377), else ``None``."""
+        from app.services.ctem_case_delete import case_simulations
+
+        if simulation_id in case_simulations(case):
+            return None
+        scenario = await copy_sim.read_scenario(db, simulation_id)
+        if not scenario:
+            return None
+        owners = await copy_sim.scenario_owners(db, scenario, organization_id=getattr(case, "organization_id", None))
+        return scenario if any(c == case.id for c, _s in owners) else None
 
     def _simulation_mismatch(case: Any, case_id: str, simulation_id: str) -> str:
         """Why *simulation_id* cannot record a gap on *case*, empty when it can (#3333).

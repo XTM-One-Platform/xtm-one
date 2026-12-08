@@ -2308,6 +2308,13 @@ async def _do_all_startup_work() -> None:
     _BACKGROUND_ONE_OFFS.add(_family_repair_task)
     _family_repair_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
 
+    # #4377: the open desk gap items of copy simulations of a closed case's scenario, cancelled once.
+    from app.services.ctem_copy_simulation import run_upgrade_sweep
+
+    _copy_gap_task = asyncio.create_task(run_upgrade_sweep(), name="ctem-copy-simulation-gap-sweep")
+    _BACKGROUND_ONE_OFFS.add(_copy_gap_task)
+    _copy_gap_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
+
     # Start the Discord gateway bot (if configured).  Like the S3 / branding /
     # telemetry blocks around it, the gateway is OPTIONAL: a failure here
     # (DB hiccup loading the bot row, credential decrypt error, missing
