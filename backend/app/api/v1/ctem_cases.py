@@ -43,6 +43,7 @@ from app.services import ctem_case_audit_view as case_audit_view
 from app.services import ctem_case_gate_records_view as case_gates_view
 from app.services import ctem_case_loop as case_loop
 from app.services import ctem_case_routing as case_routing
+from app.services import ctem_case_stall as case_stall
 from app.services import ctem_case_version_history as version_history
 from app.services import ctem_case_versions as case_versions
 from app.services import ctem_cases as rules
@@ -334,6 +335,9 @@ async def list_ctem_cases(
     # A New case's place in the catch-up backlog, or its spent asks (#2811): the Waits on column.
     async with view_of.timed("catch-up"):
         await case_routing.with_catch_up(db, rows)
+    # When the loop looks again at a deferred case, and for what (#4309): its armed loop reminder.
+    async with view_of.timed("next-check"):
+        await case_stall.with_next_check(db, rows)
     visibility = read.visibility
     async with view_of.timed("extras"):
         target = await ticketing.ticketing_target(db)
@@ -1130,6 +1134,9 @@ async def get_ctem_case(
     # Its place in the catch-up backlog, or its spent asks (#2811): what the loop waits on.
     async with view_of.timed("catch-up"):
         await case_routing.with_catch_up(db, [body])
+    # Its armed loop reminder: what a deferred case waits for and when the loop looks again (#4309).
+    async with view_of.timed("next-check"):
+        await case_stall.with_next_check(db, [body])
     response.headers["Server-Timing"] = view_of.server_timing(phases)
     return body
 

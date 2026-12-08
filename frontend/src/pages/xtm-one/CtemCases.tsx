@@ -50,6 +50,7 @@ import { SegmentedFilter } from "@/components/ui/segmented-filter";
 import { caseWaitWho, caseWaitWhoLabel } from "./ctem/case-wait";
 import { caseCatchUp, caseCatchUpCsv, caseCatchUpHint, caseCatchUpLabel, caseCatchUpSort } from "./ctem/case-catch-up";
 import { CatchUpCell } from "./ctem/CatchUpCell";
+import { CaseNextCheckLine, caseNextCheck } from "./ctem/case-next-check";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { useMe, useUserDirectoryByIds } from "@/hooks/api/useAuthApi";
 import { useAuth } from "@/hooks/useAuth";
@@ -359,6 +360,14 @@ export default function CtemCases() {
       header: "Waits on",
       cell: (c) => {
         const wait = c.state === "waiting_decision" ? c.waiting_on : null;
+        // A case the loop deferred says when it looks again and for what (#4309): its armed loop reminder.
+        if (!wait && caseNextCheck(c)) {
+          return (
+            <span className="block max-w-[14rem]">
+              <CaseNextCheckLine c={c} />
+            </span>
+          );
+        }
         // An open case the sweep found waiting on nobody says so (#1736): no gate, no reminder, nothing moved it since.
         if (!wait && isStalledCase(c) && c.stalled_since) {
           return (
@@ -385,13 +394,21 @@ export default function CtemCases() {
         );
       },
       sortValue: (c) =>
-        c.state === "waiting_decision" ? (c.waiting_on?.since ?? "") : isStalledCase(c) ? (c.stalled_since ?? "") : caseCatchUpSort(caseCatchUp(c)),
+        c.state === "waiting_decision"
+          ? (c.waiting_on?.since ?? "")
+          : caseNextCheck(c)
+            ? (caseNextCheck(c)?.due_at ?? "")
+            : isStalledCase(c)
+              ? (c.stalled_since ?? "")
+              : caseCatchUpSort(caseCatchUp(c)),
       csv: (c) =>
         c.state === "waiting_decision" && c.waiting_on
           ? caseWaitWhoLabel(caseWaitWho(c.waiting_on.by, ownerName), t_i18n)
-          : isStalledCase(c)
-            ? "nobody"
-            : caseCatchUpCsv(caseCatchUp(c)),
+          : caseNextCheck(c)
+            ? `time ${caseNextCheck(c)?.due_at ?? ""}`
+            : isStalledCase(c)
+              ? "nobody"
+              : caseCatchUpCsv(caseCatchUp(c)),
       hideBelow: "6xl",
       hideable: true,
     },
@@ -539,12 +556,14 @@ export default function CtemCases() {
             ],
           },
           {
-            // Whom an open case waits on (#1736): a person (a gate of the loop) or nobody (the sweep found it stalled).
+            // Whom an open case waits on (#1736): a person (a gate of the loop), time (an armed loop reminder, #4309)
+            // or nobody (the sweep found it stalled).
             key: "waits_on",
             label: "Waits on",
             values: (c) => caseWaitFacet(c),
             options: [
               { value: "person", label: t_i18n("A person") },
+              { value: "time", label: t_i18n("A scheduled check (case filter)") },
               { value: "nobody", label: t_i18n("Stalled (case filter)") },
             ],
           },
