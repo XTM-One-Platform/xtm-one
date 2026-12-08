@@ -145,9 +145,6 @@ class SignalFacts:
     cve_fix_source: str = ""
     #: #2829: how that read went: ``""`` not attempted, ``"read"``, else why it could not answer.
     fix_lookup: str = ""
-    #: #4205: the repository kinds (:data:`REPOSITORY_LEFT_OUT`) the GitHub asset sync leaves out, read by
-    #: the store for a GitHub signal whose evidence flags its repository a fork or archived.
-    repositories_left_out: tuple[str, ...] = ()
 
 
 #: #2171: the evidence keys the gate reads; any other key is kept on the signal but never reconciled.
@@ -433,27 +430,6 @@ def _verdict(evidence: dict[str, Any]) -> str:
     return str(evidence.get("verdict") or "").strip().lower()
 
 
-#: #4205: evidence flags of a GitHub signal whose repository is a fork or archived (``ctem_signal_listeners``).
-REPOSITORY_FORK = "repository_fork"
-REPOSITORY_ARCHIVED = "repository_archived"
-#: Each flag and the repository kind it names, the kinds the GitHub asset sync filters leave out by default.
-REPOSITORY_LEFT_OUT: dict[str, str] = {REPOSITORY_FORK: "fork", REPOSITORY_ARCHIVED: "archived"}
-
-
-def repository_not_imported(facts: SignalFacts) -> str:
-    """#4205: ``fork`` or ``archived`` when the signal's repository is of a kind the GitHub sync never imports.
-
-    Only a GitHub signal, only a flag its evidence carries, only a kind the store read as left out by
-    every GitHub assets sync (``include_forks`` / ``include_archived`` off); ``""`` otherwise.
-    """
-    if facts.source_provider != "github":
-        return ""
-    for flag, kind in REPOSITORY_LEFT_OUT.items():
-        if facts.evidence.get(flag) is True and kind in facts.repositories_left_out:
-            return kind
-    return ""
-
-
 def _account_disabled(evidence: dict[str, Any]) -> bool:
     """Whether the evidence says the account is disabled (OpenCTI ``is_disabled``, a directory check)."""
     return evidence.get("account_disabled") is True or evidence.get("account_enabled") is False
@@ -617,6 +593,18 @@ def name_only_hop(hop: dict[str, Any]) -> bool:
     """Whether an inventory hop rests on a software name alone (#2780): no version verified, no CPE,
     no vendor and product. A possible exposure that sets no criticality on a threat path."""
     return not hop.get("version_verified") and bool(hop.get("reference")) and hop.get("match") == "name"
+
+
+def threat_presence_hop(hop: dict[str, Any]) -> bool:
+    """Whether a threat-path hop is presence, not exposure (#2780, #4212): a name-only hop, or a ``cpe``
+    hop whose CPE names no version (``*``, ``-``, empty) and that no fixed version verified.
+    Sets no criticality on a threat path."""
+    if name_only_hop(hop):
+        return True
+    from app.services.ctem_primary_assets import reference_versions
+
+    ref = str(hop.get("reference") or "")
+    return not hop.get("version_verified") and hop.get("match") == "cpe" and reference_versions(ref) is None
 
 
 def threat_profile_match(product: str, ref: str) -> bool:
@@ -1091,7 +1079,7 @@ def _primary_assets_of(
 ) -> list[tuple[str, str]]:
     """``(name, criticality)`` of the primary assets the resolved assets and groups run.
 
-    *threat* (#2780): on a threat path a name-only hop (:func:`name_only_hop`) sets no criticality either.
+    *threat* (#2780): on a threat path a presence hop (:func:`threat_presence_hop`) sets no criticality either.
     """
     names = {a.name.lower() for a in resolution.assets} | {a.group.lower() for a in resolution.assets if a.group}
     # #1773: the groups an asset joins by rule count as its groups too.
@@ -1103,7 +1091,7 @@ def _primary_assets_of(
     linked = {
         str(h["primary_asset_key"])
         for h in resolution.primary_assets
-        if not h.get("family_only") and not (threat and name_only_hop(h))
+        if not h.get("family_only") and not (threat and threat_presence_hop(h))
     }
     out: list[tuple[str, str]] = []
     for pa_row in profile.primary_assets:
@@ -1431,15 +1419,6 @@ def decide(
         # CTEM-29: a leaked credential of a disabled account is no way in.
         return done("discarded", "not exposed: the account is disabled", code="account_disabled")
     if not resolution.resolved:
-        left_out = repository_not_imported(facts)
-        if left_out:
-            # #4205: a fork or archived repository the GitHub sync never imports is never in the inventory.
-            return done(
-                "discarded",
-                f"the repository ({left_out}) is left out by the GitHub asset sync, never imported",
-                code="repository_not_imported",
-                params={"reason": left_out},
-            )
         if facts.subject_kind == "third_party":
             # CTEM-29: a third party no primary asset depends on is watched, never a case.
             return done(
@@ -1521,7 +1500,10 @@ def decide(
         "risk_scenarios": [{"id": s.id, "name": s.name} for s in held],
     }
     # #2780: the threat hops kept as possible exposures, none of which sets the criticality.
-    name_only = [h for h in resolution.primary_assets if threat_path and name_only_hop(h) and not h.get("family_only")]
+    # #4212: a version-less CPE hop no fix verified is presence too.
+    name_only = [
+        h for h in resolution.primary_assets if threat_path and threat_presence_hop(h) and not h.get("family_only")
+    ]
     if name_only:
         record["scope"]["name_only_hops"] = len(name_only)
     if name_only and not criticality:

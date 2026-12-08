@@ -933,34 +933,6 @@ async def repair_attack_surface_new_hosts(
     return result
 
 
-class RepositoryScopeRepair(BaseModel):
-    #: ``true`` (default) reads GitHub and counts the signals the repair would discard; writes nothing.
-    dry_run: bool = True
-
-
-@router.post("/repair-repository-scope")
-async def repair_ctem_repository_scope(
-    body: RepositoryScopeRepair,
-    db: AsyncSession = Depends(get_db),
-    admin: User = Depends(require_admin),
-) -> dict[str, Any]:
-    """Decide again the waiting GitHub signals of fork and archived repositories (#4205).
-
-    One-off repair, administrators: each repository the waiting ``subject_unresolved`` GitHub
-    signals name is read once with the administrator's GitHub credential; a fork or archived
-    one the GitHub assets sync leaves out has its signals discarded ``repository_not_imported``.
-    ``dry_run`` (default) answers the counts and writes nothing.
-    """
-    _require_xtm_one()
-    from app.core.database import async_session
-    from app.services import ctem_repository_scope_repair as repair
-
-    result = await repair.run_repair(db, async_session, await _organization_id(db), admin.id, dry_run=body.dry_run)
-    # A dry run writes nothing, so the commit is a no-op there.
-    await db.commit()
-    return result
-
-
 class SurfaceRollback(BaseModel):
     #: ``true`` (default) answers what the rollback would discard and close, and writes nothing.
     dry_run: bool = True
@@ -990,6 +962,27 @@ async def rollback_attack_surface_provider_added(
     pending = result.pop("pending", None)
     if pending is not None:
         await case_loop.publish_pending(pending)
+    return result
+
+
+@router.post("/attack-surface/repair-rolled-back-case-opened")
+async def repair_attack_surface_rolled_back_case_opened(
+    body: SurfaceRepair,
+    db: AsyncSession = Depends(get_db),
+    _admin: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Discard the rolled-back signals still ``case_opened`` on a closed case (#4204).
+
+    One-off repair, administrators, ``dry_run`` by default: the signals a provider-added
+    rollback left in ``case_opened`` move to ``discarded``, their ``case_id`` kept.
+    """
+    _require_xtm_one()
+    from app.services import ctem_attack_surface as surface
+
+    result = await surface.repair_rolled_back_case_opened(db, await _organization_id(db), dry_run=body.dry_run)
+    # A dry run writes nothing, so the commit is a no-op there; committing on every path
+    # keeps the writes visible before the response is sent.
+    await db.commit()
     return result
 
 
