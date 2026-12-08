@@ -43,7 +43,7 @@ def test_a_demo_card_is_never_stale_and_a_production_card_still_is() -> None:
 
 def test_the_demo_flag_lives_on_the_card_payload_never_its_title() -> None:
     assert demo.DEMO_CARD_KEY == "ctem_demo"
-    assert demo.DEMO_CARD_LIFETIME == timedelta(days=7)
+    assert demo.DEMO_CARD_LIFETIME.days == 7
 
 
 # -- PostgreSQL ------------------------------------------------------------------------------------

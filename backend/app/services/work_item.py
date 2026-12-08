@@ -1693,7 +1693,7 @@ def parse_time_filter(value: str | datetime | None, name: str) -> datetime | Non
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
-def _demo_card_sql():
+def _demo_card_sql() -> ColumnElement[bool]:
     """SQL: a demo copy's gate card (#4385), left out of every person queue and stale count."""
     from app.services.ctem_case_demo import demo_card_clause
 

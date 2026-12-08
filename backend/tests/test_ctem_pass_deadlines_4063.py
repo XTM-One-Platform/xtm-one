@@ -112,6 +112,7 @@ def _steps(monkeypatch: pytest.MonkeyPatch, ran: list[str], slow: dict[str, floa
     monkeypatch.setattr(loop, "announce_unannounced", step("announce"))
     monkeypatch.setattr(loop, "sweep_evidence_waits", step("evidence waits"))
     monkeypatch.setattr(ctem_case_stall, "sweep_stalled", step("stall"))
+
     # #4385: part of the stall step, recorded under it.
     async def no_demo_cards(*_a: Any, **_k: Any) -> int:
         return 0
