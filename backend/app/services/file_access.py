@@ -165,6 +165,9 @@ async def can_read_file(
     * **Shown by a readable deck** — a file a slide of a presentation the
       requester may READ names as ``file_id`` / ``*_file_id``. See
       :func:`_readable_presentation_names_file`.
+    * **Shown by a video the requester may open** — a file a video project
+      names (``video_projects.asset_refs``, GIN-indexed). See
+      :func:`_visible_video_names_file` (#4209).
 
     ``presentation_id`` is a HINT for that last path: the deck the request is
     FOR, when the caller knows it (the static render page behind the export and
@@ -283,6 +286,14 @@ async def can_read_file(
         db, file_id, user, await _groups(), presentation_id=presentation_id
     ):
         return True
+    # Video-reference path (#4209), the deck path's twin: a scene file of a video
+    # is bound to the conversation of whoever made it, and sharing the video
+    # shares the spec that names it. Every person the video is shared with saved,
+    # previewed and rendered it against a 404 on the owner's files. The grant is
+    # the video's own visibility; what keeps it honest is ``verify_references``,
+    # which verifies every NEW file of a spec against its writer.
+    if file_id is not None and await _visible_video_names_file(db, file_id, user, await _groups()):
+        return True
     # Someone's file of a conversation the requester may read (the owner-less
     # one was tried above): last, as a file a deck shows is more often asked for
     # by the deck's readers than by the conversation's. Never an internal one (a
@@ -307,6 +318,29 @@ def _file_uuid(file_att: object) -> uuid.UUID | None:
         return uuid.UUID(str(value))
     except (TypeError, ValueError, AttributeError):
         return None
+
+
+async def _visible_video_names_file(db: AsyncSession, file_id: uuid.UUID, user: User, group_ids: list[str]) -> bool:
+    """Does a video project *user* may open name *file_id* (#4209)?
+
+    One indexed lookup: ``video_projects.asset_refs`` holds a ``file:<id>`` key for
+    every file its spec names (``spec.asset_refs``) and for what its kept renders
+    drew, under the GIN index ``retention.uses_media`` reads; the visibility
+    predicate is the video library's own (``user_visible_filter``: own, shared
+    with the user or one of their groups, company-managed), so a video the
+    requester cannot open grants nothing.
+    """
+    from app.api.v1.helpers import user_visible_filter
+    from app.models.video_studio import VideoProject
+    from app.services.video_studio import retention
+
+    keys = retention.media_keys([("file", file_id)])
+    rows = await db.execute(
+        select(VideoProject.id)
+        .where(user_visible_filter(VideoProject, user.id, group_ids), retention.uses_media(keys))
+        .limit(1)
+    )
+    return rows.scalars().first() is not None
 
 
 async def _readable_presentation_names_file(
