@@ -91,6 +91,27 @@ describe("DataTable", () => {
     expect(names()).toEqual(["Group active2 rows", "Charlie report", "Alpha mailbox", "Group paused1 row", "Bravo triage"]);
   });
 
+  // #4188: a fill column takes the free width; every other column stays on one line beside it.
+  it("keeps every other column on one line beside a fill column, and nothing changes without one", () => {
+    const filled = COLUMNS.map((column) => (column.key === "runs" ? { ...column, fill: true } : column));
+    const { unmount } = renderTable({ columns: filled });
+    const header = (name: string) => screen.getByRole("columnheader", { name: new RegExp(name) });
+    expect(header("Runs").className).toContain("w-full");
+    expect(header("Status").className).toContain("whitespace-nowrap");
+    expect(screen.getByText("paused").closest("td")!.className).toContain("whitespace-nowrap");
+    expect(screen.getByText("12").closest("td")!.className).not.toContain("whitespace-nowrap");
+    unmount();
+    renderTable();
+    expect(screen.getByText("paused").closest("td")!.className).not.toContain("whitespace-nowrap");
+    expect(header("Runs").className).not.toContain("w-full");
+  });
+
+  it("ignores fill under the fixed layout", () => {
+    const filled = COLUMNS.map((column) => (column.key === "runs" ? { ...column, fill: true } : column));
+    renderTable({ columns: filled, layout: "fixed" });
+    expect(screen.getByText("paused").closest("td")!.className).not.toContain("whitespace-nowrap");
+  });
+
   it("filters by a column value, counts the filter and clears it", () => {
     renderTable();
     const pill = screen.getAllByRole("button", { name: /Status/ }).find((button) => button.hasAttribute("aria-expanded"));

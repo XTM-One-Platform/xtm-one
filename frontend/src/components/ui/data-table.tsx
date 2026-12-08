@@ -91,6 +91,13 @@ export interface DataTableColumn<T> {
   className?: string;
   headerClassName?: string;
   /**
+   * The column takes the free width of an auto-layout table (a trailing Sources or Signals
+   * column). Every other column of that table then keeps its cells on one line, so the free
+   * width never squeezes a short label (a Status, a Kind) onto three or four lines (#4188);
+   * a long free-text cell keeps its own width cap with `TruncatedText`. Ignored under `layout="fixed"`.
+   */
+  fill?: boolean;
+  /**
    * Drawn only once the table's box reaches this container width (xl 36rem, 3xl 48rem,
    * 4xl 56rem, 6xl 72rem, 7xl 80rem, 8xl 88rem): a secondary column steps aside in a narrow card instead of
    * scrolling the table sideways. Still sorted, searched and exported.
@@ -759,6 +766,9 @@ function DataTableView<T>({
   /** The container-query class: kept on a fixed column, on a hideable one only until the table is measured. */
   const widthClass = (column: DataTableColumn<T>) =>
     column.hideBelow && (!isPickable(column) || columnShown(column) === null) ? HIDE_BELOW[column.hideBelow] : undefined;
+  /** A `fill` column takes the free width; beside it every other column stays on one line (#4188). */
+  const hasFill = layout !== "fixed" && drawnColumns.some((column) => column.fill);
+  const fillClass = (column: DataTableColumn<T>) => (!hasFill ? undefined : column.fill ? "w-full" : "whitespace-nowrap");
 
   const filterOptions = useMemo(
     () =>
@@ -991,6 +1001,7 @@ function DataTableView<T>({
                 column.align === "right" && "text-right tabular-nums",
                 cellClip,
                 widthClass(column),
+                fillClass(column),
                 column.className,
               )}
             >
@@ -1111,7 +1122,7 @@ function DataTableView<T>({
             </td>
           )}
           {drawnColumns.map((column, columnIndex) => (
-            <td key={column.key} className={cn(rowCellPadding, cellClip, widthClass(column), column.className)}>
+            <td key={column.key} className={cn(rowCellPadding, cellClip, widthClass(column), fillClass(column), column.className)}>
               <div className={cn("flex", column.align === "right" && "justify-end")}>
                 <Skeleton className={cn("h-3", columnIndex === 0 ? (index % 2 === 0 ? "w-3/4" : "w-3/5") : "w-1/2")} />
               </div>
@@ -1223,6 +1234,7 @@ function DataTableView<T>({
                     className={cn(
                       density === "compact" && "px-3",
                       widthClass(column),
+                      fillClass(column),
                       column.headerClassName,
                     )}
                   />
@@ -1286,7 +1298,7 @@ function DataTableView<T>({
                     {drawnColumns.map((column) => (
                       <td
                         key={column.key}
-                        className={cn(cellPadding, column.align === "right" && "text-right tabular-nums", cellClip, widthClass(column), column.className)}
+                        className={cn(cellPadding, column.align === "right" && "text-right tabular-nums", cellClip, widthClass(column), fillClass(column), column.className)}
                       >
                         {cellContent(column.key === firstColumnKey ? item.label : column.cell(item.row))}
                       </td>

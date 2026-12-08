@@ -62,6 +62,17 @@ describe("CaseRunningVersions (#1252)", () => {
     expect(screen.queryByTestId("ctem-case-fixed-version-unknown")).toBeNull();
   });
 
+  it("keeps the Status cell on one line beside the Sources column that takes the free width (#4188)", () => {
+    draw({ productLabel: "Microsoft Windows", fixedVersion: "10.0.22631.4317", versions: WITH_FIX });
+    const status = screen.getByText("On the fixed version or later").closest("td")!;
+    // jsdom draws no layout: the class is the contract, the lab render the proof (skill 13.an).
+    expect(status.className).toContain("whitespace-nowrap");
+    const sources = screen.getByRole("columnheader", { name: /Sources/ });
+    expect(sources.className).toContain("w-full");
+    // The Sources cell wraps its logos, never pushing the table sideways.
+    expect(within(sources.closest("table")!).getAllByTestId("ctem-case-running-version-row")[0].lastElementChild!.className).not.toContain("whitespace-nowrap");
+  });
+
   it("says no asset is below the fix at zero, never '0 assets'", () => {
     draw({
       productLabel: "Microsoft Windows",
