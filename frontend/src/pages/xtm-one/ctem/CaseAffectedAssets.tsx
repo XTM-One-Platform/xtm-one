@@ -57,7 +57,7 @@ const STATUS_LABEL: Record<NonNullable<CtemCaseAffectedAsset["status"]>, string>
 const NOT_AFFECTED_LABEL = "Not affected: product not seen";
 
 /** Whether a patch case member is set apart: the inventory reads none of the case's products on it (#4331). */
-export function setApart(asset: CtemCaseAffectedAsset): boolean {
+function setApart(asset: CtemCaseAffectedAsset): boolean {
   return asset.affected === false && asset.apart_reason === "product_not_seen";
 }
 

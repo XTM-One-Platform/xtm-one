@@ -20,8 +20,7 @@ import pytest
 from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.services import ctem_case_loop as loop
 from app.services import ctem_case_versions as versions
-from app.services import ctem_cve_software
-from app.services import ctem_ticketing
+from app.services import ctem_cve_software, ctem_ticketing
 
 NOW = datetime(2026, 12, 8, 12, 0, tzinfo=UTC)
 CVE = "CVE-2026-13579"
