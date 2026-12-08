@@ -64,12 +64,31 @@ IN_CHUNK = 1000
 _PROVENANCE = ("source", "external_id", "sync_id")
 #: The source of a membership the record's own ``group`` field gives.
 MEMBERSHIP_FROM_RECORD = "record"
+#: How long a writer waits for the organization's asset lock before it answers busy (#4190).
+LOCK_WAIT_SECONDS = 20.0
+#: Between two tries of the lock while another writer holds it.
+LOCK_POLL_SECONDS = 0.5
+#: The busy answer, one text for the agent tools, the API and the sync's result.
+BUSY_MESSAGE = "another writer of this organization's assets is running; retry later, after it ends"
 #: Namespace of the ids a hand row gets (uuid5 of organization, position and name: a re-run gives the same id).
 _HAND_NAMESPACE = uuid.UUID("5d0f6c2e-1543-4c1e-9a43-2f9b0e8a1543")
 
 
 class RecordError(ValueError):
     """A row write the API answers 422 (a bad field, a synced field changed by hand, a missing group)."""
+
+
+class OrganizationAssetsBusyError(RuntimeError):
+    """Another writer held the organization's asset lock past :data:`LOCK_WAIT_SECONDS` (#4190).
+
+    Never a cancelled statement: the lock is polled with ``pg_try_advisory_xact_lock``, so the
+    wait never runs under the statement timeout. The message says "retry later", which the
+    sync's :func:`organization_context_sync.is_transient` reads as a retry within the hour.
+    """
+
+    def __init__(self, organization_id: uuid.UUID | None = None) -> None:
+        super().__init__(BUSY_MESSAGE)
+        self.organization_id = organization_id
 
 
 class StaleRowError(RecordError):
@@ -279,15 +298,29 @@ def _log(
 
 
 async def _lock(db: AsyncSession, organization_id: uuid.UUID) -> None:
-    """The organization's write lock (the asset store's key): writers of one organization run one at a time."""
-    await db.execute(
-        text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"organization_assets:{organization_id}"}
-    )
+    """The organization's write lock (the asset store's key): writers of one organization run one at a time.
+
+    Polled with ``pg_try_advisory_xact_lock`` (re-entrant in the transaction) for at most
+    :data:`LOCK_WAIT_SECONDS`, then :class:`OrganizationAssetsBusyError` (#4190): a blocking
+    ``pg_advisory_xact_lock`` waited under the statement timeout and ended as a cancelled statement.
+    """
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + LOCK_WAIT_SECONDS
+    while not await try_lock_organization(db, organization_id):
+        if loop.time() >= deadline:
+            raise OrganizationAssetsBusyError(organization_id)
+        await asyncio.sleep(LOCK_POLL_SECONDS)
 
 
 async def lock_organization(db: AsyncSession, organization_id: uuid.UUID) -> None:
-    """Take the organization's write lock for the transaction of *db*, waiting for it."""
-    await _lock(db, organization_id)
+    """Take the organization's write lock for the transaction of *db*, waiting for it without a bound.
+
+    For a background writer whose transaction carries its own statement timeout (the upgrade
+    rebuild, #4138); a request or a sync takes :func:`_lock`, bounded by :data:`LOCK_WAIT_SECONDS`.
+    """
+    await db.execute(
+        text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"organization_assets:{organization_id}"}
+    )
 
 
 async def try_lock_organization(db: AsyncSession, organization_id: uuid.UUID) -> bool:
