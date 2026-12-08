@@ -47,7 +47,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import or_, select
+from sqlalchemy import String, and_, cast, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseIssue
@@ -515,6 +515,15 @@ async def keep_exposed_case(
     return changed
 
 
+def _records_exposure() -> Any:
+    """SQL: the signal evidence carries a non-empty port, service or CVE key (a superset of :func:`exposure_of`)."""
+    clauses = []
+    for key in ("ports", "services", *_CVE_KEYS):
+        text = CtemSignal.evidence[key].as_string()
+        clauses.append(and_(text.is_not(None), text.not_in(["", "[]"])))
+    return or_(*clauses)
+
+
 def _signal_id(issue: str | None) -> uuid.UUID | None:
     prefix = "signal:"
     if not issue or not issue.startswith(prefix):
@@ -539,6 +548,18 @@ async def reopen_exposed_declared_cases(db: AsyncSession, *, events: Any = None,
     from app.services import ctem_cases as rules
 
     now = now or datetime.now(UTC)
+    # Only the cases with a closed signal member whose evidence carries an exposure key are read: a
+    # quiet declared close stays resolved and would otherwise match every sweep and crowd the batch.
+    member = (
+        select(CtemCaseIssue.id)
+        .join(CtemSignal, cast(CtemSignal.id, String) == CtemCaseIssue.external_id)
+        .where(
+            CtemCaseIssue.case_id == CtemCase.id,
+            CtemCaseIssue.source == loop.SIGNAL_SOURCE,
+            CtemCaseIssue.open.is_(False),
+            _records_exposure(),
+        )
+    )
     ids = [
         row[0]
         for row in (
@@ -553,8 +574,10 @@ async def reopen_exposed_declared_cases(db: AsyncSession, *, events: Any = None,
                     CtemCase.state == "resolved",
                     CtemCase.resolution_kind == RESOLUTION,
                     CtemCase.demo.is_(False),
+                    member.exists(),
                 )
                 .distinct()
+                .order_by(CtemCaseEvent.case_id)
                 .limit(HEAL_BATCH)
             )
         ).all()
