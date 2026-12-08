@@ -166,8 +166,11 @@ from app.services.builtin_tool_groups import schema_chars
 #: organization context source enums (#3928 slice 2a: +13, on 6 Dec 2026).
 #: Raised to 505_400 for the ``rescope_ctem_cases`` tool (#4181: re-scope open CTEM cases, admins
 #: only, total 505,352 on 8 Dec 2026). Raised to 505_500 for ``resolution_kind`` on
-#: ``bulk_update_ctem_cases`` (#4200: total 505,425 on 8 Dec 2026).
-TOTAL_SCHEMA_CHARS_CEILING = 505_500
+#: ``bulk_update_ctem_cases`` (#4200: total 505,425 on 8 Dec 2026). Raised to 505_800 for
+#: ``signal_type`` on ``list_ctem_cases`` (#4208: the 12 trigger paths and none, total 505,781 on
+#: 8 Dec 2026). Raised to 506_000 for ``compact`` and ``fields`` on ``list_ctem_signals`` (#4225:
+#: short rows for a bulk read, +193, total 505,974 on 8 Dec 2026).
+TOTAL_SCHEMA_CHARS_CEILING = 506_000
 
 #: Ceilings of the groups that carry one of their own (group id -> characters);
 #: generate_presentation, platform and coordination since the chat-reactivity

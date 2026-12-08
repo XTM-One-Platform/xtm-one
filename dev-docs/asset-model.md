@@ -229,6 +229,22 @@ Re-import is keyed on source and `external_id`: a row this source wrote is updat
 (`manual`, `csv`, `api`) is never overwritten, and a row this source wrote that the read no longer returns
 is reported as gone, kept unless the administrator removes it. A truncated or failed read removes nothing.
 
+### Outbound to OpenCRQ (#4230)
+
+An outbound `assets` sync to `opencrq` (`backend/app/services/organization_context_opencrq_outbound.py`)
+pushes one OpenCRQ supporting asset per merged XTM One asset, keyed in `outbound_ids` on the XTM One asset id
+(a rename updates the same OpenCRQ asset). Mapping: name, category / subcategory (the taxonomy is OpenCRQ's),
+criticality and exposure (`unknown` never sent), owner, URL, tags, group, and `properties` with every identity key
+the merged records hold (hostname, FQDN, cloud resource id, directory device id, hardware UUID, MAC, IP, AI
+endpoint URL). A merged asset whose only source is `opencrq` (the inbound side, #4193) is never pushed back.
+
+Deduplication: the write goes through `supportingAssets.upsertPushedAssets` (OpenCRQ #669), which resolves each
+asset with OpenCRQ's identity matcher and answers the canonical id; a run on an OpenCRQ that does not serve it (or
+its withdrawal `supportingAssets.withdrawPushedAssets`) is refused and writes nothing, never falling back to
+`createSupportingAsset`. Before any create the planner also links a new asset to an existing OpenCRQ asset when a
+strong identity key (hostname / FQDN, cloud resource id, device id, hardware UUID, normalised URL) names exactly
+one of them; a name alone never links. An asset leaving XTM One or the filters withdraws XTM One's observation only.
+
 ### Outbound to OpenCTI (#1982 S3)
 
 An outbound `assets` sync to `opencti` (`backend/app/services/organization_context_opencti_outbound.py`)
@@ -262,13 +278,21 @@ records several sources hold on one thing into one canonical thing; the store of
   manager sends and the hostname `Amanis-MacBook-Pro` macOS derives from it are one key). An IP address is weak: it never
   merges, it is answered as a possible match. No merge when one source holds two ids, when a higher-ranked key
   differs on both sides, or when an administrator split the pair; an administrator's merge wins over the keys.
+  A MAC address merges on a shared value but never vetoes (`MERGE_ONLY_KINDS`, #4229): each source sees its own
+  subset of a machine's adapters, so two MAC lists with nothing in common do not split a host matched on its
+  hostname. A strong-key match a higher-ranked key refused (two serials under one hostname) is kept as a possible
+  match of that kind (`{kind: "hostname", value, with}`) on both assets, so an administrator can merge the pair.
   The answer does not depend on the order of the records and says why (`merged on serial`).
 - Code repositories (#1554): a row of category `source_code` and subcategory `code_repository` is keyed
   `repository`, `host/owner/repo` (GitLab `host/group/subgroup/project`) read from its URL, else from a name shaped
   `owner/repo` (read on github.com, the only host guessed, and only for two segments), lower-cased with `.git`,
   scheme, `www.` and web sub-pages dropped. OpenAEV's `OpenCTI-Platform/opencti` and GitHub's repository are one
   asset (`merged on repository`); a row of any other category never carries the key, and two repositories with
-  different numeric ids (`cloud_resource_id`, ranked above) never merge on the path.
+  different numeric ids (`cloud_resource_id`, ranked above) never merge on the path. Its `last_seen` is the day of
+  the GitHub or GitLab sync run that read it, never its last push (`pushed_at`, `last_activity_at`), which is the
+  `last-activity:<day>` tag: a quiet repository is not an unseen one, so `stale_asset` (path 6) fires only when the
+  sync stops reporting it; a complete daily pass closes the open `stale_asset` cases of repositories seen again
+  through the case re-scope, limited to the `github` and `gitlab` records (#4210).
 - Fields: each field keeps every source's value; the value shown follows a per-field precedence of source classes
   (`DEFAULT_PRECEDENCE`: endpoint manager and EDR for OS and software, OpenCRQ for criticality, OpenAEV for
   exposure, except a `code_repository`, whose `internet_facing` and `status` come from its source control system

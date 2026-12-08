@@ -18461,6 +18461,8 @@
   "Run all syncs": "Exécuter toutes les synchronisations",
   "The sync ran and failed": "La synchronisation s'est exécutée et a échoué",
   "The sync ran with a warning": "La synchronisation s'est exécutée avec un avertissement",
+  "Signals left for the next run": "Signaux restants pour la prochaine exécution",
+  "{count, plural, one {# signal left for the next run} other {# signals left for the next run}}": "{count, plural, one {# signal restant pour la prochaine exécution} other {# signaux restants pour la prochaine exécution}}",
   "The sync was not saved. Try again in a moment.": "La synchronisation n'est pas enregistrée. Réessayez dans un instant.",
   "The time the run starts, in the time zone below.": "L'heure de démarrage de l'exécution, dans le fuseau horaire ci-dessous.",
   "This import runs again on the schedule below, with the same filters and the same choice for the rows that left.": "Cet import se relance selon le planning ci-dessous, avec les mêmes filtres et le même choix pour les lignes disparues.",

@@ -533,7 +533,7 @@ async def excluded_sources(db: AsyncSession, organization_id: Any) -> dict[str, 
 
     try:
         version = await org_context.current_version(db, organization_id)
-        return parse_excluded(org_context.parse_profile(version.profile if version else {}))
+        return parse_excluded(org_context.cached_profile(version) if version else org_context.parse_profile({}))
     except Exception:  # a profile that cannot be read never stops a signal; a default-off source stays off
         return parse_excluded(None)
 
@@ -582,7 +582,9 @@ async def excluded_integrations(db: AsyncSession, organization_id: Any) -> dict[
 
     try:
         version = await org_context.current_version(db, organization_id)
-        return parse_excluded_integrations(org_context.parse_profile(version.profile if version else {}))
+        return parse_excluded_integrations(
+            org_context.cached_profile(version) if version else org_context.parse_profile({})
+        )
     except Exception:  # a profile that cannot be read never stops a signal: every integration is used
         return {}
 
@@ -836,7 +838,7 @@ async def bound_sources(db: AsyncSession, user_id: Any) -> BoundSources:
     if primary is not None:
         platform = await platform_connected_ids(db, ATTACK_SURFACE_PROVIDERS + EVIDENCE_HEALTH_PROVIDERS)
         version = await org_context.current_version(db, primary.id)
-        profile = org_context.parse_profile(version.profile if version else {})
+        profile = org_context.cached_profile(version) if version else org_context.parse_profile({})
         bound.excluded = parse_excluded(profile)
         bound.excluded_integrations = parse_excluded_integrations(profile)
         surface = profile.attack_surface

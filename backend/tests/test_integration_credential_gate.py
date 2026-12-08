@@ -303,6 +303,10 @@ PRIVATE_RESOLVERS: dict[str, set[str]] = {
         # drawer keeps on (snyk:sync), for its owner (integration.user_id); the token only
         # reads the orgs, projects and open issues (read-only REST).
         "services/ctem_snyk_issues.py",
+        # CTEM Dependabot close guard (#4207): before a fixed / auto_dismissed delivery closes a
+        # case, the GitHub integration the delivery came on (else a connected one), for its owner
+        # (integration.user_id); the token only reads the default branch commit and one manifest.
+        "services/ctem_dependabot_close_guard.py",
         # CTEM Prisma Cloud alerts pass (#3929): each connected Prisma Cloud integration the signal
         # sources drawer keeps on (prisma_cloud:sync), for its owner (integration.user_id); the
         # token only logs in and reads the open policy alerts and Code Security secrets (read-only).

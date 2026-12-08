@@ -32,6 +32,7 @@ import asyncio
 import logging
 import re
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote
 
@@ -136,8 +137,30 @@ def _tags(*, visibility: str, language: str, topics: list[Any], archived: bool, 
     return tags[:50]
 
 
-def github_repo_row(repo: dict[str, Any], *, host: str = GITHUB_HOST) -> dict[str, Any]:
-    """A GitHub repository as an asset row (source ``github``, category ``source_code``)."""
+def observation_date(now: datetime | None = None) -> str:
+    """The ``last_seen`` a sync run writes on the repositories it read (#4210): its day, UTC midnight.
+
+    A code repository is observed by the sync that lists it, whatever its last push: the
+    staleness pass (path 6) reads ``last_seen`` as "the source still reports it". The day
+    granularity keeps a repository's row unchanged between two runs of the same day.
+    """
+    at = (now or datetime.now(UTC)).astimezone(UTC)
+    return at.strftime("%Y-%m-%dT00:00:00Z")
+
+
+def _activity_tag(value: Any) -> str:
+    """The ``last-activity:<YYYY-MM-DD>`` tag of a repository's last push or activity (#4210), empty when unknown."""
+    day = _text(value, 40)[:10]
+    return f"last-activity:{day}" if re.fullmatch(r"\d{4}-\d{2}-\d{2}", day) else ""
+
+
+def github_repo_row(repo: dict[str, Any], *, host: str = GITHUB_HOST, observed_at: str = "") -> dict[str, Any]:
+    """A GitHub repository as an asset row (source ``github``, category ``source_code``).
+
+    ``last_seen`` is *observed_at*, the day of the sync run that read it (#4210), never
+    ``pushed_at``: a quiet repository is not an unseen one. The last push is the
+    ``last-activity:<day>`` tag.
+    """
     archived = bool(repo.get("archived"))
     visibility = _text(repo.get("visibility"), 20).lower() or ("private" if repo.get("private") else "public")
     raw_owner = repo.get("owner")
@@ -155,6 +178,9 @@ def github_repo_row(repo: dict[str, Any], *, host: str = GITHUB_HOST) -> dict[st
     branch = _text(repo.get("default_branch"), 100)
     if branch:
         tags.append(f"default-branch:{branch}")
+    activity = _activity_tag(repo.get("pushed_at"))
+    if activity:
+        tags.append(activity)
     return {
         "name": _text(repo.get("full_name")) or _text(repo.get("name")) or _text(repo.get("id")),
         "category": "source_code",
@@ -165,13 +191,17 @@ def github_repo_row(repo: dict[str, Any], *, host: str = GITHUB_HOST) -> dict[st
         "external_id": _text(repo.get("id"), 40),
         "cloud_resource_id": repository_key(host, repo.get("id")),
         "url": _text(repo.get("html_url"), 500),
-        "last_seen": _text(repo.get("pushed_at"), 40),
+        "last_seen": _text(observed_at, 40),
         "status": "inactive" if archived else "active",
     }
 
 
-def gitlab_project_row(project: dict[str, Any], *, host: str) -> dict[str, Any]:
-    """A GitLab project as an asset row (source ``gitlab``, category ``source_code``)."""
+def gitlab_project_row(project: dict[str, Any], *, host: str, observed_at: str = "") -> dict[str, Any]:
+    """A GitLab project as an asset row (source ``gitlab``, category ``source_code``).
+
+    ``last_seen`` is *observed_at* (#4210), never ``last_activity_at``, which is the
+    ``last-activity:<day>`` tag.
+    """
     archived = bool(project.get("archived"))
     visibility = _text(project.get("visibility"), 20).lower()
     raw_namespace = project.get("namespace")
@@ -189,6 +219,9 @@ def gitlab_project_row(project: dict[str, Any], *, host: str) -> dict[str, Any]:
     branch = _text(project.get("default_branch"), 100)
     if branch:
         tags.append(f"default-branch:{branch}")
+    activity = _activity_tag(project.get("last_activity_at"))
+    if activity:
+        tags.append(activity)
     return {
         "name": _text(project.get("path_with_namespace")) or _text(project.get("name")) or _text(project.get("id")),
         "category": "source_code",
@@ -200,7 +233,7 @@ def gitlab_project_row(project: dict[str, Any], *, host: str) -> dict[str, Any]:
         "external_id": _text(project.get("id"), 40),
         "cloud_resource_id": repository_key(host, project.get("id")),
         "url": _text(project.get("web_url"), 500),
-        "last_seen": _text(project.get("last_activity_at"), 40),
+        "last_seen": _text(observed_at, 40),
         "status": "inactive" if archived else "active",
     }
 
@@ -555,9 +588,19 @@ async def _gitlab_dependencies(client: Any, api: str, headers: dict[str, str], r
 
 
 async def read_repositories(
-    source: str, token: str, api: str, filters: dict[str, Any], *, limit: int, client: Any = None
+    source: str,
+    token: str,
+    api: str,
+    filters: dict[str, Any],
+    *,
+    limit: int,
+    client: Any = None,
+    now: datetime | None = None,
 ) -> CodeRead:
-    """The repositories of *source* the filters keep, and their dependencies (``limit`` repositories at most)."""
+    """The repositories of *source* the filters keep, and their dependencies (``limit`` repositories at most).
+
+    Every row read carries the run's :func:`observation_date` as ``last_seen`` (#4210).
+    """
     from app.core.egress import egress_client
 
     result = CodeRead()
@@ -573,8 +616,13 @@ async def read_repositories(
             result.error = err
             return result
         host = GITHUB_HOST if source == GITHUB else gitlab_host(api)
+        seen = observation_date(now)
         for repo in raw:
-            row = github_repo_row(repo, host=host) if source == GITHUB else gitlab_project_row(repo, host=host)
+            row = (
+                github_repo_row(repo, host=host, observed_at=seen)
+                if source == GITHUB
+                else gitlab_project_row(repo, host=host, observed_at=seen)
+            )
             if not row["external_id"]:
                 continue
             if keep_repository(row, repo, filters):

@@ -18461,6 +18461,8 @@
   "Run all syncs": "Run all syncs",
   "The sync ran and failed": "The sync ran and failed",
   "The sync ran with a warning": "The sync ran with a warning",
+  "Signals left for the next run": "Signals left for the next run",
+  "{count, plural, one {# signal left for the next run} other {# signals left for the next run}}": "{count, plural, one {# signal left for the next run} other {# signals left for the next run}}",
   "The sync was not saved. Try again in a moment.": "The sync was not saved. Try again in a moment.",
   "The time the run starts, in the time zone below.": "The time the run starts, in the time zone below.",
   "This import runs again on the schedule below, with the same filters and the same choice for the rows that left.": "This import runs again on the schedule below, with the same filters and the same choice for the rows that left.",

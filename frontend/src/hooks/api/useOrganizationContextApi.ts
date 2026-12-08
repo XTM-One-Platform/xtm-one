@@ -648,8 +648,15 @@ export interface OrganizationSync {
     error?: string | null;
     /** #2781: the sync landed but a post-step (the held-signal recheck) failed. */
     warning?: string | null;
+    /** #4206: a signal recheck stopped on its per-run cap; the next run takes the rest. */
+    recheck_truncated?: boolean;
+    /** #4206: how many signals that recheck left for the next run, when they could be counted. */
+    recheck_remaining?: number;
   } | null;
 }
+
+/** #2781, #4206: the last run landed with something to say (a failed post-step, signals left for the next run). */
+export const hasRunWarning = (result: OrganizationSync["last_result"] | undefined): boolean => Boolean(result?.warning || result?.recheck_truncated);
 
 export type OrganizationSyncBody = Pick<
   OrganizationSync,
@@ -818,7 +825,7 @@ export function useRunOrganizationSync() {
 
 /**
  * What Run all syncs did: the syncs that ran, those whose run was refused or failed (#1548), and those that ran with a
- * warning (`last_result.warning`, #2795), counted apart from both.
+ * warning (`last_result.warning`, #2795, or signals a capped recheck left, #4206), counted apart from both.
  */
 export interface RunAllSyncsResult {
   ran: number;
@@ -842,7 +849,7 @@ export function useRunOrganizationSyncs() {
         try {
           const done: OrganizationSync = await api.post(`/organization-context/syncs/${id}/run`, {});
           if (done?.last_result?.error) failed += 1;
-          else if (done?.last_result?.warning) warned += 1;
+          else if (hasRunWarning(done?.last_result)) warned += 1;
           else ran += 1;
         } catch {
           failed += 1;

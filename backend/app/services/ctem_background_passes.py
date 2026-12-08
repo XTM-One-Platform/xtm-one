@@ -330,6 +330,19 @@ async def _inventory_evaluation(deadline: float) -> None:
             logger.info("CTEM inventory evaluation: %s", counts)
 
 
+async def _dependabot_gone(deadline: float) -> None:
+    """#4224: the members of Dependabot alerts GitHub deleted (no webhook says so), read daily and closed."""
+    from app.core.database import async_session
+    from app.services import ctem_dependabot_gone
+
+    if await _paused():
+        return
+    async with async_session() as db:
+        counts = await ctem_dependabot_gone.scheduled_pass(db, deadline=deadline)
+        if counts and (counts.get("closed") or counts.get("errors")):
+            logger.info("CTEM Dependabot deleted alerts pass: %s", counts)
+
+
 async def _ticketing_sync(_deadline: float) -> None:
     """#917: the ticket of a mobilized case, its status pulled, the case state pushed."""
     from app.core.config import settings as app_settings
@@ -426,6 +439,7 @@ PASSES: tuple[tuple[str, Pass], ...] = (
     ("wiz findings", _wiz_findings),
     ("evidence health", _evidence_health),
     ("inventory evaluation", _inventory_evaluation),
+    ("dependabot deleted alerts", _dependabot_gone),
     ("ticketing sync", _ticketing_sync),
     ("scanner sync", _scanner_sync),
     ("okta risk events", _okta_risk),

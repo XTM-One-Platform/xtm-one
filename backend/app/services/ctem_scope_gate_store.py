@@ -1713,13 +1713,7 @@ async def recheck_source_unmatched(
         (
             await db.execute(
                 select(CtemSignal)
-                .where(
-                    CtemSignal.organization_id == organization_id,
-                    CtemSignal.source_provider == source,
-                    CtemSignal.state == "to_validate",
-                    CtemSignal.updated_at < since,
-                    CtemSignal.decision["reason_code"].as_string() == "subject_unresolved",
-                )
+                .where(*_source_unmatched_filter(organization_id, source, since))
                 .order_by(CtemSignal.updated_at)
                 .limit(max(1, int(batch)))
             )
@@ -1731,27 +1725,57 @@ async def recheck_source_unmatched(
     return await _decide_again(db, rows, now=now, isolate=True, prefetched=True)
 
 
+def _source_unmatched_filter(organization_id: uuid.UUID, source: str, since: datetime) -> tuple[Any, ...]:
+    """The selection of :func:`recheck_source_unmatched`, shared with its count (#4206)."""
+    return (
+        CtemSignal.organization_id == organization_id,
+        CtemSignal.source_provider == source,
+        CtemSignal.state == "to_validate",
+        CtemSignal.updated_at < since,
+        CtemSignal.decision["reason_code"].as_string() == "subject_unresolved",
+    )
+
+
+async def count_source_unmatched(db: AsyncSession, *, organization_id: uuid.UUID, source: str, since: datetime) -> int:
+    """#4206: how many signals :func:`recheck_source_unmatched` still has to decide (same filter)."""
+    total = await db.scalar(
+        select(func.count()).select_from(CtemSignal).where(*_source_unmatched_filter(organization_id, source, since))
+    )
+    return int(total or 0)
+
+
+def _held_filter(organization_id: uuid.UUID, since: datetime) -> tuple[Any, ...]:
+    """The selection of :func:`recheck_held`, shared with its count (#4206)."""
+    # The held reasons are filtered in SQL before the limit: watchlist rows held for
+    # another reason never take the batch from the scope-held ones (#1591 S3 review).
+    return (
+        CtemSignal.organization_id == organization_id,
+        CtemSignal.state == "watchlist",
+        CtemSignal.updated_at < since,
+        CtemSignal.decision["reason_code"].as_string().in_(HELD_BY_SCOPE),
+    )
+
+
 async def _held_for_recheck(
     db: AsyncSession, *, organization_id: uuid.UUID, since: datetime, batch: int
 ) -> list[CtemSignal]:
     """The next batch :func:`recheck_held` decides, oldest first."""
-    # The held reasons are filtered in SQL before the limit: watchlist rows held for
-    # another reason never take the batch from the scope-held ones (#1591 S3 review).
     return list(
         (
             await db.execute(
                 select(CtemSignal)
-                .where(
-                    CtemSignal.organization_id == organization_id,
-                    CtemSignal.state == "watchlist",
-                    CtemSignal.updated_at < since,
-                    CtemSignal.decision["reason_code"].as_string().in_(HELD_BY_SCOPE),
-                )
+                .where(*_held_filter(organization_id, since))
                 .order_by(CtemSignal.updated_at)
                 .limit(max(1, int(batch)))
             )
         ).scalars()
     )
+
+
+async def count_held(db: AsyncSession, *, organization_id: uuid.UUID, since: datetime) -> int:
+    """#4206: how many signals :func:`recheck_held` still has to decide (same filter)."""
+    total = await db.scalar(select(func.count()).select_from(CtemSignal).where(*_held_filter(organization_id, since)))
+    return int(total or 0)
 
 
 async def prefetch_held(

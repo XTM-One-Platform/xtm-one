@@ -532,6 +532,7 @@ async def test_the_sweep_skips_a_signal_it_cannot_open_and_goes_on(monkeypatch):
         "owned": 0,
         "merged": 0,
         "labelled": 0,
+        "repaired": 0,
         "evidence_waits": 0,
         "deadline_risks": 0,
     }
