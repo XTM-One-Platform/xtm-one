@@ -63,6 +63,18 @@ def test_the_write_path_joins_before_any_new_card() -> None:
     assert "ctem_retest_launches.join_open_launch(" in source
     assert source.index("join_open_launch(") < source.index("item = WorkItem(")
     assert '"dedupe_by": "retest_launch"' in source
+    # The generic key dedupe runs first: a launch approval must not be returned there unchanged.
+    assert "not ctem_retest_launches.skips_generic_dedupe(key, needs_human)" in source
+    assert source.index("skips_generic_dedupe(") < source.index("_same_open_item(")
+
+
+def test_a_launch_approval_filed_with_dedupe_skips_the_generic_dedupe() -> None:
+    assert launches.skips_generic_dedupe(KEY, True)
+    # Without a person to ask, or on any other key, the generic dedupe stands.
+    assert not launches.skips_generic_dedupe(KEY, None)
+    assert not launches.skips_generic_dedupe(f"{LAUNCH_PREFIX}scenario-only", True)
+    assert not launches.skips_generic_dedupe("dev:other", True)
+    assert not launches.skips_generic_dedupe(None, True)
 
 
 def test_the_case_sweep_folds_old_duplicates() -> None:

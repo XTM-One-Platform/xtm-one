@@ -2393,7 +2393,10 @@ async def create_work_item(
                 found = await get_work_item(str(carriers[0].id), user_id=user_id)
                 if found is not None:
                     return {**found, "deduplicated": True, "dedupe_by": "main_red"}
-        if dedupe and key:
+        from app.services import ctem_retest_launches
+
+        # A re-test launch approval is joined below, never returned unchanged here (#4386).
+        if dedupe and key and not ctem_retest_launches.skips_generic_dedupe(key, needs_human):
             await _lock_dedupe_scope(db, owner_uuid, user_id, key)
             existing = await _same_open_item(db, user_id, key, match_title, named_workspace)
             if existing is None and workspace_id != named_workspace:
@@ -2511,8 +2514,6 @@ async def create_work_item(
                 # The person is asked by the group's card alone.
                 waits_for, waits_for_groups = None, None
         if needs_human and key and grouped is None:
-            from app.services import ctem_retest_launches
-
             # One launch approval per scenario and asset (#4386): a re-test joins the one still waiting.
             joined = await ctem_retest_launches.join_open_launch(
                 db,

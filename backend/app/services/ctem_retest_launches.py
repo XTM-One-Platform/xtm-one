@@ -60,6 +60,16 @@ def scenario_asset_of(correlation_key: object) -> tuple[str, str] | None:
     return scenario, asset
 
 
+def skips_generic_dedupe(correlation_key: object, needs_human: object) -> bool:
+    """Whether a filing skips the generic key dedupe of ``create_work_item`` (pure).
+
+    A re-test launch approval is joined by :func:`join_open_launch`, which merges its ids into the
+    approval still waiting; the generic dedupe would return that approval unchanged, or one already
+    answered and still open, and the re-test would never be recorded on it.
+    """
+    return bool(needs_human) and scenario_asset_of(correlation_key) is not None
+
+
 def covered(payload: Mapping[str, Any] | None) -> dict[str, list[str]]:
     """The re-test and gap ids a payload names, its single ids included (pure)."""
     out: dict[str, list[str]] = {name: [] for name in COVERED_LISTS}
