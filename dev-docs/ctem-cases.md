@@ -559,8 +559,19 @@ today's profile and inventory. The rule decided today is `stale_asset`: an
 inventory `unseen` record whose `last_seen_at` is within
 `attack_surface.stale_after_days` (seen again, or under a raised threshold),
 an `orphaned` record whose sync exists again, and an attack-surface host
-whose baseline `last_seen_at` is within the threshold no longer hold. A
-record or host it cannot read holds; so does a member of another source.
+whose baseline `last_seen_at` is within the threshold no longer hold. The
+`surface_drift` rule (#4201): an attack-surface `new_host` drift whose host
+the inventory now declares (the pass's own matcher), that
+`attack_surface.excluded_hosts` now names, or that the latest committed pass
+saw outside the owned domains and ranges, and an OpenAEV `asset_created`
+drift whose asset the inventory now declares (name, hostname, external
+reference or address), no longer hold; a port drift or another source has
+no rule. A record, host or asset it cannot read holds (no baseline row, no
+committed pass, an unreadable inventory); so does a member of another
+source. A case whose gate waits for a person (the sweep's rule) is never
+closed: the close is proposed in its history and counted
+`would_propose_close` / `close_proposed`. `case_ids` with one id is the
+per-case form.
 A case closes only when every open member no longer holds, resolved with
 `resolution_kind` `not_relevant` and the evidence of each member (threshold,
 profile version, sighting), through the rollback close path: gates and

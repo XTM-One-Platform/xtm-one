@@ -2619,8 +2619,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ToolDefinition(
             name="rescope_ctem_cases",
             description=(
-                "Admin: re-decide open cases on today's inventory; a stale_asset case whose asset is seen "
-                "again closes not_relevant. dry_run default true; next_cursor pages."
+                "Admin: re-decide open cases on today's inventory; a stale_asset case seen again or a "
+                "surface_drift case now declared closes not_relevant. dry_run default true; next_cursor pages."
             ),
             input_schema={
                 "type": "object",
