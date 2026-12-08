@@ -991,6 +991,7 @@ async def _read_stack_software(
     *,
     cap: int = _STACK_SOFTWARE_CAP,
     graphql: Any = None,
+    concurrency: int = _STACK_LOOKUP_CONCURRENCY,
 ) -> tuple[list[dict[str, Any]], bool, str | None]:
     """The Software observables *query* finds for *stack*, read in batches under the clause limit.
 
@@ -1000,31 +1001,39 @@ async def _read_stack_software(
     node. *query* takes ``$filters``, ``$first`` and ``$after`` and answers
     ``stixCyberObservables`` with its ``pageInfo``. *graphql* is the caller's
     GraphQL sender (its module's ``_graphql``), this module's by default.
+
+    At most *concurrency* batches are in flight, a finished one starting the next (#4152): in
+    fixed waves one slow batch held the whole wave, and an 8,189-row stack (82 batches) read
+    3 to 6 s on ctem.one. The answers are still taken in batch order, and the batches left are
+    cancelled once the cap or an error decides the read.
     """
     send = graphql or _graphql
+    gate = asyncio.Semaphore(max(1, concurrency))
 
     async def one(filters: dict[str, Any]) -> tuple[list[dict[str, Any]], str | None, bool]:
         nodes: list[dict[str, Any]] = []
         after: str | None = None
-        while len(nodes) < cap:
-            variables = {"filters": filters, "first": cap, "after": after}
-            data, err = await send(client, base_url, headers, query, variables)
-            if err:
-                return [], err, False
-            conn = (data or {}).get("stixCyberObservables") or {}
-            nodes.extend((e or {}).get("node") or {} for e in conn.get("edges") or [])
-            info = conn.get("pageInfo") or {}
-            after = info.get("endCursor")
-            if not info.get("hasNextPage") or not after:
-                return nodes, None, True
+        async with gate:
+            while len(nodes) < cap:
+                variables = {"filters": filters, "first": cap, "after": after}
+                data, err = await send(client, base_url, headers, query, variables)
+                if err:
+                    return [], err, False
+                conn = (data or {}).get("stixCyberObservables") or {}
+                nodes.extend((e or {}).get("node") or {} for e in conn.get("edges") or [])
+                info = conn.get("pageInfo") or {}
+                after = info.get("endCursor")
+                if not info.get("hasNextPage") or not after:
+                    return nodes, None, True
         return nodes, None, False
 
     batches = _stack_filter_batches(stack)
     found: dict[str, dict[str, Any]] = {}
     complete = True
-    for start in range(0, len(batches), _STACK_LOOKUP_CONCURRENCY):
-        window = batches[start : start + _STACK_LOOKUP_CONCURRENCY]
-        for nodes, err, done in await asyncio.gather(*(one(f) for f in window)):
+    tasks = [asyncio.ensure_future(one(f)) for f in batches]
+    try:
+        for index, task in enumerate(tasks):
+            nodes, err, done = await task
             if err:
                 return [], False, err
             complete = complete and done
@@ -1032,10 +1041,15 @@ async def _read_stack_software(
                 node_id = node.get("id")
                 if node_id and node_id not in found:
                     found[node_id] = node
-        if len(found) >= cap:
-            more = len(found) > cap or start + _STACK_LOOKUP_CONCURRENCY < len(batches)
-            return list(found.values())[:cap], complete and not more, None
-    return list(found.values()), complete, None
+            if len(found) >= cap:
+                more = len(found) > cap or index + 1 < len(tasks)
+                return list(found.values())[:cap], complete and not more, None
+        return list(found.values()), complete, None
+    finally:
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 async def _octi_kev_tailored(

@@ -130,6 +130,11 @@ _PAGE = 500
 _STACK_IDS_CHUNK = 200
 #: Remediation batches (courses of action and remediating Software) sent to OpenCTI at once (#4152).
 _REMEDIATION_CONCURRENCY = 4
+#: Stack lookup batches a case view read keeps in flight (#4152): an 8,189-row stack is 82 name
+#: and CPE batches, read four at a time in 3 to 6 s on ctem.one.
+_STACK_READ_CONCURRENCY = 8
+#: ``fromId`` chunks of the stack vulnerabilities read at once (#4152).
+_STACK_VULNS_CONCURRENCY = 4
 
 # The stack's Software observables with their version (CTEM-11, #946): the
 # declared version of a stack entry is the Software node of that version.
@@ -911,53 +916,98 @@ async def _read_opencti(
     """
     started = time.perf_counter()
     software, complete, err = await _read_stack_software(
-        client, base_url, headers, _OCTI_STACK_SOFTWARE, stack, graphql=_graphql
+        client,
+        base_url,
+        headers,
+        _OCTI_STACK_SOFTWARE,
+        stack,
+        graphql=_graphql,
+        concurrency=_STACK_READ_CONCURRENCY,
     )
     if err:
         logger.info("CTEM cases: OpenCTI stack software unavailable: %s", err)
         _failed(err)
         return None
+    stack_at = time.perf_counter()
     match = StackMatcher(stack)
     ids = [n["id"] for n in software if n.get("id") and match(n)]
     if not ids:
         return OpenCtiRead([], complete)
-    relations: list[dict[str, Any]] = []
-    for start in range(0, len(ids), _STACK_IDS_CHUNK):
-        after: str | None = None
-        while len(relations) < OCTI_ISSUE_CAP:
-            variables = {"from": ids[start : start + _STACK_IDS_CHUNK], "first": _PAGE, "after": after}
-            data, err = await _graphql(client, base_url, headers, _OCTI_STACK_VULNS, variables)
-            if err:
-                logger.info("CTEM cases: OpenCTI stack vulnerabilities unavailable: %s", err)
-                _failed(err)
-                return None
-            conn = (data or {}).get("stixCoreRelationships") or {}
-            relations.extend((e or {}).get("node") or {} for e in conn.get("edges") or [])
-            info = conn.get("pageInfo") or {}
-            after = info.get("endCursor")
-            if not info.get("hasNextPage") or not after:
-                break
-        if len(relations) >= OCTI_ISSUE_CAP:
-            complete = False
-            break
-    relations = relations[:OCTI_ISSUE_CAP]
+    relations, rel_complete, err = await _stack_relations(client, base_url, headers, ids)
+    if err:
+        logger.info("CTEM cases: OpenCTI stack vulnerabilities unavailable: %s", err)
+        _failed(err)
+        return None
+    complete = complete and rel_complete
     read_at = time.perf_counter()
     remediations, fixes = await _remediations_of(client, base_url, headers, _vulnerability_ids(relations))
     built_at = time.perf_counter()
     # Pure CPU work over every relation (#2232): off the event loop, so the web worker keeps answering.
     issues = await asyncio.to_thread(opencti_issues, software, stack, relations, remediations, fixes)
     logger.info(
-        "CTEM cases: OpenCTI read of %d software, %d relations, %d fixes: stack+relations %.0f ms, "
-        "remediations %.0f ms, issues %.0f ms (%d issues)",
+        "CTEM cases: OpenCTI read of %d software, %d relations, %d fixes: stack+relations %.0f ms "
+        "(stack %.0f ms, relations %.0f ms), remediations %.0f ms, issues %.0f ms (%d issues)",
         len(software),
         len(relations),
         len(fixes),
         (read_at - started) * 1000,
+        (stack_at - started) * 1000,
+        (read_at - stack_at) * 1000,
         (built_at - read_at) * 1000,
         (time.perf_counter() - built_at) * 1000,
         len(issues),
     )
     return OpenCtiRead(issues, complete and len(issues) < OCTI_ISSUE_CAP)
+
+
+async def _stack_relations(
+    client: httpx.AsyncClient, base_url: str, headers: dict[str, str], ids: list[str]
+) -> tuple[list[dict[str, Any]], bool, str | None]:
+    """The ``has`` relations of the stack Software *ids* to their vulnerabilities, at most
+    :data:`OCTI_ISSUE_CAP`: ``(relations, complete, error)``.
+
+    The ``fromId`` chunks (#1811) are read at once, :data:`_STACK_VULNS_CONCURRENCY` in flight
+    (#4152); the pages of one chunk follow its cursor. The relations keep the chunk order, so the
+    cap keeps the same relations as a read one chunk after another.
+    """
+    gate = asyncio.Semaphore(_STACK_VULNS_CONCURRENCY)
+
+    async def chunk(from_ids: list[str]) -> tuple[list[dict[str, Any]], bool, str | None]:
+        found: list[dict[str, Any]] = []
+        after: str | None = None
+        async with gate:
+            while len(found) < OCTI_ISSUE_CAP:
+                variables = {"from": from_ids, "first": _PAGE, "after": after}
+                data, err = await _graphql(client, base_url, headers, _OCTI_STACK_VULNS, variables)
+                if err:
+                    return [], False, err
+                conn = (data or {}).get("stixCoreRelationships") or {}
+                found.extend((e or {}).get("node") or {} for e in conn.get("edges") or [])
+                info = conn.get("pageInfo") or {}
+                after = info.get("endCursor")
+                if not info.get("hasNextPage") or not after:
+                    return found, True, None
+        return found, False, None
+
+    chunks = [ids[start : start + _STACK_IDS_CHUNK] for start in range(0, len(ids), _STACK_IDS_CHUNK)]
+    tasks = [asyncio.ensure_future(chunk(c)) for c in chunks]
+    relations: list[dict[str, Any]] = []
+    try:
+        for task in tasks:
+            found, done, err = await task
+            if err:
+                return [], False, err
+            relations.extend(found)
+            if len(relations) >= OCTI_ISSUE_CAP:
+                return relations[:OCTI_ISSUE_CAP], False, None
+            if not done:
+                return relations, False, None
+        return relations, True, None
+    finally:
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 def _vulnerability_ids(relations: list[dict[str, Any]]) -> list[str]:
