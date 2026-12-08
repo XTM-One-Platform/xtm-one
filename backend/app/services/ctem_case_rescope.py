@@ -30,6 +30,7 @@ of the inventory have their label rewritten with the current threshold.
 
 from __future__ import annotations
 
+import re
 import time
 import uuid
 from collections import Counter, defaultdict
@@ -106,10 +107,17 @@ def decide_member(
     hosts: dict[str, Any],
     now: datetime,
     stale_days: int,
+    record_sources: tuple[str, ...] = (),
 ) -> Verdict:
-    """Whether *signal* still holds today (pure): see the module rule."""
+    """Whether *signal* still holds today (pure): see the module rule.
+
+    *record_sources* narrows the rule to inventory records of those sources (#4210): any other
+    member holds (``no_rescope_rule``), so the case stays open.
+    """
     key = str(signal.dedupe_key or "")
     if signal.trigger_path not in RESCOPED_PATHS:
+        return Verdict(True, NO_RULE)
+    if record_sources and not key.startswith(_INVENTORY):
         return Verdict(True, NO_RULE)
     limit = now - timedelta(days=stale_days)
     evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
@@ -117,6 +125,8 @@ def decide_member(
         record = records.get(str(evidence.get("record_id") or ""))
         if record is None:
             return Verdict(True, NOT_READABLE)
+        if record_sources and str(record.source or "") not in record_sources:
+            return Verdict(True, NO_RULE)
         where = f"record {record.name} (source {record.source})"
         if str(evidence.get("detail") or "") == "orphaned":
             sync_id = str(record.sync_id or "")
@@ -271,7 +281,10 @@ def _rekeyed(key: str, at: datetime) -> str:
 
 
 def _refreshed_label(signal: CtemSignal, record: Any, now: datetime, stale_days: int) -> str | None:
-    """The label of a kept inventory ``unseen`` signal under the current threshold, or ``None`` when unchanged."""
+    """The label of a kept inventory ``unseen`` signal as the pass writes it today, or ``None`` when unchanged.
+
+    Since #4210 the label carries no day count and no threshold (they are in the evidence).
+    """
     from app.services.ctem_inventory_staleness import _reason
 
     evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
@@ -283,6 +296,19 @@ def _refreshed_label(signal: CtemSignal, record: Any, now: datetime, stale_days:
     days = max(stale_days, (now - seen).days)
     label = f"{record.name}: {_reason('unseen', {'days_unseen': days}, stale_days)}"[:300]
     return None if label == signal.subject_label else label
+
+
+#: The day count and threshold an inventory case title carried before #4210.
+_TITLE_COUNT = re.compile(r": not seen by its source for \d+ days \(threshold \d+\)")
+
+
+def refreshed_title(title: str) -> str | None:
+    """A ``stale_asset`` case title without the day count and threshold it was opened with (#4210, pure).
+
+    ``None`` when the title carries none.
+    """
+    new = _TITLE_COUNT.sub(": not seen by its source", title or "")
+    return None if new == title else new
 
 
 async def rescope(
@@ -300,8 +326,12 @@ async def rescope(
     actor: str | None = None,
     clock: Any = time.monotonic,
     now: datetime | None = None,
+    record_sources: tuple[str, ...] = (),
 ) -> dict[str, Any]:
-    """Re-scope the matched open cases; see the module rule. ``ValueError`` on a bad filter or cursor."""
+    """Re-scope the matched open cases; see the module rule. ``ValueError`` on a bad filter or cursor.
+
+    *record_sources* (#4210): only inventory records of those sources may close a case.
+    """
     from app.services import ctem_case_loop as loop
     from app.services import ctem_cases as rules
     from app.services import organization_context as org_context
@@ -366,7 +396,15 @@ async def rescope(
         mine = [signals[m.external_id] for m in rows if m.source == loop.SIGNAL_SOURCE and m.external_id in signals]
         others = len(rows) - len(mine)
         verdicts = [
-            decide_member(s, records=records, sync_ids=sync_ids, hosts=hosts, now=at, stale_days=stale_days)
+            decide_member(
+                s,
+                records=records,
+                sync_ids=sync_ids,
+                hosts=hosts,
+                now=at,
+                stale_days=stale_days,
+                record_sources=record_sources,
+            )
             for s in mine
         ]
         closes, why = case_outcome(bool(getattr(case, "validation_plan", False)), verdicts, others)
@@ -382,6 +420,10 @@ async def rescope(
                         s.subject_label = label
                         s.updated_at = at
                         labels_refreshed += 1
+                title = refreshed_title(case.title)
+                if title:
+                    case.title = title
+                    labels_refreshed += 1
             continue
         by_reason[why] += 1
         closing.append(str(case.id))

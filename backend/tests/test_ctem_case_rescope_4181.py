@@ -121,11 +121,12 @@ def test_the_rekey_frees_the_key_and_fits_the_column() -> None:
     assert new != key and len(new) <= 200 and new.endswith(f":rescoped:{int(NOW.timestamp())}")
 
 
-def test_a_kept_signal_gets_the_current_threshold_in_its_label() -> None:
+def test_a_kept_signal_loses_the_threshold_in_its_label() -> None:
+    # #4210: the day count and the threshold moved to the evidence.
     record = _record(40)
     signal = _inventory_signal(record)
     label = rescope._refreshed_label(signal, record, NOW, 30)
-    assert label == "srv-01: not seen by its source for 40 days (threshold 30)"
+    assert label == "srv-01: not seen by its source"
     signal.subject_label = label
     assert rescope._refreshed_label(signal, record, NOW, 30) is None
 
