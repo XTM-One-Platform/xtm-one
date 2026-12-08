@@ -86,6 +86,26 @@ def test_another_package_of_the_same_ghsa_does_not_supersede() -> None:
 
 
 @pytest.mark.asyncio
+async def test_the_cap_counts_only_by_number_reads(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(gone, "MAX_MEMBERS_PER_REPOSITORY", 2)
+    # Three members open in the listing come first and must not spend the cap.
+    listed = [_member("900"), _member("901"), _member("902")]
+    unlisted = [_member("30"), _member("10"), _member("20")]
+    get = _get(
+        {
+            "state=open&per_page=100": (200, [_alert(900), _alert(901), _alert(902)]),
+            "/alerts/10": (404, None),
+            "/alerts/20": (404, None),
+        }
+    )
+    _, reads = await gone.read_repository(get, REPO, listed + unlisted)
+    assert {n for n, r in reads.items() if r == gone.PRESENT} == {"900", "901", "902"}
+    # The two oldest unlisted alerts are read, in a stable order; the third waits.
+    assert {n for n, r in reads.items() if r == gone.GONE} == {"10", "20"}
+    assert "30" not in reads
+
+
+@pytest.mark.asyncio
 async def test_a_403_on_the_member_closes_nothing_and_counts_an_error() -> None:
     get = _get({"state=open&per_page=100": (200, [_alert(749)]), "/alerts/745": (403, None)})
     listing, reads = await gone.read_repository(get, REPO, [_member("745")])

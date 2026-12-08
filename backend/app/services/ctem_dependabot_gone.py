@@ -167,10 +167,16 @@ async def read_repository(get: Get, repository: str, members: list[Member]) -> t
     if not listing.ok:
         return listing, reads
     open_numbers = {_text(a.get("number")) for a in listing.open_alerts}
-    for member in members[:MAX_MEMBERS_PER_REPOSITORY]:
+    to_read: list[Member] = []
+    for member in members:
         if member.number in open_numbers:
             reads[member.number] = PRESENT
-            continue
+        else:
+            to_read.append(member)
+    # The cap counts only the by-number reads, oldest alert first: a member the
+    # listing already answered spends nothing, and the order is stable run to run.
+    to_read.sort(key=lambda m: (int(m.number) if m.number.isdigit() else 0, m.number))
+    for member in to_read[:MAX_MEMBERS_PER_REPOSITORY]:
         try:
             status, _ = await get(f"/repos/{repo}/dependabot/alerts/{quote(member.number, safe='')}")
         except Exception:
