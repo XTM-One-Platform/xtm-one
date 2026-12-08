@@ -1119,7 +1119,7 @@ async def note_event(
         await _close_at_source(provider, aikido_issue_id(payload))
         return False
     if provider == "github" and event_key in DEPENDABOT_CLOSING_EVENTS:
-        await _close_at_source(provider, dependabot_alert_id(payload))
+        await _close_dependabot(event_key, payload, integration_id)
         return False
     if provider == "github" and event_key in (*SECRET_SCANNING_CLOSING_EVENTS, *CODE_SCANNING_CLOSING_EVENTS):
         # #2436: a resolved secret or a fixed code alert closes the members its signal holds.
@@ -1422,11 +1422,60 @@ async def rename_dependabot_signals(db: Any, organization_id: Any, *, dry_run: b
     return {"dry_run": dry_run, "dependabot_signals": seen, "renamed": renamed, "sample": sample}
 
 
-async def _close_at_source(provider: str, external_id: str) -> int:
+async def _close_dependabot(event_key: str, payload: Mapping[str, Any], integration_id: str | None) -> int:
+    """A Dependabot closing delivery (#4207): a person's ``dismissed`` closes; ``fixed`` and ``auto_dismissed`` check.
+
+    The version the alert's manifest pins on the default branch is read first
+    (``ctem_dependabot_close_guard``): patched or gone closes with that evidence in
+    the note; still vulnerable records a ``source_contradiction`` event and keeps the
+    members open; unreadable closes nothing (the next delivery or sync tries again).
+    """
+    from app.services import ctem_dependabot_close_guard as guard
+
+    external_id = dependabot_alert_id(payload)
+    if not external_id:
+        return 0
+    if event_key not in guard.GUARDED_EVENTS:
+        return await _close_at_source("github", external_id)
+    verdict = await guard.check(payload, integration_id)
+    if verdict.action == guard.CLOSE:
+        return await _close_at_source("github", external_id, note=verdict.note)
+    if verdict.action == guard.CONTRADICTION:
+        await _contradict_at_source("github", external_id, verdict.note, verdict.facts)
+    return 0
+
+
+async def _contradict_at_source(provider: str, external_id: str, reason: str, facts: Mapping[str, Any]) -> int:
+    """Record a ``source_contradiction`` on the cases of *external_id*'s signals; never raises (#4207)."""
+    from app.core.database import async_session
+    from app.services import ctem_case_loop
+    from app.services.organizations import get_primary
+
+    try:
+        async with async_session() as db:
+            primary = await get_primary(db)
+            if primary is None:
+                return 0
+            written = await ctem_case_loop.record_source_contradiction(
+                db,
+                organization_id=primary.id,
+                provider=provider,
+                external_id=external_id,
+                reason=reason,
+                evidence=facts,
+            )
+            await db.commit()
+            return written
+    except Exception:
+        logger.warning("CTEM source contradiction of %s %s not recorded", provider, external_id, exc_info=True)
+        return 0
+
+
+async def _close_at_source(provider: str, external_id: str, *, note: str | None = None) -> int:
     """Close the case members of the signals *provider* recorded for *external_id*; never raises.
 
     How many members were closed. A case whose last open member closes is
-    resolved on a provider re-scan validation (CTEM-25).
+    resolved on a provider re-scan validation (CTEM-25); *note* names the evidence (#4207).
     """
     if not external_id:
         return 0
@@ -1441,7 +1490,12 @@ async def _close_at_source(provider: str, external_id: str) -> int:
                 return 0
             pending = ctem_case_loop.PendingEvents()
             closed = await ctem_case_loop.close_signal_members(
-                db, organization_id=primary.id, provider=provider, external_id=external_id, events=pending
+                db,
+                organization_id=primary.id,
+                provider=provider,
+                external_id=external_id,
+                events=pending,
+                note=note,
             )
             await db.commit()
             await ctem_case_loop.publish_pending(pending)

@@ -2459,6 +2459,7 @@ async def close_signal_members(
     external_id: str,
     events: PendingEvents | None = None,
     now: datetime | None = None,
+    note: str | None = None,
 ) -> int:
     """The source closed its object: close the case members of the signals it recorded for it.
 
@@ -2466,7 +2467,8 @@ async def close_signal_members(
     resolved on a passing provider re-scan reference (:func:`record_validation`,
     kind :data:`RESCAN_KIND`), so the proof rule and the events stay those of
     any validation. A case already closed, or with members still open, only
-    records the closed member. The caller commits.
+    records the closed member. *note* (#4207): the evidence the close read (the
+    version pinned and the commit), written on the event and the validation. The caller commits.
     """
     if not (provider or "").strip() or not (external_id or "").strip():
         return 0
@@ -2511,7 +2513,7 @@ async def close_signal_members(
                 "issue_closed",
                 now,
                 issue=f"{SIGNAL_SOURCE}:{signal.id}",
-                reason=f"closed at source: {provider} {external_id}"[:300],
+                reason=(note or f"closed at source: {provider} {external_id}")[:300],
             )
         )
         await db.flush()
@@ -2531,11 +2533,79 @@ async def close_signal_members(
                 kind=RESCAN_KIND,
                 ref=external_id,
                 result="passed",
-                note="closed at source",
+                note=(note or "closed at source")[:300],
                 events=events,
                 now=now,
             )
     return closed
+
+
+#: The case event kind of a source that says fixed while the code still pins the vulnerable version (#4207).
+SOURCE_CONTRADICTION = "source_contradiction"
+
+
+async def record_source_contradiction(
+    db: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    provider: str,
+    external_id: str,
+    reason: str,
+    evidence: Mapping[str, Any] | None = None,
+    now: datetime | None = None,
+) -> int:
+    """The source closed its object but the code says otherwise: keep the members open, tell the case (#4207).
+
+    One :data:`SOURCE_CONTRADICTION` event per open member of the signals *provider*
+    recorded for *external_id*; nothing closes and the case state does not move. How
+    many events were written. The caller commits.
+    """
+    if not (provider or "").strip() or not (external_id or "").strip():
+        return 0
+    now = now or datetime.now(UTC)
+    signals = (
+        (
+            await db.execute(
+                select(CtemSignal).where(
+                    CtemSignal.organization_id == organization_id,
+                    CtemSignal.source_provider == provider,
+                    CtemSignal.source_external_id == external_id,
+                    CtemSignal.case_id.is_not(None),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    written = 0
+    for signal in signals:
+        if signal.case_id is None:
+            continue
+        member = (
+            await db.execute(
+                select(CtemCaseIssue).where(
+                    CtemCaseIssue.case_id == signal.case_id,
+                    CtemCaseIssue.source == SIGNAL_SOURCE,
+                    CtemCaseIssue.external_id == str(signal.id),
+                    CtemCaseIssue.open.is_(True),
+                )
+            )
+        ).scalar_one_or_none()
+        if member is None:
+            continue
+        db.add(
+            _event(
+                signal.case_id,
+                rules.SYSTEM_ACTOR,
+                SOURCE_CONTRADICTION,
+                now,
+                issue=f"{SIGNAL_SOURCE}:{signal.id}",
+                reason=reason[:300],
+                evidence=json.dumps(dict(evidence or {}), default=str)[:2000],
+            )
+        )
+        written += 1
+    return written
 
 
 def _first_measured_asset_ids(signal: CtemSignal) -> list[str]:

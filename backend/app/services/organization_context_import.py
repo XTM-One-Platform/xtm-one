@@ -2083,7 +2083,14 @@ async def store_endpoint_software(db: AsyncSession, plan: ImportPlan, *, user_id
         from app.services import ctem_code_findings
 
         spec = ctem_code_findings.DEFENDER_TVM if plan.source == "defender" else ctem_code_findings.GITLAB
-        await ctem_code_findings.record_findings(db, plan.findings, organization_id=primary.id, spec=spec)
+        # #4207: a GitLab finding gone from the list while its package is still pinned is not closed.
+        await ctem_code_findings.record_findings(
+            db,
+            plan.findings,
+            organization_id=primary.id,
+            spec=spec,
+            software=plan.software if spec is ctem_code_findings.GITLAB else None,
+        )
     if plan.repositories and user_id:
         # Dependencies matched to OpenCTI vulnerabilities, PURL first (#1331, slice 4).
         from app.services import ctem_dependency_matches
