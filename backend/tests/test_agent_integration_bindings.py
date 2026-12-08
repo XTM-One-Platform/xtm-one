@@ -364,8 +364,9 @@ def test_every_turn_an_assignment_run_hands_down_takes_that_identity():
 def test_a_consult_or_transfer_of_a_run_on_the_agent_level_lane_uses_no_memory():
     """Acting as the run's person, the turn would read that person's memory
     into what the agent-level pool keeps: each ``run_agent_chat`` call of the
-    run turns memory off when the run's lane is the agent-level one, and each
-    turn a chat turn hands down keeps its own setting."""
+    run turns memory off when the run is a person's on the agent-level lane (a
+    run with no person has none to keep out), and each turn a chat turn hands
+    down keeps its own setting."""
     import inspect
     import textwrap
 
@@ -376,7 +377,14 @@ def test_a_consult_or_transfer_of_a_run_on_the_agent_level_lane_uses_no_memory()
     assert len(calls) == 2
     for call in calls:
         value = next(keyword.value for keyword in call.keywords if keyword.arg == "without_memory")
-        assert ast.unparse(value) == "_run_lane is None"
+        assert ast.unparse(value) == "_helpers_without_memory"
+    assigned = [
+        node.value
+        for node in ast.walk(run)
+        if isinstance(node, ast.Assign)
+        and any(isinstance(t, ast.Name) and t.id == "_helpers_without_memory" for t in node.targets)
+    ]
+    assert [ast.unparse(v) for v in assigned] == ["_run_lane is None and run.user_id is not None"]
     chat = ast.parse(textwrap.dedent(inspect.getsource(agent_chat.run_agent_chat)))
     handed = [
         keyword.value

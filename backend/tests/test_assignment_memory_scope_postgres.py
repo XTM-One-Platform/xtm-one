@@ -1078,7 +1078,8 @@ async def test_a_runs_memory_tools_use_the_runs_lane(monkeypatch, runner: str, l
 async def test_a_task_spawned_for_a_run_on_the_agent_level_lane_uses_no_memory() -> None:
     """A background task's turn acts as its parent run's person: spawned for
     a run on the agent-level lane, or for a task's run that carries the mark,
-    it uses no memory; spawned for a run in a person's lane, it keeps it."""
+    it uses no memory; spawned for a run in a person's lane, or for a run
+    with no person (none to keep out), it keeps it."""
     from app.models.assignment import AssignmentRun
     from app.services.assignment_engine import (
         NO_MEMORY_CONTEXT,
@@ -1105,7 +1106,8 @@ async def test_a_task_spawned_for_a_run_on_the_agent_level_lane_uses_no_memory()
     shared, personal = _run(owner), _run(member)
     marked = _run(member, {NO_MEMORY_CONTEXT: True})
     private = _run(owner, {PRIVATE_MEMORY_LANE_CONTEXT: True})
-    rows = {r.id: r for r in (shared, personal, marked, private)}
+    ownerless = _run(None)
+    rows = {r.id: r for r in (shared, personal, marked, private, ownerless)}
 
     class _DB:
         async def get(self, model, key):
@@ -1118,6 +1120,7 @@ async def test_a_task_spawned_for_a_run_on_the_agent_level_lane_uses_no_memory()
     assert await inherited_no_memory_context(db, str(marked.id)) == {NO_MEMORY_CONTEXT: True}
     assert await inherited_no_memory_context(db, str(personal.id)) == {}
     assert await inherited_no_memory_context(db, str(private.id)) == {}
+    assert await inherited_no_memory_context(db, str(ownerless.id)) == {}
     assert await inherited_no_memory_context(db, None) == {}
 
 
