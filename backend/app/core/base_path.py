@@ -144,6 +144,7 @@ SPA_FIRST_SEGMENTS: frozenset[str] = frozenset(
         "desktop",
         "evaluations",
         "files",
+        "filigran-experience",
         "fleets",
         "flows",
         "forgot-password",
