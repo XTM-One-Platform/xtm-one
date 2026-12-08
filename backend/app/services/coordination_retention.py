@@ -47,8 +47,8 @@ RETENTION_KEYS: dict[str, str] = {
     "ctem_signal_discarded_days": "ctem_signal_discarded_retention_days",
     # Watchlist CTEM signals, deleted N days after their last sighting (#2581).
     "ctem_signal_watchlist_days": "ctem_signal_watchlist_retention_days",
-    # Unmatched (``to_validate``) CTEM signals, deleted N days after their last sighting;
-    # also the bound of their profile-change re-decision (#2726).
+    # Unmatched (``to_validate``) CTEM signals (#2726): kept as a setting and read by nothing
+    # since #4282 (parked signals are never deleted and every re-decision takes them all).
     "ctem_signal_unmatched_days": "ctem_signal_unmatched_retention_days",
 }
 
@@ -79,18 +79,6 @@ def coordination_retention_days(stored: Mapping[str, Any] | None) -> dict[str, i
         else:
             out[key] = _env_default(key)
     return out
-
-
-async def unmatched_signal_retention_days(db: Any) -> int:
-    """The effective unmatched CTEM signal window (#2726), read on *db*; the default on a read failure."""
-    from app.api.v1.platform_settings_helpers import peek_platform_settings
-
-    try:
-        ps = await peek_platform_settings(db)
-        stored = getattr(ps, "coordination_retention", None) if ps else None
-    except Exception:
-        stored = None
-    return coordination_retention_days(stored if isinstance(stored, Mapping) else None)["ctem_signal_unmatched_days"]
 
 
 async def effective_coordination_retention() -> dict[str, int]:
