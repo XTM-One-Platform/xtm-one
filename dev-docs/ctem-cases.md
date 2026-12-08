@@ -1146,7 +1146,12 @@ of a generation: the build takes `ctem:cases:view-build:<user>:<vertical>:<gener
 (Redis `SET NX`, `BUILD_LOCK_SECONDS`, 15 min) and another pod that finds it held
 stands down. The OpenCTI issue construction runs in a worker thread, off the event
 loop, and the read logs the time of each phase (stack and relations, remediations,
-issues). With none, the read waits
+issues). The remediation batches of that read go to OpenCTI at once
+(`_REMEDIATION_CONCURRENCY`, #4152). The organization's matcher stack is shared
+through Redis (`ctem:cases:matcher-stack:v2:<org>:<profile version>`): fresh for
+`MATCHER_STACK_TTL_SECONDS` (5 min, the `:fresh` marker), then still served up to
+`MATCHER_STACK_STALE_SECONDS` (1 h) while one pod computes the next one in the
+background (#4152), so only a cold cache computes it on the build. With none, the read waits
 `LIST_BUILD_WAIT_SECONDS` (2 s, #2139: a 503 held 10 s was no fail-fast answer) for that build, then answers 503 with
 `Retry-After` (`LIST_RETRY_AFTER_SECONDS`, 30 s): never a whole view build on
 the request (400 s on a large tenant). When another pod holds the build, the wait
