@@ -23734,5 +23734,11 @@
   "Last active": "Última actividad",
   "First used": "Primer uso",
   "Observability views": "Vistas de observabilidad",
-  "Adoption": "Adopción"
+  "Adoption": "Adopción",
+  "Not affected: product not seen": "No afectado: producto no visto",
+  "Show assets not affected": "Mostrar activos no afectados",
+  "Assets not affected": "Activos no afectados",
+  "{count, plural, =0 {No member is set apart} one {# member runs none of the affected products: not counted, not in the ticket} other {# members run none of the affected products: not counted, not in the ticket}}": "{count, plural, =0 {Ningún miembro está apartado} one {# miembro no ejecuta ninguno de los productos afectados: no contado, fuera del ticket} other {# miembros no ejecutan ninguno de los productos afectados: no contados, fuera del ticket}}",
+  "Older reading: {source}, synced {date}: {versions}": "Lectura anterior: {source}, sincronizada el {date}: {versions}",
+  "Asset last seen by {source} on {date}": "Activo visto por última vez por {source} el {date}"
 }
