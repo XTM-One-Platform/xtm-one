@@ -965,6 +965,27 @@ async def rollback_attack_surface_provider_added(
     return result
 
 
+@router.post("/attack-surface/repair-rolled-back-case-opened")
+async def repair_attack_surface_rolled_back_case_opened(
+    body: SurfaceRepair,
+    db: AsyncSession = Depends(get_db),
+    _admin: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Discard the rolled-back signals still ``case_opened`` on a closed case (#4204).
+
+    One-off repair, administrators, ``dry_run`` by default: the signals a provider-added
+    rollback left in ``case_opened`` move to ``discarded``, their ``case_id`` kept.
+    """
+    _require_xtm_one()
+    from app.services import ctem_attack_surface as surface
+
+    result = await surface.repair_rolled_back_case_opened(db, await _organization_id(db), dry_run=body.dry_run)
+    # A dry run writes nothing, so the commit is a no-op there; committing on every path
+    # keeps the writes visible before the response is sent.
+    await db.commit()
+    return result
+
+
 @router.post("/attack-surface/release-pass-held")
 async def release_attack_surface_pass_held(
     body: SurfaceRepair,
