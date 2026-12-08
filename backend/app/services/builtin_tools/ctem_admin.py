@@ -148,10 +148,9 @@ async def pass_outcomes(db: Any, organization_id: uuid.UUID) -> dict[str, Any]:
     evidence health pass from the outcome each keeps after a run (30 days). ``runs`` (#3059): the
     last run of every pass of ``ctem_pass_runs.PASS_NAMES``, the lookup retry and new-signal
     recheck passes included. ``signal_inbox_depth`` (#4172): the verified deliveries waiting in the
-    signal inbox (``None`` when it cannot be read), beside the inbox pass's last run;
-    ``signal_inbox_dead_lettered`` (#4280): the deliveries kept out of the drain past an attempt cap.
-    ``signal_inbox`` (#4281): the top providers and event keys waiting, the oldest age, accepted and
-    settled per minute, the estimated drain time and the reason the last pass left deliveries waiting.
+    signal inbox (``None`` when it cannot be read), beside the inbox pass's last run. ``signal_inbox``
+    (#4281): the top providers and event keys waiting, the oldest age, accepted and settled per
+    minute, the estimated drain time and the reason the last pass left deliveries waiting.
     """
     from app.services import (
         ctem_attack_surface,
@@ -176,8 +175,6 @@ async def pass_outcomes(db: Any, organization_id: uuid.UUID) -> dict[str, Any]:
         "evidence_health": await ctem_evidence_health.last_outcome(),
         "runs": await ctem_pass_runs.read_all(),
         "signal_inbox_depth": depth,
-        # #4280: deliveries past an attempt cap, kept out of the drain and replayable, never deleted.
-        "signal_inbox_dead_lettered": await ctem_signal_inbox.dead_letter_count(),
         # #4281: what waits (top provider and event key), the oldest age, the rates, the drain estimate.
         "signal_inbox": await ctem_signal_inbox_metrics.summary(depth),
     }
@@ -326,9 +323,14 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
             return "Error: the purge could not be started right now. Say so; nothing was deleted."
         return _dump({"job": job, "follow": f"{PURGE_READ_TOOL} answers the job until its state is no longer running."})
 
-    async def _resume_resync(job_id: str = "", confirm: str = "", routes: list[str] | None = None) -> str:
+    async def _resume_resync(
+        job_id: str = "",
+        confirm: str = "",
+        routes: list[str] | None = None,
+        sources: dict[str, Any] | None = None,
+    ) -> str:
         if routes:
-            return await _routes_resync(list(routes), confirm)
+            return await _routes_resync(list(routes), confirm, sources)
         from app.core.database import async_session
         from app.services import ctem_signal_purge as purge
 
@@ -352,7 +354,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
             return "Error: the resync could not be resumed right now. Say so; nothing ran."
         return _dump({"job": job, "follow": f"{PURGE_READ_TOOL} answers the job until its state is no longer running."})
 
-    async def _routes_resync(routes: list[str], confirm: str) -> str:
+    async def _routes_resync(routes: list[str], confirm: str, sources: dict[str, Any] | None = None) -> str:
         from app.core.database import async_session
         from app.services import ctem_signal_purge as purge
         from app.services import ctem_signal_resync
@@ -369,7 +371,8 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         if str(confirm or "").strip() != purge.RESYNC_CONFIRM_WORD:
             return f"Refused: confirm must be {purge.RESYNC_CONFIRM_WORD}. Nothing ran."
         try:
-            planned = purge.routes_plan(routes)
+            # #4290: the windows of the chosen routes, as the REST route takes them; defaults without.
+            planned = purge.routes_plan(routes, sources if isinstance(sources, dict) else None)
         except ctem_signal_resync.WindowError as exc:
             return f"Refused: {exc}. Nothing ran."
         try:
@@ -799,13 +802,14 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ),
         ToolDefinition(
             name=RESUME_RESYNC_TOOL,
-            description="Admin: resume cut purge resync (job_id) or replay routes; no delete.",
+            description="Admin: resume cut resync or replay routes; no delete.",
             input_schema={
                 "type": "object",
                 "properties": {
                     "job_id": {"type": "string"},
                     "confirm": {"type": "string"},
                     "routes": {"type": "array", "items": {"type": "string"}},
+                    "sources": {"type": "object"},
                 },
                 "required": ["confirm"],
             },

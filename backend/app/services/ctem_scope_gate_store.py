@@ -69,44 +69,11 @@ READ_CACHE_SECONDS = 300.0
 _SHAREABLE_REMOTE_READS = frozenset({"cve_software", "threat_software", "cve_fixes", "cve_scores", "opencrq_scores"})
 #: The reads :func:`shared_reads` lets every session of one bulk caller share (#3139 reopen): the
 #: organization's software profile, its link index and the OpenCRQ reads, the same for every signal.
-#: #4280: and the merged inventory identifier index (#4233), rebuilt per delivery session before.
-_SHAREABLE_READS = (
-    frozenset({"profile", "links", "fallback_reader", "scenarios", "inventory-identifiers"}) | _SHAREABLE_REMOTE_READS
-)
+_SHAREABLE_READS = frozenset({"profile", "links", "fallback_reader", "scenarios"}) | _SHAREABLE_REMOTE_READS
 #: The cache of :data:`_SHAREABLE_READS` the running bulk caller shares, ``None`` outside one.
 _SHARED_READS: ContextVar[dict[tuple[Any, ...], tuple[float, Any]] | None] = ContextVar(
     "ctem_scope_gate_shared_reads", default=None
 )
-
-
-#: #4280: set by the signal inbox drain: the record-time gate takes no OpenCTI or OpenCRQ read.
-_RECORD_TIME_LOCAL: ContextVar[bool] = ContextVar("ctem_scope_gate_record_time_local", default=False)
-
-
-@contextmanager
-def local_record_time_gate() -> Iterator[None]:
-    """#4280: the gate of every signal recorded inside the block reads nothing remote.
-
-    The signal inbox recorded one OpenCTI delivery in over 5 s: the record-time gate read the
-    software, fixes and scores of each delivery's CVEs from OpenCTI (a 15 s lookup timeout, one
-    cache key per CVE list, so a backlog of distinct deliveries missed the cache every time) while
-    the delivery's 5 s budget ran out, and the delivery was retried, never recorded. Inside the
-    block a new signal that needs such a read is recorded and left ``new`` for :func:`drain_new`,
-    which takes the reads in bulk ahead of its decisions; a re-sighting is decided on local reads.
-    """
-    token = _RECORD_TIME_LOCAL.set(True)
-    try:
-        yield
-    finally:
-        _RECORD_TIME_LOCAL.reset(token)
-
-
-def needs_remote_reads(row: CtemSignal) -> bool:
-    """#4280: whether the gate may read OpenCTI for *row*: it names a CVE or an OpenCTI threat (pure)."""
-    facts = facts_of(row)
-    if not isinstance(facts, gate.SignalFacts):
-        return False
-    return bool(gate.signal_cve_ids(facts.subject_ref, facts.subject_label, facts.evidence) or threat_opencti_id(facts))
 
 
 @contextmanager
@@ -1008,9 +975,13 @@ async def read_opencrq_scores(
         return (None, None), "OpenCRQ not read: no reader"
     try:
         from app.integrations.providers.opencrq._common import _resolve_tenant, _trpc
-        from app.services.ctem_cve_software import LOOKUP_TIMEOUT_SECONDS, MAX_CVES
+        from app.services.ctem_cve_software import MAX_CVES, read_timeout
         from app.services.organization_context_opencrq import _opencrq_connection
 
+        timeout = read_timeout()
+        if timeout is None:
+            # #4293: the pass read deadline has passed: not read, decided without it.
+            return (None, None), OPENCRQ_SCORES_FAILED
         connection = await _opencrq_connection(db, str(user_id))
         if isinstance(connection, str):
             return (None, None), f"OpenCRQ not read: {connection}"
@@ -1025,9 +996,7 @@ async def read_opencrq_scores(
             )
             return found if not error and isinstance(found, dict) else None
 
-        rows = await asyncio.wait_for(
-            asyncio.gather(*(one(cve) for cve in cves[:MAX_CVES])), timeout=LOOKUP_TIMEOUT_SECONDS
-        )
+        rows = await asyncio.wait_for(asyncio.gather(*(one(cve) for cve in cves[:MAX_CVES])), timeout=timeout)
         known = [row for row in rows if row]
         return (_highest([r.get("cvss") for r in known]), _highest([r.get("epss") for r in known])), gate.LOOKUP_READ
     except TimeoutError:
@@ -1096,10 +1065,33 @@ async def prepare_cve_reads(
     *deadline* (a ``time.monotonic()`` value, #3044) is read before every row after the first:
     past it the rest is left unread. Answers how many of *rows* were prepared, so a caller
     decides only those and a slow OpenCTI never spends a whole pass with nothing decided.
+    #4293: each read is also bounded by the time left before *deadline* (``read_deadline``), so
+    one row's reads never run on past it; a read the deadline cuts is a failed read.
 
     *states* are the row states read (the states the gate moves by default); the dry run of
     #4125 also reads the ``case_opened`` rows it decides again without moving them.
     """
+    from app.services.ctem_cve_software import read_deadline
+
+    if deadline is None:
+        return await _prepare_rows(db, rows, profiles=profiles, links=links, release=release, states=states)
+    with read_deadline(deadline):
+        return await _prepare_rows(
+            db, rows, profiles=profiles, links=links, release=release, deadline=deadline, states=states
+        )
+
+
+async def _prepare_rows(
+    db: AsyncSession,
+    rows: list[CtemSignal],
+    *,
+    profiles: dict[uuid.UUID, Any] | None,
+    links: dict[uuid.UUID, Any] | None,
+    release: bool,
+    deadline: float | None = None,
+    states: tuple[str, ...] = GATED_STATES,
+) -> int:
+    """:func:`prepare_cve_reads` under its read deadline."""
     _forget_failures(db)
     release = release and not _in_savepoint(db)
     for index, row in enumerate(rows):
@@ -1271,18 +1263,9 @@ async def evaluate_after_record(db: AsyncSession, row: CtemSignal, *, created: b
             logger.warning("ctem_signal.recorded not built for %s", getattr(row, "id", "?"), exc_info=True)
             return
         pending.items.insert(0, item)
-
-    remote = True
-    if _RECORD_TIME_LOCAL.get() and needs_remote_reads(row):
-        if created:
-            # #4280: no OpenCTI read on the inbox's record path: drain_new decides it with bulk reads.
-            recorded(None)
-            return pending
-        # #4280: a re-sighting is decided on what is cached; an unread lookup leaves it incomplete (retried).
-        remote = False
     try:
         async with db.begin_nested():
-            await evaluate(db, row, remote_reads=remote)
+            await evaluate(db, row)
     except Exception:
         logger.warning(
             "CTEM scope gate failed on signal %s; deciding it again without remote reads",
@@ -1495,7 +1478,13 @@ async def recheck_lookup_failed(
     :data:`LOOKUP_ATTEMPTS_MAX` times, whose last decision is older than
     :func:`lookup_backoff`; *batch* per call, oldest first. The OpenCTI reads are
     taken up front by :func:`prepare_cve_reads` (no row lock held, connection
-    released), then each row is decided in its own savepoint. The caller commits.
+    released), then each row is decided in its own savepoint.
+
+    #4293: the rows are decided :data:`LOOKUP_RETRY_CHUNK` at a time, each chunk committed before
+    the next, and no chunk starts past *deadline* less :data:`DECIDE_RESERVE_SECONDS`: a pass cut
+    at its hard limit keeps what it decided (a decided row leaves the selection by its backoff, so
+    the next pass takes other rows), and the rows not reached are counted ``deferred``. The caller
+    commits the last chunk.
     """
     from sqlalchemy import and_, or_
 
@@ -1543,7 +1532,26 @@ async def recheck_lookup_failed(
             )
         ).scalars()
     )
-    return await _decide_again(db, rows, now=at, isolate=True, deadline=deadline)
+    counts: dict[str, int] = {}
+    for start in range(0, len(rows), LOOKUP_RETRY_CHUNK):
+        if start and deadline is not None and time.monotonic() >= deadline - DECIDE_RESERVE_SECONDS:
+            counts["deferred"] = counts.get("deferred", 0) + len(rows) - start
+            break
+        if start:
+            # #4293: the chunk before is kept whatever happens to this one.
+            await db.commit()
+        chunk = rows[start : start + LOOKUP_RETRY_CHUNK]
+        done = await _decide_again(db, chunk, now=at, isolate=True, deadline=deadline)
+        for state, count in done.items():
+            counts[state] = counts.get(state, 0) + count
+        if done.get("deferred"):
+            counts["deferred"] += len(rows) - start - len(chunk)
+            break
+    return counts
+
+
+#: #4293: how many rows :func:`recheck_lookup_failed` decides before it commits them.
+LOOKUP_RETRY_CHUNK = 25
 
 
 async def recheck_parked(
