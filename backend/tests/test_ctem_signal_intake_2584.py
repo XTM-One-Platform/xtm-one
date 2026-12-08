@@ -172,7 +172,14 @@ async def test_a_tick_drains_batch_after_batch_until_the_inbox_is_empty(monkeypa
     monkeypatch.setattr(inbox, "drain", drain)
     totals = await inbox.drain_within(60)
     assert len(calls) == 4
-    assert totals == {"recorded": 450, "retried": 0, "dead_lettered": 0, "coalesced": 150, "deferred": 0}
+    assert totals == {
+        "recorded": 450,
+        "recorded_noop": 0,
+        "retried": 0,
+        "dead_lettered": 0,
+        "coalesced": 150,
+        "deferred": 0,
+    }
 
 
 async def test_a_tick_stops_at_its_budget_and_on_retries_alone(monkeypatch: Any) -> None:
@@ -255,6 +262,8 @@ async def test_a_batch_stops_at_its_deadline_row_by_row_and_leaves_the_rest(monk
         given_back.append(list(row_ids))
 
     monkeypatch.setattr(inbox, "record", slow_record)
+    # #4280: these deliveries name no listener; the recorded_noop pre-filter is not what this test reads.
+    monkeypatch.setattr(inbox, "settles_as_noop", lambda *_a, **_k: False)
     monkeypatch.setattr(inbox, "_delete", delete)
     monkeypatch.setattr(inbox, "_give_back", give_back)
     # #4172: a recording starts only with its timeout left before the deadline.
@@ -295,6 +304,8 @@ async def test_a_drain_without_deadline_records_the_whole_batch(monkeypatch: Any
         return None
 
     monkeypatch.setattr(inbox, "record", record)
+    # #4280: these deliveries name no listener; the recorded_noop pre-filter is not what this test reads.
+    monkeypatch.setattr(inbox, "settles_as_noop", lambda *_a, **_k: False)
     monkeypatch.setattr(inbox, "_delete", delete)
     counts = await inbox.drain(5)
     assert counts["recorded"] == 5 and counts["deferred"] == 0

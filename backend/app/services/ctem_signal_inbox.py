@@ -83,7 +83,82 @@ def drain_workers() -> int:
 
 
 def _counts() -> dict[str, int]:
-    return {"recorded": 0, "retried": 0, "dead_lettered": 0, "coalesced": 0, "deferred": 0}
+    return {"recorded": 0, "recorded_noop": 0, "retried": 0, "dead_lettered": 0, "coalesced": 0, "deferred": 0}
+
+
+def settles_as_noop(provider: str, event_key: str, payload: Any, integration_id: str | None, *, verified: bool) -> bool:
+    """#4280: whether no recorder can use this delivery, read on the existing exclusions only. Pure, no read.
+
+    An OpenCTI delivery that no listener row matches (no listener exists for that entity type or
+    event), or whose source or integration an administrator excluded (the cached exclusion maps),
+    and that names no tracked organization and is no analyst mark: :func:`record` would do nothing
+    with it but stamp the integration's last delivery. It is settled ``recorded_noop`` before the
+    scope gate, with no session. No relevance judgment is made here (#4282: one gate only); an
+    OpenAEV or other delivery, or one the exclusion maps are not cached for, always records.
+    """
+    if provider != "opencti" or not isinstance(payload, Mapping):
+        return False
+    from app.core.config import settings
+
+    if not verified or settings.is_copilot_like:
+        # The recorders record nothing from an unverified delivery, nor in Copilot mode.
+        return True
+    named = payload.get(TRACKED_KEY)
+    if isinstance(named, list) and named:
+        return False
+    from app.services.ctem_analyst_mark import MARKED_TYPE
+
+    data = payload.get("data")
+    if isinstance(data, Mapping) and str(data.get("type") or "").casefold() == MARKED_TYPE:
+        return False
+    from app.services import ctem_signal_listeners as listeners
+
+    found = listeners.match(provider, event_key, payload)
+    if found is None:
+        return True
+    from app.services import ctem_signal_sources as sources
+
+    row = found[0]
+    kind = "pir_playbook" if payload.get("xtm_source") == "pir_playbook" else "listener"
+    cached = sources.cached_exclusions()
+    if cached is not None and sources.is_excluded(cached[1], row.trigger_path, provider, kind, row.source):
+        return True
+    cached_ids = sources.cached_integration_exclusions() if integration_id else None
+    return bool(
+        cached_ids is not None
+        and sources.integration_excluded(cached_ids[1], provider, kind, row.source, integration_id)
+    )
+
+
+async def _settle_noops(batch: list[tuple[Any, ...]]) -> list[Any]:
+    """#4280: the rows of *batch* no recorder can use (:func:`settles_as_noop`); their integrations stamped.
+
+    Each integration's last delivery is stamped once for the batch (``note_delivery``, itself written
+    at most once a minute), as :func:`record` would have; the row ids are returned for deletion.
+    """
+    noop: list[Any] = []
+    stamp: set[str] = set()
+    for row in batch:
+        row_id, provider, integration_id, event_key, payload, verified = row[:6]
+        try:
+            settled = settles_as_noop(provider, event_key, payload, integration_id, verified=verified)
+        except Exception:
+            logger.debug("CTEM signal inbox: pre-filter not read for %s", row_id, exc_info=True)
+            settled = False
+        if settled:
+            noop.append(row_id)
+            if verified and integration_id:
+                stamp.add(str(integration_id))
+    from app.core.config import settings
+
+    if stamp and not settings.is_copilot_like:
+        # As note_event: a verified delivery stamps its integration's last delivery, Copilot mode never.
+        from app.core.database import intake_session
+        from app.services.ctem_signal_sources import note_delivery
+
+        for integration_id in sorted(stamp):
+            await note_delivery("opencti", integration_id, session_factory=intake_session)
+    return noop
 
 
 async def accept(
@@ -272,6 +347,15 @@ async def drain(limit: int = DRAIN_BATCH, *, deadline: float | None = None) -> d
             await _delete(row_id)
             unsettled.remove(row_id)
         counts["coalesced"] = len(folded)
+        # #4280: a delivery no recorder can use is settled before the scope gate, with no recording.
+        noop = await _settle_noops(batch)
+        if noop:
+            settled_noop = set(noop)
+            await _delete_many(noop)
+            for row_id in noop:
+                unsettled.remove(row_id)
+            batch = [row for row in batch if row[0] not in settled_noop]
+            counts["recorded_noop"] = len(noop)
         for row in batch:
             # #4172: a recording is started only with RECORD_TIMEOUT_SECONDS left before the deadline, so
             # the pass ends inside its budget instead of running into the grace and its cancellation.
@@ -488,7 +572,7 @@ async def _drain_worker(limit: int, stop: float, totals: dict[str, int]) -> None
         counts = await drain(limit, deadline=stop)
         for key, value in counts.items():
             totals[key] = totals.get(key, 0) + value
-        handled = counts.get("recorded", 0) + counts.get("dead_lettered", 0) + counts.get("coalesced", 0)
+        handled = sum(counts.get(key, 0) for key in ("recorded", "recorded_noop", "dead_lettered", "coalesced"))
         # Empty, or only retries left (a batch that recorded nothing): wait for the next pass.
         if handled == 0 or counts.get("deferred") or time.monotonic() >= stop:
             return
@@ -749,6 +833,18 @@ async def _dead_letter(row_id: Any, error: str) -> None:
                 last_error=(error or "")[:LAST_ERROR_MAX] or None,
             )
         )
+        await db.commit()
+
+
+async def _delete_many(row_ids: list[Any]) -> None:
+    """#4280: deliveries settled ``recorded_noop`` (no recorder can use them), deleted in one statement."""
+    if not row_ids:
+        return
+    from app.core.database import async_session
+    from app.models.ctem_signal_inbox import CtemSignalInbox
+
+    async with async_session() as db:
+        await db.execute(delete(CtemSignalInbox).where(CtemSignalInbox.id.in_(row_ids)))
         await db.commit()
 
 

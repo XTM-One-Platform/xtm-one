@@ -179,7 +179,7 @@ def test_only_a_recorded_or_folded_row_is_ever_deleted() -> None:
         if isinstance(node, ast.AsyncFunctionDef | ast.FunctionDef)
         and any(isinstance(call, ast.Call) and getattr(call.func, "id", "") == "delete" for call in ast.walk(node))
     }
-    assert deleters == {"_delete"}
+    assert deleters == {"_delete", "_delete_many"}
     callers = {
         node.name
         for node in ast.walk(tree)
@@ -187,6 +187,17 @@ def test_only_a_recorded_or_folded_row_is_ever_deleted() -> None:
         and any(isinstance(call, ast.Call) and getattr(call.func, "id", "") == "_delete" for call in ast.walk(node))
     }
     assert callers == {"drain", "_record_row"}
+    # _delete_many settles the recorded_noop rows only: called from drain, on the ids _settle_noops answered.
+    many = {
+        node.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.AsyncFunctionDef | ast.FunctionDef)
+        and any(
+            isinstance(call, ast.Call) and getattr(call.func, "id", "") == "_delete_many" for call in ast.walk(node)
+        )
+    }
+    assert many == {"drain"}
+    assert "await _delete_many(noop)" in inspect.getsource(inbox.drain)
     record_row = inspect.getsource(inbox._record_row)
     # In _record_row, _delete follows the success path only (after the try, never in an except).
     body = record_row.split("except Exception", 1)[1]

@@ -147,12 +147,21 @@ async def test_drain_records_deletes_retries_and_dead_letters(monkeypatch: pytes
         retried.append(row_id)
 
     monkeypatch.setattr(inbox, "record", record)
+    # #4280: these deliveries name no listener; the recorded_noop pre-filter is not what this test reads.
+    monkeypatch.setattr(inbox, "settles_as_noop", lambda *_a, **_k: False)
     monkeypatch.setattr(inbox, "_delete", delete)
     monkeypatch.setattr(inbox, "_dead_letter", dead_letter)
     monkeypatch.setattr(inbox, "_retry", retry)
 
     counts = await inbox.drain()
-    assert counts == {"recorded": 1, "retried": 1, "dead_lettered": 1, "coalesced": 0, "deferred": 0}
+    assert counts == {
+        "recorded": 1,
+        "recorded_noop": 0,
+        "retried": 1,
+        "dead_lettered": 1,
+        "coalesced": 0,
+        "deferred": 0,
+    }
     # #4280: only the recorded row is deleted; the failing one stays for a retry, the last is dead-lettered.
     assert deleted == [ok.id]
     assert retried == [failing.id] and dead == [last.id]

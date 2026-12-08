@@ -89,6 +89,8 @@ def _patch(monkeypatch: pytest.MonkeyPatch, table: _Inbox, record: Any) -> None:
 
     monkeypatch.setattr(database, "async_session", table.session)
     monkeypatch.setattr(inbox, "record", record)
+    # #4280: these deliveries name no listener; the recorded_noop pre-filter is not what this test reads.
+    monkeypatch.setattr(inbox, "settles_as_noop", lambda *_a, **_k: False)
     monkeypatch.setattr(inbox, "_delete", table.delete)
     monkeypatch.setattr(inbox, "_give_back", table.give_back)
     monkeypatch.setattr(inbox, "_retry", table.retry)
@@ -162,7 +164,14 @@ async def test_no_batch_is_claimed_without_time_to_record_one_delivery(monkeypat
 
     _patch(monkeypatch, table, record)
     counts = await inbox.drain(3, deadline=time.monotonic() + inbox.RECORD_TIMEOUT_SECONDS / 2)
-    assert counts == {"recorded": 0, "retried": 0, "dead_lettered": 0, "coalesced": 0, "deferred": 0}
+    assert counts == {
+        "recorded": 0,
+        "recorded_noop": 0,
+        "retried": 0,
+        "dead_lettered": 0,
+        "coalesced": 0,
+        "deferred": 0,
+    }
     assert table.attempts == dict.fromkeys(range(3), 0)
 
 
@@ -300,7 +309,7 @@ async def test_the_signal_inbox_pass_is_tracked_with_its_counts(monkeypatch: pyt
         return result
 
     async def drain_within(**_k: Any) -> dict[str, int]:
-        return {"recorded": 300, "retried": 1, "dead_lettered": 0, "coalesced": 4, "deferred": 0}
+        return {"recorded": 300, "recorded_noop": 0, "retried": 1, "dead_lettered": 0, "coalesced": 4, "deferred": 0}
 
     monkeypatch.setattr(ctem_pass_runs, "track", track)
     monkeypatch.setattr(inbox, "drain_within", drain_within)
