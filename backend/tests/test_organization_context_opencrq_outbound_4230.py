@@ -118,6 +118,20 @@ def test_an_asset_gone_or_filtered_out_is_withdrawn_only_when_this_sync_pushed_i
     assert list(plan.bodies) == ["a1"]
 
 
+def test_the_withdrawal_preview_names_the_asset_not_its_uuid() -> None:
+    plan = crq.plan_opencrq_assets_outbound(
+        {"a1": [WEB], "a2": [DB]},
+        {"a2": "sa-2", "a9": "sa-9", "a8": "sa-8"},
+        {},
+        {"criticality": ["high"]},
+        crq.opencrq_asset_names([{"id": "sa-9", "name": "old-host"}, {"id": "sa-2", "name": "crq-db"}]),
+    )
+    rows = {d["asset_id"]: d for d in plan.summary()["delete"]}
+    assert rows["a2"] == {"name": "db-01", "opencrq_asset_id": "sa-2", "asset_id": "a2"}
+    assert rows["a9"]["name"] == "old-host"
+    assert rows["a8"]["name"] == "a8"
+
+
 def test_push_answers_keep_the_canonical_ids() -> None:
     answers = crq.push_answers(
         {

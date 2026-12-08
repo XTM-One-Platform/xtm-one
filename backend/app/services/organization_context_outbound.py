@@ -152,13 +152,18 @@ class OutboundPlan:
     #: OpenCRQ assets (#4230): ``(XTM One asset id, supporting asset id)`` of each new asset linked to an
     #: existing OpenCRQ asset by a strong identity key, instead of created.
     linked: list[tuple[str, str]] = field(default_factory=list)
+    #: Display name of a ``delete`` entry whose key is an id rather than a name (OpenCRQ assets, #4230).
+    delete_names: dict[str, str] = field(default_factory=dict)
 
     def summary(self) -> dict[str, Any]:
         ref = f"{self.platform}_asset_id"
         return {
             "create": [{"name": n, "criticality": c} for n, c in self.create],
             "update": [{ref: a, "name": n, "criticality": c} for a, n, c in self.update],
-            "delete": [{"name": k, ref: a} for k, a in self.delete],
+            "delete": [
+                {"name": self.delete_names.get(k, k), ref: a, **({"asset_id": k} if self.platform == "opencrq" else {})}
+                for k, a in self.delete
+            ],
             "skipped": list(self.skipped),
             **({"unlinked_members": list(self.unlinked)} if self.unlinked else {}),
             **(

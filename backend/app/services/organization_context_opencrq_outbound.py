@@ -202,6 +202,7 @@ def plan_opencrq_assets_outbound(
     ids: Mapping[str, str],
     index: Mapping[tuple[str, str], str],
     filters: Mapping[str, Any] | None = None,
+    names: Mapping[str, str] | None = None,
 ) -> OutboundPlan:
     """What a run writes (pure): ``bodies`` keyed on the XTM One asset id, each to create, update or link.
 
@@ -210,6 +211,9 @@ def plan_opencrq_assets_outbound(
     - ``create``: the rest, which OpenCRQ's matcher still resolves before inserting;
     - ``delete``: an asset this sync pushed that left XTM One or the filter (XTM One's observation only);
     - ``skipped``: an asset OpenCRQ is the only source of.
+
+    A ``delete`` entry is keyed on the XTM One asset id; its preview name is the XTM One name when the
+    asset only left the filter, else the OpenCRQ name of the supporting asset (*names*), else the id.
     """
     plan = OutboundPlan(platform="opencrq")
     wanted: set[str] = set()
@@ -240,7 +244,15 @@ def plan_opencrq_assets_outbound(
     for asset_id, supporting_id in ids.items():
         if asset_id not in wanted:
             plan.delete.append((asset_id, supporting_id))
+            name = _first(assets.get(asset_id) or [], "name") or _text((names or {}).get(supporting_id))
+            if name:
+                plan.delete_names[asset_id] = name
     return plan
+
+
+def opencrq_asset_names(assets: Iterable[Mapping[str, Any]]) -> dict[str, str]:
+    """``{supporting asset id: name}`` of the OpenCRQ assets read, for the withdrawal preview."""
+    return {i: n for a in assets if (i := _text(a.get("id"))) and (n := _text(a.get("name"), 200))}
 
 
 class _RowView:
@@ -356,7 +368,9 @@ async def run_opencrq_assets_outbound(
     row = await org_context.current_version(db)
     organization_id = getattr(row, "organization_id", None) if row is not None else None
     assets = await _xtm_one_assets(db, organization_id) if organization_id else {}
-    plan = plan_opencrq_assets_outbound(assets, ids, opencrq_identity_index(existing), filters)
+    plan = plan_opencrq_assets_outbound(
+        assets, ids, opencrq_identity_index(existing), filters, opencrq_asset_names(existing)
+    )
     if not apply:
         return plan, ids
 
