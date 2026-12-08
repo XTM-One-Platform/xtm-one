@@ -23,6 +23,7 @@ import {
   CASE_SCOPES,
   CASE_TOGGLES,
   CASE_TOGGLES_PARAM,
+  CASES_DEFAULT_SORT,
   CASES_TABLE_URL_KEY,
   applyCaseQuickFilters,
   caseQuickFilterCount,
@@ -181,7 +182,7 @@ export default function CtemCases() {
 
   const columns: DataTableColumn<CtemCaseSummary>[] = [
     {
-      // The default sort (#1503): priority, critical first; the attention score and its band are gone.
+      // Critical first on one click (#1503); the default sort is Last change, newest first (#4192).
       key: "priority",
       header: "Priority",
       // A version-blind open case keeps its priority and says the version is to validate (#2004, #2731).
@@ -464,7 +465,7 @@ export default function CtemCases() {
             <CaseOpeningSwitch />
           </>
         }
-        defaultSort={{ key: "priority", direction: "desc" }}
+        defaultSort={CASES_DEFAULT_SORT}
         defaultPageSize={25}
         searchFields={(c) => [c.title, c.product_label, c.fixed_version]}
         searchPlaceholder={t_i18n("Search fix, product or version")}
