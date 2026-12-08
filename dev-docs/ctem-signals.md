@@ -874,6 +874,16 @@ source.
   (`webhooks.receive_signal_source_webhook`): integration `webhook_secret`,
   per-source throttle, delivery de-duplication, then `note_event` records the
   signal. A source that is off or unknown is ignored. No run starts here.
+- **Burst admission (#4354).** At most `CTEM_SIGNAL_SOURCE_WEBHOOK_CONCURRENCY`
+  deliveries (default 8, clamped to 1..64 and to half of
+  `DB_POOL_SIZE + DB_MAX_OVERFLOW`) are handled at once per process
+  (`ctem_signal_source_admission`); past it a delivery waits for a slot before
+  it reads the body or takes a pool connection, so a notifier burst never
+  exhausts the web pool. It is never refused (no 429, no 503): OpenCTI never
+  retries a webhook, so a refused delivery would be lost. The receiver reads
+  the integration and source in one narrow row (provider, webhook config,
+  enabled, the third-party path's organization ids), never the whole
+  provisioning `state`.
 - **Owners (#2640).** `GET /ctem-signals/sources` answers each object of a
   source with its `owner` (`Signals`) and, for a per-event trigger, its module
   `event`. The objects the fleets' assignments provisioned on the same
