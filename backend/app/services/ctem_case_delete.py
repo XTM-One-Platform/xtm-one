@@ -81,6 +81,10 @@ COVERAGE_DISABLED = "auto enrichment turned off: the validation module builds no
 COVERAGE_WOULD_DISABLE = "would turn auto enrichment off; nothing was called"
 #: How long one coverage write may take before the delete goes on without it (#2397).
 COVERAGE_TIMEOUT = 15
+#: How many levels of ``blocked_on`` a case's work follows (#4202): an advisory on a gate release on a gate item is 2.
+WAITING_DEPTH = 3
+#: Most blocker ids one ``blocked_on`` read names (#4202).
+WAITING_BATCH = 200
 
 
 def origin(events: Iterable[Any]) -> str:
@@ -238,7 +242,66 @@ async def _open_items(db: AsyncSession, case: Any, *, lock: bool = False) -> lis
     )
     if lock:
         query = query.with_for_update().execution_options(populate_existing=True)
-    return list((await db.execute(query)).scalars())
+    own = list((await db.execute(query)).scalars())
+    return own + await _waiting_items(db, own, lock=lock)
+
+
+async def _waiting_on(db: AsyncSession, blocker_ids: list[str], *, lock: bool = False) -> list[Any]:
+    """The open work items whose ``blocked_on`` names one of *blocker_ids* (#4202)."""
+    from sqlalchemy import cast
+    from sqlalchemy.dialects.postgresql import JSONB
+
+    from app.core.json_sql import when_json_parseable
+    from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
+
+    found: list[Any] = []
+    for start in range(0, len(blocker_ids), WAITING_BATCH):
+        chunk = blocker_ids[start : start + WAITING_BATCH]
+        query = select(WorkItem).where(
+            WorkItem.blocked_on.is_not(None),
+            or_(
+                *(
+                    when_json_parseable(WorkItem.blocked_on, cast(WorkItem.blocked_on, JSONB).contains([blocker]))
+                    for blocker in chunk
+                )
+            ),
+            WorkItem.status.notin_(WORK_ITEM_TERMINAL_STATUSES),
+        )
+        if lock:
+            query = query.with_for_update().execution_options(populate_existing=True)
+        found.extend((await db.execute(query)).scalars())
+    return found
+
+
+def _only_waits_on(row: Any, ids: set[str]) -> bool:
+    """Whether every id in *row*'s ``blocked_on`` is one of *ids* (#4202)."""
+    blockers = {str(b) for b in getattr(row, "blocked_on", None) or [] if b}
+    return bool(blockers) and blockers <= ids
+
+
+async def _waiting_items(db: AsyncSession, items: list[Any], *, lock: bool = False) -> list[Any]:
+    """The open items that wait on *items* through ``blocked_on``, up to :data:`WAITING_DEPTH` levels (#4202).
+
+    An item keyed on another object (a fleet health ``past_due`` card keyed on the case's loop
+    item, a gate-release item keyed on the gate) names no case, yet it exists only for the
+    case's own item it waits on. A case's work is its own items and the items that wait on
+    them: cancelled together, the waiting item is never reopened by the ``blocked_on``
+    release of a blocker the close cancelled. An item that waits on another case's item,
+    or on any item outside the case's work besides one of the case's, is never reached:
+    it still waits on something alive and its own release decides.
+    """
+    seen = {str(i.id) for i in items}
+    frontier = sorted(seen)
+    found: list[Any] = []
+    for _ in range(WAITING_DEPTH):
+        if not frontier:
+            break
+        level = [row for row in await _waiting_on(db, frontier, lock=lock) if str(row.id) not in seen]
+        level = [row for row in {str(row.id): row for row in level}.values() if _only_waits_on(row, seen)]
+        seen.update(str(row.id) for row in level)
+        found.extend(level)
+        frontier = [str(row.id) for row in level]
+    return found
 
 
 def filed_at(created: Any, payload: Any) -> datetime | None:
@@ -331,6 +394,10 @@ async def cancel_case_work(
     filed_before: datetime | None = None,
 ) -> tuple[list[Any], list[Any]]:
     """Cancel the open work items and armed timers of *case*; answers ``(items, timers)`` cancelled (#2494).
+
+    The case's work items are those :func:`_belongs_to` names and the open items that wait on
+    them through ``blocked_on`` (:func:`_waiting_items`, #4202): a past-due advisory on the
+    case's loop item, a gate-release item on its gate.
 
     The one write of the three paths that end a case: a delete, a resolve on a retired
     asset and a person's (or an agent's) move into a closed state. Every item is

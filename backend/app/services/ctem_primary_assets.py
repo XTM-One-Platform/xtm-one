@@ -304,12 +304,8 @@ def is_generic_word(value: str) -> bool:
 
 
 @lru_cache(maxsize=65536)
-def _generic_cpe(ref: str) -> tuple[str, str] | None:
-    """``(vendor, product)`` of a CPE whose product part is a generic word (#2685), else ``None``.
-
-    ``cpe:2.3:a:trueconf:client:...`` names TrueConf's client: an installed label matches it
-    only when it names both the vendor and the product, never by the word ``client`` alone.
-    """
+def cpe_vendor_product(ref: str) -> tuple[str, str] | None:
+    """``(vendor, product)`` of a CPE reference, ``_`` read as a space; ``None`` for any other reference."""
     text = ref.strip().lower()
     if text.startswith("cpe:2.3:"):
         parts = text.split(":")
@@ -319,10 +315,47 @@ def _generic_cpe(ref: str) -> tuple[str, str] | None:
         vendor, product = (parts[1], parts[2]) if len(parts) > 2 else ("", "")
     else:
         return None
-    vendor, product = vendor.replace("_", " ").strip(), product.replace("_", " ").strip()
+    return vendor.replace("_", " ").strip(), product.replace("_", " ").strip()
+
+
+@lru_cache(maxsize=65536)
+def _generic_cpe(ref: str) -> tuple[str, str] | None:
+    """``(vendor, product)`` of a CPE whose product part is a generic word (#2685), else ``None``.
+
+    ``cpe:2.3:a:trueconf:client:...`` names TrueConf's client: an installed label matches it
+    only when it names both the vendor and the product, never by the word ``client`` alone.
+    """
+    parsed = cpe_vendor_product(ref)
+    if parsed is None:
+        return None
+    vendor, product = parsed
     if product not in GENERIC_PRODUCT_WORDS or vendor in {"", "*", "-"}:
         return None
     return vendor, product
+
+
+def cpe_names_label(ref: str, label: str) -> bool:
+    """Whether *label* names both the vendor and the product words of the CPE *ref* (#4212).
+
+    ``Adobe I/O Events 1.2`` names ``cpe:2.3:a:adobe:i\\/o_events``; the npm package ``events`` only
+    shares its last product word. A CPE whose vendor is a wildcard needs the product words alone; a
+    vendor written as one word of the label's (``nodejs`` in ``Node.js 20``) or equal to the product
+    (``nginx:nginx``) is named by the label that names the product.
+    """
+    parsed = cpe_vendor_product(ref)
+    if parsed is None:
+        return False
+    vendor, product = parsed
+    product_words = _TOKEN.findall(product)
+    words = _TOKEN.findall(str(label or "").lower())
+    label_words = set(words)
+    if not product_words or not all(w in label_words for w in product_words):
+        return False
+    vendor_words = [] if vendor in {"", "*", "-"} else _TOKEN.findall(vendor)
+    if all(w in label_words for w in vendor_words):
+        return True
+    compact = "".join(vendor_words)
+    return compact == "".join(product_words) or compact in "".join(words)
 
 
 #: #2711: a version token that closes a reference (``1.3.0``, ``v2``, ``1.0.0-1.0.4``, ``120``).
@@ -688,10 +721,13 @@ def match_kind(ref: str, label: str) -> str:
     match is ``name``: one shared word (``analytics`` for ``Citrix Analytics``), a one-word name
     (``Safari 0``), or a reference met after ``for`` (``Office`` in ``Teams Meeting Add-in for
     Microsoft Office``): a possible exposure, never proof.
+    ``cpe`` (#4212): the label names both the CPE's vendor and product words
+    (:func:`cpe_names_label`); a CPE met by its product word alone (``events`` for Adobe I/O
+    Events) is a ``name`` match.
     """
     text = str(ref or "").strip()
     if text.lower().startswith("cpe:"):
-        return "cpe"
+        return "cpe" if cpe_names_label(text, label) else "name"
     words = _name_words(text)[0]
     if len(words) < 2 or is_family_word(text):
         return "name"

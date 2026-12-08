@@ -2043,7 +2043,9 @@ async def rollback_provider_added_pass(
     code ``provider_added_pass``, a ``confirmed`` one the paced opener had not opened yet
     included; every case such a signal opened is closed as not relevant once no other open
     member holds it, its pending gates and timers cancelled (decision groups pruned) and its
-    open evidence requests answered. The hosts and ports stay in the baseline, their keys held,
+    open evidence requests answered; its signals end ``discarded`` with their ``case_id`` kept,
+    and only the signals of a case another member keeps open stay ``case_opened`` (#4204).
+    The hosts and ports stay in the baseline, their keys held,
     so the next pass does not raise them again. The caller commits and publishes ``pending``;
     *dry_run* answers what it would do and writes nothing.
     """
@@ -2144,9 +2146,12 @@ async def rollback_provider_added_pass(
         pending.verticals.add(case.vertical)
         pending.frame(case, "state", at)
     if not dry_run:
+        # A signal leaves ``case_opened`` with its case: only a case another open member still
+        # holds keeps its rolled-back signals there (#4204). The ``case_id`` stays as the trace.
+        held = set(kept_open)
         for signal in signals:
             signal.evidence = {**(signal.evidence or {}), "rolled_back": ROLLBACK_REASON_CODE}
-            if signal.state != "case_opened":
+            if signal.state != "case_opened" or str(signal.case_id) not in held:
                 signal.state = "discarded"
             signal.decision = {
                 **(signal.decision or {}),
@@ -2173,6 +2178,50 @@ async def rollback_provider_added_pass(
     if not dry_run:
         out["pending"] = pending
     return out
+
+
+async def repair_rolled_back_case_opened(
+    db: AsyncSession, organization_id: uuid.UUID, *, dry_run: bool = True, now: datetime | None = None
+) -> dict[str, Any]:
+    """Discard the signals a provider-added rollback left in ``case_opened`` on a closed case (#4204).
+
+    One-off repair, before the rollback moved them: a signal whose evidence says
+    ``rolled_back = provider_added_pass``, still ``case_opened``, on a case no longer open,
+    goes to ``discarded`` with its ``case_id`` kept. A signal of a case still open is left.
+    The caller commits; *dry_run* answers the signals it would move and writes nothing.
+    """
+    from app.models.ctem_case import OPEN_STATES, CtemCase
+    from app.models.ctem_signal import CtemSignal
+
+    at = now or datetime.now(UTC)
+    rows = list(
+        (
+            await db.execute(
+                select(CtemSignal)
+                .join(CtemCase, CtemCase.id == CtemSignal.case_id)
+                .where(
+                    CtemSignal.organization_id == organization_id,
+                    CtemSignal.state == "case_opened",
+                    CtemSignal.evidence["rolled_back"].as_string() == ROLLBACK_REASON_CODE,
+                    CtemCase.state.not_in(OPEN_STATES),
+                )
+                .order_by(CtemSignal.first_seen_at, CtemSignal.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not dry_run:
+        for row in rows:
+            row.state = "discarded"
+            row.updated_at = at
+        await db.flush()
+    return {
+        "dry_run": dry_run,
+        "discarded": len(rows),
+        "cases": len({r.case_id for r in rows}),
+        "signals": [_signal_dates(r) for r in rows[:HOST_LIST_CAP]],
+    }
 
 
 # ── the provider reader: Shodan ─────────────────────────────────────────

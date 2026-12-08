@@ -100,6 +100,9 @@ class CaseUpdate(BaseModel):
     evidence: str | None = Field(default=None, max_length=1000)
     accepted_until: datetime | None = None
     note: str | None = Field(default=None, max_length=2000)
+    #: How a move to resolved closes the case (#4200): checked by the state rules per case, so an
+    #: unknown kind fails that case alone in bulk; none keeps the kind a resolve derives (#2675).
+    resolution_kind: str | None = Field(default=None, max_length=40)
 
 
 class CaseSplit(BaseModel):
@@ -480,6 +483,7 @@ async def _apply_update(
         actor=str(user.id),
         actor_kind="user",
         state=body.state,
+        resolution_kind=body.resolution_kind,
         owner_user_id=body.owner_user_id,
         clear_owner=body.clear_owner,
         due_at=body.due_at,
