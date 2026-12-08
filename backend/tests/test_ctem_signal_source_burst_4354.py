@@ -3,10 +3,11 @@
 """#4354: a signal-source webhook burst is bounded per process and never exhausts the web pool.
 
 On ctem.one an OpenCTI notifier posted ~16,000 deliveries an hour, up to 1,200 in flight
-per pod: every request read its body and waited on the web pool, the pool timed out (503,
-retried by the sender) and the pod ran out of memory. The receiver now admits at most
-``limit()`` deliveries at once (under half the web pool), answers the rest ``429`` with
-``Retry-After`` before reading their body, and reads only a source's gate facts.
+per pod: every request read its body and waited on the web pool, the pool timed out (503)
+and the pod ran out of memory. The receiver now handles at most ``limit()`` deliveries at
+once (under half the web pool); a delivery past it waits for a slot before reading its body
+or taking a connection. None is refused: OpenCTI never retries a webhook (review of #4365),
+so every verified delivery of the burst reaches the inbox.
 """
 
 from __future__ import annotations
@@ -18,7 +19,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from fastapi import HTTPException
 
 from app.api.v1 import webhooks
 from app.core.config import settings
@@ -74,15 +74,18 @@ class _Pool:
         return _Session()
 
 
-async def _burst(monkeypatch: pytest.MonkeyPatch, deliveries: int) -> tuple[_Pool, list[Any], list[int]]:
+async def _burst(monkeypatch: pytest.MonkeyPatch, deliveries: int) -> tuple[_Pool, list[Any], list[int], int]:
     """*deliveries* concurrent posts to one source; the inbox write holds its connection a while."""
     pool = _Pool()
     bodies_read: list[int] = []
+    bodies_held: list[int] = []
+    peak_held = [0]
     integration_id, source_id = str(uuid.uuid4()), str(uuid.uuid4())
 
     async def accept(*_a: Any, **_kw: Any) -> None:
         async with pool.session():
-            await asyncio.sleep(0.02)
+            await asyncio.sleep(0.002)
+        bodies_held.pop()
 
     async def noop(*_a: Any, **_kw: Any) -> Any:
         return None
@@ -107,43 +110,41 @@ async def _burst(monkeypatch: pytest.MonkeyPatch, deliveries: int) -> tuple[_Poo
     async def one(n: int) -> Any:
         async def body() -> bytes:
             bodies_read.append(n)
+            bodies_held.append(n)
+            peak_held[0] = max(peak_held[0], len(bodies_held))
             return b'{"data": {}}'
 
         request = SimpleNamespace(body=body, headers={})
         response = SimpleNamespace(status_code=200)
-        try:
-            result = await webhooks.receive_signal_source_webhook(
-                integration_id,
-                source_id,
-                request,  # type: ignore[arg-type]
-                response,  # type: ignore[arg-type]
-            )
-        except HTTPException as exc:
-            return exc
+        result = await webhooks.receive_signal_source_webhook(
+            integration_id,
+            source_id,
+            request,  # type: ignore[arg-type]
+            response,  # type: ignore[arg-type]
+        )
         return (response.status_code, result)
 
     results = await asyncio.gather(*(one(n) for n in range(deliveries)))
-    return pool, list(results), bodies_read
+    return pool, list(results), bodies_read, peak_held[0]
 
 
-async def test_a_burst_is_admitted_up_to_the_bound_and_refused_429_past_it(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_a_burst_waits_at_the_bound_and_every_delivery_is_accepted(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "db_pool_size", 10)
     monkeypatch.setattr(settings, "db_max_overflow", 10)
     monkeypatch.setattr(settings, "ctem_signal_source_webhook_concurrency", 8)
-    pool, results, bodies_read = await _burst(monkeypatch, 1200)
+    pool, results, bodies_read, peak_held = await _burst(monkeypatch, 1200)
 
-    accepted = [r for r in results if isinstance(r, tuple)]
-    refused = [r for r in results if isinstance(r, HTTPException)]
-    assert len(accepted) + len(refused) == 1200
-    assert 1 <= len(accepted) <= 8 and all(code == 202 for code, _ in accepted)
-    assert all(r.status_code == 429 and r.headers["Retry-After"] for r in refused)
+    # OpenCTI never retries: every delivery of the burst is accepted, none refused.
+    assert len(results) == 1200 and all(code == 202 for code, _ in results)
+    assert len(bodies_read) == 1200 and pool.fact_reads == 1200
+    # The burst did wait at the bound, and never more than 8 were handled at once.
+    assert admission.ADMISSION.peak_waiting > 0
+    assert admission.ADMISSION.peak_in_flight <= 8
     # Never more sessions at once than the bound, far under the web pool of 20.
     assert pool.peak <= 8
-    # A refused delivery never read its body: memory held per refused request is O(1).
-    assert len(bodies_read) == len(accepted)
-    # One narrow facts read per admitted delivery, none for a refused one.
-    assert pool.fact_reads == len(accepted)
-    assert admission.ADMISSION.in_flight == 0
+    # A waiting delivery holds no body: at most the bound's bodies are in memory at once.
+    assert peak_held <= 8
+    assert admission.ADMISSION.in_flight == 0 and admission.ADMISSION.waiting == 0
 
 
 async def test_slots_come_back_after_a_failure(monkeypatch: pytest.MonkeyPatch) -> None:

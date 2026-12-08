@@ -4944,21 +4944,21 @@ async def receive_signal_source_webhook(
     applies to an unsigned one only.
 
     #4354: a burst is bounded per process before anything is read
-    (``ctem_signal_source_admission``): past the bound the sender gets ``429``
-    with ``Retry-After`` at once, never a pool timeout answered 503, and the
-    gate facts of a source are read in one narrow query (never the whole
-    ``state``).
+    (``ctem_signal_source_admission``): past the bound a delivery waits for a
+    slot without reading its body or taking a connection, never refused
+    (OpenCTI never retries a webhook) and never a pool timeout, and the gate
+    facts of a source are read in one narrow query (never the whole ``state``).
     """
     source_uuid = safe_uuid(source_id)
     if not is_valid_uuid(integration_id) or source_uuid is None:
         return {"status": "ignored", "reason": "invalid integration or source id"}
     from app.services.ctem_signal_source_admission import ADMISSION
 
-    ADMISSION.enter()
+    await ADMISSION.enter()
     try:
         return await _receive_signal_source_delivery(integration_id, source_uuid, source_id, request, response)
     finally:
-        ADMISSION.leave()
+        await ADMISSION.leave()
 
 
 async def _load_signal_source_facts(integration_id: str, source_uuid: _uuid_mod.UUID) -> "SourceFacts | None":
@@ -5061,8 +5061,8 @@ async def _receive_signal_source_delivery(
             event_key = _normalize_openaev_payload(payload) or event_key
         # #2570: written to the durable inbox and answered at once, never held while it is
         # recorded; the autonomous tick records it off the request path (ctem_signal_inbox.drain),
-        # on the intake engine's own connections (#2584). The only refusal under a burst is the
-        # admission's 429 + Retry-After before the body is read (#4354).
+        # on the intake engine's own connections (#2584). A burst waits at the admission before
+        # the body is read, never refused (#4354).
         await ctem_signal_inbox.accept(provider, str(integration_id), event_key, payload, verified=verified)
         # #4281: counted per minute and per source, the inbox's accepted rate and baseline (never raises).
         from app.services.ctem_signal_inbox_metrics import note_accepted

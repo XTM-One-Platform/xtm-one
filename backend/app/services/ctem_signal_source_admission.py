@@ -7,30 +7,27 @@ An OpenCTI notifier can post thousands of deliveries an hour to
 in flight used to read its body, open a web pool session and decode the whole
 ``ctem_signal_sources`` row (its ``state`` JSON) before writing the durable inbox row
 (#2570). With no bound of its own, a burst piled up requests until the pool timed out
-(503, which the sender retries) and the pod ran out of memory (ctem.one, 8 Dec 2026).
+(503) and the pod ran out of memory (ctem.one, 8 Dec 2026).
 
-- :class:`Admission`: at most :func:`limit` deliveries in flight per process; past it the
-  receiver answers ``429`` with ``Retry-After`` before it reads the body or takes a
-  connection. The bound sits under half the web pool, so the pool never reaches its timeout.
+- :class:`Admission`: at most :func:`limit` deliveries handled at once per process; a
+  delivery past it WAITS for a slot before it reads its body or takes a connection. It is
+  never refused: OpenCTI never retries a webhook (``models/ctem_signal_inbox.py``), so a
+  429 or 503 would lose the delivery. The bound sits under half the web pool, so the pool
+  never reaches its timeout, and a waiting request holds no body and no connection.
 - :class:`SourceFacts`: what the receiver reads of an integration and its source, one
   narrow row, never the whole provisioning ``state``.
 """
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from typing import Any
-
-from fastapi import HTTPException, status
 
 #: Deliveries one process handles at once when ``CTEM_SIGNAL_SOURCE_WEBHOOK_CONCURRENCY`` is unset.
 DEFAULT_CONCURRENCY = 8
 #: The ceiling of the setting: each delivery in flight takes web pool connections for its reads and inbox write.
 MAX_CONCURRENCY = 64
-#: Seconds the sender is told to wait when the process is full.
-RETRY_AFTER_SECONDS = 5
-#: The 429 detail.
-BUSY_DETAIL = "Signal source receiver busy: retry after the Retry-After delay."
 
 
 def limit() -> int:
@@ -47,25 +44,40 @@ def limit() -> int:
 
 
 class Admission:
-    """A non-blocking bound on the deliveries in flight: a request past it is refused, never queued."""
+    """A bound on the deliveries handled at once: a delivery past it waits for a slot, never refused."""
 
     def __init__(self) -> None:
         self.in_flight = 0
-        self.refused = 0
+        self.peak_in_flight = 0
+        self.waiting = 0
+        self.peak_waiting = 0
+        self._condition: asyncio.Condition | None = None
 
-    def enter(self) -> None:
-        """Take a slot or raise the 429. One event loop: the check and the increment never interleave."""
-        if self.in_flight >= limit():
-            self.refused += 1
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail=BUSY_DETAIL,
-                headers={"Retry-After": str(RETRY_AFTER_SECONDS)},
-            )
-        self.in_flight += 1
+    def _cond(self) -> asyncio.Condition:
+        if self._condition is None:
+            self._condition = asyncio.Condition()
+        return self._condition
 
-    def leave(self) -> None:
-        self.in_flight = max(0, self.in_flight - 1)
+    async def enter(self) -> None:
+        """Take a slot, waiting for one when the process is full. Nothing is read while waiting."""
+        cond = self._cond()
+        async with cond:
+            if self.in_flight >= limit():
+                self.waiting += 1
+                self.peak_waiting = max(self.peak_waiting, self.waiting)
+                try:
+                    await cond.wait_for(lambda: self.in_flight < limit())
+                finally:
+                    self.waiting -= 1
+            self.in_flight += 1
+            self.peak_in_flight = max(self.peak_in_flight, self.in_flight)
+
+    async def leave(self) -> None:
+        """Give the slot back and wake one waiting delivery."""
+        cond = self._cond()
+        async with cond:
+            self.in_flight = max(0, self.in_flight - 1)
+            cond.notify(1)
 
 
 #: The receiver's admission, one per process.
