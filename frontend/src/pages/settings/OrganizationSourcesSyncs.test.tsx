@@ -356,6 +356,28 @@ describe("OrganizationSourcesSyncs (#1276)", () => {
     expect(within(summary).queryByRole("button", { name: /failed/ })).toBeNull();
   });
 
+  it("shows a warning, never a plain green, when a signal recheck left signals for the next run (#4206)", async () => {
+    serve([sync({ last_result: { added: 0, updated: 3, removed: 0, version: null, error: null, recheck_truncated: true, recheck_remaining: 45 } })], [source()]);
+    render();
+    const all = await rows();
+    const text = all.map((row) => row.textContent ?? "").join(" | ");
+    expect(text).toContain("Warning");
+    expect(text).not.toContain("Failed");
+    expect(await screen.findByTestId("organization-sources.last-warning")).toBeInTheDocument();
+    expect(within(screen.getByTestId("organization-sources.summary")).getByRole("button", { name: "1 warning" })).toBeTruthy();
+  });
+
+  it("says how many signals are left in the Run now warning toast (#4206)", async () => {
+    serve([sync()], [source()]);
+    post.mockResolvedValue(sync({ last_result: { added: 0, updated: 3, removed: 0, version: null, error: null, recheck_truncated: true, recheck_remaining: 45 } }));
+    render();
+    const [row] = await rows();
+    fireEvent.click(within(row).getByRole("button", { name: "Run OpenCTI now" }));
+    expect(await screen.findByText("The sync ran with a warning")).toBeTruthy();
+    expect(screen.getByText("45 signals left for the next run")).toBeTruthy();
+    expect(screen.queryByText("Sync run")).toBeNull();
+  });
+
   it("names an agent or partner row by its source, its agent on the subline (lab retest of #1294, D2)", async () => {
     serve(
       [],
