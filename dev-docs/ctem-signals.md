@@ -1420,7 +1420,7 @@ deletes the job lock and the pause, writes the interrupted status back, writes
 one `audit_logs` row with action `purge_lock_cleared` and answers `{lock, pause,
 job, resume}`.
 
-## 6quater. Retention of discarded, watchlist and unmatched signals (#2581, #2726)
+## 6quater. Retention of discarded and watchlist signals (#2581, #2726, #4282)
 
 Without it a signal is only deleted by the purge (section 6ter) or with its
 organization. `services/ctem_signal_retention.py` deletes the signals nobody will
@@ -1432,7 +1432,7 @@ retentions):
 |---|---|---|---|
 | `discarded` by the scope gate | not seen (`last_seen_at`) for the window | `coordination_retention.ctem_signal_discarded_days` | `CTEM_SIGNAL_DISCARDED_RETENTION_DAYS`, 30 |
 | `watchlist` | not seen for the window | `coordination_retention.ctem_signal_watchlist_days` | `CTEM_SIGNAL_WATCHLIST_RETENTION_DAYS`, 90 |
-| `to_validate` (unmatched, #2726) | not seen for the window | `coordination_retention.ctem_signal_unmatched_days` | `CTEM_SIGNAL_UNMATCHED_RETENTION_DAYS`, 30 |
+| `to_validate` (parked, #4282) | never: parked signals are the archive, no event lost | `ctem_signal_unmatched_days` is kept as a setting and read by nothing | n/a |
 
 - **0 turns a rule off.** The windows are keys of
   `platform_settings.coordination_retention` (`services/coordination_retention.py`),
@@ -1448,15 +1448,13 @@ retentions):
 - **Watchlist re-decided on every sighting:** a new sighting of a watchlist
   signal runs the scope gate again (`ctem-scope-gate.md` section 1), so it
   rarely reaches its window while it keeps being seen.
-- **Unmatched re-decisions bounded (#2726):** the same unmatched window bounds
-  the profile-change re-decision (`ctem_scope_gate_store.recheck_parked`,
-  `seen_within_days`): only `to_validate` signals seen within it are decided
-  again after a profile change; an older one is left as it is and decided again
-  at its next sighting. A 0 window keeps both the
-  signal and the unbounded re-decision. `GET /api/v1/ctem-signals/{id}` adds
-  `unmatched_retention_days` on an unmatched signal, and the loop trace's next
-  step reads "Deleted if not seen for N days, decided again at its next
-  sighting" (the inventory sentence when the window is 0).
+- **Parked signals kept and re-decided whatever their age (#4282, replaces
+  #2726):** the sweep never deletes a `to_validate` signal
+  (`ctem_signal_retention.NEVER_DELETED`; `expired_rules` refuses the state), and
+  every profile change decides all of them again
+  (`ctem_scope_gate_store.recheck_parked`, `seen_within_days=0`).
+  `GET /api/v1/ctem-signals/{id}` answers `unmatched_retention_days: 0` on a
+  parked signal, so the loop trace reads its inventory sentence.
 - **Batches:** `SIGNAL_RETENTION_BATCH` (1,000) per transaction, oldest
   sighting first; the DELETE re-applies every rule, so a signal seen again or
   joined to a case meanwhile stays. A pass deletes at most

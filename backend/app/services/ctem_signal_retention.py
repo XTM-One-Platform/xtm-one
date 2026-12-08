@@ -14,11 +14,11 @@ will act on. Three windows, keys of ``platform_settings.coordination_retention``
   90): a watchlist signal not seen since is deleted. Every new sighting of a
   watchlist signal is decided again by the gate
   (``ctem_scope_gate_store.evaluate_after_record``).
-- ``ctem_signal_unmatched_days`` (default ``CTEM_SIGNAL_UNMATCHED_RETENTION_DAYS``,
-  30, #2726): an unmatched (``to_validate``) signal not seen since is deleted.
-  The same window bounds the profile-change re-decision
-  (``ctem_scope_gate_store.recheck_parked``): an older unmatched signal is left
-  as it is until its next sighting decides it again.
+- ``ctem_signal_unmatched_days`` (#2726) no longer deletes anything (#4282): a parked
+  (``to_validate``) signal is the archive of what the scope gate could not place yet
+  (``subject_unresolved``, ``version_not_verified``) and is never deleted by this sweep,
+  whatever its age; every profile change decides all of them again
+  (``ctem_scope_gate_store.recheck_parked``).
 
 0 turns a rule off. A signal is never deleted when:
 
@@ -56,13 +56,15 @@ SIGNAL_RETENTION_AUDIT_ACTOR = "ctem_signal_retention"
 #: The ``decision.reason_code`` of a signal a person dismissed (``ctem_scope_gate_store.DISMISSED_CODE``).
 DISMISSED_CODE = "dismissed_by_user"
 #: The states the sweep deletes, and the window key of each.
+#: #4282: never ``to_validate``: a parked signal is kept until the gate places it (no event lost).
 STATE_WINDOWS: dict[str, str] = {
     "discarded": "ctem_signal_discarded_days",
     "watchlist": "ctem_signal_watchlist_days",
-    "to_validate": "ctem_signal_unmatched_days",
 }
-#: The states whose rule keeps a signal a person dismissed (#2726: unmatched signals too).
-_DISMISSAL_GUARDED: frozenset[str] = frozenset({"discarded", "to_validate"})
+#: #4282: the states the sweep never deletes, whatever a window says.
+NEVER_DELETED: frozenset[str] = frozenset({"to_validate"})
+#: The states whose rule keeps a signal a person dismissed.
+_DISMISSAL_GUARDED: frozenset[str] = frozenset({"discarded"})
 
 
 def _not_dismissed() -> Any:
@@ -82,6 +84,8 @@ def _not_in_a_case() -> Any:
 
 def expired_rules(state: str, cutoff: datetime) -> list[Any]:
     """SQL: a *state* signal not seen since *cutoff*, neither dismissed by a person nor in a case."""
+    if state in NEVER_DELETED:
+        raise ValueError(f"CTEM signals in {state} are never deleted by retention (#4282)")
     rules = [CtemSignal.state == state, CtemSignal.last_seen_at < cutoff, _not_in_a_case()]
     if state in _DISMISSAL_GUARDED:
         rules.append(_not_dismissed())
@@ -179,8 +183,7 @@ async def audit_signal_retention_pass(deleted: dict[str, int], windows: dict[str
             entity_type="ctem_signal",
             summary=(
                 f"Deleted {total} CTEM signal(s) past retention: "
-                f"{deleted.get('discarded', 0)} discarded, {deleted.get('watchlist', 0)} watchlist, "
-                f"{deleted.get('to_validate', 0)} unmatched"
+                f"{deleted.get('discarded', 0)} discarded, {deleted.get('watchlist', 0)} watchlist"
             ),
             details={
                 "deleted": dict(deleted),

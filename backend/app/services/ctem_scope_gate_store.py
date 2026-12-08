@@ -1277,7 +1277,11 @@ async def evaluate_after_record(db: AsyncSession, row: CtemSignal, *, created: b
     # A re-sighting of an unmatched signal is decided again (#1505): the inventory may hold it now.
     # A re-sighting of a watchlist signal too (#2581): a rising EPSS, a new KEV flag or an asset
     # now internet-facing may confirm it and open its case.
-    if not created and row.state not in RE_DECIDED_ON_SIGHTING:
+    # #4282: an update that changed a field the gate reads (CVSS, EPSS, KEV, CPE, fix) decides it again too,
+    # in any state the gate moves, except a signal a person dismissed.
+    gate_changed = bool(getattr(row, "gate_fields_changed", False))
+    gate_changed = gate_changed and row.state in GATED_STATES and not dismissed(row)
+    if not created and row.state not in RE_DECIDED_ON_SIGHTING and not gate_changed:
         return pending  # any other re-sighting raises nothing (#1409)
 
     def recorded(verdict: str | None) -> None:
@@ -1613,9 +1617,9 @@ async def recheck_parked(
     confirms waits for the case sweep, which groups it by case key, so a
     profile change never opens one case per host here. The caller commits.
 
-    *seen_within_days* > 0 (#2726, the unmatched retention window) keeps only the
-    signals seen (``last_seen_at``) within that many days: an older one is left
-    as it is and decided again at its next sighting; 0 takes every one.
+    *seen_within_days* > 0 keeps only the signals seen (``last_seen_at``) within that many
+    days; 0, the default every production caller passes since #4282, takes every parked
+    signal whatever its age, so a CVE parked for months is placed once its product is added.
     """
     from app.models.organization_context import OrganizationContextVersion
 
