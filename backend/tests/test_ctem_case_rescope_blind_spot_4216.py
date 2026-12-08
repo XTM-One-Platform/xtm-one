@@ -282,6 +282,50 @@ async def test_the_daily_pass_never_raises_into_the_evaluation(monkeypatch: pyte
     assert out["failed"] is True
 
 
+@pytest.mark.parametrize("path_6_excluded", [True, False])
+async def test_the_daily_pass_runs_whether_path_6_is_excluded_or_not(
+    monkeypatch: pytest.MonkeyPatch, path_6_excluded: bool
+) -> None:
+    """Path 12 has its own switch: with path 6 off its blind_spot cases are still re-scoped (review of #4252)."""
+    from app.services import ctem_inventory_staleness as staleness
+    from app.services import ctem_sensor_coverage
+    from app.services import ctem_signal_sources as sources
+
+    calls: list[str] = []
+
+    async def _coverage(*_a: Any, **_k: Any) -> dict[str, Any]:
+        calls.append("sensor_coverage")
+        return {"recorded": 0}
+
+    async def _rescope(*_a: Any, **_k: Any) -> dict[str, Any]:
+        calls.append("blind_spot_rescope")
+        return {"closed": 0}
+
+    async def _no_syncs(_db: Any) -> list[Any]:
+        return []
+
+    async def _no_page(*_a: Any, **_k: Any) -> list[Any]:
+        return []
+
+    async def _zero(*_a: Any, **_k: Any) -> int:
+        return 0
+
+    async def _keep(*_a: Any, **_k: Any) -> None:
+        return None
+
+    monkeypatch.setattr(ctem_sensor_coverage, "evaluate", _coverage)
+    monkeypatch.setattr(rescope, "daily_blind_spot_pass", _rescope)
+    monkeypatch.setattr(sources, "parse_excluded", lambda _p: {})
+    monkeypatch.setattr(sources, "is_excluded", lambda *_a: path_6_excluded)
+    monkeypatch.setattr(staleness, "_read_syncs", _no_syncs)
+    monkeypatch.setattr(staleness, "_count", _zero)
+    monkeypatch.setattr(staleness, "_save_cursor", _keep)
+    monkeypatch.setattr(staleness, "_read_page", _no_page)
+    out = await staleness.evaluate(_Db(), organization_id=ORG, profile=None, now=NOW)  # type: ignore[arg-type]
+    assert calls == ["sensor_coverage", "blind_spot_rescope"]
+    assert out["blind_spot_rescope"] == {"closed": 0} and out["complete"] is True
+
+
 @pytest.fixture
 def no_case_data(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.services import ctem_case_loop
