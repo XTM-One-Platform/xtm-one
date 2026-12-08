@@ -3314,8 +3314,6 @@ export interface KnowledgeBase {
   next_auto_retry_at: string | null;
   /** How many error docs have an auto-retry scheduled (vs. structural failures). */
   retryable_error_count: number;
-  /** Error documents whose content can never embed: delete them, a re-embed fails again (#4387). */
-  permanent_error_count?: number;
   has_stale_embeddings?: boolean;
   stale_tuple_count?: number;
   stale_chunk_count?: number;
@@ -17443,6 +17441,8 @@ export interface HealthAnalysisOverview {
   modules: HealthModuleAnalysis[];
   /** The Module Analyst row of Spend limits (#101 S14d): its own ceilings and ledger. */
   module_analyst: HealthModuleAnalystSpendRow;
+  /** The model an analysis would run on (routing, else the default model), null when none resolves (#4376). */
+  model: string | null;
 }
 
 interface HealthModuleAnalystSpendRow {
