@@ -91,6 +91,28 @@ describe("DataTable", () => {
     expect(names()).toEqual(["Group active2 rows", "Charlie report", "Alpha mailbox", "Group paused1 row", "Bravo triage"]);
   });
 
+  // #4188: a fill column takes the free width; every other column stays on one line beside it.
+  it("keeps every other column on one line beside a fill column, and nothing changes without one", () => {
+    const filled = COLUMNS.map((column) => (column.key === "runs" ? { ...column, fill: true } : column));
+    const { unmount } = renderTable({ columns: filled });
+    const header = (name: string) => screen.getByRole("columnheader", { name: new RegExp(name) });
+    // jsdom draws no layout: data-fill names each column's role, the lab render the proof.
+    expect(header("Runs")).toHaveAttribute("data-fill", "fill");
+    expect(header("Status")).toHaveAttribute("data-fill", "fit");
+    expect(screen.getByText("paused").closest("td")).toHaveAttribute("data-fill", "fit");
+    expect(screen.getByText("12").closest("td")).toHaveAttribute("data-fill", "fill");
+    unmount();
+    renderTable();
+    expect(screen.getByText("paused").closest("td")).not.toHaveAttribute("data-fill");
+    expect(header("Runs")).not.toHaveAttribute("data-fill");
+  });
+
+  it("ignores fill under the fixed layout", () => {
+    const filled = COLUMNS.map((column) => (column.key === "runs" ? { ...column, fill: true } : column));
+    renderTable({ columns: filled, layout: "fixed" });
+    expect(screen.getByText("paused").closest("td")).not.toHaveAttribute("data-fill");
+  });
+
   it("filters by a column value, counts the filter and clears it", () => {
     renderTable();
     const pill = screen.getAllByRole("button", { name: /Status/ }).find((button) => button.hasAttribute("aria-expanded"));

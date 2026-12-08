@@ -77,8 +77,8 @@ export function CaseCryptoComponents({ crypto }: { crypto: AssetCrypto | null | 
       csv: (c) => c.source,
       sortValue: (c) => c.source,
       hideable: true,
-      // The last column takes the free width: the others hug their content (#2750).
-      headerClassName: "w-full",
+      // The last column takes the free width; the others stay on one line beside it (#2750, #4188).
+      fill: true,
     },
   ];
 
