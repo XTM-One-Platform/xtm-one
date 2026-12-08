@@ -1511,7 +1511,16 @@ async def read_view(db: AsyncSession, user_id: str, vertical: str) -> Any:
     primary = await get_primary(db)
     members = await store.member_ids(db, organization_id=primary.id, vertical=vertical) if primary else []
     lap("members")
-    read = await read_open_issues(db, user_id, vertical, members=members)
+    # The primary asset index needs no product answer (#4152): read in a session of its own while the
+    # products answer, it was 1.0 to 2.7 s after them on ctem.one (1,673 members).
+    reach = asyncio.create_task(_primary_asset_reach_apart(primary.id)) if primary is not None else None
+    try:
+        read = await read_open_issues(db, user_id, vertical, members=members)
+    except BaseException:
+        if reach is not None:
+            reach.cancel()
+            await asyncio.gather(reach, return_exceptions=True)
+        raise
     lap("products")
     view = ViewerView(missing=list(read.missing), reasons=dict(read.reasons), complete=read.complete)
     # The members this read judged (#2113): a case opened after it is unjudged, never hidden.
@@ -1523,7 +1532,7 @@ async def read_view(db: AsyncSession, user_id: str, vertical: str) -> Any:
     closed, opened = [*read.closed, *read.looked_up], list(read.issues)
     if primary is not None:
         # #2563: a product member reaches the primary assets its software or its assets reach.
-        reached = await _reach_primary_assets(db, primary.id, [*closed, *opened])
+        reached = await _reach_primary_assets(db, primary.id, [*closed, *opened], reach=reach)
         closed, opened = reached[: len(closed)], reached[len(closed) :]
     lap("primary assets")
     for issue in closed:
@@ -1665,13 +1674,37 @@ async def _primary_asset_reach(db: AsyncSession, organization_id: uuid.UUID | No
     return index, {pa.primary_asset_key(j.name): j.name for j in profile.primary_assets}
 
 
+async def _primary_asset_reach_apart(organization_id: uuid.UUID) -> tuple[Any, dict[str, str]]:
+    """:func:`_primary_asset_reach` in a database session of its own, so it runs beside the product
+    reads of a view build (#4152). A session that fails to open reaches nothing, as an unread index."""
+    from app.services import ctem_primary_assets as pa
+
+    try:
+        async with _open_session() as own:
+            return await _primary_asset_reach(own, organization_id)
+    except Exception as exc:  # the case list never fails on the inventory links
+        logger.info("CTEM cases: primary asset links unread: %s", format_exception_message(exc))
+        return pa.PrimaryAssetIndex(), {}
+
+
 async def _reach_primary_assets(
-    db: AsyncSession, organization_id: uuid.UUID | None, issues: list[rules.SourceIssue]
+    db: AsyncSession,
+    organization_id: uuid.UUID | None,
+    issues: list[rules.SourceIssue],
+    *,
+    reach: asyncio.Task[tuple[Any, dict[str, str]]] | None = None,
 ) -> list[rules.SourceIssue]:
-    """*issues* through :func:`with_primary_assets`, the index read once and the matching off the event loop."""
+    """*issues* through :func:`with_primary_assets`, the index read once and the matching off the event loop.
+
+    *reach* is the index already being read (:func:`_primary_asset_reach_apart`): it is awaited
+    instead of a second read, or cancelled when no member needs it.
+    """
     if not any(i.source != "signal" for i in issues):
+        if reach is not None:
+            reach.cancel()
+            await asyncio.gather(reach, return_exceptions=True)
         return issues
-    index, names = await _primary_asset_reach(db, organization_id)
+    index, names = await reach if reach is not None else await _primary_asset_reach(db, organization_id)
     if not index.reachers:
         return issues
     return await asyncio.to_thread(with_primary_assets, issues, index, names)
