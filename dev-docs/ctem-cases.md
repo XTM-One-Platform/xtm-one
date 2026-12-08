@@ -807,7 +807,14 @@ explained. A single-platform answer draws the card as before.
   before #1206), at most 200 per pass, and records `announced`, so it never
   repeats. No migration.
 - Manual merge: the surviving case lists the merged keys; recompute maps all
-  of them to it. Manual split: the user picks member issues; the new case
+  of them to it. The merged-away case's work ends with it (#4379): its open
+  work items (decision cards included), the items waiting on them and its
+  armed timers are cancelled through `ctem_case_delete.cancel_case_work`
+  with a result naming the survivor, whose own loop decides again; no
+  decision is counted. A person's merge (`actor_kind="user"`, the API)
+  cancels an item a run holds too; an agent's or the loop's merge leaves it
+  to its run. The boot cleanup `run_merged_work_cleanup` ends, once, the
+  work a merge left before the fix (idempotent). Manual split: the user picks member issues; the new case
   carries a pinned key `split:<uuid>` that owns those issue ids; recompute
   keeps them there while they stay open.
 - Split inheritance (#3111, `services/ctem_case_split_inherit.py`): unless the
