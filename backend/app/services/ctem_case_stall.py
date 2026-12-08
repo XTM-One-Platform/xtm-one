@@ -15,6 +15,10 @@ Rules here, no model call, run by the scheduled case sweep
   a retarget flagged stale (``stale_target``, #3484) waits on nobody: its answer
   is never applied (#3496), so a case whose only decisions are stale is raised
   like any idle case, the backstop of ``ctem_case.retargeted`` (#3882).
+- A case waits on a person too when that person cancelled its remediation
+  decision (``ctem:remediation:CASE_ID``) and nothing about the case changed
+  since (no validation result, signal, member, retarget or reopen, #4312): the
+  cancel holds, so the loop is not re-run to file it again.
 - A case waits on time when a ``ctem-loop-reminder:CASE_ID`` timer (or a
   legacy loop prefix) is armed.
 - An open case that waits on neither, with no case activity for
@@ -31,9 +35,9 @@ from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
-from sqlalchemy import ColumnElement, String, cast, exists, literal, or_, select
+from sqlalchemy import ColumnElement, String, and_, cast, exists, literal, or_, select
 
-from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent
+from app.models.ctem_case import CLOSED_STATES, OPEN_STATES, CtemCase, CtemCaseEvent
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -50,6 +54,8 @@ DEFAULT_STALL_HOURS = 6
 STALL_BATCH = 100
 #: Every key a CTEM loop mints starts with it (``builtin_agents.CTEM_KEY_PREFIX``).
 GATE_KEY_PREFIX = "ctem:"
+#: The key prefix of a case's remediation decision; a person's cancel of it holds (#4312).
+REMEDIATION_KEY_PREFIX = "ctem:remediation:"
 #: The timer prefixes of the loop (``builtin_agents.CTEM_LOOP_REMINDER_PREFIX`` and its legacy ones).
 REMINDER_PREFIXES: tuple[str, ...] = ("ctem-loop-reminder:", "ctem-gate-watch:", "ctem-loop-watch:")
 
@@ -103,7 +109,41 @@ def _waits_on_someone(case_id_text: ColumnElement[str]) -> ColumnElement[bool]:
         PlatformTimer.state == TIMER_ARMED,
         or_(*(PlatformTimer.correlation_key == literal(prefix, String) + case_id_text for prefix in REMINDER_PREFIXES)),
     )
-    return or_(gated, reminded)
+    return or_(gated, reminded, _cancel_holds(case_id_text))
+
+
+def _cancel_holds(case_id_text: ColumnElement[str]) -> ColumnElement[bool]:
+    """SQL: a person cancelled the case's remediation decision and no fact changed since (#4312)."""
+    from app.models.work_item import WorkItem
+    from app.services.ctem_case_loop import FACT_EVENT_KINDS
+
+    # Two levels deep: the case row and the decision row come from the enclosing queries.
+    fact_since = (
+        exists()
+        .where(
+            CtemCaseEvent.case_id == CtemCase.id,
+            CtemCaseEvent.at >= WorkItem.completed_at,
+            or_(
+                CtemCaseEvent.kind.in_(FACT_EVENT_KINDS),
+                and_(
+                    CtemCaseEvent.kind == "state",
+                    CtemCaseEvent.from_value.in_(CLOSED_STATES),
+                    CtemCaseEvent.to_value.in_(OPEN_STATES),
+                ),
+            ),
+        )
+        .correlate(CtemCase, WorkItem)
+    )
+    return (
+        exists()
+        .where(
+            WorkItem.correlation_key == literal(REMEDIATION_KEY_PREFIX, String) + case_id_text,
+            WorkItem.status == "cancelled",
+            WorkItem.completed_at.is_not(None),
+            ~fact_since,
+        )
+        .correlate(CtemCase)
+    )
 
 
 async def sweep_stalled(

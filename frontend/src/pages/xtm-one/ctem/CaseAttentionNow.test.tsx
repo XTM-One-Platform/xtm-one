@@ -103,6 +103,21 @@ describe("CaseAttentionNow (#1176)", () => {
     expect(screen.getByTestId("ctem-case-attention-why").textContent).toContain(text);
   });
 
+  // #4312: an unproven case's SLA is indicative: its due date, no countdown, no escalated mark, never overdue.
+  it("shows an unproven case's SLA as an indicative date, with no countdown and no escalation", () => {
+    const c = kase({ sla_due_at: "2026-11-21T11:00:00Z", sla_breached_at: "2026-11-21T11:05:00Z", sla_provisional: true, severity: "P1" });
+    renderWithProviders(
+      <MemoryRouter>
+        <CaseLoopLine c={c} now={NOW} />
+        <CaseAttentionNow c={c} now={NOW} onChanged={() => undefined} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByTestId("ctem-case-sla-indicative").textContent).toMatch(/^Indicative: due /);
+    expect(screen.queryByTestId("ctem-case-sla")).toBeNull();
+    expect(screen.queryByTestId("ctem-case-escalated")).toBeNull();
+    expect(screen.getByTestId("ctem-case-attention-why").textContent).not.toContain("past the SLA");
+  });
+
   it("shows the dates alone on a resolved case: nothing to act on", () => {
     render(kase({ state: "resolved" }));
     expect(screen.queryByTestId("ctem-case-attention-why")).toBeNull();

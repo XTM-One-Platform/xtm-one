@@ -85,7 +85,7 @@ export function slaSentence(countdown: NonNullable<ReturnType<typeof slaCountdow
  * or closed at source (CTEM-25-UI: resolved, and its latest validation is a
  * passing `rescan`, the source closed every member, e.g. Aikido `issue.closed`).
  */
-export function caseLoopMarks(c: Pick<CtemCaseSummary, "state" | "validations" | "sla_breached_at">): {
+export function caseLoopMarks(c: Pick<CtemCaseSummary, "state" | "validations" | "sla_breached_at" | "sla_provisional">): {
   reopened: boolean;
   escalated: boolean;
   closedOnRetest: boolean;
@@ -101,7 +101,8 @@ export function caseLoopMarks(c: Pick<CtemCaseSummary, "state" | "validations" |
   const closed = closedOnRetest || closedAtSource;
   return {
     reopened: open && last?.result === "failed",
-    escalated: open && Boolean(c.sla_breached_at),
+    // An unproven case's SLA is indicative (#4312): never escalated.
+    escalated: open && !c.sla_provisional && Boolean(c.sla_breached_at),
     closedOnRetest,
     closedAt: closed && last ? last.at : null,
     closedProvider: closed && last ? (PROVIDER_NAMES[last.provider] ?? null) : null,
@@ -209,8 +210,10 @@ export function CaseLoopLine({ c, now }: { c: CtemCaseSummary; now: number }) {
   const tabIndex = useTriggerTabIndex();
   const marks = caseLoopMarks(c);
   const dueDate = c.sla_due_at ? intl.formatDate(c.sla_due_at, { dateStyle: "medium", timeStyle: "short" }) : null;
-  const countdown = OPEN_STATES.has(c.state) ? slaCountdown(c.sla_due_at, now) : null;
-  if (!countdown && !marks.reopened && !marks.escalated && !marks.closedOnRetest && !marks.closedAtSource) return null;
+  // An unproven case's SLA is indicative (#4312): its due date, no countdown.
+  const indicative = OPEN_STATES.has(c.state) && Boolean(c.sla_provisional) && dueDate !== null;
+  const countdown = OPEN_STATES.has(c.state) && !c.sla_provisional ? slaCountdown(c.sla_due_at, now) : null;
+  if (!countdown && !indicative && !marks.reopened && !marks.escalated && !marks.closedOnRetest && !marks.closedAtSource) return null;
   const closedDate = marks.closedAt ? intl.formatDate(marks.closedAt, { dateStyle: "medium" }) : null;
   return (
     <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 content-caption" data-testid="ctem-case-loop-line">
@@ -225,6 +228,11 @@ export function CaseLoopLine({ c, now }: { c: CtemCaseSummary; now: number }) {
             {slaSentence(countdown, t_i18n, intl.locale)}
           </span>
         </Tip>
+      )}
+      {indicative && dueDate && (
+        <span className="text-default-secondary" data-testid="ctem-case-sla-indicative">
+          {t_i18n("Indicative: due {date}", { date: dueDate })}
+        </span>
       )}
       {marks.reopened && (
         <span className="flex items-center gap-1 text-default-primary" data-testid="ctem-case-reopened">

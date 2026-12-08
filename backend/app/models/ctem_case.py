@@ -189,6 +189,10 @@ class CtemCase(Base):
     sla_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     #: Set once, when the SLA was first found breached (the escalation is raised once).
     sla_breached_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    #: The SLA is indicative only (#4312): the newest scoping verdict of the case is ``unproven``, so the
+    #: sweep raises no breach and the case shows its due date without a countdown or an escalated mark.
+    #: Set and cleared by the scoping verdict note (``ctem_cases_store.update_case``).
+    sla_provisional: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     #: ``[{integration, key, url, status, at}]``.
     tickets: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
     #: ``[{provider, kind, ref, result, at, mitigation_only, note}]``, newest last; one entry per

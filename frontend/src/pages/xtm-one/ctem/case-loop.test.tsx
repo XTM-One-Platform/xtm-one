@@ -44,6 +44,9 @@ describe("caseLoopMarks", () => {
   it("marks an open case past its SLA as escalated", () => {
     expect(caseLoopMarks({ state: "remediating", validations: passed, sla_breached_at: "x" })).toMatchObject({ reopened: false, escalated: true, closedOnRetest: false });
   });
+  it("never marks an unproven case escalated: its SLA is indicative (#4312)", () => {
+    expect(caseLoopMarks({ state: "remediating", validations: passed, sla_breached_at: "x", sla_provisional: true }).escalated).toBe(false);
+  });
   it("marks nothing on a resolved case whose last validation is not a passing re-test", () => {
     expect(caseLoopMarks({ state: "resolved", validations: failed, sla_breached_at: "x" })).toEqual({
       reopened: false,

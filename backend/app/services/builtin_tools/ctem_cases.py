@@ -1549,6 +1549,23 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 )
                 item_id = ""
                 if decision.waits:
+                    from app.services import ctem_cases_store as store
+
+                    # A person's cancel or answer holds (#4312): the decision is not filed again until
+                    # the case's facts change (a new validation result, signal or member, a reopen).
+                    held = await case_loop.held_decision(
+                        db,
+                        case,
+                        f"ctem:remediation:{case.id}",
+                        (await store.events_of(db, [case.id])).get(case.id, []),
+                    )
+                    if held is not None:
+                        return (
+                            f"Refused: the remediation decision of case {case.id} was {held[0]} on "
+                            f"{held[1].isoformat()} and nothing about the case changed since (no new validation "
+                            "result, signal or member, no reopen): a person's cancel or answer holds. Write a "
+                            "note on the case instead; file it again only once its facts change. Nothing was changed."
+                        )
                     item_id = await _park(
                         case,
                         parsed,

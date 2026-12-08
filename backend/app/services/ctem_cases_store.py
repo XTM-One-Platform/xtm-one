@@ -704,6 +704,10 @@ async def update_case(
         case.due_at = due_at
     if note and note.strip():
         db.add(_event(case.id, actor, "note", reason=note.strip(), at=now))
+        from app.services import ctem_case_loop as loop
+
+        # The SLA follows the newest scoping verdict (#4312): unproven keeps it indicative.
+        loop.apply_scoping_verdict(case, loop.scoping_verdict(note))
     if state is not None:
         closing = case.state in OPEN_STATES and state in CLOSED_STATES
         reopening = case.state in CLOSED_STATES and state in OPEN_STATES
