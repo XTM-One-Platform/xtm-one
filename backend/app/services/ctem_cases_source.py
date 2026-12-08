@@ -510,6 +510,37 @@ def _refresh_stack_later(client: Any, key: str) -> asyncio.Task[None]:
     return task
 
 
+async def warm_matcher_stack() -> bool:
+    """Keep the organization's matcher stack warm off the request path (#4152), for the CTEM passes.
+
+    A view build that finds no cached stack (first read after an hour without one, or a new
+    profile version) computed it inline: 4 to 15 s on ctem.one. This starts the background
+    refresh of :func:`_refresh_stack_later` whenever the stack is not fresh, so a build always
+    finds one. A fresh stack costs one marker read. Answers whether a refresh was started.
+    """
+    from app.services import organization_context as org_context
+
+    try:
+        async with _open_session() as db:
+            row = await org_context.current_version(db)
+    except Exception:
+        logger.info("CTEM cases: matcher stack warm-up skipped, no profile read", exc_info=True)
+        return False
+    if row is None:
+        return False
+    client = await _stack_redis()
+    if client is None:
+        return False
+    key = _matcher_stack_key(row.organization_id, int(row.version))
+    try:
+        if await client.get(f"{key}:fresh") is not None:
+            return False
+    except Exception:
+        return False
+    _refresh_stack_later(client, key)
+    return True
+
+
 async def _matcher_stack(db: AsyncSession) -> list[dict[str, Any]]:
     """The organization's matcher stack (:func:`_compute_matcher_stack`), computed once per
     organization and profile version and shared across viewers and pods through Redis (#2232).

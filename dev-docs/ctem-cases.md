@@ -1211,7 +1211,10 @@ second one. The organization's matcher stack is shared
 through Redis (`ctem:cases:matcher-stack:v2:<org>:<profile version>`): fresh for
 `MATCHER_STACK_TTL_SECONDS` (5 min, the `:fresh` marker), then still served up to
 `MATCHER_STACK_STALE_SECONDS` (1 h) while one pod computes the next one in the
-background (#4152), so only a cold cache computes it on the build. With none, the read waits
+background (#4152), so only a cold cache computes it on the build. The CTEM passes keep it
+warm (`matcher stack warm-up`, `ctem_cases_source.warm_matcher_stack`, #4152): each cycle starts
+that background refresh when the `:fresh` marker is gone, so a cold pod or a new profile version
+no longer computes the stack on a view build (4 to 15 s on ctem.one). With none, the read waits
 `LIST_BUILD_WAIT_SECONDS` (2 s, #2139: a 503 held 10 s was no fail-fast answer) for that build, then answers 503 with
 `Retry-After` (`LIST_RETRY_AFTER_SECONDS`, 30 s): never a whole view build on
 the request (400 s on a large tenant). When another pod holds the build, the wait
@@ -1631,7 +1634,7 @@ An open evidence request (`update_ctem_case evidence_request`, the fact scoping 
 
 The scheduled CTEM passes never run on the assignment scheduler's tick: a signal backlog there held every schedule and made `*/15` fires miss their slots. `services/ctem_background_passes.py` runs them in their own background task, started by `main.py`:
 
-- **Passes, in order.** Case expiry, the recheck of signals left `new` with the failed software reads, the signal inbox, the paced opening, the case sweep (catch-up first since #4049, then profile recheck, sweep, decision groups), the dropped case catch-up (#4021), the cases recompute, attack surface, evidence health, inventory evaluation, ticketing sync. Each keeps its own cadence slot (`recheck_new_due`, `paced_pass_due`, `sweep_due`, `sync_due`, the profile cadences) and its intake-paused rule (#2528).
+- **Passes, in order.** Case expiry, the recheck of signals left `new` with the failed software reads, the signal inbox, the paced opening, the case sweep (catch-up first since #4049, then profile recheck, sweep, decision groups), the dropped case catch-up (#4021), the cases recompute, attack surface, evidence health, inventory evaluation, ticketing sync, then the matcher stack warm-up (#4152: starts the detached stack refresh when the stack is not fresh). Each keeps its own cadence slot (`recheck_new_due`, `paced_pass_due`, `sweep_due`, `sync_due`, the profile cadences) and its intake-paused rule (#2528).
 - **In the worker process, off the web event loop (#4191).** The SAQ worker runs the passes' loop and the due organization syncs (`services/background_role.py`, `run_worker_loops`) and renews the Redis key `xtm:background-work:worker` (every 10 s, 30 s TTL, cleared at its stop). A web process (`main.py`'s task, the scheduler tick's sync step) skips its cycle while that key lives and runs it as before without a live worker, with Redis unreadable or with `BACKGROUND_WORK_IN_WORKER=false`, so the profile builds and inventory writes no longer block the loop that serves HTTP.
 - **The hydrated profile, built once per state of the records (#4191 slice 3).** `organization_context.hydrated_profile` keeps its build (every asset record and group validated) per saved version, list cap (`whole`), stored `pir_names` and a records fingerprint: count, sum of `row_version` and newest `updated_at` of the records and of the groups, two aggregate reads. Any record or group write moves the fingerprint and the next read builds again; the PIR overlay is applied on every read to a copy. At most `_HYDRATED_MAX` (4) builds per process. The chat turn's summary (`organization_context_injection`), the exclusion reads of `ctem_signal_sources` and the case list's primary asset names read the version through `cached_profile` (parsed once per saved version), never `parse_profile` per call.
 - **One replica at a time.** A cycle runs every `LOOP_SECONDS` (60 s) under the Redis lock `ctem:background-passes:lock`; a process that does not take it skips the cycle. Without Redis the cycle runs (every pass is idempotent).

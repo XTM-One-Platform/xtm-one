@@ -424,7 +424,16 @@ async def _prisma_alerts(deadline: float) -> None:
         logger.info("CTEM Prisma Cloud alerts sync started")
 
 
-#: The passes, in the order the tick ran them before #2774 (#2821: the refused-signal replay first).
+async def _matcher_stack_warm(_deadline: float) -> None:
+    """#4152: the case view's matcher stack recomputed here, detached, before it goes cold, never on a view build."""
+    from app.services import ctem_cases_source
+
+    if await ctem_cases_source.warm_matcher_stack():
+        logger.debug("CTEM matcher stack refresh started")
+
+
+#: The passes, in the order the tick ran them before #2774 (#2821: the refused-signal replay first; #4152: the
+#: matcher stack warm-up last).
 PASSES: tuple[tuple[str, Pass], ...] = (
     ("refused-signal replay", _refused_signal_replay),
     ("case expiry", _case_expiry),
@@ -445,6 +454,7 @@ PASSES: tuple[tuple[str, Pass], ...] = (
     ("okta risk events", _okta_risk),
     ("snyk issues", _snyk_issues),
     ("prisma cloud alerts", _prisma_alerts),
+    ("matcher stack warm-up", _matcher_stack_warm),
 )
 
 
