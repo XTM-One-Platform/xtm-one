@@ -149,10 +149,28 @@ def _uuid(value: object) -> uuid.UUID | None:
         return None
 
 
-async def resolve_case_id(db: AsyncSession, case_id: str, organization_id: uuid.UUID) -> tuple[uuid.UUID | None, str]:
+#: What a case tool answers for a case id that is neither an id nor an 8+ hex prefix (#4245).
+CASE_ID_HINT = "case_id is the id list_ctem_cases answers, or its first 8+ characters."
+
+
+def case_id_shape_error(value: object, name: str = "case_id") -> str:
+    """``""`` when *value* is a full case id or an 8+ hex prefix, else the refusal (#4245); reads nothing."""
+    from app.services.organization_asset_store import id_prefix
+
+    text = str(value or "").strip()
+    if _uuid(text) is not None or id_prefix(text) is not None:
+        return ""
+    return CASE_ID_HINT.replace("case_id", name, 1)
+
+
+async def resolve_case_id(
+    db: AsyncSession, case_id: str, organization_id: uuid.UUID, *, follow_merge: bool = True
+) -> tuple[uuid.UUID | None, str]:
     """The case *case_id* names: a full id, or a hex prefix of 8+ characters naming one case (#2103).
 
     Answers ``(id, "")`` or ``(None, why)``: an ambiguous prefix lists the ids it matches.
+    A write passes ``follow_merge=False`` (#4245): a merged-away prefix is then refused with
+    its survivor named, as the merged-away full id is, never written on the survivor.
     """
     from app.services import ctem_cases_store as store
 
@@ -167,6 +185,8 @@ async def resolve_case_id(db: AsyncSession, case_id: str, organization_id: uuid.
     # A merged-away case's prefix names its old id (#2289): the read then answers the survivor.
     merged = await store.merged_with_prefix(db, str(case_id or ""), organization_id=organization_id, limit=5)
     if len(merged) == 1:
+        if not follow_merge:
+            return None, merged[0].answer()
         return merged[0].case_id, ""
     if merged:
         ids = ", ".join(str(m.case_id) for m in merged)
@@ -182,7 +202,38 @@ async def resolve_case_id(db: AsyncSession, case_id: str, organization_id: uuid.
     if deleted:
         ids = ", ".join(str(d) for d in deleted)
         return None, f"case_id {case_id!r} matches several deleted cases: {ids}. Pass the full id."
-    return None, f"No case {case_id}. case_id is the id list_ctem_cases answers, or its first 8+ characters."
+    return None, f"No case {case_id}. {CASE_ID_HINT}"
+
+
+async def write_case_id(
+    db: AsyncSession, case_id: object, organization_id: uuid.UUID | None
+) -> tuple[uuid.UUID | None, str]:
+    """The case a write names by its id or an 8+ hex prefix (#4245), as ``(id, "")`` or ``(None, why)``.
+
+    A prefix that names no single live case refuses the write before any change: an
+    ambiguous prefix lists the ids it matches, a merged-away prefix names its survivor, a
+    deleted one answers its tombstone. A full id is taken as given: the write then reads it
+    and answers a miss as it always did. Without an organization only a full id passes.
+    """
+    full = _uuid(case_id)
+    if full is not None:
+        return full, ""
+    if organization_id is None:
+        return None, f"No case {case_id}."
+    return await resolve_case_id(db, str(case_id or ""), organization_id, follow_merge=False)
+
+
+async def resolve_write_case_ids(
+    db: AsyncSession, values: list[str], organization_id: uuid.UUID | None
+) -> tuple[list[uuid.UUID], str]:
+    """Each case id or 8+ hex prefix of a list write resolved (#4245); the first miss refuses them all."""
+    out: list[uuid.UUID] = []
+    for value in values:
+        found, why = await write_case_id(db, value, organization_id)
+        if found is None:
+            return [], why
+        out.append(found)
+    return out, ""
 
 
 async def missing_case_answer(
@@ -852,7 +903,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         from app.core.database import async_session
 
         if not str(case_id or "").strip():
-            return "case_id must be the id list_ctem_cases answers."
+            return CASE_ID_HINT
         limit, fields, bad = issue_page_options(issues_limit, issue_fields)
         if bad:
             return bad
@@ -977,9 +1028,10 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         from app.services import ctem_cases_store as store
         from app.services import ctem_cases_view as view_of
 
+        bad_id = case_id_shape_error(case_id)
+        if bad_id:
+            return bad_id
         wanted = _uuid(case_id)
-        if wanted is None:
-            return "case_id must be the id list_ctem_cases answers."
         if state and state not in _STATES:
             return f"Unknown state {state!r}: one of {', '.join(_STATES)}."
         if owner_user_id and _uuid(owner_user_id) is None:
@@ -992,7 +1044,12 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         try:
             async with async_session() as db:
                 org_id, vertical = await _context(db)
-                shown = await _shown(db, wanted, org_id, vertical, lock=True) if org_id and scope else None
+                if org_id and scope:
+                    # A unique 8+ hex prefix names the case on a write too (#4245).
+                    wanted, why = await write_case_id(db, case_id, org_id)
+                    if wanted is None:
+                        return why
+                shown = await _shown(db, wanted, org_id, vertical, lock=True) if org_id and scope and wanted else None
                 if shown is None:
                     return await missing_case_answer(db, case_id, wanted, org_id if scope else None)
                 case, rows, _ = shown
@@ -1232,9 +1289,10 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             note = ("not tested (no template): " + ", ".join(untested) + ". " + (note or "")).strip()
             if result in rules.PASSING_RESULTS:
                 conclusive = False
+        bad_id = case_id_shape_error(case_id)
+        if bad_id:
+            return bad_id
         wanted = _uuid(case_id)
-        if wanted is None:
-            return "case_id must be the id list_ctem_cases answers."
         pending = case_loop.PendingEvents()
         committed = False
         try:
@@ -1244,6 +1302,10 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 # answers no organization when there is no acting user.
                 if org_id is None:
                     return f"No case {case_id}."
+                # A unique 8+ hex prefix names the case on a write too (#4245).
+                wanted, why = await write_case_id(db, case_id, org_id)
+                if wanted is None:
+                    return why
                 shown = await _shown(db, wanted, org_id, vertical, lock=True)
                 if shown is None:
                     return await missing_case_answer(db, case_id, wanted, org_id)
@@ -1318,15 +1380,20 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         from app.services import ctem_case_loop as case_loop
         from app.services import ctem_cases as rules
 
+        bad_id = case_id_shape_error(case_id)
+        if bad_id:
+            return bad_id
         wanted = _uuid(case_id)
-        if wanted is None:
-            return "case_id must be the id list_ctem_cases answers."
         committed = False
         try:
             async with async_session() as db:
                 org_id, vertical = await _context(db)
                 if org_id is None or scope is None:
                     return f"No case {case_id}."
+                # A unique 8+ hex prefix names the case on a write too (#4245).
+                wanted, why = await write_case_id(db, case_id, org_id)
+                if wanted is None:
+                    return why
                 shown = await _shown(db, wanted, org_id, vertical, lock=True)
                 if shown is None:
                     return await missing_case_answer(db, case_id, wanted, org_id)
@@ -1374,9 +1441,10 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         from app.services import ctem_cases as rules
         from app.services import ctem_remediation_decision as decision_rules
 
+        bad_id = case_id_shape_error(case_id)
+        if bad_id:
+            return bad_id
         wanted = _uuid(case_id)
-        if wanted is None:
-            return "case_id must be the id list_ctem_cases answers."
         try:
             parsed = decision_rules.parse_options(options)
             decision_rules.recommended(parsed, recommendation)
@@ -1388,7 +1456,12 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         try:
             async with async_session() as db:
                 org_id, vertical = await _context(db)
-                shown = await _shown(db, wanted, org_id, vertical, lock=True) if org_id and scope else None
+                if org_id and scope:
+                    # A unique 8+ hex prefix names the case on a write too (#4245).
+                    wanted, why = await write_case_id(db, case_id, org_id)
+                    if wanted is None:
+                        return why
+                shown = await _shown(db, wanted, org_id, vertical, lock=True) if org_id and scope and wanted else None
                 if shown is None:
                     return await missing_case_answer(db, case_id, wanted, org_id if scope else None)
                 refused = await _view_only(db, shown[1], vertical)
@@ -1695,14 +1768,19 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         from app.services import ctem_case_loop as case_loop
         from app.services import ctem_ticketing
 
+        bad_id = case_id_shape_error(case_id)
+        if bad_id:
+            return bad_id
         wanted = _uuid(case_id)
-        if wanted is None:
-            return "case_id must be the id list_ctem_cases answers."
         try:
             async with async_session() as db:
                 org_id, vertical = await _context(db)
                 if org_id is None or scope is None:
                     return f"No case {case_id}."
+                # A unique 8+ hex prefix names the case on a write too (#4245).
+                wanted, why = await write_case_id(db, case_id, org_id)
+                if wanted is None:
+                    return why
                 shown = await _shown(db, wanted, org_id, vertical)
                 if shown is None:
                     return await missing_case_answer(db, case_id, wanted, org_id)
@@ -1764,17 +1842,25 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         from app.services import ctem_cases as rules
         from app.services import ctem_cases_store as store
 
-        target = _uuid(target_id)
-        sources = [_uuid(c) for c in case_ids or []]
-        if target is None or not sources or any(s is None for s in sources):
-            return "target_id and case_ids must be ids list_ctem_cases answers."
-        if len(sources) > 50:
+        raw = [str(c) for c in case_ids or []]
+        bad_id = case_id_shape_error(target_id, "target_id") or next(
+            (case_id_shape_error(c, "case_ids") for c in raw if case_id_shape_error(c)), ""
+        )
+        if not raw or bad_id:
+            return bad_id or "case_ids must name at least one case: " + CASE_ID_HINT
+        if len(raw) > 50:
             return "At most 50 cases at once."
+        target: uuid.UUID | None = _uuid(target_id)
         try:
             async with async_session() as db:
                 org_id, vertical = await _context(db)
                 if org_id is None or scope is None:
                     return "No organization is set up yet: there are no cases."
+                # Every id or unique 8+ hex prefix resolved before any write (#4245).
+                resolved, why = await resolve_write_case_ids(db, [str(target_id), *raw], org_id)
+                if not resolved:
+                    return why
+                target, sources = resolved[0], resolved[1:]
                 for one in [target, *sources]:
                     shown = await _shown(db, one, org_id, vertical)
                     if shown is None:
@@ -1814,17 +1900,19 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         from app.models.user import User
         from app.services import ctem_case_delete as case_delete
 
-        ids = [_uuid(c) for c in case_ids or []]
-        if any(i is None for i in ids):
-            return "case_ids must be ids list_ctem_cases answers."
-        if len(ids) > case_delete.MAX_CASES:
+        raw = [str(c) for c in case_ids or []]
+        bad_id = next((case_id_shape_error(c, "case_ids") for c in raw if case_id_shape_error(c)), "")
+        if bad_id:
+            return bad_id
+        ids: list[uuid.UUID] = []
+        if len(raw) > case_delete.MAX_CASES:
             return f"At most {case_delete.MAX_CASES} cases at once."
         bad = [s for s in states or [] if s not in _STATES]
         if bad:
             return f"Unknown state {bad[0]!r}: one of {', '.join(_STATES)}."
         if opened_by and opened_by not in ("legacy", "signal", "split"):
             return "opened_by is legacy, signal or split."
-        if not ids and not states and not opened_by:
+        if not raw and not states and not opened_by:
             return "Name the cases (case_ids) or a filter (states, opened_by)."
         try:
             async with async_session() as db:
@@ -1834,10 +1922,14 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 org_id, _vertical = await _context(db)
                 if org_id is None:
                     return "No organization is set up yet: there are no cases."
+                # Every id or unique 8+ hex prefix resolved before any delete (#4245).
+                ids, why = await resolve_write_case_ids(db, raw, org_id)
+                if why:
+                    return why
                 cases, unknown = await case_delete.select_cases(
                     db,
                     organization_id=org_id,
-                    case_ids=[i for i in ids if i],
+                    case_ids=ids,
                     states=states or [],
                     opened_by=opened_by or None,
                 )
@@ -1865,10 +1957,12 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         from app.services import ctem_case_loop as loop
         from app.services import ctem_case_rescope as rescope
 
-        ids = [_uuid(c) for c in case_ids or []]
-        if any(i is None for i in ids):
-            return "case_ids must be ids list_ctem_cases answers."
-        if len(ids) > rescope.ID_CAP:
+        raw = [str(c) for c in case_ids or []]
+        bad_id = next((case_id_shape_error(c, "case_ids") for c in raw if case_id_shape_error(c)), "")
+        if bad_id:
+            return bad_id
+        ids: list[uuid.UUID] = []
+        if len(raw) > rescope.ID_CAP:
             return f"At most {rescope.ID_CAP} cases at once."
         try:
             async with async_session() as db:
@@ -1878,13 +1972,17 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 org_id, _vertical = await _context(db)
                 if org_id is None:
                     return "No organization is set up yet: there are no cases."
+                # Every id or unique 8+ hex prefix resolved before any re-scope (#4245).
+                ids, why = await resolve_write_case_ids(db, raw, org_id)
+                if why:
+                    return why
                 try:
                     result = await rescope.rescope(
                         db,
                         organization_id=org_id,
                         trigger_paths=list(trigger_path or []),
                         states=list(states or []),
-                        case_ids=[i for i in ids if i],
+                        case_ids=ids,
                         dry_run=bool(dry_run),
                         cursor=cursor or None,
                         reason=reason or f"by agent {agent_id}",
@@ -1912,9 +2010,10 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         from app.services import ctem_case_demo
         from app.services import ctem_cases_store as store
 
+        bad_id = case_id_shape_error(case_id)
+        if bad_id:
+            return bad_id
         wanted = _uuid(case_id)
-        if wanted is None:
-            return "case_id must be an id list_ctem_cases answers."
         try:
             async with async_session() as db:
                 user = await db.get(User, scope) if scope else None
@@ -1923,6 +2022,10 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 org_id, _vertical = await _context(db)
                 if org_id is None:
                     return "No organization is set up yet: there are no cases."
+                # A unique 8+ hex prefix names the case on a write too (#4245).
+                wanted, why = await write_case_id(db, case_id, org_id)
+                if wanted is None:
+                    return why
                 found = await store.get_case(db, wanted, organization_id=org_id)
                 if found is None:
                     return f"No case {case_id}."
