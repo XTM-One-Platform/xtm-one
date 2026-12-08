@@ -620,6 +620,7 @@ async def find_assets_running(
     candidates = candidates[:MAX_RANGE_VERSIONS]
     matched: list[uuid.UUID] = []
     uncomparable: list[str] = []
+    above = above_bound(candidates, max_version.strip(), max_inclusive=max_inclusive)
     ranged = bool(min_version.strip() or max_version.strip())
     for version_id, value, _name in candidates:
         if version.strip():
@@ -666,6 +667,21 @@ async def find_assets_running(
                 frontier.append(user)
     inst = OrganizationAssetSoftware
     base = [inst.organization_id == organization_id, inst.software_version_id.in_(list(reach))]
+    if above:
+        # #4183: one reading (one sync, the same last_seen) that also reports the product above the
+        # bound runs that higher version (a Store package registration beside the Win32 install):
+        # the asset is not below the bound, as a case's running versions read it.
+        tied = OrganizationAssetSoftware.__table__.alias("tied")
+        base.append(
+            ~select(tied.c.id)
+            .where(
+                tied.c.organization_id == organization_id,
+                tied.c.asset_id == inst.asset_id,
+                tied.c.last_seen_at == inst.last_seen_at,
+                tied.c.software_version_id.in_(above),
+            )
+            .exists()
+        )
     wanted = _filters(**filters)
     if wanted:
         matching = select(OrganizationAsset.id).where(*store._asset_where(organization_id, filters=wanted))
@@ -716,6 +732,21 @@ async def find_assets_running(
         )
     items = [by_asset[a] for a in asset_ids if a in by_asset]
     return page(items, total=int(total), offset=start, limit=size, **extra)
+
+
+def above_bound(candidates: Sequence[Any], max_version: str, *, max_inclusive: bool = False) -> list[uuid.UUID]:
+    """The version ids of *candidates* ``(id, version, name)`` above the *max_version* bound (pure, #4183).
+
+    Empty without a bound; a version that cannot be compared is never above it.
+    """
+    if not max_version:
+        return []
+    out: list[uuid.UUID] = []
+    for version_id, value, *_rest in candidates:
+        cmp = compare_versions(str(value or ""), max_version)
+        if cmp is not None and (cmp > 0 or (cmp == 0 and not max_inclusive)):
+            out.append(version_id)
+    return out
 
 
 #: The asset fields each :func:`find_assets_running` row carries: what ranks an exposure.
