@@ -22420,6 +22420,8 @@
   "Asked for evidence": "証拠を依頼",
   "Evidence requested": "証拠を依頼済み",
   "Evidence received": "証拠を受領",
+  "Case closed by the platform": "プラットフォームがケースをクローズ",
+  "Evidence request closed": "証拠の依頼をクローズ",
   "Evidence requests": "証拠の依頼",
   "On {assets}": "対象: {assets}",
   "Re-test and closure": "再テストとクローズ",
