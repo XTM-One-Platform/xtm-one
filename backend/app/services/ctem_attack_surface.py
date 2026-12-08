@@ -1021,7 +1021,9 @@ async def run_pass(
         row.ports = ports
         row.cert_names = obs.cert_names[:50]
         row.dns_target = obs.dns_target[:300]
-        row.source_provider = reader.provider
+        # #4180: the providers that saw this host, not the merged reader's joined name, so path 6
+        # stays quiet only on the hosts a provider that could not be read may still see.
+        row.source_provider = _host_providers(obs, reader.provider)
         row.last_seen_at = at
         row.signalled = _still_holding(row.signalled or [], obs)
     await db.flush()
@@ -1531,7 +1533,16 @@ async def reraise_held(db: AsyncSession, *, now: datetime | None = None) -> dict
 
 
 def _baseline_provider(rows: dict[str, CtemSurfaceObservation]) -> str:
-    return next((r.source_provider for r in rows.values() if r.source_provider), "attack_surface")
+    """The providers the stored rows name, joined (rows store each host's own providers since #4180)."""
+    named = dict.fromkeys(p for r in rows.values() for p in pass_providers(r.source_provider or ""))
+    return "+".join(named)[:40] or "attack_surface"
+
+
+def _host_providers(obs: Observation, provider: str) -> str:
+    """The ``source_provider`` stored for one host (#4180): the providers that returned it, else the
+    pass's own label. Pure."""
+    named = list(dict.fromkeys(p for p in obs.providers or [] if p)) or pass_providers(provider)
+    return "+".join(named)[:40] or provider[:40]
 
 
 def baseline_drift(row: Baseline, declared: dict[str, Any], domains: list[str], ranges: list[str]) -> Finding | None:

@@ -62,7 +62,8 @@ count. The purge resync (`resync_passes`) gives the slot back and runs the pass 
    one `failed` read with scope `*` (kind `credential` or `provider`, status
    `<provider>|*: failed`), the pass commits on the others and names it under
    `failed_providers` in its counts with the provider's error, and a baseline host
-   whose stored providers (`source_provider`, split on `+`) name it, or name none,
+   whose stored providers (`source_provider`, the providers that returned that host,
+   split on `+`) name it, or name none,
    is not aged into path 6 `unseen` by that pass. Only when every provider fails
    does the read fail the pass, with the backoff of section 2. Inside
    the Shodan reader each query fails alone (#2613): a 404 on `/dns/domain` (a

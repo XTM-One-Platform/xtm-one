@@ -646,6 +646,17 @@ def test_a_host_the_unread_provider_saw_is_not_aged_into_unseen() -> None:
     assert {f.host for f in quiet if f.detail == "unseen"} == set(baseline)
 
 
+def test_a_stored_host_names_the_providers_that_saw_it_not_the_merged_reader() -> None:
+    """#4180: ``source_provider`` holds the providers that returned the host, so path 6 stays quiet only
+    on the hosts the failed provider may see."""
+    censys_only = surface.Observation(host="vpn.corp.example", providers=["censys"])
+    both = surface.Observation(host="mail.corp.example", providers=["shodan", "censys"])
+    single = surface.Observation(host="shop.corp.example")
+    assert surface._host_providers(censys_only, "shodan+censys") == "censys"
+    assert surface._host_providers(both, "shodan+censys") == "shodan+censys"
+    assert surface._host_providers(single, "shodan") == "shodan"
+
+
 @pytest.mark.asyncio
 async def test_the_due_pass_completes_and_names_the_provider_that_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     """#4180: the scheduled pass commits with the healthy provider and reports the refused one."""
