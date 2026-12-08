@@ -207,7 +207,15 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    prefetch of `_decide_again` stops 5 s before the pass deadline
    (`DECIDE_RESERVE_SECONDS`, always reading the first row) and only the rows it
    read are decided, the rest counted `deferred`, so a slow OpenCTI never leaves
-   a pass that decided nothing (#3044). On its own background pass (`lookup
+   a pass that decided nothing (#3044). Each OpenCTI and OpenCRQ read of the
+   prefetch is also bounded by the time left before that deadline
+   (`ctem_cve_software.read_deadline` / `read_timeout`): a read past it is not
+   taken and counts as failed, so the reads of one row never carry the pass past
+   its budget into the hard cut. `recheck_lookup_failed` decides its rows
+   `LOOKUP_RETRY_CHUNK` (25) at a time and commits each chunk before the next,
+   starting none past the deadline less the reserve: a decided row leaves the
+   selection by its backoff, so a pass under a slow OpenCTI keeps what it decided
+   and the next pass takes other rows (#4293). On its own background pass (`lookup
    retry`, after `new-signal recheck`, its own budget, #3044),
    `recheck_lookup_failed` decides again, 500 per call, the
    `to_validate` / `subject_unresolved` rows flagged incomplete (or, written by
