@@ -13,10 +13,10 @@ distributed under the License is distributed on an "AS IS" BASIS,
 WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 */
 
-import { useMemo } from "react";
+import { useMemo, type ComponentProps } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { AlertTriangle, CalendarRange, Coins, MessageSquare, Percent, ThumbsUp, UserMinus, UserPlus, Users, Zap } from "lucide-react";
+import { Icon, type IconName } from "@filigran/design-system";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
 import { DateTimeCell } from "@/components/ui/date-time-cell";
@@ -28,6 +28,7 @@ import { CHART_TOOLTIP_PROPS } from "@/components/ui/charts/chart-tooltip";
 import { SegmentedFilter } from "@/components/ui/segmented-filter";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatCard } from "@/components/ui/stat-card";
+import { TruncatedText } from "@/components/ui/truncated-text";
 import { useCostDataAvailability } from "@/hooks/useCostDataAvailability";
 import { useAgentAdoption } from "@/hooks/api/useAgentApi";
 import { useTraceAnalyticsSummary } from "@/hooks/api/useTraceApi";
@@ -42,6 +43,23 @@ const ADOPTION_PERIODS: readonly AgentAdoptionPeriod[] = ["7d", "30d", "90d", "1
 const DEFAULT_PERIOD: AgentAdoptionPeriod = "30d";
 /** The view's window in the URL, beside the Performance view's table keys. */
 const PERIOD_URL_KEY = "ad_period";
+
+/** A StatCard glyph rendered by the library <Icon name>, as HealthOverviewTab does. */
+const glyph = (name: IconName) =>
+  (({ className }: { className?: string }) => <Icon name={name} size={16} className={className} aria-hidden />) as unknown as ComponentProps<
+    typeof StatCard
+  >["icon"];
+const WARNING_GLYPH = glyph("triangle-alert");
+const USERS_GLYPH = glyph("users");
+// The library has no percent, user-minus nor coin glyph: a column chart for the rate, a crossed eye
+// for who does not use it, a price tag for the cost (as EvaluationCostCards).
+const RATE_GLYPH = glyph("chart-column");
+const NEW_USERS_GLYPH = glyph("user-plus");
+const NOT_USING_GLYPH = glyph("eye-off");
+const MESSAGES_GLYPH = glyph("message-square");
+const FEEDBACK_GLYPH = glyph("thumbs-up");
+const COST_GLYPH = glyph("tag");
+const EXECUTIONS_GLYPH = glyph("zap");
 /** How many users the top and least-active cards rank. */
 const RANKED_CARD_SIZE = 5;
 
@@ -74,9 +92,7 @@ function useUserColumns() {
         key: "name",
         header: "User",
         cell: (row) => (
-          <span className="block max-w-[260px] truncate" title={row.email ?? row.name}>
-            {row.name}
-          </span>
+          <TruncatedText text={row.name} tip={row.email ?? undefined} className="block max-w-[260px]" />
         ),
         sortValue: (row) => row.name.toLowerCase(),
       },
@@ -224,9 +240,7 @@ function NotUsingCard({ adoption }: { adoption: AgentAdoption }) {
           <ul className="max-h-56 space-y-1.5 overflow-y-auto" data-testid="adoption-not-using">
             {listed.map((user) => (
               <li key={user.user_id} className="flex items-center justify-between gap-3 content-compact">
-                <span className="truncate" title={user.email ?? user.name}>
-                  {user.name}
-                </span>
+                <TruncatedText text={user.name} tip={user.email ?? undefined} />
                 <span className="shrink-0 text-default-secondary">
                   {user.last_active_at
                     ? t_i18n("Last used {date}", { date: formatShortDate(user.last_active_at) })
@@ -280,7 +294,7 @@ export function AdoptionTab({ agent }: { agent: Agent }) {
 
   const periodPicker = (
     <div className="flex items-center gap-2">
-      <CalendarRange className="h-4 w-4 text-default-secondary" aria-hidden />
+      <Icon name="calendar-days" size={16} className="text-default-secondary" aria-hidden />
       <SegmentedFilter
         options={ADOPTION_PERIODS.map((key) => ({ key, label: PERIOD_LABELS[key] }))}
         value={period}
@@ -311,7 +325,7 @@ export function AdoptionTab({ agent }: { agent: Agent }) {
       <div className="space-y-4">
         {periodPicker}
         <EmptyState
-          icon={AlertTriangle}
+          icon={WARNING_GLYPH}
           title="Adoption data is unavailable"
           description="The adoption request failed. Try refreshing the page."
         />
@@ -327,7 +341,7 @@ export function AdoptionTab({ agent }: { agent: Agent }) {
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         <StatCard
-          icon={Users}
+          icon={USERS_GLYPH}
           label="Active users"
           value={adoption.active_users}
           subtitle={
@@ -340,25 +354,25 @@ export function AdoptionTab({ agent }: { agent: Agent }) {
           }
         />
         <StatCard
-          icon={Percent}
+          icon={RATE_GLYPH}
           label="Adoption rate"
           value={formatShare(adoption.adoption_rate)}
           subtitle={t_i18n("Of the users with access, active in the window")}
         />
         <StatCard
-          icon={UserPlus}
+          icon={NEW_USERS_GLYPH}
           label="New users"
           value={adoption.new_users}
           subtitle={t_i18n("{count} stopped using it", { count: formatCompactNumber(adoption.lapsed_users) })}
         />
         <StatCard
-          icon={UserMinus}
+          icon={NOT_USING_GLYPH}
           label="Not using it"
           value={adoption.inactive_users_count}
           subtitle={t_i18n("With access, no message in the window")}
         />
         <StatCard
-          icon={MessageSquare}
+          icon={MESSAGES_GLYPH}
           label="Messages"
           value={adoption.messages}
           subtitle={
@@ -369,17 +383,17 @@ export function AdoptionTab({ agent }: { agent: Agent }) {
           }
         />
         <StatCard
-          icon={MessageSquare}
+          icon={MESSAGES_GLYPH}
           label="Avg messages / user"
           value={formatAverage(adoption.avg_messages_per_user)}
           subtitle={
             adoption.anonymous_messages > 0
-              ? t_i18n("Plus {count} anonymous messages", { count: formatCompactNumber(adoption.anonymous_messages) })
+              ? t_i18n("{count, plural, one {Plus # anonymous message} other {Plus # anonymous messages}}", { count: adoption.anonymous_messages })
               : t_i18n("Messages of identified users")
           }
         />
         <StatCard
-          icon={ThumbsUp}
+          icon={FEEDBACK_GLYPH}
           label="Satisfaction"
           value={formatShare(adoption.satisfaction_rate)}
           subtitle={t_i18n("{ratings, plural, one {# rating} other {# ratings}}, {comments, plural, one {# comment} other {# comments}}", {
@@ -388,7 +402,7 @@ export function AdoptionTab({ agent }: { agent: Agent }) {
           })}
         />
         <StatCard
-          icon={Coins}
+          icon={COST_GLYPH}
           label="Avg cost / request"
           value={costDataAvailable ? (costPerRequest === null ? "—" : formatCompactCost(costPerRequest)) : <MaskedCost className="inline-flex" />}
           exact={costDataAvailable ? exactCompactCost(costPerRequest) : undefined}
@@ -399,7 +413,7 @@ export function AdoptionTab({ agent }: { agent: Agent }) {
           }
         />
         <StatCard
-          icon={Zap}
+          icon={EXECUTIONS_GLYPH}
           label="Agentic executions"
           value={adoption.agentic_executions}
           exact={exactMetricValue(adoption.agentic_executions)}

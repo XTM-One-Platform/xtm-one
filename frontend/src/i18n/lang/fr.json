@@ -23718,7 +23718,7 @@
   "{count} stopped using it": "{count} ont cessé de l'utiliser",
   "With access, no message in the window": "Ayant accès, aucun message sur la période",
   "Avg messages / user": "Moy. messages / utilisateur",
-  "Plus {count} anonymous messages": "Plus {count} messages anonymes",
+  "{count, plural, one {Plus # anonymous message} other {Plus # anonymous messages}}": "{count, plural, one {Plus # message anonyme} other {Plus # messages anonymes}}",
   "Messages of identified users": "Messages des utilisateurs identifiés",
   "Satisfaction": "Satisfaction",
   "{ratings, plural, one {# rating} other {# ratings}}, {comments, plural, one {# comment} other {# comments}}": "{ratings, plural, one {# évaluation} other {# évaluations}}, {comments, plural, one {# commentaire} other {# commentaires}}",

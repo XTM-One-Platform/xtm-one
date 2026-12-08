@@ -23718,7 +23718,7 @@
   "{count} stopped using it": "{count} 人が使用を停止",
   "With access, no message in the window": "アクセス権あり、期間内のメッセージなし",
   "Avg messages / user": "ユーザーあたりの平均メッセージ数",
-  "Plus {count} anonymous messages": "ほかに匿名メッセージ {count} 件",
+  "{count, plural, one {Plus # anonymous message} other {Plus # anonymous messages}}": "{count, plural, other {ほかに匿名メッセージ # 件}}",
   "Messages of identified users": "識別済みユーザーのメッセージ",
   "Satisfaction": "満足度",
   "{ratings, plural, one {# rating} other {# ratings}}, {comments, plural, one {# comment} other {# comments}}": "評価 {ratings} 件、コメント {comments} 件",
