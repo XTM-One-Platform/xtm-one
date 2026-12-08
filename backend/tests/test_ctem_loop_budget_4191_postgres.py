@@ -117,9 +117,10 @@ async def test_a_full_sync_of_a_large_organization_never_holds_the_loop_past_the
     # The watchdog's in-stall stack names what held the loop, so a failure says where to look.
     watchdog = EventLoopWatchdog(threshold_seconds=BUDGET_SECONDS * 0.6, interval_seconds=0.05, name="budget-4191")
     caplog.set_level("WARNING", logger="app.loop_watchdog")
+    steps: dict[str, tuple[float, float]] = {}
     watchdog.start()
     try:
-        await _sync(steps := {})
+        await _sync(steps)
     finally:
         watchdog.stop()
     stacks = [r.getMessage() for r in caplog.records if "BLOCKED" in r.getMessage()]
@@ -135,7 +136,9 @@ async def _sync(steps: dict[str, tuple[float, float]]) -> None:
         session.add(org)
         await session.flush()
         session.add(
-            OrganizationContextVersion(organization_id=org.id, version=1, profile={"assets_exposure": rows}, source="api")
+            OrganizationContextVersion(
+                organization_id=org.id, version=1, profile={"assets_exposure": rows}, source="api"
+            )
         )
         await session.flush()
         await _measured(steps, "first build", store.ensure_built(session))
