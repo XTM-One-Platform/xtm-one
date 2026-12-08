@@ -174,17 +174,9 @@ class RunCheckpoint(TaskCheckpoint):
 
         client = await background_checkpoint._redis()
         key = background_checkpoint.checkpoint_key(self.task_id)
-        payload = json.dumps(
-            {
-                "turn_id": self.turn_id,
-                "place": list(self.place) if self.place is not None else None,
-                "updated_at": datetime.now(UTC).isoformat(),
-                # The run's progress across its attempts (as for tasks).
-                COMPLETED_CALLS_KEY: self.completed_calls(),
-                "entries": redact_known_secrets(entries),
-            },
-            default=str,
-        )
+        # The task's payload, its write contexts included (the OpenCTI draft the run works in, #4265),
+        # with the run's secrets as markers.
+        payload = self._payload(redact_known_secrets(entries))
         if self.place is None:
             await client.set(key, payload, ex=background_checkpoint.CHECKPOINT_TTL_SECONDS)
             return

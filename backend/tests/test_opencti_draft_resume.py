@@ -240,6 +240,63 @@ async def test_checkpoint_round_trips_the_run_scope(monkeypatch: pytest.MonkeyPa
     assert replay.run_scope == {DRAFT_HEADER: "draft-D"}
 
 
+@pytest.mark.asyncio
+async def test_assignment_run_checkpoint_round_trips_the_run_scope(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An assignment run's checkpoint keeps its draft too, and its resume writes there (#4265)."""
+    from app.services import assignment_run_resume
+
+    fake = _FakeRedis()
+
+    async def _client() -> _FakeRedis:
+        return fake
+
+    monkeypatch.setattr(background_checkpoint, "_redis", _client)
+    run_id = uuid.uuid4()
+    checkpoint = assignment_run_resume.checkpoint_for(run_id, replay=None, attempt=1)
+    assert isinstance(checkpoint, assignment_run_resume.RunCheckpoint)
+    # The scope the engine hands the checkpoint after the run selected its draft.
+    checkpoint.run_scope = await _lost_attempt_scope() | {"Authorization": "Bearer secret"}
+    await checkpoint._write([])
+    stored = json.loads(fake.store[background_checkpoint.checkpoint_key(assignment_run_resume.checkpoint_id(run_id))])
+    assert stored[background_checkpoint.RUN_SCOPE_KEY] == {DRAFT_HEADER: "draft-D"}
+    assert "Bearer secret" not in json.dumps(stored)
+
+    replay = await assignment_run_resume.load_replay(run_id)
+    assert replay.run_scope == {DRAFT_HEADER: "draft-D"}
+    # The resumed attempt starts in draft-D: its first gated write goes there, no draft is created.
+    executor, scope = _resumed_executor(replay.run_scope)
+    sent, results = await _drive(
+        executor,
+        [("add_opencti_label", {"entity_id": "x", "label_name": "apt"})],
+        _open_drafts("draft-D"),
+    )
+    assert not any("draftWorkspaceAdd" in q for _d, q in sent), results
+    assert [d for d, q in sent if "AddLabel" in q] == ["draft-D"]
+    assert scope[DRAFT_HEADER] == "draft-D"
+
+
+@pytest.mark.asyncio
+async def test_assignment_run_checkpoint_keeps_its_place_and_count(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Sharing the task's payload keeps what a run's checkpoint stored before #4265."""
+    from app.services import assignment_run_resume
+
+    fake = _FakeRedis()
+
+    async def _client() -> _FakeRedis:
+        return fake
+
+    monkeypatch.setattr(background_checkpoint, "_redis", _client)
+    run_id = uuid.uuid4()
+    checkpoint = assignment_run_resume.checkpoint_for(run_id, replay=None, attempt=2)
+    await checkpoint._write([])
+    stored = json.loads(next(iter(fake.store.values())))
+    assert stored["turn_id"] == "attempt-2"
+    assert stored["place"] is None
+    assert stored[background_checkpoint.COMPLETED_CALLS_KEY] == 0
+    assert stored[background_checkpoint.RUN_SCOPE_KEY] == {}
+    assert stored["entries"] == []
+
+
 def test_resume_note_names_the_restored_draft() -> None:
     note = ChatMessage(role="assistant", content="[Resumed: replayed above.]")
     named = background_checkpoint._with_scope_line(note, {DRAFT_HEADER: "draft-D"})

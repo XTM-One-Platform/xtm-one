@@ -281,18 +281,28 @@ class TaskCheckpoint(TurnCheckpoint):
 
         return persisted_run_scope(self.run_scope)
 
-    async def _write(self, entries: list[dict]) -> None:
-        payload = json.dumps(
+    def _payload(self, entries: list[dict[str, Any]]) -> str:
+        """The stored snapshot of *entries*: the one payload every checkpoint writer stores (#4265).
+
+        A task's and an assignment run's checkpoints (``assignment_run_resume.RunCheckpoint``) are
+        written from here, so the write contexts of the run's scope (:data:`RUN_SCOPE_KEY`) are never
+        left out of one of them again.
+        """
+        return json.dumps(
             {
                 "turn_id": self.turn_id,
                 "place": list(self.place) if self.place is not None else None,
                 "updated_at": datetime.now(UTC).isoformat(),
+                # The task's progress across its attempts.
                 COMPLETED_CALLS_KEY: self.completed_calls(),
                 RUN_SCOPE_KEY: self.persisted_scope(),
                 "entries": entries,
             },
             default=str,
         )
+
+    async def _write(self, entries: list[dict[str, Any]]) -> None:
+        payload = self._payload(entries)
         client = await _redis()
         if self.place is None:
             await client.set(checkpoint_key(self.task_id), payload, ex=CHECKPOINT_TTL_SECONDS)
