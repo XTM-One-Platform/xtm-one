@@ -1080,6 +1080,20 @@ def fleet_past_due_prompt(fleet: Fleet) -> str:
     )
 
 
+def _refresh_seeded(row: Any, **fields: object) -> bool:
+    """Set each of *fields* on the seeded *row* where it differs and switch its AI label off (#1735).
+
+    Whether anything changed, so the boot backfill commits it (#4389).
+    """
+    stale = {name: value for name, value in fields.items() if getattr(row, name, None) != value}
+    for name, value in stale.items():
+        setattr(row, name, value)
+    if getattr(row, "ai_label", None) is not False:
+        row.ai_label = False
+        return True
+    return bool(stale)
+
+
 def is_fleet_past_due_listener(assignment: object) -> bool:
     """Whether *assignment* is a fleet's seeded "Overdue work items" listener."""
     config = getattr(assignment, "trigger_config", None)
@@ -1091,12 +1105,16 @@ def is_fleet_past_due_listener(assignment: object) -> bool:
     )
 
 
-async def ensure_fleet_past_due_listener(db: AsyncSession, fleet: Fleet, agent: Agent, check: Any = None) -> bool:
+async def ensure_fleet_past_due_listener(
+    db: AsyncSession, fleet: Fleet, agent: Agent, check: Any = None, refreshed: list[Any] | None = None
+) -> bool:
     """Give the orchestrator *agent* the listener of its members' overdue items; whether it was created.
 
     Same life as "Fleet health answered": born with the switch and run-as of
     the orchestrator's seeded health check, none without one nor on the
     Platform Health fleet; an existing one keeps its switch and follows *fleet*.
+    An existing row whose prompt, trigger or label differed from the current
+    builders is appended to *refreshed*, so the caller commits it (#4389).
     """
     from app.services.health.read_only import is_health_fleet
 
@@ -1116,10 +1134,12 @@ async def ensure_fleet_past_due_listener(db: AsyncSession, fleet: Fleet, agent: 
     )
     found = next((row for row in existing if is_fleet_past_due_listener(row)), None)
     if found is not None:
-        found.prompt = fleet_past_due_prompt(fleet)
-        # An upgrade takes the decision filter (#3085).
-        found.trigger_config = fleet_past_due_trigger()
-        found.ai_label = False
+        # An upgrade takes the decision filter (#3085) with the current prompt.
+        if (
+            _refresh_seeded(found, prompt=fleet_past_due_prompt(fleet), trigger_config=fleet_past_due_trigger())
+            and refreshed is not None
+        ):
+            refreshed.append(found)
         return False
     if check is None:
         check = next(iter(await _seeded_health_checks(db, agent.id)), None)
@@ -1153,14 +1173,17 @@ async def ensure_fleet_past_due_listener(db: AsyncSession, fleet: Fleet, agent: 
     return True
 
 
-async def ensure_fleet_health_answered(db: AsyncSession, fleet: Fleet, agent: Agent, check: Any = None) -> bool:
+async def ensure_fleet_health_answered(
+    db: AsyncSession, fleet: Fleet, agent: Agent, check: Any = None, refreshed: list[Any] | None = None
+) -> bool:
     """Give the orchestrator *agent* the listener of its health decisions; whether it was created.
 
     Born with the switch and run-as of the orchestrator's seeded health check,
     so a fleet whose check already runs gets it running on upgrade, and one not
     set up lists both in Enable fleet (off, ``created_disabled``). An existing
-    one keeps its switch and follows *fleet*. The Platform Health fleet gets
-    none, as it gets no check. Idempotent.
+    one keeps its switch and follows *fleet*; when its prompt or label differed
+    from the current builders it is appended to *refreshed* (#4389). The
+    Platform Health fleet gets none, as it gets no check. Idempotent.
     """
     from app.services.health.read_only import is_health_fleet
 
@@ -1180,8 +1203,8 @@ async def ensure_fleet_health_answered(db: AsyncSession, fleet: Fleet, agent: Ag
     )
     found = next((row for row in existing if is_fleet_health_answered(row)), None)
     if found is not None:
-        found.prompt = fleet_health_answered_prompt(fleet)
-        found.ai_label = False
+        if _refresh_seeded(found, prompt=fleet_health_answered_prompt(fleet)) and refreshed is not None:
+            refreshed.append(found)
         return False
     if check is None:
         check = next(iter(await _seeded_health_checks(db, agent.id)), None)
@@ -1366,7 +1389,9 @@ async def record_health_check_deleted(db: AsyncSession, assignment: object, *, a
     return True
 
 
-async def ensure_fleet_health_check(db: AsyncSession, fleet: Fleet, agent: Agent) -> bool:
+async def ensure_fleet_health_check(
+    db: AsyncSession, fleet: Fleet, agent: Agent, refreshed: list[Any] | None = None
+) -> bool:
     """Give *fleet*'s orchestrator *agent* the weekly health check; whether it was created.
 
     Born switched off with the ``created_disabled`` stamp, so the fleet reads
@@ -1374,7 +1399,9 @@ async def ensure_fleet_health_check(db: AsyncSession, fleet: Fleet, agent: Agent
     and only has its gate re-pointed at *fleet*. A fleet that opted out
     (:func:`fleet_health_check_mode` ``off`` or ``own``) gets none. Idempotent.
     The Platform Health fleet gets none either (#974): Platform Health checks
-    itself, and the read-only fleet could never switch the check on.
+    itself, and the read-only fleet could never switch the check on. An
+    existing check whose gate, prompt or label changed is appended to
+    *refreshed*, so the caller commits it (#4389).
     """
     from app.models.assignment import Assignment
     from app.services.assignment_pause import CREATED_DISABLED_REASON, pause_assignment
@@ -1394,13 +1421,12 @@ async def ensure_fleet_health_check(db: AsyncSession, fleet: Fleet, agent: Agent
     )
     gate = fleet_health_check_gate(fleet.id)
     if existing is not None:
-        if existing.activation_check != gate:
-            existing.activation_check = gate
         # The prompt names the fleet: a renamed fleet (an upgrade included) gets it rewritten (#2121).
-        prompt = fleet_health_check_prompt(fleet)
-        if existing.prompt != prompt:
-            existing.prompt = prompt
-        existing.ai_label = False
+        if (
+            _refresh_seeded(existing, activation_check=gate, prompt=fleet_health_check_prompt(fleet))
+            and refreshed is not None
+        ):
+            refreshed.append(existing)
         return False
     if fleet_health_check_mode(fleet) != HEALTH_CHECK_DEFAULT:
         return False
@@ -1656,11 +1682,14 @@ async def backfill_fleet_health_advisory(db: AsyncSession) -> int:
         agent = await db.get(Agent, fleet.orchestrator_agent_id)
         if agent is None:
             continue
+        # A seeded row whose prompt or trigger an upgrade rewrote counts too, else
+        # the rewrite is lost with the session on a boot where nothing else changed (#4389).
+        refreshed: list[Any] = []
         granted = await grant_fleet_health_advisory(db, agent)
-        created = await ensure_fleet_health_check(db, fleet, agent)
-        listening = await ensure_fleet_health_answered(db, fleet, agent)
-        overdue = await ensure_fleet_past_due_listener(db, fleet, agent)
-        if granted or created or listening or overdue:
+        created = await ensure_fleet_health_check(db, fleet, agent, refreshed=refreshed)
+        listening = await ensure_fleet_health_answered(db, fleet, agent, refreshed=refreshed)
+        overdue = await ensure_fleet_past_due_listener(db, fleet, agent, refreshed=refreshed)
+        if granted or created or listening or overdue or refreshed:
             changed += 1
     changed += await grant_health_check_holders(db)
     if changed:
