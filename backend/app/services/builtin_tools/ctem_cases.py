@@ -1706,7 +1706,11 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             return "Error: the ticket could not be synced right now. Say so; the scheduled sync retries it."
 
     async def _bulk_update(case_ids: list[str] | None = None, **change: Any) -> str:
-        """One change on several cases (#1723): each case is checked and written as update_ctem_case does."""
+        """One change on several cases (#1723): each case is checked and written as update_ctem_case does.
+
+        ``resolution_kind`` (#4200) goes to each case's update: an unknown kind fails per case
+        with update_ctem_case's reason, none keeps the kind a resolve derives.
+        """
         ids = list(dict.fromkeys(case_ids or []))
         if not 1 <= len(ids) <= 200:
             return "case_ids must hold 1 to 200 case ids."
@@ -2525,6 +2529,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "reason": {"type": "string"},
                     "evidence": {"type": "string"},
                     "note": {"type": "string"},
+                    "resolution_kind": {"type": "string", "description": "As update_ctem_case."},
                 },
                 "required": ["case_ids"],
             },
