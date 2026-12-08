@@ -19000,7 +19000,9 @@ async def run_agent_loop(
         ):
             # Writing the final answer on the cheap model is strictly better
             # than returning the deterministic digest, so the synthesis gets
-            # the same downgrade the tool-calling phase does.
+            # the same downgrade the tool-calling phase does. The downgrade
+            # appends its notice to the transcript: priced with it.
+            _sent = [*messages, *unsent]
             _forced_violation = _budget.can_afford(
                 estimated_input_tokens=_estimate_prompt_tokens(_sent),
                 max_output_tokens=max_tokens,

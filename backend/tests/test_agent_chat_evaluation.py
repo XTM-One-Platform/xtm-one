@@ -2758,6 +2758,22 @@ async def test_an_answer_the_turn_ran_out_of_time_for_is_recorded(stop_reason):
 
 
 @pytest.mark.asyncio
+async def test_an_apology_for_a_turn_its_own_timeout_stopped_is_recorded():
+    """The turn's outer timeout cancels the loop and answers with an apology
+    whose stop reason is a plain ``end_turn``: it is still not an answer."""
+
+    async def _stuck(**kwargs):
+        await kwargs["on_event"]({"status": "thinking", "iteration": 1})
+        await asyncio.sleep(5)
+
+    with patch.object(agent_chat_mod, "chat_loop_timeout_within", new=lambda *_a, **_kw: 0.05):
+        text, eval_out = await _run_eval_turn(_stuck)
+
+    assert "took too long" in text
+    assert eval_out["degraded"] == [{"kind": "timed_out", "stop_reason": "loop_timeout"}]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("stopped", [True, False], ids=["budget_stopped_the_tools", "budget_never_stopped"])
 async def test_an_answer_given_after_the_budget_stopped_tool_use_is_recorded(stopped):
     """The budget refused an iteration mid-loop: the forced answer ends on

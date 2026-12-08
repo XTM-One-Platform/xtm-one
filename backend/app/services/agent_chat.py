@@ -8893,6 +8893,10 @@ async def run_agent_chat(
                 _turn_budget is not None and _turn_budget.stopped_by is not None
             ):
                 _eval_degraded.append({"kind": DEGRADED_BUDGET_CUT})
+            elif _loop_timed_out:
+                # The turn's own timeout cancelled the loop: its apology ends
+                # on a plain ``end_turn``, and is no answer either.
+                _eval_degraded.append({"kind": DEGRADED_TIMED_OUT, "stop_reason": "loop_timeout"})
             elif response.stop_reason in (TIMEOUT_STOP_REASON, DEADLINE_STOP_REASON):
                 # The apology or the forced synthesis's timeout notice, not an
                 # answer the agent finished: a later run may get one.
