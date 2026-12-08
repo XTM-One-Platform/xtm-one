@@ -130,8 +130,14 @@ def past_due_answer_fields(
     ``missing`` (``"due date"``) when the answer asks for one but names none,
     so "Fleet health answered" puts the card back to its owner instead of
     completing it done. Empty for any other card or answer.
+
+    The text is read for a date only when the chosen option is the new due
+    date one, or when no option label is given: a new owner or a cancellation
+    whose text mentions days or a deadline carries nothing.
     """
     if not is_past_due_card(key):
+        return {}
+    if label and not _NEW_DUE.search(label):
         return {}
     due = past_due_answer_due_at(label, text, answered_at=answered_at)
     if due is not None:

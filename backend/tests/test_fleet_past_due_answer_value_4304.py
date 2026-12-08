@@ -75,6 +75,16 @@ def test_other_answers_and_other_cards_carry_nothing() -> None:
     assert cards.is_past_due_card(_KEY) and not cards.is_past_due_card(other)
 
 
+def test_the_text_is_read_for_a_date_only_under_the_new_due_date_option() -> None:
+    assert cards.past_due_answer_fields(_KEY, "Cancel the item", "the deadline passed", answered_at=_NOW) == {}
+    assert cards.past_due_answer_fields(_KEY, "New owner: Desk", "Desk, 2 days", answered_at=_NOW) == {}
+    fields = cards.past_due_answer_fields(_KEY, None, "2 days", answered_at=_NOW)
+    assert fields == {"due_at": (_NOW + timedelta(days=2)).isoformat()}
+    assert cards.past_due_answer_fields(_KEY, None, "the deadline passed", answered_at=_NOW) == {
+        "missing": "due date"
+    }
+
+
 # -- The seeded prompts ---------------------------------------------------------------
 
 
