@@ -66,6 +66,9 @@ def _failed(sync: Any) -> bool:
     return bool(sync.paused_reason or result.get("error"))
 
 
+#: The sources whose rows store the sync's observation as ``last_seen`` since #4210.
+CODE_REPOSITORY_SOURCES: tuple[str, ...] = ("github", "gitlab")
+
 #: The inventory tags that state a lifecycle end (``ctem_case_asset_retire.LIFECYCLE_TAGS``).
 LIFECYCLE_TAGS: frozenset[str] = frozenset({"archived", "decommissioned", "retired"})
 
@@ -122,7 +125,9 @@ def findings(
 def _reason(detail: str, evidence: dict[str, Any], stale_days: int) -> str:
     if detail == "orphaned":
         return "no sync owns this asset any more: the sync that wrote it was deleted"
-    return f"not seen by its source for {evidence.get('days_unseen', stale_days)} days (threshold {stale_days})"
+    # #4210: the day count and the threshold live in the evidence, never in the label the case
+    # title is built from, so a case keeps a true title when the threshold moves.
+    return "not seen by its source"
 
 
 async def _read_syncs(db: AsyncSession) -> list[Any]:
@@ -221,16 +226,17 @@ async def evaluate(
     started = _resumed_from(resume, organization_id)
     at: datetime = started["at"] if started else (now or datetime.now(UTC))
     if is_excluded(parse_excluded(profile), PATH, PROVIDER, KIND):
-        # #3927 slice 4b: path 12's device coverage has its own switch; path 6 off does not stop it,
-        # nor the #4216 re-scope of the blind_spot cases that coverage raises.
+        from app.services import ctem_sensor_coverage
+
+        # #3927 slice 4b: path 12's device coverage has its own switch; path 6 off does not stop it.
         return {
             "at": at.isoformat(),
             "stale_after_days": stale_days,
             "recorded": 0,
             "skipped": "excluded",
             "complete": True,
-            **await _coverage_passes(
-                db, organization_id=organization_id, profile=profile, stale_days=stale_days, at=at
+            "sensor_coverage": await ctem_sensor_coverage.evaluate(
+                db, organization_id=organization_id, profile=profile, stale_days=stale_days, now=at
             ),
         }
     syncs = await _read_syncs(db)
@@ -273,6 +279,7 @@ async def evaluate(
                         observed_at=at,
                         evidence={
                             **evidence,
+                            "stale_after_days": stale_days,
                             "detail": detail,
                             "record_id": str(record.id),
                             "source": str(record.source),
@@ -324,26 +331,12 @@ async def evaluate(
     if complete:
         out["truncated"] = max(0, await _count(db, organization_id) - counts["evaluated"])
         # #3927 slice 4b: once the inventory was read whole, its devices no EDR sensor reports (path 12).
-        out.update(
-            await _coverage_passes(db, organization_id=organization_id, profile=profile, stale_days=stale_days, at=at)
+        from app.services import ctem_sensor_coverage
+
+        out["sensor_coverage"] = await ctem_sensor_coverage.evaluate(
+            db, organization_id=organization_id, profile=profile, stale_days=stale_days, now=at
         )
     return out
-
-
-async def _coverage_passes(
-    db: AsyncSession, *, organization_id: uuid.UUID, profile: Any, stale_days: int, at: datetime
-) -> dict[str, Any]:
-    """Path 12's device coverage, then the #4216 re-scope of the open blind_spot cases (EDR sensor or agent).
-
-    Run on both branches of :func:`evaluate`: path 6 excluded or the inventory read whole.
-    """
-    from app.services import ctem_case_rescope, ctem_sensor_coverage
-
-    coverage = await ctem_sensor_coverage.evaluate(
-        db, organization_id=organization_id, profile=profile, stale_days=stale_days, now=at
-    )
-    rescoped = await ctem_case_rescope.daily_blind_spot_pass(db, organization_id=organization_id, now=at)
-    return {"sensor_coverage": coverage, "blind_spot_rescope": rescoped}
 
 
 async def _redis() -> Any:
@@ -464,5 +457,52 @@ async def _run_due_pass(
         # Stopped at the deadline: the cursor stays for the next tick; the kept outcome is the last whole run's.
         return {**result, "deferred": True}
     await _clear_cursor()
+    result["code_repository_cases_closed"] = await close_observed_code_repositories(
+        db, organization_id=organization_id, deadline=deadline
+    )
     await _keep(result)
     return result
+
+
+async def close_observed_code_repositories(
+    db: AsyncSession, *, organization_id: uuid.UUID, deadline: float | None = None
+) -> int:
+    """Close the open ``stale_asset`` cases of code repositories their sync observed again (#4210).
+
+    Before #4210 a GitHub or GitLab row stored its last push as ``last_seen``, so a quiet but
+    live repository opened a decommission case. The sync now stores its own observation;
+    once a complete pass ran, the #4181 re-scope closes the cases whose every member is such a
+    repository seen within the threshold. Records of any other source are left to an explicit
+    re-scope. Answers the cases closed; a failure is logged, never raised into the pass.
+    """
+    import time
+
+    from app.services import ctem_case_loop, ctem_case_rescope
+
+    closed = 0
+    cursor: str | None = None
+    try:
+        while True:
+            seconds = None if deadline is None else max(1.0, deadline - time.monotonic())
+            out = await ctem_case_rescope.rescope(
+                db,
+                organization_id=organization_id,
+                trigger_paths=[PATH],
+                dry_run=False,
+                cursor=cursor,
+                seconds=seconds,
+                reason="code repository observed by its sync (#4210)",
+                record_sources=CODE_REPOSITORY_SOURCES,
+            )
+            await db.commit()
+            pending = out.pop("pending", None)
+            if pending is not None:
+                await ctem_case_loop.publish_pending(pending)
+            closed += int(out.get("closed") or 0)
+            cursor = out.get("next_cursor")
+            if not cursor or _past(deadline):
+                return closed
+    except Exception as exc:  # the pass outcome stands; the next pass tries again
+        await db.rollback()
+        logger.warning("CTEM stale_asset close of observed code repositories failed: %s", type(exc).__name__)
+        return closed

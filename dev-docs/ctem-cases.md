@@ -568,17 +568,7 @@ drift whose asset the inventory now declares (name, hostname, external
 reference or address), no longer hold; a port drift or another source has
 no rule. A record, host or asset it cannot read holds (no baseline row, no
 committed pass, an unreadable inventory); so does a member of another
-source. The `blind_spot` rule (#4216): an EDR pass `sensor_silent` gap
-whose device's EDR record now has `last_seen_at` within the threshold, a
-`no_sensor` gap whose device now has an EDR record, and an OpenAEV agent
-gap (`blind_spot:openaev-agent:<host>`, or evidence naming an OpenAEV asset
-id) whose inventory OpenAEV record was seen after the gap's sighting and
-within the threshold, no longer hold; the record's `last_seen_at` decides,
-not its copied `status`, which can lag one sync behind. An unreadable record
-holds; OpenCRQ evidence health gaps keep their own path. The daily inventory
-evaluation runs this rule (`daily_blind_spot_pass`, committed page by page)
-once it has read the inventory whole, after the EDR coverage pass.
-A case whose gate waits for a person (the sweep's rule) is never
+source. A case whose gate waits for a person (the sweep's rule) is never
 closed: the close is proposed in its history and counted
 `would_propose_close` / `close_proposed`. `case_ids` with one id is the
 per-case form.
@@ -1087,10 +1077,15 @@ then the existing AI assessment and facts grid unchanged.
   `xl` and offered in Columns: Primary assets, Assets, KEV, In state. At 1728
   every column shows.
 - **Sort (round 2 B3)**: Priority, Fix, Issues, Primary assets, Assets, KEV,
-  Owner, Due and In state are sortable. Default: Priority descending, then
-  Due ascending (the most urgent case on top), `?sort=priority&dir=desc` in
-  the URL; a click on the active column flips the direction, another column
-  takes over the sort.
+  Owner, Due, Last change and In state are sortable. Default (#4192, replaces
+  the Priority default of #1503): Last change descending (`updated_at ??
+  state_since`, the case that just moved on top), over every row the filters
+  keep, so every page and the CSV export follow it; `CASES_DEFAULT_SORT` in
+  `ctem/cases-quick-filters.ts`. The default writes no `c_sort`, so a saved
+  view or a link made under the former default opens on the new one; a sort
+  the user picked is kept in the URL (`?c_sort=priority:desc`). Priority,
+  critical first, is one click away; a click on the active column flips the
+  direction, another column takes over the sort.
 - **Saved views (#1176)**: a "Views" pill beside Group by. Its panel lists the
   views saved in this browser (`localStorage` key `xtm.ctem-cases.views`, 20 at
   most, the oldest dropped) and saves the list as shown under a name: the state
@@ -1155,7 +1150,7 @@ then the existing AI assessment and facts grid unchanged.
 
 ### 7.2bis Attention score and its points (#1176)
 
-The list's default sort, its "Act on this first" band and the case page's
+The list's former default sort (until #1503), its "Act on this first" band and the case page's
 "Why this case needs attention now" read one explained score
 (`frontend/src/pages/xtm-one/ctem/case-attention.ts`): the points of each
 reason are added, and each reason is named in the why line. A reason whose
@@ -1398,7 +1393,7 @@ context: every figure 0.
 
 | Tool | Does |
 |---|---|
-| `list_ctem_cases` | filters (state, owner, priority), paging (max 50); returns the API's case rows and the counts by state; after a generation bump it answers the caller's older view while the new one builds, or "Not available yet ... retry in N s" (#2092) |
+| `list_ctem_cases` | filters (state, owner, priority, asset, `signal_type`: trigger paths or `none`, OR inside, as the REST list's, #4208), paging (max 50) over the filtered rows; returns the API's case rows, `matched` (the filtered total before paging) and the counts by state; after a generation bump it answers the caller's older view while the new one builds, or "Not available yet ... retry in N s" (#2092) |
 | `get_ctem_case` | one case with members (source, id), the latest 20 history events; at most 100 issues (ranked, Restricted last) with `issues_total` and `issues_truncated`; reads the case's own members, never a whole view build (#2092) |
 | `create_ctem_case` | splits open issues (`source:external_id`) out of their cases into a manual case that pins them (`ctem_cases_store.create_manual_case`; a `split` event on each case they leave); the new case inherits the loop context its source cases agree on unless `inherit` is false, the answer's `inheritance` naming what was and was not inherited (#3111, section 4) |
 | `update_ctem_case` | owner, due date, note, state with `reason`; `resolved` needs `evidence`; `accepted_risk` refused for an agent (a person accepts risk). Answers a compact result (#2092): id, title, state, owner, due date, `changed`, `unchanged` and `history_written`, never the whole case; a gate decision identical to the newest one of its key is not recorded again (`unchanged: ["gate"]`); a committed write never answers an error; a move from an open state into `accepted_risk`, `resolved` or `mitigated_watching` (this tool, the single PATCH or the bulk endpoint) cancels every open work item and armed timer of the case, `needs_human` cleared, the result naming the transition and who made it, through `ctem_case_delete.cancel_case_work`, the helper a delete and a retired-asset resolve use (an agent's close keeps the item its run holds); a gate `answered` on a closed case is refused, nothing written (#2494). The case's work is its own items (key, `payload.ctem_case_id`, a simulation it records) and the open items that wait on them through `blocked_on`, up to `WAITING_DEPTH` (3) levels, an item whose every blocker is in that work (#4202): a fleet health `past_due` card keyed on the loop item, a gate-release item keyed on the gate, a card about that release; they are cancelled with the same result and `needs_human` cleared, so the `blocked_on` release of a cancelled blocker never reopens them; an item that also waits on something outside the case, or on another case's item, stays. A writer of an item about a case that cannot name it in its key still sets `payload.ctem_case_id`: the `blocked_on` walk is the net, never the link. The loop's own close does the same (#3337): a passing validation that moves an open case into `resolved` or `mitigated_watching` (`ctem_case_loop.record_validation`, so a rescan closed at source and a first measurement booked too) and a case resolved at opening on its inventory call `ctem_cases_store.cancel_on_close` (actor `system`, the result naming the platform); a failed re-test that reopens files fresh items; `pending_decisions` answers `[]` for a case in a closed state. The issues recompute's own closes do the same (#3560): `apply_recompute` resolving an open case (asset inventory, fixed below the running versions, closed at source) and `remap_members` retiring every member. A system close also answers each open evidence request of the case (`evidence_request` event `answered`, evidence `obsolete: case closed by the platform`, `ctem_cases_store.answer_open_evidence_requests`), so `open_evidence_requests` lists none; a person's close leaves them; a retired-asset resolve answers them too. A system close also keeps an item an active flow run holds (its work-item trigger names no run on the item). The case sweep heals the closes made before #3337 and #3563 (`ctem_cases_store.cancel_orphaned_close_work`, at most 200 cases a pass, count `orphans_closed`): a closed case with an open `ctem:` item created at or before its close gets `cancel_on_close` as the system actor with that close time: only the items, timers and evidence requests filed at or before it end, what came after stays open; an item filed after the close and an item a run or an active flow holds never select it, so a second pass is a no-op. A case closed after #3337 and before #3567 kept no open item and its evidence requests open: the same sweep then runs `ctem_cases_store.answer_orphaned_evidence_requests` (#3589, at most 200 cases a pass, count `evidence_requests_closed`), which selects a closed case whose newest `state` event is the system actor's close (a person's or an agent's close keeps its requests open) by a request whose newest event is `open` and at or before `state_since` and answers it as obsolete with the system actor; a request opened after the close stays open and never selects the case |
@@ -1625,6 +1620,7 @@ The scheduled CTEM passes never run on the assignment scheduler's tick: a signal
 
 - **Passes, in order.** Case expiry, the recheck of signals left `new` with the failed software reads, the signal inbox, the paced opening, the case sweep (catch-up first since #4049, then profile recheck, sweep, decision groups), the dropped case catch-up (#4021), the cases recompute, attack surface, evidence health, inventory evaluation, ticketing sync. Each keeps its own cadence slot (`recheck_new_due`, `paced_pass_due`, `sweep_due`, `sync_due`, the profile cadences) and its intake-paused rule (#2528).
 - **In the worker process, off the web event loop (#4191).** The SAQ worker runs the passes' loop and the due organization syncs (`services/background_role.py`, `run_worker_loops`) and renews the Redis key `xtm:background-work:worker` (every 10 s, 30 s TTL, cleared at its stop). A web process (`main.py`'s task, the scheduler tick's sync step) skips its cycle while that key lives and runs it as before without a live worker, with Redis unreadable or with `BACKGROUND_WORK_IN_WORKER=false`, so the profile builds and inventory writes no longer block the loop that serves HTTP.
+- **The hydrated profile, built once per state of the records (#4191 slice 3).** `organization_context.hydrated_profile` keeps its build (every asset record and group validated) per saved version, list cap (`whole`), stored `pir_names` and a records fingerprint: count, sum of `row_version` and newest `updated_at` of the records and of the groups, two aggregate reads. Any record or group write moves the fingerprint and the next read builds again; the PIR overlay is applied on every read to a copy. At most `_HYDRATED_MAX` (4) builds per process. The chat turn's summary (`organization_context_injection`), the exclusion reads of `ctem_signal_sources` and the case list's primary asset names read the version through `cached_profile` (parsed once per saved version), never `parse_profile` per call.
 - **One replica at a time.** A cycle runs every `LOOP_SECONDS` (60 s) under the Redis lock `ctem:background-passes:lock`; a process that does not take it skips the cycle. Without Redis the cycle runs (every pass is idempotent).
 - **A deadline per pass.** Each pass gets `PASS_BUDGET_SECONDS` (20 s) as a `time.monotonic()` deadline. The batch loops read it before every row (`ctem_scope_gate_store._decide_again`, `ctem_signal_inbox.drain`, `ctem_case_loop.open_waiting`): past it they stop, commit what was done and leave the rest (the inbox gives the attempt of an unreached row back and counts it `deferred`). A pass still running past the deadline and `PASS_GRACE_SECONDS` is cancelled, its open transaction rolled back, and the next pass runs.
 - **A cancelled case sweep keeps no slot (#4049).** The case sweep takes its cadence slot `ctem:cases:sweep` (`SET NX EX sweep_seconds()`, hourly) before any work; it runs `catch_up()` first, in its own session, so a recheck and sweep that spend the budget on a large backlog never starve it. A sweep cancelled past its budget or failing gives the slot back (`ctem_case_loop.release_sweep_slot`, a `DEL`), so the next cycle (60 s later) runs it again; only a completed sweep holds the slot for the cadence (`SLOT_RELEASING_PASSES`). Every other pass keeps its slot on a cancellation and resumes at its next due run.
