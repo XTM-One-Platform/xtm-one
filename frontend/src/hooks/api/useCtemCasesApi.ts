@@ -586,6 +586,14 @@ export interface CtemCaseAffectedAsset {
   version_reading?: { sources: string[]; synced_at: string } | null;
   /** Patch cases (#3885): set when the issues do not name the asset and the inventory runs it below the fix. */
   joined_from?: "inventory";
+  /** Patch cases (#4331): false for a member no affected product runs on, or one on the fix. Absent on an older API. */
+  affected?: boolean;
+  /** Patch cases (#4331): why the member is set apart: the inventory reads none of the case's products on it. */
+  apart_reason?: "product_not_seen";
+  /** Patch cases (#4331): the older readings the newest one won over, newest first. */
+  older_readings?: { sources: string[]; synced_at: string; versions: string[] }[];
+  /** Patch cases (#4331): with no product reading, when each source last saw the asset, newest first. */
+  asset_seen?: { source: string; seen_at: string }[];
 }
 
 /** The assets of a case and where their versions come from: the asset inventory, or none yet. */
@@ -599,6 +607,8 @@ export interface CtemCaseAffectedAssets {
   fixed_count?: number;
   /** Patch cases (#3885): inventory assets the issues do not name that joined the case. */
   joined_count?: number;
+  /** Patch cases (#4331): members no affected product runs on, listed apart and out of exposed_count. */
+  not_affected_count?: number;
 }
 
 export interface CtemCaseDetail extends CtemCaseSummary {
