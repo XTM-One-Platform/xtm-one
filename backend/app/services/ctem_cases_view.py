@@ -1575,6 +1575,74 @@ def detection_gaps_of(events: list[CtemCaseEvent]) -> list[dict[str, Any]]:
     return list(gaps.values())
 
 
+#: A control a person accepted as unmet on one asset for one technique (#4384): a residual risk
+#: of a remediation decision (a detection-only fix leaving prevention unmet). From the key
+#: ``<asset>|<technique>|<control>``, to the end of the acceptance (ISO, empty: no end),
+#: reason why, evidence ``{asset_id, technique, control, by}`` as JSON.
+ACCEPTED_CONTROL_KIND = "accepted_control"
+#: A gap a simulation saw again on a control the case accepted as unmet (#4384): no decision item.
+#: From the gap key, to the root cause, evidence the gap and the acceptances it matched as JSON.
+ACCEPTED_RESIDUAL_KIND = "accepted_residual"
+#: The controls an expectation measures, the detection desk's ``missing`` values.
+GAP_CONTROLS: tuple[str, ...] = ("prevention", "detection", "logging")
+
+
+def accepted_control_key(asset_id: str, technique: str, control: str) -> str:
+    """The key of an accepted control (#4384): one asset, one technique, one control."""
+    return f"{str(asset_id).strip()}|{str(technique).strip().upper()}|{str(control).strip().lower()}"[:300]
+
+
+def accepted_controls_of(events: Iterable[Any], now: datetime | None = None) -> list[dict[str, Any]]:
+    """The controls accepted as unmet on the case, one per key, the newest acceptance kept (#4384).
+
+    ``active`` is false once ``until`` has passed: an expired acceptance no longer silences a gap.
+    """
+    now = now or datetime.now(UTC)
+    accepted: dict[str, dict[str, Any]] = {}
+    rows = [e for e in events if getattr(e, "kind", None) == ACCEPTED_CONTROL_KIND and getattr(e, "from_value", None)]
+    for row in sorted(rows, key=lambda e: e.at or datetime.min.replace(tzinfo=UTC)):
+        try:
+            detail = json.loads(row.evidence or "{}")
+        except ValueError:
+            detail = {}
+        until: datetime | None = None
+        if row.to_value:
+            try:
+                until = datetime.fromisoformat(str(row.to_value))
+            except ValueError:
+                until = None
+            if until is not None and until.tzinfo is None:
+                until = until.replace(tzinfo=UTC)
+        accepted[str(row.from_value)] = {
+            "key": str(row.from_value),
+            "asset_id": detail.get("asset_id"),
+            "technique": detail.get("technique"),
+            "control": detail.get("control"),
+            "reason": row.reason,
+            "by": detail.get("by"),
+            "at": row.at.isoformat() if row.at else None,
+            "until": until.isoformat() if until else None,
+            "active": until is None or until > now,
+        }
+    return list(accepted.values())
+
+
+def accepted_residual(
+    events: Iterable[Any], asset_id: str, technique: str, missing: Iterable[str], now: datetime | None = None
+) -> list[dict[str, Any]]:
+    """The active acceptances covering EVERY missing control of a gap, empty when one is not covered (#4384).
+
+    A gap whose detection was never accepted still goes to a person, even when its prevention was.
+    """
+    wanted = [accepted_control_key(asset_id, technique, c) for c in missing]
+    if not wanted or not str(asset_id).strip() or not str(technique).strip():
+        return []
+    active = {a["key"]: a for a in accepted_controls_of(events, now) if a["active"]}
+    if not all(key in active for key in wanted):
+        return []
+    return [active[key] for key in dict.fromkeys(wanted)]
+
+
 def treatment_plan_of(events: list[CtemCaseEvent]) -> dict[str, Any] | None:
     """The treatment plan attached to the case: its newest ``treatment_plan`` event (#1068), whatever the order."""
     plans = [row for row in events if row.kind == "treatment_plan" and row.at is not None]

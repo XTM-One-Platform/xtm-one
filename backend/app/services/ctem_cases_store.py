@@ -1421,6 +1421,31 @@ async def measure_events_of(db: AsyncSession, case_ids: list[uuid.UUID]) -> dict
     return out
 
 
+async def accepted_control_events(
+    db: AsyncSession, *, organization_id: uuid.UUID, keys: Iterable[str]
+) -> list[CtemCaseEvent]:
+    """The ``accepted_control`` events of the organization's cases on *keys* (#4384), oldest first.
+
+    A simulation that validates no open case (a copy or a re-run after the case resolved)
+    still honours a control a case accepted as unmet on the same asset and technique.
+    """
+    wanted = sorted({str(k) for k in keys if str(k).strip()})
+    if not wanted:
+        return []
+    rows = await db.execute(
+        select(CtemCaseEvent)
+        .join(CtemCase, CtemCase.id == CtemCaseEvent.case_id)
+        .where(
+            CtemCase.organization_id == organization_id,
+            CtemCase.demo.is_(False),
+            CtemCaseEvent.kind == "accepted_control",
+            CtemCaseEvent.from_value.in_(wanted),
+        )
+        .order_by(CtemCaseEvent.at.asc())
+    )
+    return list(rows.scalars())
+
+
 async def case_ids_with_prefix(
     db: AsyncSession, prefix: str, *, organization_id: uuid.UUID, limit: int = 2
 ) -> list[uuid.UUID]:
