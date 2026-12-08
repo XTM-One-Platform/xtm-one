@@ -135,3 +135,20 @@ async def test_a_closed_case_signal_counts_apart_and_again_once_the_case_reopens
     assert n_after == 2
     # Nothing stored moved: the closed case kept its signal in case_opened throughout.
     assert stored[closed.id] == "case_opened" and stored[opened.id] == "case_opened"
+
+
+async def test_a_signal_read_by_id_says_the_state_of_its_case_as_its_row_does() -> None:
+    """#4277: ``GET /ctem-signals/{id}`` carries ``case_state``, so the trace chip matches the list row."""
+    async with _database() as sessions, sessions() as session:
+        org, closed, opened = await _world(session)
+        rows, _total, _counts = await signals.list_signals(session, organization_id=org, recorded_by=None)
+        by_id: dict[uuid.UUID | None, str | None] = {}
+        for row in rows:
+            read = await signals.get_signal(session, row.id, organization_id=org, recorded_by=None)
+            assert read is not None
+            by_id[row.case_id] = await signals.signal_case_state(session, read)
+        compact, _n, _c = await signals.list_signals(session, organization_id=org, recorded_by=None, compact=True)
+        row_case_state = {(uuid.UUID(r["case_id"]) if r["case_id"] else None): r["case_state"] for r in compact}
+
+    assert by_id == {closed.id: "closed", opened.id: "open", None: None}
+    assert by_id == row_case_state

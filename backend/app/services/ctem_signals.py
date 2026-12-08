@@ -611,6 +611,20 @@ def _case_state_column() -> Any:
     )
 
 
+async def signal_case_state(db: AsyncSession, signal: CtemSignal) -> str | None:
+    """``open`` or ``closed`` by the state of the signal's case, ``None`` for a signal in no case (#4277).
+
+    The single-signal read (``GET /ctem-signals/{id}``) says what a list row says (:func:`_case_state_column`):
+    a case that is gone or no longer in an open state reads ``closed``.
+    """
+    if signal.case_id is None:
+        return None
+    from app.models.ctem_case import OPEN_STATES, CtemCase
+
+    state = (await db.execute(select(CtemCase.state).where(CtemCase.id == signal.case_id))).scalar_one_or_none()
+    return CASE_STATE_OPEN if state in OPEN_STATES else CASE_STATE_CLOSED
+
+
 def _state_condition(state: str) -> Any:
     """SQL: the signals a state filter keeps; ``case_opened`` keeps those of an open case only (#4241)."""
     if state == "case_opened":
