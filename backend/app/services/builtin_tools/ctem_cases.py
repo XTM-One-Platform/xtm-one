@@ -1977,6 +1977,16 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 if why:
                     return why
                 try:
+                    from app.services import ctem_stale_signal_rescope as caseless
+
+                    # #4283: the stale_asset signals that opened no case, first page (the route pages them).
+                    signals = (
+                        await caseless.rescope_signals(
+                            db, organization_id=org_id, dry_run=bool(dry_run), seconds=rescope.DEADLINE_SECONDS / 2
+                        )
+                        if caseless.wanted(list(trigger_path or []), ids)
+                        else None
+                    )
                     result = await rescope.rescope(
                         db,
                         organization_id=org_id,
@@ -1993,6 +2003,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 if not dry_run:
                     await db.commit()
                 pending = result.pop("pending", None)
+                if signals is not None:
+                    result["caseless_signals"] = signals
             if pending is not None:
                 await loop.publish_pending(pending)
             return _dump(result)

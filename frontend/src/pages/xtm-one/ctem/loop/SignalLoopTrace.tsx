@@ -15,7 +15,7 @@
 import { type ReactNode } from "react";
 import { Link as RouterLink } from "react-router-dom";
 import { Icon } from "@filigran/design-system";
-import { useCtemSignal, useProposeSignalScope, type CtemDecisionRecord, type CtemSignal } from "@/hooks/api/useCtemSignalsApi";
+import { signalShownState, useCtemSignal, useProposeSignalScope, type CtemDecisionRecord, type CtemSignal } from "@/hooks/api/useCtemSignalsApi";
 import { Button } from "@/components/ui/button";
 import { ModulePivotLink } from "@/components/ui/module-pivot-link";
 import { BUILT_IN_SIGNAL_SOURCE_LABEL, SourceBadge, sourceKeys } from "@/components/ui/source-badge";
@@ -867,7 +867,8 @@ function SignalTrace({ signal, currentCaseId }: { signal: CtemSignal; currentCas
         <p className="title-md break-words" data-testid="ctem-loop-trace-subject">
           {signal.subject.label || signal.subject.ref}
         </p>
-        <DecisionReason state={signal.state} decision={signal.decision} showNextStep={false} />
+        {/* #4277: a signal of a closed case reads "Case closed", as its row on the Signals page does. */}
+        <DecisionReason state={signalShownState(signal)} decision={signal.decision} showNextStep={false} />
         <div className="grid min-w-0 grid-cols-2 gap-2 @[40rem]:grid-cols-5" data-testid="ctem-loop-trace-figures">
           {figures.map((figure) => (
             <KeyFigure key={figure.id} label={figure.label} value={figure.value} caption={figure.caption} testId={`ctem-loop-trace-figure-${figure.id}`} />

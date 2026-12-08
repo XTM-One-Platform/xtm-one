@@ -752,6 +752,7 @@ github:list_github_projects
 github:list_github_prs
 github:list_github_prs_needing_update
 github:list_github_releases
+github:list_github_repo_review_comments
 github:list_github_repos
 github:list_github_repository_security_advisories
 github:list_github_rulesets
