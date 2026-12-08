@@ -575,7 +575,21 @@ gap (`blind_spot:openaev-agent:<host>`, or evidence naming an OpenAEV asset
 id) whose inventory OpenAEV record was seen after the gap's sighting and
 within the threshold, no longer hold; the record's `last_seen_at` decides,
 not its copied `status`, which can lag one sync behind. An unreadable record
-holds; OpenCRQ evidence health gaps keep their own path. The daily inventory
+holds; OpenCRQ evidence health gaps keep their own path. The agent gap is
+judged on the executor OpenAEV actually uses (#4391): the re-scope reads
+`/api/executors` of a connected OpenAEV integration
+(`ctem_case_rescope.executor_mode`), and when another executor (an EDR
+executor) was updated within seven days while the `openaev_agent` executor was
+not, the agent is not in use. Then a host whose EDR record (same host name)
+reported within the threshold no longer holds (`executor_reaches`, closed
+`not_relevant`), and a host it does not reach holds (`agent_not_in_use`): its
+open agent-based decisions are noted and flagged (`payload.agent_not_in_use`,
+`services/ctem_decision_executor.py`) and one loop run is requested per case to
+file them again with executor options (restore the sensor, confirm the device
+retired, accept the gap). One pass covers every sibling case; a decision
+already flagged writes nothing. No answer from OpenAEV keeps the agent rule.
+`get_openaev_asset` prints each agent's executor, active flag, last seen and
+deployment mode, and `asset_last_seen_source`. The daily inventory
 evaluation runs this rule (`daily_blind_spot_pass`, committed page by page)
 once it has read the inventory whole, after the EDR coverage pass.
 A case whose gate waits for a person (the sweep's rule) is never
