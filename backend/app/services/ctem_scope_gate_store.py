@@ -48,6 +48,8 @@ logger = logging.getLogger(__name__)
 GATED_STATES: tuple[str, ...] = ("new", "confirmed", "to_validate", "watchlist", "discarded")
 #: The ``reason_code`` of a signal a person dismissed (#1505): the gate leaves it alone until it is restored.
 DISMISSED_CODE = "dismissed_by_user"
+#: #4205: the ``reason_code`` of a GitHub signal whose fork or archived repository the sync left out.
+REPOSITORY_NOT_IMPORTED_CODE = "repository_not_imported"
 #: The states a new sighting of a known signal decides again (#1505 unmatched, #2581 watchlist).
 RE_DECIDED_ON_SIGHTING: tuple[str, ...] = ("to_validate", "watchlist")
 #: What a person may do to signals from the Signals page (#1505).
@@ -430,6 +432,14 @@ async def repositories_left_out(db: AsyncSession) -> tuple[str, ...]:
     for each in filters:
         kinds &= set(left_out_kinds(dict(each or {})))
     return tuple(sorted(kinds))
+
+
+async def repository_kinds_included(db: AsyncSession) -> tuple[str, ...]:
+    """#4205: the repository kinds some enabled GitHub assets sync imports, of those left out by default."""
+    from app.services.organization_context_code import left_out_kinds
+
+    left_out = set(await repositories_left_out(db))
+    return tuple(sorted(set(left_out_kinds({})) - left_out))
 
 
 async def _with_repository_scope(db: AsyncSession, facts: gate.SignalFacts) -> gate.SignalFacts:
@@ -1741,7 +1751,28 @@ async def recheck_source_unmatched(
     The caller (a sync run, which commits its own writes at its end) commits: the OpenCTI reads
     are taken with ``release=False`` (#2781), never a commit here, and each row is decided in
     its own savepoint.
+
+    #4205: for source ``github`` the ``discarded`` / ``repository_not_imported`` signals of a repository
+    kind (fork, archived) that an enabled GitHub assets sync now includes are taken too, so turning
+    "Include forks" (or archived) on decides them again; a kind every sync still leaves out is never
+    read, so the discarded backlog is not decided again on every run.
     """
+    from sqlalchemy import and_, or_
+
+    reason = CtemSignal.decision["reason_code"].as_string()
+    waiting = and_(CtemSignal.state == "to_validate", reason == "subject_unresolved")
+    if source == "github":
+        included = await repository_kinds_included(db)
+        if included:
+            left_out_kind = CtemSignal.decision["reason_params"]["reason"].as_string()
+            waiting = or_(
+                waiting,
+                and_(
+                    CtemSignal.state == "discarded",
+                    reason == REPOSITORY_NOT_IMPORTED_CODE,
+                    left_out_kind.in_(included),
+                ),
+            )
     rows = list(
         (
             await db.execute(
@@ -1749,9 +1780,8 @@ async def recheck_source_unmatched(
                 .where(
                     CtemSignal.organization_id == organization_id,
                     CtemSignal.source_provider == source,
-                    CtemSignal.state == "to_validate",
                     CtemSignal.updated_at < since,
-                    CtemSignal.decision["reason_code"].as_string() == "subject_unresolved",
+                    waiting,
                 )
                 .order_by(CtemSignal.updated_at)
                 .limit(max(1, int(batch)))

@@ -373,7 +373,11 @@ the sync defaults when there is none; `organization_context_code.left_out_kinds`
 is discarded `repository_not_imported` with `{reason: fork | archived}`, never
 `to_validate`: the sync never imports it. With the switch on, the repository is
 imported and the signal resolves to it as any other; a non-flagged repository
-not imported yet stays `subject_unresolved`. The signals recorded before the
+not imported yet stays `subject_unresolved`. Turning the switch on re-decides
+the discarded ones: every GitHub `assets` sync run that wrote takes, beside its
+`subject_unresolved` signals (`recheck_source_unmatched`), the `discarded` /
+`repository_not_imported` signals of a kind some enabled sync now includes
+(`repository_kinds_included`); a kind still left out is never read again. The signals recorded before the
 flags are repaired once by `POST /api/v1/ctem-signals/repair-repository-scope`
 (administrators, `dry_run` by default; `ctem_repository_scope_repair`), which
 reads each named repository once with the administrator's GitHub credential.

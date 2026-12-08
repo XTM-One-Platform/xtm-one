@@ -216,3 +216,60 @@ async def test_the_repair_counts_a_repository_github_did_not_answer(monkeypatch:
     monkeypatch.setattr(store, "repositories_left_out", left_out)
     result = await repair.repair_repository_scope(cast(AsyncSession, object()), uuid.uuid4(), read, dry_run=True)
     assert result["unread"] == [FORK] and result["would_discard"] == 0
+
+
+class _SelectDb:
+    """Records the signal select of :func:`store.recheck_source_unmatched` and answers no row."""
+
+    def __init__(self) -> None:
+        self.seen: list[Any] = []
+
+    async def execute(self, statement: Any) -> _Scalars:
+        self.seen.append(statement)
+        return _Scalars([])
+
+
+async def _recheck_sql(monkeypatch: pytest.MonkeyPatch, source: str, left_out: tuple[str, ...]) -> str:
+    from datetime import UTC, datetime
+
+    from sqlalchemy.dialects import postgresql
+
+    async def kinds(_db: Any) -> tuple[str, ...]:
+        return left_out
+
+    monkeypatch.setattr(store, "repositories_left_out", kinds)
+    db = _SelectDb()
+    counts = await store.recheck_source_unmatched(
+        cast(AsyncSession, db), organization_id=uuid.uuid4(), source=source, since=datetime(2026, 12, 8, tzinfo=UTC)
+    )
+    assert counts == {}
+    return str(db.seen[0].compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}))  # type: ignore[no-untyped-call]
+
+
+@pytest.mark.asyncio
+async def test_turning_include_forks_on_makes_the_github_sync_decide_the_discarded_forks_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sql = await _recheck_sql(monkeypatch, "github", ("archived",))
+    assert "repository_not_imported" in sql and "discarded" in sql
+    assert "'fork'" in sql and "'archived'" not in sql
+    assert "subject_unresolved" in sql
+
+
+@pytest.mark.asyncio
+async def test_a_kind_every_sync_leaves_out_is_never_decided_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    sql = await _recheck_sql(monkeypatch, "github", ("archived", "fork"))
+    assert "repository_not_imported" not in sql and "subject_unresolved" in sql
+
+
+@pytest.mark.asyncio
+async def test_another_source_recheck_never_reads_the_discarded_signals(monkeypatch: pytest.MonkeyPatch) -> None:
+    sql = await _recheck_sql(monkeypatch, "openaev", ())
+    assert "repository_not_imported" not in sql
+
+
+def test_a_discarded_fork_decided_again_with_include_forks_on_waits_or_resolves() -> None:
+    evidence = _evidence(_alert(fork=True))
+    assert gate.decide(_profile(), _facts(evidence, ("archived",)), today=TODAY).record["state"] == "to_validate"
+    resolved = gate.decide(_profile(FORK), _facts(evidence, ("archived",)), today=TODAY).record
+    assert resolved["state"] != "discarded"
