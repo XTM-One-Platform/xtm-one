@@ -6661,6 +6661,8 @@ export interface WorkItemCtemCase {
   severity?: string | null;
   /** The SLA due date, ISO 8601, when the case has one (#2876). */
   sla_due_at?: string | null;
+  /** True while the case is unproven: its SLA is indicative, never a countdown (#4312). */
+  sla_provisional?: boolean;
   /** The case page in the app, `/ctem/cases/<id>`. */
   path: string;
 }

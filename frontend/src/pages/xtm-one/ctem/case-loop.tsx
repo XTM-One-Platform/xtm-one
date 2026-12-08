@@ -231,7 +231,7 @@ export function CaseLoopLine({ c, now }: { c: CtemCaseSummary; now: number }) {
       )}
       {indicative && dueDate && (
         <span className="text-default-secondary" data-testid="ctem-case-sla-indicative">
-          {t_i18n("Indicative: due {date}", { date: dueDate })}
+          {t_i18n("Indicative SLA: {date}", { date: dueDate })}
         </span>
       )}
       {marks.reopened && (

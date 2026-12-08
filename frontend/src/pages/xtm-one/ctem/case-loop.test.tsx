@@ -132,6 +132,9 @@ describe("actNowCases", () => {
     expect(scopes.get("a")?.criticality).toBe("high");
     expect(scopes.get("e")?.primaryAssets).toEqual(["Customer data"]);
     expect(actNowCases(cases, scopes).map((c) => c.id)).toEqual(["e", "a", "b", "c"]);
+    // #4312 (UX r1 B1): an unproven case's indicative SLA sorts as no SLA.
+    const provisional = cases.map((c) => (c.id === "b" ? { ...c, sla_provisional: true } : c));
+    expect(actNowCases(provisional).map((c) => c.id)).toEqual(["a", "e", "b", "c"]);
   });
 
   it("names a primary asset the scope gate reached through an asset, once (#2343)", () => {

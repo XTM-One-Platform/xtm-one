@@ -19,7 +19,7 @@ const state = vi.hoisted(() => ({
   isAdmin: true,
   version: null as number | null,
   navigated: [] as string[],
-  cases: [] as { id: string; title: string; state: string; severity: string | null; priority?: string; sla_due_at: string | null }[],
+  cases: [] as { id: string; title: string; state: string; severity: string | null; priority?: string; sla_due_at: string | null; sla_provisional?: boolean }[],
   decisions: [] as { id: string; correlation_key: string; needs_human: boolean; status: string }[],
 }));
 
@@ -132,6 +132,15 @@ describe("ActNowCard", () => {
     expect(within(items()[0]).getByText("Close the exposure of edge-01")).toBeTruthy();
     expect(within(items()[2]).getByText("Patch a P2")).toBeTruthy();
     expect(within(items()[2]).queryByText("Do first")).toBeNull();
+  });
+
+  it("shows no SLA countdown on an unproven case's row: its SLA is indicative (#4312, UX r1 B1)", () => {
+    state.cases = [
+      { id: "c1", title: "Patch Tomcat", state: "new", severity: "P1", sla_due_at: new Date(Date.now() + 5 * 3_600_000).toISOString(), sla_provisional: true },
+    ];
+    card([row("kev", 95)]);
+    expect(within(items()[0]).getByText("Patch Tomcat")).toBeTruthy();
+    expect(within(items()[0]).queryByText(/left|past the SLA/)).toBeNull();
   });
 
   it("shows a case row's own urgency, the P1 chip of the case, never a High band (UX round 2 on #897, B3)", () => {

@@ -217,8 +217,26 @@ async def test_the_item_read_names_a_case_the_reader_sees(_xtm_one: None) -> Non
         "priority": "high",
         "severity": "critical",
         "sla_due_at": "2026-12-01T09:00:00+00:00",
+        "sla_provisional": False,
         "path": f"/ctem/cases/{CASE}",
     }
+
+
+async def test_the_item_read_says_an_unproven_case_sla_is_provisional(_xtm_one: None) -> None:
+    """#4312 (UX r1 B1): the dialog's case line shows no countdown for an unproven case."""
+
+    async def read(case_id: uuid.UUID, _user: Any) -> dict[str, Any]:
+        return {
+            "title": "Tomcat on the DMZ",
+            "state": "new",
+            "sla_due_at": "2026-12-09T16:03:00+00:00",
+            "sla_provisional": True,
+        }
+
+    item = {"id": "w", "correlation_key": f"ctem:remediation:{CASE}", "payload": {}}
+    found = await ctem_case.readable_case(item, SimpleNamespace(id=ALICE), read)
+    assert found is not None
+    assert found["sla_provisional"] is True
 
 
 async def test_an_evidence_decision_reads_its_case_for_a_reader_and_none_for_another(_xtm_one: None) -> None:
