@@ -244,6 +244,16 @@ async def verify_references(db: AsyncSession, spec: dict, user: User, *, held: d
     and saving, the scene that plays it shows it missing until it is
     replaced, and only a render refuses it. A new reference to an id that
     names nothing is refused as before.
+
+    *held* is only ever the stored spec of a video *user* may open (the
+    editor's save and preview, a duplicate's source): a file or an AI shot it
+    already names is the video's, not the writer's, so it is not verified
+    again against the writer (#4209) - a person the owner shared the video
+    with saves and previews it with the owner's files, as the decks'
+    ``verify_file_references`` lets a deck's editors keep its pictures. Only a
+    NEW file or shot is verified against the writer: a file no video or deck
+    the writer can open names, or a shot that is neither theirs nor in such a
+    video, is refused.
     """
     from app.api.v1.helpers import get_user_group_ids, user_visible_filter
     from app.models.file_attachment import FileAttachment
@@ -263,10 +273,10 @@ async def verify_references(db: AsyncSession, spec: dict, user: User, *, held: d
         ):
             problems.append(SpecProblem("take_id", f"no recording {take_id} you can use"))
     for clip_id in sorted(refs["clip"]):
+        if uuid.UUID(clip_id) in kept["clip"]:
+            continue  # the video's own shot, deleted since or not (#4209)
         clip = await db.get(VideoClip, uuid.UUID(clip_id))
-        if clip is None and uuid.UUID(clip_id) in kept["clip"]:
-            continue
-        if clip is None or (clip.user_id != user.id and not is_admin):
+        if clip is None or not await can_read_project_asset(db, "clip", clip, user):
             problems.append(SpecProblem("clip_id", f"no clip {clip_id} you can use"))
     for music_id in sorted(refs["music"]):
         track = await db.get(VideoMusic, uuid.UUID(music_id))
@@ -281,8 +291,11 @@ async def verify_references(db: AsyncSession, spec: dict, user: User, *, held: d
     unreadable: set[str] = set()
     for file_id in sorted(refs["file"]):
         row = await db.get(FileAttachment, uuid.UUID(file_id))
-        if row is None and uuid.UUID(file_id) in kept["file"]:
-            unreadable.add(file_id)
+        if uuid.UUID(file_id) in kept["file"]:
+            # The video's own file (#4209): never verified again against the writer; one deleted since
+            # stays out of the Lottie check, which would read it.
+            if row is None:
+                unreadable.add(file_id)
             continue
         if row is None or not await can_read_file(row, user, db):
             unreadable.add(file_id)
