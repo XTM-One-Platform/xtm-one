@@ -4,7 +4,7 @@
 // (an SBOM gets a glyph and its name); no fixed version says so; no asset
 // running the product says so; never a "type the version in the software".
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
@@ -74,10 +74,20 @@ describe("CaseRunningVersions (#1252)", () => {
   });
 
   it("cuts a long Status label to one capped line with its tooltip, so fr and es fit 1080 (UX r2 B1 on #4372)", () => {
-    draw({ productLabel: "Microsoft Windows", fixedVersion: "10.0.22631.4317", versions: WITH_FIX });
-    const label = screen.getByText("On the fixed version or later");
-    expect(label).toHaveClass("truncate");
-    expect(label).toHaveClass("max-w-[5rem]");
+    // jsdom lays nothing out: the label's box reads narrower than its text, as a 5rem cap
+    // does in fr and es at 1080 (the lab render is the proof of the width, skill 13.an).
+    const scroll = vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(120);
+    const client = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(80);
+    try {
+      draw({ productLabel: "Microsoft Windows", fixedVersion: "10.0.22631.4317", versions: WITH_FIX });
+      const label = screen.getByText("On the fixed version or later");
+      // The cut line is a TruncatedText: marked cut, so its tooltip names the label whole.
+      expect(label).toHaveAttribute("data-cut-text");
+      expect(label.closest("td")).toHaveAttribute("data-fill", "fit");
+    } finally {
+      scroll.mockRestore();
+      client.mockRestore();
+    }
   });
 
   it("says no asset is below the fix at zero, never '0 assets'", () => {
