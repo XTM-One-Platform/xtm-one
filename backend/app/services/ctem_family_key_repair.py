@@ -11,6 +11,13 @@ counted), ``seen_count`` summed, ``first_seen_at`` / ``last_seen_at`` widened. N
 person or a case holds is touched: a signal in a case, in ``case_opened`` or dismissed is
 left as it is and its group is merged around it only when it is the target.
 
+#4367: the same repair merges the siblings a commit id (``linux bbe7bd72...``), a range bound that is
+one (``linux 42f0d3d8aa (<c741433faa)``) or a placeholder version (``libexpat 0``) split, since
+``software_family`` drops them now; a sibling whose key held the version and whose evidence named no
+``software_versions`` gives its key's family as its version, so no version is lost in the merge.
+:func:`run_upgrade_repair` runs it once per build of :data:`UPGRADE_REPAIR_VERSION`, at boot, on every
+organization (one replica at a time, under an advisory lock).
+
 Dry run by default: it answers the counts and writes nothing. One call covers every row: it
 pages through the signals by key (:data:`REPAIR_SCAN_LIMIT` rows per page, keyset on
 ``(dedupe_key, id)``), keeps only the rows whose key changes, and looks each corrected key up
@@ -25,9 +32,10 @@ from collections import defaultdict
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import delete, literal, select, tuple_
+from sqlalchemy import delete, literal, select, text, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.utils import format_exception_message
 from app.models.ctem_signal import CtemSignal
 
 logger = logging.getLogger(__name__)
@@ -40,10 +48,15 @@ REPAIR_SCAN_LIMIT = 20000
 TARGET_LOOKUP_BATCH = 500
 #: The states this repair may merge away; anything else (``case_opened``) stays as it is.
 MERGEABLE_STATES: frozenset[str] = frozenset({"new", "confirmed", "to_validate", "watchlist", "discarded"})
+#: #4367: the family rules the boot repair last ran for; a new rule bumps it so the next boot merges again.
+UPGRADE_REPAIR_VERSION = "4367"
+#: The Redis key that records the boot repair ran for :data:`UPGRADE_REPAIR_VERSION`.
+UPGRADE_MARKER_KEY = f"ctem:family-key-repair:{UPGRADE_REPAIR_VERSION}"
+_UPGRADE_LOCK_KEY = "ctem-family-key-repair"
 
 
 def corrected_key(row: CtemSignal) -> str | None:
-    """The dedupe key #4282 gives *row*, ``None`` when it is not a (CVE, family) key or did not change."""
+    """The dedupe key #4282 and #4367 give *row*, ``None`` when it is not a (CVE, family) key or did not change."""
     from app.services.ctem_primary_assets import software_family
     from app.services.ctem_signals import SOFTWARE_VERSIONS_EVIDENCE, default_dedupe_key
 
@@ -58,6 +71,23 @@ def corrected_key(row: CtemSignal) -> str | None:
         return None
     new = default_dedupe_key("new_vulnerability", "opencti", f"{subject}|{fixed}", "", "")
     return new if new != key else None
+
+
+def _with_versions(row: CtemSignal) -> dict[str, Any]:
+    """*row*'s evidence, its key's family named as its version when the evidence names none (#4367).
+
+    Before #4367 a reference whose version was a commit id kept it in the family (``linux bbe7bd72...``),
+    so the listener recorded no ``software_versions``: the key is then the only place the version is.
+    """
+    from app.services.ctem_signals import SOFTWARE_VERSIONS_EVIDENCE
+
+    evidence = dict(row.evidence or {})
+    if evidence.get(SOFTWARE_VERSIONS_EVIDENCE):
+        return evidence
+    family = str(row.dedupe_key or "").partition("|")[2].strip()
+    if family:
+        evidence[SOFTWARE_VERSIONS_EVIDENCE] = [family[:200]]
+    return evidence
 
 
 def _movable(row: CtemSignal) -> bool:
@@ -136,11 +166,11 @@ async def repair_split_family_keys(
         out["renamed"] += int(renamed)
         if dry_run:
             continue
-        evidence = dict(target.evidence or {})
+        evidence = _with_versions(target) if target.dedupe_key != new else dict(target.evidence or {})
         seen = int(target.seen_count or 1)
         first, last = target.first_seen_at, target.last_seen_at
         for sibling in movable:
-            evidence = merge_evidence(evidence, dict(sibling.evidence or {}))
+            evidence = merge_evidence(evidence, _with_versions(sibling))
             seen += int(sibling.seen_count or 1)
             first = min(first, sibling.first_seen_at) if first and sibling.first_seen_at else first
             last = max(last, sibling.last_seen_at) if last and sibling.last_seen_at else last
@@ -160,3 +190,64 @@ async def repair_split_family_keys(
         await db.flush()
     logger.info("CTEM #4282 family key repair: %s", out)
     return out
+
+
+async def _upgrade_done() -> bool | None:
+    """Whether the boot repair already ran for this version; ``None`` when Redis cannot say."""
+    try:
+        from app.core.redis import redis_client
+
+        client: Any = await redis_client()
+        return bool(await client.exists(UPGRADE_MARKER_KEY))
+    except Exception as exc:
+        logger.warning("CTEM family key repair: marker not read (%s)", format_exception_message(exc))
+        return None
+
+
+async def _mark_upgrade_done() -> None:
+    try:
+        from app.core.redis import redis_client
+
+        client: Any = await redis_client()
+        await client.set(UPGRADE_MARKER_KEY, datetime.now(UTC).isoformat())
+    except Exception as exc:
+        logger.warning("CTEM family key repair: marker not written (%s)", format_exception_message(exc))
+
+
+async def run_upgrade_repair() -> dict[str, int]:
+    """#4367: merge the split family signals of every organization once per repair version, at boot.
+
+    One replica at a time (a session advisory lock); a run already recorded for
+    :data:`UPGRADE_REPAIR_VERSION` is skipped. The repair is idempotent, so a marker Redis could not
+    read only costs a scan that finds nothing. Signals in a case, in ``case_opened`` or dismissed by a
+    person are never merged away (:func:`_movable`). Never raises; answers the summed counts.
+    """
+    from app.core.database import async_session
+    from app.models.organization import Organization
+
+    totals: dict[str, int] = {"organizations": 0, "groups": 0, "merged": 0, "renamed": 0, "kept_held": 0}
+    try:
+        if await _upgrade_done():
+            return totals
+        async with async_session() as lock_db:
+            taken = await lock_db.scalar(
+                text("SELECT pg_try_advisory_lock(hashtext(:key))"), {"key": _UPGRADE_LOCK_KEY}
+            )
+            if not taken:
+                return totals
+            try:
+                org_ids = list((await lock_db.execute(select(Organization.id))).scalars())
+                for org_id in org_ids:
+                    async with async_session() as db:
+                        out = await repair_split_family_keys(db, org_id, dry_run=False)
+                        await db.commit()
+                    totals["organizations"] += 1
+                    for name in ("groups", "merged", "renamed", "kept_held"):
+                        totals[name] += int(out.get(name) or 0)
+                await _mark_upgrade_done()
+            finally:
+                await lock_db.execute(text("SELECT pg_advisory_unlock(hashtext(:key))"), {"key": _UPGRADE_LOCK_KEY})
+        logger.info("CTEM #4367 family key repair at upgrade: %s", totals)
+    except Exception as exc:
+        logger.error("CTEM family key repair at upgrade not run: %s", format_exception_message(exc))
+    return totals
