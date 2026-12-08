@@ -37,6 +37,13 @@ class CtemSignalInbox(Base):
             "created_at",
             postgresql_where=text("dead_lettered_at IS NULL"),
         ),
+        # #4280: the earlier updates of one OpenCTI object across the backlog, folded once its latest records.
+        Index(
+            "ix_ctem_signal_inbox_object_key",
+            "object_key",
+            "created_at",
+            postgresql_where=text("object_key IS NOT NULL AND dead_lettered_at IS NULL"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -60,3 +67,6 @@ class CtemSignalInbox(Base):
     dead_lettered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     #: #4280: why the last recording failed (the error, or the timeout), bounded.
     last_error: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    #: #4280: the key repeated updates of one OpenCTI object share (``ctem_signal_inbox._object_key``), set
+    #: at accept; ``None`` for a delivery never folded (a delete, OpenAEV, no object id) and the older rows.
+    object_key: Mapped[str | None] = mapped_column(String(400), nullable=True)

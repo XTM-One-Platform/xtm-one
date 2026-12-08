@@ -67,6 +67,19 @@ _RECORD_SECONDS_WEIGHT = 0.2
 _record_seconds = INITIAL_RECORD_SECONDS
 #: #4280: the bound of the error kept on a dead-lettered row.
 LAST_ERROR_MAX = 500
+#: #4280: the width of the object key column; a longer key is not stored (the row is folded in its batch only).
+OBJECT_KEY_MAX = 400
+#: #4280: drain workers one pass runs side by side, each claiming its own batch (``SKIP LOCKED`` keeps
+#: them apart), bounded by the intake engine's connections (``CTEM_SIGNAL_INTAKE_DB_POOL_SIZE``), which
+#: every recording takes: a worker past that bound would only wait on the pool.
+DRAIN_WORKERS = 4
+
+
+def drain_workers() -> int:
+    """#4280: how many workers a pass drains with: :data:`DRAIN_WORKERS`, at most the intake pool size."""
+    from app.core.config import settings
+
+    return max(1, min(DRAIN_WORKERS, int(settings.ctem_signal_intake_db_pool_size or 1)))
 
 
 def _counts() -> dict[str, int]:
@@ -80,14 +93,18 @@ async def accept(
     from app.core.database import async_session
     from app.models.ctem_signal_inbox import CtemSignalInbox
 
+    event_key = (event_key or "")[:200]
+    # #4280: the object key, so the earlier updates of an object fold across the whole backlog.
+    object_key = _object_key(provider, str(integration_id), event_key, payload)
     async with async_session() as db:
         db.add(
             CtemSignalInbox(
                 provider=provider,
                 integration_id=str(integration_id),
-                event_key=(event_key or "")[:200],
+                event_key=event_key,
                 payload=dict(payload),
                 verified=verified,
+                object_key=object_key if object_key and len(object_key) <= OBJECT_KEY_MAX else None,
             )
         )
         await db.commit()
@@ -230,13 +247,27 @@ async def drain(limit: int = DRAIN_BATCH, *, deadline: float | None = None) -> d
     if not rows:
         return counts
     batch = [
-        (row.id, row.provider, row.integration_id, row.event_key, row.payload, row.verified, row.attempts)
+        (
+            row.id,
+            row.provider,
+            row.integration_id,
+            row.event_key,
+            row.payload,
+            row.verified,
+            row.attempts,
+            row.created_at,
+        )
         for row in sorted(rows, key=lambda row: row.created_at)
     ]
     # #4172: the rows claimed and not yet settled; a cancellation gives every one its lease back.
     unsettled = [row[0] for row in batch]
     try:
         batch, folded = coalesce(batch)
+        # #4280: and across the backlog: a row whose object has a later update waiting is folded into it.
+        superseded = await _superseded(batch)
+        if superseded:
+            folded.extend(superseded)
+            batch = [row for row in batch if row[0] not in superseded]
         for row_id in folded:
             await _delete(row_id)
             unsettled.remove(row_id)
@@ -258,6 +289,46 @@ async def drain(limit: int = DRAIN_BATCH, *, deadline: float | None = None) -> d
             await asyncio.shield(_give_back(list(unsettled)))
         raise
     return counts
+
+
+async def _superseded(batch: list[tuple[Any, ...]]) -> set[Any]:
+    """#4280: the rows of *batch* whose OpenCTI object has a later live update waiting in the inbox.
+
+    One read on ``ix_ctem_signal_inbox_object_key``: the latest live delivery of each object the
+    batch names. A row older than it is folded (that later update records the object as last
+    delivered), the way :func:`coalesce` folds within a batch; a dead-lettered later update never
+    supersedes, so the row records as before. Rows accepted before the key existed are never read.
+    Never raises: a failed read folds nothing, and every row records as before.
+    """
+    keyed: dict[str, list[tuple[Any, ...]]] = {}
+    for row in batch:
+        key = _object_key(row[1], row[2], row[3], row[4])
+        if key is not None and len(key) <= OBJECT_KEY_MAX:
+            keyed.setdefault(key, []).append(row)
+    if not keyed:
+        return set()
+    from app.core.database import async_session
+    from app.models.ctem_signal_inbox import CtemSignalInbox as Row
+
+    try:
+        async with async_session() as db:
+            latest = (
+                await db.execute(
+                    select(Row.object_key, func.max(Row.created_at))
+                    .where(Row.object_key.in_(list(keyed)), Row.dead_lettered_at.is_(None))
+                    .group_by(Row.object_key)
+                )
+            ).all()
+    except Exception:
+        logger.warning("CTEM signal inbox: later updates of the batch's objects not read", exc_info=True)
+        return set()
+    folded: set[Any] = set()
+    for key, newest in latest:
+        for row in keyed.get(key, []):
+            created = row[7] if len(row) > 7 else None
+            if newest is not None and created is not None and created < newest:
+                folded.add(row[0])
+    return folded
 
 
 async def claim(db: Any, limit: int, *, now: datetime | None = None) -> list[Any]:
@@ -313,7 +384,7 @@ async def claim(db: Any, limit: int, *, now: datetime | None = None) -> list[Any
 
 async def _record_row(row: tuple[Any, ...], counts: dict[str, int]) -> None:
     """Record one claimed row within :data:`RECORD_TIMEOUT_SECONDS` and settle it: deleted, kept or dead-lettered."""
-    row_id, provider, integration_id, event_key, payload, verified, attempts = row
+    row_id, provider, integration_id, event_key, payload, verified, attempts = row[:7]
     started = time.monotonic()
     try:
         await asyncio.wait_for(
@@ -382,6 +453,8 @@ async def drain_within(
 
     The deadline is *deadline* when given, else now plus *budget_seconds*. It is read before
     every row (#2774), so a slow recorder never holds the pass past it by more than one row.
+    #4280: :func:`drain_workers` workers drain side by side, each its own claimed batch, over the
+    same kept gate reads; one worker that finds the inbox empty stops, the others go on.
     """
     from app.services.ctem_scope_gate_store import local_record_time_gate, shared_reads
 
@@ -398,14 +471,27 @@ async def drain_within(
     with shared_reads(_SHARED_GATE_READS), local_record_time_gate():
         if not await _gate_reads_ready(stop):
             return totals
-        while True:
-            counts = await drain(limit, deadline=stop)
-            for key, value in counts.items():
-                totals[key] = totals.get(key, 0) + value
-            handled = counts.get("recorded", 0) + counts.get("dead_lettered", 0) + counts.get("coalesced", 0)
-            # Empty, or only retries left (a batch that recorded nothing): wait for the next pass.
-            if handled == 0 or counts.get("deferred") or time.monotonic() >= stop:
-                return totals
+        workers = drain_workers()
+        if workers == 1:
+            await _drain_worker(limit, stop, totals)
+            return totals
+        # #4280: the tasks copy this context, so every worker records under the same kept reads and gate.
+        async with asyncio.TaskGroup() as group:
+            for _ in range(workers):
+                group.create_task(_drain_worker(limit, stop, totals))
+        return totals
+
+
+async def _drain_worker(limit: int, stop: float, totals: dict[str, int]) -> None:
+    """One drain worker: batch after batch until the inbox is empty, only retries are left or *stop* passed."""
+    while True:
+        counts = await drain(limit, deadline=stop)
+        for key, value in counts.items():
+            totals[key] = totals.get(key, 0) + value
+        handled = counts.get("recorded", 0) + counts.get("dead_lettered", 0) + counts.get("coalesced", 0)
+        # Empty, or only retries left (a batch that recorded nothing): wait for the next pass.
+        if handled == 0 or counts.get("deferred") or time.monotonic() >= stop:
+            return
 
 
 #: #4172: the build of the gate reads under way, kept across passes so a build longer than one pass completes.

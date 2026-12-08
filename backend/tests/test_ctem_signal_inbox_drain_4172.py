@@ -25,6 +25,12 @@ from app.services import ctem_scope_gate_store as gate_store
 from app.services import ctem_signal_inbox as inbox
 
 
+@pytest.fixture(autouse=True)
+def _one_worker(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These doubles answer every claim with the same rows: one drain worker (#4280 tests the workers)."""
+    monkeypatch.setattr(inbox, "DRAIN_WORKERS", 1)
+
+
 def _rows(count: int, attempts: int = 0) -> list[Any]:
     return [
         SimpleNamespace(

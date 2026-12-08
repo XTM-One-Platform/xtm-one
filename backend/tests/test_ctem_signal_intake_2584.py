@@ -29,6 +29,8 @@ def _gate_reads_ready(monkeypatch: Any) -> None:
         return True
 
     monkeypatch.setattr(inbox, "_gate_reads_ready", ready)
+    # #4280: these doubles answer every claim with the same rows: one drain worker.
+    monkeypatch.setattr(inbox, "DRAIN_WORKERS", 1)
 
 
 def _row(object_id: str, description: str, *, provider: str = "opencti", event_key: str = "update") -> tuple[Any, ...]:

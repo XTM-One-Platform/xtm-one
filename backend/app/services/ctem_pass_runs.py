@@ -331,6 +331,7 @@ def signal_inbox_settings() -> dict[str, Any]:
         "claim_lease_seconds": inbox.CLAIM_LEASE_SECONDS,
         "fresh_window_seconds": inbox.FRESH_WINDOW_SECONDS,
         "fresh_share": inbox.FRESH_SHARE,
+        "workers": inbox.drain_workers(),
         "budget_seconds": passes.PASS_BUDGET_SECONDS,
     }
 
