@@ -155,7 +155,18 @@ open `ctem:<gate>:<case id>` decision items, unless an open gate of the case
 waits for a person at the owning fleet's autonomy level (`full_gates`): then the
 close is proposed once as a case note and the person decides. A subject the
 inventory never held (an outside-lens hostname) is never retired, and a case
-with a source issue or one live asset left keeps its state. The same pass first
+with a source issue or one live asset left keeps its state, and closes its retired
+members one by one (`issue_closed`, same evidence, the read time named; a
+first-measurement roll-up recounts its title): a member close waits for no gate
+and leaves the case's decisions open. A code finding (`subject_kind` `code`: a
+Dependabot, code scanning or secret scanning alert) is retired on the repository
+its evidence names (`repository`), and an asset a repository owns (a CI workflow,
+named `<owner>/<repo>: <workflow>`, whose own records, if any, are `source_code`)
+is retired with its archived or removed repository. The daily Dependabot pass
+(`ctem_dependabot_gone`) reads GitHub's 403 "not available for archived
+repositories" as an archive: when the repository's record carries the
+`archived` tag it closes each member `asset archived` (record, source, read
+time), else it counts an error as before. The same pass first
 reopens a case it closed `asset archived` under the earlier activity-status rule
 when its records carry no lifecycle fact (`reopen_misretired_cases`).
 

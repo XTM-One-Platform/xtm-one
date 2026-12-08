@@ -22,8 +22,19 @@ of the inventory, rules only:
   source has no lifecycle marker; a subject the inventory never held is never
   retired (an outside-lens hostname with no record stays open: doubt moves
   forward);
+- a code finding (``subject_kind`` ``code``: a Dependabot, code scanning or secret
+  scanning alert) names its repository in its evidence (``repository``): it is
+  retired when that repository is (#4330), so an archived repository's alerts end
+  with it and never wait for a re-test GitHub refuses to read;
+- an asset a repository owns (a CI workflow, named ``<owner>/<repo>: <workflow>``
+  by the code collectors) is retired with its archived or removed repository when
+  its own records, if any, are source code only (#4330);
 - a case is resolved only when every open member is such a signal; a case with a
-  source issue still open, or one live asset among its signals, keeps its state;
+  source issue still open, or one live asset among its signals, keeps its state,
+  and its retired members are closed one by one (``issue_closed``, the same
+  evidence; #4330): a member close is not a resolution, so it waits for no gate
+  and the case's open decisions stay open; a first-measurement roll-up recounts
+  the assets in its title;
   a case whose chosen remediation option names owner preconditions keeps its
   state too (#2947): the archive is the fix being applied, a person closes it;
 - a case with an open gate decision whose gate waits for a person at the owning
@@ -45,13 +56,14 @@ The caller commits and publishes the pending events.
 from __future__ import annotations
 
 import logging
+import re
 import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import String, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent, CtemCaseIssue
@@ -61,6 +73,12 @@ logger = logging.getLogger(__name__)
 
 #: The subject kind of the signals an inventory asset retires.
 ASSET_SUBJECT = "asset"
+#: The subject kind of a code finding on a repository (Dependabot, code scanning, secret scanning; #4330).
+CODE_SUBJECT = "code"
+#: The only category of the assets a repository may own and retire with it (its CI workflows, #4330).
+SOURCE_CODE = "source_code"
+#: A repository full name as a subject key: ``owner/name`` (GitLab: ``group/sub/name``).
+_REPOSITORY_NAME = re.compile(r"[^\s/:]+(?:/[^\s/:]+)+")
 #: The evidence written on the closed members and the resolved case.
 ARCHIVED = "asset archived"
 REMOVED = "asset removed"
@@ -116,14 +134,62 @@ class Retirement:
     record_id: str
     source: str
     status: str
+    #: The repository whose end retires this subject (an asset it owns, #4330), empty for the subject's own.
+    owner: str = ""
 
     def detail(self) -> str:
-        return f"record {self.record_id or 'unknown'}, source {self.source or 'unknown'}, status {self.status or 'not stated'}"
+        text = f"record {self.record_id or 'unknown'}, source {self.source or 'unknown'}, status {self.status or 'not stated'}"
+        return f"{text}, owned by repository {self.owner}" if self.owner else text
 
 
 def subject_key(value: Any) -> str:
     """The key an asset subject is matched on (the records' ``name_key``: whitespace folded, case-folded)."""
     return " ".join(str(value or "").split()).casefold()
+
+
+def signal_key(subject_kind: Any, subject_ref: Any, evidence: Any) -> str:
+    """The key a signal is retired on (pure): its subject, or the repository of a code finding (#4330).
+
+    A code finding's subject is the package or the rule; the asset it sits on is the repository its
+    evidence names (``repository``, ``owner/name``). Empty when a code finding names none.
+    """
+    if subject_kind == CODE_SUBJECT:
+        facts = evidence if isinstance(evidence, dict) else {}
+        repository = str(facts.get("repository") or "").strip()
+        return subject_key(repository) if "/" in repository else ""
+    return subject_key(subject_ref)
+
+
+def owning_repository(key: str) -> str:
+    """The repository an asset key names as its owner (pure, #4330), empty when none.
+
+    The code collectors name an asset a repository owns ``<owner>/<repo>: <label>`` (a GitHub
+    Actions workflow: ``acme/app: CI`` or ``acme/app: CI (ci.yml)``).
+    """
+    head, sep, tail = key.partition(": ")
+    head = head.strip()
+    if not sep or not tail.strip() or not _REPOSITORY_NAME.fullmatch(head):
+        return ""
+    return head
+
+
+def owned_retired_of(
+    keys: Iterable[str], owners: dict[str, Retirement], categories: dict[str, set[str]]
+) -> dict[str, Retirement]:
+    """``{key: retirement}`` of the keys an archived or removed repository owns (pure, #4330).
+
+    *owners* are the retirements of the repositories (by key), *categories* the categories of each
+    key's own records. A key whose records name anything but source code is never retired this way:
+    a host or a service named like a repository keeps its own lifecycle.
+    """
+    out: dict[str, Retirement] = {}
+    for key in dict.fromkeys(k for k in keys if k):
+        repository = owning_repository(key)
+        hit = owners.get(repository) if repository else None
+        if hit is None or categories.get(key, set()) - {SOURCE_CODE}:
+            continue
+        out[key] = Retirement(hit.evidence, hit.record_id, hit.source, hit.status, owner=repository)
+    return out
 
 
 def _tags(value: Any) -> tuple[str, ...]:
@@ -190,6 +256,29 @@ def retired_of(
 
 
 async def _retired(db: AsyncSession, organization_id: uuid.UUID, keys: list[str]) -> dict[str, Retirement]:
+    """The retirements of *keys*: their own records first, then the repository that owns them (#4330)."""
+    from app.models.organization_asset_record import OrganizationAssetRecord
+
+    out = await _retired_own(db, organization_id, keys)
+    owned = [k for k in keys if k and k not in out and owning_repository(k)]
+    if not owned:
+        return out
+    owners = await _retired_own(db, organization_id, list(dict.fromkeys(owning_repository(k) for k in owned)))
+    if not owners:
+        return out
+    rec = OrganizationAssetRecord
+    categories: dict[str, set[str]] = {}
+    for name_key, category in (
+        await db.execute(
+            select(rec.name_key, rec.category).where(rec.organization_id == organization_id, rec.name_key.in_(owned))
+        )
+    ).all():
+        categories.setdefault(str(name_key), set()).add(str(category or ""))
+    out.update(owned_retired_of(owned, owners, categories))
+    return out
+
+
+async def _retired_own(db: AsyncSession, organization_id: uuid.UUID, keys: list[str]) -> dict[str, Retirement]:
     from app.models.organization_asset_record import OrganizationAssetChange, OrganizationAssetRecord
 
     if not keys:
@@ -568,8 +657,58 @@ async def apply_proposed_close(
     return True
 
 
-def _reason(retirement: Retirement, subject: str) -> str:
-    return f"{retirement.evidence}: {subject} ({retirement.detail()})"[:300]
+def _reason(retirement: Retirement, subject: str, read_at: datetime | None = None) -> str:
+    read = f", read {read_at.astimezone(UTC):%Y-%m-%dT%H:%M:%SZ}" if read_at else ""
+    return f"{retirement.evidence}: {subject} ({retirement.detail()}{read})"[:300]
+
+
+def _signal_subject(signal: Any) -> str:
+    """What a closed member names: the repository of a code finding (#4330), else the subject."""
+    if getattr(signal, "subject_kind", None) == CODE_SUBJECT:
+        facts = signal.evidence if isinstance(signal.evidence, dict) else {}
+        repository = str(facts.get("repository") or "").strip()
+        label = str(signal.subject_ref or "").strip()
+        return f"{label} in {repository}" if label and repository else repository or label
+    return str(signal.subject_ref or "")
+
+
+async def _close_members(
+    db: AsyncSession,
+    case: CtemCase,
+    members: list[CtemCaseIssue],
+    found: list[tuple[Retirement, str]],
+    *,
+    now: datetime,
+    events: Any = None,
+) -> None:
+    """Close the retired members of a case that stays open (#4330): one ``issue_closed`` each, no resolution.
+
+    A member close is not a resolution: it waits for no gate and the case's open decisions stay
+    open. A first-measurement roll-up recounts the assets in its title.
+    """
+    from app.services import ctem_case_loop as loop
+    from app.services import ctem_cases as rules
+
+    for member, (retirement, member_subject) in zip(members, found, strict=True):
+        member.open = False
+        db.add(
+            loop._event(
+                case.id,
+                rules.SYSTEM_ACTOR,
+                "issue_closed",
+                now,
+                issue=f"{loop.SIGNAL_SOURCE}:{member.external_id}",
+                evidence=retirement.evidence,
+                reason=_reason(retirement, member_subject, now),
+            )
+        )
+    await db.flush()
+    if loop.is_first_measurement_case(case):
+        await loop.retitle_first_measurement(db, case)
+    logger.info("CTEM case %s: %d retired member(s) closed, the case stays open", case.id, len(members))
+    if events is not None:
+        events.verticals.add(case.vertical)
+        events.frame(case, "issue_closed", now)
 
 
 async def close_retired_asset_cases(
@@ -577,7 +716,9 @@ async def close_retired_asset_cases(
 ) -> int:
     """Resolve the open cases whose every open member is a signal on an archived or removed asset.
 
-    Heals the closes of the earlier activity-status rule first (:func:`reopen_misretired_cases`).
+    A case with other members still open closes its retired members one by one and stays open
+    (#4330). A code finding is matched on the repository its evidence names. Heals the closes of
+    the earlier activity-status rule first (:func:`reopen_misretired_cases`).
     Answers how many cases were resolved. The caller commits and publishes *events*
     (a ``ctem_case_loop.PendingEvents``). With *deadline* (a ``time.monotonic()`` value, #4094) the
     pass stops before the next inventory read or case past it; what it did not reach waits for the
@@ -593,8 +734,17 @@ async def close_retired_asset_cases(
             await db.execute(
                 select(CtemSignal)
                 .join(CtemCase, CtemCase.id == CtemSignal.case_id)
+                .join(
+                    CtemCaseIssue,
+                    (CtemCaseIssue.case_id == CtemSignal.case_id)
+                    & (CtemCaseIssue.source == "signal")
+                    & (CtemCaseIssue.external_id == cast(CtemSignal.id, String))
+                    & CtemCaseIssue.open.is_(True),
+                )
                 .where(
-                    CtemCase.state.in_(OPEN_STATES), CtemCase.demo.is_(False), CtemSignal.subject_kind == ASSET_SUBJECT
+                    CtemCase.state.in_(OPEN_STATES),
+                    CtemCase.demo.is_(False),
+                    CtemSignal.subject_kind.in_((ASSET_SUBJECT, CODE_SUBJECT)),
                 )
                 .limit(PASS_BATCH)
             )
@@ -611,11 +761,12 @@ async def close_retired_asset_cases(
     for organization_id, rows in by_org.items():
         if loop._past_deadline(deadline):
             break
-        retired = await _retired(db, organization_id, list(dict.fromkeys(subject_key(s.subject_ref) for s in rows)))
+        keys = {str(s.id): signal_key(s.subject_kind, s.subject_ref, s.evidence) for s in rows}
+        retired = await _retired(db, organization_id, list(dict.fromkeys(k for k in keys.values() if k)))
         for signal in rows:
-            hit = retired.get(subject_key(signal.subject_ref))
+            hit = retired.get(keys[str(signal.id)])
             if hit:
-                retired_signal[str(signal.id)] = (hit, signal.subject_ref)
+                retired_signal[str(signal.id)] = (hit, _signal_subject(signal))
     if not retired_signal:
         return 0
     case_ids = list(dict.fromkeys(s.case_id for s in signals if str(s.id) in retired_signal and s.case_id))
@@ -633,10 +784,17 @@ async def close_retired_asset_cases(
             .scalars()
             .all()
         )
-        if not members or any(m.source != loop.SIGNAL_SOURCE or m.external_id not in retired_signal for m in members):
+        retired_members = [m for m in members if m.source == loop.SIGNAL_SOURCE and m.external_id in retired_signal]
+        if not retired_members:
             continue
         case = await loop.locked_case(db, case_id)
         if case is None or case.state not in OPEN_STATES:
+            continue
+        if len(retired_members) < len(members):
+            # #4330: other members stay open (another repository of a multi-asset case): close the
+            # retired ones one by one; the case and its decisions stay as they are.
+            found = [retired_signal[m.external_id] for m in retired_members]
+            await _close_members(db, case, retired_members, found, now=now, events=events)
             continue
         if await _preconditions_owed(db, case.id):
             # #2947: an archive chosen on an option with owner preconditions (no secrets left, ...) is
@@ -757,10 +915,9 @@ async def reopen_misretired_cases(db: AsyncSession, *, events: Any = None, now: 
         signals = list((await db.execute(select(CtemSignal).where(CtemSignal.id.in_(closed)))).scalars().all())
         if not signals:
             continue
-        retired = await _retired(
-            db, signals[0].organization_id, list(dict.fromkeys(subject_key(s.subject_ref) for s in signals))
-        )
-        wrong = [s for s in signals if subject_key(s.subject_ref) not in retired]
+        keys = {s.id: signal_key(s.subject_kind, s.subject_ref, s.evidence) for s in signals}
+        retired = await _retired(db, signals[0].organization_id, list(dict.fromkeys(k for k in keys.values() if k)))
+        wrong = [s for s in signals if keys[s.id] not in retired]
         if not wrong:
             continue
         case = await loop.locked_case(db, case_id)
@@ -811,13 +968,17 @@ async def reopen_misretired_cases(db: AsyncSession, *, events: Any = None, now: 
 __all__ = [
     "ACTIVITY_STATUSES",
     "ARCHIVED",
+    "CODE_SUBJECT",
     "LIFECYCLE_TAGS",
     "REMOVED",
     "RESOLUTION",
     "RecordRead",
     "Retirement",
     "close_retired_asset_cases",
+    "owned_retired_of",
+    "owning_repository",
     "reopen_misretired_cases",
     "retired_of",
+    "signal_key",
     "subject_key",
 ]
