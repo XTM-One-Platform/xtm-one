@@ -21201,6 +21201,8 @@
   "Affected assets": "影響を受ける資産",
   "Version source: none yet": "バージョンの取得元: まだありません",
   "Not in the inventory": "インベントリにありません",
+  "Other names": "別名",
+  "Also named {names}": "別名：{names}",
   "Product not seen on this asset": "このアセットで製品は確認されていません",
   "Running version": "稼働中のバージョン",
   "Search asset": "資産を検索",
