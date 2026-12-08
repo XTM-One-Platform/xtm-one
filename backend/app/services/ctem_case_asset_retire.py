@@ -555,12 +555,15 @@ def close_option(*, evidence: str, reason: str, resolution: str) -> dict[str, st
     return {"key": PROPOSED_CLOSE_OPTION, "label": label, "effect": effect[:MAX_EFFECT_CHARS]}
 
 
-def with_close_option(ask: Any, option: dict[str, str]) -> dict[str, Any] | None:
+def with_close_option(ask: Any, option: dict[str, str], *, recommend: bool = True) -> dict[str, Any] | None:
     """*ask* with the close *option* recommended, ``None`` when it already offers it readably (pure, #4194).
 
     A full ask (``decision_ask.MAX_OPTIONS``) gives up its last option for it: the person
     always sees the close the platform concluded. A close option already offered whose text
     a person cannot read (an id written before #4350) is replaced by *option* in place.
+
+    With *recommend* false (#4371) the gate owner's recommendation stays: the close is one more
+    option, and a full ask gives up its last option that is not the recommended one.
     """
     from app.services.decision_ask import MAX_OPTIONS
 
@@ -578,6 +581,13 @@ def with_close_option(ask: Any, option: dict[str, str]) -> dict[str, Any] | None
             options[i] = {**options[i], "label": option["label"], "effect": option["effect"]}
         base["options"] = options
         return base
+    if not recommend:
+        kept = str(base.get("recommendation") or "").casefold()
+        while len(options) >= MAX_OPTIONS:
+            spare = [i for i, o in enumerate(options) if str(o.get("key", "")).casefold() != kept]
+            options.pop(spare[-1] if spare else len(options) - 1)
+        base["options"] = [*options, option]
+        return base
     options = [*options[: MAX_OPTIONS - 1], option]
     base["options"] = options
     base["recommendation"] = PROPOSED_CLOSE_OPTION
@@ -585,9 +595,11 @@ def with_close_option(ask: Any, option: dict[str, str]) -> dict[str, Any] | None
 
 
 async def offer_close_on_decisions(
-    db: AsyncSession, case: CtemCase, *, reason: str, evidence: str, resolution: str
+    db: AsyncSession, case: CtemCase, *, reason: str, evidence: str, resolution: str, recommend: bool = True
 ) -> int:
     """Add the proposed close, recommended, to every open decision of *case*; how many decisions changed (#4194).
+
+    With *recommend* false (#4371) each decision keeps its own recommendation.
 
     Idempotent: a decision that already offers it is left as it is, so a second sweep adds
     nothing and a case proposed before the fix gets it at the next sweep. A grouped decision
@@ -598,7 +610,7 @@ async def offer_close_on_decisions(
     option = close_option(evidence=evidence, reason=reason, resolution=resolution)
     changed = 0
     for item in await _open_decisions(db, case.id):
-        ask = with_close_option(item.ask, option)
+        ask = with_close_option(item.ask, option, recommend=recommend)
         if ask is None:
             continue
         # #4350: the card is checked before it is stored, as the create path does (#3262): a text
@@ -667,11 +679,23 @@ async def repair_close_cards(db: AsyncSession) -> list[str]:
 
 
 async def propose_close(
-    db: AsyncSession, case: CtemCase, *, reason: str, evidence: str, resolution: str, now: datetime
+    db: AsyncSession,
+    case: CtemCase,
+    *,
+    reason: str,
+    evidence: str,
+    resolution: str,
+    now: datetime,
+    recommend: bool = True,
 ) -> bool:
-    """The close a held gate decides (#3802, #4194): the history note once, the close option on every open decision."""
+    """The close a held gate decides (#3802, #4194): the history note once, the close option on every open decision.
+
+    *recommend* false (#4371) leaves each decision's own recommendation in place.
+    """
     noted = await _propose_close(db, case, reason=reason, evidence=evidence, now=now)
-    offered = await offer_close_on_decisions(db, case, reason=reason, evidence=evidence, resolution=resolution)
+    offered = await offer_close_on_decisions(
+        db, case, reason=reason, evidence=evidence, resolution=resolution, recommend=recommend
+    )
     return noted or offered > 0
 
 
