@@ -111,7 +111,7 @@ _recording_gl_task: asyncio.Task | None = None
 
 # #4191: the CTEM background passes and the scheduled organization syncs, run here
 # rather than on the web event loop (``services/background_role.py``).
-_background_work_task: asyncio.Task | None = None
+_background_work_task: asyncio.Task[None] | None = None
 
 
 async def _prime_branding() -> None:
