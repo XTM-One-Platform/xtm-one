@@ -17,7 +17,12 @@ from app.api.v1.xtm_hub_registration import RegisterRequest, XtmHubRegistrationS
 from app.core import config
 from app.core.config import settings
 from app.integrations.providers import xtm_hub as hub
-from app.models.xtm_hub_registration import STATUS_LOST_CONNECTIVITY, STATUS_REGISTERED
+from app.models.xtm_hub_registration import (
+    STATUS_LOST_CONNECTIVITY,
+    STATUS_NEEDS_REREGISTRATION,
+    STATUS_REGISTERED,
+    XtmHubRegistration,
+)
 from app.services import xtm_hub_registration as registration
 
 _PLATFORM = uuid.UUID("6a3c2a8e-1f2b-4c3d-9e8f-0a1b2c3d4e5f")
@@ -113,14 +118,15 @@ async def test_the_check_sends_this_platform_identity_its_token_and_its_contract
     fake = _Hub(data={"refreshPlatformRegistrationConnectivityStatus": {"status": "active"}})
     monkeypatch.setattr(hub, "xtm_hub_graphql", fake)
     monkeypatch.setattr(settings, "app_version", "1.260930.0-dev.abcdef1")
+    monkeypatch.setattr(settings, "platform_mode", "xtm_one")
 
     result = await registration.check_registration("https://hub.example.com", _PLATFORM, _TOKEN, contract)
 
-    assert result == "active"
+    assert result == registration.HubAnswer("active")
     assert len(fake.calls) == 1
     base_url, query, variables, _action = fake.calls[0]
     assert base_url == "https://hub.example.com"
-    assert query == registration.REFRESH_MUTATION
+    assert query == registration.REFRESH_MUTATION_WITH_ORGANIZATION
     assert variables == {
         "input": {
             "platformId": str(_PLATFORM),
@@ -130,6 +136,26 @@ async def test_the_check_sends_this_platform_identity_its_token_and_its_contract
             "platformContract": contract,
         }
     }
+
+
+@pytest.mark.parametrize(
+    ("platform_mode", "expected_query"),
+    [
+        ("xtm_one", registration.REFRESH_MUTATION_WITH_ORGANIZATION),
+        ("ai_disabled", registration.REFRESH_MUTATION_WITH_ORGANIZATION),
+        ("copilot", registration.REFRESH_MUTATION),
+    ],
+)
+@pytest.mark.asyncio
+async def test_the_check_asks_for_the_organization_in_xtm_one_mode_only(monkeypatch, platform_mode, expected_query):
+    fake = _Hub(data={"refreshPlatformRegistrationConnectivityStatus": {"status": "active"}})
+    monkeypatch.setattr(hub, "xtm_hub_graphql", fake)
+    monkeypatch.setattr(settings, "platform_mode", platform_mode)
+
+    await registration.check_registration("https://hub.example.com", _PLATFORM, _TOKEN, "CE")
+
+    assert fake.calls[0][1] == expected_query
+    assert ("organizationName" in expected_query) == settings.is_xtm_one
 
 
 @pytest.mark.parametrize(("edition", "expected"), [("enterprise", "EE"), ("community", "CE")])
@@ -162,7 +188,37 @@ async def test_the_contract_is_the_edition_the_platform_reports(monkeypatch, edi
 @pytest.mark.asyncio
 async def test_each_hub_answer_reads_as_one_check_result(monkeypatch, data, err, expected):
     monkeypatch.setattr(hub, "xtm_hub_graphql", _Hub(data=data, err=err))
-    assert await registration.check_registration("https://hub.example.com", _PLATFORM, _TOKEN, "CE") == expected
+    answer = await registration.check_registration("https://hub.example.com", _PLATFORM, _TOKEN, "CE")
+    assert answer == registration.HubAnswer(expected)
+
+
+@pytest.mark.parametrize(
+    ("named", "expected"),
+    [
+        ("Filigran", "Filigran"),
+        ("  Acme Corp  ", "Acme Corp"),
+        ("x" * 300, "x" * 255),
+        ("", None),
+        ("   ", None),
+        (None, None),
+        (42, None),
+    ],
+    ids=["named", "trimmed", "bounded", "empty", "blank", "null", "not-a-string"],
+)
+@pytest.mark.asyncio
+async def test_the_organization_the_hub_names_is_read_from_its_answer(monkeypatch, named, expected):
+    data = {"refreshPlatformRegistrationConnectivityStatus": {"status": "active", "organizationName": named}}
+    monkeypatch.setattr(hub, "xtm_hub_graphql", _Hub(data=data))
+    answer = await registration.check_registration("https://hub.example.com", _PLATFORM, _TOKEN, "CE")
+    assert answer == registration.HubAnswer("active", expected)
+
+
+@pytest.mark.asyncio
+async def test_an_answer_that_is_not_a_check_result_carries_no_organization(monkeypatch):
+    data = {"refreshPlatformRegistrationConnectivityStatus": {"status": "maybe", "organizationName": "Acme"}}
+    monkeypatch.setattr(hub, "xtm_hub_graphql", _Hub(data=data))
+    answer = await registration.check_registration("https://hub.example.com", _PLATFORM, _TOKEN, "CE")
+    assert answer == registration.HubAnswer("refused")
 
 
 @pytest.mark.parametrize(
@@ -227,3 +283,73 @@ async def test_an_automatic_registration_declares_the_licence_type_as_is(
         lambda _ps: SimpleNamespace(license_type=license_type, license_validated=validated),
     )
     assert await registration.auto_register_contract(object()) == expected
+
+
+_WHO = uuid.UUID("0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d")
+
+
+def _row(status: str) -> XtmHubRegistration:
+    return XtmHubRegistration(
+        hub_url="https://hub.example.com",
+        platform_id=_PLATFORM,
+        token_enc="not-served",
+        status=status,
+        registered_at=None,
+        last_check_at=None,
+        last_check_result=None,
+        connected_by_id=_WHO,
+        connected_by_name="Ada Admin",
+        hub_organization_name="Acme Corp",
+    )
+
+
+@pytest.mark.parametrize(
+    ("status", "connected", "reason"),
+    [
+        (STATUS_REGISTERED, True, None),
+        (STATUS_LOST_CONNECTIVITY, False, "connectivity_lost"),
+        (STATUS_NEEDS_REREGISTRATION, False, "platform_id_changed"),
+    ],
+)
+def test_xtm_one_reads_who_connected_the_organization_and_why_it_is_not_connected(
+    monkeypatch, status, connected, reason
+):
+    monkeypatch.setattr(settings, "platform_mode", "xtm_one")
+
+    view = registration.view_of(_row(status))
+
+    assert (view.connected, view.not_connected_reason) == (connected, reason)
+    assert (view.connected_by_id, view.connected_by_name, view.hub_organization_name) == (
+        _WHO,
+        "Ada Admin",
+        "Acme Corp",
+    )
+
+
+def test_xtm_one_reports_an_unregistered_platform_as_not_connected(monkeypatch):
+    monkeypatch.setattr(settings, "platform_mode", "xtm_one")
+    view = registration.view_of(None)
+    assert (view.status, view.connected, view.not_connected_reason, view.hub_organization_name) == (
+        "unregistered",
+        False,
+        None,
+        None,
+    )
+
+
+@pytest.mark.parametrize("status", [STATUS_REGISTERED, STATUS_NEEDS_REREGISTRATION])
+def test_copilot_mode_never_reads_the_new_columns(monkeypatch, status):
+    monkeypatch.setattr(settings, "platform_mode", "copilot")
+
+    for view in (registration.view_of(_row(status)), registration.view_of(None)):
+        assert (
+            view.connected,
+            view.not_connected_reason,
+            view.connected_by_id,
+            view.connected_by_name,
+            view.hub_organization_name,
+        ) == (None, None, None, None, None)
+
+
+def test_the_member_wide_status_never_carries_who_connected_or_the_organization():
+    assert set(XtmHubRegistrationStatusResponse.model_fields) == {"status", "hub_url", "default_hub_url"}

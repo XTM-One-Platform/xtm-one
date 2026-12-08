@@ -3,7 +3,10 @@
 """XTM One's registration with the XTM Hub (Settings > Platform, home dashboard).
 
 - ``GET /registration`` (admin): the registration and what the Hub's register
-  page needs (``register_params``), never the token.
+  page needs (``register_params``), never the token. In XTM One mode it also
+  says whether the platform is connected (and why not), who connected it and
+  the Hub organization it is linked to; those are admin-only, the member-wide
+  status below never carries them, and in Copilot mode they are null.
 - ``GET /registration/status`` (any user): the coarse status the home
   dashboard pill and the product switcher show, with the default Hub URL.
 - ``POST /registration`` (admin): store the platform token the Hub's page
@@ -62,6 +65,12 @@ class XtmHubRegistrationResponse(BaseModel):
     registered_at: datetime | None
     last_check_at: datetime | None
     last_check_result: str | None
+    # XTM One mode only (null in Copilot mode), admin-only.
+    connected: bool | None = None
+    not_connected_reason: str | None = None
+    connected_by_name: str | None = None
+    connected_by_id: uuid.UUID | None = None
+    hub_organization_name: str | None = None
     register_params: RegisterParams
 
 
@@ -108,6 +117,11 @@ async def _response(db: AsyncSession) -> XtmHubRegistrationResponse:
         registered_at=view.registered_at,
         last_check_at=view.last_check_at,
         last_check_result=view.last_check_result,
+        connected=view.connected,
+        not_connected_reason=view.not_connected_reason,
+        connected_by_name=view.connected_by_name,
+        connected_by_id=view.connected_by_id,
+        hub_organization_name=view.hub_organization_name,
         register_params=RegisterParams(
             platform_id=str(await registration_service.current_platform_id(db)),
             platform_version=registration_service.registration_platform_version(),
@@ -140,7 +154,7 @@ async def register_platform(
     db: AsyncSession = Depends(get_db),
 ) -> XtmHubRegistrationResponse:
     try:
-        await registration_service.register(db, hub_url=body.hub_url, token=body.token)
+        await registration_service.register(db, hub_url=body.hub_url, token=body.token, connected_by=admin)
     except registration_service.RegistrationRefusedError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     await log_audit(
@@ -155,6 +169,9 @@ async def register_platform(
     )
     # Commit before answering: the get_db teardown only commits after the
     # response is sent, and the page re-reads the registration right away.
+    await db.commit()
+    # One refresh, so the Hub organization's name is stored at once.
+    await registration_service.refresh_after_registration(db)
     await db.commit()
     return await _response(db)
 
@@ -188,6 +205,8 @@ async def auto_register_platform(
         details={"hub_url": registration.hub_url, "automatic": True},
         request=request,
     )
+    await db.commit()
+    await registration_service.refresh_after_registration(db)
     await db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
