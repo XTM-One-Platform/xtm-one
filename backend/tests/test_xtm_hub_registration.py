@@ -8,8 +8,12 @@ The database half is ``test_xtm_hub_registration_postgres.py``.
 
 from __future__ import annotations
 
+import asyncio
+import time
 import uuid
+from types import SimpleNamespace
 
+import httpx
 import pytest
 from pydantic import ValidationError
 
@@ -227,3 +231,345 @@ async def test_an_automatic_registration_declares_the_licence_type_as_is(
         lambda _ps: SimpleNamespace(license_type=license_type, license_validated=validated),
     )
     assert await registration.auto_register_contract(object()) == expected
+
+
+# ---------------------------------------------------------------------------
+# XTM_HUB_API_URL: the address the backend reaches the Hub on, and the
+# reachability probe (HEAD /health) the status serves.
+# ---------------------------------------------------------------------------
+
+_PUBLIC = "https://hub.example.com"
+# A distinctive host, so a leak of the override anywhere is a plain substring match.
+_OVERRIDE = "https://override-marker.internal.example.com"
+_REFUSED_OVERRIDES = ["http://override-marker.internal.example.com", "https://user:pw@override-marker.example.com"]
+
+
+@pytest.fixture(autouse=True)
+def _fresh_reachability():
+    registration._reachability.clear()
+    yield
+    registration._reachability.clear()
+
+
+def _app_logs(caplog) -> str:
+    """What the application logged: httpx's own request line is demoted to WARNING by ``core/logging.py``."""
+    return "\n".join(
+        record.getMessage() for record in caplog.records if record.name.split(".")[0] not in ("httpx", "httpcore")
+    )
+
+
+class _Probe:
+    """Routes the provider's egress client to a ``MockTransport`` and records what was sent."""
+
+    def __init__(self, monkeypatch, handler):
+        self.requests: list[httpx.Request] = []
+        self.client_kwargs: list[dict] = []
+        real_client = hub.egress_client
+
+        async def respond(request: httpx.Request) -> httpx.Response:
+            self.requests.append(request)
+            result = handler(request)
+            if asyncio.iscoroutine(result):
+                result = await result
+            return result
+
+        def factory(**kwargs):
+            self.client_kwargs.append(dict(kwargs))
+            return real_client(transport=httpx.MockTransport(respond), **kwargs)
+
+        monkeypatch.setattr(hub, "egress_client", factory)
+
+
+def _up(_request):
+    return httpx.Response(200)
+
+
+@pytest.mark.parametrize(
+    ("override", "hub_url", "expected"),
+    [
+        ("", _PUBLIC + "/", _PUBLIC),
+        ("   ", _PUBLIC, _PUBLIC),
+        ("", None, "https://hub.filigran.io"),
+        (_OVERRIDE + "/", _PUBLIC, _OVERRIDE),
+        ("http://localhost:4002", _PUBLIC, "http://localhost:4002"),
+        (_REFUSED_OVERRIDES[0], _PUBLIC, ""),
+        (_REFUSED_OVERRIDES[1], _PUBLIC, ""),
+        ("override-marker.internal.example.com", _PUBLIC, ""),
+    ],
+    ids=["unset", "blank", "unset-default-hub", "override", "override-on-this-machine", "plain-http", "credentials", "no-scheme"],
+)
+def test_the_server_url_is_the_override_else_the_hub_url_and_always_passes_the_guard(
+    monkeypatch, override, hub_url, expected
+):
+    monkeypatch.setattr(settings, "xtm_hub_api_url", override)
+    assert hub.xtm_hub_server_url(hub_url) == expected
+
+
+@pytest.mark.asyncio
+async def test_the_check_goes_to_the_override_and_the_registration_keeps_the_public_url(monkeypatch):
+    monkeypatch.setattr(settings, "xtm_hub_api_url", _OVERRIDE)
+    fake = _Hub(data={"refreshPlatformRegistrationConnectivityStatus": {"status": "active"}})
+    monkeypatch.setattr(hub, "xtm_hub_graphql", fake)
+
+    assert await registration.check_registration(_PUBLIC, _PLATFORM, _TOKEN, "CE") == "active"
+
+    assert [call[0] for call in fake.calls] == [_OVERRIDE]
+
+
+@pytest.mark.parametrize("override", _REFUSED_OVERRIDES)
+@pytest.mark.asyncio
+async def test_an_override_the_guard_refuses_is_never_called_and_does_not_fall_back(monkeypatch, caplog, override):
+    monkeypatch.setattr(settings, "xtm_hub_api_url", override)
+    fake = _Hub(data={"refreshPlatformRegistrationConnectivityStatus": {"status": "active"}})
+    monkeypatch.setattr(hub, "xtm_hub_graphql", fake)
+    probe = _Probe(monkeypatch, _up)
+
+    with caplog.at_level("DEBUG"):
+        assert await registration.check_registration(_PUBLIC, _PLATFORM, _TOKEN, "CE") == "refused"
+        assert await registration.hub_reachable(_PUBLIC) is False
+
+    assert fake.calls == []
+    assert probe.requests == []
+    assert "override-marker" not in _app_logs(caplog)
+
+
+@pytest.mark.asyncio
+async def test_the_probe_sends_a_head_on_health_without_redirects_proxy_or_credentials(monkeypatch):
+    probe = _Probe(monkeypatch, _up)
+
+    assert await hub.xtm_hub_is_reachable(_PUBLIC) is True
+
+    (request,) = probe.requests
+    assert (request.method, str(request.url)) == ("HEAD", f"{_PUBLIC}/health")
+    assert "authorization" not in request.headers and "xtm-hub-platform-token" not in request.headers
+    assert probe.client_kwargs == [{"timeout": 3, "trust_env": False, "follow_redirects": False}]
+
+
+@pytest.mark.parametrize(
+    ("handler", "expected"),
+    [
+        (lambda request: httpx.Response(200), True),
+        (lambda request: httpx.Response(204), True),
+        (lambda request: httpx.Response(503), False),
+        (lambda request: httpx.Response(404), False),
+        (lambda request: httpx.Response(302, headers={"location": "https://elsewhere.example.com/health"}), False),
+    ],
+    ids=["ok", "no-content", "unavailable", "not-found", "redirect-not-followed"],
+)
+@pytest.mark.asyncio
+async def test_a_hub_answering_2xx_is_reachable(monkeypatch, handler, expected):
+    probe = _Probe(monkeypatch, handler)
+    assert await hub.xtm_hub_is_reachable(_PUBLIC) is expected
+    assert len(probe.requests) == 1
+
+
+@pytest.mark.asyncio
+async def test_an_unreachable_hub_is_reported_unreachable(monkeypatch, caplog):
+    def refuse(request):
+        raise httpx.ConnectError("connection refused", request=request)
+
+    _Probe(monkeypatch, refuse)
+    with caplog.at_level("DEBUG"):
+        assert await hub.xtm_hub_is_reachable(_OVERRIDE) is False
+    assert "override-marker" not in _app_logs(caplog)
+
+
+@pytest.mark.asyncio
+async def test_a_hub_too_slow_is_unreachable_within_the_short_timeout(monkeypatch):
+    monkeypatch.setattr(hub, "_HEALTH_TIMEOUT_SECONDS", 0.05)
+
+    async def slow(request):
+        await asyncio.sleep(5)
+        return httpx.Response(200)
+
+    _Probe(monkeypatch, slow)
+    started = time.monotonic()
+    assert await hub.xtm_hub_is_reachable(_PUBLIC) is False
+    assert time.monotonic() - started < 1
+
+
+@pytest.mark.asyncio
+async def test_the_probe_goes_to_the_override_when_set_and_to_the_hub_url_otherwise(monkeypatch):
+    probe = _Probe(monkeypatch, _up)
+
+    monkeypatch.setattr(settings, "xtm_hub_api_url", "")
+    assert await registration.hub_reachable(_PUBLIC) is True
+    monkeypatch.setattr(settings, "xtm_hub_api_url", _OVERRIDE)
+    assert await registration.hub_reachable(_PUBLIC) is True
+
+    assert [str(request.url) for request in probe.requests] == [f"{_PUBLIC}/health", f"{_OVERRIDE}/health"]
+
+
+@pytest.mark.parametrize("mode", ["copilot", "dev"])
+@pytest.mark.asyncio
+async def test_in_copilot_mode_no_health_check_is_ever_sent(monkeypatch, mode):
+    monkeypatch.setattr(settings, "platform_mode", mode)
+    probe = _Probe(monkeypatch, _up)
+
+    assert await registration.hub_reachable(_PUBLIC) is None
+    assert await registration.hub_reachable(None) is None
+
+    assert probe.requests == []
+
+
+@pytest.mark.asyncio
+async def test_an_answer_is_reused_briefly_then_asked_again(monkeypatch):
+    monkeypatch.setattr(settings, "platform_mode", "xtm_one")
+    probe = _Probe(monkeypatch, _up)
+
+    assert await registration.hub_reachable(_PUBLIC) is True
+    assert await registration.hub_reachable(_PUBLIC) is True
+    assert len(probe.requests) == 1
+
+    monkeypatch.setattr(registration, "REACHABILITY_TTL_SECONDS", 0)
+    assert await registration.hub_reachable(_PUBLIC) is True
+    assert len(probe.requests) == 2
+
+
+@pytest.mark.parametrize(
+    ("handler", "expected"),
+    [(_up, True), (lambda request: httpx.Response(503), False)],
+    ids=["up", "down"],
+)
+@pytest.mark.asyncio
+async def test_the_status_response_says_whether_the_hub_is_reachable_and_never_the_override(
+    monkeypatch, caplog, handler, expected
+):
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+
+    from app.api import deps
+    from app.api.v1 import xtm_hub_registration as routes
+    from app.core.database import get_db
+
+    monkeypatch.setattr(settings, "platform_mode", "xtm_one")
+    monkeypatch.setattr(settings, "xtm_hub_api_url", _OVERRIDE)
+    _Probe(monkeypatch, handler)
+
+    async def no_registration(_db):
+        return None
+
+    monkeypatch.setattr(registration, "load_registration", no_registration)
+    application = FastAPI()
+    application.include_router(routes.router, prefix="/api/v1/xtm-hub")
+    application.dependency_overrides[deps.get_current_user] = lambda: object()
+    application.dependency_overrides[get_db] = lambda: object()
+
+    with caplog.at_level("DEBUG"):
+        async with AsyncClient(transport=ASGITransport(app=application), base_url="http://test") as client:
+            response = await client.get("/api/v1/xtm-hub/registration/status")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "status": "unregistered",
+        "hub_url": None,
+        "default_hub_url": hub.xtm_hub_default_url(),
+        "hub_reachable": expected,
+    }
+    assert "override-marker" not in response.text
+    assert "override-marker" not in _app_logs(caplog)
+
+
+@pytest.mark.asyncio
+async def test_the_status_serves_no_reachability_in_copilot_mode(monkeypatch):
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+
+    from app.api import deps
+    from app.api.v1 import xtm_hub_registration as routes
+    from app.core.database import get_db
+
+    monkeypatch.setattr(settings, "platform_mode", "copilot")
+    probe = _Probe(monkeypatch, _up)
+
+    async def no_registration(_db):
+        return None
+
+    monkeypatch.setattr(registration, "load_registration", no_registration)
+    application = FastAPI()
+    application.include_router(routes.router, prefix="/api/v1/xtm-hub")
+    application.dependency_overrides[deps.get_current_user] = lambda: object()
+    application.dependency_overrides[get_db] = lambda: object()
+
+    async with AsyncClient(transport=ASGITransport(app=application), base_url="http://test") as client:
+        response = await client.get("/api/v1/xtm-hub/registration/status")
+
+    assert response.json()["hub_reachable"] is None
+    assert probe.requests == []
+
+
+class _AutoHub:
+    def __init__(self):
+        self.calls: list[tuple[str, dict]] = []
+
+    async def __call__(self, base_url, query, variables, action, **credentials):
+        self.calls.append((base_url, credentials))
+        return {"autoRegisterPlatform": {"success": True}}, None
+
+
+def _auto_register_without_database(monkeypatch, fake):
+    stored = {}
+
+    async def platform_id(_db):
+        return _PLATFORM
+
+    async def users(_db):
+        return 0
+
+    async def contract(_db):
+        return "trial"
+
+    async def store(_db, *, hub_url, platform_id, token):
+        stored["hub_url"] = hub_url
+        return SimpleNamespace(hub_url=hub_url)
+
+    monkeypatch.setattr(registration, "current_platform_id", platform_id)
+    monkeypatch.setattr(registration, "existing_users_count", users)
+    monkeypatch.setattr(registration, "auto_register_contract", contract)
+    monkeypatch.setattr(registration, "_store_registration", store)
+    monkeypatch.setattr(hub, "xtm_hub_graphql", fake)
+    monkeypatch.setattr(settings, "xtm_hub_default_url", _PUBLIC)
+    return stored
+
+
+@pytest.mark.asyncio
+async def test_an_automatic_registration_calls_the_override_and_stores_the_public_url(monkeypatch):
+    monkeypatch.setattr(settings, "xtm_hub_api_url", _OVERRIDE)
+    fake = _AutoHub()
+    stored = _auto_register_without_database(monkeypatch, fake)
+
+    await registration.auto_register(object(), token=_TOKEN)
+
+    assert [call[0] for call in fake.calls] == [_OVERRIDE]
+    assert stored == {"hub_url": _PUBLIC}
+
+
+@pytest.mark.parametrize("override", _REFUSED_OVERRIDES)
+@pytest.mark.asyncio
+async def test_an_automatic_registration_never_calls_an_override_the_guard_refuses(monkeypatch, override):
+    monkeypatch.setattr(settings, "xtm_hub_api_url", override)
+    fake = _AutoHub()
+    stored = _auto_register_without_database(monkeypatch, fake)
+
+    with pytest.raises(registration.RegistrationRefusedError) as refused:
+        await registration.auto_register(object(), token=_TOKEN)
+
+    assert fake.calls == [] and stored == {}
+    assert "override-marker" not in str(refused.value)
+
+
+@pytest.mark.asyncio
+async def test_the_token_is_verified_on_the_override_and_bound_to_the_public_url(monkeypatch):
+    monkeypatch.setattr(settings, "xtm_hub_api_url", _OVERRIDE)
+    fake = _Hub(data={"refreshPlatformRegistrationConnectivityStatus": {"status": "active"}})
+    stored = _auto_register_without_database(monkeypatch, fake)
+
+    async def contract(_db):
+        return "CE"
+
+    monkeypatch.setattr(registration, "registration_contract", contract)
+
+    await registration.register(object(), hub_url=_PUBLIC, token=_TOKEN)
+
+    assert [call[0] for call in fake.calls] == [_OVERRIDE]
+    assert stored == {"hub_url": _PUBLIC}

@@ -38,6 +38,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import time
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -129,6 +130,34 @@ def registration_hub_url(raw: object) -> str:
     return hub.xtm_hub_token_url(raw)
 
 
+#: How long a reachability answer is reused: the status is read by every member
+#: on every page, and a Hub that is down must not hold each read for the timeout.
+REACHABILITY_TTL_SECONDS = 30
+_reachability: dict[str, tuple[float, bool]] = {}
+
+
+async def hub_reachable(hub_url: str | None) -> bool | None:
+    """Whether the backend reaches the Hub (``HEAD /health``); ``None`` in Copilot mode, where nothing is sent.
+
+    Probes ``hub.xtm_hub_server_url(hub_url)`` (the default Hub when *hub_url*
+    is ``None``): an address the guard refuses is not called and reads
+    unreachable. The answer is kept for ``REACHABILITY_TTL_SECONDS`` per address;
+    the address itself is never served.
+    """
+    if not settings.is_xtm_one:
+        return None
+    server_url = hub.xtm_hub_server_url(hub_url)
+    if not server_url:
+        return False
+    now = time.monotonic()
+    cached = _reachability.get(server_url)
+    if cached is not None and now - cached[0] < REACHABILITY_TTL_SECONDS:
+        return cached[1]
+    reachable = await hub.xtm_hub_is_reachable(server_url)
+    _reachability[server_url] = (time.monotonic(), reachable)
+    return reachable
+
+
 async def registration_contract(db: AsyncSession) -> Contract:
     """The contract this platform declares to the Hub: ``EE`` in Enterprise Edition, else ``CE``.
 
@@ -146,10 +175,15 @@ async def check_registration(
     """What the Hub says about this platform's registration under *token*.
 
     *contract* is declared with it: the Hub records a move between ``CE`` and
-    ``EE`` and keeps the contract of a trial as it is.
+    ``EE`` and keeps the contract of a trial as it is. The call goes to
+    ``hub.xtm_hub_server_url(hub_url)`` (``XTM_HUB_API_URL`` when set); an
+    address the guard refuses is not called and reads ``refused``.
     """
+    server_url = hub.xtm_hub_server_url(hub_url)
+    if not server_url:
+        return "refused"
     data, err = await hub.xtm_hub_graphql(
-        hub_url,
+        server_url,
         REFRESH_MUTATION,
         {
             "input": {
@@ -261,6 +295,11 @@ async def auto_register(db: AsyncSession, *, token: str) -> XtmHubRegistration:
         raise RegistrationRefusedError(
             "XTM_HUB_DEFAULT_URL must be an https URL (http only for an XTM Hub on this machine)."
         )
+    server_url = hub.xtm_hub_server_url(bound_url)
+    if not server_url:
+        raise RegistrationRefusedError(
+            "XTM_HUB_API_URL must be an https URL (http only for an XTM Hub on this machine)."
+        )
     platform_id = await current_platform_id(db)
     variables = {
         "input": {
@@ -275,7 +314,7 @@ async def auto_register(db: AsyncSession, *, token: str) -> XtmHubRegistration:
         }
     }
     data, err = await hub.xtm_hub_graphql(
-        bound_url,
+        server_url,
         AUTO_REGISTER_MUTATION,
         variables,
         "register the platform automatically",

@@ -667,6 +667,7 @@ A value typed in Settings > Access and security is validated like the variable i
 | Variable | Required | Default | Description |
 |---|---|---|---|
 | `XTM_HUB_DEFAULT_URL` | No | `https://hub.filigran.io` | The XTM Hub this platform registers with by default, like OpenCTI's `XTM__XTMHUB_URL` and OpenAEV's `OPENAEV_XTM_HUB_URL`. It is the XTM Hub URL proposed in [Settings > Parameters](../administration/settings.md#xtm-hub-registration), the one automatic registration uses, the XTM Hub the product switcher and the home dashboard link to, and the address of an XTM Hub integration that names none. An absolute http(s) URL without credentials, query or fragment; anything else refuses to start. A registration token is only sent to it over `https`, or to an XTM Hub on this machine. |
+| `XTM_HUB_API_URL` | No | empty (the XTM Hub URL) | The address XTM One's backend reaches the XTM Hub on, when it differs from the XTM Hub URL (an internal address), like `OPENCTI_API_URL` for OpenCTI. It replaces the XTM Hub URL for the calls XTM One makes itself: the reachability check (`HEAD /health`), the registration check and the verification of the platform token, including the automatic registration. The registration keeps the XTM Hub URL it was made with, which stays the address people and the product switcher use. It must be an `https` URL, or an XTM Hub on this machine, like the XTM Hub URL: any other value is not called (the XTM Hub then reads as unreachable) and does not fall back to the XTM Hub URL. Never shown in the interface or returned by the API. |
 
 An XTM One instance deployed in an XTM Platform trial is registered with the
 XTM Hub automatically: once it is up, the deployer calls
@@ -679,6 +680,8 @@ answers `204` once the XTM Hub accepted the registration, `400` when the token i
 not an XTM Hub platform token, and `502` when the XTM Hub refused it or could not
 be reached; nothing is stored then. The registration is then checked every hour
 like one made from Settings.
+
+In XTM One mode, `GET /api/v1/xtm-hub/registration/status` also says whether the backend reaches the XTM Hub (`hub_reachable`: a `HEAD /health` with a 3 second timeout, answered `2xx`; the answer is reused for 30 seconds). It is `null` in Copilot mode, where XTM One sends nothing to check it.
 
 ## XTM Hub sign-in gate
 

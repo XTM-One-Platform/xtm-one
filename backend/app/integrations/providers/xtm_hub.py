@@ -95,6 +95,9 @@ _GRAPHQL_PATH = "/graphql-api"
 _RESOURCE_PAGE_PATH = "/cybersecurity-solutions"
 
 _TIMEOUT_SECONDS = 20
+#: The reachability probe is a hint for a page: short, with a total deadline.
+_HEALTH_PATH = "/health"
+_HEALTH_TIMEOUT_SECONDS = 3
 #: A page of 50 resources with their descriptions stays well under this.
 _MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 _MAX_LIMIT = 50
@@ -484,6 +487,48 @@ def xtm_hub_token_url(raw: object) -> str:
     if parts.scheme == "https" or (parts.hostname or "").lower() in _LOOPBACK_HOSTS:
         return base
     return ""
+
+
+def xtm_hub_server_url(hub_url: object) -> str:
+    """The address the backend calls the Hub on, ``""`` when refused (nothing is called then).
+
+    ``XTM_HUB_API_URL`` when set, else *hub_url* (empty: the default Hub), through
+    ``xtm_hub_token_url``: the override is held to the guard of the Hub URL and a
+    refused one does not fall back to the Hub URL. The value is never logged,
+    stored or served.
+    """
+    override = (settings.xtm_hub_api_url or "").strip()
+    if not override:
+        return xtm_hub_token_url(hub_url)
+    bound = xtm_hub_token_url(override)
+    if not bound:
+        logger.warning("XTM_HUB_API_URL is not an https URL (http only for an XTM Hub on this machine): not used.")
+    return bound
+
+
+async def xtm_hub_is_reachable(base_url: str) -> bool:
+    """Whether the Hub at *base_url* answers ``HEAD /health`` with a 2xx in a short time.
+
+    No redirect is followed and no proxy setting is read; a timeout or any
+    network error reads as unreachable. Only the kind of failure is logged,
+    never the address.
+    """
+    try:
+        async with (
+            asyncio.timeout(_HEALTH_TIMEOUT_SECONDS),
+            egress_client(timeout=_HEALTH_TIMEOUT_SECONDS, trust_env=False, follow_redirects=False) as client,
+        ):
+            resp = await client.head(f"{base_url}{_HEALTH_PATH}", headers={"User-Agent": PLATFORM_USER_AGENT})
+    except TimeoutError:
+        _log_failure("check reachability", "timeout")
+        return False
+    except (httpx.HTTPError, httpx.InvalidURL, ValueError) as exc:
+        _log_failure("check reachability", f"network error: {type(exc).__name__}")
+        return False
+    if not 200 <= resp.status_code < 300:
+        _log_failure("check reachability", f"HTTP {resp.status_code}")
+        return False
+    return True
 
 
 def api_token_of(token_part: str) -> tuple[str | None, str | None]:

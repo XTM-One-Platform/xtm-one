@@ -352,7 +352,16 @@ async def _client(user) -> AsyncIterator[AsyncClient]:
 
 
 @pytest.mark.asyncio
-async def test_only_admins_read_or_change_the_registration_and_anyone_reads_the_status():
+async def test_only_admins_read_or_change_the_registration_and_anyone_reads_the_status(monkeypatch):
+    # The status also says whether the Hub is reachable: a Hub that answers, not the real one.
+    async def reachable(_base_url):
+        return True
+
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "platform_mode", "xtm_one")
+    monkeypatch.setattr(hub, "xtm_hub_is_reachable", reachable)
+    registration._reachability.clear()
     async with _database() as _sessions:
         member = SimpleNamespace(id=uuid.uuid4(), is_admin=False, role="user", email="member@acme.one.test")
         async with _client(member) as client:
@@ -363,7 +372,12 @@ async def test_only_admins_read_or_change_the_registration_and_anyone_reads_the_
             status = await client.get("/api/v1/xtm-hub/registration/status")
         assert (status.status_code, status.json()) == (
             200,
-            {"status": "unregistered", "hub_url": None, "default_hub_url": hub.xtm_hub_default_url()},
+            {
+                "status": "unregistered",
+                "hub_url": None,
+                "default_hub_url": hub.xtm_hub_default_url(),
+                "hub_reachable": True,
+            },
         )
 
 

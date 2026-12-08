@@ -54,6 +54,8 @@ XTM One checks the registration with the XTM Hub every hour, and `Check now` ask
 - `Connectivity lost`: the XTM Hub did not confirm it, or could not be reached. The registration is kept and checked again every hour.
 - `Register again`: the platform's instance ID changed since the registration (`PLATFORM_ID` set later, a restored or copied database). Nothing is sent to the XTM Hub while the instance ID differs. If the instance ID is restored, the next check asks the XTM Hub again.
 
+XTM One also checks that its backend reaches the XTM Hub. When the XTM Hub runs on an address XTM One must reach differently from the one people use (an internal address), set [`XTM_HUB_API_URL`](../deployment/configuration.md#xtm-hub-registration): it is used by XTM One only and is never shown here.
+
 When the XTM Hub no longer knows the registration (it was removed on the XTM Hub), XTM One forgets it and records it in the audit log. `Unregister` removes the registration on the XTM Hub, from an XTM Hub window, and then here; `Forget locally` only removes it here, for an XTM Hub that cannot be reached. The home dashboard shows the registration next to OpenCTI, OpenAEV and OpenCRQ.
 
 An XTM One deployed in an XTM Platform trial is registered automatically by its deployer, like the trial's OpenCTI and OpenAEV (see [XTM Hub registration](../deployment/configuration.md#xtm-hub-registration)). With a trial licence, like OpenCTI, the registration cannot be removed from here: `Unregister` and `Forget locally` are not offered, and the XTM Hub URL is the default one, shown read-only.

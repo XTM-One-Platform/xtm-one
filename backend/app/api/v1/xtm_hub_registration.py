@@ -5,7 +5,8 @@
 - ``GET /registration`` (admin): the registration and what the Hub's register
   page needs (``register_params``), never the token.
 - ``GET /registration/status`` (any user): the coarse status the home
-  dashboard pill and the product switcher show, with the default Hub URL.
+  dashboard pill and the product switcher show, with the default Hub URL and
+  whether the backend reaches the Hub (``hub_reachable``, XTM One mode only).
 - ``POST /registration`` (admin): store the platform token the Hub's page
   posted back, once the Hub confirms it.
 - ``PUT /registration/auto`` (admin): register with ``XTM_HUB_DEFAULT_URL``
@@ -69,6 +70,9 @@ class XtmHubRegistrationStatusResponse(BaseModel):
     status: RegistrationStatus
     hub_url: str | None
     default_hub_url: str = Field(default_factory=xtm_hub_default_url)
+    # Whether the backend reaches the Hub (``HEAD /health``); ``None`` in Copilot
+    # mode, where nothing is sent. The address probed is never served.
+    hub_reachable: bool | None = None
 
 
 class RegisterRequest(BaseModel):
@@ -129,7 +133,11 @@ async def get_registration_status(
     db: AsyncSession = Depends(get_db),
 ) -> XtmHubRegistrationStatusResponse:
     view = registration_service.view_of(await registration_service.load_registration(db))
-    return XtmHubRegistrationStatusResponse(status=view.status, hub_url=view.hub_url)
+    return XtmHubRegistrationStatusResponse(
+        status=view.status,
+        hub_url=view.hub_url,
+        hub_reachable=await registration_service.hub_reachable(view.hub_url),
+    )
 
 
 @router.post("/registration", response_model=XtmHubRegistrationResponse)
