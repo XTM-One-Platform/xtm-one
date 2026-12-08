@@ -48,8 +48,6 @@ logger = logging.getLogger(__name__)
 GATED_STATES: tuple[str, ...] = ("new", "confirmed", "to_validate", "watchlist", "discarded")
 #: The ``reason_code`` of a signal a person dismissed (#1505): the gate leaves it alone until it is restored.
 DISMISSED_CODE = "dismissed_by_user"
-#: #4205: the ``reason_code`` of a GitHub signal whose fork or archived repository the sync left out.
-REPOSITORY_NOT_IMPORTED_CODE = "repository_not_imported"
 #: The states a new sighting of a known signal decides again (#1505 unmatched, #2581 watchlist).
 RE_DECIDED_ON_SIGHTING: tuple[str, ...] = ("to_validate", "watchlist")
 #: What a person may do to signals from the Signals page (#1505).
@@ -410,46 +408,6 @@ async def supporting_assets(
         "truncated": truncated,
         "assets": rows[offset : offset + limit],
     }
-
-
-async def repositories_left_out(db: AsyncSession) -> tuple[str, ...]:
-    """#4205: the repository kinds (``fork``, ``archived``) every enabled GitHub assets sync leaves out.
-
-    A kind one sync includes (``include_forks`` / ``include_archived`` on) is not left out: its
-    repositories may be imported, so their signals resolve or wait as any other. With no enabled
-    GitHub assets sync, the sync defaults hold (both left out).
-    """
-    from app.models.organization_context import OrganizationContextSync
-    from app.services.organization_context_code import left_out_kinds
-
-    sync = OrganizationContextSync
-    filters = (
-        await db.execute(
-            select(sync.filters).where(sync.section == "assets", sync.source == "github", sync.enabled.is_(True))
-        )
-    ).scalars()
-    kinds = set(left_out_kinds({}))
-    for each in filters:
-        kinds &= set(left_out_kinds(dict(each or {})))
-    return tuple(sorted(kinds))
-
-
-async def repository_kinds_included(db: AsyncSession) -> tuple[str, ...]:
-    """#4205: the repository kinds some enabled GitHub assets sync imports, of those left out by default."""
-    from app.services.organization_context_code import left_out_kinds
-
-    left_out = set(await repositories_left_out(db))
-    return tuple(sorted(set(left_out_kinds({})) - left_out))
-
-
-async def _with_repository_scope(db: AsyncSession, facts: gate.SignalFacts) -> gate.SignalFacts:
-    """#4205: *facts* with the repository kinds the GitHub sync leaves out, read only for a flagged GitHub signal."""
-    if facts.source_provider != "github" or not any(
-        facts.evidence.get(flag) is True for flag in gate.REPOSITORY_LEFT_OUT
-    ):
-        return facts
-    kinds = await _session_cached(db, ("github_left_out",), lambda: repositories_left_out(db))
-    return replace(facts, repositories_left_out=tuple(kinds))
 
 
 async def default_scenario_reader(db: AsyncSession) -> uuid.UUID | None:
@@ -1144,7 +1102,6 @@ async def evaluate(
     facts = facts_of(row)
     if isinstance(facts, gate.SignalFacts):
         facts = await _with_remote_software(db, row, facts, profile, primary_assets, remote=remote_reads)
-        facts = await _with_repository_scope(db, facts)
     related = await related_signals(db, row)
     # Pure and CPU-bound like the resolve it runs (#3164): decided in a worker thread, never on the web loop.
     decision = await asyncio.to_thread(
@@ -1751,38 +1708,12 @@ async def recheck_source_unmatched(
     The caller (a sync run, which commits its own writes at its end) commits: the OpenCTI reads
     are taken with ``release=False`` (#2781), never a commit here, and each row is decided in
     its own savepoint.
-
-    #4205: for source ``github`` the ``discarded`` / ``repository_not_imported`` signals of a repository
-    kind (fork, archived) that an enabled GitHub assets sync now includes are taken too, so turning
-    "Include forks" (or archived) on decides them again; a kind every sync still leaves out is never
-    read, so the discarded backlog is not decided again on every run.
     """
-    from sqlalchemy import and_, or_
-
-    reason = CtemSignal.decision["reason_code"].as_string()
-    waiting = and_(CtemSignal.state == "to_validate", reason == "subject_unresolved")
-    if source == "github":
-        included = await repository_kinds_included(db)
-        if included:
-            left_out_kind = CtemSignal.decision["reason_params"]["reason"].as_string()
-            waiting = or_(
-                waiting,
-                and_(
-                    CtemSignal.state == "discarded",
-                    reason == REPOSITORY_NOT_IMPORTED_CODE,
-                    left_out_kind.in_(included),
-                ),
-            )
     rows = list(
         (
             await db.execute(
                 select(CtemSignal)
-                .where(
-                    CtemSignal.organization_id == organization_id,
-                    CtemSignal.source_provider == source,
-                    CtemSignal.updated_at < since,
-                    waiting,
-                )
+                .where(*_source_unmatched_filter(organization_id, source, since))
                 .order_by(CtemSignal.updated_at)
                 .limit(max(1, int(batch)))
             )
@@ -1794,27 +1725,57 @@ async def recheck_source_unmatched(
     return await _decide_again(db, rows, now=now, isolate=True, prefetched=True)
 
 
+def _source_unmatched_filter(organization_id: uuid.UUID, source: str, since: datetime) -> tuple[Any, ...]:
+    """The selection of :func:`recheck_source_unmatched`, shared with its count (#4206)."""
+    return (
+        CtemSignal.organization_id == organization_id,
+        CtemSignal.source_provider == source,
+        CtemSignal.state == "to_validate",
+        CtemSignal.updated_at < since,
+        CtemSignal.decision["reason_code"].as_string() == "subject_unresolved",
+    )
+
+
+async def count_source_unmatched(db: AsyncSession, *, organization_id: uuid.UUID, source: str, since: datetime) -> int:
+    """#4206: how many signals :func:`recheck_source_unmatched` still has to decide (same filter)."""
+    total = await db.scalar(
+        select(func.count()).select_from(CtemSignal).where(*_source_unmatched_filter(organization_id, source, since))
+    )
+    return int(total or 0)
+
+
+def _held_filter(organization_id: uuid.UUID, since: datetime) -> tuple[Any, ...]:
+    """The selection of :func:`recheck_held`, shared with its count (#4206)."""
+    # The held reasons are filtered in SQL before the limit: watchlist rows held for
+    # another reason never take the batch from the scope-held ones (#1591 S3 review).
+    return (
+        CtemSignal.organization_id == organization_id,
+        CtemSignal.state == "watchlist",
+        CtemSignal.updated_at < since,
+        CtemSignal.decision["reason_code"].as_string().in_(HELD_BY_SCOPE),
+    )
+
+
 async def _held_for_recheck(
     db: AsyncSession, *, organization_id: uuid.UUID, since: datetime, batch: int
 ) -> list[CtemSignal]:
     """The next batch :func:`recheck_held` decides, oldest first."""
-    # The held reasons are filtered in SQL before the limit: watchlist rows held for
-    # another reason never take the batch from the scope-held ones (#1591 S3 review).
     return list(
         (
             await db.execute(
                 select(CtemSignal)
-                .where(
-                    CtemSignal.organization_id == organization_id,
-                    CtemSignal.state == "watchlist",
-                    CtemSignal.updated_at < since,
-                    CtemSignal.decision["reason_code"].as_string().in_(HELD_BY_SCOPE),
-                )
+                .where(*_held_filter(organization_id, since))
                 .order_by(CtemSignal.updated_at)
                 .limit(max(1, int(batch)))
             )
         ).scalars()
     )
+
+
+async def count_held(db: AsyncSession, *, organization_id: uuid.UUID, since: datetime) -> int:
+    """#4206: how many signals :func:`recheck_held` still has to decide (same filter)."""
+    total = await db.scalar(select(func.count()).select_from(CtemSignal).where(*_held_filter(organization_id, since)))
+    return int(total or 0)
 
 
 async def prefetch_held(
