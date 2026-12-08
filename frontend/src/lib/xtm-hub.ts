@@ -2,8 +2,9 @@
 
 /**
  * The XTM Hub as the home dashboard shows it, next to OpenCTI, OpenAEV and
- * OpenCRQ, and the registration of XTM One with it (Filigran Experience, or
- * Settings > Platform while that page is off: `xtmHubRegistrationPath`).
+ * OpenCRQ, and the registration of XTM One with it (the card is on Settings >
+ * Platform, and also on Filigran Experience while its flag is on; the links to
+ * it follow the flag: `xtmHubRegistrationPath`).
  * Those three products register themselves inbound; XTM One registers itself
  * on the Hub, from a Hub page opened in a tab that posts the platform token
  * back. The pill reads that registration first, then the `xtm_hub`
@@ -55,28 +56,21 @@ export function isTrialLicense(license: { valid?: boolean; license_type?: string
  * pill is not offered. An administrator registers the platform (the
  * registration card); anyone else creates an XTM Hub integration of their own
  * (`/integrations/new`, no registration). With the Filigran Experience flag on
- * (#3596), a trial licence gets no pill: a trial platform is the XTM Hub
- * trial's own, registered by the deployer, so the pill has nothing to connect.
- * That rule is an assumption of #3596, not asked by the ticket (to confirm with
- * its owner): the card itself still offers `Register on the XTM Hub` to an
- * unregistered trial, so the pill is hidden where the card is not.
- * With the flag off nothing changed in XTM One mode: the pill is always offered.
+ * (#3596) the administrator's target is the XTM Hub section of that page, with
+ * the flag off it is Settings > Platform, as before.
  * In Copilot mode an administrator falls back to the personal integration (the
  * registration card does not exist there); that path is unreachable in
  * practice, the command center being XTM One's.
  */
 export function xtmHubConnectPath({
   isAdmin,
-  trialLicense,
   xtmOne,
   filigranExperience,
 }: {
   isAdmin: boolean;
-  trialLicense: boolean;
   xtmOne: boolean;
   filigranExperience: boolean;
 }): string | null {
-  if (filigranExperience && xtmOne && trialLicense) return null;
   const personal = `/integrations/new?provider=${XTM_HUB_PROVIDER}`;
   if (!isAdmin) return personal;
   return xtmHubRegistrationPath({ xtmOne, filigranExperience }) ?? personal;
@@ -98,7 +92,6 @@ export function xtmHubPillConnect({
   present: boolean;
   flagKnown: boolean;
   isAdmin: boolean;
-  trialLicense: boolean;
   xtmOne: boolean;
   filigranExperience: boolean;
 }): { shown: boolean; connectPath: string | null } {

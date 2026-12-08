@@ -37,7 +37,7 @@ Non-admin users usually see fewer tabs. That is expected.
     - `In-App Colors`: the `Accent Color` (buttons, links, highlights) and the `Background Color` (card and panel shades follow it);
     - `Theme Color`: the color of a mobile browser's address bar and of the installed app's splash screen;
     - `Favicon` (the browser tab icon, up to 64 KB) and `Social Preview Image (OG Image)` (shown when the platform's address is shared, up to 512 KB).
-- the XTM Hub registration (XTM One, below). With [Filigran Experience](../deployment/configuration.md#feature-flags) turned on, this card is in the `XTM Hub` section of `Administration` → `Filigran Experience` instead.
+- the XTM Hub registration (XTM One, below). With [Filigran Experience](../deployment/configuration.md#feature-flags) turned on, this card is also in the `XTM Hub` section of `Administration` → `Filigran Experience`.
 - `Instance ID`, with a button to copy it.
 
 When the left menu is collapsed, it shows the product's mark instead of its logo. With a logo of your own, the mark is the favicon you upload next to it: upload one so the collapsed menu carries your brand. Without one, the collapsed menu shows the left end of your logo.

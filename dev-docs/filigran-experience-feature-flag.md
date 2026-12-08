@@ -63,7 +63,6 @@ page, and the flag only decides where the links to it lead.
 | ⌘K `XTM Hub` entry (administrator) | `filigranExperience.xtmHub` (`FiligranExperience.commands.ts`) | `settings.xtmHub` (`Settings.commands.ts`) |
 | Home `Connect XTM Hub` pill, administrator | `/filigran-experience#xtm-hub` | `/settings/platform#xtm-hub` |
 | Home `Connect XTM Hub` pill, anyone else | `/integrations/new?provider=xtm_hub` (a personal integration, not the registration) | same |
-| Home `Connect XTM Hub` pill, trial licence | Not shown | Shown |
 | User docs | `Administration > Filigran Experience` | `Settings > Parameters` |
 
 In Copilot or dev mode no reference exists: `xtmHubRegistrationPath()` answers
@@ -86,7 +85,7 @@ unhealthy states do not read the flag.
 - **XTM Hub card and its links (#3596).** `xtmHubRegistrationPath({ xtmOne,
   filigranExperience })` in `lib/xtm-hub.ts` is the one place that says where
   the card is (`null` in Copilot mode); `xtmHubConnectPath()` builds the home
-  pill's target on top of it (and `null` for a trial licence with the flag on).
+  pill's target on top of it.
   Call sites pass the flag and the mode and never branch on the flag themselves;
   the page's card and the pill (`xtmHubPillConnect()`) read
   `useFeatureFlagResolved`, so the Connect pill waits for `/auth/config`

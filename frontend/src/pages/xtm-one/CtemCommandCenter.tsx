@@ -29,7 +29,7 @@ import { useFormatter } from "@/i18n";
 import {
   CTEM_STAGE_KEYS, CTEM_STAGE_CONFIG, CTEM_PRODUCT_INFO, CTEM_PRIORITY_CONFIG, CTEM_BAND_CONFIG, ICON_MAP, PROVIDER_LOGOS, ctemBestDeepLink, ctemDeepLink, ctemExpectationLabel, type CtemStageKey,
 } from "@/lib/constants";
-import { XTM_HUB_PROVIDER, isTrialLicense, xtmHubPill, xtmHubPillConnect } from "@/lib/xtm-hub";
+import { XTM_HUB_PROVIDER, xtmHubPill, xtmHubPillConnect } from "@/lib/xtm-hub";
 import { productHealth, productPillTone, type ProductHealth } from "@/lib/health-modules";
 import { useHealthOverview } from "@/hooks/api/useHealthApi";
 import type { PlatformRegistration } from "@/hooks/api/usePlatformApi";
@@ -623,7 +623,6 @@ export default function CtemCommandCenter({
     // An unfetchable config leaves the flag unknown, read as off, like Settings > Platform.
     flagKnown: flagResolved || flagError,
     isAdmin,
-    trialLicense: isTrialLicense(xtm),
     xtmOne,
     filigranExperience,
   });
@@ -1108,7 +1107,7 @@ export default function CtemCommandCenter({
           url={hubPill.present ? hubPill.url : undefined}
           // An admin registers the platform (the XTM Hub section of the Filigran
           // Experience page once its flag is on); anyone else can still connect an
-          // XTM Hub integration of their own. No pill to connect for a trial (#3596).
+          // XTM Hub integration of their own (#3596).
           onConnect={hubConnectPath === null ? undefined : () => navigate(hubConnectPath)}
         />
       )}

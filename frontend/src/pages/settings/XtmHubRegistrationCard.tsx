@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Register this platform with the XTM Hub (Filigran Experience, or Settings >
- * Platform while that page's flag is off: `xtmHubRegistrationPath`).
+ * Register this platform with the XTM Hub. The card is on Settings > Platform
+ * whatever the flag says, and also on Filigran Experience while its flag is on;
+ * the links to it follow the flag (`xtmHubRegistrationPath`).
  *
  * The Hub page `/redirect/register-xtmone` (the Hub's own login and
  * organization choice) is opened in a popup - never `noopener`, or it could
