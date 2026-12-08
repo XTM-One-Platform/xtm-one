@@ -21555,6 +21555,8 @@
   "{who}, since {date}": "{who}, since {date}",
   "Nobody, since {date}": "Nobody, since {date}",
   "(after the SLA due date)": "(after the SLA due date)",
+  "after SLA (next check marker)": "after SLA",
+  "Next check {date} (list cell)": "Next check {date}",
   "Next check {date}": "Next check {date}",
   "Next check {date}: {action}": "Next check {date}: {action}",
   "Waits on {who} since {date}": "Waits on {who} since {date}",

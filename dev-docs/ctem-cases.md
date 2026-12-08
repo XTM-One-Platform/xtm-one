@@ -1049,12 +1049,17 @@ then the existing AI assessment and facts grid unchanged.
   `{kind: "time", due_at, action, after_sla}` from its earliest armed loop
   reminder (`ctem-loop-reminder:<case>` and the legacy prefixes,
   `ctem_case_stall.with_next_check`; `action` is the payload's `action`, else
-  `note` or `reason`, capped at 200 characters). The Kanban card, the board,
-  the "Waits on" column and the case page draw "Next check {date}: {action}"
-  with a clock on any open state, in warning tone when `after_sla` (due after
-  `sla_due_at`). The "Waits on" filter offers time next to a person and
-  nobody: it keeps exactly the open cases with an armed reminder, and such a
-  case is never "nobody". A case with no reminder and no gate is unchanged.
+  `note` or `reason`, capped at 200 characters). The Kanban card, the board
+  and the case page draw "Next check {date}: {action}" with a clock on any open
+  state, in warning tone when `after_sla` (due after `sla_due_at`), with an
+  "after SLA" marker outside the truncation so the cue never relies on colour
+  alone. The list's "Waits on" column reads "Next check {day month}" in the
+  column's own style (8 rem cap), the time, step and after-SLA wording in its
+  tooltip. `action` is agent-written data: it stays in the language the agent
+  wrote it in on every locale. The "Waits on" filter offers time next to a
+  person and nobody: it keeps exactly the open cases with an armed reminder, and
+  such a case is never "nobody". A case with no reminder and no gate is
+  unchanged.
 - **Owner routing (#2560)**: `ctem_case_owner.route_case` routes a case to the owner of the asset group holding the
   most affected assets (membership rows, ties by group name), the other group owners recorded as contributors;
   else the owner of a primary asset the case reaches (an inventory link of an affected record or group, or a

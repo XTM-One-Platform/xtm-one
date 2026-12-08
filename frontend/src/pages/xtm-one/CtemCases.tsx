@@ -50,7 +50,7 @@ import { SegmentedFilter } from "@/components/ui/segmented-filter";
 import { caseWaitWho, caseWaitWhoLabel } from "./ctem/case-wait";
 import { caseCatchUp, caseCatchUpCsv, caseCatchUpHint, caseCatchUpLabel, caseCatchUpSort } from "./ctem/case-catch-up";
 import { CatchUpCell } from "./ctem/CatchUpCell";
-import { CaseNextCheckLine, caseNextCheck } from "./ctem/case-next-check";
+import { CaseNextCheckCell, caseNextCheck } from "./ctem/case-next-check";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { useMe, useUserDirectoryByIds } from "@/hooks/api/useAuthApi";
 import { useAuth } from "@/hooks/useAuth";
@@ -361,13 +361,7 @@ export default function CtemCases() {
       cell: (c) => {
         const wait = c.state === "waiting_decision" ? c.waiting_on : null;
         // A case the loop deferred says when it looks again and for what (#4309): its armed loop reminder.
-        if (!wait && caseNextCheck(c)) {
-          return (
-            <span className="block max-w-[14rem]">
-              <CaseNextCheckLine c={c} />
-            </span>
-          );
-        }
+        if (!wait && caseNextCheck(c)) return <CaseNextCheckCell c={c} />;
         // An open case the sweep found waiting on nobody says so (#1736): no gate, no reminder, nothing moved it since.
         if (!wait && isStalledCase(c) && c.stalled_since) {
           return (
