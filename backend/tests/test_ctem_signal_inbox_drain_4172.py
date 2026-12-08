@@ -25,6 +25,12 @@ from app.services import ctem_scope_gate_store as gate_store
 from app.services import ctem_signal_inbox as inbox
 
 
+@pytest.fixture(autouse=True)
+def _one_worker(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These doubles answer every claim with the same rows: one drain worker (#4280 tests the workers)."""
+    monkeypatch.setattr(inbox, "DRAIN_WORKERS", 1)
+
+
 def _rows(count: int, attempts: int = 0) -> list[Any]:
     return [
         SimpleNamespace(
@@ -42,12 +48,13 @@ def _rows(count: int, attempts: int = 0) -> list[Any]:
 
 
 class _Inbox:
-    """The inbox table: a claim adds one attempt to every selected row, a give-back takes it off."""
+    """The inbox table: a claim sets a lease and spends no attempt (#4280); a retry spends one."""
 
     def __init__(self, rows: list[Any]) -> None:
         self.rows = rows
         self.attempts = {row.id: row.attempts for row in rows}
         self.deleted: list[Any] = []
+        self.released: list[Any] = []
 
     def session(self) -> Any:
         table = self
@@ -60,9 +67,6 @@ class _Inbox:
                 return False
 
             async def execute(self, statement: Any) -> Any:
-                if type(statement).__name__.lower() == "update":
-                    for row in table.rows:
-                        table.attempts[row.id] += 1
                 return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: list(table.rows)))
 
             async def commit(self) -> None:
@@ -71,8 +75,10 @@ class _Inbox:
         return _Session()
 
     async def give_back(self, row_ids: list[Any]) -> None:
-        for row_id in row_ids:
-            self.attempts[row_id] = max(0, self.attempts[row_id] - 1)
+        self.released.extend(row_ids)
+
+    async def retry(self, row_id: Any, _error: str) -> None:
+        self.attempts[row_id] += 1
 
     async def delete(self, row_id: Any) -> None:
         self.deleted.append(row_id)
@@ -83,8 +89,11 @@ def _patch(monkeypatch: pytest.MonkeyPatch, table: _Inbox, record: Any) -> None:
 
     monkeypatch.setattr(database, "async_session", table.session)
     monkeypatch.setattr(inbox, "record", record)
+    # #4280: these deliveries name no listener; the recorded_noop pre-filter is not what this test reads.
+    monkeypatch.setattr(inbox, "settles_as_noop", lambda *_a, **_k: False)
     monkeypatch.setattr(inbox, "_delete", table.delete)
     monkeypatch.setattr(inbox, "_give_back", table.give_back)
+    monkeypatch.setattr(inbox, "_retry", table.retry)
 
 
 async def test_a_pass_cancelled_mid_batch_leaves_every_unreached_row_at_its_attempts(
@@ -108,9 +117,10 @@ async def test_a_pass_cancelled_mid_batch_leaves_every_unreached_row_at_its_atte
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
-    # Row 0 was recorded and deleted; rows 1 (the one being recorded) to 4 are back at 2 attempts.
+    # Row 0 was recorded and deleted; rows 1 (the one being recorded) to 4 keep 2 attempts, lease released.
     assert table.deleted == [0]
     assert {row_id: table.attempts[row_id] for row_id in range(1, 5)} == dict.fromkeys(range(1, 5), 2)
+    assert table.released == [1, 2, 3, 4]
 
 
 async def test_a_slow_record_never_runs_the_pass_past_its_budget(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -141,7 +151,7 @@ async def test_a_slow_record_never_runs_the_pass_past_its_budget(monkeypatch: py
     assert took < 0.2 + 0.1
     settled = outcome["recorded"] + outcome["retried"] + outcome["deferred"]
     assert outcome["recorded"] > 0 and outcome["deferred"] > 0 and settled == 50
-    # Only a timed-out recording keeps its claimed attempt; the deferred rows got theirs back.
+    # Only a timed-out recording spends an attempt; the deferred rows only get their lease back.
     left = [table.attempts[row_id] for row_id in range(50) if row_id not in table.deleted]
     assert sum(left) == outcome["retried"]
 
@@ -154,7 +164,14 @@ async def test_no_batch_is_claimed_without_time_to_record_one_delivery(monkeypat
 
     _patch(monkeypatch, table, record)
     counts = await inbox.drain(3, deadline=time.monotonic() + inbox.RECORD_TIMEOUT_SECONDS / 2)
-    assert counts == {"recorded": 0, "retried": 0, "dropped": 0, "coalesced": 0, "deferred": 0}
+    assert counts == {
+        "recorded": 0,
+        "recorded_noop": 0,
+        "retried": 0,
+        "dead_lettered": 0,
+        "coalesced": 0,
+        "deferred": 0,
+    }
     assert table.attempts == dict.fromkeys(range(3), 0)
 
 
@@ -175,7 +192,7 @@ async def test_the_gate_reads_are_built_outside_the_recording_and_kept_across_pa
 
     async def drain(limit: int, *, deadline: float | None = None) -> dict[str, int]:
         drained.append(gate_store._SHARED_READS.get())
-        return dict.fromkeys(("recorded", "retried", "dropped", "coalesced", "deferred"), 0)
+        return dict.fromkeys(("recorded", "retried", "dead_lettered", "coalesced", "deferred"), 0)
 
     monkeypatch.setattr(inbox, "_SHARED_GATE_READS", {})
     monkeypatch.setattr(inbox, "_prepare_task", None)
@@ -207,7 +224,7 @@ async def test_a_build_still_running_at_the_deadline_claims_nothing_and_keeps_ru
 
     async def drain(limit: int, *, deadline: float | None = None) -> dict[str, int]:
         drained.append(limit)
-        return dict.fromkeys(("recorded", "retried", "dropped", "coalesced", "deferred"), 0)
+        return dict.fromkeys(("recorded", "retried", "dead_lettered", "coalesced", "deferred"), 0)
 
     monkeypatch.setattr(inbox, "_SHARED_GATE_READS", {})
     monkeypatch.setattr(inbox, "_prepare_task", None)
@@ -240,7 +257,7 @@ async def test_a_refresh_never_blocks_the_pass_while_the_kept_copy_is_usable(
 
     async def drain(limit: int, *, deadline: float | None = None) -> dict[str, int]:
         drained.append(limit)
-        return dict.fromkeys(("recorded", "retried", "dropped", "coalesced", "deferred"), 0)
+        return dict.fromkeys(("recorded", "retried", "dead_lettered", "coalesced", "deferred"), 0)
 
     # Kept copy past the refresh margin but still inside READ_CACHE_SECONDS.
     aged = time.monotonic() - (gate_store.READ_CACHE_SECONDS - inbox.PREPARE_MARGIN_SECONDS / 2)
@@ -292,7 +309,7 @@ async def test_the_signal_inbox_pass_is_tracked_with_its_counts(monkeypatch: pyt
         return result
 
     async def drain_within(**_k: Any) -> dict[str, int]:
-        return {"recorded": 300, "retried": 1, "dropped": 0, "coalesced": 4, "deferred": 0}
+        return {"recorded": 300, "recorded_noop": 0, "retried": 1, "dead_lettered": 0, "coalesced": 4, "deferred": 0}
 
     monkeypatch.setattr(ctem_pass_runs, "track", track)
     monkeypatch.setattr(inbox, "drain_within", drain_within)

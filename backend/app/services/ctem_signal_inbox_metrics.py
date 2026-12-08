@@ -78,7 +78,7 @@ OLDEST_AGE_GAUGE = Gauge(
     "Age of the oldest delivery waiting in the signal inbox (#4281)",
 )
 #: The drain's outcomes counted as settled (a retry or a deferral leaves the row waiting).
-SETTLED_OUTCOMES: tuple[str, ...] = ("recorded", "coalesced", "dropped", "dead_lettered")
+SETTLED_OUTCOMES: tuple[str, ...] = ("recorded", "recorded_noop", "coalesced", "dropped", "dead_lettered")
 
 
 def source_key(provider: str, integration_id: str, event_key: str) -> str:

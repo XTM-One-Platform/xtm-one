@@ -72,7 +72,10 @@ export function sourceLabel(t: Translate, source: string): string {
   if (source.startsWith(AGENT_SOURCE_PREFIX)) return source.slice(AGENT_SOURCE_PREFIX.length).trim() || t(SOURCE_KIND_LABELS.agent);
   if (PRODUCT_SOURCE_NAMES[source]) return PRODUCT_SOURCE_NAMES[source];
   const label = SOURCE_LABELS[source];
-  return label ? t(label) : source;
+  if (label) return t(label);
+  // Every other import or sync source (github, gitlab, aws...) reads with its product name, so "Open in GitHub"
+  // never reads "Open in github" (UX round 1 on #4314, B1).
+  return IMPORT_SOURCE_NAMES[source] ?? source;
 }
 
 /**

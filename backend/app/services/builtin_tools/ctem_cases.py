@@ -1290,13 +1290,24 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         evidence_type: str = "",
         running_versions: list[Any] | None = None,
         scope: dict[str, Any] | None = None,
+        control: dict[str, Any] | None = None,
         source_mode: str = "",
         observed_at: str = "",
     ) -> str:
         from app.core.database import async_session
         from app.services import ctem_case_loop as case_loop
         from app.services import ctem_cases as rules
+        from app.services import ctem_reachability_control as reach
 
+        try:
+            checked = reach.parse_control(control)
+        except reach.ControlError as exc:
+            return f"Refused: {exc}. Nothing was changed."
+        if checked is not None:
+            # #4305: the control names why the scan is or is not conclusive, on the case page.
+            note = reach.control_note(checked, note)
+            if checked["answered"] and result in rules.PASSING_RESULTS and conclusive is None:
+                conclusive = True
         untested = [str(i).strip() for i in (not_tested or []) if str(i).strip()]
         if untested:
             # #1458: an id with no template was not tested; no negative is ever recorded for it.
@@ -1326,6 +1337,13 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 refused = await _view_only(db, shown[1], vertical)
                 if refused:
                     return refused
+                if checked is not None and not checked["answered"]:
+                    # #4305: a scanner egress fault is not a case result: the case is untouched.
+                    alerted = await reach.alert_scanner_egress(db, provider=provider, control=checked)
+                    await db.commit()
+                    return _dump(
+                        {"not_recorded": reach.EGRESS_FAULT_ANSWER, "alert": "sent" if alerted else "already sent"}
+                    )
                 from app.services import ctem_cases_store as store
 
                 case = shown[0]
@@ -2561,9 +2579,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "case_id": {"type": "string"},
                     "provider": {
                         "type": "string",
-                        "description": "Provider key of the tested integration.",
+                        "description": "Provider key.",
                     },
-                    "ref": {"type": "string", "description": "Run, simulation or scenario id."},
+                    "ref": {"type": "string", "description": "Run/simulation id."},
                     "result": {"type": "string", "enum": ["passed", "not_exposed", "failed", "pending"]},
                     "kind": {"type": "string", "description": "validation or retest (default retest)."},
                     "mitigation_only": {"type": "boolean"},
@@ -2571,14 +2589,14 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "not_tested": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": "Ids with no template: never a negative.",
+                        "description": "Ids with no template.",
                     },
                     "evidence_type": {
                         "type": "string",
                         "enum": ["remediation", "validation", "exposure"],
                         "description": (
-                            "remediation: all endpoints at or above the fixed build; validation: a test, "
-                            "never resolves a patch; exposure: endpoints below it (failed)."
+                            "remediation: endpoints at/above the fixed build; validation: a test, "
+                            "never resolves a patch; exposure: below it (failed)."
                         ),
                     },
                     "conclusive": {
@@ -2599,6 +2617,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         "type": "object",
                         "description": "{kind: case_assets|default|sample|custom, assets, label}",
                     },
+                    "control": {"type": "object", "description": "Port check {target, answered}"},
                     "source_mode": {"type": "string", "enum": ["active", "passive"]},
                     "observed_at": {"type": "string"},
                 },

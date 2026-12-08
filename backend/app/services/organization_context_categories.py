@@ -62,6 +62,7 @@ _LABELS: dict[str, str] = {
     "shipped_products": "shipped products",
     "prioritization_policy": "prioritization policy",
     "attack_surface": "attack surface pass: enabled, provider integrations, cadence",
+    "validation_reachability_controls": "reachability controls of port checks: host, ports",
     "software": "software: vendor, product, type, versions, CPE, asset count",
     ENTERPRISE_KNOWLEDGE: "procedures and reference documents, read by query",
 }
@@ -309,7 +310,9 @@ def matches(row: Any, query: str) -> bool:
 #: Categories the index names only once filled (#1432): most organizations ship nothing, and the
 #: basic block keeps its size for every profile that does not fill them. ``validation_sample_groups``
 #: (#3023) is a CTEM setting most organizations leave empty.
-OPTIONAL_CATEGORIES: frozenset[str] = frozenset({"shipped_products", "attack_surface", "validation_sample_groups"})
+OPTIONAL_CATEGORIES: frozenset[str] = frozenset(
+    {"shipped_products", "attack_surface", "validation_sample_groups", "validation_reachability_controls"}
+)
 
 
 def indexed(category: Category, count: int) -> bool:

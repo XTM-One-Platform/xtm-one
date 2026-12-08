@@ -288,8 +288,8 @@ async def test_a_slow_recorder_is_left_for_a_retry_within_its_timeout(
 ) -> None:
     """A timeout leaves the delivery for a retry, past MAX_ATTEMPTS too: a slow recording is not a failed one.
 
-    #4152: the claimed attempt is kept (never given back), so the drain, which reads the fewest
-    attempts first, puts a delivery slow every time behind the others; MAX_SLOW_ATTEMPTS drops it.
+    #4152: the timeout spends an attempt (never given back), so the drain, which reads the fewest
+    attempts first, puts a delivery slow every time behind the others; MAX_SLOW_ATTEMPTS dead-letters it (#4280).
     """
     from app.core import database
     from app.services import ctem_signal_inbox as inbox
@@ -338,12 +338,21 @@ async def test_a_slow_recorder_is_left_for_a_retry_within_its_timeout(
 
     monkeypatch.setattr(database, "async_session", lambda: _Session())
     monkeypatch.setattr(inbox, "record", record)
+    # #4280: these deliveries name no listener; the recorded_noop pre-filter is not what this test reads.
+    monkeypatch.setattr(inbox, "settles_as_noop", lambda *_a, **_k: False)
     monkeypatch.setattr(inbox, "_delete", delete)
     monkeypatch.setattr(inbox, "_give_back", give_back)
+    retried: list[int] = []
+
+    async def retry(row_id: int, _error: str) -> None:
+        retried.append(row_id)
+
+    monkeypatch.setattr(inbox, "_retry", retry)
     monkeypatch.setattr(inbox, "RECORD_TIMEOUT_SECONDS", 0.05)
     started = time.monotonic()
     counts = await inbox.drain(2)
     assert time.monotonic() - started < 1.0
-    assert counts["retried"] == 2 and counts["recorded"] == 0 and counts["dropped"] == 0
+    assert counts["retried"] == 2 and counts["recorded"] == 0 and counts["dead_lettered"] == 0
     assert deleted == []
     assert given_back == []
+    assert retried == [0, 1]

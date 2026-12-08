@@ -537,6 +537,21 @@ def _connect_error_detail(exc: BaseException) -> str | None:
     return None
 
 
+#: What a call raises once its transport went away: the stream it writes to or
+#: reads from is closed or broken.
+_TRANSPORT_GONE_NAMES = frozenset({"ClosedResourceError", "BrokenResourceError"})
+
+
+def _server_unreachable(exc: BaseException) -> bool:
+    """True when a call failed because its server could not be reached (a
+    connect failure, a closed connection, a lost transport), not because the
+    tool answered an error. Recurses into exception groups."""
+    subs = getattr(exc, "exceptions", None)
+    if subs:
+        return any(_server_unreachable(sub) for sub in subs)
+    return _connect_error_detail(exc) is not None or type(exc).__name__ in _TRANSPORT_GONE_NAMES
+
+
 # ---------------------------------------------------------------------------
 # Persistent MCP connection-failure tracking (Redis-backed, fail-open)
 #
@@ -1527,6 +1542,10 @@ class MCPConnection:
         self._exit_stack = AsyncExitStack()
         self._tools: list[ToolDefinition] = cached_tools or []
         self._connected: bool = False
+        #: The server could not be reached during this run: a connect attempt
+        #: failed or was skipped by an open circuit, or the transport went away
+        #: during a call. Its tools answered errors.
+        self.unreachable: bool = False
         self._stderr_capture: _StderrCapture | None = None
         self._has_open_contexts: bool = False
         # Redis key for cross-run persistent failure tracking (stable DB
@@ -1690,6 +1709,7 @@ class MCPConnection:
         # next call is allowed through ("half-open").  ``force=True``
         # bypasses this so an explicit test/refresh always reaches the wire.
         if not force and await _is_mcp_circuit_open(self._failure_key):
+            self.unreachable = True
             logger.debug(
                 "MCP server '%s' circuit breaker open — skipping connection "
                 "attempt (cooling down after repeated failures)",
@@ -1863,6 +1883,7 @@ class MCPConnection:
         transport did not follow; otherwise returns and the caller re-raises
         *exc*.
         """
+        self.unreachable = True
         # A 401 is not "the server is broken" — it is the server telling us
         # to go and get a token. Surface it as its own error carrying the
         # RFC 9728 pointer, so the caller can say "authorize this server"
@@ -2219,6 +2240,7 @@ class MCPConnection:
         try:
             result = await self._session.read_resource(uri, read_timeout_seconds=_RESOURCE_READ_TIMEOUT)
         except Exception as exc:
+            self._note_call_failure(exc)
             logger.warning(
                 "MCP resources/read failed on server '%s': %s",
                 self.config.name,
@@ -2259,6 +2281,13 @@ class MCPConnection:
         return ToolResult(
             tool_call_id=call.id, content=_sanitize_output("\n".join(parts)), files=file_refs or None
         )
+
+    def _note_call_failure(self, exc: BaseException) -> None:
+        """A request of this run failed: when the server, not the request, is
+        the cause (its transport went away), the server is unreachable. Every
+        request a connected session sends goes through here."""
+        if _server_unreachable(exc):
+            self.unreachable = True
 
     async def execute_tool(self, call: ToolCall) -> ToolResult:
         """Execute a tool call on this MCP server.
@@ -2370,6 +2399,7 @@ class MCPConnection:
                 call.name,
                 self.config.name,
             )
+            self._note_call_failure(exc)
             # Track persistent auth failures across agent runs so a broken
             # credential (e.g. expired token) escalates to a high-signal
             # ERROR after several consecutive failures, making it easy to
@@ -2440,6 +2470,18 @@ class MCPManager(ToolExecutor):
     def failed_servers(self) -> list[str]:
         """Names of MCP servers that failed to connect during this run."""
         return list(self._failed_servers)
+
+    @property
+    def unreachable_servers(self) -> list[str]:
+        """Servers that could not be reached during this run after the load: a
+        connect on first use failed (cached tools), or the transport went away
+        during a call. Those the load recorded in :attr:`failed_servers` are not
+        repeated."""
+        return [
+            conn.config.name
+            for conn in self._connections
+            if conn.unreachable and conn.config.name not in self._failed_servers
+        ]
 
     @property
     def failed_server_durations(self) -> dict[str, int]:

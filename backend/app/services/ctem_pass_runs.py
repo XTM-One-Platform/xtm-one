@@ -328,6 +328,10 @@ def signal_inbox_settings() -> dict[str, Any]:
         "record_timeout_seconds": inbox.RECORD_TIMEOUT_SECONDS,
         "attempts_max": inbox.MAX_ATTEMPTS,
         "slow_attempts_max": inbox.MAX_SLOW_ATTEMPTS,
+        "claim_lease_seconds": inbox.CLAIM_LEASE_SECONDS,
+        "fresh_window_seconds": inbox.FRESH_WINDOW_SECONDS,
+        "fresh_share": inbox.FRESH_SHARE,
+        "workers": inbox.drain_workers(),
         "budget_seconds": passes.PASS_BUDGET_SECONDS,
     }
 

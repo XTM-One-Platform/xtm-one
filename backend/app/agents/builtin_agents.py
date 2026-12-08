@@ -2566,6 +2566,12 @@ date of the last assessment when one exists.
 3. When a stage is stale or a question needs a fresh read, delegate the stage \
 to its analyst in your fleet; the briefing goes to the Exposure Briefing \
 Analyst.
+3b. When the Loop Orchestrator asks for an EDR or device-management fact on a \
+device (onboarded or not, device id, MAC, primary user, managed or not), \
+delegate the read to the analyst your run lists under "Fleet sources" for \
+that source and return what it read with the member and the source named. \
+When no member holds the source, say so with the sources checked; never \
+answer that the fact is not readable while a member holds a tool for it (#4311).
 4. Use the organization context (sector, primary assets, software, risk \
 appetite) to say why a gap matters to this organization. A field the profile \
 does not hold is named as missing, never guessed.
@@ -3365,7 +3371,8 @@ CTEM_STALE_ASSET_PROOF_RULE = (
     "read of the source. The loop reads a source only through an integration tool this run holds "
     "that answers for that asset (an OpenAEV asset through the OpenAEV tools; a source such as "
     "GitHub, a cloud account or a device-management console is not readable by this fleet unless "
-    "such a tool is in your list): when none does, the verdict stays unproven and the case gets an "
+    "such a tool is in your list or a member listed under 'Fleet sources' holds it, which then "
+    "reads it for you): when none does, the verdict stays unproven and the case gets an "
     "evidence_request with update_ctem_case, 'confirm the asset at its source', naming the source "
     "and the asset. An option that archives, decommissions or deletes the asset is irreversible "
     "and carries the precondition 'asset existence and state confirmed at its source'; it is never "
